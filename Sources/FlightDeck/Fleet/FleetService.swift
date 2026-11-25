@@ -949,6 +949,15 @@ final class FleetService: ObservableObject {
                 case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
                 }
             }
+        case .intakeTasks(let id, let fresh):
+            // `phoneReview`'s read plus the estimate history; `fresh` may wait (bounded) for the
+            // released tasks' first live read, so a `Task`: the main actor is never held for it.
+            Task { @MainActor in
+                switch await self.store.intakeService.phoneTasks(id, fresh: fresh) {
+                case .success(let tasks): reply(.intakeTasks(cid: cid, tasks))
+                case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
+                }
+            }
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             // Bytes from `visuals/`, which only ThreadRunner writes; nothing here writes and
             // nothing enters `FleetSnapshot`. Replies `fileChunk`, as `fileRead` does. A `Task`

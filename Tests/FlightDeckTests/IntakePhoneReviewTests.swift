@@ -423,4 +423,29 @@ final class IntakePhoneReviewTests: XCTestCase {
         // The lost-ack retry finds the intake already back in shaping: acked, not moved on.
         XCTAssertNil(svc.phoneSendBack(id, token: token, note: "Split the first task", chosen: ["new:n1"]))
     }
+
+    // MARK: - intake.tasks
+
+    /// The full task view in review: the review's own rows (drift, ETA) and the estimate history,
+    /// with no live status asked for.
+    func testTheTasksViewCarriesDriftEtaAndEstimateHistory() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner(b1: "in_progress"))
+        try EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: id)).append([
+            EstimateChange(task: "fd-1", from: nil, to: 25, source: "plan", at: Date(timeIntervalSince1970: 1_800_000_000)),
+            EstimateChange(task: "fd-1", from: 25, to: 40, source: "reestimate:1", reason: "bigger", at: Date(timeIntervalSince1970: 1_800_000_900)),
+        ])
+        guard case .success(let tasks) = await svc.phoneTasks(id, fresh: true) else { return XCTFail("no tasks") }
+        XCTAssertEqual(tasks.review.tasks.first { $0.op == 3 }?.drift?.kind, "drifted")
+        XCTAssertEqual(tasks.review.projectETA?.minutes, 67)
+        XCTAssertNotNil(tasks.review.waveSpans)
+        XCTAssertEqual(tasks.estimateHistory.map(\.to), [25, 40])
+        XCTAssertEqual(tasks.estimateHistory.last?.reason, "bigger")
+        XCTAssertNil(tasks.liveStatus, "in review the drift check is a fresh read already; there is no watcher to wait for")
+    }
+
+    func testTheTasksViewRefusesAsTheReviewDoes() async throws {
+        guard case .failure(let refusal) = await service(runner()).phoneTasks(UUID(), fresh: false) else { return XCTFail("refused") }
+        XCTAssertEqual(refusal.code, "unknown_intake")
+    }
 }

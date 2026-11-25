@@ -236,6 +236,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// out on the Mac. A request, not a `FleetCommand`, because it answers with data on its `cid`
     /// and writes nothing — `intakePlan`'s shape. Sent only when the detail has `review == true`.
     case intakeReview(id: UUID)
+    /// An intake's full task view (`intake.tasks`), answered with `WireIntakeTasks`: what the Mac's
+    /// Tasks view shows once the plan is in review or released, plus the estimate history. `fresh`
+    /// asks for current live status: the Mac starts reading the graph if nothing is and answers
+    /// after that first read, within a bound. Absent on the wire unless true. A request, not a
+    /// `FleetCommand`: it writes nothing. The phone never sends it.
+    case intakeTasks(id: UUID, fresh: Bool = false)
     /// A byte range of one visual revision's snapshot or listed file (`intake.visual.fetch`), answered
     /// with `WireFileChunk` as `fileRead` is. A request, not a `FleetCommand`: it answers with
     /// bytes on its `cid` and writes nothing. Not a `fileRead` either, which is scoped to a tab
@@ -287,7 +293,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case query, conversationID, projectPath, allowPicker
         case intake, ifNot, checkpoint, changes, name, agent, target
         case path, offset, maxPixel
-        case threadID, since
+        case threadID, since, fresh
         case visualID, revision, part
     }
 
@@ -308,6 +314,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case intakePlan = "intake.plan"
         case intakeThreadGet = "intake.thread.get"
         case intakeReview = "intake.review"
+        case intakeTasks = "intake.tasks"
         case intakeVisualFetch = "intake.visual.fetch"
         case hostList = "host.list"
         case hostInfo = "host.info"
@@ -373,6 +380,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .intakeReview(let id):
             try c.encode(Op.intakeReview, forKey: .op)
             try c.encode(id, forKey: .intake)
+        case .intakeTasks(let id, let fresh):
+            try c.encode(Op.intakeTasks, forKey: .op)
+            try c.encode(id, forKey: .intake)
+            if fresh { try c.encode(true, forKey: .fresh) }
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             try c.encode(Op.intakeVisualFetch, forKey: .op)
             try c.encode(id, forKey: .intake)
@@ -483,6 +494,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                                     since: try c.decodeIfPresent(Int.self, forKey: .since))
         case .intakeReview:
             self = .intakeReview(id: try c.decode(UUID.self, forKey: .intake))
+        case .intakeTasks:
+            self = .intakeTasks(id: try c.decode(UUID.self, forKey: .intake),
+                                fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false)
         case .intakeVisualFetch:
             self = .intakeVisualFetch(id: try c.decode(UUID.self, forKey: .intake),
                                       visualID: try c.decode(String.self, forKey: .visualID),

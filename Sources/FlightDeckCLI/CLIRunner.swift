@@ -330,6 +330,23 @@ final class CLIRunner {
             request(.hostList)
         case .hostInfo(let name):
             request(.hostInfo(name: name))
+        case .intakeTasks(let name, let fresh):
+            // Named the way every Flight Control verb names an intake (`CLIIntakeResolver`).
+            guard let id = intakeID(name) else { return }
+            // Its own reply handler rather than `request`: a refusal is a sentence here, and
+            // `--json` carries the code.
+            let cid = transport.send(.intakeTasks(id: id, fresh: fresh))
+            replies[cid] = { frame in
+                switch frame {
+                case .intakeTasks(_, let tasks):
+                    self.out(self.wantsJSON ? CLIOutput.json(tasks) : IntakeTasksOutput.text(tasks))
+                case .err(_, let code, let message):
+                    let sentence = IntakeTasksOutput.refusal(code) ?? message
+                    if self.askedForJSON { self.out(IntakeTasksOutput.refusalJSON(code, sentence)) }
+                    self.fail(code, sentence)
+                default: self.fail("unexpected_reply", "The Mac answered with something other than tasks.")
+                }
+            }
         case .accountList(let token):
             guard let id = sessionID(token) else { return }
             request(.accountList(session: id))
@@ -761,6 +778,7 @@ final class CLIRunner {
             case .intakePlan(_, let plan): self.out(CLIOutput.json(plan))
             case .intakeThread(_, let page): self.out(CLIOutput.json(page))
             case .intakeReview(_, let review): self.out(CLIOutput.json(review))
+            case .intakeTasks(_, let tasks): self.out(CLIOutput.json(tasks))
             case .fileChunk(_, let file): self.out(CLIOutput.json(file))
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))
@@ -870,6 +888,18 @@ final class CLIRunner {
             let candidates = ids.map { "  \($0.uuidString)  \(names[$0] ?? "")" }
             usage((["\"\(token)\" matches \(ids.count) \(kind)s:"] + candidates).joined(separator: "\n"))
         }
+    }
+
+    /// An intake named by id, 4+ leading characters or exact title, against this snapshot.
+    private func intakeID(_ name: String) -> UUID? {
+        switch CLIIntakeResolver.intake(name, in: fleet) {
+        case .success(let id): return id
+        case .failure(.notFound(let token)): usage("no intake matches \"\(token)\"")
+        case .failure(.ambiguous(let token, let ids)):
+            usage((["\"\(token)\" matches \(ids.count) intakes:"] + ids.map { "  \($0.uuidString)" }).joined(separator: "\n"))
+        case .failure(.noSelf): usage("an intake is not a tab; name it by id or title")
+        }
+        return nil
     }
 
     private func usage(_ message: String) {

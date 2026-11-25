@@ -1163,6 +1163,8 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.intakeReview`. Unsequenced, like `page`: a review read on
     /// demand is not fleet state.
     case intakeReview(cid: Int, WireReleaseReview)
+    /// The reply to `FleetRequest.intakeTasks`. Unsequenced, like `intakeReview`.
+    case intakeTasks(cid: Int, WireIntakeTasks)
     /// The reply to `FleetRequest.fileRead`. Unsequenced, like `page`: a file is not fleet state.
     case fileChunk(cid: Int, WireFileChunk)
     /// The reply to `FleetRequest.hostList`. Unsequenced, like `page`: link state is not
@@ -1235,13 +1237,13 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
-        case file, thread, review, moved, worktree
+        case file, thread, review, tasks, moved, worktree
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
     private enum Tag: String, Codable {
         case canvas, peer, snapshot, caughtUp, ack, err, page, options, endpoints, conversations, hits, session
-        case ask, closed, intakeDetail, intakePlan, intakeThread, intakeReview, hosts, hostInfo
+        case ask, closed, intakeDetail, intakePlan, intakeThread, intakeReview, intakeTasks, hosts, hostInfo
         case delegateStarted, delegateNotice, delegateOutput, delegateExit, delegateRuns
         case delegatePatch, delegateApplied, recipes, recipeCheck, hostDisk
         case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget, infraSeedKey
@@ -1338,6 +1340,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.intakeReview, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(review, forKey: .review)
+        case .intakeTasks(let cid, let tasks):
+            try c.encode(Tag.intakeTasks, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(tasks, forKey: .tasks)
         case .fileChunk(let cid, let file):
             try c.encode(Tag.fileChunk, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1517,6 +1523,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .intakeReview:
                 self = .intakeReview(cid: try c.decode(Int.self, forKey: .cid),
                                      try c.decode(WireReleaseReview.self, forKey: .review))
+            case .intakeTasks:
+                self = .intakeTasks(cid: try c.decode(Int.self, forKey: .cid),
+                                    try c.decode(WireIntakeTasks.self, forKey: .tasks))
             case .fileChunk:
                 self = .fileChunk(cid: try c.decode(Int.self, forKey: .cid),
                                   try c.decode(WireFileChunk.self, forKey: .file))
@@ -1611,7 +1620,7 @@ public extension ServerFrame {
         case .ack(let cid), .err(let cid, _, _), .page(let cid, _), .newSessionOptions(let cid, _),
              .macEndpoints(let cid, _), .recentlyClosed(let cid, _), .conversations(let cid, _),
              .searchHits(let cid, _), .session(let cid, _), .sessionWorktree(let cid, _, _), .phoneRequest(let cid, _),
-             .intakeDetail(let cid, _), .intakePlan(let cid, _), .intakeThread(let cid, _), .intakeReview(let cid, _), .fileChunk(let cid, _), .hostList(let cid, _),
+             .intakeDetail(let cid, _), .intakePlan(let cid, _), .intakeThread(let cid, _), .intakeReview(let cid, _), .intakeTasks(let cid, _), .fileChunk(let cid, _), .hostList(let cid, _),
              .hostInfo(let cid, _), .delegateStarted(let cid, _), .delegateNotice(let cid, _),
              .delegateOutput(let cid, _, _, _), .delegateExit(let cid, _), .delegateRuns(let cid, _),
              .delegatePatch(let cid, _), .delegateApplied(let cid, _), .recipes(let cid, _),
