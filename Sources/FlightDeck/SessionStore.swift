@@ -11240,6 +11240,17 @@ final class SessionStore: ObservableObject {
     /// their target still exists. A phone can hold a snapshot older than a project's removal.
     func projectExists(_ id: Repo.ID) -> Bool { repos.contains { $0.id == id } }
 
+    /// The project a tab belongs to, for `ControlScope`'s own-project Flight Control reach.
+    func projectID(ofSession id: UUID) -> Repo.ID? {
+        repos.first { $0.sessions.contains { $0.id == id } }?.id
+    }
+
+    /// The project an intake was filed in, or nil if the intake or its project is gone.
+    func projectID(ofIntake id: UUID) -> Repo.ID? {
+        guard let path = intakeService.intake(id)?.projectPath else { return nil }
+        return repos.first { $0.url.path == path }?.id
+    }
+
     /// Where project `id` lives, or nil if there is no such project. The path is what the
     /// preference lookups are keyed on — agent order and resolved accounts are both per
     /// project directory — so a caller holding only an id needs this to ask them anything.

@@ -49,6 +49,8 @@ struct DevicesSettingsTab: View {
     /// calls `ControlScope.level()` fresh on every command, so there is no running listener
     /// state for a changed preference to get out of sync with.
     @AppStorage(ControlScope.defaultsKey) private var scopeRaw = ControlScopeLevel.full.rawValue
+    @AppStorage(ControlScope.flightControlDefaultsKey)
+    private var flightControlRaw = FlightControlScopeLevel.followsLevel.rawValue
 
     /// Provisional slots are an open pairing window, not a paired device — they belong on
     /// the sheet's countdown, not in a list the user reads as "who can reach this Mac".
@@ -150,6 +152,15 @@ struct DevicesSettingsTab: View {
                     Text("Only their own tab").tag(ControlScopeLevel.ownSession.rawValue)
                     Text("Nothing (read only)").tag(ControlScopeLevel.readOnly.rawValue)
                 }
+                Picker("Agents in tabs may manage Flight Control", selection: $flightControlRaw) {
+                    Text("As above").tag(FlightControlScopeLevel.followsLevel.rawValue)
+                    Text("Only their own project").tag(FlightControlScopeLevel.ownProject.rawValue)
+                    Text("Nothing (read only)").tag(FlightControlScopeLevel.readOnly.rawValue)
+                }
+                .accessibilityIdentifier("prefs-flight-control-scope")
+                Text("Managing means creating, releasing, sending back and steering intakes and swarms. “As above” follows the setting above, which refuses all of it unless an agent may control any tab. “Only their own project” lets an agent manage the project its tab belongs to and no other. Agents can always read intakes and tasks.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("A guardrail, not a sandbox: it stops a well-behaved agent reaching past its own tab by mistake. Any program running as you can bypass it. Your own shell is never restricted.")
                     .font(.caption).foregroundStyle(.secondary)
             }

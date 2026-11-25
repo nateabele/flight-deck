@@ -2608,6 +2608,15 @@ guardrail, not a sandbox**, and both the preference caption and the code comment
 process running as the user can already read the environment or the defaults domain and mint
 its own token.
 
+Flight Control has a second preference, `FlightDeckAgentFlightControlScope`
+(`FlightControlScopeLevel`: `followsLevel` default · `ownProject` · `readOnly`), because the
+levels above are all-or-nothing for intakes and swarms (no session owns an intake). It binds
+session callers only. `ownProject` lets a tab's agent issue an intake, swarm or hand-off command
+whose target resolves (`ControlScope.flightControlTarget(of:)`, then `FlightControlOwners`, backed by
+`SessionStore.projectID(ofSession:)` / `projectID(ofIntake:)`) to the project its own tab is in, and
+refuses every other project, even at `full`; it never overrides a read-only `ControlScopeLevel`.
+`readOnly` refuses every Flight Control mutation. Requests (reads) are never narrowed.
+
 The CLI itself lives in `Sources/FlightDeckCLI` (the pure core: argument parsing, session
 resolution, the runner that drives `FleetClient`) and `Sources/FlightDeckTool` (the executable's
 `main.swift` — kept out of `Sources/flightdeck` because that name collides with `Sources/FlightDeck`

@@ -73,6 +73,8 @@ final class FleetService: ObservableObject {
     /// in Settings applies to the next command without restarting the socket, and so tests can
     /// pin a level without touching `UserDefaults`.
     var scopeLevel: () -> ControlScopeLevel = { ControlScope.level() }
+    /// How far a tab's agent reaches into Flight Control, read fresh for the same reason.
+    var flightControlLevel: () -> FlightControlScopeLevel = { ControlScope.flightControlLevel() }
     private let replicator: FleetReplicator
     /// The socket queue's copy of `replicator.log`, kept in step batch by batch from
     /// `onEvents` and replaced whole on `onResync`. What a `hello` is answered from — see
@@ -761,7 +763,12 @@ final class FleetService: ObservableObject {
         // or stale one is `.invalid` and fails closed — see `ControlScope.caller`.
         if client.isLocal {
             let caller = controlCaller(client)
-            guard ControlScope.permits(command, level: scopeLevel(), caller: caller) else {
+            let owners = FlightControlOwners(
+                projectOfSession: { [store] in store.projectID(ofSession: $0) },
+                projectOfIntake: { [store] in store.projectID(ofIntake: $0) })
+            guard ControlScope.permits(
+                command, level: scopeLevel(), caller: caller, flightControl: flightControlLevel(), owners: owners
+            ) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
             // Presence is a phone's, and a CLI tailing a tab is not a phone looking at it.
