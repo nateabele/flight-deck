@@ -126,7 +126,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         var base = environment
         base[Self.callerVariable] = Self.agentCaller
         let env = HeadlessCommand.environment(for: command, base: base, home: userHome, account: r.account,
-                                              readable: r.readable)
+                                              readable: r.readable, namedPaths: r.readableFiles)
         let launch: AgentLaunch
         do { launch = try await sandbox.confine(command, environment: env, cwd: r.project, policy: AgentSandboxPolicy(request)) }
         catch {

@@ -895,7 +895,7 @@ public struct RoundExecutor: Sendable {
         var base = inputs.environment
         base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
         let environment = HeadlessCommand.environment(for: command, base: base, home: userHome,
-                                                     account: request.account)
+                                                     account: request.account, namedPaths: named.folders + named.files)
         let profile = AgentProfiles.profile(for: choice.agent)
         if profile.headlessSignInPreflight, let signedOut = await signedOutDiagnosis(profile, cwd: cwd, environment: environment) {
             return .failed(signedOut, sessionID: nil)

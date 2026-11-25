@@ -545,7 +545,7 @@ public enum HeadlessCommand {
     public static func environment(
         for command: (executable: String, arguments: [String], unsetEnvironment: [String]),
         base: [String: String], home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        account: AgentAccountRef? = nil, readable: [URL] = []
+        account: AgentAccountRef? = nil, readable: [URL] = [], namedPaths: [URL] = []
     ) -> [String: String] {
         var environment: [String: String]
         switch command.executable {
@@ -560,7 +560,7 @@ public enum HeadlessCommand {
         // like grok's isolation, every opencode child must come through here.
         case OpenCodeProfile().binaryName:
             environment = OpenCodeProfile().environment(base: base, account: account, arguments: command.arguments,
-                                                        readable: readable)
+                                                        readable: readable, namedPaths: namedPaths)
         default: environment = base
         }
         for key in command.unsetEnvironment { environment.removeValue(forKey: key) }

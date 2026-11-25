@@ -136,6 +136,30 @@ public struct OpenCodeProfile: AgentProfile {
         return permission
     }
 
+    /// `external_directory` allow rules for the files and folders an intake's request names
+    /// outside its project (`NamedPaths`), read-only by construction: this key governs reading
+    /// outside the repo, while every agent's `edit` stays as it was (denied, or the integrator's
+    /// work dir alone). A file is allowed as itself, a folder as itself and everything under it;
+    /// each as given and as `realpath(3)` resolves it. No `"*": "deny"` rides with them, so
+    /// whatever a seat could reach before is unchanged. Empty with nothing named.
+    static func externalReadRules(_ paths: [URL]) -> [String: String] {
+        var rules: [String: String] = [:]
+        for url in paths {
+            var isDirectory: ObjCBool = false
+            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            var spellings = [url.standardizedFileURL.path]
+            if let resolved = realpath(spellings[0], nil) {
+                defer { free(resolved) }
+                spellings.append(String(cString: resolved))
+            }
+            for path in spellings {
+                rules[path] = "allow"
+                if isDirectory.boolValue { rules["\(path)/*"] = "allow" }
+            }
+        }
+        return rules
+    }
+
     /// `<dir relative to its git worktree>/*` (`*` crosses `/` in OpenCode's matcher — probed:
     /// `*PWNED.md` matched a nested path). The worktree is the nearest ancestor holding `.git`
     /// (a directory, or the file a linked worktree has), else `/`. Symlinks are resolved first,
@@ -163,9 +187,17 @@ public struct OpenCodeProfile: AgentProfile {
     /// The `OPENCODE_CONFIG_CONTENT` a headless run carries: the read-only agent, plus the
     /// integrator when `writeDir` is given, and the thread agent, reading outside the repo only
     /// in `threadReadable`, when that is non-nil.
-    public static func configContent(writeDir: URL?, threadReadable: [URL]? = nil, fileExists: (String) -> Bool) -> String {
+    /// `namedPaths` are opened for reading, on every agent, as `externalReadRules` says.
+    public static func configContent(writeDir: URL?, threadReadable: [URL]? = nil, namedPaths: [URL] = [],
+                                     fileExists: (String) -> Bool) -> String {
+        let named = externalReadRules(namedPaths)
         func agent(_ permission: [String: Any]) -> [String: Any] {
-            ["mode": "primary", "description": "Flight Deck planning agent", "permission": permission]
+            var permission = permission
+            if !named.isEmpty {
+                permission["external_directory"] = (permission["external_directory"] as? [String: String] ?? [:])
+                    .merging(named) { _, new in new }
+            }
+            return ["mode": "primary", "description": "Flight Deck planning agent", "permission": permission]
         }
         var agents: [String: Any] = [readOnlyAgent: agent(readOnlyPermission)]
         if let writeDir { agents[integratorAgent] = agent(writePermission(workDir: writeDir, fileExists: fileExists)) }
@@ -201,7 +233,7 @@ public struct OpenCodeProfile: AgentProfile {
     /// is exactly what the child will run, so the two cannot disagree. The thread agent's
     /// workspace is the exception: no flag names it, so it is handed in as `readable`.
     public func environment(base: [String: String], account: AgentAccountRef?, arguments: [String],
-                            readable: [URL] = [],
+                            readable: [URL] = [], namedPaths: [URL] = [],
                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [String: String] {
         var env = environment(base: base, account: account)
         func value(after flag: String) -> String? {
@@ -213,6 +245,7 @@ public struct OpenCodeProfile: AgentProfile {
         env["OPENCODE_CONFIG_CONTENT"] = Self.configContent(writeDir: writeDir,
                                                             threadReadable: value(after: "--agent") == Self.threadAgent
                                                                 ? readable : nil,
+                                                            namedPaths: namedPaths,
                                                             fileExists: fileExists)
         return env
     }

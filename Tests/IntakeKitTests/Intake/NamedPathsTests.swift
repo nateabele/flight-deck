@@ -209,6 +209,55 @@ final class NamedPathsTests: XCTestCase {
         XCTAssertFalse(args.contains(elsewhere.path))
     }
 
+    // MARK: - OpenCode's own permission
+
+    private func permission(_ agent: String, in config: String) throws -> [String: Any] {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(config.utf8)) as? [String: Any])
+        let agents = try XCTUnwrap(object["agent"] as? [String: Any])
+        let entry = try XCTUnwrap(agents[agent] as? [String: Any])
+        return try XCTUnwrap(entry["permission"] as? [String: Any])
+    }
+
+    /// OpenCode reads outside the repo under `external_directory`; naming a file allows exactly
+    /// it, a folder allows it and its contents, and nothing about `edit` changes for any agent.
+    func testOpenCodeAllowsTheNamedPathsToReadAndNeverToEdit() throws {
+        let doc = try file(elsewhere.appendingPathComponent("doc.md"))
+        let docs = elsewhere.appendingPathComponent("docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        let work = root.appendingPathComponent("work", isDirectory: true)
+        let config = OpenCodeProfile.configContent(writeDir: work, threadReadable: [work], namedPaths: [doc, docs],
+                                                   fileExists: { _ in false })
+        let plain = OpenCodeProfile.configContent(writeDir: work, threadReadable: [work], fileExists: { _ in false })
+        for agent in [OpenCodeProfile.readOnlyAgent, OpenCodeProfile.integratorAgent, OpenCodeProfile.threadAgent] {
+            let rules = try XCTUnwrap(try permission(agent, in: config)["external_directory"] as? [String: String], agent)
+            XCTAssertEqual(rules[doc.path], "allow", agent)
+            XCTAssertNil(rules["\(doc.path)/*"], "a file is itself, not a folder: \(agent)")
+            XCTAssertEqual(rules[docs.path], "allow", agent)
+            XCTAssertEqual(rules["\(docs.path)/*"], "allow", agent)
+            XCTAssertNil(rules[elsewhere.path], "not the folder beside them: \(agent)")
+            XCTAssertFalse(rules.values.contains { $0 != "allow" && rules["*"] == nil }, agent)
+            // Write access is exactly what it was without a grant.
+            let before = try permission(agent, in: plain)
+            XCTAssertEqual(NSDictionary(dictionary: try permission(agent, in: config)).value(forKey: "edit") as? NSDictionary,
+                           NSDictionary(dictionary: before).value(forKey: "edit") as? NSDictionary, agent)
+        }
+        XCTAssertNil(try permission(OpenCodeProfile.readOnlyAgent, in: config)["edit"], "the read-only seat still has no edit")
+        let threadRules = try XCTUnwrap(try permission(OpenCodeProfile.threadAgent, in: config)["external_directory"] as? [String: String])
+        XCTAssertEqual(threadRules["*"], "deny", "the thread's own deny-all stays")
+        XCTAssertNil(try permission(OpenCodeProfile.readOnlyAgent, in: plain)["external_directory"], "no grant, no change")
+    }
+
+    func testAnOpenCodeSeatsEnvironmentCarriesTheGrant() throws {
+        let doc = try file(elsewhere.appendingPathComponent("doc.md"))
+        let request = HeadlessRequest(agent: .opencode, model: "p/m", effort: "", cwd: project, readableDirs: [],
+                                      prompt: "P", schemaFile: root.appendingPathComponent("s.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil, readableFiles: [doc])
+        let command = try HeadlessCommand.build(request, home: home)
+        let env = HeadlessCommand.environment(for: command, base: [:], home: home, namedPaths: request.readableFiles)
+        let rules = try permission(OpenCodeProfile.readOnlyAgent, in: try XCTUnwrap(env["OPENCODE_CONFIG_CONTENT"]))["external_directory"]
+        XCTAssertEqual((rules as? [String: String])?[doc.path], "allow")
+    }
+
     // MARK: - The sandbox
 
     private func profileArguments(_ policy: AgentSandboxPolicy) throws -> (arguments: [String], launch: AgentLaunch) {

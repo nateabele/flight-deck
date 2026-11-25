@@ -110,7 +110,9 @@ struct SystemHeadlessRunner: HeadlessRunner {
         // triage agent gets the value it refuses as invalid, as round seats and thread agents do.
         var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
         base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
-        let environment = HeadlessCommand.environment(for: command, base: base, account: account)
+        // What the sandbox lets the agent read is what opencode's own permission must allow too.
+        let environment = HeadlessCommand.environment(for: command, base: base, account: account,
+                                                     namedPaths: confinement.readable + confinement.readableFiles)
         let launch = try await sandbox.confine(command, environment: environment, cwd: cwd, policy: confinement)
         defer { launch.cleanup() }
         // Its own process group, as a round seat's: whatever the sandboxed CLI forks is reached
