@@ -27,6 +27,11 @@ private final class GraphRunner: FlywheelProcessRunner, @unchecked Sendable {
     }
 }
 
+/// A `br` whose reads never succeed: a store that does not answer.
+private final class FailingRunner: FlywheelProcessRunner, @unchecked Sendable {
+    func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) { ("", 1) }
+}
+
 /// A released plan on the phone: its tasks read-only with their live status, holder and
 /// swarm block, as the Mac's Tasks view draws them; the review tag that brings the phone back
 /// when one of those moves; the lease that runs the watcher only while a phone asks; and the
@@ -464,5 +469,69 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         XCTAssertNil(svc.phoneBlockerReply(id, token: token, task: "fd-2", blockerKey: key, answers: [:], note: "Go ahead"),
                      "a refusal does not burn the token")
         XCTAssertEqual(sent, 2)
+    }
+
+    // MARK: - intake.tasks (fresh)
+
+    /// The phone's path takes the lease and reads nothing itself: no `br` ran, and its tasks go
+    /// without live status until the watcher's own read lands.
+    func testThePhonesPathNeverReadsTheGraphItself() async throws {
+        let id = try releasedIntake()
+        let br = GraphRunner(Self.list())
+        let svc = service(br)
+        let review = try await read(svc, id)
+        _ = tag(svc, id)
+        XCTAssertEqual(br.reads, 0)
+        XCTAssertNil(review.tasks.first { $0.op == 0 }?.status, "no live read yet: no word rather than a wrong one")
+        XCTAssertNil(review.tasks.first { $0.op == 0 }?.holder)
+    }
+
+    func testATasksRequestWithoutFreshIsThePhonesRead() async throws {
+        let id = try releasedIntake()
+        let br = GraphRunner(Self.list())
+        guard case .success(let tasks) = await service(br).phoneTasks(id, fresh: false) else { return XCTFail("no tasks") }
+        XCTAssertNil(tasks.liveStatus)
+        XCTAssertEqual(br.reads, 0)
+        XCTAssertNil(tasks.review.tasks.first { $0.op == 0 }?.holder)
+    }
+
+    /// The first request after a lapse: with `fresh` it starts the watcher and answers after its read.
+    func testFreshStartsTheWatcherAndAnswersAfterItsFirstRead() async throws {
+        let id = try releasedIntake()
+        let br = GraphRunner(Self.list())
+        let svc = service(br)
+        guard case .success(let tasks) = await svc.phoneTasks(id, fresh: true) else { return XCTFail("no tasks") }
+        XCTAssertEqual(tasks.liveStatus, "fresh")
+        XCTAssertEqual(br.reads, 1)
+        let first = try XCTUnwrap(tasks.review.tasks.first { $0.op == 0 })
+        XCTAssertEqual(first.status, "inProgress")
+        XCTAssertEqual(first.holder, "PinkPelican")
+        XCTAssertNotNil(svc.phoneWatches[id], "the lease is the phone's, renewed and swept the same way")
+        // A second ask finds the watcher already read: no wait, no second read.
+        guard case .success(let again) = await svc.phoneTasks(id, fresh: true) else { return XCTFail("no tasks") }
+        XCTAssertEqual(again.liveStatus, "fresh")
+        XCTAssertEqual(br.reads, 1)
+    }
+
+    func testFreshAnswersWithWhatItHasWhenTheStoreDoesNotAnswerInTime() async throws {
+        let id = try releasedIntake()
+        let svc = IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: FailingRunner(),
+                                triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"), clock: nil,
+                                inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+        guard case .success(let tasks) = await svc.phoneTasks(id, fresh: true, wait: .milliseconds(100)) else {
+            return XCTFail("a timeout is an answer, not a refusal")
+        }
+        XCTAssertEqual(tasks.liveStatus, "stale")
+        XCTAssertEqual(tasks.review.tasks.count, 3, "the plan's tasks all answer, with no live word")
+        XCTAssertNil(tasks.review.tasks.first { $0.op == 0 }?.holder)
+    }
+
+    func testTheReleasedTasksViewCarriesTheSwarmsETA() async throws {
+        let id = try releasedIntake()
+        let svc = service(GraphRunner(Self.closedAndRunning))
+        svc.etaSnapshot = { _ in try? self.etaSnapshot(svc, id) }
+        guard case .success(let tasks) = await svc.phoneTasks(id, fresh: true) else { return XCTFail("no tasks") }
+        XCTAssertEqual(tasks.review.projectETA?.currentWave, 2)
+        XCTAssertEqual(tasks.review.tasks.first { $0.op == 1 }?.status, "inProgress")
     }
 }

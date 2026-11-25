@@ -3379,6 +3379,20 @@ from `.review` on.
   blocked agent: the Mac looks the block up live, refuses `not_blocked` when it has changed, and
   words the reply with `BlockerReply` exactly as the card's Send does. The phone lists every
   intake the Mac lists (not discarded, not archived); there is no released retention.
+- **The task view over the control socket** (`flightdeck intake tasks ID [--fresh] [--json]`).
+  `intake.tasks` answers `WireIntakeTasks` (`FleetKit/IntakeTasksWire.swift`): the phone's
+  `WireReleaseReview` verbatim (every task with status, holder, blocker, wave, edges as ids,
+  drift, estimate and actual times, the project ETA and wave spans — built by `phoneReview` from
+  the desktop's own `TaskSet`/`ReviewBarModel`/`ETA` code) plus the estimate history
+  (`EstimateHistory`). `fresh` (absent on the wire unless true) is for an occasional reader: the
+  lease above only runs while something looks, so the first request after a lapse would answer
+  with stale or no live status. With `fresh`, `IntakeService.phoneTasks` takes the same lease,
+  kicks the watcher's first read at once and suspends (off the main actor's turn, never a
+  synchronous `br`) in `ReleasedTaskWatcher.firstRead(within:)`, at most
+  `IntakeService.freshReadWait` (5 s); then it answers, `liveStatus: "fresh"`, or with what it
+  has and `liveStatus: "stale"`. In review the drift check is already a fresh read, so
+  `liveStatus` is absent. The phone never sends it and its own path is unchanged. A read at every
+  scope level; refused for an intake's runner like the other intake reads.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because

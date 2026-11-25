@@ -73,6 +73,19 @@ final class ReleasedTaskWatcher: ObservableObject {
         for await live in $live.values.dropFirst() { apply(live) }
     }
 
+    /// Whether a read has landed by `timeout`: at once when one already has, else when the first
+    /// does. For a caller that needs current status once rather than following it.
+    func firstRead(within timeout: Duration) async -> Bool {
+        if loaded { return true }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in for await _ in self.$live.values.dropFirst() { return } }
+            group.addTask { try? await Task.sleep(for: timeout) }
+            await group.next()
+            group.cancelAll()
+        }
+        return loaded
+    }
+
     func stop() {
         stopped = true
         clock?.remove(self)

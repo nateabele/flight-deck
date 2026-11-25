@@ -67,6 +67,9 @@ public enum CLICommand: Equatable {
     /// `intake threads`: the detached ThreadRunner for one intake's ask threads, intercepted in
     /// `main.swift` exactly as `intakeRun` is.
     case intakeThreads(id: UUID, root: String)
+    /// `intake tasks ID [--fresh]`: the Tasks view for an intake in review or released.
+    /// `fresh` asks the Mac for current live status (`IntakeTasksCommand.swift`).
+    case intakeTasks(id: UUID, fresh: Bool)
     case hostList
     /// `name` is passed through unresolved: only the Mac's registry knows which hosts exist.
     case hostInfo(name: String)
@@ -559,6 +562,8 @@ public enum CLIArguments {
     private static func parseIntake(_ c: inout Cursor) throws -> CLICommand {
         let sub = try c.requirePositional("intake: missing subcommand")
         switch sub {
+        case "tasks":
+            return try IntakeTasksArguments.parse(&c)
         case "run", "threads":
             // Both detached runners take the same arguments: the intake's id and its root.
             let token = try c.requirePositional("intake \(sub): missing id")

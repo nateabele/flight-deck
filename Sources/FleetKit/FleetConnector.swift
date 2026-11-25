@@ -1002,10 +1002,11 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched, .projectMoved, .sessionWorktree:
-            // Delegated execution's, `account.switch` and worktree `session.new` replies, which
-            // answer only requests the phone never sends (`delegate.*`, `recipe.*`,
-            // `account.switch`, `session.new` with a worktree), and go only to the
+             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks:
+            // Delegated execution's, `account.switch`, worktree `session.new` and `intake.tasks`
+            // replies, which answer only requests the phone never sends (`delegate.*`, `recipe.*`,
+            // `account.switch`, `session.new` with a worktree, `intake.tasks`: the phone reads the
+            // same tasks through `intake.review`), and go only to the
             // connection that asked. A
             // stray is dropped like the host replies above: never folded, never moving the
             // resume point. (An installed phone from before these tags cannot decode them at

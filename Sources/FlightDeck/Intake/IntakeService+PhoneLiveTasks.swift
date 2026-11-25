@@ -107,6 +107,40 @@ extension IntakeService {
         return IntakeDetailProjection.hash(Data("\(rows)|\(blocks)|\(eta)".utf8))
     }
 
+    // MARK: - Tasks for a script
+
+    /// How long a `fresh` tasks request waits for the watcher's first read before it answers with
+    /// what it has: a `br` read takes well under a second, so this is a stuck store, not a slow one.
+    static let freshReadWait: Duration = .seconds(5)
+
+    /// `intake.tasks`: the phone's review read (`phoneReview`: every task, its live status, drift,
+    /// ETA) and the estimate history. With `fresh`, a released intake's watcher is started if
+    /// nothing runs it and the answer waits, up to `wait`, for its first read, so an occasional
+    /// reader (a script) gets current status rather than the first request after a lapse getting
+    /// none. The wait is off the main actor (a suspended `Task`), and the read itself is the
+    /// watcher's own: nothing here spawns `br` on the main actor, and the phone's path is untouched.
+    func phoneTasks(_ id: UUID, fresh: Bool, wait: Duration = IntakeService.freshReadWait) async
+        -> Result<WireIntakeTasks, PhoneReviewRefusal> {
+        var liveStatus: String?
+        if fresh, let i = intake(id), let watcher = phoneWatch(i)?.watcher {
+            if watcher.snapshots == nil {
+                // Don't wait for the clock's next beat to prime it.
+                Task { await watcher.drain() }
+                liveStatus = await watcher.firstRead(within: wait) ? "fresh" : "stale"
+            } else {
+                liveStatus = "fresh"
+            }
+        }
+        switch await phoneReview(id) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let review):
+            let history = estimateHistory(id).map {
+                WireEstimateChange(task: $0.task, from: $0.from, to: $0.to, source: $0.source, reason: $0.reason, at: $0.at)
+            }
+            return .success(WireIntakeTasks(review: review, estimateHistory: history, liveStatus: liveStatus))
+        }
+    }
+
     // MARK: - Blocker wire
 
     /// Which block this is: the agent's session, what it said and what it asks (each field's id,

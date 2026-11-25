@@ -686,6 +686,29 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Flight Control",
+            blurb: "Flight Control plans: the intakes Flight Deck turns into tasks, and the swarm that runs them.",
+            pages: [
+                Page(
+                    name: "intake tasks", summary: "an intake's tasks, as the Tasks view shows them",
+                    usage: ["flightdeck intake tasks ID [--fresh] [--json]"],
+                    about: """
+                    Shows what the desktop's Tasks view shows for an intake in review or released: each task's
+                    status, holder, whether its agent is blocked on a person, wave and ETA, the plan's ETA,
+                    and any drift (a task the graph has since moved under). A table on a terminal; --json (or
+                    piping) carries everything, including each task's dependencies and the estimate history.
+
+                    A released intake's status is read from the task store only while something looks at it.
+                    --fresh makes the Mac read it now and answer after that read (up to 5 seconds, then it
+                    answers with the last status it kept and says so), so a script gets current status.
+                    """,
+                    arguments: [("ID", "the intake's full id")],
+                    options: [("--fresh", "read the live status now rather than answer from the last read")],
+                    examples: ["flightdeck intake tasks 7B1C2D3E-0000-4000-8000-123456789ABC --fresh --json"]
+                ),
+            ]
+        ),
+        Section(
             title: "Visual providers",
             blurb: "Providers draw the visuals in Flight Control planning. A provider is a folder with a provider.toml.",
             pages: [

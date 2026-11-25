@@ -322,6 +322,21 @@ final class CLIRunner {
             request(.hostList)
         case .hostInfo(let name):
             request(.hostInfo(name: name))
+        case .intakeTasks(let id, let fresh):
+            // Its own reply handler rather than `request`: a refusal is a sentence here, and
+            // `--json` carries the code.
+            let cid = transport.send(.intakeTasks(id: id, fresh: fresh))
+            replies[cid] = { frame in
+                switch frame {
+                case .intakeTasks(_, let tasks):
+                    self.out(self.wantsJSON ? CLIOutput.json(tasks) : IntakeTasksOutput.text(tasks))
+                case .err(_, let code, let message):
+                    let sentence = IntakeTasksOutput.refusal(code) ?? message
+                    if self.askedForJSON { self.out(IntakeTasksOutput.refusalJSON(code, sentence)) }
+                    self.fail(code, sentence)
+                default: self.fail("unexpected_reply", "The Mac answered with something other than tasks.")
+                }
+            }
         case .accountList(let token):
             guard let id = sessionID(token) else { return }
             request(.accountList(session: id))
@@ -730,6 +745,7 @@ final class CLIRunner {
             case .intakePlan(_, let plan): self.out(CLIOutput.json(plan))
             case .intakeThread(_, let page): self.out(CLIOutput.json(page))
             case .intakeReview(_, let review): self.out(CLIOutput.json(review))
+            case .intakeTasks(_, let tasks): self.out(CLIOutput.json(tasks))
             case .fileChunk(_, let file): self.out(CLIOutput.json(file))
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))
