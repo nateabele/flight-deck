@@ -329,6 +329,61 @@ final class CodexRenameTests: XCTestCase {
                        "nothing was typed, so the entry is deferred rather than retired")
     }
 
+    /// **A pending rename must not hold a phone prompt that never touches the screen.**
+    ///
+    /// The 2026-11-25 lost message: a new codex tab was renamed 17 s after it opened, while its
+    /// screen was one this build could not read, so the typed half of the rename deferred. Four
+    /// minutes later a phone prompt arrived, was acked `queued`, and was never tried at all:
+    /// `flushPromptQueue(_:)` returned on `pendingRenames[id] != nil` before it logged an
+    /// attempt, on every tick, until the phone reported `neverDelivered`. On the shared daemon
+    /// the prompt goes as `turn/start` and reads no screen, so the rename's screen gates held a
+    /// message that none of them applied to.
+    func testAPendingRenameDoesNotHoldAPromptTheDaemonDelivers() async throws {
+        let spy = SpyInjector()
+        let tab = try await makeCodexTab(injector: spy, sharedDaemon: true)
+        spy.viewportIsReadable = false            // the rename's typed half defers
+
+        XCTAssertTrue(tab.store.rename(tab.id, to: "Security Review"))
+        XCTAssertEqual(tab.store.pendingRenamesForTesting[tab.id], "Security Review")
+        try await settle(tab.transport, untilMethodCountExceeds: 4)   // the rename's wire call
+
+        let token = UUID()
+        _ = tab.store.submitPrompt("review the access control model", token: token, to: tab.id)
+        // `onSent` retires the queue entry once `turn/start` answers, and `onSent` is also
+        // what emits `promptTyped` to the phone.
+        for _ in 0..<200 where tab.store.isPromptQueued(token, for: tab.id) {
+            await Task.yield()
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+
+        XCTAssertTrue(tab.transport.methods.contains("turn/start"),
+                      "the daemon takes the prompt whatever the screen shows")
+        XCTAssertFalse(tab.store.isPromptQueued(token, for: tab.id),
+                       "delivered, so the queue let go of it")
+        XCTAssertEqual(tab.store.pendingRenamesForTesting[tab.id], "Security Review",
+                       "the rename still waits for a screen it can type into")
+    }
+
+    /// The interlock stays where it is still true: with no daemon the prompt is typed at the
+    /// same composer the rename wants, and the rename goes first.
+    func testAPendingRenameStillHoldsAPromptThatWouldBeTyped() async throws {
+        let spy = SpyInjector()
+        let tab = try await makeCodexTab(injector: spy)
+        spy.viewportIsReadable = false
+
+        XCTAssertTrue(tab.store.rename(tab.id, to: "first"))
+        try await settle(tab.transport, untilMethodCountExceeds: 4)
+        let token = UUID()
+        XCTAssertEqual(tab.store.submitPrompt("after the rename", token: token, to: tab.id), .queued)
+
+        spy.viewportIsReadable = true
+        spy.script(try renameScreens())
+        tab.store.applyRegistry([:])
+
+        XCTAssertEqual(spy.sent.prefix(2), ["/rename", "first"],
+                       "the rename is typed before the prompt that queued behind it")
+    }
+
     // MARK: - Fixtures
 
     private struct CodexTab {
@@ -344,7 +399,7 @@ final class CodexRenameTests: XCTestCase {
         return (tab.store, tab.transport)
     }
 
-    private func makeCodexTab(injector spy: SpyInjector?) async throws -> CodexTab {
+    private func makeCodexTab(injector spy: SpyInjector?, sharedDaemon: Bool = false) async throws -> CodexTab {
         let provider = StubProvider()
         retained.append(provider)
         let store = SessionStore(provider: provider, persistence: nil)
@@ -357,10 +412,11 @@ final class CodexRenameTests: XCTestCase {
         retained.append(transport)
         // `/r/t.jsonl` does not exist; stubbed true so creation exercises the real four-call
         // sequence rather than `prepare`'s history-contract guard.
-        store.overrideAdapter(
-            CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true }),
-            for: .codex, account: nil
-        )
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
+        // The account's shared daemon, which delivers a prompt as `turn/start` (see
+        // `CodexTextChannel.deliversOffScreen`).
+        if sharedDaemon { adapter.sharedSocketPath = "/tmp/codex-daemon/socket" }
+        store.overrideAdapter(adapter, for: .codex, account: nil)
 
         // The injector wiring `SessionRenameTests.makeStore` uses, so a rename runs as
         // straight-line code instead of across a 120ms settle.
