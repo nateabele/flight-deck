@@ -26,12 +26,14 @@ public struct ThreadTurnRequest: Equatable, Sendable {
     /// Single files the intake's request names outside the project, readable beside `readable`
     /// (`Intake.namedPaths`; the folders among them ride in `readable`).
     public var readableFiles: [URL]
+    /// The folders among `readable` that the request named (`HeadlessRequest.namedFolders`).
+    public var namedFolders: [URL]
 
     public init(thread: ThreadID, agent: AgentID, model: String, effort: String, project: URL, readable: [URL],
                 prompt: String, resumeSessionID: String?, runDirectory: URL, activityURL: URL,
                 account: AgentAccountRef? = nil, accountID: UUID? = nil, writable: URL? = nil,
-                readableFiles: [URL] = []) {
-        self.readableFiles = readableFiles
+                readableFiles: [URL] = [], namedFolders: [URL] = []) {
+        self.readableFiles = readableFiles; self.namedFolders = namedFolders
         self.thread = thread; self.agent = agent; self.model = model; self.effort = effort
         self.project = project; self.readable = readable; self.prompt = prompt
         self.resumeSessionID = resumeSessionID; self.runDirectory = runDirectory; self.activityURL = activityURL
@@ -116,7 +118,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
                                       readableDirs: r.readable, prompt: r.prompt, schemaFile: schemaFile,
                                       schemaJSON: ThreadActions.schemaJSON, resumeSessionID: r.resumeSessionID,
                                       access: r.writable.map(HeadlessAccess.threadWrite) ?? .threadRead, account: r.account,
-                                      readableFiles: r.readableFiles)
+                                      readableFiles: r.readableFiles, namedFolders: r.namedFolders)
         let command: (executable: String, arguments: [String], unsetEnvironment: [String])
         do { command = try HeadlessCommand.build(request, home: userHome) }
         catch {

@@ -866,7 +866,7 @@ public struct RoundExecutor: Sendable {
                                      prompt: prompt + NamedPaths.promptSection(inputs.intake.namedPaths),
                                      schemaFile: schemaFile, schemaJSON: schema,
                                      resumeSessionID: resume, access: access, account: billing?.ref,
-                                     readableFiles: named.files)
+                                     readableFiles: named.files, namedFolders: named.folders)
         // `build` traps on an invalid write-mode request; checking first turns a wiring bug
         // into a paused round instead of a crashed runner.
         if let invalid = HeadlessCommand.validate(request) {

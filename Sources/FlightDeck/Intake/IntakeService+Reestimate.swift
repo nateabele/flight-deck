@@ -156,7 +156,8 @@ extension IntakeService {
         let request = HeadlessRequest(agent: seat.agent, model: seat.model, effort: seat.effort, cwd: turn.project,
                                       readableDirs: named.folders, prompt: prompt + NamedPaths.promptSection(turn.namedPaths),
                                       schemaFile: turn.schema, schemaJSON: Reestimate.schemaJSON, resumeSessionID: resume,
-                                      access: .readOnly, account: turn.account, readableFiles: named.files)
+                                      access: .readOnly, account: turn.account, readableFiles: named.files,
+                                      namedFolders: named.folders)
         let out: (stdout: Data, stderr: String, exitCode: Int32)
         do {
             out = try await headless.run(HeadlessCommand.build(request), cwd: turn.project, account: request.account,

@@ -154,13 +154,57 @@ final class NamedPathsTests: XCTestCase {
         XCTAssertTrue(NamedPaths.split([key.path, keys.path]).files.isEmpty)
         XCTAssertTrue(NamedPaths.split([key.path, keys.path]).folders.isEmpty)
         XCTAssertEqual(NamedPaths.grantable(urls: [key, keys, elsewhere]), [elsewhere])
-        // The macOS sandbox.
-        let (arguments, launch) = try profileArguments(AgentSandboxPolicy(readable: [project, keys], readableFiles: [key]))
+        // The macOS sandbox, handed the folder as a named one (it rides in `readable`, as the seats pass it).
+        let (arguments, launch) = try profileArguments(AgentSandboxPolicy(readable: [project, keys], readableFiles: [key],
+                                                                          namedFolders: [keys]))
         defer { launch.cleanup() }
         XCTAssertFalse(arguments.contains { $0.contains(".ssh") }, "\(arguments)")
-        // Docker and the VM both mount through `AgentContainer.mounts`, which refuses it outright.
-        XCTAssertThrowsError(try AgentContainer.mounts(readable: [project.path, keys.path], writable: [], scratch: root.path + "/s", userHome: realHome))
-        XCTAssertThrowsError(try AgentContainer.mounts(readable: [key.path], writable: [], scratch: root.path + "/s", userHome: realHome))
+        // Docker and the VM both mount through `AgentContainer.mounts`, which refuses a named one outright.
+        XCTAssertThrowsError(try AgentContainer.mounts(readable: [project.path, keys.path], writable: [], scratch: root.path + "/s",
+                                                       userHome: realHome, named: [keys.path]))
+        XCTAssertThrowsError(try AgentContainer.mounts(readable: [key.path], writable: [], scratch: root.path + "/s",
+                                                       userHome: realHome, named: [key.path]))
+    }
+
+    // MARK: - Flight Deck's own grants are not judged by the deny list
+
+    /// Found live (2026-11-25, intake 8FCFB300): the deny list covers Flight Deck's own data, and
+    /// every runtime judged ALL readable folders by it, so a seat lost its own intake folder and
+    /// codex's `--output-schema` pointed at a `schema.json` it could not see. Every triage failed.
+    private var ownTriage: URL {
+        URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Flight Deck/intakes/\(UUID().uuidString)/triage",
+            isDirectory: true)
+    }
+
+    func testTheSandboxKeepsTheSeatsOwnIntakeFolderAndStillDropsANamedDeniedOne() throws {
+        let triage = ownTriage
+        let keys = URL(fileURLWithPath: NSHomeDirectory() + "/.ssh", isDirectory: true)
+        let policy = AgentSandboxPolicy(readable: [project, triage, keys], namedFolders: [keys])
+        XCTAssertEqual(policy.grantedReadable(), [project, triage])
+        let (arguments, launch) = try profileArguments(policy)
+        defer { launch.cleanup() }
+        XCTAssertTrue(arguments.contains { $0.contains(triage.path) }, "the seat reads its own schema.json: \(arguments)")
+        XCTAssertFalse(arguments.contains { $0.contains(".ssh") }, "\(arguments)")
+    }
+
+    func testAContainerMountsTheSeatsOwnIntakeFolderButRefusesANamedDeniedOne() throws {
+        let triage = ownTriage.path
+        let mounts = try AgentContainer.mounts(readable: [project.path, triage], writable: [], scratch: root.path + "/s",
+                                               userHome: NSHomeDirectory())
+        XCTAssertTrue(mounts.contains { $0.source == triage && $0.readOnly }, "\(mounts)")
+        XCTAssertThrowsError(try AgentContainer.mounts(readable: [project.path, triage], writable: [], scratch: root.path + "/s",
+                                                       userHome: NSHomeDirectory(), named: [triage]),
+                             "the same folder, named by a person, is refused")
+    }
+
+    func testATriageRequestsPolicyKeepsItsOwnFolderAndMarksOnlyTheNamedOnes() {
+        let triage = ownTriage
+        let request = HeadlessRequest(agent: .codex, model: "m", effort: "e", cwd: project, readableDirs: [triage, elsewhere],
+                                      prompt: "p", schemaFile: triage.appendingPathComponent("schema.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil, namedFolders: [elsewhere])
+        let policy = AgentSandboxPolicy(request)
+        XCTAssertEqual(policy.namedFolders, [elsewhere])
+        XCTAssertEqual(policy.grantedReadable(), [project, triage, elsewhere])
     }
 
     // MARK: - The VM is given copies, not the folder beside the file

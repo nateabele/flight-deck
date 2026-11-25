@@ -16,11 +16,35 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
     /// The session the turn resumes (final review W-2): the only one a container's fresh home is
     /// seeded with. Nil starts a new one.
     public var resumeSessionID: String?
+    /// The folders among `readable` that a person named in a request (`Intake.namedPaths`), as
+    /// against the folders Flight Deck grants a seat for its own work (the project, the intake's
+    /// triage and round folders, which live in Flight Deck's own data). Only these are judged by
+    /// the deny list (`NamedPaths.denial`): every `readableFiles` entry is named too.
+    public var namedFolders: [URL]
 
     public init(readable: [URL], writable: [URL] = [], network: Bool = true, resumeSessionID: String? = nil,
-                readableFiles: [URL] = []) {
+                readableFiles: [URL] = [], namedFolders: [URL] = []) {
         self.readable = readable; self.readableFiles = readableFiles; self.writable = writable; self.network = network; self.resumeSessionID = resumeSessionID
+        self.namedFolders = namedFolders
     }
+
+    /// What a runtime may grant of `readable`: Flight Deck's own folders as given, and a named
+    /// folder only when the deny list lets it through. The deny list covers Flight Deck's own
+    /// data, so judging the seat's own intake folders by it would take away the files the seat
+    /// was started to read (its `schema.json`, `graph.json`, the plan).
+    public func grantedReadable(home: String = NSHomeDirectory()) -> [URL] {
+        let named = Set(namedFolders.map { $0.standardizedFileURL.path })
+        return readable.filter { !named.contains($0.standardizedFileURL.path) || NamedPaths.denial(of: $0.path, home: home) == nil }
+    }
+
+    /// What a runtime may grant of `readableFiles`, all of which a person named.
+    public func grantedReadableFiles(home: String = NSHomeDirectory()) -> [URL] {
+        NamedPaths.grantable(urls: readableFiles, home: home)
+    }
+
+    /// Every path a person named, as a runtime is handed it: the ones `AgentContainer.mounts`
+    /// refuses outright when the deny list covers them.
+    public var namedPaths: [URL] { namedFolders + readableFiles }
 
     /// A headless request's policy: its working directory and `readableDirs` readable; the
     /// integrator's work dir and the caller's `writable` folders writable.
@@ -30,7 +54,7 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
         // A visual job's draft (spec §5): the one folder its thread turn writes.
         if case .threadWrite(let dir) = request.access { writable.append(dir) }
         self.init(readable: [request.cwd] + request.readableDirs, writable: writable, resumeSessionID: request.resumeSessionID,
-                  readableFiles: request.readableFiles)
+                  readableFiles: request.readableFiles, namedFolders: request.namedFolders)
     }
 }
 
@@ -323,10 +347,10 @@ public struct AgentSandbox: Sendable {
                                          cwd: Self.real(cwd.path))
         for folder in runtime.prepare { try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
 
-        var readFolders = NamedPaths.grantable(urls: policy.readable).map { Self.real($0.path) } + runtime.readFolders
+        var readFolders = policy.grantedReadable().map { Self.real($0.path) } + runtime.readFolders
         readFolders += readFolders.compactMap(Self.commonGitFolder)
         let writeFolders = policy.writable.map { Self.real($0.path) }
-        let readFiles = runtime.readFiles + NamedPaths.grantable(urls: policy.readableFiles).map { Self.real($0.path) }
+        let readFiles = runtime.readFiles + policy.grantedReadableFiles().map { Self.real($0.path) }
         let granted = [scratch.path] + readFolders + readFiles + writeFolders + runtime.agentReadFolders
             + runtime.agentReadFiles + runtime.agentWriteFolders + runtime.agentWriteFiles
         let plan = AgentSandboxPlan(homeDir: home, userVarDir: Self.userVarFolder(), scratch: scratch.path,

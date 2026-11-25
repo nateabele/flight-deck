@@ -264,6 +264,43 @@ final class AgentMicroVMTests: XCTestCase {
         XCTAssertFalse(stored.contains { $0.hasSuffix("config.toml") }, "only transcripts come out")
     }
 
+    /// Found live (2026-11-25, intake 8FCFB300): the VM dropped the seat's own triage folder, which
+    /// lives in Flight Deck's data and so under the deny list, and codex's `--output-schema` file
+    /// was missing inside. Only a folder a person named is judged by the deny list.
+    func testAVMTurnSharesTheSeatsOwnIntakeFolderButNotANamedDeniedOne() async throws {
+        let local = try local()
+        try readySupply(local)
+        let helper = try helperScript()
+        let machine = vm(helper: helper, local: local, login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), microVM: machine)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        let grokHome = home.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data(#"{"decoy":{"key":"DECOY-KEY-1","expires_at":"2099-01-01T00:00:00.000000Z"}}"#.utf8).write(to: grokHome.appendingPathComponent("auth.json"))
+        let env = ["PATH": "/usr/bin:/bin", "GROK_HOME": grokHome.path]
+        let triage = NSHomeDirectory() + "/Library/Application Support/Flight Deck/intakes/\(UUID().uuidString)/triage"
+        let keys = URL(fileURLWithPath: NSHomeDirectory() + "/.ssh", isDirectory: true)
+        let policy = AgentSandboxPolicy(readable: [repo, URL(fileURLWithPath: triage, isDirectory: true)], namedFolders: [])
+        let launch = try await sandbox.confine(("grok", ["-p", "hi"], []), environment: env, cwd: repo, policy: policy)
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .vm)
+        let specFile = try XCTUnwrap(launch.arguments.last)
+        let spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: specFile)))
+        XCTAssertTrue(spec.shares.contains(.init(source: triage, target: triage, readOnly: true)),
+                      "the seat's own triage folder, read-only at its Mac path: \(spec.shares)")
+
+        let named = AgentSandboxPolicy(readable: [repo, keys], namedFolders: [keys])
+        do {
+            let refused = try await sandbox.confine(("grok", ["-p", "hi"], []), environment: env, cwd: repo, policy: named)
+            defer { refused.cleanup() }
+            let refusedSpec = try JSONDecoder().decode(AgentVMTurnSpec.self,
+                                                       from: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(refused.arguments.last))))
+            XCTAssertFalse(refusedSpec.shares.contains { $0.source.contains("/.ssh") }, "a named denied folder is never shared")
+        } catch {
+            // Refusing the turn outright is as good: the folder is never shared.
+        }
+    }
+
     func testCodexsTurnGetsTheGuestsTLSListener() async throws {
         let local = try local()
         try readySupply(local)

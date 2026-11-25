@@ -165,15 +165,18 @@ public struct AgentContainer: Sendable {
     /// folder inside a mount with the same or stronger access is left to it; a folder both
     /// readable and writable is writable; a writable folder inside a read-only one is its own
     /// mount. Each Mac path keeps its path. The disk, `/Users` and the home folder or any parent
-    /// of it are refused.
-    public static func mounts(readable: [String], writable: [String], scratch: String, userHome: String) throws(AgentContainerError) -> [AgentMount] {
+    /// of it are refused, and so is any path in `named` (the ones a person named in the request,
+    /// `AgentSandboxPolicy.namedPaths`) that the deny list covers.
+    public static func mounts(readable: [String], writable: [String], scratch: String, userHome: String,
+                              named: [String] = []) throws(AgentContainerError) -> [AgentMount] {
         func clean(_ path: String) -> String {
             let lexical = AgentSandbox.lexical(path)
             return lexical.count > 1 && lexical.hasSuffix("/") ? String(lexical.dropLast()) : lexical
         }
         let home = clean(userHome)
-        // Credentials and Flight Deck's own data are never mounted, whoever asked.
-        if let denied = readable.first(where: { NamedPaths.denial(of: $0, home: userHome) != nil }) { throw .refusedMount(denied) }
+        // Credentials and Flight Deck's own data are never mounted for a path a person named. Not
+        // for the folders Flight Deck grants a seat itself: the intake's own folders are in its data.
+        if let denied = named.first(where: { NamedPaths.denial(of: $0, home: userHome) != nil }) { throw .refusedMount(denied) }
         for path in (readable + writable).map(clean) where path == "/" || path == "/Users" || path == "/Volumes"
             || path == home || home.hasPrefix(path + "/") {
             throw .refusedMount(path)
@@ -317,16 +320,18 @@ public struct AgentContainer: Sendable {
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
         if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName) can't go through Flight Deck's login proxy") }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
-        var readable = NamedPaths.grantable(urls: policy.readable).map(real)
+        let granted = policy.grantedReadable()
+        var readable = granted.map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
         // A named file is bound read-only as itself: Docker can bind one file.
-        readable += NamedPaths.grantable(urls: policy.readableFiles).map(real)
+        readable += policy.grantedReadableFiles().map(real)
         // A path the caller named through a link (`/var/folders` for `/private/var/folders`) is
         // mounted at that name too, so a path in a prompt resolves inside as it does on the Mac.
-        let named = policy.readable.map { AgentSandbox.lexical($0.path) }.filter { !readable.contains($0) }
+        let named = granted.map { AgentSandbox.lexical($0.path) }.filter { !readable.contains($0) }
         let writable = policy.writable.map(real)
         let namedWritable = policy.writable.map { AgentSandbox.lexical($0.path) }.filter { !writable.contains($0) }
-        var mounts = try Self.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path)
+        var mounts = try Self.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path,
+                                     named: policy.namedPaths.map(real))
         for alias in named + namedWritable {
             guard let source = mounts.first(where: { $0.target == AgentSandbox.real(alias) }) else { continue }
             mounts.append(AgentMount(source: source.source, target: alias, readOnly: source.readOnly))
