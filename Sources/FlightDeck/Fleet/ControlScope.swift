@@ -141,7 +141,7 @@ enum ControlScope {
         switch request {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
              .infra, .accountList, .accountSwitch, .accountPick, .sessionMove:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -176,7 +176,7 @@ enum ControlScope {
             // Messaging another tab is a cross-tab write, not a read disguised as a request.
             return level == .full || caller == .human
         case .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch:
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeArchived, .intakeVisualFetch:
             return true
         case .fileRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.

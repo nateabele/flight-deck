@@ -972,6 +972,9 @@ final class FleetService: ObservableObject {
                 case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
                 }
             }
+        case .intakeArchived(let project):
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            reply(.archivedIntakes(cid: cid, store.intakeService.phoneArchivedIntakes(project: path)))
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             // Bytes from `visuals/`, which only ThreadRunner writes; nothing here writes and
             // nothing enters `FleetSnapshot`. Replies `fileChunk`, as `fileRead` does. A `Task`
@@ -1863,8 +1866,10 @@ final class FleetService: ObservableObject {
             }
         case .intakeDiscard(let id, let token):
             if let code = store.intakeService.phoneDiscard(id, token: token) { return .err(cid: cid, code: code) }
-        case .intakeArchive(let id, let token):
-            if let code = store.intakeService.phoneArchive(id, token: token) { return .err(cid: cid, code: code) }
+        case .intakeArchive(let id, let token, let stopRunning):
+            if let code = store.intakeService.phoneArchive(id, token: token, stopRunning: stopRunning) {
+                return .err(cid: cid, code: code)
+            }
         case .intakeUnarchive(let id, let token):
             if let code = store.intakeService.phoneUnarchive(id, token: token) { return .err(cid: cid, code: code) }
         case .setFlightControl:

@@ -7,16 +7,24 @@ public enum LifecycleCommand: Equatable {
     /// `confirmed` is `--yes`; without it the person at the terminal is asked first.
     /// `token` is `--token`, minted per invocation when absent.
     case discard(id: UUID, confirmed: Bool, token: UUID?)
-    case archive(id: UUID, token: UUID?)
+    /// `confirmed` is `--yes`: stop a running round to archive. Without it a running round
+    /// is asked about (`round_running`), exactly as the app asks "Stop and archive?".
+    case archive(id: UUID, confirmed: Bool, token: UUID?)
     case unarchive(id: UUID, token: UUID?)
     /// `project` as typed, resolved by the runner against the fleet's projects.
     case flightControl(project: String, enabled: Bool)
+    /// `intake archived P`: the project's archived intakes, a read. `project` as typed.
+    case archived(project: String)
 }
 
 enum LifecycleArguments {
     /// `intake discard|archive|unarchive`, after `intake`: `sub` is the word already read.
     static func parseIntake(_ sub: String, _ c: inout CLIArguments.Cursor) throws -> CLICommand {
         let verb = "intake \(sub)"
+        if sub == "archived" {
+            let project = try c.requirePositional("\(verb): missing project")
+            return .lifecycle(.archived(project: project))
+        }
         let raw = try c.requirePositional("\(verb): missing id")
         guard let id = UUID(uuidString: raw) else {
             throw CLIUsageError("\(verb): requires a full UUID, got \"\(raw)\"")
@@ -25,7 +33,7 @@ enum LifecycleArguments {
         var token: UUID?
         while let flag = c.nextFlag() {
             switch flag {
-            case "--yes" where sub == "discard": confirmed = true
+            case "--yes" where sub == "discard" || sub == "archive": confirmed = true
             case "--token":
                 let value = try c.require(after: flag)
                 guard let parsed = UUID(uuidString: value) else {
@@ -37,7 +45,7 @@ enum LifecycleArguments {
         }
         switch sub {
         case "discard": return .lifecycle(.discard(id: id, confirmed: confirmed, token: token))
-        case "archive": return .lifecycle(.archive(id: id, token: token))
+        case "archive": return .lifecycle(.archive(id: id, confirmed: confirmed, token: token))
         default: return .lifecycle(.unarchive(id: id, token: token))
         }
     }
@@ -93,20 +101,36 @@ final class LifecycleCommandRunner {
                 return hooks.finish(2)
             }
             send(.intakeDiscard(id: id, token: token ?? hooks.newToken()))
-        case .archive(let id, let token):
-            send(.intakeArchive(id: id, token: token ?? hooks.newToken()))
+        case .archive(let id, let confirmed, let token):
+            let token = token ?? hooks.newToken()
+            send(.intakeArchive(id: id, token: token, stopRunning: confirmed)) { [self] code in
+                // The app asks "Stop and archive?" before it stops a round. The refusal changed
+                // nothing, so the same token can carry the yes.
+                guard code == "round_running", !confirmed else { return false }
+                guard hooks.confirm("A round is running. Stop it and archive this intake?") else {
+                    hooks.err("flightdeck: not archived: a round is running; pass --yes to stop it and archive")
+                    hooks.finish(2)
+                    return true
+                }
+                send(.intakeArchive(id: id, token: token, stopRunning: true))
+                return true
+            }
         case .unarchive(let id, let token):
             send(.intakeUnarchive(id: id, token: token ?? hooks.newToken()))
         case .flightControl(let token, let enabled):
             guard let project = hooks.resolveProject(token) else { return }
             send(.setFlightControl(project: project, enabled: enabled))
+        case .archived:
+            break // a read: `CLIRunner` sends it, there is nothing to confirm or word
         }
     }
 
-    private func send(_ wire: FleetCommand) {
+    /// `handled` sees a refusal's code first and returns true when it dealt with it.
+    private func send(_ wire: FleetCommand, handled: @escaping (String) -> Bool = { _ in false }) {
         let cid = hooks.send(wire)
         hooks.expect(cid) { [self] frame in
             if case .err(_, let code, let message) = frame {
+                if handled(code) { return }
                 hooks.err("flightdeck: \(message ?? Self.sentence(for: code))")
                 if wantsJSON { hooks.out(Self.failureJSON(code, message)) }
                 return hooks.finish(1)
@@ -123,6 +147,7 @@ final class LifecycleCommandRunner {
         case "unknown_project": "no such project"
         case "release_in_progress": "that intake is being released; wait for it to finish"
         case "intake_released": "that intake is released; archive it instead of discarding it"
+        case "round_running": "a round is running; pass --yes to stop it and archive"
         case "intake_moved_on": "that intake has already been discarded"
         case "not_allowed": "that is not allowed for this intake right now"
         case "flight_control_setup_failed": "Flight Control setup failed"

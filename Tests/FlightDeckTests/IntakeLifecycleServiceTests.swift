@@ -122,6 +122,51 @@ final class IntakeLifecycleServiceTests: XCTestCase {
         XCTAssertEqual(svc.phoneArchive(UUID(), token: UUID()), "unknown_intake")
     }
 
+    /// "Stop and archive?" is asked while `isRoundRunning`: shaping with a running tape. Without the
+    /// yes the intake is untouched and the token is not burned; with it the round is stopped.
+    func testARunningRoundIsOnlyArchivedOnTheYes() async throws {
+        var i = Intake(projectPath: "/p", intent: "Plan the thing")
+        i.state = .shaping
+        i.chosenPreset = .fullPlan
+        i.roundConfig = PresetExpansion.config(for: .fullPlan, available: .defaults)
+        try IntakeStore(root: root).save(i)
+        let tapes = TapeStore(intakeDirectory: IntakeStore(root: root).directory(for: i.id))
+        var tape = tapes.loadTape()
+        tape.status = .running
+        tape.roundInProgress = PlannedRound(stage: .refine, round: 1, major: false)
+        tape.heartbeat = Date()
+        try tapes.saveTape(tape)
+        let svc = await makeService()
+        svc.pollTapes()
+        XCTAssertTrue(svc.isRoundRunning(i.id), "the fixture is the desktop's running case")
+
+        let token = UUID()
+        XCTAssertEqual(svc.phoneArchive(i.id, token: token), "round_running")
+        XCTAssertFalse(svc.isArchived(i.id))
+        XCTAssertNil(svc.phoneArchive(i.id, token: token, stopRunning: true), "the same token carries the yes")
+        XCTAssertTrue(svc.isArchived(i.id))
+    }
+
+    func testArchivedListsOnlyThisProjectsArchivedIntakesNewestFirst() async throws {
+        let mine = try seed(.released)
+        let kept = try seed(.review)
+        var other = Intake(projectPath: "/elsewhere", intent: "Other")
+        other.state = .review
+        try IntakeStore(root: root).save(other)
+        let svc = await makeService()
+        XCTAssertEqual(svc.phoneArchivedIntakes(project: "/p"), [])
+        XCTAssertNil(svc.phoneArchive(mine.id, token: UUID()))
+        XCTAssertNil(svc.phoneArchive(other.id, token: UUID()))
+        let listed = svc.phoneArchivedIntakes(project: "/p")
+        XCTAssertEqual(listed.map(\.id), [mine.id], "not the active one, not another project's")
+        XCTAssertEqual(listed.first?.state, "released")
+        XCTAssertFalse(listed.first?.title.isEmpty ?? true)
+        XCTAssertNotNil(listed.first?.archivedAt)
+        _ = kept
+        XCTAssertNil(svc.phoneUnarchive(mine.id, token: UUID()))
+        XCTAssertEqual(svc.phoneArchivedIntakes(project: "/p"), [])
+    }
+
     func testArchiveAndUnarchiveRoundTripAndAreIdempotentByStateAndToken() async throws {
         let i = try seed(.released)
         let svc = await makeService()
@@ -192,6 +237,21 @@ final class FlightControlToggleWireTests: XCTestCase {
             if let cid = frame.correlationID, cid == sent { reply = frame; answered.fulfill() }
         }
         client.onReady = { [weak self] in sent = self?.client.send(command) ?? 0 }
+        client.connect(to: try harness.service.loopbackEndpoint(), lastSeq: 0)
+        await fulfillment(of: [answered], timeout: 15)
+        client.disconnect()
+        return try XCTUnwrap(reply)
+    }
+
+    private func sendRequest(_ request: FleetRequest) async throws -> ServerFrame {
+        let answered = expectation(description: "answered")
+        var reply: ServerFrame?
+        var sent = 0
+        client = FleetClient(key: harness.key)
+        client.onFrame = { frame in
+            if let cid = frame.correlationID, cid == sent { reply = frame; answered.fulfill() }
+        }
+        client.onReady = { [weak self] in sent = self?.client.send(request) ?? 0 }
         client.connect(to: try harness.service.loopbackEndpoint(), lastSeq: 0)
         await fulfillment(of: [answered], timeout: 15)
         client.disconnect()
@@ -272,6 +332,13 @@ final class FlightControlToggleWireTests: XCTestCase {
         guard case .err(_, let on, _) = after else { return XCTFail("\(after)") }
         XCTAssertEqual(on, "empty_intent", "past the Flight Control check")
 
+        let listed = try await sendRequest(.intakeArchived(project: project))
+        guard case .archivedIntakes(_, let none) = listed else { return XCTFail("\(listed)") }
+        XCTAssertEqual(none, [])
+        let unknownProject = try await sendRequest(.intakeArchived(project: UUID()))
+        guard case .err(_, let unknownCode, _) = unknownProject else { return XCTFail("\(unknownProject)") }
+        XCTAssertEqual(unknownCode, "unknown_project")
+
         for command in [FleetCommand.intakeDiscard(id: UUID(), token: UUID()), .intakeArchive(id: UUID(), token: UUID()),
                         .intakeUnarchive(id: UUID(), token: UUID())] {
             let reply = try await send(command)
@@ -291,5 +358,8 @@ final class FlightControlToggleWireTests: XCTestCase {
             XCTAssertFalse(ControlScope.permits(command, level: .ownSession, caller: .session(me)), "\(command)")
             XCTAssertFalse(ControlScope.permits(command, level: .full, caller: .intakeRunner(UUID())), "\(command)")
         }
+        let read = FleetRequest.intakeArchived(project: UUID())
+        XCTAssertTrue(ControlScope.permits(read, level: .ownSession, caller: .session(me)), "a read, like the other intake reads")
+        XCTAssertFalse(ControlScope.permits(read, level: .full, caller: .intakeRunner(UUID())))
     }
 }

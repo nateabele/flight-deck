@@ -800,14 +800,23 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "intake archive", summary: "move an intake off the active list",
-                    usage: ["flightdeck intake archive ID [--token T]"],
+                    usage: ["flightdeck intake archive ID [--yes] [--token T]"],
                     about: """
                     Archives the intake, as the app's Archive (and a released intake's Dismiss) does: it leaves the \
-                    active list and stays on disk. A running round is stopped. Refused while the intake is releasing. \
-                    Already archived is not an error. Undo with intake unarchive.
+                    active list and stays on disk. While a round is running the app asks "Stop and archive?"; so does \
+                    this, and --yes is the answer (required without a terminal, where it otherwise exits 2 and archives \
+                    nothing). Refused while the intake is releasing. Already archived is not an error. Undo with intake \
+                    unarchive; intake archived lists what can be.
                     """,
                     arguments: [("ID", "the intake's full id")],
-                    options: [("--token T", "an idempotency key: the same T twice does it once")]
+                    options: [("--yes", "stop a running round and archive, without asking"),
+                              ("--token T", "an idempotency key: the same T twice does it once")]
+                ),
+                Page(
+                    name: "intake archived", summary: "list a project's archived intakes",
+                    usage: ["flightdeck intake archived P"],
+                    about: "Lists the project's archived intakes, newest archive first, as JSON: id, title, state and archivedAt. Use an id with intake unarchive.",
+                    arguments: [projectArg]
                 ),
                 Page(
                     name: "intake unarchive", summary: "bring an archived intake back",

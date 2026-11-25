@@ -31,7 +31,8 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
     func testDiscardArchiveAndUnarchiveParseAFullID() throws {
         XCTAssertEqual(try parse("intake", "discard", id.uuidString), .lifecycle(.discard(id: id, confirmed: false, token: nil)))
         XCTAssertEqual(try parse("intake", "discard", id.uuidString, "--yes"), .lifecycle(.discard(id: id, confirmed: true, token: nil)))
-        XCTAssertEqual(try parse("intake", "archive", id.uuidString), .lifecycle(.archive(id: id, token: nil)))
+        XCTAssertEqual(try parse("intake", "archive", id.uuidString), .lifecycle(.archive(id: id, confirmed: false, token: nil)))
+        XCTAssertEqual(try parse("intake", "archive", id.uuidString, "--yes"), .lifecycle(.archive(id: id, confirmed: true, token: nil)))
         XCTAssertEqual(try parse("intake", "unarchive", id.uuidString, "--token", token.uuidString),
                        .lifecycle(.unarchive(id: id, token: token)))
     }
@@ -39,7 +40,9 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
     func testTheIntakeVerbsRefuseWhatTheyDoNotTake() {
         XCTAssertThrowsError(try parse("intake", "discard"))
         XCTAssertThrowsError(try parse("intake", "discard", "not-a-uuid"))
-        XCTAssertThrowsError(try parse("intake", "archive", id.uuidString, "--yes"), "--yes is discard's alone")
+        XCTAssertThrowsError(try parse("intake", "unarchive", id.uuidString, "--yes"), "--yes is for discard and archive")
+        XCTAssertThrowsError(try parse("intake", "archived"))
+        XCTAssertThrowsError(try parse("intake", "archived", "a", "--yes"))
         XCTAssertThrowsError(try parse("intake", "archive", id.uuidString, "--token", "nope"))
         XCTAssertThrowsError(try parse("intake", "unarchive", id.uuidString, "--bogus"))
     }
@@ -54,7 +57,7 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
     }
 
     func testEveryVerbHasAPage() {
-        for topic in ["intake discard", "intake archive", "intake unarchive", "project flight-control"] {
+        for topic in ["intake discard", "intake archive", "intake archived", "intake unarchive", "project flight-control"] {
             XCTAssertEqual(CLIHelp.topic(for: topic.split(separator: " ").map(String.init)), topic)
             XCTAssertTrue(CLIHelp.text(for: topic).hasPrefix("flightdeck \(topic) — "), topic)
         }
@@ -77,6 +80,68 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
         let t = FakeTransport()
         _ = run("intake", "archive", id.uuidString, "--token", token.uuidString, transport: t)
         XCTAssertEqual(t.sent.last, .cmd(cid: 1, .intakeArchive(id: id, token: token)))
+    }
+
+    func testArchiveWithYesSendsTheStopFlag() {
+        let t = FakeTransport()
+        _ = run("intake", "archive", id.uuidString, "--yes", "--token", token.uuidString, transport: t)
+        XCTAssertEqual(t.sent.last, .cmd(cid: 1, .intakeArchive(id: id, token: token, stopRunning: true)))
+    }
+
+    /// A running round is the app's "Stop and archive?": the Mac refuses `round_running` and
+    /// changes nothing; the person at a terminal answers it, and a script without --yes cannot.
+    func testARunningRoundWithNoTerminalIsRefusedWithExitTwoAndNothingArchived() {
+        var sent: [FleetCommand] = []
+        var handlers: [Int: (ServerFrame) -> Void] = [:]
+        let hooks = LifecycleRunnerHooks(
+            send: { sent.append($0); return sent.count }, expect: { handlers[$0] = $1 },
+            out: { _ in }, err: { self.err.append($0) }, finish: { self.code = $0 }, resolveProject: { _ in nil })
+        LifecycleCommandRunner(command: .archive(id: id, confirmed: false, token: nil), wantsJSON: false, hooks: hooks).start()
+        handlers[1]?(.err(cid: 1, code: "round_running"))
+        XCTAssertEqual(code, 2)
+        XCTAssertEqual(sent.count, 1, "no second command")
+        XCTAssertTrue(err.joined().contains("--yes"), "\(err)")
+    }
+
+    func testARunningRoundAsksAndResendsWithTheSameTokenOnYes() {
+        var asked: String?
+        var sent: [FleetCommand] = []
+        var handlers: [Int: (ServerFrame) -> Void] = [:]
+        let hooks = LifecycleRunnerHooks(
+            send: { sent.append($0); return sent.count }, expect: { handlers[$0] = $1 },
+            out: { _ in }, err: { self.err.append($0) }, finish: { self.code = $0 }, resolveProject: { _ in nil },
+            confirm: { asked = $0; return true }, newToken: { self.token })
+        LifecycleCommandRunner(command: .archive(id: id, confirmed: false, token: nil), wantsJSON: false, hooks: hooks).start()
+        XCTAssertEqual(sent, [.intakeArchive(id: id, token: token)])
+        handlers[1]?(.err(cid: 1, code: "round_running"))
+        XCTAssertEqual(asked?.contains("Stop it and archive"), true)
+        XCTAssertEqual(sent.last, .intakeArchive(id: id, token: token, stopRunning: true))
+        XCTAssertNil(code, "waits for the second answer")
+        handlers[2]?(.ack(cid: 2))
+        XCTAssertEqual(code, 0)
+    }
+
+    func testARunningRoundAnsweredNoSendsNothingMore() {
+        var sent: [FleetCommand] = []
+        var handlers: [Int: (ServerFrame) -> Void] = [:]
+        let hooks = LifecycleRunnerHooks(
+            send: { sent.append($0); return sent.count }, expect: { handlers[$0] = $1 },
+            out: { _ in }, err: { self.err.append($0) }, finish: { self.code = $0 }, resolveProject: { _ in nil },
+            confirm: { _ in false })
+        LifecycleCommandRunner(command: .archive(id: id, confirmed: false, token: nil), wantsJSON: false, hooks: hooks).start()
+        handlers[1]?(.err(cid: 1, code: "round_running"))
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(code, 2)
+    }
+
+    func testArchivedListsTheProjectsArchivedIntakes() {
+        XCTAssertEqual(try parse("intake", "archived", "a"), .lifecycle(.archived(project: "a")))
+        let t = FakeTransport()
+        _ = run("intake", "archived", "a", transport: t)
+        XCTAssertEqual(t.sent.last, .req(cid: 1, .intakeArchived(project: project)))
+        t.push(.archivedIntakes(cid: 1, [WireArchivedIntake(id: id, title: "Plan", state: "released", archivedAt: nil)]))
+        XCTAssertEqual(code, 0)
+        XCTAssertTrue(out.joined().contains(id.uuidString), "\(out)")
     }
 
     /// No terminal to ask is a no, never a yes: a script that forgot `--yes` discards nothing.

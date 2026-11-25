@@ -358,6 +358,9 @@ final class CLIRunner {
                                         confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
             runner.start()
+        case .lifecycle(.archived(let token)):
+            guard let id = project(token) else { return }
+            request(.intakeArchived(project: id))
         case .lifecycle(let command):
             // The question only goes to a person at a terminal, never to a script's stdin.
             let runner = LifecycleCommandRunner(
@@ -739,6 +742,7 @@ final class CLIRunner {
             case .intakePlan(_, let plan): self.out(CLIOutput.json(plan))
             case .intakeThread(_, let page): self.out(CLIOutput.json(page))
             case .intakeReview(_, let review): self.out(CLIOutput.json(review))
+            case .archivedIntakes(_, let archived): self.out(CLIOutput.json(archived))
             case .fileChunk(_, let file): self.out(CLIOutput.json(file))
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))

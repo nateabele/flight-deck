@@ -579,7 +579,7 @@ public enum CLIArguments {
             guard let root else { throw CLIUsageError("intake \(sub): --root DIR is required") }
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
-        case "discard", "archive", "unarchive":
+        case "discard", "archive", "unarchive", "archived":
             return try LifecycleArguments.parseIntake(sub, &c)
 
         default:

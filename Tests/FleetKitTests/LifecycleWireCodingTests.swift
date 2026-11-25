@@ -18,7 +18,34 @@ final class LifecycleWireCodingTests: XCTestCase {
     func testIntakeLifecycleOpsRoundTrip() throws {
         try roundTrip(.intakeDiscard(id: intake, token: token), op: "intake.discard", keys: ["op", "id", "token"])
         try roundTrip(.intakeArchive(id: intake, token: token), op: "intake.archive", keys: ["op", "id", "token"])
+        try roundTrip(.intakeArchive(id: intake, token: token, stopRunning: true), op: "intake.archive",
+                      keys: ["op", "id", "token", "stop"])
         try roundTrip(.intakeUnarchive(id: intake, token: token), op: "intake.unarchive", keys: ["op", "id", "token"])
+    }
+
+    /// `stop` is additive: an archive without it (any build before it) is "do not stop a round".
+    func testArchiveWithoutTheStopKeyDecodesAsNotStopping() throws {
+        let data = Data(#"{"op":"intake.archive","id":"\#(intake.uuidString)","token":"\#(token.uuidString)"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(FleetCommand.self, from: data), .intakeArchive(id: intake, token: token))
+    }
+
+    func testArchivedIntakesRequestAndReplyRoundTrip() throws {
+        let request = ClientFrame.req(cid: 3, .intakeArchived(project: project))
+        let data = try JSONEncoder().encode(request)
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: data), request)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["op"] as? String, "intake.archived")
+        XCTAssertEqual(Set(json.keys), ["t", "cid", "op", "project"])
+
+        let rows = [WireArchivedIntake(id: intake, title: "Plan", state: "released", archivedAt: Date(timeIntervalSince1970: 1_800_000_000)),
+                    WireArchivedIntake(id: UUID(), title: "Other", state: "review", archivedAt: nil)]
+        let frame = ServerFrame.archivedIntakes(cid: 3, rows)
+        let reply = try JSONEncoder().encode(frame)
+        XCTAssertEqual(try JSONDecoder().decode(ServerFrame.self, from: reply), frame)
+        XCTAssertEqual(frame.correlationID, 3)
+        XCTAssertFalse(frame.continuesStream)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        XCTAssertEqual(object["t"] as? String, "archivedIntakes")
     }
 
     func testFlightControlRoundTripsBothWays() throws {
