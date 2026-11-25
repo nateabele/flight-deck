@@ -913,7 +913,7 @@ public final class FleetConnector: @unchecked Sendable {
             // `code` is carried through verbatim rather than interpreted: `unhandled` (no
             // handler wired) and `unsupported` (a request this Mac cannot parse) are both on
             // this wire today, and a newer Mac may invent more.
-            if resolveAck(cid, with: .failure(.server(code: code))) { return }
+            if resolveAck(cid, with: .failure(.server(code: NamedPathsRefusal.carried(code: code, message: message)))) { return }
             if pendingOptions[cid] != nil {
                 resolveOptions(cid, with: .failure(.server(code: code)))
                 return

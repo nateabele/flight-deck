@@ -859,9 +859,14 @@ public struct RoundExecutor: Sendable {
         } else {
             billing = nil
         }
+        // Every seat of an intake reads what its request named outside the project, read-only.
+        let named = NamedPaths.split(inputs.intake.namedPaths)
         let request = HeadlessRequest(agent: choice.agent, model: choice.model, effort: choice.effort, cwd: cwd,
-                                     readableDirs: readable, prompt: prompt, schemaFile: schemaFile, schemaJSON: schema,
-                                     resumeSessionID: resume, access: access, account: billing?.ref)
+                                     readableDirs: readable + named.folders,
+                                     prompt: prompt + NamedPaths.promptSection(inputs.intake.namedPaths),
+                                     schemaFile: schemaFile, schemaJSON: schema,
+                                     resumeSessionID: resume, access: access, account: billing?.ref,
+                                     readableFiles: named.files)
         // `build` traps on an invalid write-mode request; checking first turns a wiring bug
         // into a paused round instead of a crashed runner.
         if let invalid = HeadlessCommand.validate(request) {
@@ -890,7 +895,7 @@ public struct RoundExecutor: Sendable {
         var base = inputs.environment
         base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
         let environment = HeadlessCommand.environment(for: command, base: base, home: userHome,
-                                                     account: request.account)
+                                                     account: request.account, namedPaths: named.folders + named.files)
         let profile = AgentProfiles.profile(for: choice.agent)
         if profile.headlessSignInPreflight, let signedOut = await signedOutDiagnosis(profile, cwd: cwd, environment: environment) {
             return .failed(signedOut, sessionID: nil)

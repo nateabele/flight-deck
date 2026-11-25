@@ -146,6 +146,9 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     /// wave number (the raw `TaskSet` wave + 1), as the graph's bands and "wave n of N" number it.
     /// Nil until one is applied.
     public var lastReestimatedWave: Int?
+    /// Files and folders outside the project the human let planning read, read-only, because the
+    /// request names them (`NamedPaths`). Empty when none were granted, and on every older intake.
+    public var namedPaths: [String]
 
     /// Base indices the review dropped: a view over `reviewPatch.remove`. Setting it rewrites
     /// `remove`, and clears the patch when nothing else is in it. Never encoded on its own.
@@ -200,6 +203,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.swarmIDs = []
         self.reestimatedWaves = Set<Int>()
         self.lastReestimatedWave = nil
+        self.namedPaths = []
     }
 
     enum CodingKeys: String, CodingKey {
@@ -207,7 +211,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
         case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
-        case swarmIDs, reestimatedWaves, lastReestimatedWave
+        case swarmIDs, reestimatedWaves, lastReestimatedWave, namedPaths
     }
 
     public init(from decoder: Decoder) throws {
@@ -238,6 +242,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         swarmIDs = try container.decodeIfPresent([UUID].self, forKey: .swarmIDs) ?? []
         reestimatedWaves = Set(try container.decodeIfPresent([Int].self, forKey: .reestimatedWaves) ?? [])
         lastReestimatedWave = try container.decodeIfPresent(Int.self, forKey: .lastReestimatedWave)
+        namedPaths = try container.decodeIfPresent([String].self, forKey: .namedPaths) ?? []
         // Written before the review patch: the dropped indices are the patch's `remove`.
         let legacyDropped = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
         if let changeSet, !legacyDropped.isEmpty {
@@ -283,5 +288,6 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         if !swarmIDs.isEmpty { try container.encode(swarmIDs, forKey: .swarmIDs) }
         if !reestimatedWaves.isEmpty { try container.encode(reestimatedWaves.sorted(), forKey: .reestimatedWaves) }
         try container.encodeIfPresent(lastReestimatedWave, forKey: .lastReestimatedWave)
+        if !namedPaths.isEmpty { try container.encode(namedPaths, forKey: .namedPaths) }
     }
 }

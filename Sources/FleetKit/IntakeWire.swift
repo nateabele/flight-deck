@@ -647,6 +647,27 @@ public enum RoundsRefusal {
     public static let prefix = "refused: "
 }
 
+/// How `intake.create` words the refusal of a request that names files outside its project. The
+/// `err` frame carries the Mac's sentence in `message` (`NamedPaths.refusalMessage`: one path per
+/// two-space-indented line); a connector's ack path keeps only the code, so it carries the
+/// sentence on the code (`carried`) and the phone reads the paths back out of it. IntakeKit
+/// cannot import FleetKit: the two sides agree on the indented lines, and a test holds them to it.
+public enum NamedPathsRefusal {
+    public static let code = "named_paths_outside"
+
+    public static func carried(code: String, message: String?) -> String {
+        guard code == Self.code, let message else { return code }
+        return code + "\n" + message
+    }
+
+    /// The paths the Mac listed, when `code` is this refusal (carried or bare); nil for any other code.
+    public static func paths(in code: String) -> [String]? {
+        guard code == Self.code || code.hasPrefix(Self.code + "\n") else { return nil }
+        return code.split(separator: "\n").dropFirst().filter { $0.hasPrefix("  ") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
 /// One model in an agent's menu, named as the Mac's menus name it. `efforts` are the levels this
 /// model takes — empty when it has none, so the phone hides the picker.
 public struct WireModelOption: Codable, Equatable, Sendable {

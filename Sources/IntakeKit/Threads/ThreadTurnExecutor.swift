@@ -23,10 +23,15 @@ public struct ThreadTurnRequest: Equatable, Sendable {
     /// A visual job's draft folder: the one place this run may write (`HeadlessAccess.threadWrite`,
     /// spec §5). nil for an ordinary turn, which writes nothing.
     public var writable: URL?
+    /// Single files the intake's request names outside the project, readable beside `readable`
+    /// (`Intake.namedPaths`; the folders among them ride in `readable`).
+    public var readableFiles: [URL]
 
     public init(thread: ThreadID, agent: AgentID, model: String, effort: String, project: URL, readable: [URL],
                 prompt: String, resumeSessionID: String?, runDirectory: URL, activityURL: URL,
-                account: AgentAccountRef? = nil, accountID: UUID? = nil, writable: URL? = nil) {
+                account: AgentAccountRef? = nil, accountID: UUID? = nil, writable: URL? = nil,
+                readableFiles: [URL] = []) {
+        self.readableFiles = readableFiles
         self.thread = thread; self.agent = agent; self.model = model; self.effort = effort
         self.project = project; self.readable = readable; self.prompt = prompt
         self.resumeSessionID = resumeSessionID; self.runDirectory = runDirectory; self.activityURL = activityURL
@@ -110,7 +115,8 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         let request = HeadlessRequest(agent: r.agent, model: r.model, effort: r.effort, cwd: r.project,
                                       readableDirs: r.readable, prompt: r.prompt, schemaFile: schemaFile,
                                       schemaJSON: ThreadActions.schemaJSON, resumeSessionID: r.resumeSessionID,
-                                      access: r.writable.map(HeadlessAccess.threadWrite) ?? .threadRead, account: r.account)
+                                      access: r.writable.map(HeadlessAccess.threadWrite) ?? .threadRead, account: r.account,
+                                      readableFiles: r.readableFiles)
         let command: (executable: String, arguments: [String], unsetEnvironment: [String])
         do { command = try HeadlessCommand.build(request, home: userHome) }
         catch {
@@ -120,7 +126,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         var base = environment
         base[Self.callerVariable] = Self.agentCaller
         let env = HeadlessCommand.environment(for: command, base: base, home: userHome, account: r.account,
-                                              readable: r.readable)
+                                              readable: r.readable, namedPaths: r.readableFiles)
         let launch: AgentLaunch
         do { launch = try await sandbox.confine(command, environment: env, cwd: r.project, policy: AgentSandboxPolicy(request)) }
         catch {

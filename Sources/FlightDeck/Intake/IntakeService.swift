@@ -1070,15 +1070,30 @@ final class IntakeService: ObservableObject {
 
     /// `id` is the phone's own when the intake starts there (`phoneCreate`); the Mac's button
     /// leaves it to mint one.
-    func capture(intent: String, project: String, id: UUID = UUID()) {
-        guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let intake = Intake(projectPath: Self.projectKey(project), intent: intent, createdAt: now(), id: id)
+    ///
+    /// The one capture every creator goes through (the Mac's Triage, the phone, the CLI). A request
+    /// that names existing files outside the project is refused, creating nothing, unless
+    /// `allowNamedPaths`: the paths come back so the caller can show them, and with the grant they
+    /// are kept on the intake for every planning seat to read, read-only. Empty when it was taken.
+    @discardableResult
+    func capture(intent: String, project: String, id: UUID = UUID(), allowNamedPaths: Bool = false) -> [String] {
+        guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let outside = namedPathsOutside(intent: intent, project: project)
+        guard outside.isEmpty || allowNamedPaths else { return outside }
+        var intake = Intake(projectPath: Self.projectKey(project), intent: intent, createdAt: now(), id: id)
+        intake.namedPaths = outside
         save(intake)
         requestTitle(intake.id)
         // The start of an intake is when the model menus are refreshed (and what they list is
         // re-read from each CLI); off the main actor, so triage never waits on it.
         if modelRefresher != nil { recheckAgents() }
         start(intake.id) { await $0.runTriage(intake.id, turn: .initial) }
+        return []
+    }
+
+    /// The existing files and folders `intent` names outside `project`.
+    func namedPathsOutside(intent: String, project: String) -> [String] {
+        NamedPaths.outside(intent: intent, project: project)
     }
 
     /// Why `answer(_:structured:)` took nothing. The raw values are the wire codes the phone gets.
@@ -1585,11 +1600,15 @@ final class IntakeService: ObservableObject {
     /// whose ack was lost (the phone reuses the id for the same press) and is acked whatever its
     /// token, since a phone that restarted between the two sends a new one; it never overwrites
     /// the intake already there.
-    func phoneCreate(_ id: UUID, token: UUID, project: String, intent: String) -> String? {
+    /// A request naming files outside the project is refused as `named_paths_outside` and creates
+    /// nothing, neither the intake nor the token's acceptance: the phone's resubmission under the
+    /// same id (with `allowNamedPaths`) is a first create.
+    func phoneCreate(_ id: UUID, token: UUID, project: String, intent: String, allowNamedPaths: Bool = false) -> String? {
         if alreadyAccepted(token, for: id) || intake(id) != nil { return nil }
         guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return refuse("empty_intent", id) }
+        guard capture(intent: intent, project: project, id: id, allowNamedPaths: allowNamedPaths).isEmpty
+        else { return refuse(NamedPaths.refusalCode, id) }
         accept(token, for: id)
-        capture(intent: intent, project: project, id: id)
         return nil
     }
 
@@ -3041,10 +3060,14 @@ final class IntakeService: ObservableObject {
             }
         }
         defer { if let lease = billing?.lease { accountResolver?.release(lease.lease) } }
+        // What the request names outside the project, when the human allowed it (`capture`).
+        let namedPaths = intake(id)?.namedPaths ?? []
+        let named = NamedPaths.split(namedPaths)
         let request = HeadlessRequest(
             agent: settings.agent, model: settings.model, effort: settings.effort, cwd: project,
-            readableDirs: [files.directory], prompt: prompt, schemaFile: files.schema,
-            schemaJSON: Triage.schemaJSON, resumeSessionID: resume, account: billing?.ref)
+            readableDirs: [files.directory] + named.folders, prompt: prompt + NamedPaths.promptSection(namedPaths),
+            schemaFile: files.schema, schemaJSON: Triage.schemaJSON, resumeSessionID: resume, account: billing?.ref,
+            readableFiles: named.files)
         // The same fold and cadence as a round's seats (`RoundExecutor.attempt`), written beside
         // triage's other files; the clock tick reads it back (`pollTriageActivity`), and the
         // finished fold is published directly below so the last state never waits on a tick.

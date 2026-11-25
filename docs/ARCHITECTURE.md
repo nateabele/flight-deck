@@ -2185,6 +2185,23 @@ A shaping refusal is the Mac's own sentence in the `err` code after `RoundsRefus
 Compatibility: all additive; `editRounds` is the licence to send either op, and a phone without the
 menu, or against a Mac without the flag, keeps the read-only inspector.
 
+**Files a request names outside its project.** Planning reads the project and the intake's own files only,
+so `IntakeService.capture` (the one capture the Mac's Triage, the phone's `intake.create` and the CLI all
+use) first asks `NamedPaths.outside` for the absolute and `~/` paths in the intent that exist on disk and
+resolve (realpath) outside the project; a path that does not exist, a relative one and the project's own are
+ignored. Any hit refuses the submission with code `named_paths_outside`, creating nothing (the phone's id and
+token stay unused). The `err` frame's `message` lists each path and says to resubmit with
+`--allow-named-paths`; the connector's ack path keeps only the code, so it carries the sentence on the code
+(`NamedPathsRefusal`) and the phone reads the paths back. `intake.create` takes an optional
+`allowNamedPaths` (omitted when false; an older Mac never refuses, so never prompts for it). Allowed, the
+real paths persist on the intake as `Intake.namedPaths` (omitted when empty) and every planning seat
+(round seats via `RoundExecutor.attempt`, triage, ask threads, re-estimate) carries them read-only:
+folders in `readableDirs`, files in `HeadlessRequest.readableFiles`, which the sandbox grants as a literal
+`FILE` (never its folder) and Docker binds as a single read-only file. The micro-VM can only share
+folders (virtiofs), so a named file there shares its parent folder, read-only. A CLI's own `--add-dir`
+can only name a folder, so a file's parent is passed to it; the sandbox keeps the grant to the file. The
+planning prompt lists the paths (`NamedPaths.promptSection`). The visual-drafting job does not get them.
+
 **The phone runs.** It takes a code off the Mac's screen — scanned, or twelve characters typed —
 finds the Mac over Bonjour or by racing remembered addresses, and shows the running fleet in the
 terminal's own idiom: one project section per open project, one row per session, renamed, marked

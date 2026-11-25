@@ -317,6 +317,8 @@ public struct AgentContainer: Sendable {
         let real = { (url: URL) in AgentSandbox.real(url.path) }
         var readable = policy.readable.map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
+        // A named file is bound read-only as itself: Docker can bind one file.
+        readable += policy.readableFiles.map(real)
         // A path the caller named through a link (`/var/folders` for `/private/var/folders`) is
         // mounted at that name too, so a path in a prompt resolves inside as it does on the Mac.
         let named = policy.readable.map { AgentSandbox.lexical($0.path) }.filter { !readable.contains($0) }
