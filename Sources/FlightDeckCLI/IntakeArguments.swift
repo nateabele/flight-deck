@@ -127,17 +127,6 @@ enum IntakeArguments {
         return .intake(IntakeCommand(verb, token: token))
     }
 
-    /// `swarm pause P` and `swarm resume P`. (`swarm start` belongs to the stream that owns it.)
-    static func parseSwarm(_ c: inout CLIArguments.Cursor) throws -> CLICommand {
-        let sub = try c.requirePositional("swarm: missing subcommand (pause or resume)")
-        switch sub {
-        case "pause", "resume":
-            return .swarmControl(project: try c.requirePositional("swarm \(sub): missing project"), pause: sub == "pause")
-        default:
-            throw CLIUsageError("swarm: unknown subcommand \"\(sub)\"")
-        }
-    }
-
     private static func parseVerb(_ sub: String, _ c: inout CLIArguments.Cursor, token: inout UUID?) throws -> IntakeCommand.Verb {
         func intake(_ verb: String) throws -> String { try c.requirePositional("intake \(verb): missing intake") }
         /// The flags every verb shares, then the verb's own; whatever a verb leaves is refused by name.
@@ -462,7 +451,7 @@ extension CLICommand {
     /// other command claims nothing, so `tail` and the rest see the stream they always did.
     var advertisedCaps: [String] {
         switch self {
-        case .intake, .swarmControl, .intakeTasks: [FleetCapability.flightControl, FleetCapability.swarm]
+        case .intake, .swarmControl, .swarm, .intakeTasks: [FleetCapability.flightControl, FleetCapability.swarm]
         default: []
         }
     }

@@ -287,6 +287,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// wrote the link meant by it. `maxPixel`: the file is an image, and one larger than this
     /// on its long side comes back re-encoded to fit (`WireFileChunk.downsampled`).
     case fileRead(session: UUID, path: String, offset: Int64, limit: Int, maxPixel: Int? = nil)
+    /// What the launch sheet offers for project `project` (`flightdeck swarm options`): the
+    /// caps it opens with and their range, the agents, models and pools it offers, and the
+    /// tasks it would show — an intake's when `intake` is set, every ready task otherwise.
+    /// Answered with `WireSwarmOptions`; reads only. **A request rather than snapshot state**, for
+    /// the reason `newSessionOptions` records. Only the local CLI asks.
+    case swarmOptions(project: UUID, intake: UUID?)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -323,6 +329,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case accountPick = "account.pick"
         case sessionMove = "session.move"
         case fileRead = "file.read"
+        case swarmOptions = "swarm.options"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -418,6 +425,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(offset, forKey: .offset)
             try c.encode(limit, forKey: .limit)
             try c.encodeIfPresent(maxPixel, forKey: .maxPixel)
+        case .swarmOptions(let project, let intake):
+            try c.encode(Op.swarmOptions, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encodeIfPresent(intake, forKey: .intake)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -524,6 +535,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                              offset: try c.decodeIfPresent(Int64.self, forKey: .offset) ?? 0,
                              limit: try c.decode(Int.self, forKey: .limit),
                              maxPixel: try c.decodeIfPresent(Int.self, forKey: .maxPixel))
+        case .swarmOptions:
+            self = .swarmOptions(project: try c.decode(UUID.self, forKey: .project),
+                                 intake: try c.decodeIfPresent(UUID.self, forKey: .intake))
         }
     }
 }

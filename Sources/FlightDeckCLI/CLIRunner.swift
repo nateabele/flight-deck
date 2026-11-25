@@ -389,6 +389,14 @@ final class CLIRunner {
         case .swarmControl(let project, let pause):
             let runner = flightControlRunner()
             runner.swarm(project: project, pause: pause)
+        case .swarm(let command):
+            guard let id = project(command.project) else { return }
+            var intake: UUID?
+            if let name = command.intake {
+                guard let resolved = intakeID(name) else { return }
+                intake = resolved
+            }
+            swarm(command.wire(project: id, intake: intake))
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
             // builds its own runner, for `account pick`/`switch`, once it knows the tab).
@@ -757,6 +765,26 @@ final class CLIRunner {
         }
     }
 
+    /// `swarm start|stop|options`: the Mac's refusal in a sentence for a person, and the bare code
+    /// for `--json` (like `open`'s). `start` answers once the swarm has started, so exit 0 means it runs.
+    private func swarm(_ wire: SwarmStartCommand.Wire) {
+        let cid: Int
+        switch wire {
+        case .command(let command): cid = transport.send(command)
+        case .request(let request): cid = transport.send(request)
+        }
+        replies[cid] = { frame in
+            switch frame {
+            case .err(_, let code, let message):
+                self.fail(code, self.askedForJSON ? message : SwarmStartCommand.sentence(for: code) ?? message)
+            case .swarmOptions(_, let options):
+                self.out(self.askedForJSON ? CLIOutput.json(options) : SwarmStartOutput.options(options))
+                self.finish(0)
+            default: self.finish(0)
+            }
+        }
+    }
+
     private func request(_ request: FleetRequest) {
         let cid = transport.send(request)
         replies[cid] = { frame in
@@ -772,6 +800,7 @@ final class CLIRunner {
                     return self.fail(code, friendly)
                 }
                 return self.fail(code, repo == nil ? message : nil)
+            case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))

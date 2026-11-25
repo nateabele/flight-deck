@@ -50,6 +50,9 @@ final class LaunchSheetModel: ObservableObject {
         }
     }
 
+    /// What the steppers allow, for the overall cap and each pool's; `swarm.start` refuses outside it.
+    static let capRange = 1...16
+
     @Published private(set) var rows: [Row] = []
     /// The agents the Override picker offers: those enabled in the catalogs routing uses (Settings'
     /// agents), never every registered harness — an override to an agent the user turned off
@@ -305,7 +308,7 @@ struct LaunchSheet: View {
             .frame(minHeight: 220)
             if let id = editing { overrideEditor(id) }
             HStack {
-                Stepper("Agents at once: \(model.cap)", value: $model.cap, in: 1...16)
+                Stepper("Agents at once: \(model.cap)", value: $model.cap, in: LaunchSheetModel.capRange)
                     .accessibilityIdentifier("launch-cap")
                 if let line = model.etaLine {
                     Text(line)
@@ -316,7 +319,7 @@ struct LaunchSheet: View {
                     // How many of this pool's agents may run at once, under the overall cap.
                     Stepper("\(model.poolLabel(pool)): \(model.poolCaps[pool].map(String.init) ?? "—") at once",
                             value: Binding(get: { model.poolCaps[pool] ?? model.cap },
-                                           set: { model.poolCaps[pool] = $0 }), in: 1...16)
+                                           set: { model.poolCaps[pool] = $0 }), in: LaunchSheetModel.capRange)
                         .help("At most this many agents from the \(model.poolLabel(pool)) pool run at once")
                         .accessibilityIdentifier("launch-pool-cap-\(pool)")
                 }

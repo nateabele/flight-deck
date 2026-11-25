@@ -8,6 +8,13 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertEqual(try parse("ls", "--json"), CLIInvocation(command: .ls(project: nil), json: true, socket: nil))
         XCTAssertEqual(try parse("--socket", "/s", "ls").socket, "/s")
     }
+    /// `valueFlags` is a Set literal: a flag listed twice (two streams each adding `--token`) traps the first time any
+    /// verb is parsed, so one parse that uses it is the guard.
+    func testTheValueFlagTableBuilds() throws {
+        let token = UUID()
+        XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "2", "--token", token.uuidString).command,
+                       .swarm(.start(project: "app", intake: nil, cap: 2, poolCaps: nil, token: token)))
+    }
     func testNoArgumentsIsHelp() throws { XCTAssertEqual(try CLIArguments.parse([]).command, .help()) }
     func testHelpForms() throws {
         XCTAssertEqual(try parse("--help").command, .help())

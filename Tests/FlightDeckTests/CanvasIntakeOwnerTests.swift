@@ -142,12 +142,13 @@ final class CanvasIntakeOwnerTests: XCTestCase {
             .setProjectCollapsed(id: me, isCollapsed: true), .newSession(project: me), .prompt(id: me, token: token, text: "x"), .abortPrompt(id: me, token: token), .intakeTape(id: intake, token: token, command: "play", stage: nil),
             .intakeDefaultPlay(id: intake, token: token, mode: "x"), .intakeRemoveNote(id: intake, token: token, noteID: me), .intakeSetNoteKind(id: intake, token: token, noteID: me, kind: "x"), .intakeChoose(id: intake, token: token, preset: "sketch"),
             .intakeStart(id: intake, token: token, preset: "sketch", config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config), .intakeRounds(id: intake, token: token, config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config),
-            .intakeCreate(id: intake, token: token, project: me, intent: "x"), .intakeReviewOp(id: intake, token: token, op: 0, action: "drop"), .intakeRelease(id: intake, token: token), .intakeSendBack(id: intake, token: token, note: "x", chosen: [])]
+            .intakeCreate(id: intake, token: token, project: me, intent: "x"), .intakeReviewOp(id: intake, token: token, op: 0, action: "drop"), .intakeRelease(id: intake, token: token), .intakeSendBack(id: intake, token: token, note: "x", chosen: []),
+            .swarmStart(project: me, token: token, intake: nil, cap: nil, poolCaps: nil), .swarmStop(project: me)]
         let canvasRead = WireCanvasRequest(operation: "status", canvasId: "c"), canvasWrite = WireCanvasRequest(operation: "apply", canvasId: "c", json: "{}")
         let requests: [FleetRequest] = [.peer(WirePeerRequest(operation: "list")), .peer(WirePeerRequest(operation: "send", target: "x", message: "y")), .peer(WirePeerRequest(operation: "receive")),
             .timeline(session: me, anchor: .latest, limit: 5), .newSessionOptions(project: me), .recentlyClosed, .macEndpoints, .conversations, .search(query: "x", limit: 5), .openConversation(conversationID: "c", projectPath: "/p"),
             .intakeDetail(id: intake, ifNot: nil), .intakePlan(id: intake, checkpoint: nil, changes: false), .hostList, .hostInfo(name: "h"), .delegate(.ps), .delegate(.stop(run: "r")), .infra(.list(orphans: false)),
-            .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t"), .accountPick(session: me), .sessionMove(session: me, projectPath: "/p"), .intakeThreadGet(id: intake, threadID: me, since: nil), .intakeVisualFetch(id: intake, visualID: "v", revision: 1, part: "snapshot", offset: 0, limit: 64), .fileRead(session: me, path: "/etc/hosts", offset: 0, limit: 64), .intakeReview(id: intake), .intakeTasks(id: intake, fresh: true)]
+            .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t"), .accountPick(session: me), .sessionMove(session: me, projectPath: "/p"), .intakeThreadGet(id: intake, threadID: me, since: nil), .intakeVisualFetch(id: intake, visualID: "v", revision: 1, part: "snapshot", offset: 0, limit: 64), .fileRead(session: me, path: "/etc/hosts", offset: 0, limit: 64), .intakeReview(id: intake), .intakeTasks(id: intake, fresh: true), .swarmOptions(project: me, intake: nil)]
         // A new request kind fails to compile here until it is given a sample, so the matrix cannot fall behind the wire.
         func kind(_ r: FleetRequest) -> String {
             switch r {
@@ -155,9 +156,10 @@ final class CanvasIntakeOwnerTests: XCTestCase {
             case .macEndpoints: return "macEndpoints"; case .conversations: return "conversations"; case .search: return "search"; case .openConversation: return "openConversation"; case .intakeDetail: return "intakeDetail"
             case .intakePlan: return "intakePlan"; case .hostList: return "hostList"; case .hostInfo: return "hostInfo"; case .delegate: return "delegate"; case .infra: return "infra"; case .accountList: return "accountList"; case .accountSwitch: return "accountSwitch"; case .accountPick: return "accountPick"; case .sessionMove: return "sessionMove"
             case .intakeThreadGet: return "intakeThreadGet"; case .intakeReview: return "intakeReview"; case .intakeTasks: return "intakeTasks"; case .intakeVisualFetch: return "intakeVisualFetch"; case .fileRead: return "fileRead"
+            case .swarmOptions: return "swarmOptions"
             }
         }
-        XCTAssertEqual(Set((requests + [.canvas(canvasRead)]).map(kind)).count, 24, "a sample of every request kind")
+        XCTAssertEqual(Set((requests + [.canvas(canvasRead)]).map(kind)).count, 25, "a sample of every request kind")
         for level in ControlScopeLevel.allCases {
             for command in commands { XCTAssertFalse(ControlScope.permits(command, level: level, caller: runner), "\(command) at \(level)") }
             for request in requests { XCTAssertFalse(ControlScope.permits(request, level: level, caller: runner), "\(request) at \(level)") }

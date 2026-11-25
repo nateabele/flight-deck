@@ -3934,6 +3934,28 @@ appearance and applies `ArchTone` (brightness and saturation times 0.9, in HSB);
 - *Phone.* `WireIntakeDetail.arch` gates it (set by `IntakeDetailProjection`); `TimelineSegmenter.clamp(arch:)` makes `.arch(body:)`
   segments, drawn by `ArchBlockCard`. `WireIntakePlan.archTasks` (entry key to shown task ids) carries the chips, which select nothing.
 
+### Starting a swarm over the control socket (`swarm.start`, `swarm.stop`, `swarm.options`)
+
+`flightdeck swarm start P [--intake ID] [--cap N] [--pool-cap POOL=N]…`, `swarm stop P` and `swarm options P [--intake ID]`
+(`SwarmStartCommand.swift`). `swarm.start` is a `FleetCommand` (`project`, `token`, and optional `intake`, `cap`, `poolCaps`,
+each absent on the wire when the CLI took the sheet's default); `swarm.stop` the same without options; `swarm.options` is a
+`FleetRequest` answered with `WireSwarmOptions` (`SwarmControlWire.swift`). Local CLI only: the phone sends none of them, so no
+capability flag is needed and an older Mac simply never sees the ops.
+
+- *One path with the sheet.* `SwarmWireStarter` (`SwarmWireStart.swift`) builds the launch sheet's own `LaunchSheetModel` with no
+  window, `load()`s it, sets `cap` / `poolCaps` only when given, and calls its `launch()`. So the sheet's defaults (cap
+  `ProjectETA.defaultCap`, a local pool's cap = its slot count), its routing, its write-back of changed routing and its
+  refusals are the sheet's. `LaunchSheetModel.capRange` (1...16) is the steppers' range and the `bad_option` bound. The sheet has
+  no model option (a model belongs to one task's routing, its Override), so neither does the verb.
+- *Refusals* (`err` code, the CLI prints a sentence unless `--json`): `unknown_project`, `no_flight_control` (checked in
+  `FleetService` as `intake.create` does), `unknown_intake` (unknown, or another project's), `not_released`, `bad_option`,
+  `already_running` (a swarm that is not stopped, paused included), `not_ready`, `tasks_unreadable`, `no_tasks` (nothing routes),
+  `launch_failed`; `swarm.stop`: `no_swarm`. Stopping is idempotent by state.
+- *Idempotency.* The starter remembers the last 16 tokens that launched a swarm; a resend acks without a second swarm, even after
+  the first has stopped. A refusal does not burn its token. The reply comes once the swarm has started, as `intake.release`'s does.
+- *Scope.* `swarm.start` / `swarm.stop` are `ControlScope` writes of the project (`.full` or a human shell only, never a runner);
+  `swarm.options` only reads.
+
 ### Blocked swarm tasks (`BlockerForm`, `SwarmService.blockers(project:)`, `BlockedSection`)
 
 A swarm agent that cannot go on writes one `BLOCKED: <reason>` line and stops (`TaskPrompt`). When a person can unblock it
