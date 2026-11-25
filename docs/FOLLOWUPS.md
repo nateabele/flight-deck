@@ -3613,8 +3613,8 @@ capability assertion (`DelegationRouterTests`) was updated but needs Docker to r
     apply), then the slot directory's mtime, and that time becomes its marker. A checkout that
     was leased often but rarely re-applied (the same snapshot run again and again) reads older
     than it is on that first pass and may go a little early; the next run rebuilds it.
-  - **The TTL is not configurable** outside the `Workspace` initializer: no `delegate.toml` or
-    hostd flag sets it, and every host uses 3 days.
+  - **The TTL is configurable only per host** (2026-11-08): `FLIGHTDECK_CHECKOUT_IDLE_MINUTES` in
+    hostd's environment (default 30 minutes, was 3 days); no `delegate.toml` key sets it.
   - **The high-water pass deletes idle checkouts a user may still want warm** (a big
     DerivedData) when the disk is tight, oldest first. It never deletes a leased slot, so a
     disk filled by a single running build stays full until that run ends.

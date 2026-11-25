@@ -22,7 +22,8 @@ final class CheckoutRetentionTests: XCTestCase {
     static let plenty: @Sendable (URL) -> VolumeSpace? = { _ in VolumeSpace(available: 1 << 50, total: 1 << 50) }
 
     func makeStore(clock: Clock, freeSpace: @escaping @Sendable (URL) -> VolumeSpace? = CheckoutRetentionTests.plenty) -> Workspace {
-        Workspace(root: TempRepo.scratch(), poolSize: 1, checkoutIdleTTL: 3 * day, clock: { clock.now }, freeSpace: freeSpace)
+        Workspace(root: TempRepo.scratch(), poolSize: 1, checkoutIdleTTL: 3 * day,
+                  snapshotTTL: 30 * day, clock: { clock.now }, freeSpace: freeSpace)
     }
 
     /// A repo of its own, so each slot below is a different store and worktree.

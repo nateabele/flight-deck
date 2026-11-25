@@ -29,8 +29,12 @@ public struct RunSpec: Codable, Sendable, Equatable {
     /// the slot, because the next run in that slot would otherwise overwrite them before the
     /// controller asks with `run.artifacts`.
     public var fetch: [String]
-    /// The recipe's `pool`: this worktree's checkout slots (§4.6); nil for the default of 2.
+    /// The recipe's `pool`: this worktree's checkout slots (§4.6); nil for the host's
+    /// maximum (10 unless `FLIGHTDECK_MAX_CHECKOUTS` on the host says otherwise).
     public var pool: Int?
+    /// `--lane N`: run in the worktree's checkout `<wt-key>-N`, alone, waiting while that lane is
+    /// busy; nil takes any free checkout.
+    public var lane: Int?
     /// For a service: seconds with no controller connected before the host runs `down`
     /// itself (§6.2, default 30 min); nil for the host default.
     public var orphanTimeout: Int?
@@ -45,7 +49,7 @@ public struct RunSpec: Codable, Sendable, Equatable {
 
     public init(command: String, subdir: String, env: [String: String], pty: Bool, screen: Bool,
                 service: Bool, downCommand: String?, ports: [PortMapping], ptySize: TerminalSize? = nil,
-                fetch: [String] = [], pool: Int? = nil, orphanTimeout: Int? = nil,
+                fetch: [String] = [], pool: Int? = nil, lane: Int? = nil, orphanTimeout: Int? = nil,
                 argv: [String]? = nil, argvPrefix: String? = nil) {
         self.command = command
         self.subdir = subdir
@@ -58,6 +62,7 @@ public struct RunSpec: Codable, Sendable, Equatable {
         self.ptySize = ptySize
         self.fetch = fetch
         self.pool = pool
+        self.lane = lane
         self.orphanTimeout = orphanTimeout
         self.argv = argv
         self.argvPrefix = argvPrefix
@@ -77,6 +82,7 @@ public struct RunSpec: Codable, Sendable, Equatable {
         case ptySize = "ptySize"
         case fetch = "fetch"
         case pool = "pool"
+        case lane = "lane"
         case orphanTimeout = "orphanTimeout"
         case argv = "argv"
         case argvPrefix = "argvPrefix"
@@ -97,6 +103,7 @@ public struct RunSpec: Codable, Sendable, Equatable {
                   ptySize: try c.decodeIfPresent(TerminalSize.self, forKey: .ptySize),
                   fetch: try c.decodeIfPresent([String].self, forKey: .fetch) ?? [],
                   pool: try c.decodeIfPresent(Int.self, forKey: .pool),
+                  lane: try c.decodeIfPresent(Int.self, forKey: .lane),
                   orphanTimeout: try c.decodeIfPresent(Int.self, forKey: .orphanTimeout),
                   argv: try c.decodeIfPresent([String].self, forKey: .argv),
                   argvPrefix: try c.decodeIfPresent(String.self, forKey: .argvPrefix))
