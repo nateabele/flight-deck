@@ -43,7 +43,9 @@ public struct IntakeCommand: Equatable {
     public enum Verb: Equatable {
         case ls(project: String?)
         case show(intake: String, view: View)
-        case create(project: String, intent: String)
+        /// `allowNamedPaths` is `--allow-named-paths`: the resubmission after the Mac refused files the intent names
+        /// outside the project (`named_paths_outside`).
+        case create(project: String, intent: String, allowNamedPaths: Bool = false)
         case wait(intake: String, states: [String], attention: Bool, timeout: TimeInterval?)
         case release(intake: String)
         case sendBack(intake: String, note: String?, chosen: [String])
@@ -174,12 +176,17 @@ enum IntakeArguments {
             // Every remaining word is the intent, so `intake create P -- fix the login` needs no quotes.
             var words: [String] = []
             while let word = c.optionalPositional() { words.append(word) }
-            try flags(sub) { _, _ in false }
+            var allowNamedPaths = false
+            try flags(sub) { flag, _ in
+                guard flag == "--allow-named-paths" else { return false }
+                allowNamedPaths = true
+                return true
+            }
             let intent = words.joined(separator: " ")
             guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw CLIUsageError("intake create: missing the intent (flightdeck intake create P -- \"what you want done\")")
             }
-            return .create(project: project, intent: intent)
+            return .create(project: project, intent: intent, allowNamedPaths: allowNamedPaths)
 
         case "wait":
             let id = try intake(sub)

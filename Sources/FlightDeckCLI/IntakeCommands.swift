@@ -49,7 +49,7 @@ final class IntakeCommandRunner {
         switch command.verb {
         case .ls(let project): list(project)
         case .show(let name, let view): show(name, view)
-        case .create(let project, let intent): create(project, intent)
+        case .create(let project, let intent, let allowNamedPaths): create(project, intent, allowNamedPaths: allowNamedPaths)
         case .wait(let name, let states, let attention, let timeout): wait(name, states, attention, timeout)
         case .release(let name): release(name)
         case .sendBack(let name, let note, let chosen): sendBack(name, note: note ?? "", chosen: chosen)
@@ -116,7 +116,7 @@ final class IntakeCommandRunner {
 
     // MARK: Create and wait
 
-    private func create(_ projectName: String, _ intent: String) {
+    private func create(_ projectName: String, _ intent: String, allowNamedPaths: Bool) {
         guard let project = project(projectName) else { return }
         // `intakes` is nil while Flight Control is off for the project, whatever the Mac can do.
         guard project.intakes != nil else { return fail(IntakeRefusal.sentence(code: "no_flight_control", message: nil, project: project.name), code: "no_flight_control") }
@@ -124,7 +124,7 @@ final class IntakeCommandRunner {
             return fail("This Flight Deck is too old to start intakes from the command line. Update it.", code: "unsupported")
         }
         let id = UUID()
-        act(.intakeCreate(id: id, token: commandToken, project: project.id, intent: intent), then: {
+        act(.intakeCreate(id: id, token: commandToken, project: project.id, intent: intent, allowNamedPaths: allowNamedPaths), then: {
             self.hooks.out(self.wantsJSON ? CLIOutput.json(IntakeOutput.Created(id: id, project: project.id)) : id.uuidString)
             self.finish(0)
         })

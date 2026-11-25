@@ -37,7 +37,7 @@ enum RawHelp {
         Entry(op: "project.collapse", fields: "id isCollapsed", verb: "collapse"),
         Entry(op: "plan.annotate", fields: "id token call text [block]", verb: "plan annotate"),
         Entry(op: "plan.resolve", fields: "id token call approve [feedback voice]", verb: "plan approve"),
-        Entry(op: "intake.create", fields: "id token project intent", verb: "intake create"),
+        Entry(op: "intake.create", fields: "id token project intent [allowNamedPaths]", verb: "intake create"),
         Entry(op: "intake.tape", fields: "id token command [stage]", verb: "intake tape"),
         Entry(op: "intake.defaultPlay", fields: "id token mode", verb: "intake default-play"),
         Entry(op: "intake.retry", fields: "id token", verb: "intake retry"),

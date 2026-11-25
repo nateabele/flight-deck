@@ -149,13 +149,33 @@ final class IntakeCommandsTests: XCTestCase {
         let token = UUID()
         let (_, t) = run("intake", "create", "app", "--token", token.uuidString, "--", "fix", "the", "login", isTTY: true)
         let (cid, command) = try XCTUnwrap(sentCommand(t))
-        guard case .intakeCreate(let id, let sentToken, let project, let intent) = command else { return XCTFail("\(command)") }
+        guard case .intakeCreate(let id, let sentToken, let project, let intent, let allow) = command else { return XCTFail("\(command)") }
+        XCTAssertFalse(allow, "outside paths are not granted unless asked for")
         XCTAssertEqual(project, projectID)
         XCTAssertEqual(intent, "fix the login")
         XCTAssertEqual(sentToken, token, "--token is the idempotency key")
         t.push(.ack(cid: cid))
         XCTAssertEqual(code, 0)
         XCTAssertEqual(stdout, id.uuidString)
+    }
+
+    func testAllowNamedPathsIsSentAndAMacRefusalIsPrintedAsItCame() throws {
+        XCTAssertEqual(try CLIArguments.parse(["intake", "create", "app", "--allow-named-paths", "--", "read", "/etc/hosts"]).command,
+                       .intake(IntakeCommand(.create(project: "app", intent: "read /etc/hosts", allowNamedPaths: true), token: nil)))
+        let (_, t) = run("intake", "create", "app", "--allow-named-paths", "--", "read", "/etc/hosts")
+        let (cid, command) = try XCTUnwrap(sentCommand(t))
+        guard case .intakeCreate(_, _, _, _, let allow) = command else { return XCTFail("\(command)") }
+        XCTAssertTrue(allow)
+        // Without the flag the Mac lists the paths and names the flag; that sentence is the whole refusal.
+        let message = "This request names paths outside the project: /etc/hosts. Resubmit with --allow-named-paths to let planning read these paths read-only."
+        out = []; err = []; code = nil
+        let (_, u) = run("intake", "create", "app", "--", "read", "/etc/hosts")
+        let (refusedCid, refused) = try XCTUnwrap(sentCommand(u))
+        guard case .intakeCreate(_, _, _, _, false) = refused else { return XCTFail("\(refused)") }
+        u.push(.err(cid: refusedCid, code: "named_paths_outside", message: message))
+        XCTAssertEqual(code, 1)
+        XCTAssertEqual(stderr, "flightdeck: " + message)
+        _ = cid
     }
 
     func testCreateSaysWhenFlightControlIsOff() {

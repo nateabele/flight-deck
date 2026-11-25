@@ -134,7 +134,7 @@ enum ControlScope {
              .intakeReviewEdit(let id, _, _, _, _, _), .intakeDiscard(let id, _), .intakeArchive(let id, _, _), .intakeUnarchive(let id, _),
              .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
             return .intake(id)
-        case .intakeCreate(_, _, let project, _), .swarmPause(let project), .swarmResume(let project),
+        case .intakeCreate(_, _, let project, _, _), .swarmPause(let project), .swarmResume(let project),
              .swarmStart(let project, _, _, _, _), .swarmStop(let project), .setFlightControl(let project, _):
             // A new intake has no project yet; the one it is created in is the target.
             return .project(project)
