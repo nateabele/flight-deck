@@ -1071,29 +1071,83 @@ final class IntakeService: ObservableObject {
     /// `id` is the phone's own when the intake starts there (`phoneCreate`); the Mac's button
     /// leaves it to mint one.
     ///
+    /// Why a capture was refused, and with what to show: nothing is created.
+    enum CaptureRefusal: Equatable {
+        /// The request names existing files outside the project; resubmit with the approved list.
+        case outside([String])
+        /// It names paths that are never shared (credentials, Flight Deck's own data), approved or not.
+        case denied([NamedPaths.Denial])
+        /// It names paths that could not be looked at in time.
+        case unchecked([String])
+
+        var code: String {
+            switch self {
+            case .outside: NamedPaths.refusalCode
+            case .denied: NamedPaths.deniedCode
+            case .unchecked: NamedPaths.uncheckedCode
+            }
+        }
+
+        /// The sentence, ending in the paths as a JSON line (`NamedPaths.paths(inMessage:)`).
+        var message: String {
+            switch self {
+            case .outside(let paths): NamedPaths.refusalMessage(paths)
+            case .denied(let denials): NamedPaths.deniedMessage(denials)
+            case .unchecked(let paths): NamedPaths.uncheckedMessage(paths)
+            }
+        }
+    }
+
     /// The one capture every creator goes through (the Mac's Triage, the phone, the CLI). A request
-    /// that names existing files outside the project is refused, creating nothing, unless
-    /// `allowNamedPaths`: the paths come back so the caller can show them, and with the grant they
-    /// are kept on the intake for every planning seat to read, read-only. Empty when it was taken.
+    /// that names existing files outside the project is refused, creating nothing, unless the
+    /// approved list covers them: `allowedNamedPaths` is the list the person was shown, and a path
+    /// is granted only when it is both in that list and in what the request names NOW, so a path
+    /// that has appeared since is refused again. Granted paths are kept on the intake for every
+    /// planning seat to read, read-only. Paths that are never shared (`NamedPaths.denial`) are
+    /// refused whatever was approved. `enforcesNamedPaths` is false for a client too old to be told:
+    /// it creates the intake with no grant, as it always did. `detection` is the check made off the
+    /// main actor (`NamedPaths.checkBounded`); without one it is made here, within the same bound.
+    /// Nil when the intake was taken.
     @discardableResult
-    func capture(intent: String, project: String, id: UUID = UUID(), allowNamedPaths: Bool = false) -> [String] {
-        guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let outside = namedPathsOutside(intent: intent, project: project)
-        guard outside.isEmpty || allowNamedPaths else { return outside }
+    func capture(intent: String, project: String, id: UUID = UUID(), allowedNamedPaths: [String]? = nil,
+                 enforcesNamedPaths: Bool = true, detection: NamedPaths.Detection? = nil) -> CaptureRefusal? {
+        guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let found = detection ?? namedPaths(intent: intent, project: project)
+        var granted: [String] = []
+        if enforcesNamedPaths {
+            if !found.denied.isEmpty { return .denied(found.denied) }
+            if !found.unchecked.isEmpty { return .unchecked(found.unchecked) }
+            if !found.outside.isEmpty {
+                let approved = Set(allowedNamedPaths ?? [])
+                guard found.outside.allSatisfy(approved.contains) else { return .outside(found.outside) }
+                granted = found.outside
+            }
+        }
         var intake = Intake(projectPath: Self.projectKey(project), intent: intent, createdAt: now(), id: id)
-        intake.namedPaths = outside
+        intake.namedPaths = granted
         save(intake)
         requestTitle(intake.id)
         // The start of an intake is when the model menus are refreshed (and what they list is
         // re-read from each CLI); off the main actor, so triage never waits on it.
         if modelRefresher != nil { recheckAgents() }
         start(intake.id) { await $0.runTriage(intake.id, turn: .initial) }
-        return []
+        return nil
     }
 
-    /// The existing files and folders `intent` names outside `project`.
+    /// What `intent` names outside `project`, checked here. Tests and anything already off the main
+    /// actor; the Mac's own entry points use `checkNamedPaths`.
+    func namedPaths(intent: String, project: String) -> NamedPaths.Detection {
+        NamedPaths.check(intent: intent, project: project)
+    }
+
+    /// The same, off the main actor and within a bound (see `NamedPaths.checkBounded`).
+    nonisolated func checkNamedPaths(intent: String, project: String) async -> NamedPaths.Detection {
+        await NamedPaths.checkBounded(intent: intent, project: project)
+    }
+
+    /// The existing, grantable files and folders `intent` names outside `project`.
     func namedPathsOutside(intent: String, project: String) -> [String] {
-        NamedPaths.outside(intent: intent, project: project)
+        namedPaths(intent: intent, project: project).outside
     }
 
     /// Why `answer(_:structured:)` took nothing. The raw values are the wire codes the phone gets.
@@ -1416,8 +1470,17 @@ final class IntakeService: ObservableObject {
     /// applied twice (a retry after a lost ack must not queue a second Step). Last 16 kept.
     /// This and the helpers below are internal, not private, so the phone's thread ops
     /// (`IntakeService+PhoneThreads`) share one token memory and one refusal log with these.
-    var phoneTokens: [UUID: [UUID]] = [:]
+    ///
+    /// A token belongs to one op: the memory is keyed by (token, the op's own function), so a client
+    /// that reuses one token for two different ops on an intake does not have the second acked unapplied.
+    var phoneTokens: [UUID: [PhoneToken]] = [:]
     static let maxRememberedPhoneTokens = 16
+
+    struct PhoneToken: Hashable {
+        let token: UUID
+        /// The accepting op (its function name at the call site).
+        let op: String
+    }
 
     /// Each intake's review edits, newest last (`IntakeService+ReviewEdits`): what `intake.reviewEdit`
     /// undoes. The window's undo manager keeps its own steps; this is the one a socket can reach.
@@ -1452,15 +1515,15 @@ final class IntakeService: ObservableObject {
     /// Whether `token` was already accepted for `id`. Checked BEFORE validating: a retry after
     /// a lost ack meets the state its first delivery changed — the note it removed is gone, the
     /// tape it paused is paused — and validating that would refuse a command that in fact landed.
-    func alreadyAccepted(_ token: UUID, for id: UUID) -> Bool {
-        phoneTokens[id]?.contains(token) == true
+    func alreadyAccepted(_ token: UUID, for id: UUID, op: String = #function) -> Bool {
+        phoneTokens[id]?.contains(PhoneToken(token: token, op: op)) == true
     }
 
     /// Remembers `token` as accepted — only once the command passed validation, so a refusal
     /// does not burn the token and a corrected retry with the same one still applies.
-    func accept(_ token: UUID, for id: UUID) {
+    func accept(_ token: UUID, for id: UUID, op: String = #function) {
         var seen = phoneTokens[id, default: []]
-        seen.append(token)
+        seen.append(PhoneToken(token: token, op: op))
         if seen.count > Self.maxRememberedPhoneTokens { seen.removeFirst(seen.count - Self.maxRememberedPhoneTokens) }
         phoneTokens[id] = seen
     }
@@ -1601,13 +1664,24 @@ final class IntakeService: ObservableObject {
     /// token, since a phone that restarted between the two sends a new one; it never overwrites
     /// the intake already there.
     /// A request naming files outside the project is refused as `named_paths_outside` and creates
-    /// nothing, neither the intake nor the token's acceptance: the phone's resubmission under the
-    /// same id (with `allowNamedPaths`) is a first create.
-    func phoneCreate(_ id: UUID, token: UUID, project: String, intent: String, allowNamedPaths: Bool = false) -> String? {
+    /// nothing, neither the intake nor the token's acceptance: the resubmission under the same id
+    /// (with the approved list) is a first create. Only a client that claims `FleetCapability.namedPaths`
+    /// is refused this way; any other creates the intake with no grant.
+    func phoneCreate(_ id: UUID, token: UUID, project: String, intent: String, allowedNamedPaths: [String]? = nil,
+                     enforcesNamedPaths: Bool = true, detection: NamedPaths.Detection? = nil) -> String? {
+        phoneCreateRefusal(id, token: token, project: project, intent: intent, allowedNamedPaths: allowedNamedPaths,
+                           enforcesNamedPaths: enforcesNamedPaths, detection: detection)?.code
+    }
+
+    /// `phoneCreate` with the refusal's sentence, for the frame that carries it.
+    func phoneCreateRefusal(_ id: UUID, token: UUID, project: String, intent: String, allowedNamedPaths: [String]? = nil,
+                            enforcesNamedPaths: Bool = true, detection: NamedPaths.Detection? = nil) -> (code: String, message: String?)? {
         if alreadyAccepted(token, for: id) || intake(id) != nil { return nil }
-        guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return refuse("empty_intent", id) }
-        guard capture(intent: intent, project: project, id: id, allowNamedPaths: allowNamedPaths).isEmpty
-        else { return refuse(NamedPaths.refusalCode, id) }
+        guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (refuse("empty_intent", id), nil) }
+        if let refusal = capture(intent: intent, project: project, id: id, allowedNamedPaths: allowedNamedPaths,
+                                 enforcesNamedPaths: enforcesNamedPaths, detection: detection) {
+            return (refuse(refusal.code, id), refusal.message)
+        }
         accept(token, for: id)
         return nil
     }
@@ -2476,11 +2550,34 @@ final class IntakeService: ObservableObject {
     /// Applies one step's change to the review's edit state, or its inverse, leaving every other
     /// edit as it is (`ReviewDelta`). False, changing nothing, when review is over, the plan is a
     /// later round than the step's, or a later edit touched what the step changed.
+    ///
+    /// A step that applies cleanly can still be wrong over later edits (undoing "remove B->A" after a
+    /// link A->B closes a cycle), so the result is validated against the triage graph as
+    /// `ReviewAmendments.addEdge` does: a new validation error or a duplicate edge refuses it.
     @discardableResult
     func applyReviewDelta(_ id: UUID, round: ChangeSet, _ delta: ReviewDelta, undo: Bool) -> Bool {
-        guard var i = intake(id), i.state == .review, i.changeSet == round, delta.apply(to: &i, undo: undo) else { return false }
+        guard let current = intake(id), current.state == .review, current.changeSet == round else { return false }
+        var i = current
+        guard delta.apply(to: &i, undo: undo) else { return false }
+        if let graph = triageGraph(id) {
+            let before = Self.reviewProblems(current, graph: graph), after = Self.reviewProblems(i, graph: graph)
+            guard after.duplicateEdges <= before.duplicateEdges,
+                  !after.errors.contains(where: { !before.errors.contains($0) }) else { return false }
+        }
         save(i)
         return true
+    }
+
+    /// What the plan's own checks say about the amended review, and how many edges it holds twice.
+    private static func reviewProblems(_ i: Intake, graph: GraphSnapshot) -> (errors: [ValidationError], duplicateEdges: Int) {
+        guard let cs = i.changeSet else { return ([], 0) }
+        let amended = ReviewAmendments(base: cs, patch: i.reviewPatch, drops: i.reviewDrops).amended
+        let ops = amended.ops
+        let errors: [ValidationError] = if case .failure(let f) = ChangeSetValidator.validate(amended, against: graph) { f.errors } else { [] }
+        var seen: [ChangeOp] = []
+        var duplicates = 0
+        for op in ops { if case .addEdge = op { if seen.contains(op) { duplicates += 1 } else { seen.append(op) } } }
+        return (errors, duplicates)
     }
 
     // MARK: - Send back
@@ -3165,6 +3262,11 @@ final class IntakeService: ObservableObject {
     /// Puts an intake in a state only a live run reaches: launch recovery turns a stored
     /// `.releasing` into `.interrupted`, so a test cannot load one.
     func setStateForTesting(_ id: UUID, _ state: IntakeState) { mutate(id) { $0.state = state } }
+
+    /// Stands in for a new round coming back to review: the plan is replaced and the edits over the old one are gone.
+    func replaceReviewRoundForTesting(_ id: UUID, _ changeSet: ChangeSet) {
+        mutate(id) { $0.changeSet = changeSet; $0.reviewPatch = nil }
+    }
 
     // MARK: - Title
 

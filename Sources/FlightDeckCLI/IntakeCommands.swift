@@ -124,10 +124,27 @@ final class IntakeCommandRunner {
             return fail("This Flight Deck is too old to start intakes from the command line. Update it.", code: "unsupported")
         }
         let id = UUID()
-        act(.intakeCreate(id: id, token: commandToken, project: project.id, intent: intent, allowNamedPaths: allowNamedPaths), then: {
+        let created = {
             self.hooks.out(self.wantsJSON ? CLIOutput.json(IntakeOutput.Created(id: id, project: project.id)) : id.uuidString)
             self.finish(0)
-        })
+        }
+        // Always sent without a grant first: what is granted is the list the Mac showed, not a blanket yes.
+        func send(token: UUID, allowed: [String]?) {
+            act(.intakeCreate(id: id, token: token, project: project.id, intent: intent, allowedNamedPaths: allowed), then: created, onRefusal: { code, message in
+                guard [NamedPathsRefusal.code, NamedPathsRefusal.deniedCode, NamedPathsRefusal.uncheckedCode].contains(code) else { return false }
+                let paths = NamedPathsRefusal.paths(inMessage: message ?? "")
+                guard allowed == nil, allowNamedPaths, code == NamedPathsRefusal.code, let paths, !paths.isEmpty else {
+                    // The Mac's own sentence: the paths, and what to do about them. Its machine-readable last line is not for people.
+                    self.fail(NamedPathsRefusal.sentence(ofMessage: message ?? IntakeRefusal.sentence(code: code, message: nil)), code: code)
+                    return true
+                }
+                self.hooks.err("flightdeck: Granting read-only access to: " + paths.joined(separator: ", "))
+                // The refusal created nothing, so the same id is reused; the token is a fresh one.
+                send(token: UUID(), allowed: paths)
+                return true
+            })
+        }
+        send(token: commandToken, allowed: nil)
     }
 
     /// Event-driven off the same stream `flightdeck wait` reads: every event and snapshot

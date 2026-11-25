@@ -15,7 +15,8 @@ public enum LifecycleCommand: Equatable {
     /// against it (`intake archived P` lists the ids).
     case unarchive(id: UUID, token: UUID?)
     /// `project` as typed, resolved by the runner against the fleet's projects.
-    case flightControl(project: String, enabled: Bool)
+    /// `confirmed` is `--yes`, for `off` only: it drains the swarm and releases its claims, so it asks first.
+    case flightControl(project: String, enabled: Bool, confirmed: Bool = false)
     /// `intake archived P`: the project's archived intakes, a read. `project` as typed.
     case archived(project: String)
 }
@@ -59,11 +60,14 @@ enum LifecycleArguments {
         guard sub == "flight-control" else { throw CLIUsageError("project: unknown subcommand \"\(sub)\"") }
         let project = try c.requirePositional("project flight-control: missing project")
         let state = try c.requirePositional("project flight-control: missing on or off")
-        switch state {
-        case "on": return .lifecycle(.flightControl(project: project, enabled: true))
-        case "off": return .lifecycle(.flightControl(project: project, enabled: false))
-        default: throw CLIUsageError("project flight-control: expected on or off, got \"\(state)\"")
+        guard state == "on" || state == "off" else { throw CLIUsageError("project flight-control: expected on or off, got \"\(state)\"") }
+        var confirmed = false
+        while let flag = c.nextFlag() {
+            guard flag == "--yes", state == "off" else { throw CLIArguments.Cursor.unknownFlag(flag, in: "project flight-control") }
+            confirmed = true
         }
+        try c.end(verb: "project flight-control")
+        return .lifecycle(.flightControl(project: project, enabled: state == "on", confirmed: confirmed))
     }
 }
 
@@ -98,6 +102,9 @@ final class LifecycleCommandRunner {
         self.hooks = hooks
     }
 
+    /// The desktop's own confirmation text for Turn Off (`ProjectHeaderRow`).
+    static let turnOffWarning = "Turn off Flight Control for this project? The swarm drains and stops, tasks it claimed go back to open, agents' file reservations are released, and Flight Deck stops watching. Hooks, AGENTS.md and the task data stay as they are."
+
     func start() {
         switch command {
         case .discard(let name, let confirmed, let token):
@@ -124,8 +131,12 @@ final class LifecycleCommandRunner {
             }
         case .unarchive(let id, let token):
             send(.intakeUnarchive(id: id, token: token ?? hooks.newToken()))
-        case .flightControl(let token, let enabled):
+        case .flightControl(let token, let enabled, let confirmed):
             guard let project = hooks.resolveProject(token) else { return }
+            if !enabled, !confirmed, !hooks.confirm(Self.turnOffWarning) {
+                hooks.err("flightdeck: Flight Control not turned off: pass --yes to turn it off without being asked")
+                return hooks.finish(2)
+            }
             send(.setFlightControl(project: project, enabled: enabled))
         case .archived:
             break // a read: `CLIRunner` sends it, there is nothing to confirm or word

@@ -10,6 +10,10 @@ final class CLIArgumentsTests: XCTestCase {
     }
     /// `valueFlags` is a Set literal: a flag listed twice (two streams each adding `--token`) traps the first time any
     /// verb is parsed, so one parse that uses it is the guard.
+    func testNoValueFlagIsListedTwice() {
+        let dupes = Dictionary(grouping: CLIArguments.valueFlagList, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+        XCTAssertEqual(dupes, [], "a flag listed twice in valueFlagList")
+    }
     func testTheValueFlagTableBuilds() throws {
         let token = UUID()
         XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "2", "--token", token.uuidString).command,

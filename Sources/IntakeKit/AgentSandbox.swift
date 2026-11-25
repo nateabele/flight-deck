@@ -323,10 +323,10 @@ public struct AgentSandbox: Sendable {
                                          cwd: Self.real(cwd.path))
         for folder in runtime.prepare { try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
 
-        var readFolders = policy.readable.map { Self.real($0.path) } + runtime.readFolders
+        var readFolders = NamedPaths.grantable(urls: policy.readable).map { Self.real($0.path) } + runtime.readFolders
         readFolders += readFolders.compactMap(Self.commonGitFolder)
         let writeFolders = policy.writable.map { Self.real($0.path) }
-        let readFiles = runtime.readFiles + policy.readableFiles.map { Self.real($0.path) }
+        let readFiles = runtime.readFiles + NamedPaths.grantable(urls: policy.readableFiles).map { Self.real($0.path) }
         let granted = [scratch.path] + readFolders + readFiles + writeFolders + runtime.agentReadFolders
             + runtime.agentReadFiles + runtime.agentWriteFolders + runtime.agentWriteFiles
         let plan = AgentSandboxPlan(homeDir: home, userVarDir: Self.userVarFolder(), scratch: scratch.path,

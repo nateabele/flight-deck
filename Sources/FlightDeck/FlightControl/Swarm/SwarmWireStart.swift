@@ -14,8 +14,16 @@ final class SwarmWireStarter {
     private let onLaunched: (UUID, SwarmRecord) -> Void
     /// Tokens already started, newest last: a repeat is acked without a second swarm (a retry after
     /// a lost ack). Only a launched swarm burns its token, so a refusal can be retried corrected.
-    private var started: [UUID] = []
+    /// A token is one project's: the same token for another project is another start.
+    private var started: [Key] = []
+    /// Starts still loading, so a retry that arrives meanwhile gets that start's answer, not `already_running`.
+    private var inFlight: [Key: Task<String?, Never>] = [:]
     private static let maxRememberedTokens = 16
+
+    private struct Key: Hashable {
+        let project: String
+        let token: UUID
+    }
 
     init(service: SwarmService, intake: @escaping (UUID) -> Intake?, onLaunched: @escaping (UUID, SwarmRecord) -> Void) {
         self.service = service; self.intake = intake; self.onLaunched = onLaunched
@@ -23,7 +31,18 @@ final class SwarmWireStarter {
 
     /// The refusal code, or nil once the swarm is running (or `token` already started one).
     func start(project: String, token: UUID, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?) async -> String? {
-        if started.contains(token) { return nil }
+        let key = Key(project: project, token: token)
+        if started.contains(key) { return nil }
+        if let running = inFlight[key] { return await running.value }
+        let task = Task { await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps) }
+        inFlight[key] = task
+        let answer = await task.value
+        inFlight[key] = nil
+        return answer
+    }
+
+    private func launch(_ key: Key, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?) async -> String? {
+        let project = key.project
         let poolCaps = poolCaps ?? [:]
         guard cap.map(LaunchSheetModel.capRange.contains) ?? true,
               poolCaps.values.allSatisfy(LaunchSheetModel.capRange.contains) else { return "bad_option" }
@@ -47,7 +66,7 @@ final class SwarmWireStarter {
         guard let record = await model.launch() else {
             return model.existing != nil ? "already_running" : "launch_failed"
         }
-        started.append(token)
+        started.append(key)
         if started.count > Self.maxRememberedTokens { started.removeFirst(started.count - Self.maxRememberedTokens) }
         if let intakeID { onLaunched(intakeID, record) }
         return nil

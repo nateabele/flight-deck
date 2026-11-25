@@ -105,6 +105,17 @@ final class IntakeLifecycleServiceTests: XCTestCase {
         XCTAssertEqual(svc.phoneDiscard(busy.id, token: refused), "release_in_progress", "a refusal does not burn its token")
     }
 
+    /// A token is one op's: archive then unarchive under the same token applies both.
+    func testATokenIsRememberedPerOp() async throws {
+        let i = try seed(.shaping)
+        let svc = await makeService()
+        let token = UUID()
+        XCTAssertNil(svc.phoneArchive(i.id, token: token))
+        XCTAssertTrue(svc.isArchived(i.id))
+        XCTAssertNil(svc.phoneUnarchive(i.id, token: token))
+        XCTAssertFalse(svc.isArchived(i.id), "the unarchive was applied, not acked as the archive's replay")
+    }
+
     func testArchiveWorksInAnyStateButReleasingAndDiscarded() async throws {
         for state in Self.discardable + [.shaping, .released, .partiallyReleased] {
             let i = try seed(state)

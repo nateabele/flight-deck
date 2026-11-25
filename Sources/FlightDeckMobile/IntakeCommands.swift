@@ -84,6 +84,8 @@ enum CommandCopy {
                 let paths = NamedPathsRefusal.paths(in: code) ?? []
                 return "This request names files outside the project:\n" + paths.map { "• \($0)" }.joined(separator: "\n")
                     + "\nAllow your Mac's planning agents to read them? It is read-only."
+            case _ where NamedPathsRefusal.sentence(in: code) != nil: return NamedPathsRefusal.sentence(in: code) ?? ""
+            case NamedPathsRefusal.deniedCode, NamedPathsRefusal.uncheckedCode: return "Your Mac wouldn't share the files this request names."
             case _ where code.hasPrefix(RoundsRefusal.prefix): return String(code.dropFirst(RoundsRefusal.prefix.count))
             default: return "Your Mac wouldn't do that (\(code))."
             }

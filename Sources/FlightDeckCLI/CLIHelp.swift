@@ -732,8 +732,9 @@ public enum CLIHelp {
                     Starts a Flight Control intake in project P and prints its id. Triage begins at
                     once, as with the Triage button. Refused with a sentence when Flight Control is
                     off for P or this Flight Deck cannot start one from here. When the intent names
-                    files or folders outside the project, nothing is started: the refusal lists them,
-                    and running again with --allow-named-paths lets planning read them, read-only.
+                    files or folders outside the project, nothing is started: the refusal lists them. With
+                    --allow-named-paths the command prints the list it was shown and runs again, granting
+                    planning read-only access to exactly those. Credentials (~/.ssh, ~/.aws, …) are never granted.
                     """,
                     arguments: [projectArg, ("INTENT", "the outcome, as typed; the words after -- need no quotes")],
                     options: [("--allow-named-paths", "let planning read the outside paths the intent names, read-only")],
@@ -1060,15 +1061,17 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "project flight-control", summary: "turn Flight Control on or off for a project",
-                    usage: ["flightdeck project flight-control P on|off"],
+                    usage: ["flightdeck project flight-control P on", "flightdeck project flight-control P off [--yes]"],
                     about: """
                     Does what the project's menu does. on installs the Agent Mail commit guard and the task sync hook \
                     (and, for a project with no task workspace yet, initializes one, writing AGENTS.md), then marks the \
                     project enabled; it can take a while. off drains and stops the swarm, hands back its claims and \
-                    reservations and stops watching; the repo is not edited. Already in that state is not an error. \
-                    Without it, intake creation is refused.
+                    reservations and stops watching; the repo is not edited, and it asks first (--yes answers; required \
+                    without a terminal, where it otherwise exits 2 and changes nothing). Already in that state is \
+                    not an error. Without Flight Control, intake creation is refused.
                     """,
                     arguments: [projectArg, ("on|off", "the state to put it in")],
+                    options: [("--yes", "for off: do not ask")],
                     examples: ["flightdeck project flight-control . on"]
                 ),
             ]

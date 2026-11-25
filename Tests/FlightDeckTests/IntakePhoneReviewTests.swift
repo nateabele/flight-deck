@@ -642,4 +642,63 @@ final class IntakePhoneReviewTests: XCTestCase {
         XCTAssertNil(edit(svc, id, "undo"))
         XCTAssertEqual(title(svc, id), "FromWindow", "its own undo puts back what it found")
     }
+
+    // MARK: - undo and redo are validated over later edits
+
+    private func noProblems(_ svc: IntakeService, _ id: UUID) -> Bool {
+        guard let am = svc.amendments(id), let graph = svc.triageGraph(id) else { return false }
+        if case .failure = ChangeSetValidator.validate(am.amended, against: graph) { return false }
+        return true
+    }
+
+    /// The window removes n2 -> n1, the socket links n1 -> n2, and the window's cmd-Z of the first would
+    /// put n2 -> n1 back: a cycle. It does nothing, and the step stays.
+    func testAWindowUndoThatWouldCloseACycleIsRefused() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        TaskEditActions(service: svc, intakeID: id, undo: undo).removeEdge(2)
+        XCTAssertNil(edit(svc, id, "link", task: "new:n1", other: "new:n2"))
+        let first = try XCTUnwrap(svc.reviewHistory[id]?.first?.id)
+        undo.undo()
+        XCTAssertEqual(svc.undoReviewStep(id, step: first), .stale)
+        let ops = svc.reviewOps(id)
+        XCTAssertTrue(svc.amendments(id)!.amended.ops.contains(.addEdge(from: .new("n1"), to: .new("n2"), kind: .blocks)))
+        XCTAssertFalse(svc.amendments(id)!.amended.ops.contains(.addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks)), "\(ops)")
+        XCTAssertTrue(noProblems(svc, id), "the review still loads and validates")
+        XCTAssertNotNil(svc.reviewHistory[id]?.first { $0.id == first }, "the step stays")
+    }
+
+    func testAnUndoThatWouldDuplicateAnEdgeIsRefused() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "new:n1"))
+        XCTAssertNil(edit(svc, id, "unlink", task: "new:n3", other: "new:n1"))
+        let unlink = try XCTUnwrap(svc.reviewHistory[id]?.last?.id)
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "new:n1"))
+        XCTAssertEqual(svc.undoReviewStep(id, step: unlink), .stale, "undoing the unlink would hold the edge twice")
+        let edges = svc.amendments(id)!.amended.ops.filter { $0 == .addEdge(from: .new("n3"), to: .new("n1"), kind: .blocks) }
+        XCTAssertEqual(edges.count, 1)
+    }
+
+    /// A stale step from another round is dropped; this round's steps are not wiped with it.
+    func testAStaleStepOfAnotherRoundKeepsThisRoundsHistory() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "Round one"]))
+        let roundOne = try XCTUnwrap(svc.reviewHistory[id]?.first?.id)
+        // A new round replaces the plan; its edits are recorded over it.
+        var next = try XCTUnwrap(svc.intake(id)?.changeSet)
+        next.graphObservedAt = Date(timeIntervalSince1970: 1_800_001_000)
+        svc.replaceReviewRoundForTesting(id, next)
+        XCTAssertNil(edit(svc, id, "set", task: "new:n2", fields: ["title": "Round two A"]))
+        XCTAssertNil(edit(svc, id, "set", task: "new:n3", fields: ["title": "Round two B"]))
+        XCTAssertEqual(svc.undoReviewStep(id, step: roundOne), .stale)
+        XCTAssertEqual(svc.reviewHistory[id]?.count, 2, "only the old round's step went")
+        XCTAssertNil(edit(svc, id, "undo"))
+        XCTAssertEqual(title(svc, id, op: 4), "Third")
+        XCTAssertNil(edit(svc, id, "redo"))
+        XCTAssertEqual(title(svc, id, op: 4), "Round two B")
+    }
 }

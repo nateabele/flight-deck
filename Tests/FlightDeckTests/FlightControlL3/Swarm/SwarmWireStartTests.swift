@@ -218,6 +218,28 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertEqual(r.service.record(forProject: project)?.state, .stopped)
     }
 
+    /// A retry that arrives while the first start is still loading gets that start's answer, not `already_running`.
+    func testARetryWhileTheFirstStartIsLoadingGetsTheFirstsAnswer() async throws {
+        let r = try rig()
+        let token = UUID()
+        async let first = r.starter.start(project: project, token: token, intake: nil, cap: 2, poolCaps: nil)
+        async let retry = r.starter.start(project: project, token: token, intake: nil, cap: 2, poolCaps: nil)
+        let (a, b) = await (first, retry)
+        XCTAssertNil(a)
+        XCTAssertNil(b, "acked with the first one's answer")
+    }
+
+    /// A token belongs to one project: the same token for another project is another start.
+    func testATokenIsOneProjectsOnly() async throws {
+        let r = try rig()
+        let token = UUID()
+        let first = await r.starter.start(project: project, token: token, intake: nil, cap: 2, poolCaps: nil)
+        XCTAssertNil(first)
+        let other = await r.starter.start(project: project + "-other", token: token, intake: nil, cap: 2, poolCaps: nil)
+        XCTAssertNil(other)
+        XCTAssertNotNil(r.service.record(forProject: project + "-other"), "a start of its own, not an ack of the first project's")
+    }
+
     func testARefusalDoesNotBurnItsToken() async throws {
         let r = try rig()
         let token = UUID()

@@ -623,10 +623,10 @@ public enum CLIArguments {
     /// Every flag, across all verbs, that takes a value. The partition in `Cursor` needs it to
     /// know that `--before -1`'s `-1` is a value, not a flag of its own; a value flag a verb
     /// does not know still reaches that verb's loop and is refused there by name.
-    private static let valueFlags: Set<String> = [
+    static let valueFlagList: [String] = [
         "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
-        "--root", "--model", "--effort", "--worktree", "--base", "--token",
+        "--root", "--model", "--effort", "--worktree", "--base",
         // Delegation (DelegateArguments).
         "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",
@@ -640,6 +640,7 @@ public enum CLIArguments {
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
     ]
+    private static let valueFlags = Set(valueFlagList)
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and
     /// flags with their values. Split rather than walked left to right so a verb's flags may

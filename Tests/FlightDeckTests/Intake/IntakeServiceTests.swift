@@ -196,9 +196,9 @@ final class IntakeServiceTests: XCTestCase {
         let headless = FakeHeadlessRunner([Self.codex(Self.questions)])
         let svc = makeService(headless: headless, br: MutableRunner(Self.brReplies(Self.openGraph)))
         let intent = "Plan from \(named.path)"
-        XCTAssertEqual(svc.capture(intent: intent, project: project.path).count, 1, "refused first")
+        XCTAssertEqual(svc.capture(intent: intent, project: project.path), .outside([real.path]), "refused first")
         XCTAssertTrue(svc.intakes.isEmpty)
-        XCTAssertEqual(svc.capture(intent: intent, project: project.path, allowNamedPaths: true), [])
+        XCTAssertNil(svc.capture(intent: intent, project: project.path, allowedNamedPaths: [real.path]))
         let id = svc.intakes[0].id
         await svc.task(for: id)?.value
 

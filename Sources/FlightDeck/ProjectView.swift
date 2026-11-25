@@ -39,8 +39,8 @@ struct ProjectView: View {
 
     private enum PlanConfirmation: Identifiable {
         case stopAndArchive(UUID), trash(UUID)
-        /// Triage refused a request that names these files outside the project.
-        case namedPaths(UUID, [String])
+        /// Triage refused a request for the files it names outside the project.
+        case namedPaths(UUID, IntakeService.CaptureRefusal)
         var id: UUID { switch self { case .stopAndArchive(let id), .trash(let id), .namedPaths(let id, _): id } }
     }
 
@@ -128,9 +128,12 @@ struct ProjectView: View {
             case .trash(let id):
                 Button("Move to Trash", role: .destructive) { trash(id) }
                 Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-            case .namedPaths:
-                Button("Allow read-only access") { triage(allowNamedPaths: true) }
+            case .namedPaths(_, .outside(let paths)):
+                // The list shown is the list approved: a path named since is asked about again.
+                Button("Allow read-only access") { triage(allowedNamedPaths: paths) }
                 Button("Cancel", role: .cancel) {}
+            case .namedPaths:
+                Button("OK", role: .cancel) {}
             }
         } message: { confirmation in
             switch confirmation {
@@ -140,10 +143,18 @@ struct ProjectView: View {
                 Text(intakeService.isRoundRunning(id)
                      ? "Its drafts, notes and round history go with it. The running round stops first."
                      : "Its drafts, notes and round history go with it.")
-            case .namedPaths(_, let paths):
+            case .namedPaths(_, .outside(let paths)):
                 Text("Planning reads only this project, so it could not read:\n"
                      + paths.map { "• \($0)" }.joined(separator: "\n")
                      + "\nAllow it to read them, read-only?")
+            case .namedPaths(_, .denied(let denials)):
+                Text("These are never shared with planning:\n"
+                     + denials.map { "• \($0.path): it is \($0.reason)" }.joined(separator: "\n")
+                     + "\nRemove them from the request, or copy what is needed into the project.")
+            case .namedPaths(_, .unchecked(let paths)):
+                Text("These could not be checked in time (is a volume stalled?):\n"
+                     + paths.map { "• \($0)" }.joined(separator: "\n")
+                     + "\nTry again, or remove them from the request.")
             }
         }
         .flywheelEnableConfirmations(
@@ -483,11 +494,19 @@ struct ProjectView: View {
 
     /// Refused when the request names files outside the project: the draft stays, and the alert
     /// offers to send it again with read-only access to them.
-    private func triage(allowNamedPaths: Bool = false) {
-        let outside = intakeService.capture(intent: intent, project: projectPath, allowNamedPaths: allowNamedPaths)
-        guard outside.isEmpty else { confirming = .namedPaths(UUID(), outside); return }
-        intent = ""
-        composerExpanded = false
+    private func triage(allowedNamedPaths: [String]? = nil) {
+        let text = intent, path = projectPath, service = intakeService
+        // The look at the named files is off the main actor, within a bound: a stalled volume costs a
+        // sentence, not a frozen window.
+        Task {
+            let detection = await service.checkNamedPaths(intent: text, project: path)
+            if let refusal = service.capture(intent: text, project: path, allowedNamedPaths: allowedNamedPaths, detection: detection) {
+                confirming = .namedPaths(UUID(), refusal)
+            } else {
+                intent = ""
+                composerExpanded = false
+            }
+        }
     }
 }
 

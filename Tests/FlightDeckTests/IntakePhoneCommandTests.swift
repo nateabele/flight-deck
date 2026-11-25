@@ -182,11 +182,13 @@ final class IntakePhoneCommandTests: XCTestCase {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
         let outside = elsewhere.appendingPathComponent("CONTEXT.md")
         try Data("context".utf8).write(to: outside)
-        return (project.path, URL(fileURLWithPath: outside.path).resolvingSymlinksInPath())
+        // realpath, as the check reports it: `/var/folders` is `/private/var/folders`.
+        let real = try XCTUnwrap(realpath(outside.path, nil).map { p in defer { free(p) }; return String(cString: p) })
+        return (project.path, URL(fileURLWithPath: real))
     }
 
     /// Refused with its code and nothing made: no intake, no file, and the phone's minted id and
-    /// token stay clean for the resubmission that carries the grant.
+    /// token stay clean for the resubmission that carries the approved list.
     func testCreateNamingFilesOutsideTheProjectIsRefusedAndMakesNothing() async throws {
         let (project, outside) = try namedFixture()
         let svc = await makeService()
@@ -195,24 +197,85 @@ final class IntakePhoneCommandTests: XCTestCase {
                        "named_paths_outside")
         XCTAssertTrue(svc.intakes.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: IntakeStore(root: root).directory(for: id).path))
-        XCTAssertFalse(svc.alreadyAccepted(token, for: id))
         XCTAssertEqual(svc.namedPathsOutside(intent: "Read \(outside.path) first", project: project).count, 1)
 
         XCTAssertNil(svc.phoneCreate(id, token: token, project: project, intent: "Read \(outside.path) first",
-                                     allowNamedPaths: true), "the same id and token, now allowed")
+                                     allowedNamedPaths: [outside.path]), "the same id and token, now approved")
         let made = try XCTUnwrap(svc.intakes.first { $0.id == id })
         XCTAssertEqual(made.namedPaths.count, 1)
         XCTAssertTrue(made.namedPaths[0].hasSuffix("/elsewhere/CONTEXT.md"))
     }
 
-    func testTheDesktopsCaptureRefusesTheSameWayAndAnAllowedOneKeepsTheGrantOnDisk() async throws {
+    /// The grant is the list the person saw: a path in the request that is not on it is asked about again.
+    func testOnlyThePathsOnTheApprovedListAreGrantedAndANewOneIsRefusedAgain() async throws {
+        let (project, outside) = try namedFixture()
+        let other = outside.deletingLastPathComponent().appendingPathComponent("OTHER.md")
+        try Data("o".utf8).write(to: other)
+        let other2 = outside.deletingLastPathComponent().appendingPathComponent("OTHER.md")
+        let svc = await makeService()
+        let intent = "Read \(outside.path) and \(other2.path)"
+        // Approved only the first: the second is "new" to the person.
+        let refusal = svc.capture(intent: intent, project: project, allowedNamedPaths: [outside.path])
+        XCTAssertEqual(refusal, .outside([outside.path, other2.path]), "the whole list is shown again to approve")
+        XCTAssertTrue(svc.intakes.isEmpty)
+        XCTAssertNil(svc.capture(intent: intent, project: project, allowedNamedPaths: [outside.path, other2.path]))
+        XCTAssertEqual(svc.intakes.first { $0.intent == intent }?.namedPaths, [outside.path, other2.path])
+        // A path approved but no longer named grants nothing it was not asked for.
+        XCTAssertNil(svc.capture(intent: "Read \(outside.path)", project: project, allowedNamedPaths: [outside.path, "/etc/hosts"]))
+        XCTAssertEqual(svc.intakes.first { $0.intent == "Read \(outside.path)" }?.namedPaths, [outside.path])
+    }
+
+    func testAPathThatIsNeverSharedIsRefusedEvenWithAnApprovalAndNothingIsMade() async throws {
+        let (project, _) = try namedFixture()
+        let svc = await makeService()
+        let key = NSHomeDirectory() + "/.ssh/id_ed25519"
+        let detection = NamedPaths.Detection(denied: [.init(path: key, reason: "your SSH keys")])
+        let refusal = svc.capture(intent: "Read \(key)", project: project, allowedNamedPaths: [key], detection: detection)
+        XCTAssertEqual(refusal?.code, "named_path_denied")
+        XCTAssertTrue(refusal?.message.contains("\(key): it is your SSH keys") == true, refusal?.message ?? "")
+        XCTAssertEqual(NamedPathsRefusal.paths(inMessage: refusal?.message ?? ""), [key])
+        XCTAssertTrue(svc.intakes.isEmpty)
+        let unchecked = svc.capture(intent: "Read /Volumes/X/a", project: project, detection: .init(unchecked: ["/Volumes/X/a"]))
+        XCTAssertEqual(unchecked?.code, "named_path_unchecked")
+        XCTAssertTrue(unchecked?.message.contains("/Volumes/X/a") == true)
+    }
+
+    /// An older phone cannot answer the refusal, so it is never given one: its create lands with no grant.
+    func testAClientThatDidNotClaimNamedPathsCreatesWithNoGrantAndANewOneIsRefused() async throws {
         let (project, outside) = try namedFixture()
         let svc = await makeService()
         let intent = "Read \(outside.path) first"
-        XCTAssertEqual(svc.capture(intent: intent, project: project).count, 1)
+        let old = UUID()
+        XCTAssertNil(svc.phoneCreate(old, token: UUID(), project: project, intent: intent, enforcesNamedPaths: false))
+        XCTAssertEqual(try XCTUnwrap(svc.intakes.first { $0.id == old }).namedPaths, [], "no grant")
+        let new = UUID()
+        XCTAssertEqual(svc.phoneCreate(new, token: UUID(), project: project, intent: intent, enforcesNamedPaths: true), "named_paths_outside")
+        XCTAssertNil(svc.intakes.first { $0.id == new })
+        // Denied paths cannot reach an old client either: it creates with no grant at all.
+        let key = NSHomeDirectory() + "/.ssh/id_ed25519"
+        XCTAssertNil(svc.phoneCreate(UUID(), token: UUID(), project: project, intent: "x \(key)", enforcesNamedPaths: false,
+                                     detection: .init(denied: [.init(path: key, reason: "your SSH keys")])))
+    }
+
+    /// IntakeKit builds the message and FleetKit reads it: the two must agree.
+    func testTheRefusalMessageIsReadBackByTheFleetKitSide() async throws {
+        let (project, outside) = try namedFixture()
+        let svc = await makeService()
+        let refusal = try XCTUnwrap(svc.phoneCreateRefusal(UUID(), token: UUID(), project: project, intent: "Read \(outside.path)"))
+        XCTAssertEqual(refusal.code, "named_paths_outside")
+        let carried = NamedPathsRefusal.carried(code: refusal.code, message: refusal.message)
+        XCTAssertEqual(NamedPathsRefusal.paths(in: carried), [outside.path])
+        XCTAssertEqual(NamedPathsRefusal.paths(inMessage: refusal.message ?? ""), NamedPaths.paths(inMessage: refusal.message ?? ""))
+    }
+
+    func testTheDesktopsCaptureRefusesTheSameWayAndAnApprovedOneKeepsTheGrantOnDisk() async throws {
+        let (project, outside) = try namedFixture()
+        let svc = await makeService()
+        let intent = "Read \(outside.path) first"
+        XCTAssertEqual(svc.capture(intent: intent, project: project), .outside([outside.path]))
         XCTAssertTrue(svc.intakes.isEmpty)
-        XCTAssertEqual(svc.capture(intent: "Add dark mode", project: project), [], "nothing named, nothing refused")
-        XCTAssertEqual(svc.capture(intent: intent, project: project, allowNamedPaths: true), [])
+        XCTAssertNil(svc.capture(intent: "Add dark mode", project: project), "nothing named, nothing refused")
+        XCTAssertNil(svc.capture(intent: intent, project: project, allowedNamedPaths: [outside.path]))
         let granted = try XCTUnwrap(svc.intakes.first { $0.intent == intent })
         let saved = try Data(contentsOf: IntakeStore(root: root).directory(for: granted.id).appendingPathComponent("intake.json"))
         XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains("namedPaths"))

@@ -34,7 +34,7 @@ struct NewIntakeSheet: View {
                         if let refusal = model.refusal {
                             Text(refusal).font(.footnote).foregroundStyle(.orange)
                             if model.namedPathsRefused {
-                                Button("Allow read-only access") { model.triage(allowNamedPaths: true) }
+                                Button("Allow read-only access") { model.triage(allowedNamedPaths: model.namedPathsOffered) }
                                     .font(.footnote.weight(.semibold))
                             }
                         }

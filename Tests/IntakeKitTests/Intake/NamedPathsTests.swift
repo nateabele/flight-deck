@@ -109,12 +109,118 @@ final class NamedPathsTests: XCTestCase {
         XCTAssertEqual(outside("Look at / and /Users and /dev/null and /Volumes"), [])
     }
 
+    func testTheHomeFolderAndEveryFolderAboveItAreTooBroadButAFileInTheHomeIsFine() throws {
+        let note = try file(home.appendingPathComponent("context.md"))
+        XCTAssertEqual(outside("See \(home.path) and \(root.path) and ~/ and \(root.deletingLastPathComponent().path)"), [])
+        XCTAssertEqual(outside("See \(note.path)"), [note.path], "a file directly in the home folder is a grant of that file")
+    }
+
+    // MARK: - Never shared
+
+    private func denied(_ intent: String) -> [String] {
+        NamedPaths.check(intent: intent, project: project.path, home: home.path).denied.map(\.path)
+    }
+
+    func testCredentialFoldersAreDeniedWithAReasonAndNeverReportedAsOutside() throws {
+        let ssh = try file(home.appendingPathComponent(".ssh/id_ed25519"))
+        let gh = try file(home.appendingPathComponent(".config/gh/hosts.yml"))
+        let prefs = try file(home.appendingPathComponent("Library/Preferences/x.plist"))
+        let netrc = try file(home.appendingPathComponent(".netrc"))
+        let intent = "Read \(ssh.path) \(gh.path) \(prefs.path) \(netrc.path)"
+        let found = NamedPaths.check(intent: intent, project: project.path, home: home.path)
+        XCTAssertEqual(found.outside, [])
+        XCTAssertEqual(Set(found.denied.map(\.path)), Set([ssh, gh, prefs, netrc].map(\.path)))
+        XCTAssertTrue(found.denied.allSatisfy { !$0.reason.isEmpty })
+    }
+
+    func testAFolderThatHoldsADeniedPathIsDeniedToo() throws {
+        try file(home.appendingPathComponent(".config/gh/hosts.yml"))
+        let notes = try file(home.appendingPathComponent("Notes/a.md"))
+        XCTAssertEqual(denied("See \(home.appendingPathComponent(".config").path)"), [home.appendingPathComponent(".config").path])
+        XCTAssertEqual(denied("See \(notes.path)"), [])
+        // Flight Deck's own data, and the folder that holds it (a space cannot be typed unquoted into a request, so by the check itself).
+        let own = home.appendingPathComponent("Library/Application Support/Flight Deck/state.json")
+        XCTAssertNotNil(NamedPaths.denial(of: own.path, home: home.path))
+        XCTAssertNotNil(NamedPaths.denial(of: home.appendingPathComponent("Library/Application Support").path, home: home.path))
+        XCTAssertNotNil(NamedPaths.denial(of: home.appendingPathComponent("Library").path, home: home.path))
+        XCTAssertNil(NamedPaths.denial(of: home.appendingPathComponent("Library/Fonts").path, home: home.path))
+    }
+
+    func testTheGrantNeverIncludesADeniedPathOnAnyRuntime() throws {
+        let realHome = NSHomeDirectory()
+        let key = URL(fileURLWithPath: realHome + "/.ssh/id_ed25519")
+        let keys = URL(fileURLWithPath: realHome + "/.ssh", isDirectory: true)
+        // The one list every runtime is handed.
+        XCTAssertTrue(NamedPaths.split([key.path, keys.path]).files.isEmpty)
+        XCTAssertTrue(NamedPaths.split([key.path, keys.path]).folders.isEmpty)
+        XCTAssertEqual(NamedPaths.grantable(urls: [key, keys, elsewhere]), [elsewhere])
+        // The macOS sandbox.
+        let (arguments, launch) = try profileArguments(AgentSandboxPolicy(readable: [project, keys], readableFiles: [key]))
+        defer { launch.cleanup() }
+        XCTAssertFalse(arguments.contains { $0.contains(".ssh") }, "\(arguments)")
+        // Docker and the VM both mount through `AgentContainer.mounts`, which refuses it outright.
+        XCTAssertThrowsError(try AgentContainer.mounts(readable: [project.path, keys.path], writable: [], scratch: root.path + "/s", userHome: realHome))
+        XCTAssertThrowsError(try AgentContainer.mounts(readable: [key.path], writable: [], scratch: root.path + "/s", userHome: realHome))
+    }
+
+    // MARK: - The VM is given copies, not the folder beside the file
+
+    func testTheVMGetsReadOnlyCopiesOfNamedFilesAndNotTheirParent() throws {
+        let note = try file(home.appendingPathComponent("context.md"), "NOTE\n")
+        try file(home.appendingPathComponent("secret.txt"), "SECRET\n")
+        let staging = root.appendingPathComponent("scratch/named-files", isDirectory: true)
+        try file(staging.appendingPathComponent("stale.txt"))   // an earlier seat's copy
+        let staged = try AgentMicroVM.stageNamedFiles([note.path], into: staging)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), ["00-context.md"], "fresh for this seat, only the copy")
+        let vmPath = try XCTUnwrap(staged[note.path])
+        XCTAssertEqual(vmPath, AgentMicroVM.namedTarget + "/00-context.md")
+        XCTAssertEqual(try String(contentsOf: staging.appendingPathComponent("00-context.md"), encoding: .utf8), "NOTE\n")
+        let mode = try FileManager.default.attributesOfItem(atPath: staging.appendingPathComponent("00-context.md").path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o444)
+        // The prompt now names what the VM can read.
+        XCTAssertEqual(AgentMicroVM.restage(["-p", "Read \(note.path) please"], staged), ["-p", "Read \(vmPath) please"])
+        XCTAssertEqual(AgentMicroVM.restage(["x"], [:]), ["x"])
+        // A file directly in the home folder needs no home mount: only the staging folder is shared.
+        XCTAssertNoThrow(try AgentContainer.mounts(readable: [project.path], writable: [], scratch: root.path + "/scratch", userHome: home.path))
+        // Docker binds the file itself, and that too needs no mount of the home folder.
+        XCTAssertEqual(try AgentContainer.mounts(readable: [note.path], writable: [], scratch: root.path + "/scratch", userHome: home.path)
+            .map(\.source).filter { $0 == note.path }, [note.path])
+    }
+
+    // MARK: - Looking is bounded
+
+    func testASlowCheckIsCutOffAndTheSlowPathIsUncheckedNotGuessed() async throws {
+        let fast = try file(elsewhere.appendingPathComponent("fast.md"))
+        let slow = "/Volumes/Stalled/doc.md"
+        let found = await NamedPaths.checkBounded(
+            intent: "Read \(fast.path) and \(slow)", project: project.path, home: home.path, timeout: 0.3,
+            exists: { path in
+                if path.hasPrefix("/Volumes/Stalled") { Thread.sleep(forTimeInterval: 2) }
+                return FileManager.default.fileExists(atPath: path)
+            },
+            mounted: { _ in true })
+        XCTAssertEqual(found.unchecked, [slow], "says which path could not be checked")
+        XCTAssertEqual(found.outside, [fast.path], "what was looked at in time still counts")
+    }
+
+    func testAPathOnAnUnmountedVolumeIsSkippedWithoutLookingAtIt() async throws {
+        var looked = false
+        let found = NamedPaths.check(intent: "Read /Volumes/Gone/doc.md and /net/host/doc.md", project: project.path, home: home.path,
+                                     exists: { _ in looked = true; return true }, mounted: { !$0.hasPrefix("/Volumes") && !$0.hasPrefix("/net") })
+        XCTAssertFalse(looked)
+        XCTAssertEqual(found, NamedPaths.Detection())
+        XCTAssertTrue(NamedPaths.isMounted("/Users/someone/x"))
+        XCTAssertFalse(NamedPaths.isMounted("/Volumes/Definitely-Not-Mounted-\(UUID().uuidString)/x"))
+    }
+
     // MARK: - The refusal and the grant
 
     func testTheRefusalListsEachPathAndHowToResubmit() {
         let message = NamedPaths.refusalMessage(["/a/one.md", "/b/two"])
         XCTAssertTrue(message.contains("\n  /a/one.md\n  /b/two\n"), message)
-        XCTAssertTrue(message.hasSuffix("Resubmit with --allow-named-paths to let planning read these paths read-only."), message)
+        XCTAssertTrue(message.contains("Resubmit with --allow-named-paths to let planning read these paths read-only."), message)
+        XCTAssertEqual(NamedPaths.paths(inMessage: message), ["/a/one.md", "/b/two"], "the last line is the list, machine-readably")
+        XCTAssertFalse(NamedPaths.sentence(of: message).contains("paths: ["))
         XCTAssertEqual(NamedPaths.refusalCode, "named_paths_outside")
     }
 

@@ -153,7 +153,7 @@ final class IntakeArgumentsTests: XCTestCase {
     }
 
     func testOnlyFlightControlVerbsClaimTheCapabilities() throws {
-        XCTAssertEqual(try parse("intake", "ls").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm])
+        XCTAssertEqual(try parse("intake", "ls").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths], "intake create is one of them")
         XCTAssertEqual(try parse("swarm", "pause", "p").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm])
         XCTAssertEqual(try parse("tail").command.advertisedCaps, [])
         XCTAssertEqual(try parse("wait", "S", "--for", "idle").command.advertisedCaps, [])

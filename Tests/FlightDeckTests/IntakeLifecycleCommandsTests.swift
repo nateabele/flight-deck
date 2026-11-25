@@ -51,6 +51,8 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
     func testFlightControlParsesOnAndOff() throws {
         XCTAssertEqual(try parse("project", "flight-control", "a", "on"), .lifecycle(.flightControl(project: "a", enabled: true)))
         XCTAssertEqual(try parse("project", "flight-control", ".", "off"), .lifecycle(.flightControl(project: ".", enabled: false)))
+        XCTAssertEqual(try parse("project", "flight-control", ".", "off", "--yes"), .lifecycle(.flightControl(project: ".", enabled: false, confirmed: true)))
+        XCTAssertThrowsError(try parse("project", "flight-control", ".", "on", "--yes"), "--yes is for off")
         XCTAssertThrowsError(try parse("project", "flight-control", "a"))
         XCTAssertThrowsError(try parse("project", "flight-control", "a", "maybe"))
         XCTAssertThrowsError(try parse("project", "frobnicate"))
@@ -120,6 +122,28 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
         XCTAssertNil(code, "waits for the second answer")
         handlers[2]?(.ack(cid: 2))
         XCTAssertEqual(code, 0)
+    }
+
+    func testTurningOffAsksFirstAndNeedsAYesWithoutATerminal() {
+        func runner(confirm: @escaping (String) -> Bool, confirmed: Bool, enabled: Bool = false, asked: @escaping (String) -> Void = { _ in }) -> [FleetCommand] {
+            var sent: [FleetCommand] = []
+            let hooks = LifecycleRunnerHooks(
+                send: { sent.append($0); return sent.count }, expect: { _, _ in },
+                out: { _ in }, err: { self.err.append($0) }, finish: { self.code = $0 },
+                resolveProject: { _ in self.project }, resolveIntake: { UUID(uuidString: $0) }, confirm: { asked($0); return confirm($0) })
+            LifecycleCommandRunner(command: .flightControl(project: "a", enabled: enabled, confirmed: confirmed), wantsJSON: false, hooks: hooks).start()
+            return sent
+        }
+        XCTAssertTrue(runner(confirm: { _ in false }, confirmed: false).isEmpty, "no terminal: nothing sent")
+        XCTAssertEqual(code, 2)
+        XCTAssertTrue(err.joined().contains("--yes"))
+        var asked: String?
+        XCTAssertEqual(runner(confirm: { _ in true }, confirmed: false, asked: { asked = $0 }), [.setFlightControl(project: project, enabled: false)])
+        XCTAssertTrue(asked?.contains("tasks it claimed go back to open") == true, "the desktop's warning is on the prompt")
+        XCTAssertEqual(runner(confirm: { _ in false }, confirmed: true), [.setFlightControl(project: project, enabled: false)], "--yes skips the question")
+        asked = nil
+        XCTAssertEqual(runner(confirm: { _ in false }, confirmed: false, enabled: true, asked: { asked = $0 }), [.setFlightControl(project: project, enabled: true)])
+        XCTAssertNil(asked, "on stays unconfirmed")
     }
 
     func testARunningRoundAnsweredNoSendsNothingMore() {
@@ -212,7 +236,7 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
 
     func testFlightControlForAnUnknownProjectSendsNothingAndIsAUsageError() {
         let t = FakeTransport()
-        _ = run("project", "flight-control", "nope", "off", transport: t)
+        _ = run("project", "flight-control", "nope", "off", "--yes", transport: t)
         XCTAssertTrue(t.sent.isEmpty)
         XCTAssertEqual(code, 2)
     }

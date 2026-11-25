@@ -30,9 +30,9 @@ private final class Commander: IntakeCommanding {
             return nil
         }
     }
-    /// The `allowNamedPaths` of each create sent.
-    var allowed: [Bool] {
-        commands.compactMap { if case .intakeCreate(_, _, _, _, let allow) = $0 { return allow }; return nil }
+    /// The `allowedNamedPaths` of each create sent.
+    var allowed: [[String]?] {
+        commands.compactMap { if case .intakeCreate(_, _, _, _, let allow) = $0 { return .some(allow) }; return nil }
     }
 }
 
@@ -137,24 +137,25 @@ final class NewIntakeModelTests: XCTestCase {
     }
 
     /// The Mac refuses a request that names files outside the project: the sheet shows them and
-    /// offers the read-only grant, which a second Triage sends as `allowNamedPaths` — the flag an
-    /// older Mac never gets, since only a Mac that refused this way understands it.
+    /// offers the read-only grant, which a second Triage sends as `allowedNamedPaths`, the list it showed. An
+    /// older Mac never gets it, since only a Mac that refused this way understands it.
     func testANamedPathsRefusalListsThePathsAndTheGrantResendsWithTheFlag() throws {
         model.present(project: a)
         model.text = "Plan from /Users/me/notes/context.md"
         model.triage()
-        XCTAssertEqual(commander.allowed, [false])
+        XCTAssertEqual(commander.allowed, [nil])
         let carried = NamedPathsRefusal.carried(
             code: "named_paths_outside",
-            message: "This request names files outside the project that planning cannot read:\n  /Users/me/notes/context.md\nResubmit with --allow-named-paths to let planning read these paths read-only.")
+            message: "This request names files outside the project that planning cannot read:\n  /Users/me/notes/context.md\nResubmit with --allow-named-paths to let planning read these paths read-only.\npaths: [\"/Users/me/notes/context.md\"]")
         commander.answer(.failure(.server(code: carried)))
         XCTAssertTrue(model.namedPathsRefused)
         XCTAssertTrue(try XCTUnwrap(model.refusal).contains("• /Users/me/notes/context.md"), model.refusal ?? "")
         XCTAssertTrue(model.isPresented)
         XCTAssertEqual(model.text, "Plan from /Users/me/notes/context.md")
 
-        model.triage(allowNamedPaths: true)
-        XCTAssertEqual(commander.allowed, [false, true])
+        XCTAssertEqual(model.namedPathsOffered, ["/Users/me/notes/context.md"])
+        model.triage(allowedNamedPaths: model.namedPathsOffered)
+        XCTAssertEqual(commander.allowed, [nil, ["/Users/me/notes/context.md"]], "exactly the list that was shown")
         XCTAssertFalse(model.namedPathsRefused, "cleared by the next send")
         commander.answer(.success(()))
         XCTAssertEqual(model.text, "")

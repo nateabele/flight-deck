@@ -387,11 +387,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// `intent` is the outcome as typed. The Mac runs the same capture its Triage button does.
     /// **Sent only to a project whose snapshot has `canCreateIntake == true`** — an older Mac
     /// drops the socket on this unknown op, and there is no intake yet to carry a flag on.
-    /// `allowNamedPaths` is the resubmission after the Mac refused with `named_paths_outside`: it
-    /// lets planning read the files the request names outside the project, read-only. Omitted
-    /// from the frame when false, so an older Mac sees the frame it always did (and, never having
-    /// refused, never prompted the resubmission).
-    case intakeCreate(id: UUID, token: UUID, project: UUID, intent: String, allowNamedPaths: Bool = false)
+    /// `allowedNamedPaths` is the resubmission after the Mac refused with `named_paths_outside`: the
+    /// LIST of paths the person approved (the ones the refusal showed), which planning may then read,
+    /// read-only. The Mac grants only those of them that the request still names; a path that has
+    /// appeared since is refused again. Omitted when nil, so an older Mac sees the frame it always did.
+    case intakeCreate(id: UUID, token: UUID, project: UUID, intent: String, allowedNamedPaths: [String]? = nil)
     /// The phone dropping, restoring or confirming one op of an intake in review
     /// (`intake.reviewOp`). `op` is the op's STABLE index (`WireReviewTask.op`), not a position
     /// in the amended list; `action` is `drop`, `restore` (undoes a drop) or `confirm` (drift).
@@ -484,7 +484,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case command, stage, mode, noteID, kind, checkpoint, quote, preset, config, base
         case round, digest, answers
         case threadID, anchor, diffID, accept, turn
-        case intent, report, allowNamedPaths
+        case intent, report, allowedNamedPaths
         case action, chosen
         case task, blockerKey
         case fields, other
@@ -708,13 +708,13 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(threadID, forKey: .threadID)
             try c.encode(diffID, forKey: .diffID)
             try c.encode(accept, forKey: .accept)
-        case .intakeCreate(let id, let token, let project, let intent, let allowNamedPaths):
+        case .intakeCreate(let id, let token, let project, let intent, let allowedNamedPaths):
             try c.encode(Op.intakeCreate, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(project, forKey: .project)
             try c.encode(intent, forKey: .intent)
-            if allowNamedPaths { try c.encode(true, forKey: .allowNamedPaths) }
+            try c.encodeIfPresent(allowedNamedPaths, forKey: .allowedNamedPaths)
         case .intakeReviewOp(let id, let token, let op, let action):
             try c.encode(Op.intakeReviewOp, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -988,7 +988,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 project: try c.decode(UUID.self, forKey: .project),
                 intent: try c.decode(String.self, forKey: .intent),
-                allowNamedPaths: try c.decodeIfPresent(Bool.self, forKey: .allowNamedPaths) ?? false
+                allowedNamedPaths: try c.decodeIfPresent([String].self, forKey: .allowedNamedPaths)
             )
         case .intakeReviewOp:
             self = .intakeReviewOp(

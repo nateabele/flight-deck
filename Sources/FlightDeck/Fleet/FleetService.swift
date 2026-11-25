@@ -780,6 +780,30 @@ final class FleetService: ObservableObject {
             // Presence is a phone's, and a CLI tailing a tab is not a phone looking at it.
             if case .viewing = command { return reply(.ack(cid: cid)) }
         }
+        // `intake.create` looks at the files its request names before it answers, and that look is off
+        // the main actor (a stalled network volume must not freeze the window).
+        if case .intakeCreate(let id, let token, let project, let intent, let allowed) = command {
+            // The two refusals that need what only the store knows — which project this id is,
+            // and whether Flight Control is on for it — are made here; the rest is the service's.
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            // Only a client that says it understands the refusals is refused with them.
+            let enforces = client.caps.contains(FleetCapability.namedPaths)
+            Task { @MainActor in
+                let service = self.store.intakeService
+                let detection = await service.checkNamedPaths(intent: intent, project: path)
+                if let refusal = service.phoneCreateRefusal(id, token: token, project: path, intent: intent, allowedNamedPaths: allowed,
+                                                            enforcesNamedPaths: enforces, detection: detection) {
+                    // The sentence names the paths, for the phone and the CLI to show as it is.
+                    reply(.err(cid: cid, code: refusal.code, message: refusal.message))
+                } else {
+                    reply(.ack(cid: cid))
+                }
+            }
+            return
+        }
         // `session.new` answers AFTER the tab exists, with its id (spec §5), so the CLI and the
         // phone can address what they started. The one command whose reply waits.
         if case .newSession = command {
@@ -1884,20 +1908,10 @@ final class FleetService: ObservableObject {
                                                                accept: accept) {
                 return .err(cid: cid, code: code)
             }
-        case .intakeCreate(let id, let token, let project, let intent, let allowNamedPaths):
-            // The two refusals that need what only the store knows — which project this id is,
-            // and whether Flight Control is on for it — are made here; the rest is the service's.
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
-                return .err(cid: cid, code: "no_flight_control")
-            }
-            if let code = store.intakeService.phoneCreate(id, token: token, project: path, intent: intent,
-                                                          allowNamedPaths: allowNamedPaths) {
-                // The sentence names the paths, for the phone and the CLI to show as it is.
-                let message = code == NamedPaths.refusalCode
-                    ? NamedPaths.refusalMessage(store.intakeService.namedPathsOutside(intent: intent, project: path)) : nil
-                return .err(cid: cid, code: code, message: message)
-            }
+        case .intakeCreate:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("intake.create is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
         case .intakeReviewOp(let id, let token, let op, let action):
             if let code = store.intakeService.phoneReviewOp(id, token: token, op: op, action: action) {
                 return .err(cid: cid, code: code)

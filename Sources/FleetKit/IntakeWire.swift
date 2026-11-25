@@ -647,24 +647,58 @@ public enum RoundsRefusal {
     public static let prefix = "refused: "
 }
 
-/// How `intake.create` words the refusal of a request that names files outside its project. The
-/// `err` frame carries the Mac's sentence in `message` (`NamedPaths.refusalMessage`: one path per
-/// two-space-indented line); a connector's ack path keeps only the code, so it carries the
-/// sentence on the code (`carried`) and the phone reads the paths back out of it. IntakeKit
-/// cannot import FleetKit: the two sides agree on the indented lines, and a test holds them to it.
+/// How `intake.create` words the refusals of a request that names files outside its project
+/// (`named_paths_outside`, and `named_path_denied` / `named_path_unchecked` for paths never shared or
+/// not checkable in time). The `err` frame carries the Mac's sentence in `message`: the sentence, then a
+/// last line `paths: ["…"]` with the paths as a JSON array (`NamedPaths.pathsLinePrefix`), which is what a
+/// client sends back as `allowedNamedPaths`. A connector's ack path keeps only the code, so it carries
+/// the message on the code (`carried`) and the phone reads the paths back out of it. IntakeKit cannot
+/// import FleetKit: the two sides agree on the line, and a test holds them to it. An older Mac listed
+/// the paths as two-space-indented lines instead, which `paths(in:)` still reads.
 public enum NamedPathsRefusal {
     public static let code = "named_paths_outside"
+    public static let deniedCode = "named_path_denied"
+    public static let uncheckedCode = "named_path_unchecked"
+    public static let pathsLinePrefix = "paths: "
+
+    private static var codes: [String] { [code, deniedCode, uncheckedCode] }
 
     public static func carried(code: String, message: String?) -> String {
-        guard code == Self.code, let message else { return code }
+        guard codes.contains(code), let message else { return code }
         return code + "\n" + message
     }
 
-    /// The paths the Mac listed, when `code` is this refusal (carried or bare); nil for any other code.
+    /// The paths on the last line of a refusal's `message`, or nil when it has none.
+    public static func paths(inMessage message: String) -> [String]? {
+        guard let last = message.split(separator: "\n").last, last.hasPrefix(pathsLinePrefix) else { return nil }
+        return try? JSONDecoder().decode([String].self, from: Data(last.dropFirst(pathsLinePrefix.count).utf8))
+    }
+
+    /// `message` without its paths line: what a person is shown.
+    public static func sentence(ofMessage message: String) -> String {
+        var lines = message.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.last?.hasPrefix(pathsLinePrefix) == true { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The paths the Mac listed, when `code` is the outside refusal (carried or bare); nil for any other code.
     public static func paths(in code: String) -> [String]? {
         guard code == Self.code || code.hasPrefix(Self.code + "\n") else { return nil }
-        return code.split(separator: "\n").dropFirst().filter { $0.hasPrefix("  ") }
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let lines = code.split(separator: "\n").dropFirst()
+        if let last = lines.last, last.hasPrefix(pathsLinePrefix),
+           let paths = try? JSONDecoder().decode([String].self, from: Data(last.dropFirst(pathsLinePrefix.count).utf8)) {
+            return paths
+        }
+        return lines.filter { $0.hasPrefix("  ") }.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// The Mac's sentence for a carried `named_path_denied` or `named_path_unchecked`, without its paths line;
+    /// nil for any other code.
+    public static func sentence(in code: String) -> String? {
+        guard code.hasPrefix(deniedCode + "\n") || code.hasPrefix(uncheckedCode + "\n") else { return nil }
+        var lines = code.split(separator: "\n", omittingEmptySubsequences: false).dropFirst()
+        if lines.last?.hasPrefix(pathsLinePrefix) == true { lines = lines.dropLast() }
+        return lines.joined(separator: "\n")
     }
 }
 

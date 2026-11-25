@@ -149,8 +149,8 @@ final class IntakeCommandsTests: XCTestCase {
         let token = UUID()
         let (_, t) = run("intake", "create", "app", "--token", token.uuidString, "--", "fix", "the", "login", isTTY: true)
         let (cid, command) = try XCTUnwrap(sentCommand(t))
-        guard case .intakeCreate(let id, let sentToken, let project, let intent, let allow) = command else { return XCTFail("\(command)") }
-        XCTAssertFalse(allow, "outside paths are not granted unless asked for")
+        guard case .intakeCreate(let id, let sentToken, let project, let intent, let allowed) = command else { return XCTFail("\(command)") }
+        XCTAssertNil(allowed, "outside paths are not granted unless asked for")
         XCTAssertEqual(project, projectID)
         XCTAssertEqual(intent, "fix the login")
         XCTAssertEqual(sentToken, token, "--token is the idempotency key")
@@ -159,23 +159,62 @@ final class IntakeCommandsTests: XCTestCase {
         XCTAssertEqual(stdout, id.uuidString)
     }
 
-    func testAllowNamedPathsIsSentAndAMacRefusalIsPrintedAsItCame() throws {
+    private let outsideMessage = """
+        This request names files outside the project that planning cannot read:
+          /etc/hosts
+          /Users/me/a b.md
+        Resubmit with --allow-named-paths to let planning read these paths read-only.
+        paths: ["/etc/hosts","/Users/me/a b.md"]
+        """
+
+    func testAllowNamedPathsParses() throws {
         XCTAssertEqual(try CLIArguments.parse(["intake", "create", "app", "--allow-named-paths", "--", "read", "/etc/hosts"]).command,
                        .intake(IntakeCommand(.create(project: "app", intent: "read /etc/hosts", allowNamedPaths: true), token: nil)))
-        let (_, t) = run("intake", "create", "app", "--allow-named-paths", "--", "read", "/etc/hosts")
+    }
+
+    /// Without the flag the Mac's sentence is the whole refusal, without its machine-readable line.
+    func testWithoutTheFlagTheMacsSentenceIsPrintedAndNothingIsGranted() throws {
+        let (_, t) = run("intake", "create", "app", "--", "read", "/etc/hosts")
         let (cid, command) = try XCTUnwrap(sentCommand(t))
-        guard case .intakeCreate(_, _, _, _, let allow) = command else { return XCTFail("\(command)") }
-        XCTAssertTrue(allow)
-        // Without the flag the Mac lists the paths and names the flag; that sentence is the whole refusal.
-        let message = "This request names paths outside the project: /etc/hosts. Resubmit with --allow-named-paths to let planning read these paths read-only."
-        out = []; err = []; code = nil
-        let (_, u) = run("intake", "create", "app", "--", "read", "/etc/hosts")
-        let (refusedCid, refused) = try XCTUnwrap(sentCommand(u))
-        guard case .intakeCreate(_, _, _, _, false) = refused else { return XCTFail("\(refused)") }
-        u.push(.err(cid: refusedCid, code: "named_paths_outside", message: message))
+        guard case .intakeCreate(_, _, _, _, nil) = command else { return XCTFail("\(command)") }
+        t.push(.err(cid: cid, code: "named_paths_outside", message: outsideMessage))
         XCTAssertEqual(code, 1)
-        XCTAssertEqual(stderr, "flightdeck: " + message)
-        _ = cid
+        XCTAssertEqual(stderr, "flightdeck: " + NamedPathsRefusal.sentence(ofMessage: outsideMessage))
+        XCTAssertFalse(stderr.contains("paths: ["))
+        XCTAssertEqual(t.sent.count, 1, "nothing was resent")
+    }
+
+    /// With the flag: first without a grant, then exactly the list the Mac showed, under a fresh token.
+    func testWithTheFlagItPrintsWhatItGrantsAndResendsExactlyThatListUnderAFreshToken() throws {
+        let (_, t) = run("intake", "create", "app", "--allow-named-paths", "--", "read", "/etc/hosts", isTTY: true)
+        let (cid, first) = try XCTUnwrap(sentCommand(t))
+        guard case .intakeCreate(let id, let token, _, _, nil) = first else { return XCTFail("\(first)") }
+        t.push(.err(cid: cid, code: "named_paths_outside", message: outsideMessage))
+        XCTAssertEqual(stderr, "flightdeck: Granting read-only access to: /etc/hosts, /Users/me/a b.md")
+        let (second, resent) = try XCTUnwrap(sentCommand(t))
+        guard case .intakeCreate(let sameID, let freshToken, _, _, let allowed) = resent else { return XCTFail("\(resent)") }
+        XCTAssertEqual(sameID, id)
+        XCTAssertNotEqual(freshToken, token)
+        XCTAssertEqual(allowed, ["/etc/hosts", "/Users/me/a b.md"])
+        XCTAssertNil(code)
+        t.push(.ack(cid: second))
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(stdout, id.uuidString)
+    }
+
+    /// A path never shared is not granted by a flag: the Mac's refusal is the answer.
+    func testADeniedPathIsNotGrantedByTheFlag() throws {
+        let (_, t) = run("intake", "create", "app", "--allow-named-paths", "--", "read", "~/.ssh/id_ed25519")
+        let (cid, _) = try XCTUnwrap(sentCommand(t))
+        t.push(.err(cid: cid, code: "named_path_denied", message: "This request names paths that are never shared with planning:\n  /h/.ssh/id_ed25519: it is your SSH keys\npaths: [\"/h/.ssh/id_ed25519\"]"))
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(stderr.contains("never shared"))
+        XCTAssertEqual(t.sent.count, 1, "no resend")
+    }
+
+    func testTheCLIClaimsTheNamedPathsCapability() throws {
+        let command = try CLIArguments.parse(["intake", "create", "app", "--", "x"]).command
+        XCTAssertTrue(command.advertisedCaps.contains(FleetCapability.namedPaths))
     }
 
     func testCreateSaysWhenFlightControlIsOff() {

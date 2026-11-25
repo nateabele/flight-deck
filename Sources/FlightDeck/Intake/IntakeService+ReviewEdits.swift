@@ -194,8 +194,9 @@ extension IntakeService {
             else { steps.indices.filter { steps[$0].undoneOrder != nil }.max { steps[$0].undoneOrder! < steps[$1].undoneOrder! } }
         guard let k, (steps[k].undoneOrder == nil) == undo else { return .nothing }
         guard applyReviewDelta(id, round: steps[k].round, steps[k].delta, undo: undo) else {
-            // A step from another round can never apply again; one a later edit overtook might not, yet.
-            if intake(id)?.changeSet != steps[k].round { reviewHistory[id] = nil }
+            // A step from another round can never apply again, so only those go; the current round's stay.
+            let current = intake(id)?.changeSet
+            reviewHistory[id] = steps.filter { $0.round == current }
             return .stale
         }
         steps[k].undoneOrder = undo ? (steps.compactMap(\.undoneOrder).max() ?? 0) + 1 : nil
