@@ -94,6 +94,12 @@ final class FleetService: ObservableObject {
     /// the single instance every `FleetProjection` call site reads — the oracle snapshot
     /// below included — so a gate can never be present in one and absent in the other.
     private let planGates: PlanGateService
+    /// Starts swarms for `swarm.start` and reads the launch options for `swarm.options` (built on
+    /// first use: the swarm service is, and its token memory has to outlive one command).
+    private lazy var swarmStarter = SwarmWireStarter(
+        service: store.swarmService,
+        intake: { [store] in store.intakeService.intake($0) },
+        onLaunched: { [store] intake, record in store.intakeService.noteSwarmLaunched(intake, swarm: record.id) })
     /// Records what this Mac decides about each session's dialog and what it pushes about it.
     /// Observability only — it reads the store and the frames already sent, and changes
     /// nothing. See `PromptLifecycleObserver` for why the push side needs its own witness.
@@ -794,6 +800,23 @@ final class FleetService: ObservableObject {
             }
             return
         }
+        // `swarm.start` answers once the swarm HAS started: the sheet's Launch reads the tasks and
+        // writes their routing back first, so a refusal (`no_tasks`, `already_running`) is the reply.
+        if case .swarmStart(let project, let token, let intake, let cap, let poolCaps) = command {
+            // The two refusals that need what only the store knows, as `intake.create` makes them.
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            Task { @MainActor in
+                if let code = await self.swarmStarter.start(project: path, token: token, intake: intake, cap: cap, poolCaps: poolCaps) {
+                    reply(.err(cid: cid, code: code))
+                } else {
+                    reply(.ack(cid: cid))
+                }
+            }
+            return
+        }
         // A plan verdict or comment answers once the gate has been driven, so a refusal
         // (`not_waiting`, a stale call, a screen that could not be read) reaches the caller as
         // an `err` instead of only the log. A phone ignores the reply, so the wait costs it
@@ -1111,6 +1134,14 @@ final class FleetService: ObservableObject {
             // is a later `requestAccountSwitch` made by the picker itself.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             reply(.accountSwitched(cid: cid, store.requestAccountPick(session)))
+        case .swarmOptions(let project, let intake):
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            Task { @MainActor in
+                reply(.swarmOptions(cid: cid, await self.swarmStarter.options(project: path, intake: intake)))
+            }
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
@@ -1837,6 +1868,13 @@ final class FleetService: ObservableObject {
         case .swarmResume(let project):
             guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
             guard store.swarmServiceIfBuilt?.resume(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
+        case .swarmStart:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("swarm.start is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
+        case .swarmStop(let project):
+            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
+            guard store.swarmServiceIfBuilt?.stop(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
         case .handoffConfirm(let id):
             guard store.swarmServiceIfBuilt?.confirmHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
         case .handoffDecline(let id):

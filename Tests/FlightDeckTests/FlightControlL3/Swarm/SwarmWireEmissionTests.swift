@@ -129,4 +129,38 @@ final class SwarmWireEmissionTests: XCTestCase {
         XCTAssertEqual(replies[unknown], .err(cid: unknown, code: "unknown_project"))
         XCTAssertEqual(replies[handoff], .err(cid: handoff, code: "no_handoff"))
     }
+
+    /// Only the refusals: a start that got past them would launch, and no test here starts a real swarm.
+    func testStartStopAndOptionsRefuseOverTheLocalSocket() async throws {
+        let rig = SwarmRig()
+        let (store, _, repo) = setUp(rig)
+        let harness = FleetTestHarness(store: store)
+        let path = "/tmp/fdsw-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: path))
+        defer { harness.service.stop() }
+        let client = FleetClient(localCaller: nil)
+        defer { client.disconnect() }
+        var replies: [Int: ServerFrame] = [:]
+        let ready = expectation(description: "snapshot")
+        let five = expectation(description: "five replies"); five.expectedFulfillmentCount = 5
+        client.onFrame = { frame in
+            if case .snapshot = frame { ready.fulfill() }
+            if let cid = frame.correlationID { replies[cid] = frame; five.fulfill() }
+        }
+        client.connect(toLocal: path, lastSeq: 0)
+        await fulfillment(of: [ready], timeout: 5)
+        let unknownStart = client.send(FleetCommand.swarmStart(project: UUID(), token: UUID(), intake: nil, cap: nil, poolCaps: nil))
+        let unknownStop = client.send(FleetCommand.swarmStop(project: UUID()))
+        let unknownOptions = client.send(FleetRequest.swarmOptions(project: UUID(), intake: nil))
+        // The project is known; Flight Control is off for it (the default), so nothing is read or started.
+        let off = client.send(FleetCommand.swarmStart(project: repo, token: UUID(), intake: nil, cap: nil, poolCaps: nil))
+        let noSwarm = client.send(FleetCommand.swarmStop(project: repo))
+        await fulfillment(of: [five], timeout: 5)
+        XCTAssertEqual(replies[unknownStart], .err(cid: unknownStart, code: "unknown_project"))
+        XCTAssertEqual(replies[unknownStop], .err(cid: unknownStop, code: "unknown_project"))
+        XCTAssertEqual(replies[unknownOptions], .err(cid: unknownOptions, code: "unknown_project"))
+        XCTAssertEqual(replies[off], .err(cid: off, code: "no_flight_control"))
+        XCTAssertEqual(replies[noSwarm], .err(cid: noSwarm, code: "no_swarm"))
+        XCTAssertEqual(rig.backend.readyCalls, 0, "a refused start reads no tasks")
+    }
 }

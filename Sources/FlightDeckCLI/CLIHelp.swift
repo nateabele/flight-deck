@@ -686,6 +686,45 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Flight Control",
+            blurb: "Run a project's released tasks with a swarm of agents, as the Run Tasks sheet in Flight Deck does.",
+            pages: [
+                Page(
+                    name: "swarm start", summary: "start a project's swarm",
+                    usage: ["flightdeck swarm start P [--intake ID] [--cap N] [--pool-cap POOL=N]… [--token ID]"],
+                    about: """
+                    Starts the swarm the Run Tasks sheet starts: it routes the tasks, saves the routing it \
+                    changed, and begins claiming them. Exits 0 once the swarm runs. Anything left out is what \
+                    the sheet opens with; swarm options lists those. A project has one swarm: while it is \
+                    running, paused or draining, this is refused until the swarm is stopped.
+                    """,
+                    arguments: [("P", "a project name, path or id")],
+                    options: [("--intake ID", "run only this released intake's tasks (full id); default every ready task"),
+                              ("--cap N", "agents at once, 1 to 16"),
+                              ("--pool-cap POOL=N", "agents at once from one pool, 1 to 16; repeat for more pools"),
+                              ("--token ID", "makes a retry of this start safe; a fresh one is made by default")],
+                    examples: ["flightdeck swarm start myapp --cap 4", "flightdeck swarm start myapp --intake 3F2A… --pool-cap pool-1=2"]
+                ),
+                Page(
+                    name: "swarm stop", summary: "stop a project's swarm",
+                    usage: ["flightdeck swarm stop P"],
+                    about: "Stops the project's swarm, as Stop Swarm does: its agents are retired. Stopping a stopped swarm does nothing.",
+                    arguments: [("P", "a project name, path or id")]
+                ),
+                Page(
+                    name: "swarm options", summary: "what the Run Tasks sheet offers",
+                    usage: ["flightdeck swarm options P [--intake ID]"],
+                    about: """
+                    Lists the caps the sheet opens with and their range, the pools and agents it offers, the \
+                    tasks it would list with the routing each would run under, and whether the project already \
+                    has a swarm. Changes nothing.
+                    """,
+                    arguments: [("P", "a project name, path or id")],
+                    options: [("--intake ID", "the tasks of this released intake (full id); default every ready task")]
+                ),
+            ]
+        ),
+        Section(
             title: "Visual providers",
             blurb: "Providers draw the visuals in Flight Control planning. A provider is a folder with a provider.toml.",
             pages: [
@@ -820,6 +859,8 @@ public enum CLIHelp {
                about: "The machines paired with Flight Deck that delegated runs go to."),
         Family(name: "infra", summary: "create and destroy cloud machines",
                about: "Cloud hosts created in your own AWS or GCP account. They cost money by the hour."),
+        Family(name: "swarm", summary: "start and stop a project's swarm",
+               about: "Run a project's released tasks with agents, as the Run Tasks sheet does."),
         Family(name: "provider", summary: "check a visual provider",
                about: "Visual providers draw the visuals Flight Control planning shows. Check one before you use it."),
         Family(name: "intake", summary: "Flight Control intake runner",

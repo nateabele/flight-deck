@@ -87,6 +87,8 @@ public enum CLICommand: Equatable {
     case delegate(DelegateCommand)
     /// `infra up|down|ls|doctor|extend`: cloud machines (`InfraCommands.swift`).
     case infra(InfraCommand)
+    /// `swarm start|stop|options` (`SwarmStartCommand.swift`).
+    case swarm(SwarmStartCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -422,6 +424,8 @@ public enum CLIArguments {
 
         case "infra":
             return try InfraArguments.parse(&c)
+        case "swarm":
+            return try SwarmStartArguments.parse(&c)
         case "index":
             // Only the bare word gets here (see `parse`): its page.
             return .help(topic: "index")
@@ -607,6 +611,8 @@ public enum CLIArguments {
         "--pool", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
+        // Swarm start (SwarmStartArguments).
+        "--cap", "--pool-cap", "--token",
         // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
         "--out", "--screen", "--viewport", "--intake", "--visual",
     ]

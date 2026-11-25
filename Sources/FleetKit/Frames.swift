@@ -417,6 +417,17 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// an unknown `op` would end the socket.
     case swarmPause(project: UUID)
     case swarmResume(project: UUID)
+    /// Starts project `project`'s swarm as the launch sheet's Launch button does (`swarm.start`):
+    /// `intake` limits it to that released intake's tasks (nil: every ready task), `cap` and
+    /// `poolCaps` are the sheet's steppers, each defaulting to what the sheet opens with when
+    /// nil (`FleetRequest.swarmOptions` reads them). Refused with `already_running` while the
+    /// project has a swarm that is not stopped, `no_tasks` when none of the tasks routes, and
+    /// `bad_option` for a cap outside the sheet's range. `token` makes a resend after a lost ack
+    /// start one swarm. CLI only: the phone sends no `swarm.start`, so it has no flag to gate on.
+    case swarmStart(project: UUID, token: UUID, intake: UUID?, cap: Int?, poolCaps: [String: Int]?)
+    /// Stops project `project`'s swarm, as the launch sheet's and the menu's Stop Swarm do
+    /// (`swarm.stop`). Idempotent by state, so no token; `no_swarm` when the project never had one.
+    case swarmStop(project: UUID)
     /// Confirm or decline a pending hand-off on session `id` (L3-U's driver decides; L3-S routes).
     case handoffConfirm(id: UUID)
     case handoffDecline(id: UUID)
@@ -447,6 +458,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case task, blockerKey
         case model, effort, worktree
         case voice
+        case intake, cap, poolCaps
     }
 
     private enum Op: String, Codable {
@@ -485,6 +497,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intakeBlockerReply = "intake.blockerReply"
         case swarmPause = "swarm.pause"
         case swarmResume = "swarm.resume"
+        case swarmStart = "swarm.start"
+        case swarmStop = "swarm.stop"
         case handoffConfirm = "handoff.confirm"
         case handoffDecline = "handoff.decline"
         case reportLostMessage = "client.lostMessage"
@@ -687,6 +701,16 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.swarmPause, forKey: .op); try c.encode(project, forKey: .project)
         case .swarmResume(let project):
             try c.encode(Op.swarmResume, forKey: .op); try c.encode(project, forKey: .project)
+        case .swarmStart(let project, let token, let intake, let cap, let poolCaps):
+            try c.encode(Op.swarmStart, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encode(token, forKey: .token)
+            // Each option absent when defaulted, so "the sheet's default" is never a number this build chose.
+            try c.encodeIfPresent(intake, forKey: .intake)
+            try c.encodeIfPresent(cap, forKey: .cap)
+            try c.encodeIfPresent(poolCaps, forKey: .poolCaps)
+        case .swarmStop(let project):
+            try c.encode(Op.swarmStop, forKey: .op); try c.encode(project, forKey: .project)
         case .handoffConfirm(let id):
             try c.encode(Op.handoffConfirm, forKey: .op); try c.encode(id, forKey: .id)
         case .handoffDecline(let id):
@@ -934,6 +958,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             )
         case .swarmPause: self = .swarmPause(project: try c.decode(UUID.self, forKey: .project))
         case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))
+        case .swarmStart:
+            self = .swarmStart(
+                project: try c.decode(UUID.self, forKey: .project),
+                token: try c.decode(UUID.self, forKey: .token),
+                intake: try c.decodeIfPresent(UUID.self, forKey: .intake),
+                cap: try c.decodeIfPresent(Int.self, forKey: .cap),
+                poolCaps: try c.decodeIfPresent([String: Int].self, forKey: .poolCaps)
+            )
+        case .swarmStop: self = .swarmStop(project: try c.decode(UUID.self, forKey: .project))
         case .handoffConfirm: self = .handoffConfirm(id: try c.decode(UUID.self, forKey: .id))
         case .handoffDecline: self = .handoffDecline(id: try c.decode(UUID.self, forKey: .id))
         case .reportLostMessage:
@@ -1226,13 +1259,16 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     case infraBudget(cid: Int, WireSessionBudget)
     /// The reply to `infra.seedKey`: the machine's deploy key as it now is.
     case infraSeedKey(cid: Int, WireSeedKey)
+    /// The reply to `FleetRequest.swarmOptions`. Unsequenced, like `page`: the launch options are
+    /// not fleet state. Sent only to the local CLI that asked.
+    case swarmOptions(cid: Int, WireSwarmOptions)
 
     enum CodingKeys: String, CodingKey {
         case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
-        case file, thread, review, moved, worktree
+        case file, thread, review, moved, worktree, swarmOptions
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1245,6 +1281,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case accountChoices, accountSwitched, projectMoved
         case fileChunk
         case sessionWorktree
+        case swarmOptions
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1418,6 +1455,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.infraSeedKey, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(key, forKey: .seedKey)
+        case .swarmOptions(let cid, let options):
+            try c.encode(Tag.swarmOptions, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(options, forKey: .swarmOptions)
         case .accountChoices(let cid, let choices):
             try c.encode(Tag.accountChoices, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1579,6 +1620,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .infraSeedKey:
                 self = .infraSeedKey(cid: try c.decode(Int.self, forKey: .cid),
                                      try c.decode(WireSeedKey.self, forKey: .seedKey))
+            case .swarmOptions:
+                self = .swarmOptions(cid: try c.decode(Int.self, forKey: .cid),
+                                     try c.decode(WireSwarmOptions.self, forKey: .swarmOptions))
             case .accountChoices:
                 self = .accountChoices(cid: try c.decode(Int.self, forKey: .cid),
                                        try c.decode(WireAccountChoices.self, forKey: .choices))
@@ -1615,7 +1659,7 @@ public extension ServerFrame {
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
-             .projectMoved(let cid, _):
+             .projectMoved(let cid, _), .swarmOptions(let cid, _):
             return cid
         }
     }

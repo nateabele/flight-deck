@@ -1002,8 +1002,8 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched, .projectMoved, .sessionWorktree:
-            // Delegated execution's, `account.switch` and worktree `session.new` replies, which
+             .accountSwitched, .projectMoved, .sessionWorktree, .swarmOptions:
+            // `swarm.options`' reply too: the phone never sends it. Delegated execution's, `account.switch` and worktree `session.new` replies, which
             // answer only requests the phone never sends (`delegate.*`, `recipe.*`,
             // `account.switch`, `session.new` with a worktree), and go only to the
             // connection that asked. A
