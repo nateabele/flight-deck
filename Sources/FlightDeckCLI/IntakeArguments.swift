@@ -462,7 +462,7 @@ extension CLICommand {
     /// other command claims nothing, so `tail` and the rest see the stream they always did.
     var advertisedCaps: [String] {
         switch self {
-        case .intake, .swarmControl: [FleetCapability.flightControl, FleetCapability.swarm]
+        case .intake, .swarmControl, .intakeTasks: [FleetCapability.flightControl, FleetCapability.swarm]
         default: []
         }
     }
