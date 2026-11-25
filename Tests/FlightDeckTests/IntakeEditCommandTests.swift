@@ -161,12 +161,12 @@ final class IntakeEditCommandTests: XCTestCase {
         guard case .req(let read, _) = t.sent.last else { return XCTFail() }
         t.push(.err(cid: read, code: "intake_moved_on"))
         XCTAssertEqual(code, 1)
-        XCTAssertEqual(err, ["flightdeck: That intake is not in review, so its tasks can't be edited."])
+        XCTAssertEqual(err, ["flightdeck: " + IntakeRefusal.sentence(code: "intake_moved_on", message: nil)])
     }
 
     func testASentenceFromThePlansOwnChecksIsShownAsItCame() {
-        XCTAssertEqual(IntakeEditRunner.sentence(RoundsRefusal.prefix + "a task's time estimate of 0 minutes is out of range"),
+        XCTAssertEqual(IntakeRefusal.sentence(code: RoundsRefusal.prefix + "a task's time estimate of 0 minutes is out of range", message: nil),
                        "a task's time estimate of 0 minutes is out of range")
-        XCTAssertEqual(IntakeEditRunner.sentence("something_new"), "something_new")
+        XCTAssertEqual(IntakeRefusal.sentence(code: "cycle", message: nil), "That dependency would make the plan go round in a circle.")
     }
 }

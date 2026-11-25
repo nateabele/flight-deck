@@ -64,12 +64,9 @@ final class SwarmStartCLITests: XCTestCase {
     func testEveryRefusalCodeHasASentence() {
         for code in ["unknown_project", "no_flight_control", "unknown_intake", "not_released", "bad_option", "already_running",
                      "not_ready", "tasks_unreadable", "no_tasks", "launch_failed", "no_swarm", "out_of_scope"] {
-            let sentence = SwarmStartCommand.sentence(for: code)
-            XCTAssertNotNil(sentence, code)
-            XCTAssertTrue(sentence?.hasSuffix(".") == true, code)
-            XCTAssertFalse(sentence?.contains(code) ?? true, "plain words, not the code")
+            XCTAssertTrue(IntakeRefusal.codes.contains(code), code)
+            XCTAssertTrue(IntakeRefusal.sentence(code: code, message: nil).hasSuffix("."), code)
         }
-        XCTAssertNil(SwarmStartCommand.sentence(for: "something_else"))
     }
 
     func testOptionsPrintTheSheetsOwnOrder() {
@@ -146,7 +143,7 @@ final class SwarmStartRunnerTests: XCTestCase {
         guard case .cmd(let cid, _) = t.sent.last else { return XCTFail() }
         t.push(.err(cid: cid, code: "already_running"))
         XCTAssertEqual(code, 1)
-        XCTAssertEqual(err, ["flightdeck: " + (SwarmStartCommand.sentence(for: "already_running") ?? "")])
+        XCTAssertEqual(err, ["flightdeck: " + (IntakeRefusal.sentence(code: "already_running", message: nil))])
     }
 
     func testJSONGetsTheBareCode() {

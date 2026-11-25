@@ -285,7 +285,11 @@ final class IntakeArgumentsTests: XCTestCase {
                      "unknown_question", "invalid_answer", "empty_message", "empty_intent", "unknown_thread", "thread_resolved",
                      "no_agent", "write_failed", "unknown_diff", "diff_stale", "diff_decided", "already_accepted", "unknown_op",
                      "unknown_action", "release_blocked", "review_unavailable", "not_blocked", "no_swarm", "out_of_scope", "unhandled",
-                     "unsupported", "gone", "unexpected_reply"]
+                     "unsupported", "gone", "unexpected_reply",
+                     "not_released", "bad_option", "already_running", "not_ready", "tasks_unreadable", "no_tasks", "launch_failed",
+                     "not_in_review", "unknown_task", "unknown_field", "no_fields", "not_editable", "empty_title", "bad_estimate", "cycle",
+                     "same_task", "duplicate_link", "no_such_link", "nothing_to_undo", "nothing_to_redo", "stale",
+                     "release_in_progress", "intake_released", "round_running", "flight_control_setup_failed"]
         for code in codes {
             let sentence = IntakeRefusal.sentence(code: code, message: nil)
             XCTAssertFalse(code != "gone" && sentence.contains(code), "\(code) must be said in words, not echoed: \(sentence)")

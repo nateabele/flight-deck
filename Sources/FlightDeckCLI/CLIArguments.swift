@@ -92,6 +92,8 @@ public enum CLICommand: Equatable {
     case infra(InfraCommand)
     /// `swarm start|stop|options` (`SwarmStartCommand.swift`).
     case swarm(SwarmStartCommand)
+    /// `intake discard|archive|unarchive` and `project flight-control` (`IntakeLifecycleCommands.swift`).
+    case lifecycle(LifecycleCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -436,6 +438,8 @@ public enum CLIArguments {
             return try InfraArguments.parse(&c)
         case "swarm":
             return try SwarmStartArguments.parse(&c)
+        case "project":
+            return try LifecycleArguments.parseProject(&c)
         case "index":
             // Only the bare word gets here (see `parse`): its page.
             return .help(topic: "index")
@@ -593,6 +597,8 @@ public enum CLIArguments {
 
         case "edit", "link", "unlink", "undo", "redo":
             return try IntakeEditArguments.parse(sub, &c)
+        case "discard", "archive", "unarchive", "archived":
+            return try LifecycleArguments.parseIntake(sub, &c)
 
         default:
             return try IntakeArguments.parse(sub, &c)
@@ -620,7 +626,7 @@ public enum CLIArguments {
     private static let valueFlags: Set<String> = [
         "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
-        "--root", "--model", "--effort", "--worktree", "--base",
+        "--root", "--model", "--effort", "--worktree", "--base", "--token",
         // Delegation (DelegateArguments).
         "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",

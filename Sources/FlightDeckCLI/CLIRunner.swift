@@ -342,7 +342,7 @@ final class CLIRunner {
                 case .intakeTasks(_, let tasks):
                     self.out(self.wantsJSON ? CLIOutput.json(tasks) : IntakeTasksOutput.text(tasks))
                 case .err(_, let code, let message):
-                    let sentence = IntakeTasksOutput.refusal(code) ?? message
+                    let sentence = IntakeRefusal.sentence(code: code, message: message)
                     if self.askedForJSON { self.out(IntakeTasksOutput.refusalJSON(code, sentence)) }
                     self.fail(code, sentence)
                 default: self.fail("unexpected_reply", "The Mac answered with something other than tasks.")
@@ -406,6 +406,18 @@ final class CLIRunner {
                                              expect: { cid, handler in self.replies[cid] = handler },
                                              out: out, err: err, finish: { self.finish($0) }))
             intakeEditRunner = runner
+            runner.start()
+        case .lifecycle(.archived(let token)):
+            guard let id = project(token) else { return }
+            request(.intakeArchived(project: id))
+        case .lifecycle(let command):
+            // The question only goes to a person at a terminal, never to a script's stdin.
+            let runner = LifecycleCommandRunner(
+                command: command, wantsJSON: askedForJSON,
+                hooks: LifecycleRunnerHooks(
+                    send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                    out: out, err: err, finish: { self.finish($0) },
+                    resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) }, confirm: SeedKeySteps.confirmOnTerminal))
             runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
@@ -786,7 +798,7 @@ final class CLIRunner {
         replies[cid] = { frame in
             switch frame {
             case .err(_, let code, let message):
-                self.fail(code, self.askedForJSON ? message : SwarmStartCommand.sentence(for: code) ?? message)
+                self.fail(code, self.askedForJSON ? message : IntakeRefusal.sentence(code: code, message: message))
             case .swarmOptions(_, let options):
                 self.out(self.askedForJSON ? CLIOutput.json(options) : SwarmStartOutput.options(options))
                 self.finish(0)
@@ -818,6 +830,7 @@ final class CLIRunner {
             case .intakeThread(_, let page): self.out(CLIOutput.json(page))
             case .intakeReview(_, let review): self.out(CLIOutput.json(review))
             case .intakeTasks(_, let tasks): self.out(CLIOutput.json(tasks))
+            case .archivedIntakes(_, let archived): self.out(CLIOutput.json(archived))
             case .fileChunk(_, let file): self.out(CLIOutput.json(file))
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))

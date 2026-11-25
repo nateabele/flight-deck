@@ -3412,6 +3412,24 @@ from `.review` on.
   has and `liveStatus: "stale"`. In review the drift check is already a fresh read, so
   `liveStatus` is absent. The phone never sends it and its own path is unchanged. A read at every
   scope level; refused for an intake's runner like the other intake reads.
+- **Lifecycle over the wire (CLI only).** `intake.discard`, `intake.archive` and `intake.unarchive`
+  (`IntakeService+PhoneLifecycle`) call the Mac's `discard`, `archive` and `unarchive` behind their
+  own preconditions: Discard is `DetailLayout.closeAction`'s set (refused `release_in_progress`
+  while releasing, `intake_released` for a released one, which is archived instead,
+  `intake_moved_on` once discarded); Archive is `canArchive`'s (any state but releasing or
+  discarded); while `isRoundRunning` (the state "Stop and archive?" asks on) it answers
+  `round_running` and changes nothing unless the command carries `stop: true`. `intake.archived`
+  (a read: `FleetRequest.intakeArchived(project)`, answered `archivedIntakes` with id, title, state
+  and archivedAt, the marker's mtime) lists a project's archived intakes, which the snapshot omits.
+  Token-idempotent; Archive and
+  Unarchive are also idempotent by state (already there is an ack). `project.flightControl`
+  (`FleetService.setFlightControl`) is the project menu's Enable, Set Up and Turn Off: the probe
+  picks `enableFlywheel` or `setupFlywheel`, off is `turnOffFlightControl`, and the answer waits
+  for the end of either. A failed setup answers `flight_control_setup_failed` with its words and
+  raises no alert on the Mac. Whether Flight Control is on is the snapshot's
+  `WireProject.intakes != nil`. The phone sends none of these. `flightdeck intake discard ID --yes`,
+  `intake archive ID [--yes]`, `intake unarchive ID`, `intake archived P`,
+  `project flight-control P on|off`.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because

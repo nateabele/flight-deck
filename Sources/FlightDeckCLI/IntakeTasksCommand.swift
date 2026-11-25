@@ -21,16 +21,6 @@ enum IntakeTasksArguments {
 }
 
 enum IntakeTasksOutput {
-    /// The refusal as a sentence, nil for a code the Mac sent its own words for.
-    static func refusal(_ code: String) -> String? {
-        switch code {
-        case "unknown_intake": "No intake has that id."
-        case "intake_moved_on": "That intake has no task view: its plan is not in review or released."
-        case "review_unavailable": "The task graph could not be read, so the tasks cannot be checked for drift. Try again."
-        default: nil
-        }
-    }
-
     /// What a script gets on stdout when the Mac refuses: the code, and the sentence on stderr says it.
     static func refusalJSON(_ code: String, _ sentence: String?) -> String {
         CLIOutput.json(["error": code, "message": sentence ?? code])

@@ -242,6 +242,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// after that first read, within a bound. Absent on the wire unless true. A request, not a
     /// `FleetCommand`: it writes nothing. The phone never sends it.
     case intakeTasks(id: UUID, fresh: Bool = false)
+    /// The project's archived intakes (`intake.archived`), answered with `[WireArchivedIntake]`:
+    /// what `intake.unarchive` needs ids for, since the snapshot lists only active ones. A
+    /// request, not a `FleetCommand`: it answers with data on its `cid` and writes nothing.
+    /// The phone does not send it.
+    case intakeArchived(project: UUID)
     /// A byte range of one visual revision's snapshot or listed file (`intake.visual.fetch`), answered
     /// with `WireFileChunk` as `fileRead` is. A request, not a `FleetCommand`: it answers with
     /// bytes on its `cid` and writes nothing. Not a `fileRead` either, which is scoped to a tab
@@ -321,6 +326,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case intakeThreadGet = "intake.thread.get"
         case intakeReview = "intake.review"
         case intakeTasks = "intake.tasks"
+        case intakeArchived = "intake.archived"
         case intakeVisualFetch = "intake.visual.fetch"
         case hostList = "host.list"
         case hostInfo = "host.info"
@@ -391,6 +397,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.intakeTasks, forKey: .op)
             try c.encode(id, forKey: .intake)
             if fresh { try c.encode(true, forKey: .fresh) }
+        case .intakeArchived(let project):
+            try c.encode(Op.intakeArchived, forKey: .op)
+            try c.encode(project, forKey: .project)
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             try c.encode(Op.intakeVisualFetch, forKey: .op)
             try c.encode(id, forKey: .intake)
@@ -508,6 +517,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .intakeTasks:
             self = .intakeTasks(id: try c.decode(UUID.self, forKey: .intake),
                                 fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false)
+        case .intakeArchived:
+            self = .intakeArchived(project: try c.decode(UUID.self, forKey: .project))
         case .intakeVisualFetch:
             self = .intakeVisualFetch(id: try c.decode(UUID.self, forKey: .intake),
                                       visualID: try c.decode(String.self, forKey: .visualID),

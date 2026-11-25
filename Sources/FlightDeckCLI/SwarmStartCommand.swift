@@ -43,26 +43,6 @@ public enum SwarmStartCommand: Equatable {
         case command(FleetCommand)
         case request(FleetRequest)
     }
-
-    /// One sentence for a refusal code of `swarm.start`, `swarm.stop` or `swarm.options`; nil for a code
-    /// that is not theirs, which is then printed bare.
-    static func sentence(for code: String) -> String? {
-        switch code {
-        case "unknown_project": return "That project is not open in Flight Deck."
-        case "no_flight_control": return "Flight Control is off for that project."
-        case "unknown_intake": return "No intake with that id belongs to that project."
-        case "not_released": return "That intake has not been released, so it has no tasks to run."
-        case "bad_option": return "A cap must be a number from 1 to 16, and a pool cap must name a pool listed by swarm options."
-        case "already_running": return "That project already has a swarm that is not stopped. Stop it first, or resume it."
-        case "not_ready": return "Flight Control routing is not connected yet. Try again in a moment."
-        case "tasks_unreadable": return "Flight Deck could not read the project's tasks."
-        case "no_tasks": return "None of the tasks can run: they are unroutable or none is ready."
-        case "launch_failed": return "Flight Control could not start the swarm."
-        case "no_swarm": return "That project has no swarm."
-        case "out_of_scope": return "This session is not allowed to start or stop swarms."
-        default: return nil
-        }
-    }
 }
 
 enum SwarmStartArguments {

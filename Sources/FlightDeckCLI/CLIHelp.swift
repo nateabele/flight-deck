@@ -1015,6 +1015,59 @@ public enum CLIHelp {
                     arguments: [intakeArg],
                     options: [("--token UUID", "make a retry harmless: the same token is applied once")]
                 ),
+                Page(
+                    name: "intake discard", summary: "throw an intake away",
+                    usage: ["flightdeck intake discard I [--yes] [--token T]"],
+                    about: """
+                    Discards the intake, as the app's Discard does: it leaves the list and a running round is stopped. \
+                    Nothing already written to tasks is undone. Destructive, so it asks first; pass --yes to skip the \
+                    question (required without a terminal). Refused while the intake is releasing, and for a released \
+                    intake: archive that instead.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--yes", "do not ask"), ("--token T", "an idempotency key: the same T twice does it once")],
+                    examples: ["flightdeck intake discard 3f2a9c1e-… --yes"]
+                ),
+                Page(
+                    name: "intake archive", summary: "move an intake off the active list",
+                    usage: ["flightdeck intake archive I [--yes] [--token T]"],
+                    about: """
+                    Archives the intake, as the app's Archive (and a released intake's Dismiss) does: it leaves the \
+                    active list and stays on disk. While a round is running the app asks "Stop and archive?"; so does \
+                    this, and --yes is the answer (required without a terminal, where it otherwise exits 2 and archives \
+                    nothing). Refused while the intake is releasing. Already archived is not an error. Undo with intake \
+                    unarchive; intake archived lists what can be.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--yes", "stop a running round and archive, without asking"),
+                              ("--token T", "an idempotency key: the same T twice does it once")]
+                ),
+                Page(
+                    name: "intake archived", summary: "list a project's archived intakes",
+                    usage: ["flightdeck intake archived P"],
+                    about: "Lists the project's archived intakes, newest archive first, as JSON: id, title, state and archivedAt. Use an id with intake unarchive.",
+                    arguments: [projectArg]
+                ),
+                Page(
+                    name: "intake unarchive", summary: "bring an archived intake back",
+                    usage: ["flightdeck intake unarchive ID [--token T]"],
+                    about: "Returns an archived intake to the active list. A round its archive stopped stays stopped. Not archived is not an error.",
+                    arguments: [("ID", "the intake's full id")],
+                    options: [("--token T", "an idempotency key: the same T twice does it once")]
+                ),
+                Page(
+                    name: "project flight-control", summary: "turn Flight Control on or off for a project",
+                    usage: ["flightdeck project flight-control P on|off"],
+                    about: """
+                    Does what the project's menu does. on installs the Agent Mail commit guard and the task sync hook \
+                    (and, for a project with no task workspace yet, initializes one, writing AGENTS.md), then marks the \
+                    project enabled; it can take a while. off drains and stops the swarm, hands back its claims and \
+                    reservations and stops watching; the repo is not edited. Already in that state is not an error. \
+                    Without it, intake creation is refused.
+                    """,
+                    arguments: [projectArg, ("on|off", "the state to put it in")],
+                    examples: ["flightdeck project flight-control . on"]
+                ),
             ]
         ),
         Section(
@@ -1155,9 +1208,11 @@ public enum CLIHelp {
         Family(name: "provider", summary: "check a visual provider",
                about: "Visual providers draw the visuals Flight Control planning shows. Check one before you use it."),
         Family(name: "intake", summary: "drive Flight Control intakes",
-               about: "Start, follow, steer and release Flight Control intakes. intake run and intake threads are plumbing (see Plumbing)."),
+               about: "Start, follow, steer, edit, release and archive Flight Control intakes. intake run and intake threads are plumbing (see Plumbing)."),
         Family(name: "swarm", summary: "start, stop, pause and resume a project's swarm",
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
+        Family(name: "project", summary: "per-project settings",
+               about: "Settings of a project open in Flight Deck: whether Flight Control is on."),
     ]
 
     static var pages: [Page] { sections.flatMap(\.pages) }

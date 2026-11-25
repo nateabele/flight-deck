@@ -894,6 +894,9 @@ public final class FleetConnector: @unchecked Sendable {
         case .intakeReview(let cid, let review):
             resolveIntakeReview(cid, with: .success(review))
             return
+        case .archivedIntakes:
+            // Only the CLI asks (`intake archived`); a phone has no request to answer.
+            return
         case .fileChunk(let cid, let file):
             resolveFile(cid, with: .success(file))
             return

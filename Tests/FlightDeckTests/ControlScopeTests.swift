@@ -119,7 +119,25 @@ final class ControlScopeTests: XCTestCase {
         [.intakeRelease(id: intake, token: UUID()), .intakeSendBack(id: intake, token: UUID(), note: "n", chosen: []),
          .intakeRetry(id: intake, token: UUID()), .intakeChoose(id: intake, token: UUID(), preset: "p"),
          .intakeCreate(id: UUID(), token: UUID(), project: project, intent: "i"),
-         .swarmPause(project: project), .swarmResume(project: project)]
+         .swarmPause(project: project), .swarmResume(project: project),
+         .swarmStart(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil), .swarmStop(project: project),
+         .intakeReviewEdit(id: intake, token: UUID(), action: "undo", task: nil, fields: nil, other: nil),
+         .intakeDiscard(id: intake, token: UUID()), .intakeArchive(id: intake, token: UUID()), .intakeUnarchive(id: intake, token: UUID())]
+    }
+
+    /// Turning Flight Control on or off changes the project itself: refused for a tab once narrowed, even for its own project.
+    func testTurningFlightControlOnOrOffIsRefusedForTabsUnderANarrowedReach() {
+        let toggle = FleetCommand.setFlightControl(project: mine, enabled: true)
+        XCTAssertTrue(permits(toggle, .full, .followsLevel, .session(me)))
+        XCTAssertFalse(permits(toggle, .ownSession, .followsLevel, .session(me)))
+        for fc in [FlightControlScopeLevel.ownProject, .readOnly] {
+            XCTAssertFalse(permits(toggle, .full, fc, .session(me)), "\(fc)")
+        }
+        for fc in FlightControlScopeLevel.allCases {
+            XCTAssertTrue(permits(toggle, .readOnly, fc, .human), "\(fc)")
+            XCTAssertFalse(permits(toggle, .full, fc, .intakeRunner(myIntake)), "\(fc)")
+        }
+        XCTAssertEqual(ControlScope.flightControlTarget(of: toggle), .project(mine))
     }
 
     private func permits(_ c: FleetCommand, _ level: ControlScopeLevel, _ fc: FlightControlScopeLevel,

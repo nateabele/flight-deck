@@ -131,10 +131,11 @@ enum ControlScope {
              .intakeChoose(let id, _, _), .intakeAnswer(let id, _, _, _, _), .intakeStart(let id, _, _, _, _),
              .intakeRounds(let id, _, _, _), .intakeThreadSend(let id, _, _, _, _), .intakeThreadAnswer(let id, _, _, _, _),
              .intakeThreadResolve(let id, _, _), .intakeDiffDecide(let id, _, _, _, _), .intakeReviewOp(let id, _, _, _),
-             .intakeReviewEdit(let id, _, _, _, _, _), .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
+             .intakeReviewEdit(let id, _, _, _, _, _), .intakeDiscard(let id, _), .intakeArchive(let id, _, _), .intakeUnarchive(let id, _),
+             .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
             return .intake(id)
         case .intakeCreate(_, _, let project, _), .swarmPause(let project), .swarmResume(let project),
-             .swarmStart(let project, _, _, _, _), .swarmStop(let project):
+             .swarmStart(let project, _, _, _, _), .swarmStop(let project), .setFlightControl(let project, _):
             // A new intake has no project yet; the one it is created in is the target.
             return .project(project)
         case .handoffConfirm(let session), .handoffDecline(let session):
@@ -171,6 +172,9 @@ enum ControlScope {
         // would be unused reach for anything that gets the runner's environment.
         if case .intakeRunner = caller { return false }
         if case .viewing = command { return true }
+        // Turning Flight Control on or off for a project changes what the project is, not a step within
+        // it, so a tab's agent never does it once Flight Control is narrowed, not even for its own project.
+        if flightControl != .followsLevel, caller != .human, case .setFlightControl = command { return false }
         // Before the full-scope shortcut, so a narrowed Flight Control reach binds at `.full` too.
         if flightControl != .followsLevel, caller != .human, let target = flightControlTarget(of: command) {
             guard case .session(let me) = caller else { return false }
@@ -205,7 +209,8 @@ enum ControlScope {
             return true
         case .intakeTape, .intakeRetry, .intakeDefaultPlay, .intakeNote, .intakeRemoveNote, .intakeSetNoteKind, .intakeChoose,
              .intakeAnswer, .intakeStart, .intakeRounds, .intakeThreadSend, .intakeThreadAnswer, .intakeThreadResolve, .intakeDiffDecide,
-             .intakeCreate, .intakeReviewOp, .intakeReviewEdit, .intakeRelease, .intakeSendBack, .intakeBlockerReply:
+             .intakeCreate, .intakeReviewOp, .intakeReviewEdit, .intakeRelease, .intakeSendBack, .intakeBlockerReply,
+             .intakeDiscard, .intakeArchive, .intakeUnarchive, .setFlightControl:
             // An intake is a project's, not the asking session's: no session id names it. Its
             // ask threads too — a thread's agent is not the tab that asked.
             return false
@@ -229,7 +234,7 @@ enum ControlScope {
         switch request {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
              .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -264,9 +269,9 @@ enum ControlScope {
             // Messaging another tab is a cross-tab write, not a read disguised as a request.
             return level == .full || caller == .human
         case .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeVisualFetch:
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch:
             // `.intakeTasks` reads; with `fresh` it may start the intake's watcher, which costs a
-            // `br` read and changes nothing.
+            // `br` read and changes nothing. `.intakeArchived` lists the archive markers.
             return true
         case .fileRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.

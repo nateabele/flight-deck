@@ -205,7 +205,7 @@ final class IntakeEditRunner {
         var message: String
     }
 
-    private func refused(_ code: String) { fail(Self.sentence(code), code: code, exit: 1) }
+    private func refused(_ code: String) { fail(IntakeRefusal.sentence(code: code, message: nil), code: code, exit: 1) }
 
     private func fail(_ message: String, code: String, exit: Int32) {
         guard !finished else { return }
@@ -218,29 +218,5 @@ final class IntakeEditRunner {
         guard !finished else { return }
         finished = true
         hooks.finish(code)
-    }
-
-    /// The refusal in plain words. A sentence the plan's own checks gave arrives after `refused: `.
-    static func sentence(_ code: String) -> String {
-        if code.hasPrefix(RoundsRefusal.prefix) { return String(code.dropFirst(RoundsRefusal.prefix.count)) }
-        return switch code {
-        case "unknown_intake": "No such intake."
-        case "not_in_review", "intake_moved_on": "That intake is not in review, so its tasks can't be edited."
-        case "unknown_task": "That task is not in this plan."
-        case "unknown_field": "That is not a field a task has."
-        case "no_fields": "Name at least one field to change."
-        case "not_editable": "That task or field can't be edited in review."
-        case "empty_title": "A task needs a title."
-        case "bad_estimate": "Give the estimate in whole minutes."
-        case "cycle": "That dependency would make the plan go round in a circle."
-        case "same_task": "A task can't depend on itself."
-        case "duplicate_link": "That dependency is already in the plan."
-        case "no_such_link": "There is no such dependency to remove."
-        case "nothing_to_undo": "There is no review edit to undo."
-        case "nothing_to_redo": "There is no undone review edit to redo."
-        case "stale": "The review has changed since that edit, so it can't be undone."
-        case "unknown_action": "This Flight Deck is too old for that edit; update it."
-        default: code
-        }
     }
 }

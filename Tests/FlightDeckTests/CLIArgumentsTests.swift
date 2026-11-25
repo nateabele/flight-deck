@@ -15,6 +15,14 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "2", "--token", token.uuidString).command,
                        .swarm(.start(project: "app", intake: nil, cap: 2, poolCaps: nil, token: token)))
     }
+    func testHelpHasOneFlightControlSectionAndEveryPageAndFamilyOnce() {
+        XCTAssertEqual(CLIHelp.sections.filter { $0.title == "Flight Control" }.count, 1)
+        let pages = CLIHelp.pages.map(\.name)
+        XCTAssertEqual(pages.count, Set(pages).count, "a page listed twice: \(pages.filter { n in pages.filter { $0 == n }.count > 1 })")
+        let families = CLIHelp.families.map(\.name)
+        XCTAssertEqual(families.count, Set(families).count)
+        XCTAssertFalse(CLIHelp.families.first { $0.name == "intake" }?.about.contains("Flight Deck itself") ?? true)
+    }
     func testNoArgumentsIsHelp() throws { XCTAssertEqual(try CLIArguments.parse([]).command, .help()) }
     func testHelpForms() throws {
         XCTAssertEqual(try parse("--help").command, .help())

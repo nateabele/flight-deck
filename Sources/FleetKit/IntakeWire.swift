@@ -823,3 +823,19 @@ public struct WireRemovedBlock: Codable, Equatable, Sendable {
         self.after = after; self.text = text
     }
 }
+
+/// One archived intake, as `FleetRequest.intakeArchived` lists it: enough to pick the id for
+/// `intake.unarchive`. Archived intakes are not in the snapshot (the list is the active ones).
+public struct WireArchivedIntake: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    /// `IntakeTitle.lead`, as in `WireIntakeSummary`.
+    public var title: String
+    /// `IntakeState` raw value.
+    public var state: String
+    /// When the intake was archived: the archive marker's modification date. nil if unreadable.
+    public var archivedAt: Date?
+
+    public init(id: UUID, title: String, state: String, archivedAt: Date?) {
+        self.id = id; self.title = title; self.state = state; self.archivedAt = archivedAt
+    }
+}

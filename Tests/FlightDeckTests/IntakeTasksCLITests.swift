@@ -23,10 +23,7 @@ final class IntakeTasksCLITests: XCTestCase {
     }
 
     func testRefusalsAreSentences() {
-        XCTAssertEqual(IntakeTasksOutput.refusal("unknown_intake"), "No intake has that id.")
-        XCTAssertNotNil(IntakeTasksOutput.refusal("intake_moved_on"))
-        XCTAssertNil(IntakeTasksOutput.refusal("something_new"))
-        XCTAssertTrue(IntakeTasksOutput.refusalJSON("unknown_intake", "No intake has that id.").contains(#""error":"unknown_intake""#))
+        XCTAssertTrue(IntakeTasksOutput.refusalJSON("unknown_intake", IntakeRefusal.sentence(code: "unknown_intake", message: nil)).contains(#""error":"unknown_intake""#))
     }
 
     func testTheTableShowsStatusHolderBlockedWaveAndETA() {
