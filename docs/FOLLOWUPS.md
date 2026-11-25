@@ -4969,3 +4969,10 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity` (no codex on m3),
   `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents` (7.0 vs 0.0), and
   `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile` (fails in the full run, passes alone).
+- **hostd release is due, and the digest has drifted.** The 0.3.4 swap (cbe7affff) embeds the digest of a
+  local `build/hostd-release` (`74c541f1…`), built after checkout lanes changed HostKit. The published
+  `hostd-v0.3.4` (2026-11-10) has `SHA256SUMS` digest `7e3b8379…`, and the app installed before this swap
+  already embedded a third (`fc45c657…`). So Add Host → Linux fails its checksum until a hostd release is
+  published from these exact bytes (docs/HANDOFF.md, "Releasing the Linux host"), likely under a new
+  `MARKETING_VERSION` since the tag exists.
+- **The phone build installed but did not relaunch** (device locked, 2026-11-25 16:5x). Open the app once.
