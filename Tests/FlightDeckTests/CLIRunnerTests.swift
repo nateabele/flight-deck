@@ -748,4 +748,25 @@ final class CLIRunnerTests: XCTestCase {
             XCTAssertEqual(out, [expectJSON ? CLIOutput.json(ours) : ours.id.uuidString], "isTTY \(isTTY)")
         }
     }
+
+    /// Found live: `intake tasks` printed its answer and then never exited, because its own reply
+    /// handler skipped the `finish(0)` that `request` ends with.
+    func testIntakeTasksFinishesAfterPrintingItsAnswer() {
+        let t = FakeTransport()
+        let intake = UUID()
+        _ = runner("intake", "tasks", String(intake.uuidString.prefix(6)), transport: t)
+        t.push(.snapshot(seq: 1, fleet: FleetSnapshot(projects: [
+            WireProject(id: project, name: "a", path: "/w/a", intakes: [
+                WireIntakeSummary(id: intake, title: "Plan", state: "released", needsAttention: false, now: "Review",
+                                  releasedTaskCount: 1, createdAt: Date(timeIntervalSince1970: 0)),
+            ]),
+        ]), reason: .initial))
+        guard case .req(let cid, .intakeTasks(intake, false)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertNil(code)
+        let review = WireReleaseReview(state: "released", summary: "", canRelease: false, releaseButton: "",
+                                       confirmation: "", tasks: [])
+        t.push(.intakeTasks(cid: cid, WireIntakeTasks(review: review, liveStatus: "fresh")))
+        XCTAssertEqual(out.count, 1)
+        XCTAssertEqual(code, 0)
+    }
 }
