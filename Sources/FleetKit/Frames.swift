@@ -449,7 +449,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case voice
     }
 
-    private enum Op: String, Codable {
+    /// Every `op` this type's frames carry, for `flightdeck raw --help`.
+    public static var opNames: [String] { Op.allCases.map(\.rawValue) }
+
+    private enum Op: String, Codable, CaseIterable {
         case markRead = "session.markRead"
         case markUnread = "session.markUnread"
         case prompt = "session.prompt"

@@ -76,10 +76,14 @@ public final class FleetClient: @unchecked Sendable {
     /// authorization story (see `FleetSocketServer.startLocal`'s doc). `caller` — typically a
     /// short opaque token, not a person's name — travels in `hello` for the app's own scope
     /// check, exactly as `FleetAttachment.caller` documents.
-    public init(localCaller caller: String?, queue: DispatchQueue = .main) {
+    ///
+    /// `caps` is empty unless the command needs events the Mac withholds without a claim
+    /// (`flightdeck intake wait` follows `project.intakes`): a plain `tail` then prints exactly
+    /// the stream it always did.
+    public init(localCaller caller: String?, caps: [String] = [], queue: DispatchQueue = .main) {
         self.transport = .local(caller: caller)
         self.deviceName = nil
-        self.caps = []
+        self.caps = caps
         self.queue = queue
     }
 
