@@ -5,6 +5,30 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## A tab stuck on claude's login confirmation (2026-11-25)
+
+A `/login` typed from the phone finished its OAuth, then claude showed "Login successful. Press
+Enter to continue…". Flight Deck reported the tab as `waiting` / "dialog open" but could not name
+the screen, so nothing could press Enter: `send ""` is `prompt_empty`, `abort` is
+`abort_disabled` (`allowsBlockedPromptAbort` is off), `interrupt` refuses a waiting tab, and
+`account switch` to the same account is a no-op. Claude writes `Login successful` to the
+transcript (`ClaudeSession.loginSuccessContent`, `.signedIn`) only after Enter, so the
+`authentication_failed` flag also stays set until then. It was cleared by hand: an extra
+`fd-abduco -a` client on the tab's socket, at the pty's own size, rendered with pyte, then one
+Return. Options, in the recommended order:
+- **Name the screen** as a dialog kind with one option, Continue, so `prompt`/`answer` and a
+  phone card can press Return through the existing lifecycle path.
+- **Press Return by itself** when that exact screen is up on the login path (after `/login`, or
+  with `apiError == authentication_failed`), re-checking the screen just before the key. Pin the
+  text to a claude version, as `loginSuccessContent` is.
+- **`flightdeck screen S`** and a phone terminal view for a dialog Flight Deck cannot name,
+  behind the same opt-in as abort (the screen can hold secrets).
+- **`flightdeck key S return|escape|up|down|tab`** and a keypad on the Blocked card, gated by
+  `allowsBlockedPromptAbort` or a sibling setting, each key recorded like `.aborted`.
+- **Check** whether a running claude picks up `claude auth login --email …`
+  (`ClaudeAdapter.swift:177`) without a restart. If it does, sign-ins Flight Deck starts can
+  skip the screen. A `/login` typed by hand still reaches it.
+
 ## Task ETAs: what is left (2026-11-20)
 
 The task-ETA feature is on `feat/task-etas` (review bar, launch sheet, released bar, swarm chip,
