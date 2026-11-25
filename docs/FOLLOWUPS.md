@@ -4955,3 +4955,17 @@ Fix: treat a repo as held while a live lease's slot lists it in `.fd-companions`
 placed companion's repo too. Test: a lease with a companion held past `snapshotTTL` keeps the companion store.
 `CompanionRepoTests.testGCEvictsTheSlotWithItsCompanionAndTheNextRunRebuildsBoth` now pins `snapshotTTL` the
 way the retention tests do, so it still tests slot eviction rather than the reaper.
+
+## Codex hook review on the phone (2026-11-25, `fix/codex-hooks-review-card`)
+
+- **The screen behind "Review hooks" is not captured.** A phone answer of row 1 opens codex's per-hook
+  list. Whether `CodexScreenPrompt` reads it as a card is untested. Capture it the way
+  `Fixtures/Codex/hooks-review.captured.provenance.json` describes and add it to the veto corpus.
+- **A codex TUI menu the reader does not know still reads `idle`.** Each new codex menu needs its footer
+  added by hand (`CodexScreenPrompt.footers`). The same rule as `ChoiceDialog.menu` (last `›` on the
+  focused numbered row) might be enough without a footer; check it against `tui-idle` and `tui-working`.
+- **Unit gate failures on the UI-test Mac, also on master without this change:**
+  `FleetServiceTests.testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent` and
+  `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity` (no codex on m3),
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents` (7.0 vs 0.0), and
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile` (fails in the full run, passes alone).
