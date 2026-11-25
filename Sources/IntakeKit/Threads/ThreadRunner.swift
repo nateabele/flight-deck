@@ -606,7 +606,8 @@ struct TurnContext: Sendable {
                                             resumeSessionID: session,
                                             runDirectory: store.runDirectory(id, name: "\(seq)-\(attempt)"),
                                             activityURL: store.activityURL(id), account: account?.ref,
-                                            accountID: account?.accountID, readableFiles: named.files)
+                                            accountID: account?.accountID, readableFiles: named.files,
+                                            namedFolders: named.folders)
             let outcome: ThreadTurnOutcome
             do { outcome = try await executor.run(request) }
             catch is CancellationError { return } // Shut down: the turn stays queued for the next runner.

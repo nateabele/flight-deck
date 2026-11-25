@@ -40,11 +40,15 @@ public struct HeadlessRequest: Sendable {
     /// agent's own directory flag can only name a folder, so it gets the file's parent
     /// (`addDirectories`), which the sandbox still keeps to the one file.
     public var readableFiles: [URL]
+    /// The folders among `readableDirs` that the intake's request named (`NamedPaths.split`):
+    /// they stay in `readableDirs` for the agent's own directory flag, and are listed here so
+    /// the runtimes judge only them by the deny list (`AgentSandboxPolicy.namedFolders`).
+    public var namedFolders: [URL]
     public init(agent: AgentID, model: String, effort: String, cwd: URL, readableDirs: [URL],
                 prompt: String, schemaFile: URL, schemaJSON: String, resumeSessionID: String?,
                 access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil, writable: [URL] = [],
-                readableFiles: [URL] = []) {
-        self.readableFiles = readableFiles
+                readableFiles: [URL] = [], namedFolders: [URL] = []) {
+        self.readableFiles = readableFiles; self.namedFolders = namedFolders
         self.agent = agent; self.model = model; self.effort = effort; self.cwd = cwd
         self.readableDirs = readableDirs; self.prompt = prompt; self.schemaFile = schemaFile
         self.schemaJSON = schemaJSON; self.resumeSessionID = resumeSessionID; self.access = access

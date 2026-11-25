@@ -287,15 +287,17 @@ public struct AgentMicroVM: Sendable {
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
         if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName) can't go through Flight Deck's login proxy") }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
-        var readable = NamedPaths.grantable(urls: policy.readable).map(real)
+        let granted = policy.grantedReadable()
+        var readable = granted.map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
         // A share is a folder (virtiofs cannot share one file), and a named file's parent holds
         // everything else beside it, so the VM is given read-only COPIES of the named files in a
         // folder of their own (`stageNamedFiles`), shared as `/run/fd-named`.
-        let namedFiles = NamedPaths.grantable(urls: policy.readableFiles).map(real)
-        let named = (policy.readable + policy.writable).map { AgentSandbox.lexical($0.path) }
+        let namedFiles = policy.grantedReadableFiles().map(real)
+        let named = (granted + policy.writable).map { AgentSandbox.lexical($0.path) }
         let writable = policy.writable.map(real)
-        let mounts = try AgentContainer.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path)
+        let mounts = try AgentContainer.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path,
+                                               named: policy.namedFolders.map(real))
         var links: [String: String] = [:]
         for alias in named where !mounts.contains(where: { $0.target == alias }) {
             let target = AgentSandbox.real(alias)

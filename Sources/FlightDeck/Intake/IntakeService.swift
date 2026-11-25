@@ -3164,7 +3164,7 @@ final class IntakeService: ObservableObject {
             agent: settings.agent, model: settings.model, effort: settings.effort, cwd: project,
             readableDirs: [files.directory] + named.folders, prompt: prompt + NamedPaths.promptSection(namedPaths),
             schemaFile: files.schema, schemaJSON: Triage.schemaJSON, resumeSessionID: resume, account: billing?.ref,
-            readableFiles: named.files)
+            readableFiles: named.files, namedFolders: named.folders)
         // The same fold and cadence as a round's seats (`RoundExecutor.attempt`), written beside
         // triage's other files; the clock tick reads it back (`pollTriageActivity`), and the
         // finished fold is published directly below so the last state never waits on a tick.
