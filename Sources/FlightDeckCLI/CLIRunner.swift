@@ -79,6 +79,8 @@ final class CLIRunner {
     /// The `infra` verb in flight, whose `up` and `down` stream progress.
     private var infraRunner: InfraCommandRunner?
     private var canvasRunner: CanvasCommandRunner?
+    /// The Flight Control verb in flight, which `wait` keeps alive across frames.
+    private var intakeRunner: IntakeCommandRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -240,6 +242,12 @@ final class CLIRunner {
                 guard !self.finished else { return }
                 self.transport.connect(lastSeq: self.lastSeq)
             }
+        case .intake(let command) where command.survivesReconnect:
+            // `intake wait`, for `wait`'s reason: it re-evaluates against the replay.
+            schedule(Self.reconnectDelay) {
+                guard !self.finished else { return }
+                self.transport.connect(lastSeq: self.lastSeq)
+            }
         default:
             fail("disconnected")
         }
@@ -358,6 +366,12 @@ final class CLIRunner {
                                         confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
             runner.start()
+        case .intake(let command):
+            let runner = flightControlRunner()
+            runner.start(command)
+        case .swarmControl(let project, let pause):
+            let runner = flightControlRunner()
+            runner.swarm(project: project, pause: pause)
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
             // builds its own runner, for `account pick`/`switch`, once it knows the tab).
@@ -398,6 +412,23 @@ final class CLIRunner {
                 schedule: schedule))
         delegateRunner = runner
         runner.start()
+    }
+
+    /// The Flight Control verbs' state machine (`IntakeCommands.swift`), wired to this runner's
+    /// socket, fleet and outputs.
+    private func flightControlRunner() -> IntakeCommandRunner {
+        let runner = IntakeCommandRunner(
+            wantsJSON: wantsJSON, askedJSON: askedForJSON, cwd: context.cwd,
+            hooks: IntakeRunnerHooks(
+                send: { self.transport.send($0) }, request: { self.transport.send($0) },
+                expect: { cid, handler in self.replies[cid] = handler },
+                watch: { changed in
+                    self.onEvent = { _ in changed() }
+                    self.onSnapshot = { _ in changed() }
+                },
+                fleet: { self.fleet }, out: out, err: err, finish: { self.finish($0) }, schedule: schedule))
+        intakeRunner = runner
+        return runner
     }
 
     /// Ctrl-C, forwarded to the attached run (§6.1) or the `infra up` in flight. Anything

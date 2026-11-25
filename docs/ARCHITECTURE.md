@@ -2495,7 +2495,7 @@ fleet. Everything above the
 transport — frame types, handlers, the event/timeline/request plumbing — is unchanged; only
 `FleetSocketServer.startLocal(path:)` (server side) and `FleetClient(localCaller:)` /
 `connect(toLocal:lastSeq:)` (client side, used by the CLI) dial line parameters instead of
-TLS-PSK and WebSocket. Authorization is the filesystem: the socket file is `0600`, and by
+TLS-PSK and WebSocket. A local client claims no capabilities unless its command needs them: `FleetClient(localCaller:caps:)` is given `flightControl` and `swarm` by the `flightdeck intake` and `swarm` verbs, because the Mac withholds `project.intakes` and `project.swarm` events from a peer without them and `intake wait` is driven by those events (every other command, `tail` included, sees the stream it always did). Authorization is the filesystem: the socket file is `0600`, and by
 default it sits inside `~/Library` (0700), which is the real boundary — the mode is set after
 bind, so for a moment the file has only the umask's. A `-FlightDeckStateDir` outside
 `~/Library` relies on the mode alone, which is why a failed `chmod` fails `startLocal` rather

@@ -220,7 +220,8 @@ let context = CLIContext(
     socketPath: socketPath
 )
 
-let transport = LocalFleetTransport(path: socketPath, caller: ControlCallerHello.compose(environment: env))
+let transport = LocalFleetTransport(path: socketPath, caller: ControlCallerHello.compose(environment: env),
+                                    caps: invocation.command.advertisedCaps)
 
 let runner = CLIRunner(
     invocation: invocation,

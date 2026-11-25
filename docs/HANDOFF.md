@@ -174,6 +174,8 @@ acked, because the Mac has not typed the text yet, so a bare `wait` right after 
 Put `--` before text that starts with `-`: `flightdeck send S --wait -- "- text"`. Flags may go
 before or after operands, but never after `--`.
 
+Flight Control is driven the same way (`flightdeck intake ls`, `show`, `create`, `wait`, `release`, `send-back`, `drop`/`restore`/`confirm`, `reply`, `answer`, `choose`, `note`, `thread …`, `diff …`, and `flightdeck swarm pause|resume`): the phone's operations, with an intake named by id, 4+ leading characters, or exact title, and a task by its id, title or a prefix. `flightdeck intake wait I --state review --timeout 30m` blocks on the event stream and exits 124 on timeout. `flightdeck raw --help` lists every wire operation with its fields.
+
 Full command table, wire mapping, and the `--help` output: **[design spec](superpowers/specs/2026-09-24-flightdeck-cli-design.md)**. What each tab is allowed to reach — any session, only its own, or nothing — is set per-Mac in Preferences → Devices → "Command Line"; see **[ARCHITECTURE.md](ARCHITECTURE.md)**, "Local control socket".
 
 Codex tabs (codex 0.155.1 or newer) reach `flightdeck` through a narrow sandbox grant, for the control socket file only, that Flight Deck adds to their launch line (not when you chose a codex sandbox in Preferences); a blocked agent gets exit `77`. After a codex update, run `./scripts/test-codex-live.sh` to check the grant still holds — see ARCHITECTURE.md, "Codex tabs".

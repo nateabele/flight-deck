@@ -115,7 +115,10 @@ public enum DelegateRequest: Codable, Equatable, Sendable {
         }
     }
 
-    private enum Op: String, Codable {
+    /// Every `op` this type's frames carry, for `flightdeck raw --help`.
+    public static var opNames: [String] { Op.allCases.map(\.rawValue) }
+
+    private enum Op: String, Codable, CaseIterable {
         case run = "delegate.run"
         case exec = "delegate.exec"
         case up = "delegate.up"

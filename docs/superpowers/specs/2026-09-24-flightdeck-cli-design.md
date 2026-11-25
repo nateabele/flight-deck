@@ -171,7 +171,18 @@ SessionStore
 | `flightdeck timeline S [--before N\|--after N\|--around N] [--limit N]` (default `latest`) | `req timeline` |
 | `flightdeck search "q" [--limit N]` · `open CONVO --project PATH` | `req search` / `req openConversation` |
 | `flightdeck closed` · `options P` | `req recentlyClosed` / `req newSessionOptions` |
-| `flightdeck raw '<ClientFrame JSON>'` | sends one frame and prints every reply frame for its `cid`. Covers any op that has no verb yet |
+| `flightdeck raw '<ClientFrame JSON>'` | sends one frame and prints every reply frame for its `cid`. Covers any op that has no verb yet. `raw --help` lists every `cmd` and `req` op with its fields (`RawHelp.swift`; a test pins it to `FleetKit`'s op enums) |
+| `flightdeck intake ls [P]` | the snapshot's `intakes`, `canCreateIntake` and `swarm` per project; no request |
+| `flightdeck intake show I [--plan [--checkpoint N] [--changes] \| --review]` | `req intake.detail` / `intake.plan` / `intake.review` |
+| `flightdeck intake create P -- "intent"` | `cmd intake.create` with a minted id (printed) and token, after checking the project's `intakes != nil` (Flight Control on) and `canCreateIntake` |
+| `flightdeck intake wait I --state S[,S] [--attention] [--timeout D]` | the event stream (`project.intakes`), folded like `wait`; the `hello` claims `flightControl` and `swarm` for the Flight Control verbs only, so `tail` and `wait` see the stream they always did. Exit 124 on timeout, 1 when the intake leaves the list |
+| `flightdeck intake release I` · `send-back I [--note] [--chosen TASK]…` · `drop\|restore\|confirm I TASK` | `cmd intake.release` / `intake.sendBack` / `intake.reviewOp`, after `req intake.review` resolves TASK (node id, shown id, exact title or 4+ leading characters) to the op's stable index; `restore` sends the row's `undoOp` |
+| `flightdeck intake reply I TASK [--field F=V]… [--note]` | `req intake.review` for the task's current blocker, then `cmd intake.blockerReply` |
+| `flightdeck intake answer I --answer Q=V… \| --recommended` · `choose I FIDELITY` · `start I FIDELITY [--config FILE]` · `rounds I …` · `retry I` · `tape I CMD` · `default-play I MODE` · `note I TEXT …` | `req intake.detail` (for the round, digest, stock config, tape stage) then `cmd intake.answer` / `choose` / `start` / `rounds` / `retry` / `tape` / `defaultPlay` / `note` / `removeNote` / `setNoteKind` |
+| `flightdeck intake thread ls\|show\|send\|answer\|resolve …` · `diff accept\|reject I THREAD [DIFF]` | `req intake.plan` (the thread list) and `intake.thread.get`, then `cmd intake.thread.*` / `intake.diff.decide` |
+| `flightdeck swarm pause\|resume P` | `cmd swarm.pause` / `swarm.resume`, only for a project whose snapshot carries a `swarm` |
+
+Every Flight Control command first reads the intake's `detail` and refuses, in a sentence, when the flag that licenses its op (`steer`, `review`, `blockerReply`, …) is not true: an older Mac drops the socket on an op it does not know. Refusals print one plain sentence on stderr (`IntakeRefusal`) and exit 1; under `--json` the code is also on stdout as `{"ok":false,"code":…,"error":…}`. `--token UUID` fixes the idempotency key (default: a fresh one per invocation).
 
 `wait` is the only command built from others. It is in v1 because orchestrating agents need
 "block until that tab is idle", and without it every script would re-implement the event fold

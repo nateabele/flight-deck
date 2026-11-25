@@ -36,6 +36,8 @@ public enum CLIHelp {
 
     private static let sessionArg = ("S", "the session (tab): self, its exact title, its full id, or 4+ leading characters of its id")
     private static let projectArg = ("P", "the project: . or here (the project holding this directory), its path, its name, or 4+ leading characters of its id")
+    private static let intakeArg = ("I", "the intake: its full id, 4+ leading characters of its id, or its exact title")
+    private static let taskArg = ("TASK", "a task of the intake's review: its id as intake show I --review lists it, its exact title, or 4+ leading characters of its id")
     private static let runArg = ("RUN", "a run id as printed by run, up or ps (r and digits, e.g. r7)")
     private static let serviceArg = ("SERVICE", "a service's run id, or the name of the recipe that started it")
     private static let runFlags: [(String, String)] = [
@@ -686,6 +688,241 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Flight Control",
+            blurb: """
+            Drive Flight Control from a shell: the same steps the phone takes, over the same
+            operations. Flight Control must be on for the project (Settings). Commands answer
+            when Flight Deck has taken them, not when they are done: follow the result with
+            intake wait. A refusal is one sentence on stderr and exit status 1.
+            """,
+            pages: [
+                Page(
+                    name: "intake ls", summary: "intakes per project, with the swarm",
+                    usage: ["flightdeck intake ls [P]"],
+                    about: """
+                    Lists each project's intakes: id, state, whether it needs you, the round it is in,
+                    its released tasks and its title, newest first. Each project's line says whether
+                    Flight Control is on, whether intake create works there, and its swarm. A table on
+                    a terminal; JSON when piped or with --json.
+                    """,
+                    arguments: [projectArg],
+                    examples: ["flightdeck intake ls", "flightdeck intake ls . --json"]
+                ),
+                Page(
+                    name: "intake show", summary: "an intake's detail, plan or review",
+                    usage: ["flightdeck intake show I [--plan [--checkpoint N] [--changes] | --review]"],
+                    about: """
+                    Prints what the intake's screen shows: its state, what it is waiting for, the
+                    board, agents, open questions, and which commands this Flight Deck takes. With
+                    --plan, the plan's markdown at a checkpoint (the latest by default), its notes
+                    and threads. With --review, the tasks under review (or released), what release
+                    would write and whether it can; each task's OP and id are what the review verbs
+                    take. --json prints the raw reply.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--plan", "the plan's markdown"), ("--checkpoint N", "with --plan: that checkpoint"),
+                              ("--changes", "with --plan: mark what changed from the previous checkpoint (JSON)"),
+                              ("--review", "the review and release content")],
+                    examples: ["flightdeck intake show 1a2b3c4d", "flightdeck intake show \"Fix login\" --review"]
+                ),
+                Page(
+                    name: "intake create", summary: "start an intake from an intent",
+                    usage: ["flightdeck intake create P -- \"what you want done\""],
+                    about: """
+                    Starts a Flight Control intake in project P and prints its id. Triage begins at
+                    once, as with the Triage button. Refused with a sentence when Flight Control is
+                    off for P or this Flight Deck cannot start one from here.
+                    """,
+                    arguments: [projectArg, ("INTENT", "the outcome, as typed; the words after -- need no quotes")],
+                    examples: ["flightdeck intake create . -- add dark mode to settings"]
+                ),
+                Page(
+                    name: "intake wait", summary: "block until an intake reaches a state",
+                    usage: ["flightdeck intake wait I --state STATE[,STATE] [--attention] [--timeout D]"],
+                    about: """
+                    Blocks until the intake is in one of the states, or needs you, then prints its
+                    summary as JSON and exits 0. Follows Flight Deck's event stream and survives a
+                    restart, as wait does. States: triaging, needsAnswers, awaitingChoice, parked,
+                    shaping, review, releasing, released, partiallyReleased, failed, interrupted,
+                    discarded (kebab-case works too). An intake that is already there returns at
+                    once. Exit 124 on timeout, 1 when the intake disappears.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--state S", "a state to wait for; repeatable or comma-separated"),
+                              ("--attention", "also return when the intake needs you (questions, a choice, review, a failure)"),
+                              ("--timeout D", "give up after D: seconds or 90s, 2m, 1h, 1m30s (exit 124)")],
+                    examples: ["flightdeck intake wait \"Fix login\" --state review,failed --timeout 30m"]
+                ),
+                Page(
+                    name: "intake release", summary: "release a reviewed plan as tasks",
+                    usage: ["flightdeck intake release I"],
+                    about: """
+                    Releases the plan under review as tasks, after Flight Deck re-checks the whole
+                    gate (undecided drift, nothing to write, an export that would refuse). Answers
+                    when release has started; follow it with intake wait I --state released. A shut
+                    gate says why.
+                    """,
+                    arguments: [intakeArg]
+                ),
+                Page(
+                    name: "intake send-back", summary: "send tasks back to planning with a note",
+                    usage: ["flightdeck intake send-back I [--note TEXT] [--chosen TASK]..."],
+                    about: """
+                    Sends the plan under review back to planning with a note saying what to change.
+                    --chosen limits it to those tasks. A single task has no rounds to go back to.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--note TEXT", "what to change; the Mac refuses an empty one"),
+                              ("--chosen TASK", "a task to send back (see TASK); repeatable")]
+                ),
+                Page(
+                    name: "intake drop", summary: "drop a task from the review",
+                    usage: ["flightdeck intake drop I TASK"],
+                    about: "Leaves the task out of the release. It takes the edges and follow-ups that hang off it, and intake restore brings it back.",
+                    arguments: [intakeArg, taskArg]
+                ),
+                Page(
+                    name: "intake restore", summary: "bring a dropped task back",
+                    usage: ["flightdeck intake restore I TASK"],
+                    about: "Undoes a drop. Naming a task that was taken with another's drop undoes that drop.",
+                    arguments: [intakeArg, taskArg]
+                ),
+                Page(
+                    name: "intake confirm", summary: "accept a task that drifted",
+                    usage: ["flightdeck intake confirm I TASK"],
+                    about: "Confirms a task the task graph has drifted under since triage, so release may include it.",
+                    arguments: [intakeArg, taskArg]
+                ),
+                Page(
+                    name: "intake reply", summary: "answer a blocked task's agent",
+                    usage: ["flightdeck intake reply I TASK [--field FIELD=VALUE]... [--note TEXT]"],
+                    about: """
+                    Answers the question a released task's swarm agent stopped on (BLOCKED:). The
+                    review lists the agent's form: intake show I --review. Flight Deck words the reply
+                    and types it into the agent's tab. Refused when the block is over or changed.
+                    """,
+                    arguments: [intakeArg, taskArg],
+                    options: [("--field F=V", "a form field by id (or label): a choice's option, a multi's options "
+                               + "separated by commas, a check's yes or no, a text's words; repeatable"),
+                              ("--note TEXT", "words to send besides the form (all of it when the agent asked in words only)")]
+                ),
+                Page(
+                    name: "intake answer", summary: "answer the open clarifying questions",
+                    usage: ["flightdeck intake answer I --answer QUESTION=VALUE... | --recommended"],
+                    about: """
+                    Answers the questions triage asked, as the phone's chooser does: one answer per
+                    question, all at once. intake show I lists each question's id, kind and options.
+                    A single takes an option id or label, or other:TEXT where it allows one; a multi
+                    takes options separated by commas (or none); a toggle takes yes or no; a text
+                    takes the words. Refused when the round moved on.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--answer Q=V", "an answer; repeatable"),
+                              ("--recommended", "for every question not given, the agent's recommended choice")]
+                ),
+                Page(
+                    name: "intake choose", summary: "choose a fidelity for planning",
+                    usage: ["flightdeck intake choose I FIDELITY"],
+                    about: "Starts planning at the fidelity's stock rounds. Refused when no signed-in agent can run them.",
+                    arguments: [intakeArg, ("FIDELITY", "single-task, sketch, feature-plan or full-plan")]
+                ),
+                Page(
+                    name: "intake start", summary: "start a fidelity with its rounds edited",
+                    usage: ["flightdeck intake start I FIDELITY [--config FILE]"],
+                    about: """
+                    Like choose, for a fidelity above single-task, but starting from the config in
+                    FILE (the JSON of an intake's roundConfig, as intake show I --json prints it).
+                    Without --config it starts the stock rounds. Refused when the stock rounds changed
+                    since they were read.
+                    """,
+                    arguments: [intakeArg, ("FIDELITY", "sketch, feature-plan or full-plan")],
+                    options: [("--config FILE", "the rounds to run, as JSON")]
+                ),
+                Page(
+                    name: "intake rounds", summary: "edit a shaping intake's rounds",
+                    usage: ["flightdeck intake rounds I --config FILE", "flightdeck intake rounds I [--refinement-cap N] [--polish-cap N] [--fresh-eyes on|off]"],
+                    about: """
+                    Saves an edit to the rounds the intake runs now. A stage that already ran stays
+                    as it was and nothing changes while a round runs; the refusal says so. The flags
+                    change those settings of the current config; --config replaces all of it.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--config FILE", "the whole config, as JSON"), ("--refinement-cap N", "most refinement rounds"),
+                              ("--polish-cap N", "most polish rounds"), ("--fresh-eyes on|off", "the fresh-eyes review and dedup")]
+                ),
+                Page(
+                    name: "intake retry", summary: "re-run what halted planning",
+                    usage: ["flightdeck intake retry I"],
+                    about: "Re-runs a failed round, or an intake that failed or was interrupted.",
+                    arguments: [intakeArg]
+                ),
+                Page(
+                    name: "intake tape", summary: "press a planning transport key",
+                    usage: ["flightdeck intake tape I COMMAND"],
+                    about: """
+                    Presses a key on the planning tape. Only the keys the tape allows now work;
+                    intake show I lists them.
+                    """,
+                    arguments: [intakeArg, ("COMMAND", "step, next-major, to-review, pause, stop, extend or trim")]
+                ),
+                Page(
+                    name: "intake default-play", summary: "set what Continue does",
+                    usage: ["flightdeck intake default-play I MODE"],
+                    about: "Sets how far a Continue click runs the tape.",
+                    arguments: [intakeArg, ("MODE", "step, next-major or to-review")]
+                ),
+                Page(
+                    name: "intake note", summary: "add, retype or remove a plan note",
+                    usage: ["flightdeck intake note I TEXT [--kind K] [--checkpoint N [--block N [--quote Q]]]",
+                            "flightdeck intake note I --retype NOTE --kind K", "flightdeck intake note I --remove NOTE"],
+                    about: """
+                    Adds a note the next round reads. With --checkpoint and --block it points at that
+                    block of that checkpoint's plan (--quote narrows it to a phrase); without them it
+                    is about the whole plan. A note a round has read can no longer change.
+                    """,
+                    arguments: [intakeArg],
+                    options: [("--kind K", "comment (default), question, must-change, delete or replace"),
+                              ("--retype NOTE", "give a pending note (its full id) another --kind"),
+                              ("--remove NOTE", "withdraw a pending note (its full id)")]
+                ),
+                Page(
+                    name: "intake thread", summary: "ask threads on the plan",
+                    usage: ["flightdeck intake thread ls I", "flightdeck intake thread show I THREAD",
+                            "flightdeck intake thread send I TEXT [--thread THREAD | --checkpoint N [--block N] [--quote Q]]",
+                            "flightdeck intake thread answer I THREAD --answer QUESTION=VALUE... | --recommended",
+                            "flightdeck intake thread resolve I THREAD"],
+                    about: """
+                    Conversations with an agent about the plan. send opens a new thread, and prints
+                    its id, or replies to THREAD. answer answers the questions its newest turn asked
+                    (as intake answer does). resolve closes it.
+                    """,
+                    arguments: [intakeArg, ("THREAD", "a thread: its full id, 4+ leading characters of its id, or its exact title")]
+                ),
+                Page(
+                    name: "intake diff", summary: "accept or reject a thread's proposed edit",
+                    usage: ["flightdeck intake diff accept I THREAD [DIFF]", "flightdeck intake diff reject I THREAD [DIFF]"],
+                    about: """
+                    Accepts or rejects an edit to the plan a thread proposed. DIFF may be left out
+                    when the thread has just one waiting. Refused when a newer round left the diff
+                    unable to apply.
+                    """,
+                    arguments: [intakeArg, ("THREAD", "as for intake thread"), ("DIFF", "a diff's full id or 4+ leading characters")]
+                ),
+                Page(
+                    name: "swarm pause", summary: "pause a project's swarm",
+                    usage: ["flightdeck swarm pause P"],
+                    about: "Pauses the project's swarm, as its Pause button does. Pausing a paused swarm does nothing.",
+                    arguments: [projectArg]
+                ),
+                Page(
+                    name: "swarm resume", summary: "resume a project's swarm",
+                    usage: ["flightdeck swarm resume P"],
+                    about: "Lets the project's paused swarm take tasks again.",
+                    arguments: [projectArg]
+                ),
+            ]
+        ),
+        Section(
             title: "Visual providers",
             blurb: "Providers draw the visuals in Flight Control planning. A provider is a folder with a provider.toml.",
             pages: [
@@ -801,8 +1038,8 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "raw", summary: "send one protocol frame and print the replies",
-                    usage: ["flightdeck raw FRAME"],
-                    about: "Sends one client frame to Flight Deck and prints every reply to it. Covers any operation that has no verb yet.",
+                    usage: ["flightdeck raw FRAME", "flightdeck raw --help"],
+                    about: "Sends one client frame to Flight Deck and prints every reply to it. Covers any operation that has no verb yet. The operations and their fields are listed below.",
                     arguments: [("FRAME", "a ClientFrame, as JSON")]
                 ),
             ]
@@ -822,8 +1059,10 @@ public enum CLIHelp {
                about: "Cloud hosts created in your own AWS or GCP account. They cost money by the hour."),
         Family(name: "provider", summary: "check a visual provider",
                about: "Visual providers draw the visuals Flight Control planning shows. Check one before you use it."),
-        Family(name: "intake", summary: "Flight Control intake runner",
-               about: "Used by Flight Deck itself."),
+        Family(name: "intake", summary: "drive Flight Control intakes",
+               about: "Start, follow, steer and release Flight Control intakes. intake run and intake threads are Flight Deck's own."),
+        Family(name: "swarm", summary: "pause and resume a project's swarm",
+               about: "A project's swarm works the tasks a released intake wrote."),
     ]
 
     static var pages: [Page] { sections.flatMap(\.pages) }
@@ -847,6 +1086,8 @@ public enum CLIHelp {
     /// The page for `topic`, or the overview when nil.
     public static func text(for topic: String?) -> String {
         guard let topic else { return overview }
+        // `raw` also lists every op: its table is too wide to re-flow like a page's prose.
+        if topic == "raw" { return render(pages.first { $0.name == "raw" }!) + "\n" + RawHelp.listing }
         if let page = pages.first(where: { $0.name == topic }) { return render(page) }
         if let family = families.first(where: { $0.name == topic }) { return render(family) }
         return overview
@@ -883,8 +1124,8 @@ public enum CLIHelp {
             "  flightdeck COMMAND [ARGUMENTS] [--json] [--socket PATH]",
             "  flightdeck help COMMAND           (or flightdeck COMMAND --help)",
         ]
-        let width = pages.map(\.name.count).max() ?? 0
         for section in sections {
+            let width = section.pages.map(\.name.count).max() ?? 0
             lines += ["", section.title + ":"]
             lines += wrap(section.blurb, indent: "  ").components(separatedBy: "\n")
             lines.append("")
@@ -899,6 +1140,8 @@ public enum CLIHelp {
             "                 characters of its id. An ambiguous name lists the candidates.",
             "  P, a project   . or here (the project holding this directory), its path, its",
             "                 name, or 4+ leading characters of its id.",
+            "  I, an intake   its full id, 4+ leading characters of its id, or its exact",
+            "                 title.",
             "",
             "Global options (anywhere before --):",
             "  --json         print JSON (also the default when output is not a terminal)",
@@ -913,7 +1156,7 @@ public enum CLIHelp {
             "  0 ok · 1 refused by Flight Deck (the reason on stderr) · 2 usage error",
             "  69 Flight Deck is not reachable · 77 this agent's sandbox blocked the socket",
             "  Delegated runs: the remote command's own status; 124 wait timed out (still",
-            "  running); 125 delegation itself failed.",
+            "  running); 125 delegation itself failed. 124 is also intake wait timing out.",
         ]
         return lines.joined(separator: "\n")
     }

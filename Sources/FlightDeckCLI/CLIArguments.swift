@@ -90,6 +90,11 @@ public enum CLICommand: Equatable {
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
+    /// `intake ls|show|create|wait|…` over the wire ops the phone sends (`IntakeArguments.swift`).
+    /// `intake run` and `intake threads` stay `intakeRun` and `intakeThreads` above.
+    case intake(IntakeCommand)
+    /// `swarm pause|resume P`: `project` as typed, resolved by the runner against the fleet.
+    case swarmControl(project: String, pause: Bool)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -414,6 +419,9 @@ public enum CLIArguments {
         case "intake":
             return try parseIntake(&c)
 
+        case "swarm":
+            return try IntakeArguments.parseSwarm(&c)
+
         case "provider":
             return try parseProvider(&c)
 
@@ -576,7 +584,7 @@ public enum CLIArguments {
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
         default:
-            throw CLIUsageError("intake: unknown subcommand \"\(sub)\"")
+            return try IntakeArguments.parse(sub, &c)
         }
     }
 
@@ -609,6 +617,9 @@ public enum CLIArguments {
         "--orphan",
         // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
         "--out", "--screen", "--viewport", "--intake", "--visual",
+        // Flight Control (IntakeArguments).
+        "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
+        "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes",
     ]
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and

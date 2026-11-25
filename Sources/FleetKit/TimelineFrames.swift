@@ -291,7 +291,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case visualID, revision, part
     }
 
-    private enum Op: String, Codable {
+    /// Every `op` this type's frames carry, for `flightdeck raw --help`.
+    public static var opNames: [String] { Op.allCases.map(\.rawValue) }
+
+    private enum Op: String, Codable, CaseIterable {
         case peer = "peer.request"
         case canvas = "canvas.request"
         case timeline = "timeline.page"
