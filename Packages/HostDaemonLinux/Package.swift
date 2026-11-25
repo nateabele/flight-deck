@@ -63,7 +63,11 @@ let package = Package(
                 .product(name: "NIOSSL", package: "swift-nio-ssl"),
                 .product(name: "HostKit", package: "HostKit"),
                 "PairingCore",
-            ]
+            ],
+            // And here: this target imports `PairingCore`, whose interface re-exports the
+            // `BoringSSLShim` clang module, so swiftc compiling it must find the header too.
+            // Without it the release build failed with "'openssl/curve25519.h' file not found".
+            swiftSettings: [.unsafeFlags(["-Xcc", "-I\(boringSSLInclude)"])]
         ),
         // Linux-only like the rest of the package: run by scripts/test-hostd-linux.sh in the
         // same container image the interop script builds in.
