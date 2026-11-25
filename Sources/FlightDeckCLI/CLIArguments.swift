@@ -90,7 +90,7 @@ public enum CLICommand: Equatable {
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
-    /// `intake edit|link|unlink|undo`: a review edit (`IntakeEditCommands.swift`).
+    /// `intake edit|link|unlink|undo|redo`: a review edit (`IntakeEditCommands.swift`).
     case intakeEdit(IntakeEditCommand)
 }
 
@@ -577,7 +577,7 @@ public enum CLIArguments {
             guard let root else { throw CLIUsageError("intake \(sub): --root DIR is required") }
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
-        case "edit", "link", "unlink", "undo":
+        case "edit", "link", "unlink", "undo", "redo":
             return try IntakeEditArguments.parse(sub, &c)
 
         default:

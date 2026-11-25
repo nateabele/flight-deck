@@ -819,7 +819,14 @@ public enum CLIHelp {
                 Page(
                     name: "intake undo", summary: "undo the last review edit",
                     usage: ["flightdeck intake undo ID"],
-                    about: "Puts the review back as it was before its last edit, whether that edit was made here or in the window. Drops and restores count as edits.",
+                    about: "Undoes the last review edit, whether it was made here or in the window, and nothing else: edits made since stay. Drops and restores count as edits. The window's undo and this one share one history.",
+                    arguments: [("ID", "the intake's full id")],
+                    options: [("--token UUID", "make a retry harmless: the same token is applied once")]
+                ),
+                Page(
+                    name: "intake redo", summary: "redo the review edit undone last",
+                    usage: ["flightdeck intake redo ID"],
+                    about: "Puts back the review edit that was undone last, until another edit is made.",
                     arguments: [("ID", "the intake's full id")],
                     options: [("--token UUID", "make a retry harmless: the same token is applied once")]
                 ),

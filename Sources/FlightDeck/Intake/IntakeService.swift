@@ -2454,6 +2454,16 @@ final class IntakeService: ObservableObject {
         return true
     }
 
+    /// Applies one step's change to the review's edit state, or its inverse, leaving every other
+    /// edit as it is (`ReviewDelta`). False, changing nothing, when review is over, the plan is a
+    /// later round than the step's, or a later edit touched what the step changed.
+    @discardableResult
+    func applyReviewDelta(_ id: UUID, round: ChangeSet, _ delta: ReviewDelta, undo: Bool) -> Bool {
+        guard var i = intake(id), i.state == .review, i.changeSet == round, delta.apply(to: &i, undo: undo) else { return false }
+        save(i)
+        return true
+    }
+
     // MARK: - Send back
 
     /// Sends `chosen` (node ids) back to planning with `note` (spec §7.5): the amended change set

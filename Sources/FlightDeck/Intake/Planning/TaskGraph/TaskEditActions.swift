@@ -3,9 +3,10 @@ import IntakeKit
 
 /// The review's edits as the task views and the inspector make them (spec §7.2–§7.4, §7.6): the
 /// `IntakeService` mutators, each registered with the window's undo manager as one step named
-/// after it. A step holds the review's whole edit state from before the edit and from after it,
-/// and puts one or the other back (`IntakeService.restoreReviewState`), so no edit is ever
-/// inverted by hand. Only `.review` has one of these; every other state is read-only.
+/// after it. The step is kept by the service (`IntakeService.reviewHistory`), which is what the
+/// socket's undo uses too, and holds only what the edit changed, so undoing it keeps every later
+/// edit and no edit is ever inverted by hand. Only `.review` has one of these; every other state
+/// is read-only.
 @MainActor
 struct TaskEditActions {
     let service: IntakeService
@@ -156,39 +157,35 @@ struct TaskEditActions {
 
     // MARK: - Undo
 
-    private typealias Snapshot = ReviewSnapshot
-
-    /// Review only: outside it the mutators change nothing, and nothing is registered.
-    private var snapshot: Snapshot? { service.reviewSnapshot(intakeID) }
-
-    /// Runs `edit` and registers one undo step for it, if it changed anything. The service keeps
-    /// the step too (`recordReviewEdit`), which is what `intake.reviewEdit`'s undo reaches.
+    /// Runs `edit` and registers one undo step for it, if it changed anything. The step lives in
+    /// the service's one history for the intake (`recordReviewEdit`); the window's registration
+    /// only forwards to it, so ⌘Z and `intake undo` undo the same steps, each only its own.
     @discardableResult
     private func record<T>(_ name: String, _ edit: () -> T) -> T {
-        let before = snapshot
-        let out = service.recordReviewEdit(intakeID, name, edit)
-        if let before, let after = snapshot, after != before { register(name, back: before, forward: after) }
+        let (out, step) = service.recordReviewEdit(intakeID, name, edit)
+        if let step { register(name, step: step, undoing: true) }
         return out
     }
 
-    /// Undo puts `back`, and registers the redo that puts `forward` (`registerUndo` during an
-    /// undo lands on the redo stack, and during a redo on the undo stack). A step from another
-    /// round, or once review is over, is refused by the service and registers no redo.
+    /// ⌘Z undoes `step`, and registers the redo that redoes it (`registerUndo` during an undo
+    /// lands on the redo stack, and during a redo on the undo stack). A step that is gone, was
+    /// undone from the socket, or that a later edit overtook is refused by the service and
+    /// registers nothing more.
     ///
     /// The explicit group is what lets a manager with `groupsByEvent` off take the step at all.
     /// With it on (the window's), this group nests in the event's own, so two edits made in one
     /// event would undo together; every edit here is its own click or keystroke, so none do.
-    private func register(_ name: String, back: Snapshot, forward: Snapshot) {
+    private func register(_ name: String, step: UUID, undoing: Bool) {
         guard let undo else { return }
         let id = intakeID
         undo.beginUndoGrouping()
         defer { undo.endUndoGrouping() }
         undo.registerUndo(withTarget: ReviewUndoTarget.for(id)) { [weak service, weak undo] _ in
             MainActor.assumeIsolated {
-                guard let service, service.restoreReviewState(
-                    id, round: back.round, patch: back.patch, drops: back.drops, confirmed: back.confirmed, ratings: back.ratings)
-                else { return }
-                TaskEditActions(service: service, intakeID: id, undo: undo).register(name, back: forward, forward: back)
+                guard let service else { return }
+                let outcome = undoing ? service.undoReviewStep(id, step: step) : service.redoReviewStep(id, step: step)
+                guard case .done = outcome else { return }
+                TaskEditActions(service: service, intakeID: id, undo: undo).register(name, step: step, undoing: !undoing)
             }
         }
         undo.setActionName(name)

@@ -533,17 +533,18 @@ final class IntakePhoneReviewTests: XCTestCase {
         XCTAssertTrue(svc.intake(id)!.droppedOps.isEmpty)
     }
 
-    func testReviewUndoRefusesAStepTheReviewHasMovedOnFrom() throws {
+    /// An undo puts back its own step only: a change made behind the history's back, to what the
+    /// step changed, is not overwritten.
+    func testReviewUndoRefusesAStepALaterChangeOvertook() throws {
         let id = try reviewIntake()
         let svc = service(runner())
         XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "Renamed"]))
-        svc.dropTask(id, op: 4)  // not recorded: as a new round or an unseen change would be
+        XCTAssertNil(svc.setField(id, op: 0, .title, "Other"))  // not recorded
         XCTAssertEqual(edit(svc, id, "undo"), "stale")
-        XCTAssertEqual(title(svc, id), "Renamed")
-        XCTAssertEqual(edit(svc, id, "undo"), "nothing_to_undo", "the stale steps are gone")
+        XCTAssertEqual(title(svc, id), "Other", "nothing was overwritten")
     }
 
-    func testReviewUndoSkipsAStepTheWindowAlreadyUndid() throws {
+    func testReviewUndoSkipsAStepTheWindowAlreadyUndidAndRedoFollowsEitherDoor() throws {
         let id = try reviewIntake()
         let svc = service(runner())
         let undo = UndoManager()
@@ -552,5 +553,68 @@ final class IntakePhoneReviewTests: XCTestCase {
         undo.undo()
         XCTAssertEqual(title(svc, id), "First")
         XCTAssertEqual(edit(svc, id, "undo"), "nothing_to_undo")
+        XCTAssertNil(edit(svc, id, "redo"), "the socket redoes what the window undid")
+        XCTAssertEqual(title(svc, id), "Renamed")
+        XCTAssertEqual(edit(svc, id, "redo"), "nothing_to_redo")
+        undo.redo()
+        XCTAssertEqual(title(svc, id), "Renamed", "the window's own redo of a step the socket redid changes nothing")
+        // A window undo then redo on its own.
+        TaskEditActions(service: svc, intakeID: id, undo: undo).setField(1, .title, "Second!")
+        undo.undo()
+        XCTAssertEqual(title(svc, id, op: 1), "Second")
+        undo.redo()
+        XCTAssertEqual(title(svc, id, op: 1), "Second!", "window redo after window undo")
+        XCTAssertEqual(title(svc, id), "Renamed")
+    }
+
+    /// One history: the window's ⌘Z of its own earlier edit leaves a socket edit made since.
+    func testAWindowUndoOfAnEarlierWindowEditKeepsALaterSocketEdit() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        TaskEditActions(service: svc, intakeID: id, undo: undo).setField(0, .title, "FromWindow")
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "new:n1"))
+        XCTAssertNil(edit(svc, id, "set", task: "new:n2", fields: ["title": "FromSocket"]))
+        undo.undo()
+        XCTAssertEqual(title(svc, id), "First", "the window's edit is undone")
+        XCTAssertEqual(title(svc, id, op: 1), "FromSocket", "the socket's edits stay")
+        XCTAssertTrue(svc.reviewOps(id).contains(.addEdge(from: .new("n3"), to: .new("n1"), kind: .blocks)))
+        undo.redo()
+        XCTAssertEqual(title(svc, id), "FromWindow")
+        XCTAssertEqual(title(svc, id, op: 1), "FromSocket")
+        XCTAssertTrue(svc.reviewOps(id).contains(.addEdge(from: .new("n3"), to: .new("n1"), kind: .blocks)))
+    }
+
+    /// And the socket's undo of a window edit, then its redo.
+    func testSocketUndoUndoesAWindowEditAndRedoPutsItBack() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        TaskEditActions(service: svc, intakeID: id, undo: undo).setField(0, .title, "FromWindow")
+        XCTAssertNil(edit(svc, id, "undo"))
+        XCTAssertEqual(title(svc, id), "First")
+        XCTAssertNil(edit(svc, id, "redo"))
+        XCTAssertEqual(title(svc, id), "FromWindow")
+        // A new edit ends what was undone.
+        XCTAssertNil(edit(svc, id, "undo"))
+        XCTAssertNil(edit(svc, id, "set", task: "new:n2", fields: ["title": "Later"]))
+        XCTAssertEqual(edit(svc, id, "redo"), "nothing_to_redo")
+        XCTAssertEqual(title(svc, id), "First")
+    }
+
+    /// Two edits to the same field: the earlier one cannot be undone from under the later.
+    func testAnEarlierEditsUndoIsStaleOnceALaterEditChangedTheSameThing() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        TaskEditActions(service: svc, intakeID: id, undo: undo).setField(0, .title, "FromWindow")
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "FromSocket"]))
+        undo.undo()
+        XCTAssertEqual(title(svc, id), "FromSocket", "the later edit is not wiped")
+        XCTAssertNil(edit(svc, id, "undo"))
+        XCTAssertEqual(title(svc, id), "FromWindow", "its own undo puts back what it found")
     }
 }

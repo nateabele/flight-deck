@@ -37,6 +37,7 @@ final class IntakeEditCommandTests: XCTestCase {
         XCTAssertEqual(try parse("intake", "unlink", intake.uuidString, "a", "--needs", "b"),
                        .intakeEdit(IntakeEditCommand(id: intake, action: .unlink, task: "a", other: "b")))
         XCTAssertEqual(try parse("intake", "undo", intake.uuidString), .intakeEdit(IntakeEditCommand(id: intake, action: .undo)))
+        XCTAssertEqual(try parse("intake", "redo", intake.uuidString), .intakeEdit(IntakeEditCommand(id: intake, action: .redo)))
     }
 
     func testBadEditsAreUsageErrors() {
@@ -45,13 +46,13 @@ final class IntakeEditCommandTests: XCTestCase {
                      ["edit", id, "t", "--field", "colour=red"], ["edit", id, "t", "--field", "title=a", "--field", "title=b"],
                      ["edit", id], ["edit", "not-a-uuid", "t", "--field", "title=a"],
                      ["link", id, "a"], ["link", id, "a", "--needs", "b", "--needs", "c"], ["link", id, "--needs", "b"],
-                     ["undo", id, "extra"], ["undo", "x"], ["undo", id, "--token", "nope"], ["unlink", id, "a", "--field", "title=x"]] {
+                     ["undo", id, "extra"], ["redo", id, "extra"], ["redo"], ["undo", "x"], ["undo", id, "--token", "nope"], ["unlink", id, "a", "--field", "title=x"]] {
             XCTAssertThrowsError(try CLIArguments.parse(["intake"] + args), "\(args)")
         }
     }
 
     func testEveryVerbHasAPage() {
-        for verb in ["edit", "link", "unlink", "undo"] {
+        for verb in ["edit", "link", "unlink", "undo", "redo"] {
             XCTAssertEqual(CLIHelp.topic(for: ["intake", verb]), "intake \(verb)")
             XCTAssertTrue(CLIHelp.text(for: "intake \(verb)").hasPrefix("flightdeck intake \(verb) — "))
         }
@@ -110,6 +111,8 @@ final class IntakeEditCommandTests: XCTestCase {
 
         let (u, _) = run(["intake", "undo", intake.uuidString])
         guard case .cmd(_, .intakeReviewEdit(_, _, "undo", nil, nil, nil)) = u.sent.last else { return XCTFail("\(u.sent)") }
+        let (r, _) = run(["intake", "redo", intake.uuidString])
+        guard case .cmd(_, .intakeReviewEdit(_, _, "redo", nil, nil, nil)) = r.sent.last else { return XCTFail("\(r.sent)") }
     }
 
     func testAFreshTokenEachInvocationUnlessGiven() {

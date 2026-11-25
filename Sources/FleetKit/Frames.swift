@@ -398,10 +398,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// A review edit the Mac's task views make, by node id (`WireReviewTask.id`), through the
     /// same amendments (`intake.reviewEdit`): `set` changes `fields` (name to value, an empty
     /// value clearing it; all or none) of `task`, `link` makes `task` depend on `other`, `unlink`
-    /// removes that dependency, `undo` puts back the review as it was before the last edit
-    /// (the Mac's own edits included). Refused with `not_in_review`, `unknown_task`,
+    /// removes that dependency, `undo` undoes the last edit not yet undone and `redo` the one undone
+    /// last (the Mac's own edits included, one history for both; only that edit goes back). Refused with `not_in_review`, `unknown_task`,
     /// `unknown_field`, `not_editable`, `cycle`, `duplicate_link`, `no_such_link`,
-    /// `nothing_to_undo`, `stale`, …; a sentence the plan's own checks gave answers as
+    /// `nothing_to_undo`, `nothing_to_redo`, `stale`, …; a sentence the plan's own checks gave answers as
     /// `refused: <sentence>`. The CLI sends it; the phone does not. `action` decodes unjudged.
     case intakeReviewEdit(id: UUID, token: UUID, action: String, task: String?, fields: [String: String]?, other: String?)
     /// The phone releasing a reviewed plan as tasks (`intake.release`): the Mac's own

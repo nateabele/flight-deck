@@ -1,7 +1,7 @@
 import FleetKit
 import Foundation
 
-// `flightdeck intake edit|link|unlink|undo` (Flight Control review edits): parsing, the read that
+// `flightdeck intake edit|link|unlink|undo|redo` (Flight Control review edits): parsing, the read that
 // turns a task's title into its node id, the one `intake.reviewEdit` each verb sends, and what it
 // prints. The Mac applies the edit through the amendments its own task views use.
 
@@ -13,6 +13,7 @@ public struct IntakeEditCommand: Equatable {
         case link
         case unlink
         case undo
+        case redo
     }
 
     public var id: UUID
@@ -35,7 +36,7 @@ enum IntakeEditArguments {
         let verb = "intake \(sub)"
         let token = try c.requirePositional("\(verb): missing id")
         guard let id = UUID(uuidString: token) else { throw CLIUsageError("\(verb): requires a full UUID, got \"\(token)\"") }
-        let task = sub == "undo" ? nil : try c.requirePositional("\(verb): missing task (its id or exact title)")
+        let task = sub == "undo" || sub == "redo" ? nil : try c.requirePositional("\(verb): missing task (its id or exact title)")
         var fields: [String: String] = [:]
         var other: String?
         var edit: UUID?
@@ -71,7 +72,7 @@ enum IntakeEditArguments {
             guard let other else { throw CLIUsageError("\(verb): --needs OTHER is required") }
             return .intakeEdit(IntakeEditCommand(id: id, action: sub == "link" ? .link : .unlink, task: task, other: other, token: edit))
         default:
-            return .intakeEdit(IntakeEditCommand(id: id, action: .undo, token: edit))
+            return .intakeEdit(IntakeEditCommand(id: id, action: sub == "undo" ? .undo : .redo, token: edit))
         }
     }
 }
@@ -125,7 +126,11 @@ final class IntakeEditRunner {
     }
 
     func start() {
-        guard command.action != .undo else { return send(task: nil, other: nil, said: "undid the last review edit") }
+        switch command.action {
+        case .undo: return send(task: nil, other: nil, said: "undid the last review edit")
+        case .redo: return send(task: nil, other: nil, said: "redid the last undone review edit")
+        default: break
+        }
         let cid = hooks.request(.intakeReview(id: command.id))
         hooks.expect(cid) { frame in
             guard !self.finished else { return }
@@ -146,7 +151,7 @@ final class IntakeEditRunner {
             guard let other = pick(command.other, in: tasks) else { return }
             let said = command.action == .link ? "\(task.title) now needs \(other.title)" : "\(task.title) no longer needs \(other.title)"
             send(task: task.id, other: other.id, said: said)
-        case .undo:
+        case .undo, .redo:
             break
         }
     }
@@ -170,6 +175,7 @@ final class IntakeEditRunner {
         case .link: ("link", nil)
         case .unlink: ("unlink", nil)
         case .undo: ("undo", nil)
+        case .redo: ("redo", nil)
         }
         let cid = hooks.send(.intakeReviewEdit(id: command.id, token: token, action: action, task: task, fields: fields, other: other))
         hooks.expect(cid) { frame in
@@ -229,6 +235,7 @@ final class IntakeEditRunner {
         case "duplicate_link": "That dependency is already in the plan."
         case "no_such_link": "There is no such dependency to remove."
         case "nothing_to_undo": "There is no review edit to undo."
+        case "nothing_to_redo": "There is no undone review edit to redo."
         case "stale": "The review has changed since that edit, so it can't be undone."
         case "unknown_action": "This Flight Deck is too old for that edit; update it."
         default: code
