@@ -341,6 +341,8 @@ final class CLIRunner {
                 switch frame {
                 case .intakeTasks(_, let tasks):
                     self.out(self.wantsJSON ? CLIOutput.json(tasks) : IntakeTasksOutput.text(tasks))
+                    // Its own handler, so `request`'s closing `finish(0)` is not here to end the run.
+                    self.finish(0)
                 case .err(_, let code, let message):
                     let sentence = IntakeRefusal.sentence(code: code, message: message)
                     if self.askedForJSON { self.out(IntakeTasksOutput.refusalJSON(code, sentence)) }
