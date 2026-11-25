@@ -1,0 +1,40 @@
+{
+  "files": [
+    "hooks-review.captured.txt",
+    "hooks-review-row1.captured.txt"
+  ],
+  "isVerbatimCapturedOutput": true,
+  "codexVersion": "codex-cli 0.172.0",
+  "capturedOn": "2026-11-25",
+  "sha256": {
+    "hooks-review.captured.txt": "4cf76ef4adb549930cfda61bb85b8e6bfd6322386f14244b26335df1b5fec085",
+    "hooks-review-row1.captured.txt": "32602678c1f6a0b000fea2e2e0ff486b9b6a3ea02dea0b483c90d4013dd05d65"
+  },
+  "whatTheseAre": [
+    "The startup hook review codex draws before its composer when a hook is new or changed",
+    "(tui/src/startup_hooks_review.rs): the title 'Hooks need review', a count, a warning, three",
+    "numbered rows and the footer 'enter confirm · esc skip'. hooks-review is the first screen,",
+    "cursor on row 1; hooks-review-row1 is the same screen after one Down.",
+    "",
+    "Captured because a Flight Deck codex tab sat on this screen for an hour on 2026-11-25 reading",
+    "'idle': CodexScreenPrompt only knew the footers 'Press enter' and 'Enter to select', so the",
+    "phone had no card for it and a prompt sent to the tab waited behind it until the phone",
+    "reported it neverDelivered."
+  ],
+  "capturedBy": [
+    "One real `codex` (no resume, no prompt) in a pty owned by a capture script, 136x45,",
+    "TERM=xterm-ghostty, rendered from the pty byte stream by pyte 0.8.2 and written with",
+    "per-line trailing whitespace and trailing blank rows stripped. A second run under",
+    "TERM=xterm-256color rendered byte-identical screens.",
+    "",
+    "Isolated CODEX_HOME: a copied auth.json (0600), a config.toml with `[features] hooks = true`",
+    "and a trust entry for a throwaway workdir, and a hooks.json with one SessionStart hook",
+    "running /usr/bin/true, never trusted, which is what raises the review. Keys sent: one Down,",
+    "then Ctrl-C twice. Nothing was sent to the model."
+  ],
+  "notCaptured": [
+    "The screen behind 'Review hooks' (the per-hook list). A phone answer of row 1 opens it, and",
+    "whether CodexScreenPrompt reads it is untested.",
+    "A review of more than one hook, or of a plugin's hooks."
+  ]
+}

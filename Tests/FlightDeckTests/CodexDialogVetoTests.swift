@@ -21,9 +21,11 @@ final class CodexDialogVetoTests: XCTestCase {
 
     /// `approval-command` and `approval-command-row1` carry `esc to cancel`; `tui-rename-modal`
     /// carries `esc to go back` instead. `workspace-trust` carries NEITHER — its footer is a
-    /// bare `Press enter to continue` — so it is caught only by `hasNumberedMarkerRow`.
+    /// bare `Press enter to continue` — so it is caught only by `hasNumberedMarkerRow`, as are
+    /// `hooks-review` and `hooks-review-row1` (`enter confirm · esc skip`).
     private static let dialogs = [
         "approval-command", "approval-command-row1", "workspace-trust", "tui-rename-modal",
+        "hooks-review", "hooks-review-row1",
     ]
 
     /// `tui-idle` draws the SAME `›` marker a dialog does, for its composer's placeholder hint
