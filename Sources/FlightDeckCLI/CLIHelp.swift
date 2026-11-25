@@ -46,6 +46,7 @@ public enum CLIHelp {
         ("--include-repo P[:DEST]", "also send the git repo containing P (relative to here), as a sibling of the host checkout, or at DEST relative to it (e.g. ../jsengine, or vendor/x). Its uncommitted work travels too; nothing it changes comes back. Repeatable; delegate.toml's include_repos adds more"),
         ("--fetch G", "copy files matching glob G back from the host when the run ends (e.g. build/**/*.xcresult); repeatable"),
         ("--env K=V", "set an environment variable on the host; repeatable. Your local environment is never sent"),
+        ("--lane N", "run in checkout N (0-based) of this worktree on the host, alone, waiting while that lane is busy; for several concurrent runs that each need a build directory of their own. N must be below the host's maximum"),
         ("--pty", "run under a terminal sized to yours, for a command that needs one"),
         ("--screen", "the command needs the host's screen (UI tests); waits if another run holds it"),
         ("--detach", "print the run id and return at once; follow it with wait, logs or stop"),
@@ -572,7 +573,7 @@ public enum CLIHelp {
                         ("--fetch G", "a glob of files to copy back; repeatable"),
                         ("--env K=V", "a variable set on the host; repeatable"),
                         ("--apply review|auto", "review (default): wait for flightdeck apply; auto: apply changes as soon as the run ends"),
-                        ("--pool N", "how many checkouts of this worktree the host keeps (default 2), so that many runs can go at once"),
+                        ("--pool N", "how many checkouts of this worktree the host keeps (default: the host's maximum, 10), so that many runs can go at once"),
                     ],
                     examples: ["flightdeck recipe add ui-tests --run 'xcodebuild test -scheme AppUITests' --host mini --screen --long"]
                 ),

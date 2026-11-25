@@ -405,6 +405,31 @@ final class ScreenPromptStoreTests: XCTestCase {
         XCTAssertTrue(aborts.isEmpty)
     }
 
+    /// codex's startup hook review is answered from the phone like any other codex menu: one
+    /// arrow down to `Trust all and continue`, then Return. Before this was read, the tab sat
+    /// on it with no card and every prompt sent to it waited.
+    func testCodexHooksReviewIsAnsweredFromItsCard() throws {
+        let (store, spy, id) = makeStore(agent: .codex)
+        let screen = try TimelineFixtureTests.text("hooks-review.captured", in: "Codex")
+        spy.viewportOverride = screen
+        tick(store, id)
+        let offer = try XCTUnwrap(store.codexOpenPrompt(for: id))
+        let row1 = try TimelineFixtureTests.text("hooks-review-row1.captured", in: "Codex")
+        var settles = 0
+        store.injectionSettle = { work in
+            settles += 1
+            if settles == 2 { spy.viewportOverride = row1 }
+            work()
+        }
+        spy.events.removeAll()
+        XCTAssertEqual(
+            store.answerScreenPrompt(offer.callID, with: .option(index: 1, label: "Trust all and continue"),
+                                     in: id, token: UUID()),
+            .dispatched)
+        XCTAssertEqual(spy.events, [.arrow(1), .ret])
+        XCTAssertTrue(aborts.isEmpty)
+    }
+
     /// An offered menu on the spy's own modelled list, whose arrows really move the marker.
     private func offeredModelledMenu(
         labels: [String] = ["Pro", "Console", "3rd party"]

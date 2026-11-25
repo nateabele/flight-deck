@@ -56,6 +56,7 @@ enum LiveGitFailure {
         case .artifactTracked: return "drop that fetch glob, then rerun"
         // The description names the companion and what is wrong with it.
         case .includeRepo: return "fix --include-repo / include_repos, then rerun"
+        case .invalidLane: return "use a lower --lane, or raise FLIGHTDECK_MAX_CHECKOUTS on the host"
         case .treeMismatch, .companionTreeMismatch, .bundleLacksSnapshot, .invalidName, .noCheckout, .runActive:
             return "rerun; if it repeats, report it"
         }

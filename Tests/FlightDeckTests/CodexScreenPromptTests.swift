@@ -42,6 +42,24 @@ final class CodexScreenPromptTests: XCTestCase {
                        "moving focus does not change the identity of the menu")
     }
 
+    /// The startup hook review codex 0.172 draws when a hook is new or changed. Its footer is
+    /// `enter confirm · esc skip`, not `Press enter …`; on 2026-11-25 a codex tab sat on it for
+    /// an hour reading `idle`, the phone had no card to answer, and a prompt sent to the tab
+    /// waited behind it until the phone reported it `neverDelivered`.
+    func testCapturedHooksReviewBecomesAPhoneOffer() throws {
+        let screen = try capture("hooks-review")
+        guard case .question(let call, let questions) = try XCTUnwrap(CodexScreenPrompt.read(screen)) else { return XCTFail() }
+        XCTAssertTrue(ScreenPromptID.isMenu(call))
+        XCTAssertEqual(questions[0].header, "Hooks need review")
+        XCTAssertTrue(questions[0].question.contains("1 hook is new or changed."))
+        XCTAssertTrue(questions[0].question.contains("outside the sandbox"))
+        XCTAssertEqual(questions[0].options.map(\.label),
+                       ["Review hooks", "Trust all and continue", "Continue without trusting (hooks won't run)"])
+        XCTAssertFalse(questions[0].allowsOther)
+        XCTAssertEqual(call, try CodexScreenPrompt.read(capture("hooks-review-row1"))?.callID,
+                       "moving focus does not change the identity of the menu")
+    }
+
     func testNumberedOutputWithoutADialogFooterIsNotAnOffer() {
         XCTAssertNil(CodexScreenPrompt.read("› 1. First\n  2. Second"))
     }
