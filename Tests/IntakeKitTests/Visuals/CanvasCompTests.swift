@@ -199,8 +199,10 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                     written["player"] = ["entry": playerEntryName, "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"]
                     for name in ["player.html", "player.js", "document.json"] { try Data(name.utf8).write(to: out.appendingPathComponent(name)) }
                     if playerIndex {
+                        // As the real export at canvas-engine 1.3.1 does: `index.html` beside `player.html`, named in
+                        // `player.index`; `checkpoint.json`'s own `entry` stays the static default page.
                         try Data("player.html".utf8).write(to: out.appendingPathComponent("index.html"))
-                        written["entry"] = "index.html"
+                        written["player"] = ["entry": playerEntryName, "index": "index.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"]
                     }
                 }
             }
@@ -298,8 +300,8 @@ final class CanvasCompMakerTests: XCTestCase {
         }
     }
 
-    /// The canvas session's later `--player` export also writes `index.html` and names it the export's entry. The manifest's
-    /// entry follows the export; the reference still names the player entry `checkpoint.json` records.
+    /// The canvas session's later `--player` export also writes `index.html` and names it `player.index`. The manifest's
+    /// entry is that page, the one the phone opens; the reference still names the player entry `checkpoint.json` records.
     func testAPlayerExportWhoseEntryIsIndexHtmlIsRecordedAsTheExportSays() async throws {
         let cli = FakeCanvasCLI(); cli.offersPlayer = true; cli.playerIndex = true
         let result = try await agentComp(cli)

@@ -1725,9 +1725,17 @@ class PlanNSTextView: NSTextView {
         // it at the end of the row's hidden line.
         if tables.mouseDown(event, at: point) { return }
         let before = selectedRange()
+        // AppKit calls `clicked(onLink:at:)` for a click from inside this call (its tracking
+        // loop), so a link reached while this is set is this click's, however late it runs.
+        let outer = mouseDownInDispatch
+        mouseDownInDispatch = event
+        defer { mouseDownInDispatch = outer }
         super.mouseDown(with: event)
         tables.finishDrag(from: point, selectionBefore: before)
     }
+
+    /// The mouse-down AppKit is dispatching to this view right now, nil outside that call.
+    private var mouseDownInDispatch: NSEvent?
 
     override func mouseDragged(with event: NSEvent) {
         if tables.mouseDragged(event, at: convert(event.locationInWindow, from: nil)) { return }
@@ -1962,8 +1970,14 @@ class PlanNSTextView: NSTextView {
     /// AppKit's link click — a click on a `.link` run, or VoiceOver's press on the AXLink.
     /// A plain click in an editor places the caret, it never navigates; anything else (the
     /// accessibility press has no mouse event) opens the link.
+    /// AppKit's click on a link and VoiceOver's press both land here: a click from inside
+    /// `-[NSTextView mouseDown:]`, a press from `-[NSAccessibilityElement accessibilityPerformPress]`
+    /// on the text's AXLink, which brings no event. What tells them apart is whether this view is
+    /// dispatching a mouse-down now, never `NSApp.currentEvent` (the last event the app took, kept
+    /// until the next: a press after a plain click finds that click's mouse-up there) and never an
+    /// event's age (a click dispatched late is still a click).
     override func clicked(onLink link: Any, at charIndex: Int) {
-        linkClicked(at: charIndex, event: NSApp.currentEvent)
+        linkClicked(at: charIndex, event: mouseDownInDispatch)
     }
 
     /// `clicked(onLink:at:)` with the event that caused it passed in, for tests.

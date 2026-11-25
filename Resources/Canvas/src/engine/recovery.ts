@@ -207,6 +207,8 @@ async function replayPass(host: CanvasHost, canvasId: string, sessionId: string,
             const prefix = fromSnapshot && event.seq <= snap!.throughSeq;
             // A restore or history step folds in the tree of the checkpoint it came from (the history projection walks it), so that one is loaded now.
             for (const id of referencedCheckpoints(event)) await hydrator.ensure(id);
+            // A rollback that frees IDs reads every retained checkpoint's node set and reference targets to know which IDs stay reserved.
+            if (!prefix && (event.kind === 'restore.applied' ? event.payload.plan.released : event.kind === 'history.applied' ? event.payload.plan.restore?.released ?? event.payload.plan.released : undefined)) await hydrator.all();
             await hydrate(host, canvasId, event, checkpoints, verified, prefix ? hydrator : null);
             // The source a history step embeds is registered by `hydrate` just above, and its projection reads that tree: verify it before the fold.
             if (event.kind === 'history.applied' && event.payload.source) await hydrator.ensure(event.payload.source.id);

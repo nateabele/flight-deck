@@ -50,6 +50,27 @@ final class CanvasCoordinatorTests: XCTestCase {
         XCTAssertEqual(afterReady, true, "readiness is acknowledged to the runtime after the coordinator is ready")
         XCTAssertEqual(runtime.readied, 1); XCTAssertEqual(c.state, .ready)
     }
+    /// The production runtime evaluates one script at a time, and `afterReady` is one (`ready()`). `.ready` is set before it, because the write it may start needs it,
+    /// so a command that arrives in that window found the view busy and was refused `engine_not_ready` although the coordinator already said `.ready`.
+    func testACommandRightAfterReadyWaitsForReadinessToBeAcknowledgedInsteadOfBeingRefused() async throws {
+        final class OneAtATime: CanvasEngineRuntime {
+            var onBoot: (() throws -> Void)?, gate: CheckedContinuation<Void, Never>?, evaluating = false
+            func boot() async throws { try onBoot?() }
+            func afterReady() async { evaluating = true; await withCheckedContinuation { gate = $0 }; evaluating = false }
+            func submit(_ command: String) async throws -> String { if evaluating { throw CanvasControlError.notReady }; return "committed" }
+            func show() {}; func closeView() {}; func stop() {}
+        }
+        let (storage, root) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = OneAtATime(); var c: CanvasEngineCoordinator!
+        c = CanvasEngineCoordinator(storage: storage, enabled: { true }) { lease in runtime.onBoot = { try c.replaying(lease) }; return runtime }
+        c.start()
+        while !(c.state == .ready && runtime.evaluating) { await Task.yield() }
+        let command = Task { @MainActor in try await c.apply("{}") }
+        for _ in 0..<20 { await Task.yield() }
+        runtime.gate?.resume(); runtime.gate = nil
+        let reply = try await command.value
+        XCTAssertEqual(reply, "committed")
+    }
     func testAFailedBootIsNeverToldItIsReady() async throws {
         let (storage, root) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let runtime = Runtime()

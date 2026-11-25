@@ -1,8 +1,8 @@
 import { resourceReferenceSchema } from '../engine/protocol.ts';
 import type { PreviewNode, Json } from '../engine/protocol.ts';
 import { MAX_HTML_BYTES } from '../project/html.ts';
-export const KIT_VERSION = 'apple-kit-1.3.0';
-export const RENDERER_VERSION = 'canvas-renderer-2.5.9';
+export const KIT_VERSION = 'apple-kit-1.4.0';
+export const RENDERER_VERSION = 'canvas-renderer-2.6.6';
 export const PROFILE_IDS = ['macOS-15-v2', 'macOS-26-v2'] as const;
 type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | 'resources' | 'nodes' | 'html' | readonly string[];
 type Recipe = { tag: string; props?: Record<string, Rule>; styles?: readonly string[]; parent?: readonly string[]; children?: readonly string[]; leaf?: boolean; upstream?: string; };
@@ -10,13 +10,16 @@ const value = { value: 'value', defaultValue: 'value' } as const;
 const field = { ...value, placeholder: 'string', readOnly: 'boolean', maxLength: 'length' } as const;
 const range = { ...value, min: 'number', max: 'number', step: 'number' } as const;
 const choice = { ...value, selected: 'boolean' } as const;
+// `navigate: <screenId>` turns an activated control into a flow link. Only controls a person activates take it: a Button (which is also how
+// toolbar items and links are drawn), a list or table row, and a segment. Containers, fields and plain choices (radio, toggle) are not navigation.
+const navigates = { navigate: 'id' } as const;
 export const catalog: Record<string, Recipe> = {
   NavigationSplitView: { tag: 'div', props: { columnVisibility: ['all', 'detailOnly'] } },
   document: { tag: 'main' }, VStack: { tag: 'div' }, HStack: { tag: 'div' }, ZStack: { tag: 'div' },
   Form: { tag: 'section', styles: ['grouped', 'plain'] }, GroupBox: { tag: 'fieldset' },
   Text: { tag: 'span', styles: ['body', 'headline', 'title', 'caption', 'monospaced'] }, text: { tag: 'span', leaf: true },
   Label: { tag: 'label', props: { forId: 'id' } },
-  Button: { tag: 'button', styles: ['bordered', 'borderless', 'plain'], props: { role: ['default', 'cancel', 'destructive', 'normal'] }, upstream: 'p-btn' },
+  Button: { tag: 'button', styles: ['bordered', 'borderless', 'plain'], props: { role: ['default', 'cancel', 'destructive', 'normal'], ...navigates }, upstream: 'p-btn' },
   TextField: { tag: 'input', props: { ...field, inputType: ['text', 'email', 'number', 'url', 'tel'] }, leaf: true, styles: ['roundedBorder', 'plain'], upstream: 'p-form-text' },
   SearchField: { tag: 'input', props: field, leaf: true, styles: ['roundedBorder', 'plain'], upstream: 'p-form-text' },
   SecureField: { tag: 'input', props: field, leaf: true, styles: ['roundedBorder', 'plain'], upstream: 'p-form-text' },
@@ -27,15 +30,15 @@ export const catalog: Record<string, Recipe> = {
   RadioButton: { tag: 'button', props: choice, parent: ['RadioGroup'] },
   Slider: { tag: 'input', props: range, leaf: true }, Stepper: { tag: 'input', props: range, leaf: true },
   SegmentedControl: { tag: 'div', props: choice, children: ['Segment'], styles: ['rounded', 'plain'] },
-  Segment: { tag: 'button', props: choice, parent: ['SegmentedControl'] },
+  Segment: { tag: 'button', props: { ...choice, ...navigates }, parent: ['SegmentedControl'] },
   Picker: { tag: 'select', props: value, children: ['Option'], styles: ['menu'] },
   PopUpButton: { tag: 'select', props: value, children: ['Option'], styles: ['menu'] },
   Option: { tag: 'option', props: value, leaf: true, parent: ['Picker', 'PopUpButton'] },
   ProgressView: { tag: 'progress', props: { ...range, indeterminate: 'boolean' }, leaf: true, styles: ['linear', 'circular'] },
   List: { tag: 'div', props: choice, children: ['ListRow'], styles: ['inset', 'sidebar', 'plain'] },
-  ListRow: { tag: 'div', props: choice, parent: ['List'] },
+  ListRow: { tag: 'div', props: { ...choice, ...navigates }, parent: ['List'] },
   Table: { tag: 'table', props: choice, children: ['TableRow'], styles: ['inset', 'plain'] },
-  TableRow: { tag: 'tr', props: choice, parent: ['Table'], children: ['TableCell', 'TableHeader'] },
+  TableRow: { tag: 'tr', props: { ...choice, ...navigates }, parent: ['Table'], children: ['TableCell', 'TableHeader'] },
   TableCell: { tag: 'td', parent: ['TableRow'] }, TableHeader: { tag: 'th', parent: ['TableRow'] },
   Toolbar: { tag: 'div', styles: ['unified', 'plain'] }, Sidebar: { tag: 'aside' }, Window: { tag: 'section' },
   Sheet: { tag: 'section', props: { open: 'boolean', dismissible: 'boolean' } },

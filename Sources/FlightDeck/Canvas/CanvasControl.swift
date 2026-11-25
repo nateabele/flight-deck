@@ -210,13 +210,13 @@ enum CanvasPreferences {
         return metadata(registration, coordinator: coordinator).json
     }
     // Both write only into a folder the caller named, and only after TypeScript produced the plan from the retained checkpoint.
-    private func exportPlan(_ registration: Registration, checkpointId: String) async throws -> CanvasCheckpointExportPlan {
+    private func exportPlan(_ registration: Registration, checkpointId: String, player: Bool = false) async throws -> CanvasCheckpointExportPlan {
         let coordinator = try coordinator(for: registration)
-        let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))]).json
-        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId, document: registration.documentId)
+        let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))] + (player ? [("player", .bool(true))] : [])).json
+        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId, document: registration.documentId, player: player)
     }
     private func exportCheckpoint(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
-        let plan = try await exportPlan(registration, checkpointId: request.checkpointId!)
+        let plan = try await exportPlan(registration, checkpointId: request.checkpointId!, player: request.player == true)
         let store = try storage(for: registration)
         let files = try CanvasExportWriter.write(plan, to: request.out!) { try store.getBlob($0, canvasId: registration.canvasId) }
         return CanvasJSON.object([("entry", .string(plan.entry)), ("files", .array(files.map(CanvasJSON.string))), ("checkpointId", .string(plan.checkpointId)), ("treeHash", .string(plan.treeHash))]).json
@@ -230,6 +230,9 @@ enum CanvasPreferences {
         let cache = CanvasExportCache(root: root.appendingPathComponent("exports", isDirectory: true))
         let folder = cache.folder(canvasId: canvasId, checkpointId: checkpointId), fm = FileManager.default
         if fm.fileExists(atPath: folder.path) {
+            // A cache is no older than the checkpoint it came from, but a build before history captures became internal (Ruling 2) could have cached one. The engine decides what
+            // a user checkpoint is, so it is asked first, through the same coordinator (lease, readiness) an uncached export uses; nothing is served on a hit that a miss would refuse.
+            try await requireUserCheckpoint(registration, checkpointId)
             guard cache.verified(folder, canvasId: canvasId, documentId: registration.documentId, checkpointId: checkpointId) != nil else {
                 throw CanvasControlError(code: "export_cache_invalid", message: "The saved export of this checkpoint does not match its completion record. It was not used and not replaced; remove \(folder.path) to make it again.")
             }
@@ -242,6 +245,15 @@ enum CanvasPreferences {
             try cache.seal(plan, in: folder, canvasId: canvasId, documentId: registration.documentId)
         } catch { try? fm.removeItem(at: folder); throw error }
         return folder
+    }
+    /// `checkpoint.list` names exactly the checkpoints a user made; a history capture (rollback bookkeeping) is in the engine's index but never listed, so an ID that is
+    /// not listed is refused as `checkpoint_internal`, the same code the engine gives an uncached request for it.
+    private func requireUserCheckpoint(_ registration: Registration, _ checkpointId: String) async throws {
+        let coordinator = try coordinator(for: registration)
+        let list = try CanvasJSON.parse(Data(try await coordinator.apply(#"{"kind":"checkpoint.list"}"#).utf8))
+        guard list["checkpoints"]?.list?.contains(where: { $0["id"]?.text == checkpointId }) == true else {
+            throw CanvasControlError(code: "checkpoint_internal", message: "history captures are internal rollback bookkeeping; name a checkpoint you created")
+        }
     }
     private func snapshot(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
         let folder = try await exportFolder(canvasId: registration.canvasId, checkpointId: request.checkpointId!)

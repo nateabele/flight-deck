@@ -145,6 +145,38 @@ final class InfraServiceTests: XCTestCase {
         XCTAssertTrue(userData.contains("--hostname=fd-gpu"))
     }
 
+    /// A full run starts every process slowly. The fake `tailscale` taking longer than a quick
+    /// check's budget must not read as "no tailnet" and quietly switch the machine to public mode.
+    func testTailnetModeSurvivesASlowTailscaleCLI() async throws {
+        h.tailnetAvailable(nodeIP: "100.64.0.9", cliDelay: 2.5)
+        h.tofu.outputs = TofuOutputs(address: "10.0.0.4", instanceID: "i-1", hourlyUSD: nil)
+        h.hostComesOnline(after: .applied)
+        let m = try await h.service.up(name: "gpu", config: gpu, repoRoot: h.repo, owner: Self.infraOwner) { _ in }
+        XCTAssertEqual(m.network, .tailnet)
+        XCTAssertEqual(h.hosts.registry.hosts[0].endpoints, ["100.64.0.9:47410"])
+    }
+
+    /// The same for the fake `tofu`'s version check: slow is not missing, so nothing falls
+    /// through to a download.
+    func testASlowTofuVersionCheckStillFindsTofu() async throws {
+        h = try InfraHarness(tofuProbeDelay: 5.5)
+        let tofu = try await h.resolver.resolve(.tofu, provision: true)
+        XCTAssertEqual(tofu.source, .path)
+    }
+
+    /// An `up` a test leaves running (its wait gave up under load) outlives the harness. Reading
+    /// the budget then must not touch the freed harness: that crashed a whole shard.
+    func testAnUpThatOutlivesItsHarnessDoesNotCrash() async throws {
+        var harness: InfraHarness? = try InfraHarness()
+        harness!.tailnetAvailable(nodeIP: "100.64.0.9", cliDelay: 0.5)  // `up` is suspended in here...
+        harness!.enrollTimeout = 0.05                                   // ...and ends quickly after it
+        let service = harness!.service, repo = harness!.repo, config = gpu
+        let up = Task { try await service.up(name: "gpu", config: config, repoRoot: repo, owner: Self.infraOwner) { _ in } }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        harness = nil                                                   // ...when the harness goes
+        _ = await up.result                                             // the budget is read after
+    }
+
     func testCostLineFormat() throws {
         let m = InfraMachine.fixture(name: "gpu", instanceType: "g6.xlarge", hourlyUSD: 0.8,
                                      createdAt: h.now.addingTimeInterval(-4320), deadline: h.now.addingTimeInterval(10_080))
@@ -201,7 +233,7 @@ final class InfraServiceTests: XCTestCase {
         let tofu = try FakeExecutable.make("tofu", script: FakeExecutable.record(to: log) + "\nsleep 0.3\necho 'OpenTofu v1.8.11'")
         h.resolver = ToolResolver(searchPath: [tofu.deletingLastPathComponent()], managedRoot: h.root.appendingPathComponent("t"),
                                   runner: SystemCommandRunner(), downloader: ToolResolverTests.NoDownload(),
-                                  environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: h.root.appendingPathComponent("t2"))
+                                  versionTimeout: InfraHarness.processTimeout, environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: h.root.appendingPathComponent("t2"))
         let service = h.service
         async let a = service.tool(.tofu)
         async let b = service.tool(.tofu)

@@ -128,7 +128,7 @@ final class CloudSetupModelTests: XCTestCase {
         let root = h.infra.root
         h.infra.resolver = ToolResolver(searchPath: [tofu.deletingLastPathComponent()], managedRoot: root.appendingPathComponent("m"),
                                         runner: SystemCommandRunner(), downloader: HalfwayDownload(),
-                                        environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: root.appendingPathComponent("s"))
+                                        versionTimeout: InfraHarness.processTimeout, environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: root.appendingPathComponent("s"))
         h.model.skip(.gcp)
         var seen: [Double] = []
         let sink = h.model.$toolProgress.sink { if let p = $0 { seen.append(p) } }

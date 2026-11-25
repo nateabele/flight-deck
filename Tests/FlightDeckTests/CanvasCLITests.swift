@@ -80,6 +80,25 @@ final class CanvasCLITests: XCTestCase {
         guard case .canvas(_, let json) = frame else { return }
         box.rig.replies[n]?(.canvas(cid: n, json: json))
     }
+    /// Ruling 2: the CLI decides nothing about a checkpoint ID. `snapshot` and `export-checkpoint` forward the ID as typed and print the control's `checkpoint_internal`
+    /// refusal for a history capture, exiting nonzero; native control (CanvasIntakeOwnerTests) is what refuses, on a cache hit as on a miss.
+    func testASnapshotOrExportOfAHistoryCaptureForwardsTheIDAndReportsTheControlsRefusal() throws {
+        let capture = "history-" + String(repeating: "c", count: 64)
+        for verb in ["snapshot", "export-checkpoint"] {
+            guard case .canvas(let command) = try CLIArguments.parse(["canvas", verb, "cid", capture, "--out", "/tmp/shots"]).command else { return XCTFail("not canvas") }
+            let done = expectation(description: verb), box = Box(StreamRig())
+            let hooks = CanvasRunnerHooks(
+                send: { request in guard case .canvas(let wire) = request else { return -1 }; box.rig.sent.append((box.rig.sent.count + 1, wire)); return box.rig.sent.count },
+                expect: { box.rig.replies[$0] = $1 }, out: { box.rig.out.append($0) }, err: { box.rig.err.append($0) },
+                finish: { box.rig.codes.append($0); done.fulfill() }, schedule: { _, _ in })
+            CanvasCommandRunner(command: command, session: nil, hooks: hooks, chunks: CanvasChunkReader { Data() }, streamId: "s").start()
+            XCTAssertEqual(box.rig.sent.count, 1); XCTAssertEqual(box.rig.sent[0].request.operation, verb); XCTAssertEqual(box.rig.sent[0].request.checkpointId, capture, "forwarded as typed")
+            box.rig.replies[1]?(.err(cid: 1, code: "checkpoint_internal", message: "history captures are internal rollback bookkeeping"))
+            wait(for: [done], timeout: 3)
+            XCTAssertEqual(box.rig.codes, [1]); XCTAssertTrue(box.rig.err.joined().contains("checkpoint_internal"), "\(verb): the refusal is printed")
+            XCTAssertEqual(box.rig.out, [])
+        }
+    }
     func testStreamSendsOneBase64ChunkAtATimeAndWaitsForEachReply() throws {
         let done = expectation(description: "finished")
         var reads = 0
@@ -168,12 +187,16 @@ extension CanvasCLITests {
         XCTAssertEqual(create.intake, intake); XCTAssertEqual(create.visual, "pairing"); XCTAssertNil(create.session)
         guard case .canvas(let export) = try CLIArguments.parse(["canvas", "export-checkpoint", "cid", "pairing-r1", "--out", "/tmp/x"]).command else { return XCTFail() }
         XCTAssertEqual(export.canvasId, "cid"); XCTAssertEqual(export.checkpointId, "pairing-r1"); XCTAssertEqual(export.out, "/tmp/x")
+        XCTAssertFalse(export.player)
+        guard case .canvas(let withPlayer) = try CLIArguments.parse(["canvas", "export-checkpoint", "cid", "pairing-r1", "--out", "/tmp/x", "--player"]).command else { return XCTFail() }
+        XCTAssertTrue(withPlayer.player); XCTAssertEqual(withPlayer.out, "/tmp/x")
         guard case .canvas(let snap) = try CLIArguments.parse(["canvas", "snapshot", "cid", "pairing-r1", "--out", "d", "--screen", "home", "--screen", "settings", "--viewport", "phone"]).command else { return XCTFail() }
         XCTAssertEqual(snap.screens, ["home", "settings"]); XCTAssertEqual(snap.viewports, ["phone"])
         for bad in [["canvas", "create", "--intake", intake.uuidString], ["canvas", "create", "--visual", "v"], ["canvas", "create", "--intake", "nope", "--visual", "v"],
                     ["canvas", "create", "--intake", intake.uuidString, "--visual", "v", "--session", "self"], ["canvas", "export-checkpoint", "cid", "cp"], ["canvas", "export-checkpoint", "cid"],
                     ["canvas", "export-checkpoint", "cid", "cp", "--out", "a", "--out", "b"], ["canvas", "export-checkpoint", "cid", "cp", "--out", "a", "--screen", "x"],
-                    ["canvas", "snapshot", "cid", "cp"], ["canvas", "status", "cid", "--out", "x"]] {
+                    ["canvas", "snapshot", "cid", "cp"], ["canvas", "status", "cid", "--out", "x"],
+                    ["canvas", "snapshot", "cid", "cp", "--out", "d", "--player"], ["canvas", "export-checkpoint", "cid", "cp", "--out", "a", "--player", "--player"], ["canvas", "export", "cid", "--player"]] {
             XCTAssertThrowsError(try CLIArguments.parse(bad), bad.joined(separator: " "))
         }
     }
@@ -187,6 +210,16 @@ extension CanvasCLITests {
         guard case .req(_, .canvas(let wire)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertEqual(wire.operation, "create"); XCTAssertEqual(wire.intake, intake); XCTAssertEqual(wire.visual, "pairing"); XCTAssertNil(wire.session, "the intake is the owner, not the caller's tab")
         XCTAssertNil(failure)
+    }
+    func testPlayerTravelsOnTheWireOnlyWhenAskedFor() throws {
+        for (flag, expected) in [([String](), nil), (["--player"], true)] as [([String], Bool?)] {
+            let t = FakeTransport()
+            let runner = CLIRunner(invocation: try CLIArguments.parse(["canvas", "export-checkpoint", "cid", "cp", "--out", "/w/x"] + flag), transport: t, context: CLIContext(selfID: nil, cwd: "/w", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { _ in }, schedule: { _, _ in })
+            runner.run()
+            t.ready(); t.push(.snapshot(seq: 1, fleet: FleetSnapshot(projects: []), reason: .initial)); withExtendedLifetime(runner) {}
+            guard case .req(_, .canvas(let wire)) = t.sent.last else { return XCTFail("\(t.sent)") }
+            XCTAssertEqual(wire.player, expected, flag.joined())
+        }
     }
     func testARelativeOutBecomesAbsoluteAgainstTheCallersFolder() throws {
         let t = FakeTransport()

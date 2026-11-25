@@ -250,11 +250,17 @@ final class CanvasIntakeOwnerTests: XCTestCase {
     /// The engine of a canvas answers `checkpoint.export` for the checkpoint it was asked about, naming itself.
     func serve(_ service: CanvasControl, canvas: String, html: String? = nil) {
         let document = documents[canvas] ?? "unknown"
-        runtimes.last?.handler = { command in
+        runtimes.last?.handler = { [unowned self] command in
+            if Self.isList(command) { return Self.listReply(self.listed) }
             let asked = (try? CanvasJSON.parse(Data(command.utf8)))?["checkpointId"]?.text ?? "pairing-r1"
             return Self.plan(canvas: canvas, document: document).replacingOccurrences(of: "pairing-r1", with: asked)
         }
     }
+    /// What the stub engine's `checkpoint.list` names: the checkpoints a user made. A history capture is never in it.
+    var listed = ["pairing-r1", "pairing-r2"]
+    static func isList(_ command: String) -> Bool { command.contains(#""kind":"checkpoint.list""#) }
+    static func listReply(_ ids: [String]) -> String { #"{"checkpoints":[\#(ids.map { #"{"id":"\#($0)","branchId":"main"}"# }.joined(separator: ","))]}"# }
+    func exportCalls(_ runtime: Runtime?) -> Int { runtime?.commands.filter { !Self.isList($0) }.count ?? 0 }
     func exportRequest(_ id: String, out: URL, checkpoint: String = "pairing-r1") -> WireCanvasRequest { .init(operation: "export-checkpoint", canvasId: id, checkpointId: checkpoint, out: out.path) }
     func testExportCheckpointWritesOnlyThePlanInsideOutAndAnswersEntryFilesCheckpointAndTree() async throws {
         let service = makeService()
@@ -295,13 +301,16 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         try await service.coordinator(forTesting: id)?.waitForBoot()
         let request = WireCanvasRequest(operation: "snapshot", canvasId: id, checkpointId: "pairing-r1", out: root.appendingPathComponent("shots").path)
         await ok("first snapshot") { try await service.appRequest(request) }
-        XCTAssertEqual(runtimes.last?.commands.count, 1)
-        // The engine can no longer draw this (an older implementation): a verified cache is still used, and no old code runs.
-        runtimes.last?.handler = { _ in throw CanvasControlError(code: "version_missing", message: "pinned implementation unavailable") }
+        XCTAssertEqual(exportCalls(runtimes.last), 1)
+        // The engine can no longer draw this (an older implementation): a verified cache is still used, and no old code runs. It still names its user checkpoints.
+        runtimes.last?.handler = { command in
+            if Self.isList(command) { return Self.listReply(["pairing-r1"]) }
+            throw CanvasControlError(code: "version_missing", message: "pinned implementation unavailable")
+        }
         await ok("verified cache reused") { try await service.appRequest(request) }
         let folder = CanvasExportCache(root: root.appendingPathComponent("exports")).folder(canvasId: id, checkpointId: "pairing-r1")
         _ = try await service.exportFolder(canvasId: id, checkpointId: "pairing-r1")
-        XCTAssertEqual(runtimes.last?.commands.count, 1, "a verified historical cache never asks the engine")
+        XCTAssertEqual(exportCalls(runtimes.last), 1, "a verified historical cache never asks the engine to draw or export")
         // The same pages, but a manifest that now claims another document: refused, not served, not silently rewritten.
         let url = folder.appendingPathComponent("checkpoint.json")
         let original = try String(contentsOf: url, encoding: .utf8)
@@ -312,7 +321,7 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         await refused("export_cache_invalid") { try await service.exportFolder(canvasId: id, checkpointId: "pairing-r1") }
         XCTAssertEqual(renderer.calls.count, calls, "a tampered export was rendered")
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), tampered, "refused, and not replaced")
-        XCTAssertEqual(runtimes.last?.commands.count, 1, "the engine was not asked to quietly rebuild it")
+        XCTAssertEqual(exportCalls(runtimes.last), 1, "the engine was not asked to quietly rebuild it")
     }
     func testExportRefusalsFromTheEngineReachTheCaller() async throws {
         for code in ["version_missing", "checkpoint_missing", "export_too_large", "render_refused"] {
@@ -323,6 +332,65 @@ final class CanvasIntakeOwnerTests: XCTestCase {
             await refused(code) { try await service.appRequest(self.exportRequest(id, out: out)) }
             XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "\(code): a refused export left files")
         }
+    }
+    /// Ruling 2: the engine refuses a history capture ID (`checkpoint_internal`) on every public checkpoint-ID path, and native passes that refusal on
+    /// unchanged and leaves nothing behind: `export-checkpoint` and `snapshot` (both reach the engine through `exportFolder`'s plan), and `apply` of
+    /// the raw inspect / export / restore-preview commands.
+    func testAHistoryCaptureIDRefusalFromTheEngineReachesEveryNativePath() async throws {
+        let capture = "history-" + String(repeating: "a", count: 64)
+        let service = makeService()
+        let id = try await canvasID(service); runtimes.last?.handler = { _ in throw CanvasControlError(code: "checkpoint_internal", message: "history captures are internal") }
+        try await service.coordinator(forTesting: id)?.waitForBoot()
+        let out = root.appendingPathComponent("capture-out")
+        await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "export-checkpoint", canvasId: id, checkpointId: capture, out: out.path)) }
+        await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "snapshot", canvasId: id, checkpointId: capture, out: out.path)) }
+        await refused("checkpoint_internal") { try await service.exportFolder(canvasId: id, checkpointId: capture) }
+        for command in [#"{"kind":"checkpoint.inspect","checkpointId":"\#(capture)"}"#, #"{"kind":"checkpoint.export","checkpointId":"\#(capture)"}"#,
+                        #"{"kind":"restore.preview","request":{"checkpointId":"\#(capture)"}}"#] {
+            await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "apply", canvasId: id, json: command)) }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "a refused capture export left files")
+    }
+    /// Ruling 2 and the cache: a build before captures became internal could have cached a capture's export. The cache must not be served for an ID the engine does not list as
+    /// a user checkpoint, a user checkpoint's cache is still served, and a caller refused on a miss is refused the same way on a hit.
+    func testAValidCachedExportOfAHistoryCaptureIsRefusedNotServedWhileAUserCheckpointsCacheIs() async throws {
+        let capture = "history-" + String(repeating: "b", count: 64)
+        let service = makeService(), renderer = Renderer()
+        service.snapshotRenderer = renderer
+        let id = try await canvasID(service); serve(service, canvas: id)
+        try await service.coordinator(forTesting: id)?.waitForBoot()
+        // What the old build did: the capture was exportable, so its folder was cached and signed.
+        _ = try await service.exportFolder(canvasId: id, checkpointId: "pairing-r1")
+        listed = ["pairing-r1", capture]
+        _ = try await service.exportFolder(canvasId: id, checkpointId: capture)
+        let cache = CanvasExportCache(root: root.appendingPathComponent("exports"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.folder(canvasId: id, checkpointId: capture).path), "the pre-fix capture cache exists")
+        listed = ["pairing-r1"]                                   // the fixed engine: a capture is never listed
+        let shots = root.appendingPathComponent("shots")
+        let calls = renderer.calls.count
+        await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "snapshot", canvasId: id, checkpointId: capture, out: shots.path)) }
+        await refused("checkpoint_internal") { try await service.exportFolder(canvasId: id, checkpointId: capture) }
+        XCTAssertEqual(renderer.calls.count, calls, "a cached capture was rendered")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shots.path))
+        await ok("a user checkpoint's historical cache is still served") { try await service.appRequest(.init(operation: "snapshot", canvasId: id, checkpointId: "pairing-r1", out: shots.path)) }
+        XCTAssertEqual(renderer.calls.count, calls + 1)
+    }
+    func testACallerRefusedOnACacheMissIsRefusedTheSameWayOnAHit() async throws {
+        let service = makeService(), renderer = Renderer()
+        service.snapshotRenderer = renderer
+        let id = try await canvasID(service); serve(service, canvas: id)
+        try await service.coordinator(forTesting: id)?.waitForBoot()
+        _ = try await service.exportFolder(canvasId: id, checkpointId: "pairing-r1")           // pairing-r1 is cached, pairing-r2 is not
+        let stranger = ControlCaller.intakeRunner(otherIntake)
+        let hit = WireCanvasRequest(operation: "snapshot", canvasId: id, checkpointId: "pairing-r1", out: root.appendingPathComponent("hit").path)
+        let miss = WireCanvasRequest(operation: "snapshot", canvasId: id, checkpointId: "pairing-r2", out: root.appendingPathComponent("miss").path)
+        var codes: [String] = []
+        for request in [hit, miss] {
+            do { _ = try await service.request(request, caller: stranger, scope: .full); XCTFail("a caller outside the intake was served") }
+            catch let error as CanvasControlError { codes.append(error.code) }
+        }
+        XCTAssertEqual(codes, ["out_of_scope", "out_of_scope"], "the cache answers nobody the engine path would refuse")
+        XCTAssertEqual(renderer.calls.count, 0)
     }
     func testEngineNotReadyDuringReviewIsRefusedWithNothingQueued() async throws {
         let service = makeService(configure: { $0.hold = true })
@@ -359,7 +427,7 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         // The folder is reused while its files still verify: a second snapshot asks the engine for nothing.
         _ = try await service.appRequest(request)
         XCTAssertEqual(renderer.calls[1].0, renderer.calls[0].0)
-        XCTAssertEqual(runtimes.last?.commands.count, 1, "an immutable checkpoint is exported once")
+        XCTAssertEqual(exportCalls(runtimes.last), 1, "an immutable checkpoint is exported once (a cache hit only asks which checkpoints are the user's)")
     }
 
     // MARK: transport validation

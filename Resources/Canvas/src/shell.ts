@@ -18,6 +18,8 @@ import type { NativeTransport } from './host/bridge.ts';
 import { engineQuerySchema, interactionSnapshotSchema } from './engine/protocol.ts';
 import type { EngineLease } from './engine/protocol.ts';
 import { createRenderPlan } from './renderer/plan.ts';
+import { PlayMode } from './play-mode.ts';
+import playerJs from 'virtual:player-js';
 import { StreamRegistry, engineBind, wireString } from './stream/producer.ts';
 import type { RestorePreview } from './engine/restore.ts';
 import { currentScopeHash } from './engine/restore.ts';
@@ -66,6 +68,16 @@ window.addEventListener('message', event => {
 // opaque; bind the channel to this exact frame and a per-mount nonce, never native authority.
 frame.addEventListener('load', () => frame.contentWindow!.postMessage({ channel: 'canvas-preview-1', kind: 'connect', nonce }, '*'));
 frame.src = 'preview.html';
+// Play mode is a view of the preview. Its controller holds the preview channel and nothing else: it cannot submit to the engine.
+const playButton = document.querySelector<HTMLButtonElement>('#play')!;
+const playMode = new PlayMode(message => previewCall(message), enabled => {
+  // Entering Play drops any open history comparison (the preview has already ended it), so no Apply is left pointing at a comparison nobody sees.
+  if (enabled) historyPanel?.markComparisonEnded();
+  document.body.toggleAttribute('data-play', enabled); playButton.setAttribute('aria-pressed', String(enabled)); });
+playButton.addEventListener('click', () => {
+  if (isolatedPreview) { status.textContent = 'Play is not available while a project adapter is shown.'; return; }
+  void playMode.toggle().catch(error => { status.textContent = `Play refused: ${error instanceof Error ? error.message : String(error)}`; });
+});
 async function previewCall(message: Record<string, unknown>) {
   // While an isolated project adapter is selected, the preview is its separate view, not this frame.
   if (isolatedPreview) {
@@ -258,7 +270,7 @@ async function applyInternal(json: string, deliveryIntent?: string) {
         return JSON.stringify({ plan, comparison: engine.historyComparison(plan.planHash), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       }
       if (query.success && query.data.kind === 'render.static') return JSON.stringify({ ...engine.staticPage(query.data.screen, query.data.viewport), lastSeq: engine.lastSeq });
-      if (query.success && query.data.kind === 'checkpoint.export') return JSON.stringify({ ...await engine.exportCheckpoint(query.data.checkpointId), lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'checkpoint.export') return JSON.stringify({ ...await engine.exportCheckpoint(query.data.checkpointId, query.data.player ? { player: { js: playerJs } } : undefined), lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'checkpoint.list') return JSON.stringify({ checkpoints: checkpointSummaries(), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'checkpoint.inspect') {
         return JSON.stringify({ ...await engine.inspectCheckpoint(query.data.checkpointId), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });

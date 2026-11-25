@@ -8,8 +8,16 @@ cd "$(dirname "$0")/.."
 # navigation-delegate gate: e.g. CANVAS_WEBKIT_OUT=build/canvas-webkit-release CANVAS_WEBKIT_FLAGS="-O -target arm64-apple-macos14.0".
 out=${CANVAS_WEBKIT_OUT:-build/canvas-webkit}
 mkdir -p "$out"
+# The canvas host files import IntakeKit (CanvasArtifact names comp checkpoints through CanvasCompFiles), so the
+# harness links it as a static module built here. IntakeKit depends only on system frameworks.
+intake_sources=()
+while IFS= read -r f; do intake_sources+=("$f"); done < <(find Sources/IntakeKit -name '*.swift' | sort)
 # shellcheck disable=SC2086
-xcrun swiftc -swift-version 5 -parse-as-library ${CANVAS_WEBKIT_FLAGS:-} -framework AppKit -framework WebKit -lsqlite3 \
+xcrun swiftc -swift-version 6 -parse-as-library ${CANVAS_WEBKIT_FLAGS:-} -module-name IntakeKit -emit-module \
+  -emit-module-path "$out/IntakeKit.swiftmodule" -emit-library -static -o "$out/libIntakeKit.a" "${intake_sources[@]}"
+# shellcheck disable=SC2086
+xcrun swiftc -swift-version 5 -parse-as-library ${CANVAS_WEBKIT_FLAGS:-} -I "$out" -L "$out" -lIntakeKit \
+  -framework AppKit -framework WebKit -framework Virtualization -framework Network -lsqlite3 \
   Sources/FlightDeck/Canvas/CanvasJSON.swift Sources/FlightDeck/Canvas/CanvasStorageEnvelope.swift \
   Sources/FlightDeck/Canvas/CanvasDelivery.swift Sources/FlightDeck/Canvas/IntakeThreadInbox.swift \
   Sources/FlightDeck/Canvas/CanvasCheckpointExport.swift Sources/FlightDeck/Canvas/CanvasSnapshotter.swift Sources/FlightDeck/Intake/Canvas/CanvasArtifact.swift Sources/FlightDeck/Intake/Canvas/CanvasAttachmentPicker.swift \

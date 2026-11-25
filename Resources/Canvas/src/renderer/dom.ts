@@ -5,6 +5,8 @@ import { capture, restore, captureSelection } from './state.ts';
 import type { LocalState, Reset } from './state.ts';
 import { createRenderPlan } from './plan.ts';
 import type { RenderNode } from './plan.ts';
+import { applyRenderedProps } from './apply-props.ts';
+import { entryScreenOf, screenPath, screensOf } from './flow.ts';
 import { attachBindings } from '../kit/bindings.ts';
 import { compatibleValue } from '../kit/constraints.ts';
 import { updateChoice, updateSliderPaint } from '../kit/state.ts';
@@ -20,7 +22,31 @@ export class DOMRenderer {
   resolveElement(nodeId: string) { return this.entries.get(nodeId)?.element; }
   readonly resets: Reset[] = [];
   onInteraction?: (event: Interaction) => void;
-  constructor(readonly container: HTMLElement) { }
+  /** Play mode: the screen being shown (undefined when not playing). View state only; it is never an edit and is never captured. */
+  private playScreen?: string;
+  get playing() { return this.playScreen !== undefined; }
+  get currentScreen() { return this.playScreen; }
+  constructor(readonly container: HTMLElement) {
+    container.addEventListener('click', event => {
+      const link = this.playing && event.target instanceof Element ? event.target.closest('[data-kit-navigate]') : null;
+      if (link && link.getAttribute('aria-disabled') !== 'true') this.play(link.getAttribute('data-kit-navigate')!);
+    });
+  }
+  /** Starts Play mode (at the entry screen unless one is named) or moves it to another screen. */
+  play(screen?: string) {
+    if (!this.appliedState) throw new Error('no applied revision');
+    const target = screen ?? this.playScreen ?? entryScreenOf(this.appliedState);
+    if (!screensOf(this.appliedState).some(s => s.id === target)) throw new Error(`unknown_screen: ${target}`);
+    this.playScreen = target; this.paintPlay();
+  }
+  stop() { this.playScreen = undefined; this.paintPlay(); }
+  private paintPlay() {
+    const state = this.appliedState;
+    // A screen the author removed meanwhile falls back to the entry screen.
+    if (this.playScreen !== undefined && state && !screensOf(state).some(s => s.id === this.playScreen)) this.playScreen = entryScreenOf(state);
+    const path = this.playScreen === undefined || !state ? null : screenPath(state, this.playScreen);
+    for (const [id, entry] of this.entries) entry.element.toggleAttribute('data-fd-off', path !== null && !path.has(id));
+  }
   validate(state: DocumentState) { createRenderPlan(state); }
 
   apply(input: DocumentState, presentation?: RestorePresentation | null): { deferred: boolean; resets: Reset[]; } {
@@ -114,6 +140,7 @@ export class DOMRenderer {
     for (const entry of next.values()) updateSliderPaint(entry.element);
     restoreSelection?.();
     this.appliedState = plan.state;
+    this.paintPlay();
     if (presentation?.statePolicy === 'restore-captured' && presentation.interaction) this.restoreState(presentation.interaction, presentation.scopeId);
     return { deferred: false, resets: [...this.resets] };
   }
@@ -184,33 +211,5 @@ export class DOMRenderer {
     return entry;
   }
 
-  private props(e: HTMLElement, rendered: RenderNode, previous: RenderNode) {
-    const p = rendered.props;
-    e.className = p.className;
-    for (const key of Object.keys(previous.props.styles)) if (!(key in p.styles)) e.style.removeProperty(key);
-    for (const [key, value] of Object.entries(p.styles)) e.style.setProperty(key, value);
-    for (const key of Object.keys(previous.props.attributes)) if (!(key in p.attributes)) e.removeAttribute(key);
-    for (const [key, value] of Object.entries(p.attributes)) e.setAttribute(key, value);
-    e.id = `canvas-node-${rendered.node.id}`;
-    if (['Sheet', 'Popover'].includes(rendered.type)) e.hidden = !p.open;
-    if (e instanceof HTMLButtonElement) e.type = 'button';
-    if (e instanceof HTMLProgressElement && p.progress) {
-      e.max = p.progress.max;
-      if (p.progress.value === null) e.removeAttribute('value'); else e.value = p.progress.value;
-    }
-    if (e instanceof HTMLInputElement && p.input) {
-      if (e.type !== p.input.type) e.type = p.input.type;
-      e.defaultValue = p.input.defaultValue;
-      e.checked = p.input.checked;
-    }
-    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement || e instanceof HTMLButtonElement) e.disabled = p.disabled;
-    if ((e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && p.field) {
-      e.placeholder = p.field.placeholder;
-      e.readOnly = p.field.readOnly;
-      e.value = p.field.value;
-    }
-    if (e instanceof HTMLOptionElement && p.optionValue !== null) e.value = p.optionValue;
-    if (e instanceof HTMLDetailsElement) e.open = p.expanded;
-    if (e instanceof HTMLIFrameElement && p.managed && e.srcdoc !== p.managed.srcdoc) e.srcdoc = p.managed.srcdoc;
-  }
+  private props(e: HTMLElement, rendered: RenderNode, previous: RenderNode) { applyRenderedProps(e, rendered, previous); }
 }

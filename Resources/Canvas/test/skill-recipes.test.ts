@@ -11,6 +11,7 @@ import { StreamSession, engineBind } from '../src/stream/producer.ts';
 import { expandRecord } from '../src/stream/compact.ts';
 import { MemoryCanvasHost } from './fixtures/host.ts';
 import { memoryProject, swiftProject, webProject } from './fixtures/project.ts';
+import { openComp, declaration, rootProps } from './fixtures/comp.ts';
 
 // The skill recipes are what a producer copies. These tests run the examples as written.
 const read = (name: string) => readFile(new URL(`../../CanvasSkill/${name}`, import.meta.url), 'utf8');
@@ -90,4 +91,19 @@ test('the isolated-web example in project.md selects a prebuilt build folder as 
   const fm = JSON.parse(/```json\n(\{"schemaVersion":1,"name":"Orders dashboard"[\s\S]*?\})\n```/.exec(text)![1]);
   const { parseAdapterManifest } = await import('../src/project/adapter-manifest.ts');
   assert.doesNotThrow(() => parseAdapterManifest(new TextEncoder().encode(JSON.stringify(fm))));
+});
+
+test('the flow examples in kit.md make a control navigate, as written', async () => {
+  const text = await read('references/kit.md');
+  const { engine } = await openComp();
+  await engine.submit(rootProps(engine.state, declaration()));
+  const apply = examples(text).find(e => JSON.stringify(e).includes('"navigate"'));
+  assert.ok(apply, 'a canvas apply example sets navigate');
+  await engine.submit(JSON.parse(JSON.stringify(apply).replace('REVISION_FROM_STATUS', engine.state.revision)));
+  assert.equal(engine.state.nodes['home-go'].props.navigate, 'settings');
+  assert.equal(createRenderPlan(engine.state).nodes.get('home-go')!.props.attributes['data-kit-navigate'], 'settings');
+  const record = JSON.parse(/\{"id":"flow-1","ops":\[.*?\]\}/.exec(text)![0]);
+  const next = reduce(engine.state, expandRecord({ ...record, ops: [{ op: 'set', id: 'home-go', props: { navigate: 'home' } }] }, { actorId: 'p', scopeId: 'root', branchId: 'main', baseRevision: engine.state.revision }));
+  assert.equal(next.nodes['home-go'].props.navigate, 'home');
+  assert.deepEqual(record.ops, [{ op: 'set', id: 'home-go', props: { navigate: 'settings' } }], 'the stream form in the text is the same edit');
 });
