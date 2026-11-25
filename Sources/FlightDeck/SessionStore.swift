@@ -8861,7 +8861,16 @@ final class SessionStore: ObservableObject {
         // for: a rename is a direct user action that clears within a tick or two, and the
         // resume queue holds text that stops making sense in two minutes. This queue has
         // fifteen.
-        guard pendingRenames[id] == nil, pendingPrompts[id] == nil else { return }
+        //
+        // **The rename holds only a prompt that would be typed at the same composer.** A
+        // codex tab on its account's shared daemon is sent the prompt as `turn/start`, which
+        // reads no screen, while its rename still types and keeps every screen gate. On
+        // 2026-11-25 a new codex tab's rename deferred on a screen this build could not read,
+        // and a phone prompt queued behind it was never tried, acked and then reported
+        // `neverDelivered`. `injectionGate` still refuses while a rename is mid-drive
+        // (`injecting`), so the two cannot interleave.
+        guard pendingPrompts[id] == nil else { return }
+        if pendingRenames[id] != nil, !promptGoesOffScreen(id) { return }
         // **A spoken prompt waits for the turn to end; a typed one does not.** Typed mid-turn,
         // claude holds the text in its own queue, and the RUNNING turn's `Stop` fires
         // `voice-turn.sh`, which deletes the marker before the spoken prompt's turn starts (or
@@ -10288,14 +10297,7 @@ final class SessionStore: ObservableObject {
     private func injectionGate(
         _ id: UUID, offScreen: Bool = false
     ) -> (channel: AgentTextChannel, injector: TextInjecting)? {
-        guard let channel = session(for: id)?.agent.textChannel,
-              let surface = injector(for: id)
-        else { return nil }
-        // Handed over ADDRESSED. The screen-driven channels never look past the
-        // `TextInjecting` they receive, and this still is one; a channel that delivers over its
-        // agent's own API needs to know which conversation and which account's server — see
-        // `TargetedInjector`.
-        let injector: TextInjecting = agentTarget(for: id).map { TargetedInjector(base: surface, target: $0) } ?? surface
+        guard let (channel, injector) = addressedChannel(for: id) else { return nil }
         let readiness = injectableReadiness(for: id)
         // A prompt (`offScreen`, which only `inject` passes) that the channel delivers through
         // its agent's own server types nothing, so the screen is not asked. A rename still
@@ -10339,6 +10341,26 @@ final class SessionStore: ObservableObject {
         // has one resolving.
         guard !injecting.contains(id) else { return nil }
         return (channel, injector)
+    }
+
+    /// The tab's text channel and its surface, handed over ADDRESSED. The screen-driven
+    /// channels never look past the `TextInjecting` they receive, and this still is one; a
+    /// channel that delivers over its agent's own API needs to know which conversation and
+    /// which account's server — see `TargetedInjector`.
+    private func addressedChannel(for id: UUID) -> (AgentTextChannel, TextInjecting)? {
+        guard let channel = session(for: id)?.agent.textChannel,
+              let surface = injector(for: id)
+        else { return nil }
+        let injector: TextInjecting = agentTarget(for: id).map { TargetedInjector(base: surface, target: $0) } ?? surface
+        return (channel, injector)
+    }
+
+    /// Whether a prompt for this tab would go through its agent's own server rather than be
+    /// typed at its composer: `injectionGate`'s `offScreen` branch, asked without the
+    /// `injecting` check, so a caller can tell whether the input box is the contended resource.
+    private func promptGoesOffScreen(_ id: UUID) -> Bool {
+        guard let (channel, injector) = addressedChannel(for: id) else { return false }
+        return injectableReadiness(for: id) != .absent && channel.deliversOffScreen(injector)
     }
 
     /// The tab's agent and where it is working, as `AgentTarget`. Nil for a tab the store no
@@ -10549,10 +10571,13 @@ final class SessionStore: ObservableObject {
     /// pins that a tab with no injector keeps its entry pending indefinitely, by design. So
     /// "deferral is free" is not quite the whole story, and the part that makes it safe today
     /// is worth stating rather than rediscovering: every condition that defers a rename
-    /// forever — no injector, an unreadable composer — also makes `inject` refuse a prompt on
-    /// its own, and `flushPromptQueue` expires its entries BEFORE it consults this interlock,
-    /// so a phone still gets its `.promptExpired` instead of hanging. Whoever next widens the
-    /// set of agents that queue here should re-check both of those.
+    /// forever — no injector, an unreadable composer — also makes a TYPED prompt refuse on its
+    /// own, and `flushPromptQueue` expires its entries BEFORE it consults this interlock, so a
+    /// phone still gets its `.promptExpired` instead of hanging. A prompt the shared codex
+    /// daemon delivers is not typed, so an unreadable composer does not refuse it, and the
+    /// interlock skips it: holding it behind a rename stuck on that screen lost a phone message
+    /// on 2026-11-25 (`promptGoesOffScreen`). Whoever next widens the set of agents that queue
+    /// here should re-check all of those.
     private func flushPendingRename(_ id: UUID) {
         guard let name = pendingRenames[id] else { return }
         // Shared verbatim by both legs. A second rename during the settle window replaces the
