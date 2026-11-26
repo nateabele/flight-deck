@@ -68,15 +68,16 @@ extension SeatRowModel {
             return .checklist(done: done, number: min(done + 1, checklist.total), total: checklist.total,
                               current: checklist.current)
         }
-        let files = fileCount, actions = recent.count
+        let files = fileCount, actions = totalActions
         return files + actions > 0 ? .counts(files: files, actions: actions) : nil
     }
 
-    /// Distinct files touched — the recorded list when there is one, else the per-directory
-    /// counts an older `activity.json` carries.
-    var fileCount: Int {
-        files.isEmpty ? footprintAll.reduce(0) { $0 + $1.count } : files.count
-    }
+    /// Distinct files touched over the whole run. The engine's footprint counts every one, where
+    /// the listed `files` stop at its cap — so this is the footprint's total, not `files.count`.
+    var fileCount: Int { footprintAll.reduce(0) { $0 + $1.count } }
+
+    /// Every action taken, past the ring's last 60; an older `activity.json` has only the ring.
+    var totalActions: Int { actionCount ?? recent.count }
 
     /// Whether the triangle has anything to open: the panel always carries the context, so a
     /// seat with any signal at all has one.
@@ -99,16 +100,23 @@ extension SeatRowModel {
     /// it. At most `cap` rows are spent depth-first and what is left is counted in `hidden`.
     /// The most recently touched file (the last) is the `newest`. A file outside the project
     /// (an absolute path) sits under its parent directory's name, as the footprint counts it.
-    static func fileTree(_ files: [ActivityFile], cap: Int = fileTreeRows) -> SeatFileTree {
+    /// The newest file and `flash` (the file just touched) always make the cut, with the folders
+    /// above them: the cap drops other rows instead, since the row you are watching is the one
+    /// that must not fall into "+N more".
+    static func fileTree(_ files: [ActivityFile], flash: String? = nil, cap: Int = fileTreeRows) -> SeatFileTree {
         final class Node {
             var children: [String: Node] = [:]
             var file: ActivityFile?
+            var pinned = false
             var files: Int { file != nil ? 1 : children.values.reduce(0) { $0 + $1.files } }
+        }
+        func pathParts(_ path: String) -> [String] {
+            let parts = path.split(separator: "/").map(String.init)
+            return path.hasPrefix("/") ? [footprintBucket(path), parts.last ?? path] : parts
         }
         let root = Node()
         for file in files {
-            var parts = file.path.split(separator: "/").map(String.init)
-            if file.path.hasPrefix("/") { parts = [footprintBucket(file.path), parts.last ?? file.path] }
+            let parts = pathParts(file.path)
             var node = root
             for part in parts.dropLast() {
                 if let next = node.children[part] { node = next; continue }
@@ -121,14 +129,27 @@ extension SeatRowModel {
             node.children[parts.last ?? file.path] = leaf
         }
         let newest = files.last?.path
-        var rows: [SeatFileRow] = [], hidden = 0
+        // Pin the rows that must show: each of the newest and flashed files, and every folder above it.
+        var pinnedRows = 0
+        for path in [newest, flash].compactMap({ $0 }) {
+            var node = root
+            for part in pathParts(path) {
+                guard let next = node.children[part] else { break }
+                if !next.pinned { next.pinned = true; pinnedRows += 1 }
+                node = next
+            }
+        }
+        var rows: [SeatFileRow] = [], hidden = 0, spare = max(0, cap - pinnedRows)
         func walk(_ node: Node, depth: Int, prefix: String) {
             let ordered = node.children.sorted { a, b in
                 let aFile = a.value.file != nil, bFile = b.value.file != nil
                 return aFile != bFile ? !aFile : a.key.localizedStandardCompare(b.key) == .orderedAscending
             }
             for (name, child) in ordered {
-                guard rows.count < cap else { hidden += child.files; continue }
+                if !child.pinned {
+                    guard spare > 0 else { hidden += child.files; continue }
+                    spare -= 1
+                }
                 let id = prefix + "/" + name
                 if let file = child.file {
                     rows.append(SeatFileRow(id: id, name: name, depth: depth,

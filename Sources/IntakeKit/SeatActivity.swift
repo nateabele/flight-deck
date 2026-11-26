@@ -93,6 +93,9 @@ public struct SeatActivity: Codable, Equatable, Sendable {
     public var files: [ActivityFile]?
     /// The last `ActivityParser.recentLimit` actions, newest last. Nil as `files` is.
     public var recent: [ActivityEvent]?
+    /// Every action recorded in `recent` over the whole run, not just the ring's last 60. Nil as
+    /// `files` is; a reader with none falls back to the ring's length.
+    public var actionCount: Int?
     /// Cumulative for this run. Input includes cached input — it is what the model processed.
     public var inputTokens: Int?, outputTokens: Int?
     /// When claude last reported a rejecting `rate_limit_event`; cleared by the next assistant
@@ -134,7 +137,7 @@ public struct SeatActivity: Codable, Equatable, Sendable {
     /// silently stops being encoded.
     private enum CodingKeys: String, CodingKey {
         case agent = "harness"
-        case headline, action, footprint, steps, files, recent, inputTokens, outputTokens, rateLimitedAt
+        case headline, action, footprint, steps, files, recent, actionCount, inputTokens, outputTokens, rateLimitedAt
         case rateLimitWindows, rateLimitStatus, rateLimitResetsAt, startedAt, lastEventAt, costUSD
         case finished, error
         case accountID = "account"
@@ -773,6 +776,7 @@ public struct ActivityParser: Sendable {
         recent.append(ActivityEvent(kind: kind, object: object, at: at))
         if recent.count > Self.recentLimit { recent.removeFirst(recent.count - Self.recentLimit) }
         activity.recent = recent
+        activity.actionCount = (activity.actionCount ?? 0) + 1
     }
 
     /// A claude/grok/opencode `todos` payload as the checklist; `label` picks the text the

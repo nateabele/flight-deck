@@ -58,8 +58,10 @@ struct SeatRowModel: Equatable, Identifiable {
     var recent: [ActivityEvent] = []
     /// A file touched in the last `flashWindow` seconds, which the tree flashes once.
     var flash: ActivityFile?
+    /// Every action the seat has taken, past the ring's 60; nil from an older `activity.json`.
+    var actionCount: Int?
 
-    static func == (lhs: SeatRowModel, rhs: SeatRowModel) -> Bool {
+    static func ==(lhs: SeatRowModel, rhs: SeatRowModel) -> Bool {
         lhs.id == rhs.id && lhs.glyph == rhs.glyph && lhs.role == rhs.role && lhs.identity == rhs.identity
             && lhs.headline == rhs.headline && lhs.action == rhs.action
             && lhs.footprint.elementsEqual(rhs.footprint) { $0.dir == $1.dir && $0.count == $1.count }
@@ -68,7 +70,7 @@ struct SeatRowModel: Equatable, Identifiable {
             && lhs.inputTokens == rhs.inputTokens && lhs.contextWindow == rhs.contextWindow && lhs.elapsed == rhs.elapsed
             && lhs.exception == rhs.exception && lhs.result == rhs.result && lhs.cost == rhs.cost
             && lhs.checklist == rhs.checklist && lhs.files == rhs.files && lhs.recent == rhs.recent
-            && lhs.flash == rhs.flash
+            && lhs.flash == rhs.flash && lhs.actionCount == rhs.actionCount
     }
 
     /// - Parameters:
@@ -154,7 +156,8 @@ struct SeatRowModel: Equatable, Identifiable {
             checklist: activity?.steps,
             files: files,
             recent: activity?.recent ?? [],
-            flash: files.last { now.timeIntervalSince($0.at) < flashWindow && now.timeIntervalSince($0.at) > -1 })
+            flash: files.last { now.timeIntervalSince($0.at) < flashWindow && now.timeIntervalSince($0.at) > -1 },
+            actionCount: activity?.actionCount)
     }
 
     /// How long a just-touched file stays marked for the tree's flash. The 1 Hz clock samples

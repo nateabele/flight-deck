@@ -219,6 +219,9 @@ final class ActivityParserTests: XCTestCase {
         XCTAssertEqual(p.activity.files?.first?.path, "d/f25.swift", "the oldest drop")
         XCTAssertEqual(p.activity.files?.last?.path, "d/f\(ActivityParser.filesLimit + 24).swift")
         XCTAssertEqual(p.activity.recent?.count, ActivityParser.recentLimit)
+        // The caps bound what is listed, never what is counted: the totals keep running.
+        XCTAssertEqual(p.activity.actionCount, ActivityParser.filesLimit + 25)
+        XCTAssertEqual(p.activity.footprint, ["d": ActivityParser.filesLimit + 25])
     }
 
     func testRecentCarriesKindObjectAndDurationUntilTheNextAction() {

@@ -167,14 +167,16 @@ final class LiveCardRenderTests: XCTestCase {
                                             duration: i == 59 ? nil : seconds))
             }
             a.recent = recent
+            a.actionCount = 134   // past the ring's 60, as a long run is
             return SeatRowModel.make(run: "review-1-reviewer", slot: nil, requested: Slot(model), activity: a, record: nil,
                                      roundRecord: nil, now: now)
         }
         let reviewFiles: [(String, [ActivityKind])] = [
             ("docs/plan.md", [.read]), ("docs/testing.md", [.read]), ("docs/ARCHITECTURE.md", [.read]), ("pyproject.toml", [.read]),
             ("tests/conftest.py", [.read]), ("tests/ingest/test_schema.py", [.read]), ("tests/ingest/test_loader.py", [.read, .edit]),
-            ("tests/api/test_routes.py", [.read]), ("src/ingest/schema.py", [.read]), ("src/api/routes.py", [.read]),
-            ("src/ingest/loader.py", [.read, .edit]), ("migrations/0012_add_source.sql", [.read]), ("work/plan.md", [.edit])]
+            ("src/ingest/schema.py", [.read]), ("src/api/routes.py", [.read]),
+            ("src/ingest/loader.py", [.read, .edit]), ("migrations/0012_add_source.sql", [.read]), ("work/plan.md", [.edit]),
+            ("tests/api/test_routes.py", [.read])]
         let steps = ["Read the plan", "Find the test layout", "Check each task's tests", "Check fixtures and markers",
                      "Flag missing coverage", "Write findings", "Rate the plan"]
         let kinds: [ActivityKind] = [.read, .think, .search, .read, .run, .read, .edit, .think]

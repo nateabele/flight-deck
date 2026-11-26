@@ -168,7 +168,7 @@ struct SeatActivityPanel: View {
     // MARK: - Files
 
     @ViewBuilder private var files: some View {
-        let tree = SeatRowModel.fileTree(model.files)
+        let tree = SeatRowModel.fileTree(model.files, flash: model.flash?.path)
         VStack(alignment: .leading, spacing: 4) {
             header("Files", model.fileCount > 0 ? "\(model.fileCount) touched" : nil)
             if model.files.isEmpty {

@@ -233,9 +233,21 @@ final class SeatRowModelTests: XCTestCase {
         a.files = [file("Sources/a.swift"), file("Sources/b.swift", [.edit])]
         a.recent = (0..<5).map { ActivityEvent(kind: .read, at: epoch.addingTimeInterval(Double($0))) }
         XCTAssertEqual(row(a).footerSummary?.text, "2 files · 5 actions")
+        a.footprint = [".": 1]
         a.files = [file("a.swift")]
         a.recent = [ActivityEvent(kind: .think, at: epoch)]
         XCTAssertEqual(row(a).footerSummary?.text, "1 file · 1 action")
+    }
+
+    /// The listed files stop at 200 and the ring at 60, but the footer says what the seat has done.
+    func testFooterCountsEveryFileAndActionPastTheCaps() {
+        var a = activity(.claude, startedAt: epoch, footprint: ["Sources": 230, "docs": 20, "work": 9])
+        a.files = (0..<200).map { file("Sources/f\($0).swift") }
+        a.recent = (0..<60).map { ActivityEvent(kind: .read, at: epoch.addingTimeInterval(Double($0))) }
+        a.actionCount = 340
+        let r = row(a)
+        XCTAssertEqual(r.footerSummary?.text, "250 files · 340 actions", "FD's own scratch (work) is not counted")
+        XCTAssertEqual(r.files.count, 200)
     }
 
     func testFooterSummaryFromAnOlderActivityUsesTheFootprint() {
@@ -301,6 +313,28 @@ final class SeatRowModelTests: XCTestCase {
         XCTAssertEqual(tree.rows.count, 12, "the folder and eleven files")
         XCTAssertEqual(tree.hidden, 9)
         XCTAssertEqual(tree.rows.first?.kind, .folder(count: 20), "a folder's count is all its files, shown or not")
+    }
+
+    func testFileTreeKeepsTheNewestFileEvenWhenItSortsLast() {
+        var files = (0..<29).map { file("a/f\(String(format: "%02d", $0)).swift", at: Double($0)) }
+        files.append(file("z/last.swift", [.edit], at: 100))
+        let tree = SeatRowModel.fileTree(files)
+        XCTAssertLessThanOrEqual(tree.rows.count, 12)
+        XCTAssertEqual(tree.rows.map(\.name).suffix(2), ["z/", "last.swift"], "its folder and it, at the end where it sorts")
+        XCTAssertEqual(tree.rows.last?.kind, .file(kinds: [.edit], newest: true))
+        XCTAssertEqual(tree.hidden, 20, "the cap dropped other files instead: a/ and nine of its files fit beside the pinned rows")
+    }
+
+    func testFileTreeKeepsTheFlashedFileToo() {
+        var files = (0..<29).map { file("a/f\(String(format: "%02d", $0)).swift", at: Double($0)) }
+        files.append(file("m/flashed.swift", at: 50))
+        files.append(file("z/last.swift", [.edit], at: 100))
+        let tree = SeatRowModel.fileTree(files, flash: "m/flashed.swift")
+        XCTAssertLessThanOrEqual(tree.rows.count, 12)
+        XCTAssertTrue(tree.rows.contains { $0.path == "m/flashed.swift" }, "the flashed file and its folder make the cut")
+        XCTAssertTrue(tree.rows.contains { $0.name == "m/" })
+        XCTAssertTrue(tree.rows.contains { $0.path == "z/last.swift" }, "and so does the newest")
+        XCTAssertEqual(tree.hidden, 22)
     }
 
     func testFileTreeFilesOutsideTheProjectSitUnderTheirParentDirectory() {
