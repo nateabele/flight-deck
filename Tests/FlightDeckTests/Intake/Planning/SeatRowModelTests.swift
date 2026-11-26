@@ -204,6 +204,123 @@ final class SeatRowModelTests: XCTestCase {
         XCTAssertEqual(row.footprintAll.map(\.count), [7, 4, 3, 2, 2, 1])
     }
 
+    // MARK: - Footer summary, panel
+
+    private func file(_ path: String, _ kinds: [ActivityKind] = [.read], at offset: TimeInterval = 0) -> ActivityFile {
+        ActivityFile(path: path, kinds: kinds, at: epoch.addingTimeInterval(offset))
+    }
+
+    private func row(_ a: SeatActivity, now: TimeInterval = 0, model: ModelChoice? = nil) -> SeatRowModel {
+        SeatRowModel.make(run: "draft-0-drafter-0", slot: nil, requested: Slot(model ?? claude), activity: a,
+                          record: nil, roundRecord: nil, now: epoch.addingTimeInterval(now))
+    }
+
+    func testFooterSummaryIsTheChecklistWhenTheAgentKeepsOne() {
+        var a = activity(.claude, startedAt: epoch, steps: ActivitySteps(done: 3, total: 7, current: "Check fixtures"))
+        a.recent = [ActivityEvent(kind: .read, at: epoch)]
+        let r = row(a)
+        XCTAssertEqual(r.footerSummary, .checklist(done: 3, number: 4, total: 7, current: "Check fixtures"))
+        XCTAssertEqual(r.footerSummary?.text, "4 of 7 · Check fixtures")
+    }
+
+    func testAFinishedChecklistReadsNOfN() {
+        let a = activity(.claude, startedAt: epoch, steps: ActivitySteps(done: 7, total: 7, current: nil))
+        XCTAssertEqual(row(a).footerSummary?.text, "7 of 7")
+    }
+
+    func testFooterSummaryCountsFilesAndActionsWithoutAChecklist() {
+        var a = activity(.claude, startedAt: epoch, footprint: ["Sources": 2])
+        a.files = [file("Sources/a.swift"), file("Sources/b.swift", [.edit])]
+        a.recent = (0..<5).map { ActivityEvent(kind: .read, at: epoch.addingTimeInterval(Double($0))) }
+        XCTAssertEqual(row(a).footerSummary?.text, "2 files · 5 actions")
+        a.files = [file("a.swift")]
+        a.recent = [ActivityEvent(kind: .think, at: epoch)]
+        XCTAssertEqual(row(a).footerSummary?.text, "1 file · 1 action")
+    }
+
+    func testFooterSummaryFromAnOlderActivityUsesTheFootprint() {
+        let a = activity(.claude, startedAt: epoch, footprint: ["Sources": 2, ".": 1])
+        XCTAssertEqual(row(a).footerSummary?.text, "3 files")
+    }
+
+    func testNothingYetMeansNoFooterSummary() {
+        let r = row(activity(.claude, startedAt: epoch))
+        XCTAssertNil(r.footerSummary)
+        XCTAssertFalse(r.hasDetail)
+    }
+
+    func testContextIsAlwaysCarriedWhateverElseIsThere() {
+        // 150k of opus's 1M window: with a checklist, with files only, and with neither.
+        var withSteps = activity(.claude, startedAt: epoch, steps: ActivitySteps(done: 1, total: 3, current: "x"), inputTokens: 150_000)
+        withSteps.files = [file("a.swift")]
+        let filesOnly = { () -> SeatActivity in
+            var a = self.activity(.claude, startedAt: self.epoch, inputTokens: 150_000); a.files = [self.file("a.swift")]; return a
+        }()
+        let bare = activity(.claude, startedAt: epoch, inputTokens: 150_000)
+        for a in [withSteps, filesOnly, bare] {
+            let r = row(a)
+            XCTAssertEqual(r.contextPercent, 15)
+            XCTAssertEqual(r.contextLine, "15% · 150k of 1M tokens")
+            XCTAssertTrue(r.hasDetail)
+        }
+    }
+
+    func testContextWithoutAKnownWindowIsJustTokens() {
+        let a = activity(.codex, startedAt: epoch, inputTokens: 76_000)
+        let r = SeatRowModel.make(run: "draft-0-drafter-0", slot: nil, requested: Slot(ModelChoice(agent: .codex, model: "mystery", effort: "")),
+                                  activity: a, record: nil, roundRecord: nil, now: epoch)
+        XCTAssertNil(r.contextPercent)
+        XCTAssertEqual(r.contextLine, "76k tokens")
+    }
+
+    func testFilesDropFDsOwnScratchAndCarryTheNewestAsFlash() {
+        var a = activity(.claude, startedAt: epoch)
+        a.files = [file("work/plan.md"), file("/Users/me/.fd/work/changes.json"), file("Sources/a.swift", at: 1),
+                   file("Sources/b.swift", [.edit], at: 9)]
+        let r = row(a, now: 10)
+        XCTAssertEqual(r.files.map(\.path), ["Sources/a.swift", "Sources/b.swift"])
+        XCTAssertEqual(r.flash?.path, "Sources/b.swift", "touched 1s ago, inside the flash window")
+        XCTAssertNil(row(a, now: 20).flash)
+    }
+
+    func testFileTreeOrderDepthAndNewestMarker() {
+        let tree = SeatRowModel.fileTree([file("docs/plan.md"), file("Sources/z.swift"), file("Sources/a.swift", [.read, .edit]),
+                                          file("README.md"), file("Sources/App/main.swift")])
+        XCTAssertEqual(tree.rows.map(\.name), ["docs/", "plan.md", "Sources/", "App/", "main.swift", "a.swift", "z.swift", "README.md"])
+        XCTAssertEqual(tree.rows.map(\.depth), [0, 1, 0, 1, 2, 1, 1, 0])
+        XCTAssertEqual(tree.rows[0].kind, .folder(count: 1))
+        XCTAssertEqual(tree.rows[2].kind, .folder(count: 3))
+        XCTAssertEqual(tree.rows[5].kind, .file(kinds: [.read, .edit], newest: false))
+        XCTAssertEqual(tree.rows[4].kind, .file(kinds: [.read], newest: true), "the last file touched")
+        XCTAssertEqual(tree.hidden, 0)
+    }
+
+    func testFileTreeCapsAtTwelveRowsAndCountsTheRest() {
+        let files = (0..<20).map { file("d/f\(String(format: "%02d", $0)).swift") }
+        let tree = SeatRowModel.fileTree(files)
+        XCTAssertEqual(tree.rows.count, 12, "the folder and eleven files")
+        XCTAssertEqual(tree.hidden, 9)
+        XCTAssertEqual(tree.rows.first?.kind, .folder(count: 20), "a folder's count is all its files, shown or not")
+    }
+
+    func testFileTreeFilesOutsideTheProjectSitUnderTheirParentDirectory() {
+        let tree = SeatRowModel.fileTree([file("/tmp/scratch/notes.md")])
+        XCTAssertEqual(tree.rows.map(\.name), ["scratch/", "notes.md"])
+    }
+
+    func testRhythmTicksCarryKindHeightGapAndHelp() {
+        let recent = [ActivityEvent(kind: .read, object: "a.swift", at: epoch, duration: 2),
+                      ActivityEvent(kind: .run, object: "swift build", at: epoch.addingTimeInterval(2), duration: 45),
+                      ActivityEvent(kind: .edit, object: "a.swift", at: epoch.addingTimeInterval(47), duration: nil)]
+        let ticks = SeatRowModel.rhythm(recent)
+        XCTAssertEqual(ticks.map(\.kind), [.read, .run, .edit])
+        XCTAssertEqual(ticks.map(\.gapBefore), [false, false, true], "45s of quiet after the build")
+        XCTAssertEqual(ticks[0].height, 0.35, accuracy: 0.001)
+        XCTAssertEqual(ticks[1].height, 1, "a long action is capped at the strip's full height")
+        XCTAssertEqual(ticks[2].height, 0.25, "the newest has not ended: the floor")
+        XCTAssertTrue(ticks[1].help.hasPrefix("Running swift build · "), ticks[1].help)
+    }
+
     // MARK: - Seat result (runs/<run>/result.json)
 
     /// A seat's own result.json gives its row the spec's outcome text the moment it finishes —

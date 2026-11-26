@@ -401,8 +401,12 @@ from scratch" above, paused mid-round where an item needs that.
 - Before starting, choose Feature plan, hover **Edit in Inspector**. **Expect:** help says the
   round counts change there. Set Refinement cap to 0. **Expect:** "refine ×3" leaves the summary
   line, and Start Planning shows a board with no REFINE bracket.
-- Look at an agent's context gauge and an overflowed footprint chip. **Expect:** the gauge reads
-  as tokens ("118k of 400k"), not a bare percent; the chip reads "+2 more", not "+2 2".
+- Look at a running seat's footer, then click its triangle. **Expect:** the footer is one line:
+  the agent's checklist as segments with "4 of 7 · current item" (or "N files · M actions" when it
+  keeps none) and the context gauge ("38% context") at the right, open or closed. The panel lists
+  Context ("38% · 76k of 200k tokens"), the Rhythm strip (hover a tick for its action and time), the
+  Checklist, and a Files tree capped at 12 rows plus "+N more". With Reduce Motion on, nothing pulses
+  or flashes.
 
 ### Live agent activity
 
