@@ -246,7 +246,10 @@ public struct ActivityParser: Sendable {
     /// finished. `exitCode` nil means it was stopped before it could exit on its own; `error`
     /// is the caller's own reason when the stream can't have one (the child never spawned).
     /// An error the stream already reported wins over both — it is the more specific.
-    public mutating func finish(exitCode: Int32?, error: String? = nil) {
+    /// `stderr` is what the process printed there: a non-zero exit carries its last meaningful
+    /// line ("exited 1: Failed to read output schema file …"), the one place a harness that
+    /// dies before streaming anything says why (intake 2F3E8975).
+    public mutating func finish(exitCode: Int32?, error: String? = nil, stderr: String = "") {
         if !pending.isEmpty { fold(pending); pending.removeAll() }
         activity.finished = true
         guard activity.error == nil else { return }
@@ -254,7 +257,7 @@ public struct ActivityParser: Sendable {
         switch exitCode {
         case nil: activity.error = "stopped"
         case 0?: break
-        case let code?: activity.error = "exited \(code)"
+        case let code?: activity.error = "exited \(code)" + (HarnessStderr.reason(stderr).map { ": " + $0 } ?? "")
         }
     }
 

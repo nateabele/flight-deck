@@ -29,6 +29,43 @@ final class ShapingEditTests: XCTestCase {
         XCTAssertFalse(edit.polishDone)
     }
 
+    /// While draft runs, only the drafters are locked ("running now"); every later stage still
+    /// takes an edit, which the runner reads before the next round.
+    func testTheStageRunningNowLocksAndTheRestStayOpen() {
+        var running = tape([])
+        running.status = .running
+        running.roundInProgress = PlannedRound(stage: .draft, round: 0, major: true)
+        let edit = ShapingEdit(tape: running)
+        XCTAssertEqual(edit.running, .draft)
+        XCTAssertTrue(edit.doneStages.isEmpty)
+        XCTAssertTrue(edit.isLocked(.drafter(0)))
+        XCTAssertEqual(edit.lockLabel(.drafter(0)), ShapingEdit.runningNow)
+        XCTAssertFalse(edit.isLocked(.reviewer))
+        XCTAssertNil(edit.lockLabel(.reviewer))
+        var drafted = config
+        drafted.drafters[0].choice = grok
+        XCTAssertEqual(edit.refusal(from: config, to: drafted), "The drafter is running now, so it can't change.")
+        var reviewed = config
+        reviewed.reviewer = Slot(grok)
+        XCTAssertNil(edit.refusal(from: config, to: reviewed))
+
+        // Refine running: its roles and cap lock, polish stays open.
+        var refining = tape([(.draft, 0), (.refine, 1)])
+        refining.status = .running
+        refining.roundInProgress = PlannedRound(stage: .refine, round: 2, major: false)
+        let refine = ShapingEdit(tape: refining)
+        XCTAssertTrue(refine.refineDone)
+        XCTAssertEqual(refine.lockLabel(.reviewer), ShapingEdit.runningNow)
+        XCTAssertEqual(refine.lockLabel(.drafter(0)), ShapingEdit.alreadyRan)
+        XCTAssertEqual(refine.refusal(from: config, to: reviewed), "The reviewer is running now, so it can't change.")
+        XCTAssertFalse(refine.polishDone)
+
+        // A paused tape keeps no round in flight, even one left in `roundInProgress`.
+        running.status = .paused
+        XCTAssertNil(ShapingEdit(tape: running).running)
+        XCTAssertEqual(ShapingEdit(tape: tape([]), starting: .draft).running, .draft, "a round about to start locks too")
+    }
+
     /// A stop in the middle of the draft writes no checkpoint, so the drafters run again and can
     /// still change.
     func testDraftersLockOnlyOnceTheDraftCheckpointExists() {

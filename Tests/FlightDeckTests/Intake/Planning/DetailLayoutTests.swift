@@ -172,22 +172,20 @@ final class DetailLayoutTests: XCTestCase {
         }
     }
 
-    /// The Rounds editor is editable while shaping only when nothing is running the tape: no
-    /// live runner, no play still starting, and a status that is not running. Paused, stopped,
-    /// failed and a fresh idle tape all qualify; running and a tape that reached review do not.
-    func testRoundsEditorIsEditableOnlyWhileNothingRunsTheTape() {
+    /// The Rounds editor is editable while shaping, a round running or not: the runner reads the
+    /// config before each round, and `ShapingEdit` locks the stage in flight. Only a tape that
+    /// reached review is past editing.
+    func testRoundsEditorIsEditableWhileShapingUntilReview() {
         typealias E = DetailLayout.RoundsEditing
         let expected: [RunnerStatus: E] = [
             .paused: .editable, .stopped: .editable, .failed: .editable, .idle: .editable,
-            .running: .readOnly, .reachedReview: .readOnly,
+            .running: .editable, .reachedReview: .readOnly,
         ]
         for (status, mode) in expected {
-            XCTAssertEqual(DetailLayout.roundsEditing(state: .shaping, status: status, runnerLive: false, starting: false),
-                           mode, "\(status)")
-            XCTAssertEqual(DetailLayout.roundsEditing(state: .shaping, status: status, runnerLive: true, starting: false),
-                           .readOnly, "\(status) with a live runner")
-            XCTAssertEqual(DetailLayout.roundsEditing(state: .shaping, status: status, runnerLive: false, starting: true),
-                           .readOnly, "\(status) with a play starting")
+            for (live, starting) in [(false, false), (true, false), (false, true)] {
+                XCTAssertEqual(DetailLayout.roundsEditing(state: .shaping, status: status, runnerLive: live, starting: starting),
+                               mode, "\(status) live \(live) starting \(starting)")
+            }
         }
         // Before shaping, the editor edits the config `beginShaping` will start with — as now.
         XCTAssertEqual(DetailLayout.roundsEditing(state: .awaitingChoice, status: .idle, runnerLive: false, starting: false), .editable)

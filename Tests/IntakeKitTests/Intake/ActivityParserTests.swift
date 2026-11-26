@@ -331,6 +331,23 @@ final class ActivityParserTests: XCTestCase {
         XCTAssertTrue(exited.activity.finished)
         XCTAssertEqual(exited.activity.error, "exited 3")
         XCTAssertNotNil(exited.activity.lastEventAt)
+
+        // A non-zero exit says the last line of stderr that is not noise (intake 2F3E8975).
+        var said = parser(.codex)
+        said.finish(exitCode: 1, stderr: "Reading additional input from stdin...\nFailed to read output schema file /s.json\n"
+                    + "/opt/fd/bin/fd-agent-init: line 15:    16 Killed                  /opt/fd/bin/fd-watchdog\n")
+        XCTAssertEqual(said.activity.error, "exited 1: Failed to read output schema file /s.json")
+        var noise = parser(.codex)
+        noise.finish(exitCode: 1, stderr: "Reading additional input from stdin...\n")
+        XCTAssertEqual(noise.activity.error, "exited 1", "noise alone adds nothing")
+    }
+
+    func testHarnessStderrDropsOnlyTheLinesEveryRunPrints() {
+        XCTAssertEqual(HarnessStderr.meaningfulLines("a\n\n  b  \nReading prompt from stdin...\n"
+                                                     + "/opt/fd/bin/fd-agent-init: line 9: 7 Terminated /opt/fd/bin/fd-watchdog"), ["a", "b"])
+        XCTAssertEqual(HarnessStderr.reason("Killed by the OOM killer"), "Killed by the OOM killer", "a Killed of the agent itself stays")
+        XCTAssertNil(HarnessStderr.reason(""))
+        XCTAssertEqual(HarnessStderr.reason(String(repeating: "x", count: 500), limit: 10), String(repeating: "x", count: 9) + "…")
     }
 
     func testActivityRoundTripsThroughJSON() throws {

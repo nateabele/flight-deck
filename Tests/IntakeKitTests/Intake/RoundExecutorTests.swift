@@ -322,6 +322,38 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertTrue(runner.calls("drafter").isEmpty, "nothing ran")
     }
 
+    /// A seat that fails before its CLI spawns still leaves a finished `activity.json` saying
+    /// why: intake 2F3E8975's refused gemini primary left only `schema.json`, seen nowhere.
+    func testASeatThatFailsBeforeSpawningRecordsWhyInItsActivity() async throws {
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        var inputs = inputs(config(drafters: [Slot(claudeB)]))
+        inputs.accounts = RunnerAccounts(agents: [.codex: RunnerAccounts.Entry(accountID: nil, home: nil, label: "Codex built-in")])
+        _ = try await executor(runner).run(PlannedRound(stage: .draft, round: 0, major: true), inputs)
+        let data = try Data(contentsOf: store.runDirectory("draft-0-drafter-0").appendingPathComponent("activity.json"))
+        let activity = try IntakeJSON.decoder.decode(SeatActivity.self, from: data)
+        XCTAssertTrue(activity.finished)
+        XCTAssertEqual(activity.agent, .claude)
+        XCTAssertTrue(activity.error?.contains("No account was resolved for Claude") == true, activity.error ?? "nil")
+    }
+
+    /// Intake 2F3E8975's codex drafter, word for word: the row says what stderr said, and the
+    /// diagnosis drops the stdin notice and the container's watchdog teardown.
+    func testAFailedSeatSaysWhatItsStderrSaid() async throws {
+        let stderr = """
+            Reading additional input from stdin...
+            Failed to read output schema file /i/runs/draft-0-drafter-0/schema.json: No such file or directory (os error 2)
+            /opt/fd/bin/fd-agent-init: line 15:    16 Killed                  /opt/fd/bin/fd-watchdog
+
+            """
+        let runner = ScriptedHarnessRunner { _ in failed(stderr) }
+        let (d, _) = try paused(try await executor(runner).run(PlannedRound(stage: .draft, round: 0, major: true),
+                                                               inputs(config(drafters: [Slot(codexA)]))))
+        let reason = "Failed to read output schema file /i/runs/draft-0-drafter-0/schema.json: No such file or directory (os error 2)"
+        XCTAssertEqual(d.detail, reason)
+        let data = try Data(contentsOf: store.runDirectory("draft-0-drafter-0").appendingPathComponent("activity.json"))
+        XCTAssertEqual(try IntakeJSON.decoder.decode(SeatActivity.self, from: data).error, "exited 1: " + reason)
+    }
+
     func testDrafterFallsBackOnce() async throws {
         let runner = ScriptedHarnessRunner { call in
             call.model == "A" ? failed("Error: 401 Unauthorized") : ok(call, "fb", json(DraftOutput(plan: "# Fallback")))
@@ -333,6 +365,7 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertEqual(slot.status, .substituted)
         XCTAssertEqual(slot.requested, codexA)
         XCTAssertEqual(slot.used, claudeB)
+        XCTAssertEqual(slot.diagnosis?.category, .authExpired, "the record keeps why the primary was replaced")
         XCTAssertEqual(slot.sessionID, "fb")
         XCTAssertEqual(runner.calls("drafter").map(\.model), ["A", "B"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.runDirectory("draft-0-drafter-0-fallback").appendingPathComponent("run.json").path))

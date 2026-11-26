@@ -86,6 +86,26 @@ final class HaltStatusTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(make(shaping(), { var t = tape; t.status = .stopped; return t }())).kind, .stopped)
     }
 
+    /// Intake 2F3E8975: a ⏹ after a codex drafter had already failed said only "You stopped
+    /// planning." The failures the runner kept (`Tape.stopFailures`) are named in the reason.
+    func testAStopAfterFailedSeatsNamesThem() throws {
+        var tape = failedTape()
+        tape.status = .stopped
+        tape.pauseDiagnosis = nil
+        tape.stopFailures = [
+            SeatFailure(run: "draft-0-drafter-0", agent: .codex,
+                        detail: "exited 1: Failed to read output schema file /x/schema.json", replacedBy: .claude),
+            SeatFailure(run: "draft-0-drafter-2-fallback", agent: .codex, detail: "exited 1"),
+        ]
+        let halt = try XCTUnwrap(make(shaping(), tape))
+        XCTAssertEqual(halt.kind, .stopped)
+        XCTAssertEqual(halt.reason, "You stopped planning. Before the stop: "
+                       + "Drafter 1 (Codex) failed: exited 1: Failed to read output schema file /x/schema.json; Claude took its place. "
+                       + "Drafter 3's fallback (Codex) failed: exited 1.")
+        tape.stopFailures = nil
+        XCTAssertEqual(try XCTUnwrap(make(shaping(), tape)).reason, "You stopped planning.")
+    }
+
     func testAnIntakeThatFailedOffersRetryAndItsOutput() throws {
         var i = Intake(projectPath: "/p", intent: "x")
         i.state = .failed

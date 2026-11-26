@@ -456,6 +456,40 @@ final class IntakeRunnerController {
         }
     }
 
+    /// A config saved while its round runner is live (`IntakeService.saveRoundConfig`): the agents
+    /// and per-role accounts it adds are resolved now, leasing from pools, and merged into the
+    /// runner's `accounts.json`, which it reads before each round. Without this, an agent added
+    /// mid-run would pause its seat on "No account was resolved". Entries already there are kept:
+    /// a seat that is running bills what it started on. nil once covered (or with nothing to
+    /// cover), else the refusal, and nothing is written.
+    func coverAccounts(_ id: UUID, config: RoundConfig) -> String? {
+        guard kind == .rounds, let accounts, isRunning(id) else { return nil }
+        let intakes = IntakeStore(root: intakesRoot)
+        let directory = intakes.directory(for: id)
+        var file = RunnerAccounts.load(from: directory) ?? heldAccounts[id] ?? RunnerAccounts()
+        let agents = config.projectAssignedAgents.filter { file.agents[$0] == nil }
+        let overrides = config.accountOverrides.filter { file.overrides?[$0.choice.key] == nil }
+        guard !agents.isEmpty || !overrides.isEmpty else { return nil }
+        let project = (try? intakes.load(id: id))?.projectPath ?? ""
+        var notices: [AccountNotice] = []
+        switch accounts.acquire(agents, overrides: overrides, project: project, notice: { notices.append($0) }) {
+        case .failure(let error):
+            return "Could not change the rounds: \(error.message)"
+        case .success(let added):
+            file.agents.merge(added.agents) { kept, _ in kept }
+            if let more = added.overrides { file.overrides = (file.overrides ?? [:]).merging(more) { kept, _ in kept } }
+            do {
+                try file.write(to: directory)
+            } catch {
+                accounts.release(added)
+                return "Could not record the planning accounts: \(error)"
+            }
+            heldAccounts[id] = file
+            for notice in notices { onAccountNotice?(id, project, notice) }
+            return nil
+        }
+    }
+
     private func releaseAccounts(_ id: UUID) {
         guard let held = heldAccounts.removeValue(forKey: id) else { return }
         accounts?.release(held)

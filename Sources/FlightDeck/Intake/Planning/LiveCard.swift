@@ -363,8 +363,11 @@ enum LiveSeats {
             // The newest attempt speaks for the seat: a fallback or correction supersedes the
             // run it replaced.
             let run = mine.max { started($0, activities, records) < started($1, activities, records) } ?? seat.base
+            // A fallback row says why the run it replaced failed ("fell back to Claude · exited 1: …").
+            let replaced = run == seat.base + "-fallback" ? activities[seat.base]?.error : nil
             let model = SeatRowModel.make(run: run, slot: nil, requested: seat.requested, activity: activities[run],
-                                          record: records[run], roundRecord: nil, seatResult: seats.results[run], now: now)
+                                          record: records[run], roundRecord: nil, seatResult: seats.results[run],
+                                          replacedFailure: replaced, now: now)
             out.append(LiveSeat(id: seat.base, model: model))
         }
         // A run the config doesn't predict (a config edited mid-round, a role added later) is

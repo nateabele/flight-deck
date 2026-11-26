@@ -98,6 +98,31 @@ public struct TapeStore: Sendable {
         return names.filter { $0.hasPrefix(planned.runNamePrefix) }.sorted()
     }
 
+    /// The seats of `planned` that failed on their own, read off each run's finished
+    /// `activity.json`: what `Tape.stopFailures` keeps of a round ⏹ threw away. A run started
+    /// before `since` (an earlier attempt's, left on disk) is not this round's; a run whose error
+    /// is "stopped" is the stop's own casualty, not a failure. A failed run whose `-fallback`
+    /// sibling ran and did not fail names that agent as `replacedBy`.
+    public func seatFailures(forRound planned: PlannedRound, since: Date?) -> [SeatFailure] {
+        let floor = since?.addingTimeInterval(-1)
+        var activities: [String: SeatActivity] = [:]
+        for run in runNames(forRound: planned) {
+            guard let data = try? Data(contentsOf: runDirectory(run).appendingPathComponent("activity.json")),
+                  let a = try? IntakeJSON.decoder.decode(SeatActivity.self, from: data),
+                  floor.map({ a.startedAt >= $0 }) ?? true else { continue }
+            activities[run] = a
+        }
+        func failed(_ a: SeatActivity) -> String? {
+            guard a.finished, let error = a.error, !error.isEmpty, error != "stopped" else { return nil }
+            return error
+        }
+        return activities.keys.sorted().compactMap { run in
+            guard let a = activities[run], let detail = failed(a) else { return nil }
+            let replacedBy = activities[run + "-fallback"].flatMap { failed($0) == nil ? $0.agent : nil }
+            return SeatFailure(run: run, agent: a.agent, detail: detail, replacedBy: replacedBy)
+        }
+    }
+
     /// `.empty` when the file is absent or fails to decode — a corrupt tape is never a crash,
     /// it's a fresh start (the checkpoints directory still has whatever real work happened;
     /// only the index is gone).

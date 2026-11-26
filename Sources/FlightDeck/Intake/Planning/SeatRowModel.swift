@@ -93,7 +93,8 @@ struct SeatRowModel: Equatable, Identifiable {
     ///     `RoundRecord`, not on `SlotOutcome` or the brief's `record: RunRecord?` (that type is
     ///     just the process's pid/exit code). See the task report for this deviation.
     static func make(run: String, slot: SlotOutcome?, requested: Slot?, activity: SeatActivity?, record: RunRecord?,
-                      roundRecord: RoundRecord?, seatResult: SeatResult? = nil, now: Date, thresholds: SeatThresholds = .default) -> SeatRowModel {
+                      roundRecord: RoundRecord?, seatResult: SeatResult? = nil, replacedFailure: String? = nil,
+                      now: Date, thresholds: SeatThresholds = .default) -> SeatRowModel {
         let activityAgent = activity?.agent
         // A slot with a checkpoint is settled regardless of what its own stream/process say —
         // `slot != nil` means a `RoundRecord` already landed for it.
@@ -127,7 +128,7 @@ struct SeatRowModel: Equatable, Identifiable {
         } else if !processFinished, let activity {
             exception = runningException(activity: activity, now: now, thresholds: thresholds,
                                           fallback: fallback, requested: requested, activityAgent: activityAgent,
-                                          currentAction: action)
+                                          currentAction: action, replacedFailure: replacedFailure)
         } else {
             exception = nil
         }
@@ -231,12 +232,15 @@ struct SeatRowModel: Equatable, Identifiable {
     /// carries no diagnosis), "fell back to codex · <detail>". Never invents a reason the data
     /// doesn't have (spec §2 "honest data only") — the brief's illustrative "claude 401" assumes
     /// a reason the current engine doesn't record for a live or successful fallback.
-    private static func fallbackReason(slot: SlotOutcome?, requested: Slot?, activityAgent: AgentID?) -> String? {
+    /// `replacedFailure` is why the run the fallback replaced failed, read off that run's own
+    /// activity while no checkpoint has the slot's diagnosis yet (`LiveSeats.rows`).
+    private static func fallbackReason(slot: SlotOutcome?, requested: Slot?, activityAgent: AgentID?,
+                                       replacedFailure: String? = nil) -> String? {
         guard isFallback(slot: slot, requested: requested, activityAgent: activityAgent) else { return nil }
         let to = currentChoice(slot: slot, requested: requested, activityAgent: activityAgent)?.agent.displayName
             ?? activityAgent?.displayName ?? "the fallback model"
         var text = "fell back to \(to)"
-        if let detail = slot?.diagnosis?.detail, !detail.isEmpty { text += " · \(detail)" }
+        if let detail = slot?.diagnosis?.detail ?? replacedFailure, !detail.isEmpty { text += " · \(detail)" }
         return text
     }
 
@@ -285,13 +289,14 @@ struct SeatRowModel: Equatable, Identifiable {
     /// isn't also stalled still gets its line, since it's the reason the identity has an arrow.
     private static func runningException(activity: SeatActivity, now: Date, thresholds: SeatThresholds,
                                           fallback: Bool, requested: Slot?, activityAgent: AgentID?,
-                                          currentAction: String?) -> Exception? {
+                                          currentAction: String?, replacedFailure: String? = nil) -> Exception? {
         if let rateLimitedAt = activity.rateLimitedAt {
             return .rateLimited(max(0, now.timeIntervalSince(rateLimitedAt)))
         }
         let idle = max(0, now.timeIntervalSince(activity.lastEventAt ?? activity.startedAt))
         if idle >= thresholds.stalled { return .stalled(idle, last: currentAction) }
-        if fallback, let reason = fallbackReason(slot: nil, requested: requested, activityAgent: activityAgent) {
+        if fallback, let reason = fallbackReason(slot: nil, requested: requested, activityAgent: activityAgent,
+                                                 replacedFailure: replacedFailure) {
             return .fallback(reason)
         }
         if idle >= thresholds.quiet { return .quiet(idle) }

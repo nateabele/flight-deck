@@ -117,8 +117,16 @@ public struct IntakeRunner: Sendable {
     /// Recovery, then rounds until something ends the pass; always returns via `finish`.
     private func rounds(_ keeper: TapeKeeper, intake: Intake, config: RoundConfig) async -> RunnerStatus {
         var rerunNote = await keeper.recoverInterruptedRound()
+        var intake = intake, config = config
         while true {
             if Task.isCancelled { return await keeper.abandon() }
+            // The config is read again before every round: the app saves edits to the stages that
+            // have not started while a round runs (`ShapingEdit`), and they apply from the next
+            // round on. An intake.json that will not read keeps the config this pass already had.
+            if let fresh = try? IntakeStore(root: root).load(id: intakeID), let c = fresh.roundConfig {
+                intake = fresh
+                config = c
+            }
             if await keeper.applyCommands(config: config) { return await keeper.finish(.stopped) }
             let tape = await keeper.tape
             switch tape.status {
@@ -139,7 +147,7 @@ public struct IntakeRunner: Sendable {
                                      accounts: RunnerAccounts.load(from: keeper.store.intakeDirectory), now: now)
             let executor = self.executor
             let round = Task { try await executor.run(next, inputs) }
-            let watcher = Task { [pollInterval] in
+            let watcher = Task { [pollInterval, config] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: pollInterval)
                     if Task.isCancelled { return }
@@ -361,6 +369,7 @@ private actor TapeKeeper {
         tape.roundInProgress = next
         tape.roundStartedAt = now()
         tape.failedAt = nil
+        tape.stopFailures = nil
         tape.heartbeat = now()
         save()
         return tape
@@ -429,6 +438,12 @@ private actor TapeKeeper {
     /// runner re-finishing an already-failed tape has no round in progress, so it leaves both
     /// timestamps as the failure wrote them.
     func finish(_ status: RunnerStatus, diagnosis: Diagnosis? = nil) -> RunnerStatus {
+        // A ⏹ mid-round: what had already failed is read off the round's runs before the round
+        // is let go, since no checkpoint will record it (`Tape.stopFailures`).
+        if status == .stopped, let round = tape.roundInProgress {
+            let failures = store.seatFailures(forRound: round, since: tape.roundStartedAt)
+            tape.stopFailures = failures.isEmpty ? nil : failures
+        }
         if status == .failed {
             if tape.roundInProgress != nil { tape.failedAt = now() }
         } else {

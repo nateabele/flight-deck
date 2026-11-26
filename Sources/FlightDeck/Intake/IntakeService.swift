@@ -162,11 +162,15 @@ protocol IntakeRunnerControlling: AnyObject {
     /// Each tick, with the shaping intakes: hand back the pool leases of runners that are gone
     /// and re-register those of live runners a previous launch spawned (unify brief R9).
     func syncAccountLeases(_ shaping: [UUID])
+    /// A config about to be saved under a live round runner: resolves the accounts of the agents
+    /// it adds into the runner's `accounts.json`. nil once covered, else the refusal.
+    func coverAccounts(_ id: UUID, config: RoundConfig) -> String?
 }
 
 extension IntakeRunnerControlling {
     /// A controller that resolves no accounts holds no leases.
     func syncAccountLeases(_ shaping: [UUID]) {}
+    func coverAccounts(_ id: UUID, config: RoundConfig) -> String? { nil }
 }
 
 extension IntakeRunnerController: IntakeRunnerControlling {}
@@ -1344,13 +1348,13 @@ final class IntakeService: ObservableObject {
     func send(_ id: UUID, _ command: TapeCommand) {
         guard intake(id)?.state == .shaping else { return }
         // A play over an unsaved Rounds edit saves it first, before the command is queued and
-        // the runner started — the runner reads the config once, at its start. A draft that
+        // the runner started — the runner reads the config before each round. A draft that
         // can't be saved holds the play back, with the reason in the editor, rather than run
         // agents the editor no longer shows. The one exception is a runner already live (one
         // folding a note, say): the play only retargets it, and holding it back would leave
-        // the bar dead for as long as that runner lives; the draft stays for the next pause.
-        if Self.startsRounds(command), roundConfigDrafts[id] != nil,
-           let refusal = commitRoundConfigDraft(id), refusal != Self.pauseToEdit { return }
+        // the bar dead for as long as that runner lives; the draft stays, with its refusal.
+        if Self.startsRounds(command), roundConfigDrafts[id] != nil, commitRoundConfigDraft(id) != nil,
+           runner?.isRunning(id, tape: latestTapes[id]) != true { return }
         let seq: Int
         do { seq = try tapeStore(id).appendCommand(command) }
         catch { return fail(id, "Could not queue the command for the planning runner: \(error)") }
@@ -1415,12 +1419,22 @@ final class IntakeService: ObservableObject {
                                           starting: pending[id] != nil)
     }
 
-    /// What a shaping intake's editor may still change, from its tape.
-    func shapingEdit(_ id: UUID) -> ShapingEdit { ShapingEdit(tape: latestTapes[id] ?? tapeStore(id).loadTape()) }
+    /// What a shaping intake's editor may still change, from its tape. A play still starting, or
+    /// a live runner that has not written its round yet, may already have read the config for the
+    /// round about to start, so that round's stage is locked as a running one.
+    func shapingEdit(_ id: UUID) -> ShapingEdit {
+        let tape = latestTapes[id] ?? tapeStore(id).loadTape()
+        guard tape.status != .running, tape.status != .reachedReview,
+              pending[id] != nil || runner?.isRunning(id, tape: tape) == true,
+              let config = intake(id)?.roundConfig, let next = TapePlanner.upcoming(after: tape, config: config).first
+        else { return ShapingEdit(tape: tape) }
+        return ShapingEdit(tape: tape, starting: next.stage)
+    }
 
     /// Saves `config` as a shaping intake's round config, to apply from the next round. Returns
-    /// nil once saved, else why not: only while nothing runs the tape, and never a change to
-    /// what already ran (`ShapingEdit.refusal`). The write is `intake.json`'s usual atomic save
+    /// nil once saved, else why not: never a change to what already ran or is running now
+    /// (`ShapingEdit.refusal`), and never an agent whose account can't be resolved for a live
+    /// runner (`IntakeRunnerControlling.coverAccounts`). The write is `intake.json`'s usual atomic save
     /// of the whole intake, with only `roundConfig` changed. Configs before shaping still go
     /// through `beginShaping`; this path is for shaping alone.
     @discardableResult
@@ -1430,13 +1444,16 @@ final class IntakeService: ObservableObject {
         }
         guard roundConfigEditing(id) == .editable else { return Self.pauseToEdit }
         if let refusal = shapingEdit(id).refusal(from: saved, to: config) { return refusal }
+        // Accounts before the config: a runner that read the new config before its accounts
+        // were written would pause the new agent's seat.
+        if let refusal = runner?.coverAccounts(id, config: config) { return refusal }
         mutate(id) { $0.roundConfig = config }
         roundConfigRefusals[id] = nil
         return nil
     }
 
-    /// The editor's line while a round runs, and the refusal of a save that lands then.
-    static let pauseToEdit = "Pause to change agents."
+    /// The editor's line, and the refusal of a save, once the tape has reached review.
+    static let pauseToEdit = "Planning reached review, so its rounds can't change here."
 
     /// Holds (or, with nil, drops) the editor's unsaved edit. A draft equal to the saved config
     /// is no edit, and is dropped so the editor never reads as unsaved for nothing.
@@ -3181,7 +3198,7 @@ final class IntakeService: ObservableObject {
             triageActivities[id] = activity.activity
             return .failure(TurnFailure(message: "Could not run \(settings.agent.displayName): \(error)", raw: nil))
         }
-        activity.finish(exitCode: out.exitCode)
+        activity.finish(exitCode: out.exitCode, stderr: out.stderr)
         triageActivities[id] = activity.activity
         let stdout = String(decoding: out.stdout, as: UTF8.self)
         let raw = stdout.isEmpty ? out.stderr : stdout

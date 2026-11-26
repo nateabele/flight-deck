@@ -469,6 +469,57 @@ final class IntakeRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.checkpointDirectory(1).path))
     }
 
+    /// The Rounds editor saves later stages while a round runs: the runner reads the config
+    /// again before each round, so the reviewer saved during draft is the one refine runs.
+    func testAConfigSavedMidRoundIsWhatTheNextRoundRuns() async throws {
+        let gate = Gate()
+        let commands = AsyncScriptedRunner { call in
+            if call.role == "drafter" { try await gate.wait() }
+            return Self.answer(call)
+        }
+        _ = try store.appendCommand(.toReview)
+        let run = Task { await runner(commands).run() }
+        try await eventually("the draft round to start") { gate.entered == 1 }
+        var edited = try XCTUnwrap(intake)
+        edited.roundConfig?.reviewer = Slot(ModelChoice(agent: .codex, model: "Z", effort: "low"))
+        try IntakeStore(root: intakes).save(edited)
+        gate.open()
+        _ = await run.value
+
+        XCTAssertEqual(commands.calls("drafter").count, 1)
+        XCTAssertEqual(commands.calls("reviewer").first?.model, "Z", "refine ran the reviewer saved while draft ran")
+    }
+
+    /// Intake 2F3E8975: a codex drafter failed, the human stopped the round, and the failure was
+    /// lost with it. The runner reads what had failed off the round's runs before letting it go;
+    /// the seat the stop itself killed is not a failure.
+    func testAStopKeepsTheSeatsThatHadAlreadyFailed() async throws {
+        intake.roundConfig?.drafters = [Slot(codexA), Slot(claudeB)]
+        try IntakeStore(root: intakes).save(intake)
+        let gate = Gate()
+        let commands = AsyncScriptedRunner { call in
+            if call.model == "A" { return failed("Reading additional input from stdin...\nFailed to read output schema file /s.json") }
+            try await gate.wait()
+            return ok(call, "d", json(DraftOutput(plan: Self.draftPlan)))
+        }
+        _ = try store.appendCommand(.toReview)
+        let run = Task { await runner(commands).run() }
+        let failedRun = store.runDirectory("draft-0-drafter-0").appendingPathComponent("activity.json")
+        try await eventually("drafter 0 to fail while drafter 1 works") {
+            gate.entered == 1 && (try? Data(contentsOf: failedRun))
+                .flatMap { try? IntakeJSON.decoder.decode(SeatActivity.self, from: $0) }?.finished == true
+        }
+        _ = try store.appendCommand(.stop)
+        let status = await run.value
+        XCTAssertEqual(status, .stopped)
+
+        let tape = store.loadTape()
+        XCTAssertEqual(tape.stopFailures, [SeatFailure(run: "draft-0-drafter-0", agent: .codex,
+                                                       detail: "exited 1: Failed to read output schema file /s.json")])
+        XCTAssertEqual(store.seatFailures(forRound: PlannedRound(stage: .draft, round: 0, major: true),
+                                          since: Date().addingTimeInterval(60)), [], "an earlier attempt's runs are not this round's")
+    }
+
     /// A harness killed by ⏹ can surface as a failed seat (a non-zero exit) rather than a
     /// cancellation, so the executor reports `.paused`. That is still the human's ⏹, not a failure.
     func testPausedRoundDuringStopFinishesStopped() async throws {
