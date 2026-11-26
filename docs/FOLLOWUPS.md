@@ -49,11 +49,22 @@ phone wire, wave re-estimates). Left:
     (no per-tick pushes);
   - **Partly done 2026-11-23** on the 0.3.4 Release swap, against the paused larkOS intake swarm
     (101 tasks, planned before estimates, so no simulation ran): one refresh at launch, 3.52 ms
-    (log decode and task set build); then 0 `project.swarm` pushes and 0 further refreshes in
-    10 minutes while nothing changed. Still owed: everything that needs an estimated intake and
-    a launched swarm (the steps above and below). There is no CLI or socket verb to launch a
-    swarm, so it needs the Mac launch sheet. Use `/usr/bin/log`: in zsh, `log` is a builtin
-    and the command above fails with "too many arguments";
+    (log decode and task set build), and no further refresh in 10 minutes while nothing changed.
+    The "0 pushes" first recorded here is void: it was counted with `flightdeck tail`, which
+    never receives `project.swarm` (capability-gated, `FleetService.swift:730`). Use
+    `/usr/bin/log`: in zsh, `log` is a builtin and the command above fails;
+  - **Run 2026-11-25** on the Release build with f32e5a83f and ad4c8c909, in a scratch project
+    (deleted afterwards), driven by `flightdeck intake …` and `flightdeck swarm start --cap 2`:
+    7 tasks over 5 waves, review ETA "~2h 20m at 3 agents" (floor equal: one chain); release
+    wrote every `estimated_minutes`; the swarm finished in 4 min 15 s (each task 34–60 s, Opus).
+    A re-estimate ran after each of waves 1–4 (6, 4, 3, 1 changed; ~10–15 s each), none after
+    the last. Wave 1's, from one sample, trimmed 20–25%; wave 2's, from three, cut to 3–5 min.
+    24 refreshes, median 0.61 ms, max 2.09 ms (simulation included). Not checked: the
+    `project.swarm` push count (needs a client that announces the swarm capability, e.g. the
+    phone or a raw `hello` holding the connection) and the phone card. Seen on the way: the plan
+    estimates ran ~20–40× the real time for this swarm; calibration needs 5 closed tasks in a
+    project before planning sees it. "Release without visuals" and removing a project have no
+    CLI verb;
   - on the phone, the released card shows the ETA, the wave line and the per-task badges, and
     the line counts down.
 - **Critical-path-first dispatch.** `ProjectETA` simulates the ready queue in the swarm's rank
