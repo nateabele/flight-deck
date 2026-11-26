@@ -94,10 +94,15 @@ struct HaltStatus: Equatable {
             var actions: [Action] = []
             if rules.enabled.contains(.step) { actions.append(.resume) }
             if rules.enabled.contains(.toReview) { actions.append(.toReview) }
+            // A stopped round's seats that had already failed (`Tape.stopFailures`): the stop
+            // is the human's, but what went wrong before it is still theirs to see.
+            let failures = stopped ? (tape.stopFailures ?? []).map(Self.sentence) : []
             return HaltStatus(
                 kind: stopped ? .stopped : .paused,
                 title: head.map { (stopped ? "Stopped after " : "Paused after ") + $0 } ?? (stopped ? "Stopped" : "Paused"),
-                reason: stopped ? "You stopped planning." : "Planning is paused.",
+                reason: stopped
+                    ? (["You stopped planning."] + (failures.isEmpty ? [] : ["Before the stop:"] + failures)).joined(separator: " ")
+                    : "Planning is paused.",
                 whatToDo: nil, since: tape.head?.createdAt, slot: nil, output: nil, actions: actions)
         case .running:
             guard let rateLimitedAt else { return nil }
@@ -109,6 +114,21 @@ struct HaltStatus: Equatable {
         case .idle, .reachedReview:
             return nil
         }
+    }
+
+    /// "Drafter 1 (Codex) failed: exited 1: Failed to read …; Claude took its place." The seat
+    /// is named from its run (`RoundExecutor.runName`: `<stage>-<round>-<role>[-<index>][-fallback]`).
+    static func sentence(_ failure: SeatFailure) -> String {
+        var parts = failure.run.split(separator: "-").dropFirst(2).map(String.init)
+        let isFallback = parts.last == "fallback"
+        if isFallback { parts.removeLast() }
+        let index = parts.last.flatMap(Int.init)
+        if index != nil { parts.removeLast() }
+        let role = UIText.sentenceCase(UIText.roleName(parts.joined(separator: "-")))
+        let seat = role + (index.map { " \($0 + 1)" } ?? "") + (isFallback ? "'s fallback" : "")
+        var text = "\(seat) (\(failure.agent.displayName)) failed: \(failure.detail)"
+        if let agent = failure.replacedBy { text += "; \(agent.displayName) took its place" }
+        return text.hasSuffix(".") ? text : text + "."
     }
 
     /// `text`'s end, or nil when there is nothing to show.

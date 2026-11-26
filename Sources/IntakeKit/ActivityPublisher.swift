@@ -58,10 +58,11 @@ public final class ActivityPublisher: @unchecked Sendable {
     }
 
     /// `error` is for a seat that failed without a stream to say why (it never spawned).
-    public func finish(exitCode: Int32?, error: String? = nil) {
+    /// `stderr`: what the process printed there, for a non-zero exit's reason (`ActivityParser.finish`).
+    public func finish(exitCode: Int32?, error: String? = nil, stderr: String = "") {
         lock.withLock {
             guard !finished else { return }
-            parser.finish(exitCode: exitCode, error: error)
+            parser.finish(exitCode: exitCode, error: error, stderr: stderr)
             finished = true
             write()
         }

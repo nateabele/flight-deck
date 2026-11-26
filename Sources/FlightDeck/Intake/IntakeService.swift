@@ -3181,7 +3181,7 @@ final class IntakeService: ObservableObject {
             triageActivities[id] = activity.activity
             return .failure(TurnFailure(message: "Could not run \(settings.agent.displayName): \(error)", raw: nil))
         }
-        activity.finish(exitCode: out.exitCode)
+        activity.finish(exitCode: out.exitCode, stderr: out.stderr)
         triageActivities[id] = activity.activity
         let stdout = String(decoding: out.stdout, as: UTF8.self)
         let raw = stdout.isEmpty ? out.stderr : stdout

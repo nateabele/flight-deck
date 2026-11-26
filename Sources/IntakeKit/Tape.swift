@@ -252,6 +252,19 @@ public struct PlannedRound: Codable, Equatable, Sendable {
 /// live control state (`target`, `status`, pending commands) the app and the detached runner
 /// both read and write. `head` is the tape's current position — linear for this plan; a
 /// future branch feature would need something richer than "last element".
+/// A seat of a stopped round that failed before the stop (`Tape.stopFailures`): its run, the
+/// agent it ran, why (its `activity.json` error), and the agent whose fallback run took the seat
+/// over, when one ran and did not fail.
+public struct SeatFailure: Codable, Equatable, Sendable {
+    public var run: String
+    public var agent: AgentID
+    public var detail: String
+    public var replacedBy: AgentID?
+    public init(run: String, agent: AgentID, detail: String, replacedBy: AgentID? = nil) {
+        self.run = run; self.agent = agent; self.detail = detail; self.replacedBy = replacedBy
+    }
+}
+
 public struct Tape: Codable, Equatable, Sendable {
     public var checkpoints: [Checkpoint]
     public var target: TapeTarget
@@ -279,12 +292,17 @@ public struct Tape: Codable, Equatable, Sendable {
     /// Every send-back from review, in order (`TapeCommand.revise`); `TapePlanner` plans one
     /// review checkpoint and one Revise round for each.
     public var revisions: [Revision]
+    /// The seats that had already failed when ⏹ stopped the round in progress, read off their
+    /// `activity.json` by the runner before it let the round go (`TapeStore.seatFailures`). A
+    /// stopped round makes no checkpoint, so without this its failures were lost and the halt
+    /// said only "You stopped planning." (intake 2F3E8975). Cleared when the next round starts.
+    public var stopFailures: [SeatFailure]?
 
     public init(checkpoints: [Checkpoint] = [], target: TapeTarget = .none, status: RunnerStatus = .idle,
                 pauseDiagnosis: Diagnosis? = nil, ackedCommandSeq: Int = 0, extraRefinement: Int = 0,
                 extraPolish: Int = 0, pendingNotes: [PlanNote] = [], runnerPID: Int32? = nil,
                 heartbeat: Date? = nil, roundInProgress: PlannedRound? = nil, roundStartedAt: Date? = nil,
-                failedAt: Date? = nil, revisions: [Revision] = []) {
+                failedAt: Date? = nil, revisions: [Revision] = [], stopFailures: [SeatFailure]? = nil) {
         self.checkpoints = checkpoints
         self.target = target
         self.status = status
@@ -299,11 +317,12 @@ public struct Tape: Codable, Equatable, Sendable {
         self.roundStartedAt = roundStartedAt.map(millisecondRounded)
         self.failedAt = failedAt.map(millisecondRounded)
         self.revisions = revisions
+        self.stopFailures = stopFailures
     }
 
     private enum CodingKeys: String, CodingKey {
         case checkpoints, target, status, pauseDiagnosis, ackedCommandSeq, extraRefinement, extraPolish,
-             pendingNotes, runnerPID, heartbeat, roundInProgress, roundStartedAt, failedAt, revisions
+             pendingNotes, runnerPID, heartbeat, roundInProgress, roundStartedAt, failedAt, revisions, stopFailures
         /// Read-only: what `pendingNotes` was called when notes were bare strings.
         case pendingAnnotations
     }
@@ -328,6 +347,7 @@ public struct Tape: Codable, Equatable, Sendable {
         failedAt = try c.decodeIfPresent(Date.self, forKey: .failedAt)
         // A tape written before send-back has none.
         revisions = try c.decodeIfPresent([Revision].self, forKey: .revisions) ?? []
+        stopFailures = try c.decodeIfPresent([SeatFailure].self, forKey: .stopFailures)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -346,6 +366,7 @@ public struct Tape: Codable, Equatable, Sendable {
         try c.encodeIfPresent(roundStartedAt, forKey: .roundStartedAt)
         try c.encodeIfPresent(failedAt, forKey: .failedAt)
         if !revisions.isEmpty { try c.encode(revisions, forKey: .revisions) }
+        try c.encodeIfPresent(stopFailures, forKey: .stopFailures)
     }
 
     public static let empty = Tape()

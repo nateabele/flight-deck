@@ -361,6 +361,7 @@ private actor TapeKeeper {
         tape.roundInProgress = next
         tape.roundStartedAt = now()
         tape.failedAt = nil
+        tape.stopFailures = nil
         tape.heartbeat = now()
         save()
         return tape
@@ -429,6 +430,12 @@ private actor TapeKeeper {
     /// runner re-finishing an already-failed tape has no round in progress, so it leaves both
     /// timestamps as the failure wrote them.
     func finish(_ status: RunnerStatus, diagnosis: Diagnosis? = nil) -> RunnerStatus {
+        // A ⏹ mid-round: what had already failed is read off the round's runs before the round
+        // is let go, since no checkpoint will record it (`Tape.stopFailures`).
+        if status == .stopped, let round = tape.roundInProgress {
+            let failures = store.seatFailures(forRound: round, since: tape.roundStartedAt)
+            tape.stopFailures = failures.isEmpty ? nil : failures
+        }
         if status == .failed {
             if tape.roundInProgress != nil { tape.failedAt = now() }
         } else {
