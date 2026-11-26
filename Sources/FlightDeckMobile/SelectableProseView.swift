@@ -161,11 +161,6 @@ struct SelectableProseView: UIViewRepresentable {
             assignmentCount += 1
         }
 
-        /// **The actions are appended, not spliced in beside Copy.** The suggested actions arrive
-        /// as an opaque list whose contents are the system's to change between releases, and
-        /// reaching into it to find Copy is a lookup that silently does nothing the first time
-        /// Apple renames it. Appended, they are the last items in the bar — which on a selection
-        /// with the standard actions is the position immediately after Copy anyway.
         /// A link naming a local file goes to the screen's `openURL`, which pushes the file
         /// viewer. Every other link keeps the text view's own action, exactly as before.
         func textView(
@@ -190,7 +185,29 @@ struct SelectableProseView: UIViewRepresentable {
                     action.perform(selected)
                 }
             }
-            return UIMenu(children: suggestedActions + added)
+            return UIMenu(children: Self.children(suggested: suggestedActions, adding: added))
+        }
+
+        /// **The actions go right after Copy, not at the end.** Appended, they landed behind
+        /// Look Up, Translate, Search Web and Share, pages into the bar. Copy is found by its
+        /// selector (`copy(_:)`, the standard edit action), not its title, so a rename or a
+        /// translation can't hide it; they go after the top-level element that holds it (the
+        /// standard edit group, or Copy itself). A menu with no Copy gets them first.
+        static func children(suggested: [UIMenuElement], adding added: [UIMenuElement]) -> [UIMenuElement] {
+            guard let at = suggested.firstIndex(where: holdsCopy) else { return added + suggested }
+            var children = suggested
+            children.insert(contentsOf: added, at: at + 1)
+            return children
+        }
+
+        private static func holdsCopy(_ element: UIMenuElement) -> Bool {
+            if let command = element as? UICommand {
+                return command.action == #selector(UIResponderStandardEditActions.copy(_:))
+            }
+            if let menu = element as? UIMenu {
+                return menu.identifier == .standardEdit || menu.children.contains(where: holdsCopy)
+            }
+            return false
         }
     }
 

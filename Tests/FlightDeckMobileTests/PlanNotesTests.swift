@@ -166,9 +166,10 @@ final class PlanNotesTests: XCTestCase {
         return coordinator.textView(view, editMenuForTextIn: range, suggestedActions: [])
     }
 
-    /// One item per action, appended after the system's in order. (Invoking a `UIAction`'s
-    /// handler has no public API, so what it is handed stays on MOBILE.md's checklist.)
-    func testEachActionIsAppendedAfterTheSystemItems() {
+    /// One item per action, in order, right after Copy and before the system's later items.
+    /// (Invoking a `UIAction`'s handler has no public API, so what it is handed stays on
+    /// MOBILE.md's checklist.)
+    func testEachActionFollowsCopyInOrder() {
         let actions = [
             ProseAction(title: "Reply", systemImage: "arrowshape.turn.up.left") { _ in },
             ProseAction(title: "Note…", systemImage: "text.bubble") { _ in },
@@ -176,9 +177,10 @@ final class PlanNotesTests: XCTestCase {
         let coordinator = SelectableProseView.Coordinator(actions: actions)
         let view = UITextView()
         view.text = "drain the queue first"
-        let copy = UIAction(title: "Copy") { _ in }
-        let m = coordinator.textView(view, editMenuForTextIn: NSRange(location: 6, length: 3), suggestedActions: [copy])
-        XCTAssertEqual(m?.children.map { ($0 as? UIAction)?.title }, ["Copy", "Reply", "Note…"])
+        let copy = UICommand(title: "Copy", action: #selector(UIResponderStandardEditActions.copy(_:)))
+        let share = UIAction(title: "Share") { _ in }
+        let m = coordinator.textView(view, editMenuForTextIn: NSRange(location: 6, length: 3), suggestedActions: [copy, share])
+        XCTAssertEqual(m?.children.map(\.title), ["Copy", "Reply", "Note…", "Share"])
     }
 
     /// No actions, or no selection: the system's own menu, nothing that does nothing.
