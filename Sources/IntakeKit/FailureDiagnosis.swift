@@ -77,8 +77,10 @@ public enum FailureDiagnosis {
             return Diagnosis(category: .invalidOutput, detail: "\(parseError)",
                               action: "The model returned something other than the schema — retry, or switch this slot's model.")
         }
-        let text = stderr.isEmpty ? errorText : stderr
-        let lastThree = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(3).joined(separator: "\n")
+        let meaningful = HarnessStderr.meaningfulLines(stderr)
+        let lastThree = meaningful.isEmpty
+            ? errorText.split(separator: "\n", omittingEmptySubsequences: false).suffix(3).joined(separator: "\n")
+            : meaningful.suffix(3).joined(separator: "\n")
         return Diagnosis(category: .harnessError, detail: lastThree.isEmpty ? "exit \(exitCode)" : lastThree,
                           action: "Retry, or change this slot.")
     }
@@ -113,5 +115,34 @@ public enum FailureDiagnosis {
     private static func tail(_ stderr: String, _ errorText: String) -> String {
         let text = stderr.isEmpty ? errorText : stderr
         return String(text.suffix(200))
+    }
+}
+
+/// What a harness printed to stderr that says why it failed, without the lines every run prints.
+/// Intake 2F3E8975 (2026-11-25): a codex seat in a container printed three lines, and only the
+/// middle one was the reason. `Reading additional input from stdin...` starts every `codex exec`,
+/// and `/opt/fd/bin/fd-agent-init: line 15: 16 Killed /opt/fd/bin/fd-watchdog` is bash reporting
+/// the container's own teardown (`kill -KILL -1` takes the backgrounded watchdog with it).
+public enum HarnessStderr {
+    /// Every non-empty line that is not noise, in order.
+    public static func meaningfulLines(_ stderr: String) -> [String] {
+        stderr.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !isNoise($0) }
+    }
+
+    /// The last meaningful line, capped so a row or a halt reason stays one line. nil when the
+    /// harness printed nothing but noise.
+    public static func reason(_ stderr: String, limit: Int = 300) -> String? {
+        guard let last = meaningfulLines(stderr).last else { return nil }
+        return last.count > limit ? String(last.prefix(limit - 1)) + "…" : last
+    }
+
+    static func isNoise(_ line: String) -> Bool {
+        if line.hasPrefix("Reading additional input from stdin") || line.hasPrefix("Reading prompt from stdin") { return true }
+        // bash's job report for the container's watchdog: `<script>: line N: <pid> Killed <cmd>`.
+        if line.contains("fd-agent-init"), line.contains("fd-watchdog"),
+           line.contains(" Killed ") || line.contains(" Terminated ") { return true }
+        return false
     }
 }

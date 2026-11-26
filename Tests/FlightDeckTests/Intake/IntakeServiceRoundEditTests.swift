@@ -109,33 +109,51 @@ final class IntakeServiceRoundEditTests: XCTestCase {
         }
     }
 
-    func testASaveWhileTheRunnerRunsIsRefusedWithTheReason() throws {
-        let seeded = try seedPaused(.running)
+    /// While a round runs, a later stage takes a save (the runner reads it before the next
+    /// round) and the stage running now refuses one.
+    func testWhileARoundRunsALaterStageSavesAndItsOwnStageRefuses() throws {
+        let seeded = try seedPaused(.running, stages: [])
+        var tape = tapeStore(seeded.id).loadTape()
+        tape.roundInProgress = PlannedRound(stage: .draft, round: 0, major: true)
+        try tapeStore(seeded.id).saveTape(tape)
         runner.running = [seeded.id]
         let svc = makeService()
-        XCTAssertEqual(svc.roundConfigEditing(seeded.id), .readOnly)
+        XCTAssertEqual(svc.roundConfigEditing(seeded.id), .editable)
+        XCTAssertEqual(svc.shapingEdit(seeded.id).running, .draft)
 
-        XCTAssertEqual(svc.saveRoundConfig(seeded.id, try withGrokReviewer(seeded.roundConfig)), "Pause to change agents.")
+        var drafters = try XCTUnwrap(seeded.roundConfig)
+        drafters.drafters[0].choice.effort = "low"
+        XCTAssertEqual(svc.saveRoundConfig(seeded.id, drafters), "The drafter is running now, so it can't change.")
         XCTAssertEqual(try onDisk(seeded.id), seeded, "nothing was written")
+
+        let reviewer = try withGrokReviewer(seeded.roundConfig)
+        XCTAssertNil(svc.saveRoundConfig(seeded.id, reviewer))
+        XCTAssertEqual(try onDisk(seeded.id).roundConfig, reviewer)
     }
 
-    /// A live runner on a tape whose last write still says paused — the runner just started
-    /// and has not written yet — is still running.
-    func testALiveRunnerOverAPausedTapeRefusesToo() throws {
-        let seeded = try seedPaused(.paused)
+    /// A live runner on a tape whose last write still says paused — the runner just started and
+    /// has not written its round yet — may have read the config for it: that round's stage locks.
+    func testALiveRunnerOverAPausedTapeLocksTheRoundAboutToStart() throws {
+        let seeded = try seedPaused(.paused, stages: [])
         runner.running = [seeded.id]
         let svc = makeService()
-        XCTAssertEqual(svc.saveRoundConfig(seeded.id, try withGrokReviewer(seeded.roundConfig)), "Pause to change agents.")
+        XCTAssertEqual(svc.shapingEdit(seeded.id).running, .draft)
+        var drafters = try XCTUnwrap(seeded.roundConfig)
+        drafters.drafters[0].choice.effort = "low"
+        XCTAssertEqual(svc.saveRoundConfig(seeded.id, drafters), "The drafter is running now, so it can't change.")
+        XCTAssertNil(svc.saveRoundConfig(seeded.id, try withGrokReviewer(seeded.roundConfig)))
     }
 
-    /// A play just pressed, its runner not yet heard from: the runner may already have read the
-    /// config, so a save now would be one the round never sees.
-    func testASaveWhileAPlayIsStartingIsRefused() throws {
+    /// A play just pressed, its runner not yet heard from: the round it starts is locked, the
+    /// rest still take a save.
+    func testASaveWhileAPlayIsStartingLocksOnlyTheRoundItStarts() throws {
         let seeded = try seedPaused()
         let svc = makeService()
         svc.send(seeded.id, .step)
-        XCTAssertEqual(svc.roundConfigEditing(seeded.id), .readOnly)
-        XCTAssertEqual(svc.saveRoundConfig(seeded.id, try withGrokReviewer(seeded.roundConfig)), "Pause to change agents.")
+        XCTAssertEqual(svc.roundConfigEditing(seeded.id), .editable)
+        let next = try XCTUnwrap(svc.shapingEdit(seeded.id).running)
+        XCTAssertNotEqual(next, .draft, "draft already ran; the next round is after it")
+        XCTAssertNil(svc.saveRoundConfig(seeded.id, { var c = seeded.roundConfig!; c.encoder.effort = "low"; return c }()))
     }
 
     func testAnAgentThatAlreadyRanCannotBeSaved() throws {

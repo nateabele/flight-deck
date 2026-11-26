@@ -95,6 +95,32 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertTrue(out.contains("HTTP=000"), "no route to the internet: \(out)")
     }
 
+    /// Intakes 8FCFB300 and 2F3E8975: a round seat's `schema.json` sits in `runs/<name>/`, which
+    /// no readable folder covers, and codex reads `--output-schema` from that path, so inside the
+    /// container it was missing and every codex seat exited 1. The policy a seat's request makes
+    /// (`AgentSandboxPolicy(request)`) shares the schema's folder; a stand-in reads it at its Mac
+    /// path, under a folder with a space in it as "Application Support" has.
+    func testARoundSeatReadsItsOwnSchemaInsideTheContainer() async throws {
+        let runtime = try readyRuntime()
+        let fm = FileManager.default
+        let repo = root.appendingPathComponent("repo")
+        let intake = root.appendingPathComponent("Application Support/Flight Deck/intakes/X", isDirectory: true)
+        let work = intake.appendingPathComponent("work"), seatRun = intake.appendingPathComponent("runs/draft-0-drafter-0")
+        for d in [repo, work, seatRun] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let schemaFile = seatRun.appendingPathComponent("schema.json")
+        try Data(#"{"type":"object","x":"SCHEMA-OK"}"#.utf8).write(to: schemaFile)
+        let request = HeadlessRequest(agent: .codex, model: "m", effort: "high", cwd: repo, readableDirs: [work],
+                                      prompt: "p", schemaFile: schemaFile, schemaJSON: "{}", resumeSessionID: nil)
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: root.appendingPathComponent("homes")))
+        let launch = try await sandbox.confine(("bash", ["-c", "cat \"$1\"", "bash", schemaFile.path], []),
+                                               environment: ["PATH": "/usr/bin:/bin"], cwd: repo,
+                                               policy: AgentSandboxPolicy(request))
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .container, launch.confinementNote ?? "")
+        let out = try await run(launch, launch.arguments, cwd: repo)
+        XCTAssertTrue(out.contains("SCHEMA-OK"), "the seat reads its schema at its own path: \(out)")
+    }
+
     // MARK: - Review F
 
     /// A grok launch with a decoy login, its command swapped for `script` after the image: the

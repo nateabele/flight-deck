@@ -151,8 +151,8 @@ struct RoundConfigEditor: View {
         !unavailableNotes(available).isEmpty
     }
 
-    /// The caption beside an agent whose stages have all run.
-    static let alreadyRan = "already ran"
+    /// The caption beside an agent whose stages have all run (`ShapingEdit.lockLabel`).
+    static let alreadyRan = ShapingEdit.alreadyRan
 
     /// Spec §3.9. No settings URL: those pages move.
     static let dataUseNote = "Check Google's data settings before using Gemini agents on private repos."
@@ -295,8 +295,8 @@ struct RoundConfigEditor: View {
                     if entries.count > 1 {
                         Text(Self.alternates).font(.caption).foregroundStyle(.secondary)
                     }
-                    if ran {
-                        Text(Self.alreadyRan).font(.caption).foregroundStyle(.secondary)
+                    if ran, let label = shaping?.lockLabel(row.keyPath) {
+                        Text(label).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 // One grid for every entry of the role, so a rotation's turns share one label column.

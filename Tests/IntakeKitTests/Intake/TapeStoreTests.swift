@@ -2,6 +2,15 @@ import XCTest
 import IntakeKit
 
 final class TapeStoreTests: XCTestCase {
+
+    func testStopFailuresRoundTripAndAreAbsentFromAnOlderTape() throws {
+        var tape = Tape()
+        tape.stopFailures = [SeatFailure(run: "draft-0-drafter-0", agent: .codex, detail: "exited 1: x", replacedBy: .claude)]
+        let data = try IntakeJSON.encoder.encode(tape)
+        XCTAssertEqual(try IntakeJSON.decoder.decode(Tape.self, from: data).stopFailures, tape.stopFailures)
+        XCTAssertFalse(String(decoding: try IntakeJSON.encoder.encode(Tape()), as: UTF8.self).contains("stopFailures"))
+        XCTAssertNil(try IntakeJSON.decoder.decode(Tape.self, from: IntakeJSON.encoder.encode(Tape())).stopFailures)
+    }
     var root: URL!
     override func setUp() {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("tapes-\(UUID())")

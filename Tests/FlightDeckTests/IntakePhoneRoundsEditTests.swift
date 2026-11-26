@@ -309,15 +309,24 @@ final class IntakePhoneRoundsEditTests: XCTestCase {
         XCTAssertEqual(try intake(svc, i.id).roundConfig?.encoder.effort, "low")
     }
 
-    func testNothingChangesWhileARoundRuns() async throws {
+    /// While draft runs, the drafters are locked and every later stage still takes an edit.
+    func testWhileARoundRunsOnlyItsStageIsLocked() async throws {
         let i = try seedShaping(.running)
+        let store = TapeStore(intakeDirectory: IntakeStore(root: root).directory(for: i.id))
+        var tape = store.loadTape()
+        tape.roundInProgress = PlannedRound(stage: .draft, round: 0, major: true)
+        try store.saveTape(tape)
         let svc = await makeService()
         let base = try XCTUnwrap(try intake(svc, i.id).roundConfig)
-        var edit = base
-        edit.polishCap = 1
-        XCTAssertEqual(svc.phoneRounds(i.id, token: UUID(), config: wire(edit), base: wire(base)),
-                       RoundsRefusal.prefix + "Pause to change agents.")
+        var drafters = base
+        drafters.drafters[0].choice.effort = "low"
+        XCTAssertEqual(svc.phoneRounds(i.id, token: UUID(), config: wire(drafters), base: wire(base)),
+                       RoundsRefusal.prefix + "The drafter is running now, so it can't change.")
         XCTAssertEqual(try intake(svc, i.id).roundConfig, base)
+        var later = base
+        later.polishCap = 1
+        XCTAssertNil(svc.phoneRounds(i.id, token: UUID(), config: wire(later), base: wire(base)))
+        XCTAssertEqual(try intake(svc, i.id).roundConfig?.polishCap, 1)
     }
 
     func testAnEditFromAConfigTheMacHasSinceChangedIsRefused() async throws {
@@ -442,7 +451,7 @@ final class IntakePhoneRoundsEditTests: XCTestCase {
         XCTAssertEqual(later.locked, ["drafter0", "drafter1", "drafter2", "drafter3", "synthesizer", "reviewer", "crossReviewer", "integrator", "encoder"])
         XCTAssertTrue(later.refineDone)
         XCTAssertFalse(later.editable)
-        XCTAssertEqual(later.reason, "Pause to change agents.")
+        XCTAssertEqual(later.reason, IntakeService.pauseToEdit)
     }
 
     func testTheDetailCarriesTheEditorsLicenceMenuAndLockOnlyWhereTheyApply() async throws {

@@ -177,8 +177,10 @@ public struct RoundExecutor: Sendable {
                         case .ok(let out, let session):
                             let plan = MarkdownUnwrap.unwrap(out.plan)
                             publish(SeatResult(kind: .draft, linesAdded: lineCount(plan)), run: name + "-fallback", inputs)
+                            // The primary's diagnosis rides along: why the slot was substituted is
+                            // what the round's record says about it ("fell back to Claude · …").
                             return (i, SlotOutcome(role: "drafter", persona: slot.persona, used: fallback, requested: slot.choice,
-                                                   status: .substituted, sessionID: session), plan)
+                                                   status: .substituted, diagnosis: firstDiagnosis, sessionID: session), plan)
                         case .failed(let diagnosis, _):
                             return (i, SlotOutcome(role: "drafter", persona: slot.persona, used: fallback,
                                                    requested: slot.choice, status: .failed, diagnosis: diagnosis), nil)
@@ -839,6 +841,16 @@ public struct RoundExecutor: Sendable {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let schemaFile = dir.appendingPathComponent("schema.json")
         try Data(schema.utf8).write(to: schemaFile, options: .atomic)
+        // A seat that fails before its CLI spawns (no account, no builder, signed out, a runtime
+        // that refuses the agent) still leaves a finished `activity.json` with the reason, so its
+        // row says why and a Stop after it keeps it (intake 2F3E8975: a gemini primary the
+        // container refused left only `schema.json`, and its failure was seen nowhere).
+        func notStarted(_ diagnosis: Diagnosis) -> Attempt<T> {
+            ActivityPublisher(agent: choice.agent, project: inputs.project, cwd: cwd,
+                              destination: dir.appendingPathComponent("activity.json"), now: inputs.now)
+                .finish(exitCode: nil, error: diagnosis.detail)
+            return .failed(diagnosis, sessionID: nil)
+        }
 
         // The seat's account — its own override's, else the project's for this agent — as the app
         // resolved it at this runner's start.
@@ -848,12 +860,11 @@ public struct RoundExecutor: Sendable {
         let billing: RunnerAccounts.Entry?
         if let accounts = inputs.accounts {
             guard let entry = accounts.entry(for: choice) else {
-                return .failed(Diagnosis(category: .harnessError,
+                return notStarted(Diagnosis(category: .harnessError,
                                          detail: "No account was resolved for \(choice.agent.displayName) when planning started",
                                          action: choice.account == nil
                                              ? "Press play again so Flight Deck picks this project's \(choice.agent.displayName) account."
-                                             : "Press play again so Flight Deck picks the account chosen for this \(choice.agent.displayName) role."),
-                               sessionID: nil)
+                                             : "Press play again so Flight Deck picks the account chosen for this \(choice.agent.displayName) role."))
             }
             billing = entry
         } else {
@@ -870,8 +881,8 @@ public struct RoundExecutor: Sendable {
         // `build` traps on an invalid write-mode request; checking first turns a wiring bug
         // into a paused round instead of a crashed runner.
         if let invalid = HeadlessCommand.validate(request) {
-            return .failed(Diagnosis(category: .harnessError, detail: "invalid headless request: \(invalid)",
-                                     action: "This is a Flight Deck bug — report it."), sessionID: nil)
+            return notStarted(Diagnosis(category: .harnessError, detail: "invalid headless request: \(invalid)",
+                                     action: "This is a Flight Deck bug — report it."))
         }
         // A harness with no builder yet (grok/gemini until Tracks G/M) pauses the round with the
         // reason rather than crashing it or guessing an argv. `AvailableModels` keeps such a
@@ -879,13 +890,13 @@ public struct RoundExecutor: Sendable {
         let command: (executable: String, arguments: [String], unsetEnvironment: [String])
         do { command = try HeadlessCommand.build(request, home: userHome) }
         catch .modelOutsideFamily(let agent, let model) {
-            return .failed(Diagnosis(category: .harnessError,
+            return notStarted(Diagnosis(category: .harnessError,
                                      detail: "\(model) is not a \(agent.displayName) model",
-                                     action: "Pick a \(agent.displayName) model for this slot."), sessionID: nil)
+                                     action: "Pick a \(agent.displayName) model for this slot."))
         }
         catch {
-            return .failed(Diagnosis(category: .harnessError, detail: "\(choice.agent.rawValue) cannot run in planning rounds yet: \(error)",
-                                     action: "Switch this slot to another agent."), sessionID: nil)
+            return notStarted(Diagnosis(category: .harnessError, detail: "\(choice.agent.rawValue) cannot run in planning rounds yet: \(error)",
+                                     action: "Switch this slot to another agent."))
         }
         // The project's account for the seat's agent (`billing`): nil is the built-in home.
         // The seat's CLI is no one on the control socket: the runner's environment carries the
@@ -898,14 +909,13 @@ public struct RoundExecutor: Sendable {
                                                      account: request.account, namedPaths: named.folders + named.files)
         let profile = AgentProfiles.profile(for: choice.agent)
         if profile.headlessSignInPreflight, let signedOut = await signedOutDiagnosis(profile, cwd: cwd, environment: environment) {
-            return .failed(signedOut, sessionID: nil)
+            return notStarted(signedOut)
         }
         let launch: AgentLaunch
         do { launch = try await sandbox.confine(command, environment: environment, cwd: cwd, policy: AgentSandboxPolicy(request)) }
         catch {
-            return .failed(Diagnosis(category: .harnessError, detail: "\(choice.agent.displayName) can't run: \(error)",
-                                     action: error.action(for: command.executable)),
-                           sessionID: nil)
+            return notStarted(Diagnosis(category: .harnessError, detail: "\(choice.agent.displayName) can't run: \(error)",
+                                     action: error.action(for: command.executable)))
         }
         defer { launch.cleanup() }
 
@@ -949,7 +959,7 @@ public struct RoundExecutor: Sendable {
             return .failed(Diagnosis(category: .harnessError, detail: "Could not run \(command.executable): \(error)",
                                      action: "Check that \(command.executable) is installed, then retry."), sessionID: nil)
         }
-        activity.finish(exitCode: result.exitCode)
+        activity.finish(exitCode: result.exitCode, stderr: result.stderr)
         var session: String?
         var outcome: Attempt<T>
         do {

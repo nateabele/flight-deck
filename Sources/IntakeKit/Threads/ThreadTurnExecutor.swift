@@ -169,7 +169,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
             return .failed(Diagnosis(category: .harnessError, detail: "Could not run \(command.executable): \(error)",
                                      action: "Check that \(command.executable) is installed, then try again."), sessionID: nil)
         }
-        activity.finish(exitCode: result.exitCode)
+        activity.finish(exitCode: result.exitCode, stderr: result.stderr)
         try? Data(result.stderr.utf8).write(to: r.runDirectory.appendingPathComponent("stderr"), options: .atomic)
         // Re-review N-5: a sign-in that fails because a login was withheld says so.
         if case .failed(let diagnosis, let session) = Self.outcome(agent: r.agent, result: result) {
