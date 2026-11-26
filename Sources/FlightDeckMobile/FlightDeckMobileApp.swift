@@ -5,6 +5,8 @@ import SwiftUI
 
 @main
 struct FlightDeckMobileApp: App {
+    /// Answers the system's orientation question: portrait but on the plan view (`OrientationGate`).
+    @UIApplicationDelegateAdaptor(OrientationAppDelegate.self) private var orientation
     @State private var model: FleetModel
     /// Voice mode, one for the app and built on `model`. Off until a toolbar's mic toggle turns
     /// it on; `scenePhase` below ends it whenever the app leaves the foreground (spec §4.1, V1).

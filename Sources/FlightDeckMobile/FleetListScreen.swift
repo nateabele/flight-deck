@@ -182,6 +182,7 @@ struct FleetListScreen: View {
                                          flightControl: model.flightControl)
                 case .plan(let intake, let checkpoint):
                     PlanOutlineScreen(intake: intake, checkpoint: checkpoint, flightControl: model.flightControl)
+                        .allowsLandscape()
                 case .thread(let intake, let thread):
                     ThreadScreen(intake: intake, threadID: thread, flightControl: model.flightControl)
                 case .reviewTask(let intake, let task):
@@ -190,6 +191,7 @@ struct FleetListScreen: View {
                 case .reader(let intake, let checkpoint, let block, let changes):
                     PlanReaderScreen(intake: intake, checkpoint: checkpoint, startBlock: block, changes: changes,
                                      flightControl: model.flightControl)
+                        .allowsLandscape()
                 }
             }
             // Inline, not the default large title. A large title costs roughly 52pt of height
