@@ -10,12 +10,65 @@ public struct ActivityAction: Codable, Equatable, Sendable {
     public init(verb: String, object: String?) { self.verb = verb; self.object = object }
 }
 
+/// What kind of thing an action was — the colour of its tick in the row's rhythm strip, and
+/// the dot beside a file in its tree. `other` is everything with no sharper word (a fetch, an
+/// MCP tool).
+public enum ActivityKind: String, Codable, Sendable {
+    case think, read, search, run, edit, other
+}
+
+/// One item of the agent's checklist and where it stands.
+public struct ActivityStepItem: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable { case done, active, pending }
+    public var text: String
+    public var state: State
+    public init(text: String, state: State) { self.text = text; self.state = state }
+}
+
 /// The agent's own checklist, when it keeps one (codex `todo_list`, claude `TodoWrite`).
-/// `current` is the item in progress, or the first one not yet done.
+/// `current` is the item in progress, or the first one not yet done. `items` is the whole list
+/// in order; it is absent from an `activity.json` written before the row drew the checklist.
 public struct ActivitySteps: Codable, Equatable, Sendable {
     public var done: Int, total: Int
     public var current: String?
-    public init(done: Int, total: Int, current: String?) { self.done = done; self.total = total; self.current = current }
+    public var items: [ActivityStepItem]
+    public init(done: Int, total: Int, current: String?, items: [ActivityStepItem] = []) {
+        self.done = done; self.total = total; self.current = current; self.items = items
+    }
+
+    private enum CodingKeys: String, CodingKey { case done, total, current, items }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        done = try c.decode(Int.self, forKey: .done)
+        total = try c.decode(Int.self, forKey: .total)
+        current = try c.decodeIfPresent(String.self, forKey: .current)
+        items = try c.decodeIfPresent([ActivityStepItem].self, forKey: .items) ?? []
+    }
+}
+
+/// A file the seat read or edited, as the row's file tree draws it. `path` is project-relative
+/// when the file lies inside the project and absolute otherwise (the rule `ActivityAction.object`
+/// follows); `at` is when it was last touched.
+public struct ActivityFile: Codable, Equatable, Sendable {
+    public var path: String
+    /// `read` and/or `edit`, in the order each first happened.
+    public var kinds: [ActivityKind]
+    public var at: Date
+    public init(path: String, kinds: [ActivityKind], at: Date) { self.path = path; self.kinds = kinds; self.at = at }
+}
+
+/// One action in the ring of the seat's last `ActivityParser.recentLimit`: what it was, what it
+/// touched, when it began, and how long until the next one began (nil for the newest, which
+/// has not ended). The row's rhythm strip draws one tick per entry.
+public struct ActivityEvent: Codable, Equatable, Sendable {
+    public var kind: ActivityKind
+    public var object: String?
+    public var at: Date
+    public var duration: TimeInterval?
+    public init(kind: ActivityKind, object: String? = nil, at: Date, duration: TimeInterval? = nil) {
+        self.kind = kind; self.object = object; self.at = at; self.duration = duration
+    }
 }
 
 /// One seat's live activity, folded from the harness's own stream by `ActivityParser` and
@@ -34,6 +87,15 @@ public struct SeatActivity: Codable, Equatable, Sendable {
     /// parent directory's name, or `other` when it has none.
     public var footprint: [String: Int] = [:]
     public var steps: ActivitySteps?
+    /// Distinct files read or edited, most recently touched last, at most
+    /// `ActivityParser.filesLimit` (the oldest drop). Nil in an `activity.json` from before the
+    /// row drew a file tree; `footprint` stays alongside for the phone's wire.
+    public var files: [ActivityFile]?
+    /// The last `ActivityParser.recentLimit` actions, newest last. Nil as `files` is.
+    public var recent: [ActivityEvent]?
+    /// Every action recorded in `recent` over the whole run, not just the ring's last 60. Nil as
+    /// `files` is; a reader with none falls back to the ring's length.
+    public var actionCount: Int?
     /// Cumulative for this run. Input includes cached input — it is what the model processed.
     public var inputTokens: Int?, outputTokens: Int?
     /// When claude last reported a rejecting `rate_limit_event`; cleared by the next assistant
@@ -75,7 +137,7 @@ public struct SeatActivity: Codable, Equatable, Sendable {
     /// silently stops being encoded.
     private enum CodingKeys: String, CodingKey {
         case agent = "harness"
-        case headline, action, footprint, steps, inputTokens, outputTokens, rateLimitedAt
+        case headline, action, footprint, steps, files, recent, actionCount, inputTokens, outputTokens, rateLimitedAt
         case rateLimitWindows, rateLimitStatus, rateLimitResetsAt, startedAt, lastEventAt, costUSD
         case finished, error
         case accountID = "account"
@@ -141,6 +203,10 @@ public struct SeatResult: Codable, Equatable, Sendable {
 /// or a stray banner can never break or blank a seat's row.
 public struct ActivityParser: Sendable {
     public static let headlineLimit = 90
+    /// Bounds on `SeatActivity.files` and `.recent`: `activity.json` is rewritten every couple
+    /// of seconds, so what it carries about a long run must not grow with the run.
+    public static let filesLimit = 200
+    public static let recentLimit = 60
 
     public private(set) var activity: SeatActivity
     private let project: URL
@@ -253,28 +319,24 @@ public struct ActivityParser: Sendable {
         let path = ["filePath", "path", "file_path"].lazy.compactMap { input[$0] as? String }.first
         switch name {
         case "read":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Reading", object: path.map(display))
+            if let path { touch(path, .read) }
+            setAction("Reading", path.map(display))
         case "edit", "write", "patch", "multiedit":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Editing", object: path.map(display))
+            if let path { touch(path, .edit) }
+            setAction("Editing", path.map(display))
         case "grep":
-            activity.action = ActivityAction(verb: "Searching", object: (input["pattern"] as? String).map(quoted))
+            setAction("Searching", (input["pattern"] as? String).map(quoted))
         case "glob", "list":
-            activity.action = ActivityAction(verb: "Listing", object: (input["pattern"] as? String ?? path).map(display))
+            setAction("Listing", (input["pattern"] as? String ?? path).map(display))
         case "bash":
             if let command = input["command"] as? String { foldCommand(command, unwrapShell: false) }
         case "webfetch":
-            activity.action = ActivityAction(verb: "Fetching", object: input["url"] as? String)
+            setAction("Fetching", input["url"] as? String)
         case "todowrite":
             let todos = input["todos"] as? [[String: Any]] ?? []
-            let done = todos.filter { $0["status"] as? String == "completed" }.count
-            let active = todos.first { $0["status"] as? String == "in_progress" }
-                ?? todos.first { $0["status"] as? String != "completed" }
-            activity.steps = ActivitySteps(done: done, total: todos.count,
-                                           current: active.flatMap { $0["content"] as? String })
+            activity.steps = Self.steps(todos: todos) { $0["content"] as? String }
         default:
-            activity.action = ActivityAction(verb: "Using", object: name.isEmpty ? nil : name)
+            setAction("Using", name.isEmpty ? nil : name)
         }
     }
 
@@ -325,35 +387,31 @@ public struct ActivityParser: Sendable {
         let path = ["target_file", "file_path", "path", "filePath", "file"].lazy.compactMap { input[$0] as? String }.first
         switch name {
         case "read_file":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Reading", object: path.map(display))
+            if let path { touch(path, .read) }
+            setAction("Reading", path.map(display))
         case "search_replace", "write", "write_file", "edit_file", "apply_patch", "delete_file":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Editing", object: path.map(display))
+            if let path { touch(path, .edit) }
+            setAction("Editing", path.map(display))
         case "grep", "file_search":
             let pattern = input["pattern"] as? String ?? input["query"] as? String
-            activity.action = ActivityAction(verb: "Searching", object: pattern.map(quoted))
+            setAction("Searching", pattern.map(quoted))
         case "list_dir", "glob":
             let target = input["target_directory"] as? String ?? input["pattern"] as? String ?? path
-            activity.action = ActivityAction(verb: "Listing", object: target.map(display))
+            setAction("Listing", target.map(display))
         case "run_terminal_cmd":
             if let command = input["command"] as? String { foldCommand(command, unwrapShell: false) }
         case "web_search":
-            activity.action = ActivityAction(verb: "Searching the web", object: input["query"] as? String)
+            setAction("Searching the web", input["query"] as? String)
         case "web_fetch":
-            activity.action = ActivityAction(verb: "Fetching", object: input["url"] as? String)
+            setAction("Fetching", input["url"] as? String)
         case "todo_write":
             let todos = input["todos"] as? [[String: Any]] ?? []
-            let done = todos.filter { $0["status"] as? String == "completed" }.count
-            let active = todos.first { $0["status"] as? String == "in_progress" }
-                ?? todos.first { $0["status"] as? String != "completed" }
-            activity.steps = ActivitySteps(done: done, total: todos.count,
-                                           current: active.flatMap { $0["content"] as? String })
+            activity.steps = Self.steps(todos: todos) { $0["content"] as? String }
         case "StructuredOutput":
             // `--json-schema`'s answer tool, as with claude: the seat handing back its result.
             break
         default:
-            activity.action = ActivityAction(verb: "Using", object: name.isEmpty ? nil : name)
+            setAction("Using", name.isEmpty ? nil : name)
         }
     }
 
@@ -417,28 +475,28 @@ public struct ActivityParser: Sendable {
                     "directory_path", "SearchPath", "search_path"].lazy.compactMap { input[$0] as? String }.first
         switch name {
         case "view_file", "read_file", "view_file_outline", "view_code_item":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Reading", object: path.map(display))
+            if let path { touch(path, .read) }
+            setAction("Reading", path.map(display))
         case "write_to_file", "replace_file_content", "multi_replace_file_content", "write_file", "edit_file", "replace":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Editing", object: path.map(display))
+            if let path { touch(path, .edit) }
+            setAction("Editing", path.map(display))
         case "grep_search", "search_file_content", "codebase_search":
             let query = ["Query", "query", "pattern"].lazy.compactMap { input[$0] as? String }.first
-            activity.action = ActivityAction(verb: "Searching", object: query.map(quoted))
+            setAction("Searching", query.map(quoted))
         case "list_dir", "find_by_name", "list_directory", "glob":
-            activity.action = ActivityAction(verb: "Listing", object: path.map(display))
+            setAction("Listing", path.map(display))
         case "run_command", "run_shell_command":
             if let command = ["CommandLine", "command_line", "command"].lazy.compactMap({ input[$0] as? String }).first {
                 foldCommand(command, unwrapShell: false)
             } else {
-                activity.action = ActivityAction(verb: "Running", object: nil)
+                setAction("Running", nil)
             }
         case "search_web", "google_web_search":
-            activity.action = ActivityAction(verb: "Searching the web", object: input["query"] as? String)
+            setAction("Searching the web", input["query"] as? String)
         case "read_url_content", "web_fetch":
-            activity.action = ActivityAction(verb: "Fetching", object: (input["Url"] ?? input["url"]) as? String)
+            setAction("Fetching", (input["Url"] ?? input["url"]) as? String)
         default:
-            activity.action = ActivityAction(verb: "Using", object: name.isEmpty ? nil : name)
+            setAction("Using", name.isEmpty ? nil : name)
         }
     }
 
@@ -474,17 +532,22 @@ public struct ActivityParser: Sendable {
             if let command = item["command"] as? String { foldCommand(command) }
         case "file_change":
             let paths = (item["changes"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String }
-            paths.forEach { touch($0) }
-            if let first = paths.first { activity.action = ActivityAction(verb: "Editing", object: display(first)) }
+            paths.forEach { touch($0, .edit) }
+            if let first = paths.first { setAction("Editing", display(first)) }
         case "mcp_tool_call":
-            activity.action = ActivityAction(verb: "Using", object: item["tool"] as? String)
+            setAction("Using", item["tool"] as? String)
         case "web_search":
-            activity.action = ActivityAction(verb: "Searching the web", object: item["query"] as? String)
+            setAction("Searching the web", item["query"] as? String)
         case "todo_list":
             let items = item["items"] as? [[String: Any]] ?? []
             let done = items.filter { $0["completed"] as? Bool == true }.count
-            let current = items.first { $0["completed"] as? Bool != true }?["text"] as? String
-            activity.steps = ActivitySteps(done: done, total: items.count, current: current)
+            let active = items.firstIndex { $0["completed"] as? Bool != true }
+            let list = items.enumerated().map { i, item in
+                ActivityStepItem(text: item["text"] as? String ?? "",
+                                 state: item["completed"] as? Bool == true ? .done : i == active ? .active : .pending)
+            }
+            activity.steps = ActivitySteps(done: done, total: items.count,
+                                           current: active.flatMap { items[$0]["text"] as? String }, items: list)
         default: break
         }
     }
@@ -531,28 +594,24 @@ public struct ActivityParser: Sendable {
         let path = input["file_path"] as? String ?? input["notebook_path"] as? String
         switch name {
         case "Read":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Reading", object: path.map(display))
+            if let path { touch(path, .read) }
+            setAction("Reading", path.map(display))
         case "Edit", "Write", "MultiEdit", "NotebookEdit":
-            if let path { touch(path) }
-            activity.action = ActivityAction(verb: "Editing", object: path.map(display))
+            if let path { touch(path, .edit) }
+            setAction("Editing", path.map(display))
         case "Grep":
-            activity.action = ActivityAction(verb: "Searching", object: (input["pattern"] as? String).map(quoted))
+            setAction("Searching", (input["pattern"] as? String).map(quoted))
         case "Glob":
-            activity.action = ActivityAction(verb: "Listing", object: input["pattern"] as? String)
+            setAction("Listing", input["pattern"] as? String)
         case "Bash":
             if let command = input["command"] as? String { foldCommand(command, unwrapShell: false) }
         case "WebSearch":
-            activity.action = ActivityAction(verb: "Searching the web", object: input["query"] as? String)
+            setAction("Searching the web", input["query"] as? String)
         case "WebFetch":
-            activity.action = ActivityAction(verb: "Fetching", object: input["url"] as? String)
+            setAction("Fetching", input["url"] as? String)
         case "TodoWrite":
             let todos = input["todos"] as? [[String: Any]] ?? []
-            let done = todos.filter { $0["status"] as? String == "completed" }.count
-            let active = todos.first { $0["status"] as? String == "in_progress" }
-                ?? todos.first { $0["status"] as? String != "completed" }
-            activity.steps = ActivitySteps(done: done, total: todos.count,
-                                           current: active.flatMap { $0["activeForm"] as? String ?? $0["content"] as? String })
+            activity.steps = Self.steps(todos: todos) { $0["activeForm"] as? String ?? $0["content"] as? String }
         case "StructuredOutput":
             // `--json-schema`'s answer tool: the run handing back its result, not an action —
             // the row keeps showing the last real thing the seat did.
@@ -560,7 +619,7 @@ public struct ActivityParser: Sendable {
         default:
             // `mcp__<server>__<tool>`: the tool is the part a human recognises.
             let tool = name.hasPrefix("mcp__") ? (name.components(separatedBy: "__").last ?? name) : name
-            activity.action = ActivityAction(verb: "Using", object: tool.isEmpty ? nil : tool)
+            setAction("Using", tool.isEmpty ? nil : tool)
         }
     }
 
@@ -576,9 +635,10 @@ public struct ActivityParser: Sendable {
             words = ShellWords.split(words[2].word)
         }
         let segments = ShellWords.commands(words)
-        for segment in segments { readTargets(segment).forEach { touch($0) } }
+        for segment in segments { readTargets(segment).forEach { touch($0, .read) } }
         guard let primary = segments.first(where: { $0.first != "cd" }) ?? segments.first, let tool = primary.first else { return }
-        activity.action = action(tool: (tool as NSString).lastPathComponent, args: Array(primary.dropFirst()))
+        let action = action(tool: (tool as NSString).lastPathComponent, args: Array(primary.dropFirst()))
+        setAction(action.verb, action.object)
     }
 
     private func action(tool: String, args: [String]) -> ActivityAction {
@@ -664,8 +724,18 @@ public struct ActivityParser: Sendable {
         return relative(url)?.joined(separator: "/") ?? url.path
     }
 
-    private mutating func touch(_ path: String) {
+    /// Records `path` in `files` (every touch moves it to the newest end, merging its kinds)
+    /// and, the first time only, in `footprint`.
+    private mutating func touch(_ path: String, _ kind: ActivityKind) {
         let url = resolve(path)
+        var files = activity.files ?? []
+        var kinds: [ActivityKind] = []
+        let shown = relative(url)?.joined(separator: "/") ?? url.path
+        if let i = files.firstIndex(where: { $0.path == shown }) { kinds = files.remove(at: i).kinds }
+        if !kinds.contains(kind) { kinds.append(kind) }
+        files.append(ActivityFile(path: shown, kinds: kinds, at: now()))
+        if files.count > Self.filesLimit { files.removeFirst(files.count - Self.filesLimit) }
+        activity.files = files
         guard touched.insert(url.path).inserted else { return }
         let bucket: String
         if let rel = relative(url) {
@@ -682,6 +752,47 @@ public struct ActivityParser: Sendable {
     private mutating func setHeadline(_ text: String?) {
         guard let text, let h = Self.headline(text) else { return }
         activity.headline = h
+        // Reasoning is an action on the rhythm strip too; agy re-sets its headline on every
+        // text delta, so a run of them is one tick, not one per delta.
+        if activity.recent?.last?.kind != .think { record(.think, nil) }
+    }
+
+    /// The row's verb and object, and the tick that goes with it.
+    private mutating func setAction(_ verb: String, _ object: String?) {
+        activity.action = ActivityAction(verb: verb, object: object)
+        let kind: ActivityKind
+        switch verb {
+        case "Reading": kind = .read
+        case "Editing": kind = .edit
+        case "Searching", "Searching the web", "Listing": kind = .search
+        case "Running": kind = .run
+        default: kind = .other
+        }
+        record(kind, object)
+    }
+
+    /// Appends to the ring of recent actions; the one before it ends here, which is its duration.
+    private mutating func record(_ kind: ActivityKind, _ object: String?) {
+        var recent = activity.recent ?? []
+        let at = now()
+        if let last = recent.indices.last { recent[last].duration = at.timeIntervalSince(recent[last].at) }
+        recent.append(ActivityEvent(kind: kind, object: object, at: at))
+        if recent.count > Self.recentLimit { recent.removeFirst(recent.count - Self.recentLimit) }
+        activity.recent = recent
+        activity.actionCount = (activity.actionCount ?? 0) + 1
+    }
+
+    /// A claude/grok/opencode `todos` payload as the checklist; `label` picks the text the
+    /// current-item line shows (claude names an `activeForm` for it).
+    private static func steps(todos: [[String: Any]], label: ([String: Any]) -> String?) -> ActivitySteps {
+        let isDone = { (t: [String: Any]) in t["status"] as? String == "completed" }
+        let active = todos.firstIndex { $0["status"] as? String == "in_progress" } ?? todos.firstIndex { !isDone($0) }
+        let items = todos.enumerated().map { i, t in
+            ActivityStepItem(text: t["content"] as? String ?? label(t) ?? "",
+                             state: isDone(t) ? .done : i == active ? .active : .pending)
+        }
+        return ActivitySteps(done: todos.filter(isDone).count, total: todos.count,
+                             current: active.flatMap { label(todos[$0]) }, items: items)
     }
 
     /// First sentence of the first non-empty line, with markdown bold and heading marks gone.

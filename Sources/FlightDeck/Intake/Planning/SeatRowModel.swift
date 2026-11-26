@@ -47,8 +47,21 @@ struct SeatRowModel: Equatable, Identifiable {
     var exception: Exception?
     var result: String?
     var cost: Double?
+    /// The agent's own checklist with every item, for the footer's segments and the panel. Nil
+    /// when it keeps none. (`steps` above is the same list as one line of text, for the wire.)
+    var checklist: ActivitySteps?
+    /// Files read or edited, oldest first, FD's own scratch dropped like `footprintAll` drops it.
+    /// Empty for an `activity.json` from before the engine recorded them; `footprintAll` then
+    /// still has the directory counts.
+    var files: [ActivityFile] = []
+    /// The seat's last actions, oldest first — the rhythm strip's ticks.
+    var recent: [ActivityEvent] = []
+    /// A file touched in the last `flashWindow` seconds, which the tree flashes once.
+    var flash: ActivityFile?
+    /// Every action the seat has taken, past the ring's 60; nil from an older `activity.json`.
+    var actionCount: Int?
 
-    static func == (lhs: SeatRowModel, rhs: SeatRowModel) -> Bool {
+    static func ==(lhs: SeatRowModel, rhs: SeatRowModel) -> Bool {
         lhs.id == rhs.id && lhs.glyph == rhs.glyph && lhs.role == rhs.role && lhs.identity == rhs.identity
             && lhs.headline == rhs.headline && lhs.action == rhs.action
             && lhs.footprint.elementsEqual(rhs.footprint) { $0.dir == $1.dir && $0.count == $1.count }
@@ -56,6 +69,8 @@ struct SeatRowModel: Equatable, Identifiable {
             && lhs.steps == rhs.steps && lhs.contextFraction == rhs.contextFraction
             && lhs.inputTokens == rhs.inputTokens && lhs.contextWindow == rhs.contextWindow && lhs.elapsed == rhs.elapsed
             && lhs.exception == rhs.exception && lhs.result == rhs.result && lhs.cost == rhs.cost
+            && lhs.checklist == rhs.checklist && lhs.files == rhs.files && lhs.recent == rhs.recent
+            && lhs.flash == rhs.flash && lhs.actionCount == rhs.actionCount
     }
 
     /// - Parameters:
@@ -119,6 +134,7 @@ struct SeatRowModel: Equatable, Identifiable {
         }
 
         let allDirs = footprintAll(activity?.footprint ?? [:])
+        let files = (activity?.files ?? []).filter { !ownScratchDirs.contains(footprintBucket($0.path)) }
         let model = currentChoice(slot: slot, requested: requested, activityAgent: activityAgent)?.model
         return SeatRowModel(
             id: run,
@@ -137,8 +153,17 @@ struct SeatRowModel: Equatable, Identifiable {
             exception: exception,
             result: processFinished
                 ? (seatResult.flatMap(result) ?? result(rawRole: rawRole, roundRecord: roundRecord)) : nil,
-            cost: processFinished ? activity?.costUSD : nil)
+            cost: processFinished ? activity?.costUSD : nil,
+            checklist: activity?.steps,
+            files: files,
+            recent: activity?.recent ?? [],
+            flash: files.last { now.timeIntervalSince($0.at) < flashWindow && now.timeIntervalSince($0.at) > -1 },
+            actionCount: activity?.actionCount)
     }
+
+    /// How long a just-touched file stays marked for the tree's flash. The 1 Hz clock samples
+    /// it, so it must span a couple of ticks or most touches would never be seen.
+    static let flashWindow: TimeInterval = 2.5
 
     // MARK: - Role
 
@@ -296,6 +321,18 @@ struct SeatRowModel: Equatable, Identifiable {
     /// dropped rather than shown as if the agent had touched the user's repo. `.` is the
     /// project's own root, renamed for a human ("root", not the punctuation).
     private static let ownScratchDirs: Set<String> = ["work", "drafts", "checkpoints"]
+
+    /// The directory the engine's footprint counted this file under (`ActivityParser.touch`):
+    /// its top-level directory when project-relative (`.` at the root), else — an absolute path
+    /// is outside the project — its parent directory's name. Files are filtered by the same
+    /// bucket so the tree never lists what the chips already hid.
+    static func footprintBucket(_ path: String) -> String {
+        let parts = path.split(separator: "/").map(String.init)
+        if path.hasPrefix("/") {
+            return parts.count >= 2 ? parts[parts.count - 2] : "other"
+        }
+        return parts.count <= 1 ? "." : parts[0]
+    }
 
     /// Chips by top-level directory, largest first, capped at four plus a `+N` for the rest —
     /// `N` counts the remaining DIRECTORIES, not their combined file count, matching

@@ -137,6 +137,70 @@ final class LiveCardRenderTests: XCTestCase {
         try render(view.padding(20), to: out.appendingPathComponent("pui-livecard-shaping-refine.png"))
     }
 
+    /// The seat row's footer and activity panel, as the approved mockup draws them: a reviewer
+    /// with a checklist (open), a drafter with one (closed), a polisher with none (closed), and
+    /// the reviewer again with a long file tree to show the 12-row cap.
+    func testRenderSeatActivityRows() throws {
+        let out = try dir()
+        func seat(_ agent: AgentID, _ model: ModelChoice, headline: String, action: ActivityAction, steps: [String]?, current: Int,
+                  tokens: Int, files: [(String, [ActivityKind])], kinds: [ActivityKind]) -> SeatRowModel {
+            var a = SeatActivity(agent: agent, startedAt: now.addingTimeInterval(-161))
+            a.headline = headline; a.action = action; a.inputTokens = tokens; a.lastEventAt = now
+            a.footprint = ["x": files.count]
+            if let steps {
+                var items: [ActivityStepItem] = []
+                for (i, text) in steps.enumerated() {
+                    items.append(ActivityStepItem(text: text, state: i < current ? .done : i == current ? .active : .pending))
+                }
+                a.steps = ActivitySteps(done: current, total: steps.count, current: steps[current], items: items)
+            }
+            var touched: [ActivityFile] = []
+            for (i, entry) in files.enumerated() {
+                touched.append(ActivityFile(path: entry.0, kinds: entry.1, at: now.addingTimeInterval(Double(i) - 20)))
+            }
+            a.files = touched
+            var recent: [ActivityEvent] = []
+            for i in 0..<60 {
+                let seconds: Double = i % 17 == 0 ? 40 : Double(2 + i % 9)
+                let at = now.addingTimeInterval(Double(i - 60) * 3)
+                recent.append(ActivityEvent(kind: kinds[i % kinds.count], object: "item \(i)", at: at,
+                                            duration: i == 59 ? nil : seconds))
+            }
+            a.recent = recent
+            a.actionCount = 134   // past the ring's 60, as a long run is
+            return SeatRowModel.make(run: "review-1-reviewer", slot: nil, requested: Slot(model), activity: a, record: nil,
+                                     roundRecord: nil, now: now)
+        }
+        let reviewFiles: [(String, [ActivityKind])] = [
+            ("docs/plan.md", [.read]), ("docs/testing.md", [.read]), ("docs/ARCHITECTURE.md", [.read]), ("pyproject.toml", [.read]),
+            ("tests/conftest.py", [.read]), ("tests/ingest/test_schema.py", [.read]), ("tests/ingest/test_loader.py", [.read, .edit]),
+            ("src/ingest/schema.py", [.read]), ("src/api/routes.py", [.read]),
+            ("src/ingest/loader.py", [.read, .edit]), ("migrations/0012_add_source.sql", [.read]), ("work/plan.md", [.edit]),
+            ("tests/api/test_routes.py", [.read])]
+        let steps = ["Read the plan", "Find the test layout", "Check each task's tests", "Check fixtures and markers",
+                     "Flag missing coverage", "Write findings", "Rate the plan"]
+        let kinds: [ActivityKind] = [.read, .think, .search, .read, .run, .read, .edit, .think]
+        let reviewer = seat(.codex, codex, headline: "Checking the plan's test steps against the repo's pytest layout",
+                            action: ActivityAction(verb: "Reading", object: "src/api/routes.py"), steps: steps, current: 3,
+                            tokens: 152_000, files: reviewFiles, kinds: kinds)
+        let drafter = seat(.claude, claude, headline: "Splitting the ingest task so the schema change lands first",
+                           action: ActivityAction(verb: "Editing", object: "work/plan.md"), steps: steps, current: 4,
+                           tokens: 610_000, files: Array(reviewFiles.prefix(4)), kinds: kinds)
+        let polisher = seat(.codex, codex, headline: "Tightening task titles and merging two near-duplicates",
+                            action: ActivityAction(verb: "Reading", object: "src/api/routes.py"), steps: nil, current: 0,
+                            tokens: 88_000, files: Array(reviewFiles.prefix(9)), kinds: kinds)
+        let view = VStack(spacing: 0) {
+            SeatRow(model: reviewer, startsOpen: true)
+            Divider()
+            SeatRow(model: drafter)
+            Divider()
+            SeatRow(model: polisher)
+        }
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 190)
+        try render(view, to: out.appendingPathComponent("pui-seat-activity.png"))
+    }
+
     private func shapingIntake() throws -> Intake {
         var intake = Intake(projectPath: "/tmp/project", intent: "Scheduling platform for field technicians")
         intake.state = .shaping

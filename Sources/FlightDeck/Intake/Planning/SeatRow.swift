@@ -16,9 +16,16 @@ struct SeatRow: View {
     var queuedText = "Queued"
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The footprint chips expand to every directory and its count (`footprintAll`) — never
-    /// file names: the engine counts files per directory and doesn't record which ones.
-    @State private var showsFootprint = false
+    /// Whether the activity panel is open. Per row, and it survives the 1 Hz redraws: the row
+    /// keeps its identity (`LiveCard` keys it by run), so `@State` is not reset by a new model.
+    @State private var showsActivity: Bool
+
+    /// `startsOpen` is for the render harness, which cannot click the triangle.
+    init(model: SeatRowModel, queuedText: String = "Queued", startsOpen: Bool = false) {
+        self.model = model
+        self.queuedText = queuedText
+        _showsActivity = State(initialValue: startsOpen)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -138,110 +145,97 @@ struct SeatRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        if let steps = model.steps {
-            Text(steps)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        if model.hasDetail {
+            footer.padding(.top, 4)
+            if showsActivity { SeatActivityPanel(model: model).padding(.top, 4) }
         }
-        if !model.footprint.isEmpty || model.contextFraction != nil {
-            footRow.padding(.top, 4)
-        }
-        if showsFootprint { footprintList }
     }
 
-    private var footRow: some View {
-        HStack(spacing: 10) {
-            if !model.footprint.isEmpty {
-                Button { showsFootprint.toggle() } label: {
-                    HStack(spacing: 4) {
-                        ForEach(model.footprint.indices, id: \.self) { i in
-                            chip(model.footprint[i].dir, model.footprint[i].count)
+    /// One line: the triangle that opens the panel, the agent's checklist (or, with none, how
+    /// much it has done), and — always, open or closed — the context gauge at the right.
+    private var footer: some View {
+        let summary = model.footerSummary
+        return HStack(spacing: 8) {
+            Button { showsActivity.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showsActivity ? 90 : 0))
+                        .frame(width: 10)
+                    if case let .checklist(done, _, total, _) = summary {
+                        ChecklistSegments(done: done, total: total, animated: !reduceMotion)
+                    }
+                    Text(summary?.text ?? "Activity")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(showsActivity ? "Hide what this agent is doing" : "Show what this agent is doing")
+            .accessibilityLabel("Activity detail")
+            .accessibilityValue([summary?.text, showsActivity ? "expanded" : "collapsed"].compactMap { $0 }.joined(separator: ", "))
+            if let gauge = contextGauge { gauge }
+        }
+    }
+
+    /// "38% context" with its bar — or just the tokens for a model whose window is not known
+    /// (spec §2's determinate-fraction rule: no bar, no percentage it cannot honour).
+    private var contextGauge: AnyView? {
+        guard let tokens = model.inputTokens else { return nil }
+        let text = model.contextPercent.map { "\($0)% context" } ?? "\(Self.tokens(tokens)) tokens"
+        return AnyView(
+            HStack(spacing: 6) {
+                if let fraction = model.contextFraction {
+                    Capsule().fill(Color.primary.opacity(0.1))
+                        .overlay(alignment: .leading) {
+                            GeometryReader { g in
+                                Capsule().fill(Color.secondary).frame(width: g.size.width * min(max(fraction, 0), 1))
+                            }
                         }
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(showsFootprint ? 90 : 0))
-                    }
-                    .contentShape(Rectangle())
+                        .frame(width: 46, height: 4)
                 }
-                .buttonStyle(.plain)
-                .help("Files this agent has read or edited, by directory")
-                .accessibilityLabel("Files by directory")
-                .accessibilityValue(model.footprint.map { "\($0.dir) \($0.count)" }.joined(separator: ", "))
+                Text(text)
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            Spacer(minLength: 0)
-            if let fraction = model.contextFraction, let tokens = model.inputTokens, let window = model.contextWindow {
-                contextGauge(fraction, tokens: tokens, window: window)
-            }
-        }
+            .help("Input tokens against the model's context window")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Context used")
+            .accessibilityValue(model.contextLine ?? text))
     }
 
-    /// `SeatRowModel.footprint`'s last chip is `+N` (N more directories, its count their files)
-    /// when there are more than four — said in words, since "+2 3" read as two numbers.
-    private func chip(_ dir: String, _ count: Int) -> some View {
-        HStack(spacing: 4) {
-            if dir.hasPrefix("+") {
-                Text("\(dir) more").foregroundStyle(.secondary)
-            } else {
-                Text(dir).foregroundStyle(.secondary)
-                Text("\(count)").fontWeight(.semibold).monospacedDigit()
-            }
-        }
-        .font(.system(size: 11))
-        .lineLimit(1)
-        .padding(.horizontal, 7)
-        .frame(height: 18)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
-    }
+    /// The checklist as segments: done green, the item in progress pulsing in the accent colour,
+    /// the rest empty. Under Reduce Motion the current one is simply solid.
+    private struct ChecklistSegments: View {
+        let done: Int
+        let total: Int
+        let animated: Bool
+        @State private var dim = false
 
-    /// Every directory, largest first, two columns — the whole of what the engine recorded.
-    private var footprintList: some View {
-        let all = model.footprintAll
-        let half = (all.count + 1) / 2
-        let columns = [Array(all.prefix(half)), Array(all.dropFirst(half))]
-        return HStack(alignment: .top, spacing: 24) {
-            ForEach(0..<2, id: \.self) { column in
-                let items = columns[column]
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(items.indices, id: \.self) { i in
-                        HStack(spacing: 8) {
-                            Text(items[i].dir).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Text("\(items[i].count)").monospacedDigit()
-                        }
-                        .frame(maxWidth: 180)
-                    }
+        var body: some View {
+            HStack(spacing: 3) {
+                ForEach(0..<total, id: \.self) { i in
+                    Capsule()
+                        .fill(i < done ? Color.green : i == done ? Color.accentColor : Color.primary.opacity(0.07))
+                        .opacity(i == done && dim ? 0.45 : 1)
+                        .frame(height: 5)
                 }
             }
+            .frame(width: 150)
+            .accessibilityHidden(true)
+            .onAppear {
+                guard animated else { return }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { dim = true }
+            }
         }
-        .font(.system(size: 11, design: .monospaced))
-        .foregroundStyle(.tertiary)
-        .padding(.top, 2)
-    }
-
-    /// Input tokens against the model's window, both as numbers ("118k of 400k") — shown only
-    /// for a model whose window `SeatRowModel` knows (spec §2's determinate-fraction rule). The
-    /// numbers, not a percentage: they say how much room is left in the unit the model is sold in.
-    private func contextGauge(_ fraction: Double, tokens: Int, window: Int) -> some View {
-        let text = "\(Self.tokens(tokens)) of \(Self.tokens(window))"
-        return HStack(spacing: 6) {
-            Capsule().fill(Color.primary.opacity(0.1))
-                .overlay(alignment: .leading) {
-                    GeometryReader { g in
-                        Capsule().fill(Color.secondary).frame(width: g.size.width * min(max(fraction, 0), 1))
-                    }
-                }
-                .frame(width: 54, height: 4)
-            Text(text)
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-        }
-        .help("Input tokens against the model's context window")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Context used")
-        .accessibilityValue(text)
     }
 
     /// "850", "118k", "1M", "1.2M" — whole thousands below a million, since the gauge beside
