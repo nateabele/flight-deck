@@ -24,12 +24,16 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
         case refused
     }
 
-    private let cache: VisualCache
+    /// nil for an inline diagram, which has no files to serve.
+    private let cache: VisualCache?
     private let visualID: String
     private let revision: Int
     private let files: [String: WireVisualFile]
     /// The diagram source a page at the revision root is drawn from; nil for anything else.
     private let diagram: WireVisualFile?
+    /// A plan's inline diagram (`PlanDiagram`): the page at the root is drawn from this text, and
+    /// the handler serves nothing but that page and the library.
+    private let inlineSource: String?
     /// The vendored library by name; nil refuses it. The default is the bundled, hash-checked copy.
     private let library: @Sendable (String) -> Data?
     /// Hears every URL this handler answers with bytes; a test's ear, nil in the app.
@@ -42,8 +46,25 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
         self.revision = revision
         self.files = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         if case .diagram(let path) = VisualLiveEntry.of(files) { diagram = self.files[path] } else { diagram = nil }
+        inlineSource = nil
         self.library = library
     }
+
+    /// The handler for a plan's inline diagram: `fdvisual://inline/r1/` is the page drawn from
+    /// `source`, `fdvisual://inline/lib/…` the bundled library; everything else is refused.
+    init(inlineDiagram source: String, library: @escaping @Sendable (String) -> Data? = { VisualSchemeHandler.bundledLibrary($0) }) {
+        cache = nil
+        visualID = Self.inlineHost
+        revision = 1
+        files = [:]
+        diagram = nil
+        inlineSource = source
+        self.library = library
+    }
+
+    static let inlineHost = "inline"
+    /// The page of an inline diagram's handler.
+    static var inlinePage: URL { url(visualID: inlineHost, revision: 1, path: "") }
 
     /// `mermaid.min.js` from the app bundle when it passes its hash check, else nothing. The
     /// manifest and the license beside it are never served.
@@ -73,17 +94,18 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
         let parts = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 3, parts[0].isEmpty else { return .refused }
         if parts[1] == "lib" {
-            guard diagram != nil, parts.count == 3 else { return .refused }
+            guard diagram != nil || inlineSource != nil, parts.count == 3 else { return .refused }
             return libraryFile(parts[2])
         }
         guard parts[1] == "r\(revision)" else { return .refused }
         let path = parts.dropFirst(2).joined(separator: "/")
         if path.isEmpty {
+            if let inlineSource { return diagramPage(text: inlineSource, size: c.queryItems?.first { $0.name == "size" }?.value) }
             guard let diagram else { return .refused }
             return diagramPage(diagram, size: c.queryItems?.first { $0.name == "size" }?.value)
         }
         guard let path = path.removingPercentEncoding, !path.split(separator: "/").contains(".."),
-              let file = files[path],
+              let file = files[path], let cache,
               let data = cache.data(for: VisualKey(visualID: visualID, revision: revision, path: path), sha256: file.sha256)
         else { return .refused }
         return .file(data, mime: Self.mime(path))
@@ -98,8 +120,12 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     /// The Mac's page (`MermaidPageShell`), fitted to the view. The library is checked before the
     /// source is handed over: a page that cannot draw safely says why instead.
     private func diagramPage(_ source: WireVisualFile, size: String?) -> Resolution {
-        guard let data = cache.data(for: VisualKey(visualID: visualID, revision: revision, path: source.path), sha256: source.sha256),
+        guard let data = cache?.data(for: VisualKey(visualID: visualID, revision: revision, path: source.path), sha256: source.sha256),
               let text = String(data: data, encoding: .utf8) else { return .refused }
+        return diagramPage(text: text, size: size)
+    }
+
+    private func diagramPage(text: String, size: String?) -> Resolution {
         func page(_ source: String?, error: String? = nil) -> Resolution {
             let html = MermaidPageShell.html(source: source, state: nil, size: size, width: size.map(VisualSizeWidth.width), error: error,
                                              libraryURL: Self.libraryURL(visualID: visualID, name: MermaidLibrary.fileName),

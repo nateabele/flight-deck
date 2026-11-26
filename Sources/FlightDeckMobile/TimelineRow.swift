@@ -590,6 +590,11 @@ struct TimelineSegmentView: View {
             Markdown(TimelineSegment.fenced(language: "fd-arch", body))
                 .markdownTheme(TimelineMarkdown.theme)
                 .modifier(CopyAction(text: body))
+        case .diagram(let diagram):
+            // Likewise: only the plan reader opens the diagrams gate.
+            Markdown(TimelineSegment.fenced(language: diagram.language.rawValue, diagram.source))
+                .markdownTheme(TimelineMarkdown.theme)
+                .modifier(CopyAction(text: diagram.source))
         }
     }
 }

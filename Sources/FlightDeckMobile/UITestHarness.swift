@@ -25,6 +25,8 @@ enum UITestHarness {
     /// The real `SessionTimelineScreen`, whose session's dialog the test changes from the
     /// toolbar, for `PromptArrivalUITests`.
     static let promptArrival = "promptArrival"
+    /// Plan diagram cards (`DiagramBlockCard`) with the Quarry H2a plan's diagrams and a broken one.
+    static let planDiagram = "planDiagram"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -45,6 +47,8 @@ enum UITestHarness {
             PromptKeyboardHarness()
         case promptArrival:
             PromptArrivalHarness()
+        case planDiagram:
+            PlanDiagramHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")
@@ -211,6 +215,53 @@ private struct PromptArrivalHarness: View {
                         Button("Clear") { show(nil) }
                     }
                 }
+        }
+    }
+}
+
+/// The plan reader's diagram cards over fixture text, as `PlanReaderScreen` lays its blocks out.
+private struct PlanDiagramHarness: View {
+    static let state = """
+    stateDiagram-v2
+        state "Unchanged (prior state kept)" as Unchanged
+        [*] --> Live: eligible edit or AI turn
+        Live --> Checking: undo
+        Redoable --> Checking: redo
+        Checking --> Blocked: dependency, unreadable basis, or missing snapshot
+        Blocked --> Checking: refreshed state permits retry
+        Checking --> Held: checked Batch held; no move
+        Held --> Checking: accepted; revalidate same target
+        Held --> Unchanged: cancelled or refused
+        Checking --> Unchanged: stale target, demotion, or conflict
+        Checking --> Redoable: undo appended; original dots hollow
+        Checking --> Live: redo appended; original dots live
+        Redoable --> Redoable: independent peer edit
+        Redoable --> ArchivedLane: own new edit clears redo; hollow dots remain
+    """
+    static let sequence = """
+    sequenceDiagram
+        participant D as Designer
+        participant C as Workspace channel
+        participant O as Owner and per-member guard
+        D->>C: undo or redo with patchId and expectedTarget
+        C->>O: check history role; on_owner
+        O-->>C: original committed result
+        C-->>D: re-read role; filtered reply
+    """
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: PlanReaderStyle.blockSpacing) {
+                    Text("**Undo and redo state transitions**")
+                    DiagramBlockCard(diagram: PlanDiagram(language: .mermaid, source: Self.state))
+                    Text("**Undo request and commit message order**")
+                    DiagramBlockCard(diagram: PlanDiagram(language: .mermaid, source: Self.sequence))
+                    DiagramBlockCard(diagram: PlanDiagram(language: .mermaid, source: "sequenceDiagram\n  A->>B: one\n  two"))
+                }
+                .padding()
+            }
+            .navigationTitle("Plan")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

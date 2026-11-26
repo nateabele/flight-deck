@@ -27,6 +27,10 @@ enum TimelineSegment: Equatable {
     /// parses. **Only made when the caller opens the architecture gate** (`clamp`'s `arch`): a Mac
     /// that does not say `arch` gets the fence as `.code`, as plans always looked.
     case arch(body: String)
+    /// A diagram written inline in a plan (```` ```mermaid ````, `PlanDiagram`): the fence's body,
+    /// drawn on the phone itself from the bundled library. **Only made when the caller opens the
+    /// diagrams gate** (`clamp`'s `diagrams`): a transcript keeps the fence as `.code`.
+    case diagram(PlanDiagram)
 
     /// The text this segment shows. For `.code` that is the contents; for the other two it is
     /// the markdown source, which is also what they render from.
@@ -36,6 +40,7 @@ enum TimelineSegment: Equatable {
         case .code(_, let text): return text
         case .visual(_, let caption): return caption
         case .arch(let body): return body
+        case .diagram(let diagram): return diagram.source
         }
     }
 
@@ -89,8 +94,8 @@ enum TimelineSegmenter {
     }
 
     /// Split `text` whole, spending no budget. What an expanded row draws.
-    static func segments(of text: String, visuals: Bool = false, arch: Bool = false) -> [TimelineSegment] {
-        clamp(text, budget: nil, visuals: visuals, arch: arch).segments
+    static func segments(of text: String, visuals: Bool = false, arch: Bool = false, diagrams: Bool = false) -> [TimelineSegment] {
+        clamp(text, budget: nil, visuals: visuals, arch: arch, diagrams: diagrams).segments
     }
 
     /// Split `text`, stopping once `budget` lines are spent.
@@ -112,7 +117,7 @@ enum TimelineSegmenter {
     /// plan reader turns it on; a transcript never has visual blocks. **`arch` is the same gate for
     /// `fd-arch` fences** (`ArchBlock.isArchInfo`, which the Mac's editor uses): off, the fence stays `.code`.
     static func clamp(_ text: String, budget: Int?, columns: Int = TimelineStyle.proseColumns,
-                      visuals: Bool = false, arch: Bool = false) -> Clamped {
+                      visuals: Bool = false, arch: Bool = false, diagrams: Bool = false) -> Clamped {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         var segments: [TimelineSegment] = []
         var remaining = budget
@@ -129,6 +134,9 @@ enum TimelineSegmenter {
                     segments.append(.visual(id: visual.id, caption: block.contents))
                 } else if arch, ArchBlock.isArchInfo(fence.info) {
                     segments.append(.arch(body: block.contents))
+                } else if diagrams, let language = PlanDiagram.language(info: fence.info),
+                          !block.contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    segments.append(.diagram(PlanDiagram(language: language, source: block.contents)))
                 } else if !block.contents.isEmpty || block.language != nil {
                     segments.append(.code(language: block.language, block.contents))
                 }

@@ -71,6 +71,7 @@ extension VisualEdit {
         // A hidden architecture block owns its marks the same way (its bar says it).
         guard storage.attribute(.planVisual, at: at, longestEffectiveRange: &whole, in: all) != nil
                 || storage.attribute(.planArch, at: at, longestEffectiveRange: &whole, in: all) != nil
+                || storage.attribute(.planDiagram, at: at, longestEffectiveRange: &whole, in: all) != nil
         else { return false }
         return owns(mark, in: whole)
     }
@@ -271,6 +272,7 @@ final class VisualBlockOverlay {
     func refresh() {
         // Every caller that moves a visual's view moves an architecture viewer's too.
         view.archBlocks.refresh()
+        view.diagramBlocks.refresh()
         guard let storage = view.textStorage else { return }
         var seen = Set<String>()
         var counts: [String: Int] = [:]

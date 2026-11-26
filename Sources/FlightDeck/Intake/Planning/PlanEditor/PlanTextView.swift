@@ -289,6 +289,7 @@ struct PlanTextView: NSViewRepresentable {
         container.textView.onFindMatch = { [weak coordinator] in coordinator?.focusChanged() }
         container.textView.visualBlocks.onHeightsChanged = { [weak coordinator] in coordinator?.restyleVisuals() }
         container.textView.archBlocks.onHeightsChanged = { [weak coordinator] in coordinator?.restyleVisuals() }
+        container.textView.diagramBlocks.onHeightsChanged = { [weak coordinator] in coordinator?.restyleVisuals() }
         container.textView.onContainerWidth = { [weak coordinator] in coordinator?.containerWidthChanged() }
         if let folds { coordinator.foldStore = folds }
         coordinator.readingMemory = scrollMemory
@@ -369,6 +370,7 @@ struct PlanTextView: NSViewRepresentable {
         // Gives the blocks' live web views back to the shared pool.
         container.textView.visualBlocks.tearDown()
         container.textView.archBlocks.tearDown()
+        container.textView.diagramBlocks.tearDown()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
@@ -584,7 +586,7 @@ struct PlanTextView: NSViewRepresentable {
                 // does a selection left behind when focus moved elsewhere: only Find's own match.
                 guard selection.length > 0, textView.findMatch == selection else { return nil }
                 switch blocks[index].kind {
-                case .visual, .arch: return index
+                case .visual, .arch, .diagram: return index
                 default: return nil
                 }
             }
@@ -618,6 +620,11 @@ struct PlanTextView: NSViewRepresentable {
             if let arch = textView?.archBlocks {
                 theme.archHeight = { [weak arch] body, ordinal in
                     MainActor.assumeIsolated { arch?.height(body: body, ordinal: ordinal) } ?? 120
+                }
+            }
+            if let diagrams = textView?.diagramBlocks {
+                theme.diagramHeight = { [weak diagrams] source, ordinal in
+                    MainActor.assumeIsolated { diagrams?.height(source: source, ordinal: ordinal) } ?? 180
                 }
             }
             return theme
@@ -757,7 +764,7 @@ struct PlanTextView: NSViewRepresentable {
             guard let textView, let storage = textView.textStorage else { return }
             let visuals = blocks.indices.filter {
                 switch blocks[$0].kind {
-                case .visual, .arch: true
+                case .visual, .arch, .diagram: true
                 default: false
                 }
             }
@@ -1759,6 +1766,7 @@ class PlanNSTextView: NSTextView {
     lazy var visualBlocks = VisualBlockOverlay(view: self)
     /// The architecture viewers, laid over their hidden `fd-arch` source the same way; refreshed by `visualBlocks.refresh()`.
     lazy var archBlocks = ArchBlockOverlay(view: self)
+    lazy var diagramBlocks = DiagramBlockOverlay(view: self)
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
         if let replacementString, !tables.structureEditing, !hasMarkedText() {

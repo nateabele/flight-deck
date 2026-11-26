@@ -534,6 +534,7 @@ final class EditLayerFragment: NSTextLayoutFragment {
         guard let text = paragraphText, text.length > 0 else { return false }
         // A hidden architecture block is laid out and barred the same way.
         return text.attribute(.planVisual, at: 0, effectiveRange: nil) != nil || text.attribute(.planArch, at: 0, effectiveRange: nil) != nil
+            || text.attribute(.planDiagram, at: 0, effectiveRange: nil) != nil
     }
 
     private var ghosts: [(index: Int, ghost: EditGhost)] {
