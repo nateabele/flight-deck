@@ -299,13 +299,15 @@ final class NamedPathsTests: XCTestCase {
 
     func testARequestsDirectoryFlagNamesAFilesParentOnceAndTheSandboxKeepsTheFile() throws {
         let doc = try file(elsewhere.appendingPathComponent("doc.md"))
+        let run = root.appendingPathComponent("runs/seat", isDirectory: true)
         let request = HeadlessRequest(agent: .claude, model: "m", effort: "high", cwd: project,
-                                      readableDirs: [elsewhere], prompt: "P", schemaFile: root.appendingPathComponent("s.json"),
+                                      readableDirs: [elsewhere], prompt: "P", schemaFile: run.appendingPathComponent("schema.json"),
                                       schemaJSON: "{}", resumeSessionID: nil, readableFiles: [doc])
         XCTAssertEqual(request.addDirectories.map(\.path), [elsewhere.path])
         let policy = AgentSandboxPolicy(request)
         XCTAssertEqual(policy.readableFiles, [doc])
-        XCTAssertEqual(policy.readable, [project, elsewhere], "the file is not widened to its folder")
+        // The seat's own schema folder is readable (codex reads `--output-schema`); the named file is not widened.
+        XCTAssertEqual(policy.readable.map(\.path), [project.path, elsewhere.path, run.path], "the file is not widened to its folder")
         XCTAssertEqual(policy.writable, [])
     }
 
