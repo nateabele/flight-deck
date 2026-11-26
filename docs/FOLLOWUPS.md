@@ -5011,3 +5011,18 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   published from these exact bytes (docs/HANDOFF.md, "Releasing the Linux host"), likely under a new
   `MARKETING_VERSION` since the tag exists.
 - **The phone build installed but did not relaunch** (device locked, 2026-11-25 16:5x). Open the app once.
+
+## Plan diagrams, Rounds editing and seat failures (2026-11-25)
+
+- **The phone install of plan diagrams is owed** (master `05f9fea67`). The Mac swap went in at 22:06.
+  Mobile3 did not answer `_remotepairing._tcp` for 30 minutes of retries, so it is probably asleep. Run
+  `./scripts/deploy-phone.sh --release` from master once the phone is awake.
+- **The phone labels a running stage's roles "already ran".** The Rounds lock sends only `locked`, so the
+  phone can't tell running from done. The Mac says "running now". Fixing this needs a field in `WireRoundsLock`.
+- **Gemini is offered in the Rounds editor but cannot run under container or VM confinement.**
+  `AgentSandbox.unconfinableAgents` refuses it before spawn. Each Gemini seat now shows the reason on its row,
+  but the Quarry H2a config still has a Gemini drafter with no fallback. Decide: hide Gemini under those
+  runtimes, or require a fallback.
+- **Thread turns bill what the last round runner resolved** (`accounts.json`), not the project's account
+  for the thread's agent. A thread on an agent no round seat uses runs on that CLI's built-in login.
+- **The larkOS swarm was paused by the 22:06 restart** ("Swarm paused after restart · Resume").
