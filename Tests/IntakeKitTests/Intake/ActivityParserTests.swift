@@ -180,15 +180,103 @@ final class ActivityParserTests: XCTestCase {
         codex.feed(line(["type": "item.updated", "item": ["type": "todo_list", "items": [
             ["text": "Read the CLI", "completed": true], ["text": "Draft the plan", "completed": false],
             ["text": "Check tests", "completed": false]]]]))
-        XCTAssertEqual(codex.activity.steps, ActivitySteps(done: 1, total: 3, current: "Draft the plan"))
+        XCTAssertEqual(codex.activity.steps, ActivitySteps(done: 1, total: 3, current: "Draft the plan", items: [
+            .init(text: "Read the CLI", state: .done), .init(text: "Draft the plan", state: .active),
+            .init(text: "Check tests", state: .pending)]))
 
         var claude = parser(.claude)
         claude.feed(claudeTool("TodoWrite", ["todos": [
             ["content": "Read", "status": "completed", "activeForm": "Reading"],
             ["content": "Plan", "status": "in_progress", "activeForm": "Planning"],
             ["content": "Ship", "status": "pending", "activeForm": "Shipping"]]]))
-        XCTAssertEqual(claude.activity.steps, ActivitySteps(done: 1, total: 3, current: "Planning"))
+        XCTAssertEqual(claude.activity.steps, ActivitySteps(done: 1, total: 3, current: "Planning", items: [
+            .init(text: "Read", state: .done), .init(text: "Plan", state: .active), .init(text: "Ship", state: .pending)]))
         XCTAssertNil(claude.activity.action, "TodoWrite is bookkeeping, not an action")
+        XCTAssertNil(claude.activity.recent, "and not a tick on the rhythm strip either")
+    }
+
+    // MARK: - Files and recent actions
+
+    func testFilesAreDistinctProjectRelativeWithKindsAndNewestLast() {
+        let clock = Clock()
+        var p = parser(.claude, clock: clock)
+        p.feed(claudeTool("Read", ["file_path": "/p/proj/Sources/a.swift"]))
+        clock.advance(1)
+        p.feed(claudeTool("Read", ["file_path": "/tmp/scratch/notes.md"]))
+        clock.advance(1)
+        p.feed(claudeTool("Edit", ["file_path": "/p/proj/Sources/a.swift"]))
+        let files = try! XCTUnwrap(p.activity.files)
+        XCTAssertEqual(files.map(\.path), ["/tmp/scratch/notes.md", "Sources/a.swift"], "a retouch moves a file to the end")
+        XCTAssertEqual(files[1].kinds, [.read, .edit])
+        XCTAssertEqual(files[1].at, clock.now)
+        XCTAssertEqual(p.activity.footprint, ["Sources": 1, "scratch": 1], "footprint is unchanged by retouches")
+    }
+
+    func testFilesAndRecentAreBounded() {
+        var p = parser(.claude)
+        for i in 0..<(ActivityParser.filesLimit + 25) { p.feed(claudeTool("Read", ["file_path": "/p/proj/d/f\(i).swift"])) }
+        XCTAssertEqual(p.activity.files?.count, ActivityParser.filesLimit)
+        XCTAssertEqual(p.activity.files?.first?.path, "d/f25.swift", "the oldest drop")
+        XCTAssertEqual(p.activity.files?.last?.path, "d/f\(ActivityParser.filesLimit + 24).swift")
+        XCTAssertEqual(p.activity.recent?.count, ActivityParser.recentLimit)
+    }
+
+    func testRecentCarriesKindObjectAndDurationUntilTheNextAction() {
+        let clock = Clock()
+        var p = parser(.claude, clock: clock)
+        p.feed(line(["type": "assistant", "message": ["id": "m0", "content": [["type": "thinking", "thinking": "Weighing options."]]]]))
+        clock.advance(3)
+        p.feed(claudeTool("Read", ["file_path": "/p/proj/a.swift"]))
+        clock.advance(5)
+        p.feed(claudeTool("Grep", ["pattern": "foo"]))
+        clock.advance(2)
+        p.feed(claudeTool("Bash", ["command": "swift build"]))
+        clock.advance(1)
+        p.feed(claudeTool("Edit", ["file_path": "/p/proj/a.swift"]))
+        p.feed(claudeTool("WebFetch", ["url": "https://x.dev"]))
+        let recent = try! XCTUnwrap(p.activity.recent)
+        XCTAssertEqual(recent.map(\.kind), [.think, .read, .search, .run, .edit, .other])
+        XCTAssertEqual(recent.map(\.object), [nil, "a.swift", "\"foo\"", "swift build", "a.swift", "https://x.dev"])
+        XCTAssertEqual(recent.map(\.duration), [3, 5, 2, 1, 0, nil])
+    }
+
+    func testAThinkingRunIsOneTick() {
+        var p = parser(.gemini)
+        for delta in ["Let me ", "look at ", "the code."] {
+            p.feed(line(["event": "step_update", "step_update": ["step_type": "agent_response", "text_delta": delta]]))
+        }
+        XCTAssertEqual(p.activity.recent?.map(\.kind), [.think])
+    }
+
+    func testCodexChecklistFileChangesAndCommandsFeedTheSameLists() {
+        var p = parser(.codex)
+        p.feed(line(["type": "item.started", "item": ["type": "command_execution", "command": "/bin/zsh -lc \"cat README.md\""]]))
+        p.feed(line(["type": "item.started", "item": ["type": "file_change", "changes": [["path": "/p/proj/x/y.swift", "kind": "update"]]]]))
+        p.feed(line(["type": "item.completed", "item": ["type": "reasoning", "text": "**Plan the edit**"]]))
+        XCTAssertEqual(p.activity.files?.map(\.path), ["README.md", "x/y.swift"])
+        XCTAssertEqual(p.activity.files?.map(\.kinds), [[.read], [.edit]])
+        XCTAssertEqual(p.activity.recent?.map(\.kind), [.read, .edit, .think])
+    }
+
+    func testAnOlderActivityJSONDecodes() throws {
+        let old = """
+        {"harness":"codex","footprint":{"Sources":2},"steps":{"done":1,"total":3,"current":"Draft"},
+         "startedAt":0,"finished":false}
+        """
+        let decoded = try JSONDecoder().decode(SeatActivity.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.files)
+        XCTAssertNil(decoded.recent)
+        XCTAssertEqual(decoded.steps, ActivitySteps(done: 1, total: 3, current: "Draft"))
+        XCTAssertEqual(decoded.footprint, ["Sources": 2])
+    }
+
+    func testFilesRecentAndItemsRoundTripThroughJSON() throws {
+        var p = parser(.claude)
+        p.feed(claudeTool("Read", ["file_path": "/p/proj/a.swift"]))
+        p.feed(claudeTool("TodoWrite", ["todos": [["content": "Read", "status": "in_progress", "activeForm": "Reading"]]]))
+        let decoded = try JSONDecoder().decode(SeatActivity.self, from: JSONEncoder().encode(p.activity))
+        XCTAssertEqual(decoded, p.activity)
+        XCTAssertEqual(decoded.steps?.items.first?.state, .active)
     }
 
     // MARK: - Rate limit, errors, garbage
