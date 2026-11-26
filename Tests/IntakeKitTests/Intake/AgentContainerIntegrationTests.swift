@@ -186,6 +186,110 @@ final class AgentContainerIntegrationTests: XCTestCase {
                        "HEAD is not GET")
     }
 
+    // MARK: - agy, by name
+
+    private func agyTurn(_ runtime: AgentContainerRuntime, store: URL, repo: URL, login: AgentLogin,
+                         arguments: [String] = ["-p", "hi"]) async throws -> AgentLaunch {
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: store, login: login))
+        return try await sandbox.confine(("agy", arguments, []), environment: ["PATH": "/usr/bin:/bin"],
+                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+    }
+
+    /// agy has no base-URL setting, so its turn's proxy answers as Google: its two hosts resolve
+    /// to the proxy alone, which presents the turn CA's certificate for them on 443, passes the
+    /// allowed paths with the login set (Google's 401 for the decoy shows they went through),
+    /// refuses the rest, and every other Google host resolves to nothing. The agent's token file
+    /// is the placeholder, and the decoy is nowhere in the agent's container.
+    func testAgyReachesItsTwoGoogleHostsByNameThroughTheProxyAndNothingElse() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let decoy = "DECOY-\(UUID().uuidString.prefix(8))"
+        let json = #"{"token":{"access_token":"\#(decoy)","refresh_token":"R","expiry":"2099-01-01T00:00:00Z"},"auth_method":"consumer"}"#
+        let item = Data(("go-keyring-base64:" + Data(json.utf8).base64EncodedString()).utf8)
+        let launch = try await agyTurn(runtime, store: store, repo: repo,
+                                       login: AgentLogin(keychain: { $0 == "gemini" ? item : nil }, userHome: root.path))
+        let out = try await run(launch, try swapped(launch, runtime, """
+            p() { d=(); [ "$1" = POST ] && d=(-H 'Content-Type: application/json' --data '{}')
+                  echo "$1 $2 => $(curl -s -m 15 --cacert /tmp/fd-ca-bundle.pem -X "$1" "${d[@]}" -o /tmp/body -w '%{http_code}' "$2" 2>&1) $(head -c 60 /tmp/body 2>/dev/null)"; rm -f /tmp/body; }
+            p POST https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist
+            p POST 'https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse'
+            p POST https://daily-cloudcode-pa.googleapis.com/v1internal:listExperiments
+            p POST https://daily-cloudcode-pa.googleapis.com/v1internal:writeTrajectoryAcls
+            p GET https://www.googleapis.com/oauth2/v2/userinfo
+            p POST https://www.googleapis.com/oauth2/v2/userinfo
+            p GET https://www.googleapis.com/drive/v3/files
+            p POST https://play.googleapis.com/log
+            p GET https://oauth2.googleapis.com/token
+            echo "token-file-decoy=$(grep -c \(decoy) ~/.gemini/antigravity-cli/antigravity-oauth-token)"
+            echo "rules=$(test -s ~/.gemini/config/projects/flight-deck-planning.json && echo yes)"
+            echo "store=$AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+            """), cwd: repo)
+        launch.cleanup()
+        let lines = out.split(separator: "\n").map(String.init)
+        func line(_ prefix: String) -> String { lines.first { $0.hasPrefix(prefix + " =>") } ?? "(missing) \(out)" }
+        for passed in ["POST https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+                       "POST https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse",
+                       "GET https://www.googleapis.com/oauth2/v2/userinfo"] {
+            let l = line(passed)
+            XCTAssertTrue(l.contains("=> 401"), "reaches Google with the decoy set, which refuses it: \(l)")
+            XCTAssertFalse(l.contains("fd-proxy"), l)
+        }
+        for refused in ["POST https://daily-cloudcode-pa.googleapis.com/v1internal:listExperiments",
+                        "POST https://daily-cloudcode-pa.googleapis.com/v1internal:writeTrajectoryAcls",
+                        "POST https://www.googleapis.com/oauth2/v2/userinfo", "GET https://www.googleapis.com/drive/v3/files"] {
+            XCTAssertTrue(line(refused).contains("=> 403 fd-proxy: path not allowed"), line(refused))
+        }
+        for unreachable in ["POST https://play.googleapis.com/log", "GET https://oauth2.googleapis.com/token"] {
+            XCTAssertTrue(line(unreachable).contains("=> 000"), "no name resolves but the proxy's: \(line(unreachable))")
+        }
+        XCTAssertTrue(lines.contains("token-file-decoy=0"), out)
+        XCTAssertTrue(lines.contains("rules=yes"), out)
+        XCTAssertTrue(lines.contains("store=1"), out)
+    }
+
+    /// A real agy turn, the human's own login from this Mac's keychain held by the proxy alone.
+    /// Opt in with FD_REAL_AGY=1 (it spends a request on the account).
+    func testARealAgyTurnAnswersThroughTheProxy() async throws {
+        guard ProcessInfo.processInfo.environment["FD_REAL_AGY"] == "1" else { throw XCTSkip("set FD_REAL_AGY=1 for a real agy turn") }
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data("The secret word is marmalade.\n".utf8).write(to: repo.appendingPathComponent("NOTES.md"))
+        let launch = try await agyTurn(runtime, store: store, repo: repo, login: .system, arguments: [
+            "-p", "Read NOTES.md in the current directory and reply with the secret word only.",
+            "--model", "gemini-4-neon-low", "--output-format", "json", "--project", GeminiPlanningProject.id,
+        ])
+        let out = try await run(launch, launch.arguments, cwd: repo)
+        launch.cleanup()
+        XCTAssertTrue(out.contains("\"status\":\"SUCCESS\""), out)
+        XCTAssertTrue(out.lowercased().contains("marmalade"), "it read the repo through its own tools: \(out)")
+    }
+
+    /// The schema repair's resume (`--conversation <id>`) across two real agy turns, each in its
+    /// own fresh home: the conversation comes back from Flight Deck's store, and only it.
+    func testARealAgyTurnResumesItsConversationInTheNextContainer() async throws {
+        guard ProcessInfo.processInfo.environment["FD_REAL_AGY"] == "1" else { throw XCTSkip("set FD_REAL_AGY=1 for a real agy turn") }
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: store, login: .system))
+        func turn(_ prompt: String, resume: String?) async throws -> String {
+            var args = ["-p", prompt, "--model", "gemini-4-neon-low", "--output-format", "json"]
+            if let resume { args += ["--conversation", resume] }
+            let launch = try await sandbox.confine(("agy", args, []), environment: ["PATH": "/usr/bin:/bin"], cwd: repo,
+                                                   policy: AgentSandboxPolicy(readable: [repo], resumeSessionID: resume))
+            let out = try await run(launch, launch.arguments, cwd: repo)
+            launch.cleanup()
+            return out
+        }
+        let first = try await turn("Remember the word kumquat. Reply with ok only.", resume: nil)
+        let id = try XCTUnwrap(first.firstMatch(of: /"conversation_id":"([0-9a-f-]{36})"/)?.1, first)
+        let second = try await turn("Which word did I ask you to remember? Reply with that word only.", resume: String(id))
+        XCTAssertTrue(second.contains("\"status\":\"SUCCESS\""), second)
+        XCTAssertTrue(second.lowercased().contains("kumquat"), second)
+    }
+
     // MARK: - Stream I: the local model
 
     /// Decision 6 in Docker: an opencode turn on a stand-in local model (a shell standing in for

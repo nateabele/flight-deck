@@ -24,23 +24,40 @@ public struct AgentProxyPlan: Sendable, Equatable {
     /// `opencode`). Then `upstream` is its address, `token` is nil, and the proxy speaks plain HTTP
     /// (or TLS, as the base URL says) to its port. Nil for every hosted API.
     public var local: AgentLocalUpstream?
+    /// Hosts besides `upstream` the same login goes to, each with its own allow-list. agy alone:
+    /// its sign-in check reads the account from `www.googleapis.com` (measured 2026-11-26: a turn
+    /// with that refused ends "Eligibility check failed: … 401").
+    public var otherHosts: [AgentProxyHost]
+    /// The CLI reaches its hosts by their own names, for a CLI with no base-URL setting (agy). The
+    /// proxy answers to each host's name on the turn's network, on 443 as well as 8443, with a
+    /// certificate from its per-turn CA naming them; the agent trusts that CA (`SSL_CERT_FILE`).
+    /// Every other name still resolves to nothing.
+    public var byName: Bool
 
     public init(upstream: String, token: String?, environment: [String: String] = [:], arguments: [String] = [],
                 placeholders: [String: Data] = [:], allowedPaths: [String] = [], upgradePaths: [String] = [],
-                local: AgentLocalUpstream? = nil) {
+                local: AgentLocalUpstream? = nil, otherHosts: [AgentProxyHost] = [], byName: Bool = false) {
         self.upstream = upstream; self.token = token; self.environment = environment
         self.arguments = arguments; self.placeholders = placeholders; self.allowedPaths = allowedPaths
-        self.upgradePaths = upgradePaths; self.local = local
+        self.upgradePaths = upgradePaths; self.local = local; self.otherHosts = otherHosts; self.byName = byName
     }
 
     public static func == (a: Self, b: Self) -> Bool {
         a.upstream == b.upstream && a.token == b.token && a.environment == b.environment && a.arguments == b.arguments
             && a.placeholders == b.placeholders && a.allowedPaths == b.allowedPaths && a.upgradePaths == b.upgradePaths
-            && a.local == b.local
+            && a.local == b.local && a.otherHosts == b.otherHosts && a.byName == b.byName
     }
 
-    /// The proxy's input files: `token` (0600) and `upstream` (`<host> bearer|none`), in a 0700
-    /// folder that `fd-proxy-init` empties as it starts.
+    /// The names the proxy joins the turn's network as: `fd-proxy`, and each host when the CLI
+    /// reaches them by name.
+    public var networkAliases: [String] {
+        ["fd-proxy"] + (byName ? [upstream] + otherHosts.map(\.host) : [])
+    }
+
+    /// The proxy's input files: `token` (0600) and `upstream`, in a 0700 folder that
+    /// `fd-proxy-init` empties as it starts. `upstream` is `<host> bearer|none` and its `allow`
+    /// lines, then a `host <name>` line and its `allow` lines for each other host, and `byname`
+    /// when the CLI reaches the hosts by name.
     func write(into folder: URL) throws(AgentContainerError) {
         guard mkdir(folder.path, 0o700) == 0 else { throw .unavailable("could not make the login folder: errno \(errno)") }
         if let token {
@@ -48,11 +65,26 @@ public struct AgentProxyPlan: Sendable, Equatable {
                 throw .unavailable("could not write the login for the proxy")
             }
         }
-        let spec = "\(upstream) \(token == nil ? "none" : "bearer")\n" + allowedPaths.map { "allow \($0)\n" }.joined()
+        let spec = upstreamSpec
         guard SafeFiles.write(Data(spec.utf8), to: folder.appendingPathComponent("upstream").path) else {
             throw .unavailable("could not write the proxy's upstream")
         }
     }
+
+    public var upstreamSpec: String {
+        "\(upstream) \(token == nil ? "none" : "bearer")\n" + allowedPaths.map { "allow \($0)\n" }.joined()
+            + otherHosts.map { "host \($0.host)\n" + $0.allowedPaths.map { "allow \($0)\n" }.joined() }.joined()
+            + (byName ? "byname\n" : "")
+    }
+}
+
+/// Another host a turn's proxy passes to (`AgentProxyPlan.otherHosts`), with the same login.
+public struct AgentProxyHost: Sendable, Equatable {
+    public var host: String
+    /// As `AgentProxyPlan.allowedPaths`: `ANY <regex>` or `GET <regex>`.
+    public var allowedPaths: [String]
+
+    public init(host: String, allowedPaths: [String]) { self.host = host; self.allowedPaths = allowedPaths }
 }
 
 /// Session state for `--resume`, kept by Flight Deck outside every container (review F-2). Each
@@ -86,7 +118,8 @@ public struct AgentSessions: Sendable {
         case .opencode:
             [Root(path: ".local/share/opencode", depth: 1) { ["opencode.db", "opencode.db-wal", "opencode.db-shm"].contains($0) }]
         case .gemini:
-            []
+            // One SQLite file per conversation, named by its id (`--conversation <id>`).
+            [Root(path: ".gemini/antigravity-cli/conversations", depth: 1) { $0.hasSuffix(".db") || $0.hasSuffix(".db-wal") || $0.hasSuffix(".db-shm") }]
         }
     }
 

@@ -26,6 +26,8 @@ extension AgentSessions {
             return stem.count > 36 ? String(stem.suffix(36)) : nil
         }
         if root.path.hasPrefix(".grok/") { return parts.count >= 3 ? parts[1] : nil }
+        // agy: `<conversation id>.db` and its `-wal` and `-shm`.
+        if root.path.hasPrefix(".gemini/") { return name.split(separator: ".").first.map(String.init) }
         return nil
     }
 

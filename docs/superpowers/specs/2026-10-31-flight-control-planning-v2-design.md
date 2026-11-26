@@ -887,6 +887,9 @@ confinement") are the truth. The spike's numbers are in
   not handed over, and the agent is refused until its CLI has refreshed it on the Mac.
 - **F-R6, agy stays refused.** Its in-process `view_file` has no confining setting, and the agy
   process must read its login, so a container does not change C's ruling.
+  *Superseded 2026-11-26 for containers:* agy goes through the proxy by name (F-R9 with Google's own
+  hostnames, `AgentProxyPlan.byName`), so the login its file tools can read is the placeholder.
+  The micro-VM still refuses it.
 - **F-R7, records.** `RunRecord` and `ThreadTurn` gain optional `confinement` and
   `confinementNote`. The Mac thread header shows "in a container" or "sandboxed".
 - **F-R8, lifecycle.** The container is fresh for each turn and removed after it (`--rm`, then

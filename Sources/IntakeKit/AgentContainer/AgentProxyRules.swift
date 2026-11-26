@@ -60,12 +60,12 @@ public struct AgentProxyRules: Sendable {
         for rule in plan.allowedPaths {
             let parts = rule.split(separator: " ", omittingEmptySubsequences: false)
             guard parts.count == 2, let method = Method(rawValue: String(parts[0])),
-                  String(parts[1]).range(of: #"^\^/[\]\[A-Za-z0-9/._()|*+?-]*\$$"#, options: .regularExpression) != nil,
+                  String(parts[1]).range(of: #"^\^/[\]\[A-Za-z0-9/._:()|*+?-]*\$$"#, options: .regularExpression) != nil,
                   (try? NSRegularExpression(pattern: String(parts[1]))) != nil,
                   method != .post || plan.local != nil else { throw .badRule(rule) } // nginx knows ANY and GET alone
             rules.append(Rule(method: method, pattern: String(parts[1])))
         }
-        for pattern in plan.upgradePaths where pattern.range(of: #"^\^/[\]\[A-Za-z0-9/._()|*+?-]*\$$"#, options: .regularExpression) == nil {
+        for pattern in plan.upgradePaths where pattern.range(of: #"^\^/[\]\[A-Za-z0-9/._:()|*+?-]*\$$"#, options: .regularExpression) == nil {
             throw .badRule("upgrade " + pattern)
         }
         upstream = plan.upstream; token = plan.token; self.rules = rules; upgradePatterns = plan.upgradePaths; local = plan.local
