@@ -5014,9 +5014,6 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 
 ## Plan diagrams, Rounds editing and seat failures (2026-11-25)
 
-- **The phone install of plan diagrams is owed** (master `05f9fea67`). The Mac swap went in at 22:06.
-  Mobile3 did not answer `_remotepairing._tcp` for 30 minutes of retries, so it is probably asleep. Run
-  `./scripts/deploy-phone.sh --release` from master once the phone is awake.
 - **The phone labels a running stage's roles "already ran".** The Rounds lock sends only `locked`, so the
   phone can't tell running from done. The Mac says "running now". Fixing this needs a field in `WireRoundsLock`.
 - **Gemini is offered in the Rounds editor but cannot run under container or VM confinement.**
