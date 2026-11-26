@@ -604,6 +604,8 @@ struct PlanSegmentView: View {
             }
         case .arch(let body):
             ArchBlockCard(body: body, archTasks: archTasks)
+        case .diagram(let diagram):
+            DiagramBlockCard(diagram: diagram)
         }
     }
 }
@@ -620,8 +622,10 @@ enum PlanReaderStyle {
     ///
     /// `visuals` is the gate (`visualsAllowed`): closed, an `fd-visual` fence is the plain code
     /// block old plans showed; open, it is a `.visual` segment.
+    /// Inline diagrams are always drawn: the phone draws them itself from the bundled, hash-checked
+    /// library, so no Mac has to say it serves them.
     static func segments(of blockText: String, visuals: Bool = false, arch: Bool = false) -> [TimelineSegment] {
-        TimelineSegmenter.segments(of: blockText, visuals: visuals, arch: arch)
+        TimelineSegmenter.segments(of: blockText, visuals: visuals, arch: arch, diagrams: true)
     }
 
     /// Whether the reader draws `fd-arch` fences as the architecture viewer: only a Mac whose detail
