@@ -83,14 +83,14 @@ final class IntakeSteerCommandServiceTests: XCTestCase {
         guard case .err(_, let removeCode, _) = gone else { return XCTFail("expected err, got \(gone)") }
         XCTAssertEqual(removeCode, "note_consumed")
 
-        // The editor's two commands reach the same service: a round is in flight, so the Mac
-        // refuses a save with its own sentence, and a start for an intake already shaping.
+        // The editor's two commands reach the same service: refine is in flight, so the Mac
+        // refuses a change to it with its own sentence, and a start for an intake already shaping.
         let rounds = WireIntakeDetailFixture.config
         var edited = rounds
-        edited.polishCap = 1
+        edited.refinementCap += 1
         let tooBusy = try await send(.intakeRounds(id: i.id, token: UUID(), config: edited, base: rounds))
         guard case .err(_, let busyCode, _) = tooBusy else { return XCTFail("expected err, got \(tooBusy)") }
-        XCTAssertEqual(busyCode, RoundsRefusal.prefix + "Pause to change agents.")
+        XCTAssertEqual(busyCode, RoundsRefusal.prefix + "Refinement is running now, so its rounds can't change.")
         let started = try await send(.intakeStart(id: i.id, token: UUID(), preset: "sketch", config: rounds, base: rounds))
         guard case .err(_, let startCode, _) = started else { return XCTFail("expected err, got \(started)") }
         XCTAssertEqual(startCode, "intake_moved_on")

@@ -237,10 +237,11 @@ enum DetailLayout {
     }
 
     /// Whether the Rounds editor takes edits. Before shaping it edits the config `beginShaping`
-    /// will start with. While shaping, only when nothing runs the tape — no live runner, no play
-    /// still starting, and a status that isn't running: the runner reads the config once per
-    /// start, so an edit landing under a live one would change nothing it runs, and would be
-    /// silently undone in effect. `IntakeService.saveRoundConfig` refuses on the same rule.
+    /// will start with. While shaping, also while a round runs: the runner reads the config before
+    /// each round, so an edit applies from the next one, and what it may change is
+    /// `ShapingEdit`'s to say — the stage running now is locked with the stages done, every later
+    /// one stays open. Only a tape that reached review is past editing here.
+    /// `IntakeService.saveRoundConfig` refuses on the same rule.
     enum RoundsEditing: Equatable { case editable, readOnly }
 
     static func roundsEditing(state: IntakeState, status: RunnerStatus, runnerLive: Bool, starting: Bool) -> RoundsEditing {
@@ -248,8 +249,8 @@ enum DetailLayout {
         case .awaitingChoice, .parked: .editable
         case .shaping:
             switch status {
-            case .paused, .stopped, .failed, .idle: runnerLive || starting ? .readOnly : .editable
-            case .running, .reachedReview: .readOnly
+            case .paused, .stopped, .failed, .idle, .running: .editable
+            case .reachedReview: .readOnly
             }
         case .triaging, .needsAnswers, .review, .releasing, .released, .partiallyReleased, .failed, .interrupted,
              .discarded:

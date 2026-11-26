@@ -469,6 +469,27 @@ final class IntakeRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.checkpointDirectory(1).path))
     }
 
+    /// The Rounds editor saves later stages while a round runs: the runner reads the config
+    /// again before each round, so the reviewer saved during draft is the one refine runs.
+    func testAConfigSavedMidRoundIsWhatTheNextRoundRuns() async throws {
+        let gate = Gate()
+        let commands = AsyncScriptedRunner { call in
+            if call.role == "drafter" { try await gate.wait() }
+            return Self.answer(call)
+        }
+        _ = try store.appendCommand(.toReview)
+        let run = Task { await runner(commands).run() }
+        try await eventually("the draft round to start") { gate.entered == 1 }
+        var edited = try XCTUnwrap(intake)
+        edited.roundConfig?.reviewer = Slot(ModelChoice(agent: .codex, model: "Z", effort: "low"))
+        try IntakeStore(root: intakes).save(edited)
+        gate.open()
+        _ = await run.value
+
+        XCTAssertEqual(commands.calls("drafter").count, 1)
+        XCTAssertEqual(commands.calls("reviewer").first?.model, "Z", "refine ran the reviewer saved while draft ran")
+    }
+
     /// Intake 2F3E8975: a codex drafter failed, the human stopped the round, and the failure was
     /// lost with it. The runner reads what had failed off the round's runs before letting it go;
     /// the seat the stop itself killed is not a failure.
