@@ -809,8 +809,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Landscape is listed so the system allows it; the app answers portrait everywhere but
+        # Flight Control's plan view (`OrientationGate`).
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # The camera is for one thing only, and the string says so — a vague reason is what
         # gets an app rejected and, worse, what makes a user decline.
         NSCameraUsageDescription: Flight Deck scans the pairing code shown on your Mac.
