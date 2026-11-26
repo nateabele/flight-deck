@@ -10,18 +10,57 @@ import Foundation
 /// Measured (scripts/agent-proxy-spike.sh, 2026-11-04): claude, codex and grok answer that way
 /// with no route to the internet; codex only over HTTPS (the proxy's per-turn CA).
 public struct AgentLogin: Sendable {
-    /// The keychain item's secret for a service name, or nil. Claude alone keeps its login there.
+    /// The keychain item's secret for a service name, or nil. Claude and agy keep their logins there.
     let keychain: @Sendable (String) -> Data?
     let now: @Sendable () -> Date
     /// The CLI's home on the Mac when no variable names it.
     let userHome: String
+    /// Has the agent's own CLI on the Mac refresh its login, given the turn's environment. agy
+    /// alone: its Google access token lives an hour, so one is usually short of `minimumLife`.
+    let refresh: @Sendable (AgentID, [String: String]) -> Void
 
     public init(keychain: @escaping @Sendable (String) -> Data?, now: @escaping @Sendable () -> Date = Date.init,
-                userHome: String = AgentSandbox.accountHome.path) {
-        self.keychain = keychain; self.now = now; self.userHome = userHome
+                userHome: String = AgentSandbox.accountHome.path,
+                refresh: @escaping @Sendable (AgentID, [String: String]) -> Void = { _, _ in }) {
+        self.keychain = keychain; self.now = now; self.userHome = userHome; self.refresh = refresh
     }
 
-    public static let system = AgentLogin(keychain: AgentLogin.readKeychain)
+    public static let system = AgentLogin(keychain: AgentLogin.readKeychain, refresh: AgentLogin.refreshOnMac)
+
+    /// agy's keychain item (go-keyring's): service `gemini`, account `antigravity`, its secret
+    /// `go-keyring-base64:` and the base64 of `{"token":{access_token, refresh_token, expiry, …},
+    /// "auth_method", "id_token_email"}` (read 2026-11-26, agy 1.5.17).
+    public static let geminiService = "gemini"
+    /// Where agy on Linux keeps the same JSON when there is no D-Bus session (a container),
+    /// relative to the home (traced 2026-11-26, agy 1.5.0).
+    public static let geminiTokenFile = ".gemini/antigravity-cli/antigravity-oauth-token"
+
+    /// agy's hosts and paths, measured 2026-11-26 (agy 1.5.0, a real turn and its sign-in check,
+    /// each path refused in turn until the turn failed): the Cloud Code API's set-up, model list
+    /// and streamed generation, and the account's user info on `www.googleapis.com`. Its
+    /// telemetry (`play.googleapis.com/log`), experiments (`listExperiments`), trajectory sharing
+    /// (`writeTrajectoryAcls`), AI Code config, quota summary and profile picture are refused or
+    /// unresolvable, and it still answers.
+    public static let geminiUpstream = "daily-cloudcode-pa.googleapis.com"
+    public static let geminiAccountHost = "www.googleapis.com"
+    public static let geminiAccountPaths = ["GET ^/oauth2/v2/userinfo$"]
+
+    /// `agy models` on the Mac, which refreshes an expired or expiring token in its keychain item
+    /// and lists the models: no model turn, nothing written but agy's own state. Signed out it
+    /// exits 1 without starting a sign-in (`GeminiProfile.signInCheck`, probed).
+    @Sendable public static func refreshOnMac(_ agent: AgentID, environment: [String: String]) {
+        guard agent == .gemini else { return }
+        // agy's installer puts it in ~/.local/bin, which a launched app's PATH may lack.
+        let path = [environment["PATH"], ProcessInfo.processInfo.environment["PATH"], AgentSandbox.accountHome.path + "/.local/bin"]
+            .compactMap { $0 }.joined(separator: ":")
+        let found = path.split(separator: ":").map { "\($0)/\(GeminiProfile().binaryName)" }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        guard let agy = found else { return }
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = path
+        env["HOME"] = AgentSandbox.accountHome.path
+        _ = AgentContainerRuntime.bounded(agy, ["models"], environment: env, timeout: 60)
+    }
 
     /// A login whose access token ends sooner than this is not handed to the proxy, which cannot
     /// refresh it: the agent is refused until its CLI has refreshed it on the Mac.
@@ -47,6 +86,7 @@ public struct AgentLogin: Sendable {
         .codex: ["ANY ^/backend-api/codex/responses$", "ANY ^/backend-api/codex/models$", "GET ^/backend-api/wham/accounts/check$"],
         .grok: ["ANY ^/v1/responses$", "ANY ^/v1/models$", "ANY ^/v1/settings$"],
         .opencode: ["ANY ^/zen/v1/chat/completions$", "ANY ^/zen/v1/responses$"],
+        .gemini: ["ANY ^/v1internal:(loadCodeAssist|fetchAvailableModels|fetchUserInfo|fetchAdminControls|streamGenerateContent)$"],
     ]
 
     /// Review H-1: where each CLI opens a WebSocket through the proxy. Codex alone, on its
@@ -149,8 +189,46 @@ public struct AgentLogin: Sendable {
                                                 "OPENCODE_DISABLE_LSP_DOWNLOAD": "1", "OPENCODE_DISABLE_SHARE": "1"],
                                   allowedPaths: Self.allowedPaths[.opencode] ?? [])
         case .gemini:
-            throw .loginUnavailable(agent, "agy can't go through Flight Deck's login proxy")
+            func read() throws(AgentContainerError) -> Data {
+                guard let item = keychain(Self.geminiService) else { throw .loginUnavailable(agent, "no keychain login (\(Self.geminiService))") }
+                guard let login = Self.goKeyring(item) else { throw .loginUnavailable(agent, "its keychain login isn't readable") }
+                return login
+            }
+            let login: Data
+            do { login = try Self.withoutRefresh(agent, try read(), now: now()) }
+            catch {
+                // An hour-long token is usually short of `minimumLife`: agy refreshes it on the Mac.
+                refresh(agent, environment)
+                login = try Self.withoutRefresh(agent, try read(), now: now())
+            }
+            var object = try Self.object(agent, login)
+            guard var tokenShape = object["token"] as? [String: Any], let token = tokenShape["access_token"] as? String else {
+                throw .loginUnavailable(agent, "its login holds no access token")
+            }
+            tokenShape["access_token"] = Self.placeholder
+            tokenShape["refresh_token"] = Self.placeholder
+            tokenShape["expiry"] = "2100-01-01T00:00:00Z"
+            tokenShape["expires_in"] = Int(Int32.max)
+            object["token"] = tokenShape
+            // No base-URL setting: agy reaches Google by name, and the proxy answers as Google
+            // with its per-turn CA (`byName`). The token file is forced: a container has no
+            // D-Bus, and the variable keeps it so if one ever does.
+            return AgentProxyPlan(upstream: Self.geminiUpstream, token: token,
+                                  environment: ["SSL_CERT_FILE": "/tmp/fd-ca-bundle.pem", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"],
+                                  placeholders: [Self.geminiTokenFile: json(object),
+                                                 ".gemini/config/projects/\(GeminiPlanningProject.id).json": GeminiPlanningProject.fileContents()],
+                                  allowedPaths: Self.allowedPaths[.gemini] ?? [],
+                                  otherHosts: [AgentProxyHost(host: Self.geminiAccountHost, allowedPaths: Self.geminiAccountPaths)],
+                                  byName: true)
         }
+    }
+
+    /// go-keyring's secret, `go-keyring-base64:<base64>` (or the plain text it stores as itself).
+    static func goKeyring(_ item: Data) -> Data? {
+        let text = String(decoding: item, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "go-keyring-base64:"
+        guard text.hasPrefix(prefix) else { return text.hasPrefix("{") ? Data(text.utf8) : nil }
+        return Data(base64Encoded: String(text.dropFirst(prefix.count)))
     }
 
     /// Stream I: an opencode turn on the user's local model. The proxy's upstream is the base URL

@@ -129,7 +129,8 @@ $ipt -A OUTPUT -o lo -j ACCEPT || fail "could not allow loopback"
 if [ -z "${FD_NO_PROXY:-}" ]; then
   proxy=$(getent ahostsv4 fd-proxy | awk '{ print $1; exit }')
   [ -n "$proxy" ] || fail "the turn's proxy is not on this network"
-  $ipt -A OUTPUT -d "$proxy" -p tcp -m multiport --dports 8080,8443 -j ACCEPT || fail "could not allow the proxy"
+  # 443: a CLI that reaches its hosts by name (agy, `byname`), which the proxy serves as 8443.
+  $ipt -A OUTPUT -d "$proxy" -p tcp -m multiport --dports 443,8080,8443 -j ACCEPT || fail "could not allow the proxy"
 fi
 $ipt -P OUTPUT DROP || fail "could not close the network"
 if /usr/sbin/ip6tables -L >/dev/null 2>&1; then /usr/sbin/ip6tables -A OUTPUT -o lo -j ACCEPT && /usr/sbin/ip6tables -P OUTPUT DROP || fail "could not drop IPv6"; fi
@@ -198,40 +199,65 @@ fi
 umask 077
 mkdir -p /run/fd-proxy
 cd /run/fd-proxy
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Flight Deck agent proxy" -keyout ca.key -out ca.pem \
-  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign >/dev/null 2>&1 || fail "no CA"
-openssl req -newkey rsa:2048 -nodes -subj "/CN=fd-proxy" -keyout tls.key -out tls.csr >/dev/null 2>&1 || fail "no key"
-printf 'subjectAltName=DNS:fd-proxy\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > tls.ext
-openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.pem >/dev/null 2>&1 || fail "no certificate"
-rm -f ca.key tls.csr tls.ext ca.srl
-install -m 0644 ca.pem /run/fd-tls/ca.pem || fail "could not publish the CA"
 # /run/fd-login/upstream: a first line `<host> <auth>`, auth `bearer` (the token file's value as
 # a bearer) or `none`, then `allow <regex>` lines (re-review NEW-2): the paths this CLI's turns
 # use. Every other path gets a 403 here, never reaches the host, and is logged by method and path
-# alone. One upstream host per proxy: the agent reaches that host and no other.
+# alone. A `host <name>` line starts another host the same login goes to, with its own `allow`
+# lines (agy's account check). `byname`: the CLI has no base-URL setting and reaches its hosts by
+# their own names (agy), so the certificate names them and 443 is served as 8443 is. The agent
+# reaches these hosts and no other.
 [ -f /run/fd-login/upstream ] || fail "no upstream"
 token=""
 [ -f /run/fd-login/token ] && token=$(cat /run/fd-login/token)
 rm -f /run/fd-login/token
 [[ "$token" =~ ^[A-Za-z0-9._~+/=-]*$ ]] || fail "the login has characters a header cannot carry"
 ns=$(echo $resolvers | awk '{ print $1 }')
-{ read -r host auth; mapfile -t rules; } < /run/fd-login/upstream
+{ read -r host auth; mapfile -t lines; } < /run/fd-login/upstream
 [[ "$host" =~ ^[a-z0-9.-]+$ ]] || fail "bad upstream"
-[ "${#rules[@]}" -gt 0 ] || fail "no allowed paths"
-{
-  echo 'worker_processes 1; pid /tmp/nginx.pid; error_log stderr crit;'
-  echo 'events {}'
-  echo 'http {'
-  echo '  access_log off; server_tokens off; client_max_body_size 64m;'
-  echo '  log_format fd_refused "fd-proxy refused $request_method $uri";'
-  echo '  client_body_temp_path /tmp/cb; proxy_temp_path /tmp/pt; fastcgi_temp_path /tmp/f; uwsgi_temp_path /tmp/u; scgi_temp_path /tmp/s;'
-  echo "  resolver $ns ipv6=off valid=60s;"
-  echo '  map $http_upgrade $fd_connection { default upgrade; "" close; }'
+case "$auth" in bearer) [ -n "$token" ] || fail "no token" ;; none) ;; *) fail "bad auth" ;; esac
+hosts=("$host"); rules=(""); byname=0
+for line in "${lines[@]}"; do
+  case "$line" in
+    "host "*) h=${line#host }; [[ "$h" =~ ^[a-z0-9.-]+$ ]] || fail "bad upstream"; hosts+=("$h"); rules+=("") ;;
+    byname) byname=1 ;;
+    "allow "*) rules[$(( ${#hosts[@]} - 1 ))]+="$line"$'\n' ;;
+    *) fail "bad upstream line" ;;
+  esac
+done
+for r in "${rules[@]}"; do [ -n "$r" ] || fail "no allowed paths"; done
+san="DNS:fd-proxy"; addrs=()
+if [ "$byname" = 1 ]; then
+  # The proxy is about to answer to these names on the agent's network, where the runtime's DNS
+  # would then give its own address for them: each is resolved now, before Flight Deck joins it to
+  # that network (it waits for the CA below), and that address is the one it passes to.
+  for h in "${hosts[@]}"; do
+    san="$san,DNS:$h"
+    a=$(getent ahostsv4 "$h" | awk '{ print $1; exit }')
+    [[ "$a" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail "could not resolve $h"
+    addrs+=("$a")
+  done
+  $ipt -t nat -A PREROUTING -p tcp --dport 443 -j REDIRECT --to-ports 8443 || fail "could not serve 443"
+fi
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Flight Deck agent proxy" -keyout ca.key -out ca.pem \
+  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign >/dev/null 2>&1 || fail "no CA"
+openssl req -newkey rsa:2048 -nodes -subj "/CN=fd-proxy" -keyout tls.key -out tls.csr >/dev/null 2>&1 || fail "no key"
+printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$san" > tls.ext
+openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.pem >/dev/null 2>&1 || fail "no certificate"
+rm -f ca.key tls.csr tls.ext ca.srl
+# One server per host, the first the default (`fd-proxy`, and any name nothing else claims).
+server() {
+  local h=$1 first=$2 up=${4:-$1} rule
   echo "  server {"
-  echo "    listen 8080; listen 8443 ssl; ssl_certificate /run/fd-proxy/tls.pem; ssl_certificate_key /run/fd-proxy/tls.key;"
-  for rule in "${rules[@]}"; do
+  if [ "$first" = 1 ]; then
+    echo "    listen 8080 default_server; listen 8443 ssl default_server;"
+  else
+    echo "    listen 8080; listen 8443 ssl; server_name $h;"
+  fi
+  echo "    ssl_certificate /run/fd-proxy/tls.pem; ssl_certificate_key /run/fd-proxy/tls.key;"
+  while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
     # `allow ANY <regex>`, or `allow GET <regex>`: GET alone and no query string (F-R18).
-    [[ "$rule" =~ ^allow\ (ANY|GET)\ (\^/[][A-Za-z0-9/._()|*+?-]*\$)$ ]] || fail "bad allowed path"
+    [[ "$rule" =~ ^allow\ (ANY|GET)\ (\^/[][A-Za-z0-9/._:()|*+?-]*\$)$ ]] || fail "bad allowed path"
     echo "    location ~ \"${BASH_REMATCH[2]}\" {"
     if [ "${BASH_REMATCH[1]}" = GET ]; then
       echo "      set \$fd_refuse 0; access_log /run/fd-proxy/refused fd_refused if=\$fd_refuse;"
@@ -241,25 +267,37 @@ ns=$(echo $resolvers | awk '{ print $1 }')
     # Re-review 2, H-1: send the path that was checked. With a variable and no URI, nginx would
     # pass the agent's raw request line (`/x/../v1/messages`, `//v1/messages`), which only
     # normalised to the allowed `$uri`; `$uri` is that allowed path itself.
-    echo "      set \$fd_up $host; proxy_pass https://\$fd_up\$uri\$is_args\$args;"
-    echo "      proxy_ssl_server_name on; proxy_ssl_name $host; proxy_ssl_verify on; proxy_ssl_verify_depth 4;"
+    echo "      set \$fd_up $up; proxy_pass https://\$fd_up\$uri\$is_args\$args;"
+    echo "      proxy_ssl_server_name on; proxy_ssl_name $h; proxy_ssl_verify on; proxy_ssl_verify_depth 4;"
     echo "      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"
-    echo "      proxy_http_version 1.1; proxy_set_header Host $host;"
+    echo "      proxy_http_version 1.1; proxy_set_header Host $h;"
     echo "      proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection \$fd_connection;"
-    case "$auth" in
-      bearer) [ -n "$token" ] || fail "no token"; echo "      proxy_set_header Authorization \"Bearer $token\";" ;;
-      none) echo "      proxy_set_header Authorization \"\";" ;;
-      *) fail "bad auth" ;;
-    esac
+    if [ "$auth" = bearer ]; then
+      echo "      proxy_set_header Authorization \"Bearer $token\";"
+    else
+      echo "      proxy_set_header Authorization \"\";"
+    fi
     echo "      proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 3600s; proxy_send_timeout 3600s;"
     echo "    }"
-  done
+  done <<< "$3"
   echo '    location / { access_log /run/fd-proxy/refused fd_refused; default_type text/plain; return 403 "fd-proxy: path not allowed\n"; }'
   echo "  }"
+}
+{
+  echo 'worker_processes 1; pid /tmp/nginx.pid; error_log stderr crit;'
+  echo 'events {}'
+  echo 'http {'
+  echo '  access_log off; server_tokens off; client_max_body_size 64m;'
+  echo '  log_format fd_refused "fd-proxy refused $request_method $host$uri";'
+  echo '  client_body_temp_path /tmp/cb; proxy_temp_path /tmp/pt; fastcgi_temp_path /tmp/f; uwsgi_temp_path /tmp/u; scgi_temp_path /tmp/s;'
+  echo "  resolver $ns ipv6=off valid=60s;"
+  echo '  map $http_upgrade $fd_connection { default upgrade; "" close; }'
+  for i in "${!hosts[@]}"; do server "${hosts[$i]}" $(( i == 0 )) "${rules[$i]}" "${addrs[$i]:-}"; done
   echo '}'
 } > nginx.conf
 unset token
 rm -f /run/fd-login/upstream
+install -m 0644 ca.pem /run/fd-tls/ca.pem || fail "could not publish the CA"
 # nginx, as fd-proxy, cannot open the container's stderr: its refusals go through a FIFO that root
 # copies there, for Flight Deck to read at teardown.
 mkfifo -m 0600 /run/fd-proxy/refused || fail "no refusal log"

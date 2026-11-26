@@ -312,7 +312,71 @@ final class AgentContainerTests: XCTestCase {
             guard case AgentContainerError.loginUnavailable(.claude, _) = error else { return XCTFail("\(error)") }
         }
         XCTAssertThrowsError(try login.stage(.grok, environment: ["GROK_HOME": home.appendingPathComponent(".grok").path], arguments: []))
-        XCTAssertThrowsError(try login.stage(.gemini, environment: [:], arguments: []), "agy can't go through the proxy")
+        XCTAssertThrowsError(try login.stage(.gemini, environment: [:], arguments: [])) { error in
+            guard case AgentContainerError.loginUnavailable(.gemini, let why) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("keychain"), why)
+        }
+    }
+
+    private static func agyItem(access: String, expiry: Date) -> Data {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let json = """
+            {"token":{"access_token":"\(access)","token_type":"Bearer","refresh_token":"DECOY-REFRESH","expiry":"\(formatter.string(from: expiry))","expires_in":3599},"auth_method":"consumer","id_token_email":"me@example.com"}
+            """
+        return Data(("go-keyring-base64:" + Data(json.utf8).base64EncodedString()).utf8)
+    }
+
+    /// agy has no base-URL setting: its turn reaches Google by name through the proxy, the real
+    /// token with the proxy alone, a placeholder token file of the same shape in the agent's home.
+    func testAgyGoesThroughTheProxyByNameWithAPlaceholderTokenFile() throws {
+        let asked = LockedList()
+        let login = AgentLogin(keychain: { service in
+            asked.append(service)
+            return Self.agyItem(access: "DECOY-ACCESS", expiry: Date().addingTimeInterval(55 * 60))
+        }, userHome: home.path)
+        let plan = try login.stage(.gemini, environment: [:], arguments: ["-p", "hi"])
+        XCTAssertEqual(asked.items, ["gemini"])
+        XCTAssertEqual(plan.token, "DECOY-ACCESS")
+        XCTAssertEqual(plan.upstream, "daily-cloudcode-pa.googleapis.com")
+        XCTAssertTrue(plan.byName)
+        XCTAssertEqual(plan.networkAliases, ["fd-proxy", "daily-cloudcode-pa.googleapis.com", "www.googleapis.com"])
+        XCTAssertEqual(plan.otherHosts, [AgentProxyHost(host: "www.googleapis.com", allowedPaths: ["GET ^/oauth2/v2/userinfo$"])])
+        XCTAssertEqual(plan.environment["SSL_CERT_FILE"], "/tmp/fd-ca-bundle.pem")
+        XCTAssertEqual(plan.environment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1")
+        let file = String(decoding: try XCTUnwrap(plan.placeholders[".gemini/antigravity-cli/antigravity-oauth-token"]), as: UTF8.self)
+        XCTAssertFalse(file.contains("DECOY"), file)
+        XCTAssertTrue(file.contains("me@example.com") && file.contains("2100-01-01"), file)
+        XCTAssertNotNil(plan.placeholders[".gemini/config/projects/flight-deck-planning.json"], "the read-only rules go in with it")
+        XCTAssertEqual(plan.upstreamSpec, """
+            daily-cloudcode-pa.googleapis.com bearer
+            allow ANY ^/v1internal:(loadCodeAssist|fetchAvailableModels|fetchUserInfo|fetchAdminControls|streamGenerateContent)$
+            host www.googleapis.com
+            allow GET ^/oauth2/v2/userinfo$
+            byname
+
+            """)
+        XCTAssertNoThrow(try AgentProxyRules(plan), "the rules are ones the proxy accepts")
+    }
+
+    /// An hour-long Google token is usually short of `minimumLife`: agy refreshes it on the Mac
+    /// once, and the fresh one is staged. One still short after that is refused.
+    func testAnExpiringAgyTokenIsRefreshedOnTheMacFirst() throws {
+        let fresh = LockedBox<Bool>()
+        let refreshes = LockedList()
+        let login = AgentLogin(keychain: { _ in
+            fresh.value == true ? Self.agyItem(access: "FRESH", expiry: Date().addingTimeInterval(59 * 60))
+                : Self.agyItem(access: "STALE", expiry: Date().addingTimeInterval(4 * 60))
+        }, userHome: home.path, refresh: { agent, _ in refreshes.append(agent.rawValue); fresh.set(true) })
+        XCTAssertEqual(try login.stage(.gemini, environment: [:], arguments: []).token, "FRESH")
+        XCTAssertEqual(refreshes.items, ["gemini"])
+
+        let stuck = AgentLogin(keychain: { _ in Self.agyItem(access: "STALE", expiry: Date().addingTimeInterval(4 * 60)) },
+                               userHome: home.path, refresh: { _, _ in })
+        XCTAssertThrowsError(try stuck.stage(.gemini, environment: [:], arguments: [])) { error in
+            guard case AgentContainerError.loginUnavailable(.gemini, let why) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("expires"), why)
+        }
     }
 
     /// Re-review NEW-2: each CLI's proxy passes only its inference paths, never the account,
@@ -340,6 +404,12 @@ final class AgentContainerTests: XCTestCase {
         }
         for path in ["/v1/sessions/x/signals", "/v1/traces", "/v1/bundle/archive", "/v1/responses/../sessions/x"] {
             XCTAssertFalse(allows(.grok, path), path)
+        }
+        XCTAssertTrue(allows(.gemini, "/v1internal:streamGenerateContent"))
+        XCTAssertTrue(allows(.gemini, "/v1internal:loadCodeAssist"))
+        for path in ["/v1internal:listExperiments", "/v1internal:writeTrajectoryAcls", "/v1internal:retrieveUserQuotaSummary",
+                     "/v1internal:streamGenerateContentX", "/log", "/v1internal:onboardUser"] {
+            XCTAssertFalse(allows(.gemini, path), path)
         }
         for rules in AgentLogin.allowedPaths.values {
             for rule in rules {

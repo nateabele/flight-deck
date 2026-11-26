@@ -3742,7 +3742,14 @@ none of the Mac's processes.
     placeholder login and is pointed at the proxy: claude by `ANTHROPIC_BASE_URL`, codex by
     `chatgpt_base_url` over HTTPS (it refuses plain HTTP) with the turn's CA in `SSL_CERT_FILE`,
     grok by `GROK_CLI_CHAT_PROXY_BASE_URL`, and opencode by its provider `baseURL` (its own
-    models only). agy can't go through the proxy and is refused (`AgentLogin.stage`). A command
+    models only). agy has no base-URL setting, so it reaches Google by name (`AgentProxyPlan.byName`,
+    2026-11-26): the proxy joins the internal network as `daily-cloudcode-pa.googleapis.com` and
+    `www.googleapis.com` too, pins their addresses before it does, serves 443 as 8443 with a
+    certificate naming them from the turn's CA (`SSL_CERT_FILE`), and passes the Cloud Code set-up,
+    model list and generation paths and the account's `userinfo`. Its token file
+    (`~/.gemini/antigravity-cli/antigravity-oauth-token`) is the placeholder; the real token comes
+    from the Mac's keychain item `gemini`, refreshed by `agy models` on the Mac when it has under 30
+    minutes left. The micro-VM still refuses agy. A command
     that is no agent CLI (a test's stand-in) runs with no network at all.
 - **Run flags** (both): `--rm --init --pull never --cap-drop ALL` plus `NET_ADMIN`, `SETUID`,
   `SETGID`, `SETPCAP`, `KILL` (and `CHOWN` for the proxy) for the init alone; `no-new-privileges`,

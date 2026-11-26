@@ -285,7 +285,11 @@ public struct AgentMicroVM: Sendable {
                 scratch: URL, userHome: URL) throws(AgentContainerError) -> AgentLaunch {
         guard let helper else { throw .unavailable("this build has no agent VM helper") }
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
-        if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName) can't go through Flight Deck's login proxy") }
+        // agy reaches its hosts only by name (`AgentProxyPlan.byName`), which the VM's in-process
+        // proxy does not serve yet; a container does.
+        if let agent, refusedAgents.contains(agent) {
+            throw .unavailable("\(agent.displayName) can't go through the micro-VM's login proxy yet; it runs in a Docker container")
+        }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
         let granted = policy.grantedReadable()
         var readable = granted.map(real)

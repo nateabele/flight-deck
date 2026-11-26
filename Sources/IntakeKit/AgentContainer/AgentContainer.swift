@@ -126,12 +126,12 @@ public struct AgentContainer: Sendable {
     /// Flight Deck's session store, one folder per agent, account and project.
     public let homesRoot: URL
     public let login: AgentLogin
-    /// Agents refused in a container: agy, which can't work through the login proxy. Only a
-    /// probe passes `[]`.
+    /// Agents refused in a container. None since agy goes through the proxy by name (2026-11-26):
+    /// the login its file tools can read in here is the placeholder, which F-R6 lacked.
     public let refusedAgents: Set<AgentID>
 
     public init(runtime: AgentContainerRuntime, homesRoot: URL = AgentContainer.defaultHomesRoot, login: AgentLogin = .system,
-                refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents) {
+                refusedAgents: Set<AgentID> = []) {
         self.runtime = runtime; self.homesRoot = homesRoot; self.login = login; self.refusedAgents = refusedAgents
     }
 
@@ -401,14 +401,18 @@ public struct AgentContainer: Sendable {
                                                                    login: folders.login.path, tls: folders.tls.path,
                                                                    heartbeat: folders.heartbeat.path,
                                                                    runnerPID: getpid(), runnerStart: start), docker: docker, timeout: 60),
-                      proxy.status == 0,
-                      let joined = runtime.exec(["network", "connect", "--alias", "fd-proxy", network, proxyName], docker: docker, timeout: 30),
-                      joined.status == 0 else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
-                // Ready once it has published its CA (after its firewall, before nginx).
+                      proxy.status == 0 else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
+                // Ready once it has published its CA (after its firewall and configuration, before
+                // nginx). Only then is it joined to the agent's network under its aliases: a proxy
+                // that answers to its hosts' own names (`byName`) resolved them first, while the
+                // runtime's DNS still gave their real addresses.
                 let ca = folders.tls.appendingPathComponent("ca.pem").path
                 var waited = 0.0
                 while !FileManager.default.fileExists(atPath: ca), waited < 30 { Thread.sleep(forTimeInterval: 0.2); waited += 0.2 }
-                guard FileManager.default.fileExists(atPath: ca) else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
+                guard FileManager.default.fileExists(atPath: ca),
+                      let joined = runtime.exec(["network", "connect"] + plan.networkAliases.flatMap { ["--alias", $0] } + [network, proxyName],
+                                                docker: docker, timeout: 30),
+                      joined.status == 0 else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
             }
         } catch let error as AgentContainerError {
             undo()

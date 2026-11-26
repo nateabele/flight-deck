@@ -5016,10 +5016,18 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 
 - **The phone labels a running stage's roles "already ran".** The Rounds lock sends only `locked`, so the
   phone can't tell running from done. The Mac says "running now". Fixing this needs a field in `WireRoundsLock`.
-- **Gemini is offered in the Rounds editor but cannot run under container or VM confinement.**
-  `AgentSandbox.unconfinableAgents` refuses it before spawn. Each Gemini seat now shows the reason on its row,
-  but the Quarry H2a config still has a Gemini drafter with no fallback. Decide: hide Gemini under those
-  runtimes, or require a fallback.
 - **Thread turns bill what the last round runner resolved** (`accounts.json`), not the project's account
   for the thread's agent. A thread on an agent no round seat uses runs on that CLI's built-in login.
 - **The larkOS swarm was paused by the 22:06 restart** ("Swarm paused after restart · Resume").
+
+## Gemini through the login proxy (2026-11-26)
+
+- **The micro-VM still refuses Gemini.** Its in-process proxy (`AgentLoginProxy`, `AgentProxyRules`) serves one
+  host at `fd-proxy`. agy needs `byName`: two Google hosts by their own names, 443, and a certificate naming them.
+  On a Mac whose runtime is the VM, a Gemini seat reads "can't go through the micro-VM's login proxy yet".
+- **A Gemini turn longer than about an hour fails with 401.** Google's access token lasts an hour and the proxy
+  holds a fixed one. Flight Deck runs `agy models` on the Mac to refresh it before a turn when under 30 minutes
+  remain. A fix is a proxy that re-reads a token file Flight Deck rewrites, as it rewrites the heartbeat.
+- **agy's hosts were measured on agy 1.5.0 with one consumer (Google One) account.** A Workspace or Cloud
+  account may use `cloudcode-pa.googleapis.com` (no `daily-`) or other paths; its turn then fails with a
+  `fd-proxy refused` line in the log naming the host and path.
