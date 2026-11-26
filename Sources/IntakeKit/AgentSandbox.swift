@@ -53,7 +53,16 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
         if case .writeInWork(let dir) = request.access { writable.append(dir) }
         // A visual job's draft (spec §5): the one folder its thread turn writes.
         if case .threadWrite(let dir) = request.access { writable.append(dir) }
-        self.init(readable: [request.cwd] + request.readableDirs, writable: writable, resumeSessionID: request.resumeSessionID,
+        // The folder of the seat's own `schema.json`: codex reads `--output-schema` from that path,
+        // and a round seat's schema sits in its `runs/<name>/`, which no `readableDirs` lists. The
+        // VM and Docker see only what is shared, so without it the file is missing inside
+        // (intake 8FCFB300, 2026-11-25). Flight Deck's own folder, read-only, like the triage one.
+        let schemaFolder = request.schemaFile.deletingLastPathComponent()
+        var readable = [request.cwd] + request.readableDirs
+        if !readable.contains(where: { $0.standardizedFileURL.path == schemaFolder.standardizedFileURL.path }) {
+            readable.append(schemaFolder)
+        }
+        self.init(readable: readable, writable: writable, resumeSessionID: request.resumeSessionID,
                   readableFiles: request.readableFiles, namedFolders: request.namedFolders)
     }
 }

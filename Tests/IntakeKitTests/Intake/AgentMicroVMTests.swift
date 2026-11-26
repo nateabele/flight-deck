@@ -264,6 +264,46 @@ final class AgentMicroVMTests: XCTestCase {
         XCTAssertFalse(stored.contains { $0.hasSuffix("config.toml") }, "only transcripts come out")
     }
 
+    /// Found live (2026-11-25, intake 8FCFB300, round refine-1-reviewer): a round seat writes its
+    /// `schema.json` into `runs/<name>/`, which its `readableDirs` (the plan's folder, `work`) do
+    /// not cover, so codex's `--output-schema` file was missing inside the VM.
+    func testARoundSeatsVMTurnSharesTheFolderOfItsOwnSchemaFile() async throws {
+        let local = try local()
+        try readySupply(local)
+        let helper = try helperScript()
+        let machine = vm(helper: helper, local: local, login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), microVM: machine)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        let grokHome = home.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data(#"{"decoy":{"key":"DECOY-KEY-1","expires_at":"2099-01-01T00:00:00.000000Z"}}"#.utf8).write(to: grokHome.appendingPathComponent("auth.json"))
+        let intake = NSHomeDirectory() + "/Library/Application Support/Flight Deck/intakes/\(UUID().uuidString)"
+        let plan = URL(fileURLWithPath: intake + "/plan", isDirectory: true)
+        let work = URL(fileURLWithPath: intake + "/work", isDirectory: true)
+        let run = intake + "/runs/refine-1-reviewer"
+        let request = HeadlessRequest(agent: .codex, model: "m", effort: "e", cwd: repo, readableDirs: [plan, work],
+                                      prompt: "p", schemaFile: URL(fileURLWithPath: run + "/schema.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil)
+        let policy = AgentSandboxPolicy(request)
+        XCTAssertEqual(policy.readable.map(\.path), [repo.path, plan.path, work.path, run])
+        XCTAssertTrue(policy.namedFolders.isEmpty, "Flight Deck's own folder, not one a person named")
+        let launch = try await sandbox.confine(("grok", ["-p", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "GROK_HOME": grokHome.path],
+                                               cwd: repo, policy: policy)
+        defer { launch.cleanup() }
+        let spec = try JSONDecoder().decode(AgentVMTurnSpec.self,
+                                            from: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(launch.arguments.last))))
+        XCTAssertTrue(spec.shares.contains(.init(source: run, target: run, readOnly: true)),
+                      "the run folder holding schema.json, read-only at its Mac path: \(spec.shares)")
+    }
+
+    func testAPolicyFromARequestWhoseSchemaIsAlreadyReadableAddsNothing() {
+        let triage = URL(fileURLWithPath: "/w/intakes/1/triage", isDirectory: true)
+        let request = HeadlessRequest(agent: .codex, model: "m", effort: "e", cwd: repo, readableDirs: [triage],
+                                      prompt: "p", schemaFile: triage.appendingPathComponent("schema.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil)
+        XCTAssertEqual(AgentSandboxPolicy(request).readable, [repo, triage])
+    }
+
     /// Found live (2026-11-25, intake 8FCFB300): the VM dropped the seat's own triage folder, which
     /// lives in Flight Deck's data and so under the deny list, and codex's `--output-schema` file
     /// was missing inside. Only a folder a person named is judged by the deny list.
