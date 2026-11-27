@@ -66,4 +66,19 @@ final class SessionInfoStyleTests: XCTestCase {
                        "Update Flight Deck on your Mac to see accounts here.")
         XCTAssertEqual(SessionInfoStyle.failureText(.disconnected), "Not connected to your Mac.")
     }
+
+    func testTheSettingsFooterSaysHowOldTheReadingIs() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertEqual(SessionInfoStyle.settingsFooter(readAt: now.addingTimeInterval(-20), now: now), "As of just now")
+        XCTAssertEqual(SessionInfoStyle.settingsFooter(readAt: now.addingTimeInterval(-180), now: now), "As of 3 min ago")
+        XCTAssertEqual(SessionInfoStyle.settingsFooter(readAt: now.addingTimeInterval(-2 * 3600), now: now), "As of 2 h ago")
+        XCTAssertEqual(SessionInfoStyle.settingsFooter(readAt: now.addingTimeInterval(-3 * 86400), now: now), "As of 3 d ago")
+        // A clock that ran backwards is not "in the future".
+        XCTAssertEqual(SessionInfoStyle.settingsFooter(readAt: now.addingTimeInterval(60), now: now), "As of just now")
+    }
+
+    func testARowWithoutALabelShowsItsValue() {
+        XCTAssertEqual(WireAgentSettingRow(key: "model", title: "Model", value: "gpt-6").shown, "gpt-6")
+        XCTAssertEqual(WireAgentSettingRow(key: "mode", title: "Mode", value: "plan", label: "Plan").shown, "Plan")
+    }
 }

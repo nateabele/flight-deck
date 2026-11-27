@@ -5,6 +5,26 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone agent settings: what is left (2026-11-26)
+
+The phone's session sheet shows each tab's model, effort and mode, read only
+(`SessionStore.agentSettings`; probes in `docs/AGENT-SETTINGS-PROBES.md`). Left:
+- **Screen parsers are checked only on the probes' captures.** claude's mode, grok's mode, and
+  all of gemini and opencode come off the viewport. Confirm them on live Flight Deck tabs of each
+  agent; a TUI release that redraws its footer breaks them quietly (the rows fall back to files).
+- **Changing settings from the phone** is not built. Codex's `thread/settings/update`
+  (experimentalApi) on the shared daemon is the cleanest route; the others need typed slash
+  commands or Shift+Tab, and claude, grok and agy `/model` rewrite the global default.
+- **`AgentKind.swift:162`** knows agy's `accept-edits` and `plan` only. agy 1.5 added `auto`,
+  now its default (cycle default → accept-edits → auto → plan).
+- **`AgentKind.swift:139`** says grok's `--permission-mode` does not work; on grok 1.0.77
+  `--permission-mode plan` does. Re-probe before relying on it.
+- Claude tabs record model and effort only after they restart onto the new status line.
+- **Two unit tests fail on master on the UI-test Mac**, apart from the known codex one
+  (memory: m3-lacks-codex): `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`
+  (`7.0 != 0.0`, every run) and `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`
+  ("expected a tab", likely the same missing codex). Both reproduce on master 1f61a88b1.
+
 ## A tab stuck on claude's login confirmation (2026-11-25)
 
 A `/login` typed from the phone finished its OAuth, then claude showed "Login successful. Press

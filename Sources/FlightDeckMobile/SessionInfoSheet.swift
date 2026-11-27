@@ -1,8 +1,8 @@
 import FleetKit
 import SwiftUI
 
-/// One tab's context fill, the account it runs as with that account's usage windows and reset
-/// times, and the accounts it can move to. Opened from the session screen's toolbar.
+/// One tab's context fill, its agent's live model, effort and mode, the account it runs as with
+/// that account's usage windows and reset times, and the accounts it can move to. Opened from the session screen's toolbar.
 ///
 /// **It moves a tab by typing `/switch-account <id>` into it**, through the same prompt path as
 /// the composer, rather than with a phone-side `account.switch`. The command runs in the tab,
@@ -42,6 +42,7 @@ struct SessionInfoSheet: View {
                     Text(message).foregroundStyle(.secondary)
                 case .loaded(let choices):
                     contextSection(choices.context)
+                    settingsSection(choices.settings)
                     accountSection(choices.currentAccount)
                     if SessionInfoStyle.canSwitch(agent: session?.agent) {
                         switchSections(choices)
@@ -94,6 +95,32 @@ struct SessionInfoSheet: View {
                 .accessibilityIdentifier("session-info-context")
             } else {
                 Text("No reading yet").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The tab's live model, effort and mode, as the Mac read them from the agent's own files.
+    /// Read only: each row names what the tab runs now, which can differ from what it launched
+    /// with (`/model`, Shift+Tab). Hidden when the Mac sent none (an older Mac, or a tab whose
+    /// agent has recorded nothing yet), rather than drawn as an empty section.
+    @ViewBuilder
+    private func settingsSection(_ settings: WireAgentSettings?) -> some View {
+        if let settings, !settings.rows.isEmpty {
+            Section {
+                ForEach(settings.rows, id: \.key) { row in
+                    LabeledContent(row.title) {
+                        Text(row.shown).textSelection(.enabled)
+                    }
+                    .accessibilityIdentifier("session-info-setting-\(row.key)")
+                }
+            } header: {
+                Text("Agent")
+            } footer: {
+                if let readAt = settings.readAt {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(SessionInfoStyle.settingsFooter(readAt: readAt, now: context.date))
+                    }
+                }
             }
         }
     }
@@ -247,6 +274,18 @@ enum SessionInfoStyle {
         let tokens = size >= 1_000_000 && size % 1_000_000 == 0 ? "\(size / 1_000_000)M"
             : size >= 1_000 ? "\(size / 1_000)K" : "\(size)"
         return "\(percent) of \(tokens) tokens"
+    }
+
+    /// "As of 3 min ago": the agent records its settings at its own moments (a turn, a status
+    /// line refresh), so a change made since then may not show yet.
+    static func settingsFooter(readAt: Date, now: Date) -> String {
+        let minutes = Int(max(0, now.timeIntervalSince(readAt)) / 60)
+        switch minutes {
+        case 0: return "As of just now"
+        case 1..<60: return "As of \(minutes) min ago"
+        case 60..<(24 * 60): return "As of \(minutes / 60) h ago"
+        default: return "As of \(minutes / (24 * 60)) d ago"
+        }
     }
 
     /// One choice's usage on one line: each window's percent, or its headroom state.

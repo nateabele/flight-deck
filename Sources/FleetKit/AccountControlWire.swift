@@ -70,6 +70,41 @@ public struct WireContextUsage: Codable, Equatable, Sendable {
     }
 }
 
+/// A tab's model, effort and mode as its agent last recorded them: what the tab is running now,
+/// not what it was launched with. Read only. Each agent names its own settings (codex has an
+/// approval policy and a sandbox, OpenCode an agent), so this is a list of rows in display
+/// order, not three fixed fields: a phone draws the rows it is given, and a Mac that learns a
+/// new setting needs no phone release to show it.
+public struct WireAgentSettings: Codable, Equatable, Sendable {
+    public var rows: [WireAgentSettingRow]
+    /// When the newest reading behind `rows` was written; nil when its source has no time.
+    public var readAt: Date?
+
+    public init(rows: [WireAgentSettingRow], readAt: Date?) {
+        self.rows = rows; self.readAt = readAt
+    }
+}
+
+/// One setting of a tab's agent.
+public struct WireAgentSettingRow: Codable, Equatable, Sendable {
+    /// "model", "effort", "mode", or an agent's own ("approvals", "sandbox", "agent"). Stable,
+    /// for a client that later offers to change a row.
+    public var key: String
+    /// The row's name as shown: "Model", "Effort", "Mode", "Approvals".
+    public var title: String
+    /// The agent's own spelling: "claude-opus-5-5", "acceptEdits", "on-request".
+    public var value: String
+    /// The value in words, as shown: "Opus 5.5", "Accept edits". Empty means show `value`.
+    public var label: String
+
+    public init(key: String, title: String, value: String, label: String = "") {
+        self.key = key; self.title = title; self.value = value; self.label = label
+    }
+
+    /// What a client shows for the value.
+    public var shown: String { label.isEmpty ? value : label }
+}
+
 /// A pool and its members, in lease order.
 public struct WireAccountPoolChoice: Codable, Equatable, Sendable {
     public var id: String
@@ -100,13 +135,18 @@ public struct WireAccountChoices: Codable, Equatable, Sendable {
     /// The tab's context window, when its agent has reported one. Carried here because the
     /// phone's session sheet asks for both at once.
     public var context: WireContextUsage?
+    /// The tab's live model, effort and mode, carried here for the same reason as `context`.
+    /// nil when its agent has recorded none yet, or from a Mac built before this field.
+    public var settings: WireAgentSettings?
 
     public init(agent: String, current: String?, assignedPool: String?,
                 pools: [WireAccountPoolChoice], accounts: [WireAccountChoice],
-                currentAccount: WireAccountChoice? = nil, context: WireContextUsage? = nil) {
+                currentAccount: WireAccountChoice? = nil, context: WireContextUsage? = nil,
+                settings: WireAgentSettings? = nil) {
         self.agent = agent; self.current = current; self.assignedPool = assignedPool
         self.pools = pools; self.accounts = accounts
         self.currentAccount = currentAccount; self.context = context
+        self.settings = settings
     }
 }
 
