@@ -88,7 +88,8 @@ final class ClaudeStatusLineTests: XCTestCase {
         XCTAssertEqual(file.windows[1].utilization, 0.31, accuracy: 1e-9)
         XCTAssertEqual(file.windows[0].resetsAt, Date(timeIntervalSince1970: 1_791_000_000))
         XCTAssertEqual(file.readAt.timeIntervalSinceNow, 0, accuracy: 10)
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path), ["\(Self.tab).json"], "no temp file left behind")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).sorted(),
+                       ["\(Self.tab).json", ClaudeSettingsParser.statusFileName(Self.tab)], "no temp file left behind")
         print("statusline wrapper with a writing run: \(Int(run.seconds * 1000)) ms")
     }
 
@@ -108,15 +109,45 @@ final class ClaudeStatusLineTests: XCTestCase {
         let before = try fm.contentsOfDirectory(atPath: root.path).sorted()
         let run = try runWrapper(Self.payload(), env: [ClaudeStatusLine.userCommandVariable: "printf hi"])
         XCTAssertEqual(run.stdout, "hi")
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).count, 1, "only the first run's file")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).count, 2, "only the first run's usage and settings files")
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path).sorted(), before)
     }
 
-    /// An API-key login, or a tab before its first reply: no rate limits, no reading.
-    func testNoRateLimitsWritesNoFile() throws {
+    /// An API-key login has no rate limits, so its file carries no usage reading, only the
+    /// context fill (which the phone shows). The model is known from the first status line on,
+    /// so its settings file is written too. This test used to expect no file at all, which the
+    /// script stopped doing when it began recording the context (6c17691e7).
+    func testNoRateLimitsRecordsOnlyTheContextAndSettings() throws {
         let dir = try usageDir()
         _ = try runWrapper(Self.payload(rateLimits: false), env: ["FLIGHT_DECK_USAGE_DIR": dir.path, "FLIGHT_DECK_SESSION_ID": Self.tab])
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path), [])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path).sorted(),
+                       ["\(Self.tab).json", ClaudeSettingsParser.statusFileName(Self.tab)])
+        let file = try XCTUnwrap(ClaudeUsageFile.decode(try Data(contentsOf: dir.appendingPathComponent("\(Self.tab).json"))))
+        XCTAssertEqual(file.rateLimits, [])
+        XCTAssertEqual(file.context?.usedPercent, 12)
+    }
+
+    /// The phone's session sheet reads the live model and effort from this file
+    /// (`ClaudeSettingsParser`). It follows `/effort` with no turn, and a re-run with the same
+    /// values leaves it alone.
+    func testTheWrapperRecordsTheModelAndEffortBesideTheUsage() throws {
+        let dir = try usageDir()
+        let env = ["FLIGHT_DECK_USAGE_DIR": dir.path, "FLIGHT_DECK_SESSION_ID": Self.tab]
+        let url = dir.appendingPathComponent(ClaudeSettingsParser.statusFileName(Self.tab))
+        let high = Self.payload().replacingOccurrences(of: #""cwd":"/tmp/x","#, with: #""cwd":"/tmp/x","effort":{"level":"high"},"fast_mode":false,"#)
+        _ = try runWrapper(high, env: env)
+        let first = try XCTUnwrap(ClaudeSettingsParser.statusFile(try Data(contentsOf: url)))
+        XCTAssertEqual(first.model, "m")
+        XCTAssertEqual(first.modelName, "Model")
+        XCTAssertEqual(first.effort, "high")
+        XCTAssertEqual(first.fastMode, false)
+
+        let written = try fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        _ = try runWrapper(high, env: env)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date, written, "same values, no rewrite")
+
+        _ = try runWrapper(high.replacingOccurrences(of: #""level":"high""#, with: #""level":"low""#), env: env)
+        XCTAssertEqual(try ClaudeSettingsParser.statusFile(try Data(contentsOf: url))?.effort, "low")
     }
 
     func testAFailingUserCommandStillExitsZeroWithItsOutput() throws {

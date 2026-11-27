@@ -1765,7 +1765,72 @@ final class SessionStore: ObservableObject {
     func accountChoicesWithContext(for id: UUID) async -> WireAccountChoices? {
         guard var choices = accountChoices(for: id) else { return nil }
         if choices.context == nil { choices.context = await agentContext(for: id) }
+        choices.settings = await agentSettings(for: id)
         return choices
+    }
+
+    /// The tab's live model, effort and mode, for the phone's session sheet: what the agent runs
+    /// now, which `/model` or Shift+Tab may have changed since launch. Read only, from what each
+    /// agent already writes or draws (`AgentSettingsParsers.swift` says which source, per agent,
+    /// and how fast it follows a change). The screen is read without waking a sleeping tab, so a
+    /// sleeping tab answers from its files alone.
+    func agentSettings(for id: UUID) async -> WireAgentSettings? {
+        guard let session = session(for: id) else { return nil }
+        let viewport = rollingOver.contains(id) ? nil : (injectorOverride ?? surfaces[id])?.readViewport()
+        let recorded = session.transcriptPath.map { URL(fileURLWithPath: $0) }
+        let reading: AgentSettingsReading?
+        switch session.agent {
+        case .claude:
+            let directory = ClaudePluginLocation.usageDirectory
+            let stems = [id.uuidString, session.pinnedConversationID.uuidString]
+            let transcript = recorded ?? adapter(for: instance(for: session)).binding(for: session).transcriptURL
+            let mode = viewport.flatMap(ClaudeSettingsParser.screenMode)
+            reading = await Task.detached(priority: .utility) {
+                let file = stems.lazy.compactMap { stem in
+                    (try? Data(contentsOf: directory.appendingPathComponent(ClaudeSettingsParser.statusFileName(stem))))
+                        .flatMap(ClaudeSettingsParser.statusFile)
+                }.first
+                return ClaudeSettingsParser.reading(statusFile: file, screenMode: mode,
+                                                    transcriptTail: transcript.flatMap(CodexRolloutFile.tail))
+            }.value
+        case .codex:
+            guard let rollout = recorded else { return nil }
+            reading = await Task.detached(priority: .utility) {
+                CodexRolloutFile.tail(rollout).flatMap(CodexSettingsParser.reading(rolloutTail:))
+            }.value
+        case .grok:
+            guard let transcript = recorded ?? adapter(for: instance(for: session)).binding(for: session).transcriptURL
+            else { return nil }
+            let mode = viewport.flatMap(GrokSettingsParser.screenMode)
+            reading = await Task.detached(priority: .utility) {
+                let sibling = { GrokSessionFiles.sibling($0, of: transcript) }
+                let fileMode = mode != nil ? nil : GrokSettingsParser.fileMode(
+                    planMode: try? Data(contentsOf: sibling(GrokSettingsParser.planModeName)),
+                    eventsTail: CodexRolloutFile.tail(sibling(GrokSettingsParser.eventsName)))
+                return GrokSettingsParser.reading(summary: try? Data(contentsOf: sibling(GrokSettingsParser.summaryName)),
+                                                  screenMode: mode, fileMode: fileMode)
+            }.value
+        case .gemini:
+            let transcript = recorded ?? geminiPaths.transcript(session.pinnedConversationID)
+            reading = await Task.detached(priority: .utility) {
+                GeminiSettingsParser.reading(viewport: viewport, transcriptTail: CodexRolloutFile.tail(transcript))
+            }.value
+        case .opencode:
+            var body: Data?
+            if viewport.flatMap(OpenCodeSettingsParser.screen) == nil,
+               let sessionID = OpenCodeIdentity.sessionID(fromTranscript: recorded),
+               let client = try? openCodeStacks[instance(for: session).account]?.adapter.client(),
+               let (status, data) = try? await client.http.send(OpenCodeRequest(
+                   method: "GET", path: "/session/\(sessionID)", query: ["directory": session.transcriptDirectory])),
+               (200..<300).contains(status) {
+                body = data
+            }
+            reading = OpenCodeSettingsParser.reading(viewport: viewport, session: body)
+        }
+        guard let reading else { return nil }
+        return WireAgentSettings(
+            rows: reading.rows.map { WireAgentSettingRow(key: $0.key, title: $0.title, value: $0.value, label: $0.label) },
+            readAt: reading.readAt)
     }
 
     /// The context fill of a codex, grok, gemini or opencode tab, or nil (claude's comes from

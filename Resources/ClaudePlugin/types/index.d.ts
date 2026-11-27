@@ -29,6 +29,8 @@ export type SwitchAccountChoices = {
   accounts: SwitchAccountChoice[]
   currentAccount?: SwitchAccountChoice
   context?: { usedPercent: number; windowSize?: number }
+  /** The tab's live model, effort and mode (`WireAgentSettings`), read only. */
+  settings?: { rows: { key: string; title: string; value: string; label: string }[]; readAt?: string }
 }
 
 declare module 'claude-code' {

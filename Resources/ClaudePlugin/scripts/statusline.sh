@@ -104,8 +104,59 @@ record_usage() {
   return 0
 }
 
+# The tab's live model, effort and fast mode, for the phone's session sheet, in a file of its own
+# beside the usage file: <FLIGHT_DECK_USAGE_DIR>/<tab or claude session id>.settings.json. A
+# separate file because these change on `/model` and `/effort` while the rate limits do not, and
+# re-stamping the usage file then would make an idle tab's old limits the account's newest
+# reading (see the header). Claude re-runs the status line within half a second of `/model`,
+# `/effort` and a plan-mode toggle (which can change the model), so this file follows them with
+# no turn. The permission mode is not on the status line's stdin at all; Flight Deck reads it
+# off the screen. Rewritten only when a value moved; a value holding a character JSON would need
+# escaped is dropped, not escaped.
+record_settings() {
+  export LC_ALL=C
+  local pl=/usr/bin/plutil dir=$FLIGHT_DECK_USAGE_DIR
+  local name tab session file model label effort fast fp old now tmp
+  tab=${FLIGHT_DECK_SESSION_ID:-}
+  case "$tab" in *[!A-Za-z0-9-]*) tab="" ;; esac
+  session=$(printf '%s' "$input" | $pl -extract session_id raw -o - - 2>/dev/null)
+  case "$session" in *[!A-Za-z0-9-]*) session="" ;; esac
+  name=${tab:-$session}
+  [ -n "$name" ] || return 0
+  file="$dir/$name.settings.json"
+
+  model=$(printf '%s' "$input" | $pl -extract model.id raw -o - - 2>/dev/null)
+  case "$model" in *[!A-Za-z0-9._:/\[\]-]*) model="" ;; esac
+  label=$(printf '%s' "$input" | $pl -extract model.display_name raw -o - - 2>/dev/null)
+  case "$label" in *'"'* | *'\'* | *[[:cntrl:]]*) label="" ;; esac
+  effort=$(printf '%s' "$input" | $pl -extract effort.level raw -o - - 2>/dev/null)
+  case "$effort" in *[!a-z]*) effort="" ;; esac
+  fast=$(printf '%s' "$input" | $pl -extract fast_mode raw -o - - 2>/dev/null)
+  case "$fast" in true | false) ;; *) fast=null ;; esac
+  [ -n "$model" ] || [ -n "$effort" ] || return 0
+
+  fp=$(printf '%s\n%s\n%s\n%s' "$model" "$label" "$effort" "$fast" | cksum)
+  fp=${fp%% *}
+  old=$($pl -extract fp raw -o - "$file" 2>/dev/null)
+  [ "$old" = "$fp" ] && return 0
+
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  [ -n "$model" ] && model="\"$model\"" || model=null
+  [ -n "$label" ] && label="\"$label\"" || label=null
+  [ -n "$effort" ] && effort="\"$effort\"" || effort=null
+  tmp="$dir/.$name.settings.$$.tmp"
+  if printf '{"v":1,"readAt":"%s","fp":"%s","model":%s,"modelName":%s,"effort":%s,"fastMode":%s}' \
+       "$now" "$fp" "$model" "$label" "$effort" "$fast" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+  return 0
+}
+
 if [ -n "${FLIGHT_DECK_USAGE_DIR:-}" ]; then
   record_usage </dev/null >/dev/null 2>&1 &
+  record_settings </dev/null >/dev/null 2>&1 &
 fi
 if [ -n "${FLIGHT_DECK_USER_STATUSLINE:-}" ]; then
   printf '%s' "$input" | /bin/sh -c "$FLIGHT_DECK_USER_STATUSLINE"
