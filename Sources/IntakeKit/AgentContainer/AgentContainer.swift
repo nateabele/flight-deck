@@ -349,6 +349,7 @@ public struct AgentContainer: Sendable {
         var relay: AgentStdioRelay?, localProxy: AgentLoginProxy?
         var renewal: AgentTokenRenewal?
         func undo() {
+            AgentTurnLog.note("turn \(turn): launch undone, removing its containers and folders (\(folders.heartbeat.lastPathComponent))")
             renewal?.stop(); relay?.stop(); localProxy?.stop()
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
             for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
@@ -449,7 +450,10 @@ public struct AgentContainer: Sendable {
                                  scratch: scratch)
         launch.confinement = .container
         let beat = heartbeat, turnRelay = relay, turnProxy = localProxy, turnRenewal = renewal
+        AgentTurnLog.note("turn \(turn): launched \(agent?.rawValue ?? command.executable) for runner \(getpid()):\(start), "
+                          + "folders \(folders.heartbeat.deletingLastPathComponent().path)/\(scratch.lastPathComponent)-*")
         launch.teardown = {
+            AgentTurnLog.note("turn \(turn): teardown started")
             turnRenewal?.stop(); turnRelay?.stop(); turnProxy?.stop()
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
             // stopped turn) is removed here, then the proxy and the network. Never anything but
@@ -465,6 +469,7 @@ public struct AgentContainer: Sendable {
             beat?.stop()
             if let store { AgentSessions.merge(roots, from: folders.out, seed: folders.seed, to: store) }
             for folder in folders.all { SafeFiles.removeTree(folder) }
+            AgentTurnLog.note("turn \(turn): torn down, containers and folders removed")
         }
         return launch
     }
@@ -494,6 +499,7 @@ public struct AgentContainer: Sendable {
             Thread.sleep(forTimeInterval: 0.5)
         }
         log.error("an agent container outlived its turn: \(name, privacy: .public)")
+        AgentTurnLog.note("container \(name) outlived its turn: still listed after 20 removals")
     }
 
     /// `pid`'s start time in seconds, so a reused pid is not taken for the runner.
@@ -505,12 +511,18 @@ public struct AgentContainer: Sendable {
         return Int(info.kp_proc.p_starttime.tv_sec)
     }
 
-    static func runnerGone(_ owner: Substring) -> Bool {
+    static func runnerGone(_ owner: Substring) -> Bool { whyRunnerGone(owner) != nil }
+
+    /// Why `owner`'s runner counts as gone, for the turn log; nil while it runs.
+    static func whyRunnerGone(_ owner: Substring) -> String? {
         let parts = owner.split(separator: ":")
-        guard let pid = parts.first.flatMap({ Int32($0) }) else { return false }
+        guard let pid = parts.first.flatMap({ Int32($0) }) else { return nil }
         let started = parts.count > 1 ? Int(parts[1]) : nil
         let alive = kill(pid, 0) == 0 || errno == EPERM
-        return !(alive && (started == nil || processStart(pid) == started))
+        guard alive else { return "runner \(owner) is not running" }
+        guard let started else { return nil }
+        let now = processStart(pid)
+        return now == started ? nil : "pid \(pid) now started at \(now.map(String.init) ?? "unknown"), the marker says \(started)"
     }
 
     /// Removes every Flight Deck agent container and network whose runner (`runnerLabel`: pid
@@ -518,12 +530,17 @@ public struct AgentContainer: Sendable {
     /// (`removeStaleTurnFolders`), a staged login a crash left among them (review F-5). Only
     /// objects carrying Flight Deck's label are listed.
     public func reapOrphans(docker: String, tempRoot: URL = FileManager.default.temporaryDirectory) {
-        if let listing = runtime.exec(["ps", "-a", "--filter", "label=\(Self.label)=1", "--format",
-                                       "{{.Names}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10), listing.status == 0 {
+        let containers = runtime.exec(["ps", "-a", "--filter", "label=\(Self.label)=1", "--format",
+                                       "{{.Names}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10)
+        if containers?.status != 0 {
+            AgentTurnLog.note("sweep: could not list agent containers (\(containers.map { "status \($0.status)" } ?? "no answer")), checking folders anyway")
+        }
+        if let listing = containers, listing.status == 0 {
             for line in listing.stdout.split(separator: "\n") {
                 let parts = line.split(separator: " ")
-                guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-"), Self.runnerGone(parts[1]) else { continue }
+                guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-"), let why = Self.whyRunnerGone(parts[1]) else { continue }
                 Self.log.info("removing an agent container its runner left: \(parts[0], privacy: .public)")
+                AgentTurnLog.note("sweep: removing container \(parts[0]): \(why)")
                 Self.remove(String(parts[0]), runtime: runtime, docker: docker)
             }
         }
@@ -531,7 +548,8 @@ public struct AgentContainer: Sendable {
                                        "{{.Name}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10), listing.status == 0 {
             for line in listing.stdout.split(separator: "\n") {
                 let parts = line.split(separator: " ")
-                guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-"), Self.runnerGone(parts[1]) else { continue }
+                guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-"), let why = Self.whyRunnerGone(parts[1]) else { continue }
+                AgentTurnLog.note("sweep: removing network \(parts[0]): \(why)")
                 _ = runtime.exec(["network", "rm", String(parts[0])], docker: docker, timeout: 20)
             }
         }
@@ -576,16 +594,17 @@ public struct AgentContainer: Sendable {
             }
         }
         for (turn, folders) in turns {
-            let over: Bool
+            let why: String?
             if let owner = info(turn + "-owner") {
                 guard (owner.st_mode & S_IFMT) == S_IFREG, let text = readOwner(fd, turn + "-owner") else { continue }
-                over = runnerGone(Substring(text))
+                why = whyRunnerGone(Substring(text))
             } else {
                 let old = { (name: String) in info(name).map { now.timeIntervalSince1970 - Double($0.st_mtimespec.tv_sec) > age } ?? true }
-                over = folders.allSatisfy(old) && old(turn + "-hb")
+                why = folders.allSatisfy(old) && old(turn + "-hb") ? "no owner marker, and every folder unchanged for \(Int(age)) s" : nil
             }
-            guard over else { continue }
+            guard let why else { continue }
             Self.log.info("removing the folders of a turn that is over: \(turn, privacy: .public)")
+            AgentTurnLog.note("sweep: removing the folders of \(turn) (\(folders.sorted().joined(separator: ", "))): \(why)")
             for name in folders { SafeFiles.removeTree(URL(fileURLWithPath: root).appendingPathComponent(name)) }
             unlinkat(fd, turn + "-owner", 0)
         }

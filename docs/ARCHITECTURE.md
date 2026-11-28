@@ -3795,6 +3795,14 @@ none of the Mac's processes.
   (the runner's `pid:start`) before its folders and removes it after them, and its folders go only
   once that runner is gone, at any age. A turn with no marker (an older build) goes once its
   folders and its heartbeat are ten minutes old. Nothing without the label is ever touched.
+  Every launch, teardown, undone launch and sweep removal (with its reason: which runner is gone
+  and why) is a line in `~/Library/Logs/flight-deck-agent-turns.log` (`AgentTurnLog`, also at
+  `notice` in the unified log), written by whichever process did it; a test process writes none.
+- **A result line ends a Gemini turn** (`AgentResultWatch`, 2026-11-28): agy once printed a
+  SUCCESS result and ran on for 2.5 hours. Once a seat's or thread turn's stream holds a whole
+  `{"event":"result",…}` line, the CLI has 20 s to exit; then its process group gets SIGTERM
+  (`docker run` passes it to the init, which stops the CLI and still hands its sessions out) and
+  SIGKILL 10 s later, and the run counts as a clean exit with the stop noted in its stderr.
 - **Mounts:** the policy's readable folders and a worktree's common `.git`, read-only; the
   writable folders and the scratch (task copy, `BEADS_DIR`), read-write. Each sits at its Mac
   path, so paths in prompts, citations, diffs and `ThreadActions` quotes need no translation. A

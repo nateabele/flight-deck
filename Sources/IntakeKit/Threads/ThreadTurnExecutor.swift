@@ -151,20 +151,27 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
                                          destination: r.activityURL, now: now)
         activity.start()
 
+        // agy can run on after its answer (`AgentResultWatch`): its result line ends the turn.
+        let watch = AgentResultWatch(agent: r.agent, label: "thread turn \(r.runDirectory.lastPathComponent)")
         let result: CommandResult
         do {
             // Its own process group, so cancelling the turn (the runner shutting down) reaches
             // every child the CLI forked, as a round seat's does.
-            result = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: r.project,
-                                          environment: launch.environment, processGroup: true, onSpawn: nil,
-                                          onStdout: { chunk in
-                                              try? stream.write(contentsOf: chunk)
-                                              activity.feed(chunk)
-                                          })
+            let ran = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: r.project,
+                                           environment: launch.environment, processGroup: true,
+                                           onSpawn: { watch?.spawned($0) },
+                                           onStdout: { chunk in
+                                               try? stream.write(contentsOf: chunk)
+                                               activity.feed(chunk)
+                                               watch?.feed(chunk)
+                                           })
+            result = watch?.settle(ran) ?? ran
         } catch is CancellationError {
+            watch?.finished()
             activity.finish(exitCode: nil)
             throw CancellationError()
         } catch {
+            watch?.finished()
             activity.finish(exitCode: nil, error: "Could not run \(command.executable)")
             return .failed(Diagnosis(category: .harnessError, detail: "Could not run \(command.executable): \(error)",
                                      action: "Check that \(command.executable) is installed, then try again."), sessionID: nil)

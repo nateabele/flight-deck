@@ -476,6 +476,7 @@ public struct AgentMicroVM: Sendable {
             for name in SafeFiles.entries(fd) where name.hasSuffix(suffix) {
                 guard let pid = owner(suffix.isEmpty ? name : String(name.dropLast(suffix.count))), !alive(pid) else { continue }
                 log.info("removing what a stopped agent VM left: \(name, privacy: .public)")
+                AgentTurnLog.note("sweep: removing \(name), left by agent VM owner \(pid), which is not running")
                 SafeFiles.removeTree(folder.appendingPathComponent(name))
             }
         }

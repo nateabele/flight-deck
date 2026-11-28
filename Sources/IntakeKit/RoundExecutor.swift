@@ -937,24 +937,31 @@ public struct RoundExecutor: Sendable {
         let runFile = dir.appendingPathComponent("run.json")
         let started = inputs.now()
         let pid = PIDBox()
+        // agy can run on after its answer (`AgentResultWatch`): its result line ends the turn.
+        let watch = AgentResultWatch(agent: choice.agent, label: "\(inputs.intake.id.uuidString.prefix(8)) \(name)")
         try Self.write(RunRecord(started: started).confined(launch), to: runFile)
         let result: CommandResult
         do {
-            result = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: cwd,
-                                          environment: launch.environment, processGroup: true,
-                                          onSpawn: { spawned in
-                                              pid.set(spawned)
-                                              try? Self.write(RunRecord(pid: spawned, started: started).confined(launch), to: runFile)
-                                          },
-                                          onStdout: { chunk in
-                                              try? stream.write(contentsOf: chunk)
-                                              activity.feed(chunk)
-                                          })
+            let ran = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: cwd,
+                                           environment: launch.environment, processGroup: true,
+                                           onSpawn: { spawned in
+                                               pid.set(spawned)
+                                               watch?.spawned(spawned)
+                                               try? Self.write(RunRecord(pid: spawned, started: started).confined(launch), to: runFile)
+                                           },
+                                           onStdout: { chunk in
+                                               try? stream.write(contentsOf: chunk)
+                                               activity.feed(chunk)
+                                               watch?.feed(chunk)
+                                           })
+            result = watch?.settle(ran) ?? ran
         } catch is CancellationError {
+            watch?.finished()
             try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()).confined(launch), to: runFile)
             activity.finish(exitCode: nil)
             throw CancellationError()
         } catch {
+            watch?.finished()
             try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()).confined(launch), to: runFile)
             activity.finish(exitCode: nil, error: "Could not run \(command.executable)")
             return .failed(Diagnosis(category: .harnessError, detail: "Could not run \(command.executable): \(error)",

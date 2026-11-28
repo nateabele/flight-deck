@@ -907,6 +907,37 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertFalse(Self.containerExists(name, runtime), "the container is gone with its turn")
     }
 
+    /// The 2026-11-27 Draft seat: agy printed its result and ran on. A stand-in does the same in a
+    /// real container, once leaving on SIGTERM and once ignoring it. Each run returns soon after
+    /// the result line, settles as a clean exit that parses as the answer, and leaves no container.
+    func testACLIThatRunsOnAfterItsResultInAContainerIsStoppedAndItsAnswerKept() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: root.appendingPathComponent("homes")))
+        let result = #"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","structured_output":{"plan":"P"}}}"#
+        for (kind, prelude) in [("leaves on SIGTERM", ""), ("ignores SIGTERM", "trap '' TERM; ")] {
+            let script = prelude + "printf '%s\\n' '\(result)'; while :; do sleep 1; done"
+            let launch = try await sandbox.confine(("bash", ["-c", script], []), environment: ["PATH": "/usr/bin:/bin"], cwd: repo,
+                                                   policy: AgentSandboxPolicy(readable: [repo]))
+            XCTAssertEqual(launch.confinement, .container)
+            let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
+            let watch = try XCTUnwrap(AgentResultWatch(agent: .gemini, label: "it", grace: 2, killAfter: 5))
+            let started = Date()
+            let ran = try await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                          environment: launch.environment, processGroup: true,
+                                                          onSpawn: { watch.spawned($0) }, onStdout: { watch.feed($0) })
+            let settled = watch.settle(ran)
+            launch.cleanup()
+            XCTAssertLessThan(Date().timeIntervalSince(started), 90, "\(kind): stopped after its result, not left running")
+            XCTAssertTrue(watch.stopped, kind)
+            XCTAssertEqual(settled.exitCode, 0, "\(kind): \(settled.stderr)")
+            let parsed = try HeadlessOutput.parse(.gemini, stdout: settled.stdout)
+            XCTAssertEqual(String(decoding: parsed.structured, as: UTF8.self), #"{"plan":"P"}"#, kind)
+            XCTAssertFalse(Self.containerExists(name, runtime), "\(kind): the container is gone with its turn")
+        }
+    }
+
     /// Polls `condition` for up to `seconds`: a container start on a Mac at load average 50
     /// takes tens of seconds (measured), so the default is generous.
     private func waitUntil(_ what: String = "the condition", seconds: Double = 180, _ condition: @escaping () -> Bool) async throws {

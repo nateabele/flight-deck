@@ -5102,3 +5102,10 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   runs every command (`GeminiPlanningProject.containerFileContents`, the read-only mounts are the boundary), so this
   is fixed there. A seat confined by the Mac sandbox instead (no Docker) still has the command list, and the prompt
   note naming it; `git -C`, `<(…)` or `find` there still ends its turn.
+- **Not always, though:** in the 2026-11-27 Multi-Line Draft seat a denied `find` was reported and the turn went
+  on. What decides it is not known.
+- **Why agy ran on for 2h25m after its result in that seat is not known.** `AgentResultWatch` now ends such a turn
+  20 s after the line. The CLI's own triage runs in the app (`HeadlessRunner`) have no watch; they are short.
+- **What removed that seat's heartbeat folder at 19:30:53 is not known** (the turn's teardown or a sweep; those
+  lines were `info`, not kept). From now on `~/Library/Logs/flight-deck-agent-turns.log` names the path and the
+  reason; read it the next time a container stops with `fd-watchdog: the heartbeat is unreadable`.
