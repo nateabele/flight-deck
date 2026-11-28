@@ -5109,3 +5109,15 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 - **What removed that seat's heartbeat folder at 19:30:53 is not known** (the turn's teardown or a sweep; those
   lines were `info`, not kept). From now on `~/Library/Logs/flight-deck-agent-turns.log` names the path and the
   reason; read it the next time a container stops with `fd-watchdog: the heartbeat is unreadable`.
+
+## Two unit tests fail on master; swarm and phone releases owed (2026-11-28)
+
+- **`FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`** fails on its own
+  ("expected a tab") on master `b98603234` and after it. It may be the UI-test host's codex setup (see the m3 codex
+  note), not code; not looked into.
+- **`SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`** fails on its own on the same
+  master (trailing count width 7, expected 0). Not looked into.
+- **`IntakeServiceReviewEditTests.testReviewETAOn150TasksTakesUnderFiveMilliseconds`** fails only under the full
+  sharded run (7–10 ms against 5 ms); it passes alone.
+- **The paused-swarm fix (`c59e6fb1c`) is merged, not installed.** It takes effect at the next Mac release swap
+  and phone deploy: until then a restart still leaves swarms paused, and a released intake still reads Executing.
