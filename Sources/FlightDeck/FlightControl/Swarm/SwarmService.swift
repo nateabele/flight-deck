@@ -157,6 +157,12 @@ final class SwarmService: ObservableObject {
         guard let c = controller(forProject: project) else { return false }
         c.stop(reason: "stopped from the menu"); return true
     }
+    /// Lets the project's swarm claim `tasks` too, and ticks it so free slots take them at once.
+    /// False when it has no controller or its filter already admitted them.
+    @discardableResult func admit(project: String, tasks: [String]) -> Bool {
+        guard let c = controller(forProject: project), c.admit(tasks) else { return false }
+        track { await c.tick() }; return true
+    }
 
     /// The Observe watcher's projections. Only in-progress ids matter: a claimed task leaving
     /// that set is what `SwarmController.taskSetChanged` investigates.

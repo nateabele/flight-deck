@@ -601,6 +601,9 @@ final class IntakeService: ObservableObject {
     /// `FlightDeckApp` after the store exists. nil releases tasks with no block; the launch-time
     /// re-route (L3-S) routes them then.
     var encodeRouting: () -> (any EncodeRoutingProviding)? = { nil }
+    /// Called with an intake whose release created tasks, once its record is saved. `SessionStore`
+    /// makes sure a swarm will claim them (`SwarmWireStarter.staffRelease`).
+    var onReleased: (UUID) -> Void = { _ in }
     /// The deferred launch recovery, so tests (and nothing else) can await it.
     private(set) var launchRecovery: Task<Void, Never>?
 
@@ -2918,6 +2921,14 @@ final class IntakeService: ObservableObject {
                                      error: outcome.error, warnings: warnings)
         done.state = outcome.error == nil ? .released : .partiallyReleased
         save(done)
+        // Released tasks need agents to claim them; the store starts or widens the swarm.
+        if !outcome.idMap.isEmpty { onReleased(id) }
+    }
+
+    /// Adds a warning to a released intake's record, for what happened after its tasks landed
+    /// (the swarm that should claim them could not start).
+    func appendReleaseWarning(_ id: UUID, _ warning: String) {
+        mutate(id) { $0.release?.warnings.append(warning) }
     }
 
     /// `op` with its precondition replaced by the live one, plus a delivery rating when it is

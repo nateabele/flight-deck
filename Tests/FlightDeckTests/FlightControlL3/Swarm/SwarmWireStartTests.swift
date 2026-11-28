@@ -200,6 +200,82 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertEqual(Set(options.tasks.map(\.id)), ["fx-pinned", "fx-valid"], "the intake's tasks, as its sheet lists them")
     }
 
+    // MARK: Staffing a release
+
+    private func released(_ idMap: [String: String], now: Date) -> Intake {
+        var intake = Intake(projectPath: project, intent: "x")
+        intake.release = ReleaseRecord(releasedAt: now, appliedSteps: idMap.count, idMap: idMap)
+        intakes[intake.id] = intake
+        return intake
+    }
+
+    func testAReleaseWithNoSwarmStartsOneForItsTasks() async throws {
+        let r = try rig()
+        let intake = released(["b": "fx-valid", "a": "fx-pinned"], now: r.rig.now)
+        let outcome = await r.starter.staffRelease(intake.id)
+        XCTAssertEqual(outcome, .started)
+        let record = try XCTUnwrap(r.service.record(forProject: project))
+        XCTAssertEqual(record.state, .running)
+        XCTAssertEqual(record.filter, .intake(id: intake.id, tasks: ["fx-pinned", "fx-valid"]))
+        XCTAssertEqual(record.cap, ProjectETA.defaultCap, "the sheet's defaults")
+        XCTAssertEqual(launched.map(\.0), [intake.id], "remembered for its ETAs, as Run Tasks remembers it")
+    }
+
+    func testAReleaseWithNothingReadyYetStillStartsASwarm() async throws {
+        let r = try rig()
+        r.rig.backend.ready = []
+        let intake = released(["a": "later-1"], now: r.rig.now)
+        let outcome = await r.starter.staffRelease(intake.id)
+        XCTAssertEqual(outcome, .started, "it claims the tasks once their blockers close")
+        XCTAssertEqual(r.service.record(forProject: project)?.filter, .intake(id: intake.id, tasks: ["later-1"]))
+    }
+
+    func testAReleaseIntoAnotherIntakesSwarmWidensIt() async throws {
+        let r = try rig()
+        let first = released(["a": "fx-pinned"], now: r.rig.now)
+        let staffed1 = await r.starter.staffRelease(first.id)
+        XCTAssertEqual(staffed1, .started)
+        let swarm = try XCTUnwrap(r.service.record(forProject: project)).id
+        let second = released(["b": "fx-valid"], now: r.rig.now)
+        let outcome = await r.starter.staffRelease(second.id)
+        XCTAssertEqual(outcome, .admitted)
+        let record = try XCTUnwrap(r.service.record(forProject: project))
+        XCTAssertEqual(record.id, swarm, "the same swarm, not a second one")
+        XCTAssertEqual(record.filter, .intake(id: first.id, tasks: ["fx-pinned", "fx-valid"]))
+        XCTAssertEqual(launched.map(\.0), [first.id, second.id], "both intakes' ETAs follow it")
+        let staffed2 = await r.starter.staffRelease(second.id)
+        XCTAssertEqual(staffed2, .alreadyCovered, "a second call changes nothing")
+    }
+
+    func testAReleaseIntoAnAllReadySwarmIsCovered() async throws {
+        let r = try rig()
+        _ = await r.starter.start(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil)
+        let intake = released(["a": "fx-valid"], now: r.rig.now)
+        let staffed3 = await r.starter.staffRelease(intake.id)
+        XCTAssertEqual(staffed3, .alreadyCovered)
+        XCTAssertEqual(r.service.record(forProject: project)?.filter, .allReady)
+    }
+
+    func testAPausedSwarmIsLeftPaused() async throws {
+        let r = try rig()
+        _ = await r.starter.start(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil)
+        r.service.pause(project: project)
+        let intake = released(["a": "fx-valid"], now: r.rig.now)
+        let staffed4 = await r.starter.staffRelease(intake.id)
+        XCTAssertEqual(staffed4, .held(.paused))
+        XCTAssertEqual(r.service.record(forProject: project)?.state, .paused, "a person paused it")
+        XCTAssertNotNil(SessionStore.releaseStaffingWarning(.held(.paused)), "the release says why nothing claims")
+    }
+
+    func testAReleaseWithRoutingNotConnectedIsRefusedWithAWarning() async throws {
+        let r = try rig(withDependencies: false)
+        let intake = released(["a": "fx-valid"], now: r.rig.now)
+        let staffed5 = await r.starter.staffRelease(intake.id)
+        XCTAssertEqual(staffed5, .refused("not_ready"))
+        XCTAssertNotNil(SessionStore.releaseStaffingWarning(.refused("not_ready")))
+        XCTAssertNil(SessionStore.releaseStaffingWarning(.started))
+    }
+
     // MARK: Idempotency
 
     func testAResentTokenStartsOneSwarm() async throws {

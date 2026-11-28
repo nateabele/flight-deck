@@ -200,6 +200,20 @@ final class SwarmController {
         await tick()
     }
 
+    /// Widens an intake-filtered swarm to also claim `tasks`: another intake released into a
+    /// project whose swarm runs only an earlier one. False when nothing changed, because the filter
+    /// admits every ready task already or names each of these.
+    @discardableResult
+    func admit(_ tasks: [String]) -> Bool {
+        guard case .intake(let id, let current) = record.filter else { return false }
+        let added = tasks.filter { !current.contains($0) }
+        guard !added.isEmpty else { return false }
+        record.filter = .intake(id: id, tasks: current + added)
+        log(.launch, detail: "admitted \(added.count) released task\(added.count == 1 ? "" : "s")")
+        changed()
+        return true
+    }
+
     /// Like pause, and the swarm becomes stopped when the last working agent goes idle.
     func drain() {
         guard record.state == .running || record.state == .paused else { return }

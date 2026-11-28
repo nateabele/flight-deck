@@ -30,18 +30,22 @@ final class SwarmWireStarter {
     }
 
     /// The refusal code, or nil once the swarm is running (or `token` already started one).
-    func start(project: String, token: UUID, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?) async -> String? {
+    /// `requireReady: false` starts a swarm even with nothing ready to claim yet, so it takes the
+    /// tasks as their blockers close (a release staffing itself); the sheet and the CLI require one.
+    func start(project: String, token: UUID, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?,
+               requireReady: Bool = true) async -> String? {
         let key = Key(project: project, token: token)
         if started.contains(key) { return nil }
         if let running = inFlight[key] { return await running.value }
-        let task = Task { await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps) }
+        let task = Task { await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps, requireReady: requireReady) }
         inFlight[key] = task
         let answer = await task.value
         inFlight[key] = nil
         return answer
     }
 
-    private func launch(_ key: Key, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?) async -> String? {
+    private func launch(_ key: Key, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?,
+                        requireReady: Bool) async -> String? {
         let project = key.project
         let poolCaps = poolCaps ?? [:]
         guard cap.map(LaunchSheetModel.capRange.contains) ?? true,
@@ -59,7 +63,7 @@ final class SwarmWireStarter {
         let model = sheet(project: project, filter: filter)
         await model.load()
         if model.error != nil { return "tasks_unreadable" }
-        guard model.rows.contains(where: { $0.unroutable == nil }) else { return "no_tasks" }
+        guard !requireReady || model.rows.contains(where: { $0.unroutable == nil }) else { return "no_tasks" }
         // The sheet's steppers: left alone they hold what the sheet opened with.
         if let cap { model.cap = cap }
         for (pool, value) in poolCaps { model.poolCaps[pool] = value }
@@ -70,6 +74,40 @@ final class SwarmWireStarter {
         if started.count > Self.maxRememberedTokens { started.removeFirst(started.count - Self.maxRememberedTokens) }
         if let intakeID { onLaunched(intakeID, record) }
         return nil
+    }
+
+    /// What `staffRelease` did for a released intake's tasks.
+    enum ReleaseStaffing: Equatable {
+        /// No swarm was live, so one now runs this intake's tasks with the sheet's defaults.
+        case started
+        /// The live swarm ran only another intake; it now claims these tasks too.
+        case admitted
+        /// The live swarm, running, claims these tasks already.
+        case alreadyCovered
+        /// The live swarm is paused or draining. A person stopped it, so it is left alone.
+        case held(SwarmState)
+        /// A start was refused, with the refusal code `start` gives.
+        case refused(String)
+    }
+
+    /// Makes sure a just-released intake has agents to claim its tasks: released work must never
+    /// wait for a person to open Run Tasks. A project with no live swarm gets one, launched as the
+    /// sheet launches it; a running swarm that does not admit these tasks is widened to admit them.
+    func staffRelease(_ intakeID: UUID) async -> ReleaseStaffing {
+        guard let found = intake(intakeID), let release = found.release else { return .refused("not_released") }
+        let tasks = release.idMap.values.sorted()
+        guard !tasks.isEmpty else { return .refused("no_tasks") }
+        let project = found.projectPath
+        guard let live = service.liveRecord(forProject: project) else {
+            let refusal = await start(project: project, token: UUID(), intake: intakeID, cap: nil, poolCaps: nil,
+                                      requireReady: false)
+            return refusal.map(ReleaseStaffing.refused) ?? .started
+        }
+        guard live.state == .running else { return .held(live.state) }
+        if tasks.allSatisfy(live.filter.admits) { return .alreadyCovered }
+        guard service.admit(project: project, tasks: tasks) else { return .refused("not_ready") }
+        onLaunched(intakeID, live)
+        return .admitted
     }
 
     /// What the sheet offers, with its defaults. Never refuses: a project that cannot launch says why

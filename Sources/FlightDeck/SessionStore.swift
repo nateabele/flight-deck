@@ -2905,6 +2905,30 @@ final class SessionStore: ObservableObject {
 
     var swarmServiceIfBuilt: SwarmService? { swarmServiceStorage }
 
+    /// Starts or widens a swarm for each release (`IntakeService.onReleased`), the way Run Tasks
+    /// would with its defaults. Built on the first release, which builds the swarm service too.
+    private lazy var releaseStaffer = SwarmWireStarter(
+        service: swarmService,
+        intake: { [weak self] in self?.intakeService.intake($0) },
+        onLaunched: { [weak self] intake, record in self?.intakeService.noteSwarmLaunched(intake, swarm: record.id) })
+
+    /// Makes sure a released intake's tasks have agents. When none can be found, the release
+    /// says so in its warnings, so the tasks never sit unclaimed in silence.
+    func staffRelease(_ id: UUID) async {
+        let outcome = await releaseStaffer.staffRelease(id)
+        guard let warning = Self.releaseStaffingWarning(outcome) else { return }
+        intakeService.appendReleaseWarning(id, warning)
+    }
+
+    nonisolated static func releaseStaffingWarning(_ outcome: SwarmWireStarter.ReleaseStaffing) -> String? {
+        switch outcome {
+        case .started, .admitted, .alreadyCovered: nil
+        case .held(let state): "The project's swarm is \(state.rawValue), so no agent claims these tasks until it is resumed."
+        case .refused("not_ready"): "No swarm started: Flight Control's routing is not ready on this Mac. Use Run Tasks."
+        case .refused(let code): "No swarm started for these tasks (\(code)). Use Run Tasks."
+        }
+    }
+
     /// The real Level 3 graph (`FlightControlComposition.install`). Held here, strongly, because
     /// the swarm points at the hand-off driver weakly (`handoffDecisions`) and the store is what
     /// lives as long as the swarm does: a driver held only by the service would be gone the
@@ -3071,6 +3095,10 @@ final class SessionStore: ObservableObject {
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
+        // Released tasks get agents at once: no live swarm starts one, a narrower one is widened.
+        service.onReleased = { [weak self] id in
+            Task { @MainActor in await self?.staffRelease(id) }
+        }
         // The phone's live released tasks read the swarm's blocks and answer them (`phoneBlockerReply`).
         // Resolved at each call, like `encodeRouting`: the swarm is lazy too, and wiring these from
         // `useSwarmService` instead would build this service on every Mac that runs a swarm.

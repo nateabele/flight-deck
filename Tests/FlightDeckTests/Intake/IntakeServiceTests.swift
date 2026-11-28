@@ -690,6 +690,22 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertEqual(create[create.firstIndex(of: "--actor")! + 1], "flightdeck-intake:\(id.uuidString)")
     }
 
+    func testAReleaseThatCreatedTasksAsksForAgentsOnceItsRecordIsSaved() async {
+        let br = MutableRunner(Self.brReplies(Self.openGraph).merging(
+            ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)]) { $1 })
+        let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(Self.createOp))]), br: br)
+        let id = await capture(svc)
+        var staffed: [(UUID, IntakeState?, [String: String]?)] = []
+        svc.onReleased = { [unowned svc] in staffed.append(($0, svc.intake($0)?.state, svc.intake($0)?.release?.idMap)) }
+        await svc.release(id)
+        XCTAssertEqual(staffed.map(\.0), [id])
+        XCTAssertEqual(staffed.first?.1, .released, "the record is saved before agents are asked for")
+        XCTAssertEqual(staffed.first?.2, ["n1": "b9"])
+
+        svc.appendReleaseWarning(id, "No swarm started")
+        XCTAssertEqual(intake(svc, id).release?.warnings.last, "No swarm started")
+    }
+
     // MARK: - Release export (P2a V4)
 
     @discardableResult
