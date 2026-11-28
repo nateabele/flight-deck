@@ -30,7 +30,7 @@ struct PlanOutlineScreen: View {
                                     .background(Capsule().fill(Color.yellow)).foregroundStyle(.black)
                                     .accessibilityLabel("\(n) note\(n == 1 ? "" : "s")")
                             }
-                            churnLane(s.churn, amber: s.diverging)
+                            ChurnGraph(churn: s.churn, amber: s.diverging)
                         }
                     }
                 }
@@ -67,16 +67,25 @@ struct PlanOutlineScreen: View {
             }
         }
     }
+}
 
-    private func churnLane(_ churn: [Int], amber: Bool) -> some View {
+/// A section's churn, one small bar per round (spec §8.2): how many lines the agents changed in
+/// it each round, amber while it is still diverging. The outline's row and the reader's heading
+/// corner draw the same graph.
+struct ChurnGraph: View {
+    let churn: [Int]
+    let amber: Bool
+
+    var body: some View {
         let peak = max(churn.max() ?? 1, 1)
-        return HStack(alignment: .bottom, spacing: 2) {
+        HStack(alignment: .bottom, spacing: 2) {
             ForEach(Array(churn.enumerated()), id: \.offset) { _, v in
                 RoundedRectangle(cornerRadius: 1).fill(amber ? Color.orange : Color.secondary)
                     .frame(width: 4, height: max(1, 14 * CGFloat(v) / CGFloat(peak)))
             }
         }
         .frame(height: 14)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Lines changed per round: \(churn.map(String.init).joined(separator: ", "))")
     }
 }

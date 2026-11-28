@@ -5,8 +5,9 @@ import SwiftUI
 /// The whole plan as one scroll (spec §4.8), split with `PlanBlocks.split` — the same split the
 /// Mac used to locate notes, so a note's `blockIndex` names this block.
 ///
-/// Notes (Phase 2): when `PlanReaderStyle.notesAllowed`, selected prose gains **Note…**, each
-/// block a "Passage actions" menu, the plan a footer button, and a pending note a **Delete**.
+/// Notes (Phase 2): when `PlanReaderStyle.notesAllowed`, selected prose gains **Note…**, a block
+/// whose content selection can't note (code, lists, tables, visuals, diagrams) a note button in
+/// its top-right corner, the plan a footer button, and a pending note a **Delete**.
 /// Otherwise the reader is exactly Phase 1's — an older Mac never sees an `intake.*` command.
 struct PlanReaderScreen: View {
     let intake: UUID
@@ -92,21 +93,26 @@ struct PlanReaderScreen: View {
                             let gutter = threadsReadable
                                 ? PhoneDiffGutter.apply(to: block.text, block: block.index, diffs: plan.pendingDiffs ?? [], outbox: threadOutbox)
                                 : PhoneDiffGutter.BlockDiffs(text: block.text)
+                            let segments = PlanReaderStyle.segments(of: gutter.text, visuals: visualsAllowed, arch: archAllowed)
                             HStack(alignment: .top, spacing: 8) {
                                 if let first = gutter.bars.first {
                                     PhoneDiffBar(count: gutter.bars.count) { openDiff = first }
                                 }
+                                let section = plan.outline.first { $0.blockIndex == block.index }
                                 VStack(alignment: .leading, spacing: PlanReaderStyle.segmentSpacing) {
-                                    ForEach(Array(PlanReaderStyle.segments(of: gutter.text, visuals: visualsAllowed, arch: archAllowed).enumerated()), id: \.offset) { _, segment in
+                                    ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                                         segmentView(segment, block: block.index, plan: plan)
                                     }
                                 }
+                                // A heading wraps short of its graph rather than run under it: one line,
+                                // not a column down the plan.
+                                .padding(.trailing, PlanReaderStyle.headingInset(churn: section?.churn ?? []))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                if !notes.isEmpty {
-                                    notesButton(count: notes.count) { openBlock = BlockNotes(id: block.index) }
-                                }
-                                if notesAllowed {
-                                    passageMenu(block: block.index, noteCount: notes.count, plan: plan)
+                                // Floats over the passage's top-right corner: no column beside the text.
+                                .overlay(alignment: .topTrailing) {
+                                    passageCorner(block: block.index, section: section,
+                                                  noteCount: notes.count,
+                                                  noteButton: notesAllowed && PlanReaderStyle.takesNoteButton(segments), plan: plan)
                                 }
                             }
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -213,41 +219,56 @@ struct PlanReaderScreen: View {
         .intakePresence(id: intake, model: flightControl.detailModel(for: intake), flightControl: flightControl)
     }
 
-    /// The way into a block's notes. A button beside the text rather than a tap on it: a tap
-    /// gesture on the block competes with the press that starts a text selection, and selection
+    /// The way into a block's notes: its count on a solid yellow badge, as the outline shows it,
+    /// small because it floats over the passage's first line. A button rather than a tap on the
+    /// block: a tap gesture competes with the press that starts a text selection, and selection
     /// is what a reader of a plan needs. A real `Button`, so VoiceOver reaches it as one.
-    private func notesButton(count: Int, open: @escaping () -> Void) -> some View {
+    private func notesBadge(count: Int, open: @escaping () -> Void) -> some View {
         Button(action: open) {
-            Text(PlanReaderStyle.notesLabel(count: count))
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Capsule().fill(Color.yellow.opacity(0.25)))
+            Text("\(count)")
+                .font(.caption2.weight(.bold)).monospacedDigit()
+                .frame(minWidth: 20, minHeight: 20).padding(.horizontal, 3)
+                // Black on solid yellow: yellow on a yellow wash vanished in light mode.
+                .background(Capsule().fill(Color.yellow)).foregroundStyle(.black)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(PlanReaderStyle.notesLabel(count: count))
     }
 
-    /// A block's actions. A menu rather than a tap on the block, for the same reason as the
-    /// notes button: a tap would compete with the press that starts a selection.
-    private func passageMenu(block: Int, noteCount: Int, plan: WireIntakePlan) -> some View {
-        Menu {
-            Button { draft = NoteDraft(target: NoteDraftTarget(block: block, quote: nil), showing: plan.checkpoint) } label: {
-                Label("Add note to this passage", systemImage: "text.bubble")
-            }
-            if noteCount > 0 {
-                Button { openBlock = BlockNotes(id: block) } label: {
-                    Label("Show \(PlanReaderStyle.notesLabel(count: noteCount))", systemImage: "note.text")
+    /// What floats in a passage's top-right corner, over its text rather than in a column beside
+    /// it: a section heading's churn graph, with the passage's notes button and its note button
+    /// under it. Each piece is drawn only when it has something to say, so most passages have no
+    /// corner at all. Buttons rather than a tap on the block: a tap would compete with the press
+    /// that starts a selection.
+    @ViewBuilder private func passageCorner(block: Int, section: WireSection?, noteCount: Int, noteButton: Bool,
+                                            plan: WireIntakePlan) -> some View {
+        let churn = section?.churn ?? []
+        if !churn.isEmpty || noteCount > 0 || noteButton {
+            VStack(alignment: .trailing, spacing: 4) {
+                // Opaque, every piece: over text, a see-through fill printed the words through it.
+                if let section, !churn.isEmpty {
+                    ChurnGraph(churn: churn, amber: section.diverging)
+                        .padding(.horizontal, PlanReaderStyle.cornerGraphPadding).padding(.vertical, 3)
+                        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 4))
+                }
+                HStack(spacing: 4) {
+                    if noteCount > 0 {
+                        notesBadge(count: noteCount) { openBlock = BlockNotes(id: block) }
+                    }
+                    if noteButton {
+                        Button { draft = NoteDraft(target: NoteDraftTarget(block: block, quote: nil), showing: plan.checkpoint) } label: {
+                            Image(systemName: "text.bubble").font(.footnote).foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add note to this passage")
+                    }
                 }
             }
-        } label: {
-            // Top-aligned so it sits on a heading's first line, not low beside it.
-            Image(systemName: "ellipsis.circle").font(.body).foregroundStyle(.secondary)
-                .frame(minWidth: 44, minHeight: 44, alignment: .top)
         }
-        // A Menu tints its label with the accent, over `foregroundStyle`: every block wore a blue
-        // ⋯, and colour here is for exceptions only.
-        .tint(.secondary)
-        .accessibilityLabel("Passage actions")
     }
 
     /// The last command's failure, in words, dismissable — as on the intake screen.
@@ -626,6 +647,24 @@ enum PlanReaderStyle {
     /// library, so no Mac has to say it serves them.
     static func segments(of blockText: String, visuals: Bool = false, arch: Bool = false) -> [TimelineSegment] {
         TimelineSegmenter.segments(of: blockText, visuals: visuals, arch: arch, diagrams: true)
+    }
+
+    /// Whether a block gets the corner note button: only when part of it is something other than
+    /// prose. Prose takes a note from its selection menu (**Note…**); code, lists, quotes, tables,
+    /// visuals, diagrams and architecture blocks have no such menu, so the button is their way in.
+    static func takesNoteButton(_ segments: [TimelineSegment]) -> Bool {
+        segments.contains { if case .prose = $0 { false } else { true } }
+    }
+
+    /// The churn graph's padding inside its corner backing.
+    static let cornerGraphPadding: CGFloat = 4
+
+    /// How far a section heading's text stops short of the trailing edge so its corner graph never
+    /// covers a word: the graph (`ChurnGraph`: 4 pt bars, 2 pt apart), its backing and a gap. 0 for
+    /// a block with no graph, which is every block but a heading with churn.
+    static func headingInset(churn: [Int]) -> CGFloat {
+        guard !churn.isEmpty else { return 0 }
+        return CGFloat(churn.count * 4 + (churn.count - 1) * 2) + 2 * cornerGraphPadding + 6
     }
 
     /// Whether the reader draws `fd-arch` fences as the architecture viewer: only a Mac whose detail

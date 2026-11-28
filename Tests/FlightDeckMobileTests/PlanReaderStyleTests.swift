@@ -21,6 +21,25 @@ final class PlanReaderStyleTests: XCTestCase {
         }
     }
 
+    /// Prose takes notes from its selection menu, so only a block with something else in it gets
+    /// the corner note button.
+    func testOnlyABlockSelectionCantNoteGetsTheCornerNoteButton() {
+        for text in ["A plain paragraph.", "## Goals"] {
+            XCTAssertFalse(PlanReaderStyle.takesNoteButton(PlanReaderStyle.segments(of: text)), text)
+        }
+        for text in ["- one\n- two", "> quoted", "| a | b |\n|---|---|\n| 1 | 2 |", "```swift\nlet x = 1\n```"] {
+            XCTAssertTrue(PlanReaderStyle.takesNoteButton(PlanReaderStyle.segments(of: text)), text)
+        }
+    }
+
+    /// A heading wraps short of its churn graph; a block with no graph keeps the full width.
+    func testOnlyAHeadingWithChurnStopsShortOfItsGraph() {
+        XCTAssertEqual(PlanReaderStyle.headingInset(churn: []), 0)
+        // Two bars and one gap, the backing's padding both sides, and the gap to the text.
+        XCTAssertEqual(PlanReaderStyle.headingInset(churn: [12, 2]), 24)
+        XCTAssertEqual(PlanReaderStyle.headingInset(churn: [1, 2, 3]), 30)
+    }
+
     func testNoteButtonLabelCountsNotes() {
         XCTAssertEqual(PlanReaderStyle.notesLabel(count: 1), "1 note")
         XCTAssertEqual(PlanReaderStyle.notesLabel(count: 3), "3 notes")
