@@ -6,6 +6,7 @@ import Foundation
 //     op              request / command                          reply
 //     swarm.options   {project, intake?}                         swarmOptions {swarmOptions:{WireSwarmOptions}}
 //     swarm.start     {project, token, intake?, cap?, poolCaps?} ack, or err
+//                     (no `cap` is auto: the biggest wave of the work the swarm runs)
 //     swarm.stop      {project}                                  ack, or err
 //
 // Refusal codes of `swarm.start`: `unknown_project`, `no_flight_control`, `unknown_intake`,
@@ -57,6 +58,8 @@ public struct WireLaunchTask: Codable, Equatable, Sendable {
 /// left out. `poolCaps` is the sheet's own starting value per pool (a local pool defaults to its
 /// slot count; any other has none and is bounded only by `cap`).
 public struct WireSwarmOptions: Codable, Equatable, Sendable {
+    /// The agents at once the sheet opens with. With `autoCap`, the number auto resolves to for
+    /// this project now, so a reader that knows nothing of auto still shows a real number.
     public var defaultCap: Int
     public var minCap: Int
     public var maxCap: Int
@@ -69,10 +72,35 @@ public struct WireSwarmOptions: Codable, Equatable, Sendable {
     public var existing: String?
     /// Why the tasks could not be read; `tasks` is empty then.
     public var error: String?
+    /// The sheet opens in auto: `defaultCap` is what auto resolves to, and a `swarm.start` with no
+    /// `cap` starts an auto swarm (its cap rises when a later release widens it). False from a Mac
+    /// that predates auto, whose `defaultCap` is a fixed number.
+    public var autoCap: Bool
 
     public init(defaultCap: Int, minCap: Int, maxCap: Int, poolCaps: [String: Int], agents: [WireLaunchAgent],
-                pools: [WireLaunchPool], tasks: [WireLaunchTask], existing: String? = nil, error: String? = nil) {
+                pools: [WireLaunchPool], tasks: [WireLaunchTask], existing: String? = nil, error: String? = nil,
+                autoCap: Bool = false) {
         self.defaultCap = defaultCap; self.minCap = minCap; self.maxCap = maxCap; self.poolCaps = poolCaps
         self.agents = agents; self.pools = pools; self.tasks = tasks; self.existing = existing; self.error = error
+        self.autoCap = autoCap
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultCap, minCap, maxCap, poolCaps, agents, pools, tasks, existing, error, autoCap
+    }
+
+    /// Hand-written so a reply from a Mac that predates `autoCap` still decodes.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultCap = try c.decode(Int.self, forKey: .defaultCap)
+        minCap = try c.decode(Int.self, forKey: .minCap)
+        maxCap = try c.decode(Int.self, forKey: .maxCap)
+        poolCaps = try c.decode([String: Int].self, forKey: .poolCaps)
+        agents = try c.decode([WireLaunchAgent].self, forKey: .agents)
+        pools = try c.decode([WireLaunchPool].self, forKey: .pools)
+        tasks = try c.decode([WireLaunchTask].self, forKey: .tasks)
+        existing = try c.decodeIfPresent(String.self, forKey: .existing)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
     }
 }

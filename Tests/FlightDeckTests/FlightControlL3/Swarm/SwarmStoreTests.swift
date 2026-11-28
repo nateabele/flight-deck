@@ -27,6 +27,23 @@ final class SwarmStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("swarms.json").path))
     }
 
+    /// A swarms.json from before auto existed still loads, as a swarm whose cap was chosen by hand;
+    /// one that is auto keeps being auto across a relaunch.
+    func testAutoSurvivesARelaunchAndAnOldFileLoadsManual() throws {
+        var auto = record(.running)
+        auto.autoCap = true
+        let store = SwarmStore(root: root)
+        store.save([auto])
+        XCTAssertEqual(SwarmStore(root: root).restore().map(\.autoCap), [true])
+
+        var file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any])
+        file["swarms"] = try XCTUnwrap(file["swarms"] as? [[String: Any]]).map { var old = $0; old["autoCap"] = nil; return old }
+        try JSONSerialization.data(withJSONObject: file).write(to: store.fileURL)
+        let old = SwarmStore(root: root).load()
+        XCTAssertEqual(old.map(\.autoCap), [false])
+        XCTAssertEqual(old.map(\.cap), [3])
+    }
+
     func testRestoreBringsRunningAndDrainingBackPausedWithBanner() {
         let store = SwarmStore(root: root)
         store.save([record(.running, project: "/a"), record(.draining, project: "/b"),

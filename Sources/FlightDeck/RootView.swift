@@ -101,6 +101,7 @@ struct RootView: View {
             }
         }
         .sheet(item: $store.swarmLaunchRequest) { request in
+            let plan = launchPlan(for: request)
             LaunchSheet(model: LaunchSheetModel(request: request, backend: store.swarmService.backend,
                                                 service: store.swarmService, registry: store.routingCapabilities,
                                                 onLaunched: { record in
@@ -108,7 +109,7 @@ struct RootView: View {
                                                         store.intakeService.noteSwarmLaunched(intakeID, swarm: record.id)
                                                     }
                                                 },
-                                                eta: launchETA(for: request)),
+                                                eta: plan?.eta, autoWidth: plan?.autoCap),
                         onClose: { store.swarmLaunchRequest = nil })
         }
         // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the
@@ -157,10 +158,11 @@ struct RootView: View {
         refocusTerminal()
     }
 
-    /// The launch sheet's ETA for an intake launch: its tasks, at a cap; none for every ready task.
-    private func launchETA(for request: SwarmLaunchRequest) -> ((Int) -> ETAResult?)? {
+    /// What the launch sheet reads of an intake launch: its tasks' ETA at a cap, and their auto cap;
+    /// none for every ready task.
+    private func launchPlan(for request: SwarmLaunchRequest) -> (eta: (Int) -> ETAResult?, autoCap: () -> Int?)? {
         guard case .intake(let id, let tasks) = request.filter else { return nil }
-        return store.intakeService.launchETA(id, only: Set(tasks), known: { store.etaCoordinator.snapshots[id]?.set })
+        return store.launchPlan(id, only: Set(tasks))
     }
 
     /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.

@@ -63,6 +63,13 @@ final class ProjectETATests: XCTestCase {
         XCTAssertEqual(result.floor, 10)
     }
 
+    func testTheResultNamesTheCapItRanAt() {
+        let tasks = (1...6).map { queued("t\($0)", 10) }
+        XCTAssertEqual(ProjectETA.simulate(ETAInput(tasks: tasks, cap: 6)).cap, 6)
+        XCTAssertEqual(ProjectETA.simulate(ETAInput(tasks: tasks, cap: 0)).cap, 1, "never below one agent")
+        XCTAssertEqual(ProjectETA.simulate(ETAInput(tasks: tasks, cap: 6)).makespan, 10, "at auto, the wave runs at once")
+    }
+
     func testRunningTasksHoldSlotsFromTimeZero() {
         let running = ETAInput.Task(id: "r", state: .running(remaining: 5))
         let result = ProjectETA.simulate(ETAInput(tasks: [running, queued("a", 10), queued("b", 10)], cap: 2))

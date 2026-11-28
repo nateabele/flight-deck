@@ -202,14 +202,17 @@ final class SwarmController {
 
     /// Widens an intake-filtered swarm to also claim `tasks`: another intake released into a
     /// project whose swarm runs only an earlier one. False when nothing changed, because the filter
-    /// admits every ready task already or names each of these.
+    /// admits every ready task already or names each of these. An auto swarm's cap rises to
+    /// `autoCap` (the widest wave of what was admitted), so the wider work is not squeezed through
+    /// the narrower one's slots; a cap set by hand stays.
     @discardableResult
-    func admit(_ tasks: [String]) -> Bool {
+    func admit(_ tasks: [String], autoCap: Int? = nil) -> Bool {
         guard case .intake(let id, let current) = record.filter else { return false }
         let added = tasks.filter { !current.contains($0) }
         guard !added.isEmpty else { return false }
         record.filter = .intake(id: id, tasks: current + added)
         log(.launch, detail: "admitted \(added.count) released task\(added.count == 1 ? "" : "s")")
+        if let autoCap, record.raiseAutoCap(to: autoCap) { log(.launch, detail: "cap \(record.cap) (auto)") }
         changed()
         return true
     }

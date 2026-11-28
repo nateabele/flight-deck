@@ -9,7 +9,8 @@ import Foundation
 public enum SwarmStartCommand: Equatable {
     /// `intake`: run only that released intake's tasks (the sheet's "Run Tasks…"); none runs every
     /// ready task (the project menu's "Run Ready Tasks…"). Named as typed, like `project`: the runner
-    /// resolves it (`CLIIntakeResolver`). `poolCaps` is POOL → cap.
+    /// resolves it (`CLIIntakeResolver`). `cap` nil is auto (`--cap auto`, and the default).
+    /// `poolCaps` is POOL → cap.
     case start(project: String, intake: String?, cap: Int?, poolCaps: [String: Int]?, token: UUID?)
     case stop(project: String)
     case options(project: String, intake: String?)
@@ -60,7 +61,7 @@ enum SwarmStartArguments {
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--intake": intake = try c.require(after: flag)
-                case "--cap": cap = try c.int(after: flag)
+                case "--cap": cap = try capValue(&c, flag)
                 case "--pool-cap":
                     let (pool, value) = try poolCap(try c.require(after: flag))
                     poolCaps = (poolCaps ?? [:]).merging([pool: value]) { _, new in new }
@@ -90,6 +91,14 @@ enum SwarmStartArguments {
         }
     }
 
+    /// `N`, or `auto` for the sheet's default (no cap on the wire): the biggest wave of the work.
+    private static func capValue(_ c: inout CLIArguments.Cursor, _ flag: String) throws -> Int? {
+        let raw = try c.require(after: flag)
+        if raw.lowercased() == "auto" { return nil }
+        guard let value = Int(raw) else { throw CLIUsageError("\(flag) expects a number or auto, got \"\(raw)\"") }
+        return value
+    }
+
     private static func uuid(_ c: inout CLIArguments.Cursor, _ flag: String) throws -> UUID {
         let raw = try c.require(after: flag)
         guard let id = UUID(uuidString: raw) else { throw CLIUsageError("\(flag) expects a full id, got \"\(raw)\"") }
@@ -110,7 +119,8 @@ enum SwarmStartOutput {
     /// What the launch sheet would offer, in the sheet's own order: caps, the pools and agents,
     /// then the tasks it would list.
     static func options(_ options: WireSwarmOptions) -> String {
-        var lines = ["agents at once: default \(options.defaultCap) (\(options.minCap) to \(options.maxCap))"]
+        let defaultCap = options.autoCap ? "auto (\(options.defaultCap))" : "\(options.defaultCap)"
+        var lines = ["agents at once: default \(defaultCap) (\(options.minCap) to \(options.maxCap))"]
         if let existing = options.existing { lines.append("existing swarm: \(existing) (start refuses until it is stopped)") }
         if let error = options.error { lines.append("tasks: \(error)") }
         if !options.pools.isEmpty {

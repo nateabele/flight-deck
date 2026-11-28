@@ -137,7 +137,7 @@ final class IntakePhoneReviewTests: XCTestCase {
         let eta = try XCTUnwrap(review.projectETA)
         XCTAssertEqual(eta.minutes, 67)
         XCTAssertEqual(eta.floorMinutes, 67)
-        XCTAssertEqual(eta.cap, 3)
+        XCTAssertEqual(eta.cap, 2, "auto: n1 and n3 are the widest wave, so two agents run at once")
         XCTAssertEqual(eta.unestimated, 1)
         XCTAssertEqual(eta.waitingOutside, 0)
         XCTAssertNil(eta.etaAt)

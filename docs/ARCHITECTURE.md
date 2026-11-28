@@ -3999,17 +3999,25 @@ appearance and applies `ArchTone` (brightness and saturation times 0.9, in HSB);
 
 ### Starting a swarm over the control socket (`swarm.start`, `swarm.stop`, `swarm.options`)
 
-`flightdeck swarm start P [--intake ID] [--cap N] [--pool-cap POOL=N]…`, `swarm stop P` and `swarm options P [--intake ID]`
+`flightdeck swarm start P [--intake ID] [--cap N|auto] [--pool-cap POOL=N]…`, `swarm stop P` and `swarm options P [--intake ID]`
 (`SwarmStartCommand.swift`). `swarm.start` is a `FleetCommand` (`project`, `token`, and optional `intake`, `cap`, `poolCaps`,
 each absent on the wire when the CLI took the sheet's default); `swarm.stop` the same without options; `swarm.options` is a
 `FleetRequest` answered with `WireSwarmOptions` (`SwarmControlWire.swift`). Local CLI only: the phone sends none of them, so no
 capability flag is needed and an older Mac simply never sees the ops.
 
 - *One path with the sheet.* `SwarmWireStarter` (`SwarmWireStart.swift`) builds the launch sheet's own `LaunchSheetModel` with no
-  window, `load()`s it, sets `cap` / `poolCaps` only when given, and calls its `launch()`. So the sheet's defaults (cap
-  `ProjectETA.defaultCap`, a local pool's cap = its slot count), its routing, its write-back of changed routing and its
+  window, `load()`s it, sets `cap` / `poolCaps` only when given, and calls its `launch()`. So the sheet's defaults (cap auto,
+  a local pool's cap = its slot count), its routing, its write-back of changed routing and its
   refusals are the sheet's. `LaunchSheetModel.capRange` (1...16) is the steppers' range and the `bad_option` bound. The sheet has
   no model option (a model belongs to one task's routing, its Override), so neither does the verb.
+- *Auto agents at once* (`--cap auto`, the default; no `cap` on the wire). `SwarmAutoCap` (IntakeKit): for an intake, the largest
+  count of not-dropped, not-closed released tasks sharing a `TaskSet` wave (`IntakeService.launchPlan` reads the set, once); for
+  every ready task, the ready routable rows the sheet lists; clamped to 1...16. A given `--cap N` is manual. The record keeps
+  the resolved number in `cap` and `autoCap: true` (`decodeIfPresent`, so older `swarms.json` loads as manual): a release
+  that widens the swarm (`SwarmWireStarter.staffRelease` to `SwarmController.admit`) raises an auto swarm's cap to the new
+  widest wave, never lowers it, and leaves a manual one. `WireSwarmOptions.defaultCap` is the resolved number and `autoCap`
+  says it is auto (absent from an older Mac: false), which `swarm options` prints as `auto (N)`. The phone has no launch UI.
+  ETAs of work not launched yet (the review bar, the phone's review) simulate at the same auto cap (`ETAResult.cap`).
 - *Refusals* (`err` code, the CLI prints a sentence unless `--json`): `unknown_project`, `no_flight_control` (checked in
   `FleetService` as `intake.create` does), `unknown_intake` (unknown, or another project's), `not_released`, `bad_option`,
   `already_running` (a swarm that is not stopped, paused included), `not_ready`, `tasks_unreadable`, `no_tasks` (nothing routes),

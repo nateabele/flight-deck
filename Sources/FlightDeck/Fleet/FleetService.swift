@@ -98,10 +98,7 @@ final class FleetService: ObservableObject {
     private let planGates: PlanGateService
     /// Starts swarms for `swarm.start` and reads the launch options for `swarm.options` (built on
     /// first use: the swarm service is, and its token memory has to outlive one command).
-    private lazy var swarmStarter = SwarmWireStarter(
-        service: store.swarmService,
-        intake: { [store] in store.intakeService.intake($0) },
-        onLaunched: { [store] intake, record in store.intakeService.noteSwarmLaunched(intake, swarm: record.id) })
+    private lazy var swarmStarter = store.swarmWireStarter()
     /// Records what this Mac decides about each session's dialog and what it pushes about it.
     /// Observability only — it reads the store and the frames already sent, and changes
     /// nothing. See `PromptLifecycleObserver` for why the push side needs its own witness.

@@ -7,7 +7,7 @@ import IntakeKit
 struct TaskETA: Equatable {
     /// Released only.
     var snapshot: ETASnapshot?
-    /// Review only: the simulation over the review's tasks at the default cap.
+    /// Review only: the simulation over the review's tasks at their auto cap.
     var review: ETAResult?
     /// Released with no swarm running it (no `snapshot`): what its swarms' logs say the tasks took
     /// (`IntakeService.loggedActuals`), so a done task keeps its actual.

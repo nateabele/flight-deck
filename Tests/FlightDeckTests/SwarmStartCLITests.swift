@@ -22,6 +22,15 @@ final class SwarmStartCLITests: XCTestCase {
         XCTAssertTrue(parsed.json)
     }
 
+    func testCapAutoIsTheDefaultSpelledOut() throws {
+        XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "auto").command,
+                       try parse("swarm", "start", "app").command, "no cap on the wire is auto")
+        XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "AUTO", "--intake", "x").command,
+                       .swarm(.start(project: "app", intake: "x", cap: nil, poolCaps: nil, token: nil)))
+        XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "auto", "--cap", "4").command,
+                       .swarm(.start(project: "app", intake: nil, cap: 4, poolCaps: nil, token: nil)), "the last one wins")
+    }
+
     func testStopAndOptionsParse() throws {
         XCTAssertEqual(try parse("swarm", "stop", "app").command, .swarm(.stop(project: "app")))
         XCTAssertEqual(try parse("swarm", "options", "app").command, .swarm(.options(project: "app", intake: nil)))
@@ -89,6 +98,13 @@ final class SwarmStartCLITests: XCTestCase {
           fx-1  One  claude · opus · pool-a
           fx-2  Two  unroutable: no execution block
         """)
+    }
+
+    func testOptionsPrintAutoAsTheDefaultWithItsNumber() {
+        let options = WireSwarmOptions(defaultCap: 9, minCap: 1, maxCap: 16, poolCaps: [:], agents: [], pools: [], tasks: [],
+                                       autoCap: true)
+        XCTAssertTrue(SwarmStartOutput.options(options).hasPrefix("agents at once: default auto (9) (1 to 16)"),
+                      SwarmStartOutput.options(options))
     }
 
     func testHelpNamesTheThreeVerbs() {

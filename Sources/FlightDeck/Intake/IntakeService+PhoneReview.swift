@@ -53,7 +53,7 @@ extension IntakeService {
             canSendBack: Self.canSendBack(i),
             tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am, review: eta) },
             contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }.map { Self.contextTask($0, in: tasks) },
-            projectETA: eta.map { Self.wireProjectETA($0, cap: ProjectETA.defaultCap) }, waveSpans: eta.map(Self.wireWaveSpans)))
+            projectETA: eta.map { Self.wireProjectETA($0, cap: $0.cap) }, waveSpans: eta.map(Self.wireWaveSpans)))
     }
 
     /// A task only a kept edge names, as the phone's wave map draws it: faded, an end for its lines

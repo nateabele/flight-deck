@@ -96,15 +96,95 @@ final class LaunchSheetModelTests: XCTestCase {
         let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
                                      backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
                                      eta: { cap in calls.append(cap); var result = base; result.makespan = Double(420 / cap); return result })
-        XCTAssertEqual(model.cap, ProjectETA.defaultCap)
         await model.load()
+        XCTAssertEqual(model.cap, 1, "auto: the one task the sheet lists")
         model.cap = 6
         XCTAssertEqual(model.etaLine, "~1h 15m")
         model.poolCaps["codex-subs"] = 2
         XCTAssertEqual(model.etaLine, "~3h 30m", "two at once in the only pool")
         model.cap = 4
         XCTAssertEqual(model.etaLine, "~3h 30m")
-        XCTAssertEqual(calls, [3, 6, 2], "keyed by the cap the swarm can fill")
+        XCTAssertEqual(calls, [1, 6, 2], "keyed by the cap the swarm can fill")
+    }
+
+    // MARK: Auto
+
+    func testTheSheetOpensInAutoAtTheRoutableRowsOfAnAllReadyLaunch() async throws {
+        let (_, _, model, _) = try rig()
+        await model.load()
+        XCTAssertTrue(model.isAuto)
+        XCTAssertEqual(model.rows.filter { $0.unroutable == nil }.count, 2)
+        XCTAssertEqual(model.cap, 2)
+        XCTAssertEqual(model.capLabel, "Auto (2)")
+    }
+
+    func testAnIntakeSheetOpensAtItsBiggestWave() async throws {
+        let (rig, service, _, _) = try rig()
+        let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                     backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                     autoWidth: { 9 })
+        await model.load()
+        XCTAssertEqual(model.cap, 9)
+        XCTAssertEqual(model.capLabel, "Auto (9)")
+        let record = await model.launch()
+        XCTAssertEqual(record?.cap, 9)
+        XCTAssertEqual(record?.autoCap, true)
+    }
+
+    func testAutoIsClampedToTheSteppersRange() async throws {
+        let (rig, service, _, _) = try rig()
+        let wide = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                    backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                    autoWidth: { 30 })
+        await wide.load()
+        XCTAssertEqual(wide.cap, 16)
+        let none = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                    backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                    autoWidth: { 0 })
+        await none.load()
+        XCTAssertEqual(none.cap, 1)
+    }
+
+    func testMovingTheStepperIsManualAndAutoIsOneClickBack() async throws {
+        let (_, service, model, _) = try rig()
+        await model.load()
+        model.cap = 5
+        XCTAssertFalse(model.isAuto)
+        XCTAssertEqual(model.capLabel, "5")
+        model.useAuto()
+        XCTAssertTrue(model.isAuto)
+        XCTAssertEqual(model.cap, 2)
+        model.cap = 5
+        let record = await model.launch()
+        XCTAssertEqual(record?.cap, 5)
+        XCTAssertEqual(record?.autoCap, false)
+        XCTAssertEqual(service.record(forProject: project)?.autoCap, false)
+    }
+
+    func testAnAutoLaunchIsRecordedAsAuto() async throws {
+        let (_, _, model, _) = try rig()
+        await model.load()
+        let record = await model.launch()
+        XCTAssertEqual(record?.cap, 2)
+        XCTAssertEqual(record?.autoCap, true)
+    }
+
+    func testTheEtaRunsAtTheCapThatWillRun() async throws {
+        let (rig, service, _, _) = try rig()
+        let base = TaskGaugeTests.snapshot(paused: false).result
+        var calls: [Int] = []
+        let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                     backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                     eta: { cap in calls.append(cap); var result = base; result.makespan = Double(420 / cap); return result },
+                                     autoWidth: { 7 })
+        await model.load()
+        XCTAssertEqual(calls, [7], "auto's number, never a fixed default")
+        XCTAssertEqual(model.etaLine, "~1h")
+        model.cap = 2
+        XCTAssertEqual(model.etaLine, "~3h 30m")
+        model.useAuto()
+        XCTAssertEqual(model.etaLine, "~1h")
+        XCTAssertEqual(calls, [7, 2])
     }
 
     /// The view reads `etaLine` on every body evaluation: the simulation runs on load and on a
@@ -120,11 +200,11 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertEqual(calls, [], "nothing runs before load")
         await model.load()
         for _ in 0..<50 { _ = model.etaLine }
-        XCTAssertEqual(calls, [3])
+        XCTAssertEqual(calls, [1])
         model.cap = 4
         for _ in 0..<50 { _ = model.etaLine }
-        model.cap = 3
-        XCTAssertEqual(calls, [3, 4], "a cap seen before is remembered")
+        model.useAuto()
+        XCTAssertEqual(calls, [1, 4], "a cap seen before is remembered")
     }
 
     func testTheIntakeFilterLimitsTheRows() async throws {

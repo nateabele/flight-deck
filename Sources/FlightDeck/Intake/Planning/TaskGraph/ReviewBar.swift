@@ -21,7 +21,7 @@ struct ReviewBar: View {
     /// The drift count was clicked: select the next drifted task.
     var onNextDrifted: () -> Void = {}
     var onRetry: () -> Void = {}
-    /// The review's tasks simulated at the default cap (`IntakeService.reviewETA`); nil with no estimate.
+    /// The review's tasks simulated at their auto cap (`IntakeService.reviewETA`); nil with no estimate.
     var eta: ETAResult?
     /// Whose inspector field has the keyboard, when one does: ⌘↩ commits that field instead.
     @ObservedObject var tasks: TaskFocusModel

@@ -51,16 +51,38 @@ final class LaunchSheetModel: ObservableObject {
     }
 
     /// What the steppers allow, for the overall cap and each pool's; `swarm.start` refuses outside it.
-    static let capRange = 1...16
+    static let capRange = SwarmAutoCap.range
 
-    @Published private(set) var rows: [Row] = []
+    /// Listed rows move auto's number when there is no wave graph to read it from (`autoValue`).
+    @Published private(set) var rows: [Row] = [] { didSet { if isAuto { refreshETA() } } }
     /// The agents the Override picker offers: those enabled in the catalogs routing uses (Settings'
     /// agents), never every registered harness — an override to an agent the user turned off
     /// would launch it anyway.
     @Published private(set) var agents: [AgentID] = []
     @Published private(set) var loading = false
     @Published private(set) var error: String?
-    @Published var cap: Int = ProjectETA.defaultCap { didSet { if cap != oldValue { refreshETA() } } }
+    /// The cap the stepper set, nil while the sheet is on auto (how it opens).
+    @Published private var manualCap: Int? = nil { didSet { if manualCap != oldValue { refreshETA() } } }
+    /// Agents at once as launched: the stepper's number, else `autoValue`. Setting it is choosing a
+    /// number by hand, which is what leaves auto; `useAuto()` goes back.
+    var cap: Int {
+        get { manualCap ?? autoValue }
+        set { manualCap = newValue }
+    }
+    var isAuto: Bool { manualCap == nil }
+    func useAuto() { manualCap = nil }
+
+    /// Auto: the most tasks that can be in flight at once (`SwarmAutoCap`). An intake's is its
+    /// biggest wave (`autoWidth`, read off its task set, which waves the rows cannot show: later
+    /// waves are not ready yet). With no wave graph (every ready task, or an intake whose set is not
+    /// known) it is the ready, routable rows the sheet lists.
+    var autoValue: Int {
+        SwarmAutoCap.resolve(width: autoWidth?() ?? rows.filter { $0.unroutable == nil }.count)
+    }
+
+    /// "Auto (9)" while on auto, else the number.
+    var capLabel: String { isAuto ? "Auto (\(autoValue))" : "\(cap)" }
+
     @Published var poolCaps: [String: Int] = [:] { didSet { if poolCaps != oldValue { refreshETA() } } }
 
     let request: SwarmLaunchRequest
@@ -79,11 +101,16 @@ final class LaunchSheetModel: ObservableObject {
     private let onLaunched: (SwarmRecord) -> Void
     /// The intake's tasks simulated at a cap (`IntakeService.launchETA`); nil for every ready task.
     var eta: ((Int) -> ETAResult?)?
+    /// The widest wave of the intake's tasks (`IntakeService.launchPlan`); nil for every ready task,
+    /// and for an intake whose task set is not known.
+    private let autoWidth: (() -> Int?)?
 
     init(request: SwarmLaunchRequest, backend: SwarmBackend, service: SwarmService,
          registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init,
-         onLaunched: @escaping (SwarmRecord) -> Void = { _ in }, eta: ((Int) -> ETAResult?)? = nil) {
+         onLaunched: @escaping (SwarmRecord) -> Void = { _ in }, eta: ((Int) -> ETAResult?)? = nil,
+         autoWidth: (() -> Int?)? = nil) {
         self.eta = eta
+        self.autoWidth = autoWidth
         self.request = request; self.backend = backend; self.service = service; self.registry = registry; self.now = now
         self.onLaunched = onLaunched
         // The project's swarm can pause, resume or stop while the sheet is open.
@@ -255,7 +282,8 @@ final class LaunchSheetModel: ObservableObject {
             return nil
         }
         let notice = existingNotice
-        guard let record = service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter) else {
+        guard let record = service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter,
+                                          autoCap: isAuto) else {
             error = notice ?? "Flight Control could not start the swarm."
             return nil
         }
@@ -315,8 +343,13 @@ struct LaunchSheet: View {
             .frame(minHeight: 220)
             if let id = editing { overrideEditor(id) }
             HStack {
-                Stepper("Agents at once: \(model.cap)", value: $model.cap, in: LaunchSheetModel.capRange)
+                Stepper("Agents at once: \(model.capLabel)", value: $model.cap, in: LaunchSheetModel.capRange)
+                    .help("Auto is the most tasks that can run at once, the biggest wave of the work. Moving the stepper sets a number by hand.")
                     .accessibilityIdentifier("launch-cap")
+                if !model.isAuto {
+                    Button("Auto (\(model.autoValue))") { model.useAuto() }
+                        .accessibilityIdentifier("launch-cap-auto")
+                }
                 if let line = model.etaLine {
                     Text(line)
                         .foregroundStyle(.secondary)

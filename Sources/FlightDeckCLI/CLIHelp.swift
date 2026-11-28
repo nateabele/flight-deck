@@ -944,7 +944,7 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "swarm start", summary: "start a project's swarm",
-                    usage: ["flightdeck swarm start P [--intake I] [--cap N] [--pool-cap POOL=N]… [--token ID]"],
+                    usage: ["flightdeck swarm start P [--intake I] [--cap N|auto] [--pool-cap POOL=N]… [--token ID]"],
                     about: """
                     Starts the swarm the Run Tasks sheet starts: it routes the tasks, saves the routing it \
                     changed, and begins claiming them. Exits 0 once the swarm runs. Anything left out is what \
@@ -953,7 +953,7 @@ public enum CLIHelp {
                     """,
                     arguments: [projectArg],
                     options: [("--intake I", "run only this released intake's tasks (id, 4+ leading characters or exact title); default every ready task"),
-                              ("--cap N", "agents at once, 1 to 16"),
+                              ("--cap N|auto", "agents at once, 1 to 16; auto (the default) is the biggest wave of the work, and rises if a later release widens the swarm"),
                               ("--pool-cap POOL=N", "agents at once from one pool, 1 to 16; repeat for more pools"),
                               ("--token ID", "makes a retry of this start safe; a fresh one is made by default")],
                     examples: ["flightdeck swarm start myapp --cap 4", "flightdeck swarm start myapp --intake 3F2A --pool-cap pool-1=2"]

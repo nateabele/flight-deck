@@ -10,6 +10,8 @@ final class SwarmWireStartTests: XCTestCase {
     private let project = "/tmp/launch-project"
     private var launched: [(UUID, SwarmRecord)] = []
     private var intakes: [UUID: Intake] = [:]
+    /// The widest wave of each intake's task set, as `IntakeService.launchPlan` reads it; none known by default.
+    private var waveWidths: [UUID: Int] = [:]
 
     private struct Rig {
         let rig: SwarmRig
@@ -44,7 +46,8 @@ final class SwarmWireStartTests: XCTestCase {
                                                      allocator: rig.allocator, capacity: rig.capacity, pools: pools)
         }
         let starter = SwarmWireStarter(service: service, intake: { [unowned self] in self.intakes[$0] },
-                                       onLaunched: { [unowned self] in self.launched.append(($0, $1)) })
+                                       onLaunched: { [unowned self] in self.launched.append(($0, $1)) },
+                                       waveWidth: { [unowned self] id, _ in self.waveWidths[id] })
         let sheet = { LaunchSheetModel(request: SwarmLaunchRequest(project: self.project, filter: .allReady, title: "p"),
                                        backend: rig.backend, service: service, registry: registry, now: { rig.now }) }
         return Rig(rig: rig, service: service, starter: starter, sheet: sheet)
@@ -59,7 +62,8 @@ final class SwarmWireStartTests: XCTestCase {
         let refusal = await r.starter.start(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil)
         XCTAssertNil(refusal)
         let record = try XCTUnwrap(r.service.record(forProject: project))
-        XCTAssertEqual(record.cap, ProjectETA.defaultCap)
+        XCTAssertEqual(record.cap, 2, "auto: the two routable ready tasks the sheet lists")
+        XCTAssertTrue(record.autoCap)
         XCTAssertEqual(record.cap, sheet.cap)
         XCTAssertEqual(record.poolCaps, sheet.poolCaps, "the sheet's own pool caps")
         XCTAssertEqual(record.poolCaps, ["codex-subs": 1], "a local pool defaults to its slot count")
@@ -74,6 +78,8 @@ final class SwarmWireStartTests: XCTestCase {
         await sheet.load()
         let options = await r.starter.options(project: project, intake: nil)
         XCTAssertEqual(options.defaultCap, sheet.cap)
+        XCTAssertEqual(options.defaultCap, 2, "what auto resolves to")
+        XCTAssertTrue(options.autoCap)
         XCTAssertEqual(options.minCap, LaunchSheetModel.capRange.lowerBound)
         XCTAssertEqual(options.maxCap, LaunchSheetModel.capRange.upperBound)
         XCTAssertEqual(options.poolCaps, sheet.poolCaps)
@@ -93,6 +99,7 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertNil(refusal)
         let record = try XCTUnwrap(r.service.record(forProject: project))
         XCTAssertEqual(record.cap, 7)
+        XCTAssertFalse(record.autoCap, "a number given is a number kept")
         XCTAssertEqual(record.poolCaps, ["codex-subs": 2])
     }
 
@@ -200,6 +207,53 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertEqual(Set(options.tasks.map(\.id)), ["fx-pinned", "fx-valid"], "the intake's tasks, as its sheet lists them")
     }
 
+    func testAnIntakeStartsAtItsBiggestWave() async throws {
+        let r = try rig()
+        var intake = Intake(projectPath: project, intent: "x")
+        intake.release = ReleaseRecord(releasedAt: r.rig.now, appliedSteps: 2, idMap: ["b": "fx-valid", "a": "fx-pinned"])
+        intakes[intake.id] = intake
+        waveWidths[intake.id] = 9
+        let options = await r.starter.options(project: project, intake: intake.id)
+        XCTAssertEqual(options.defaultCap, 9)
+        XCTAssertTrue(options.autoCap)
+        let refusal = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
+        XCTAssertNil(refusal)
+        let record = try XCTUnwrap(r.service.record(forProject: project))
+        XCTAssertEqual(record.cap, 9, "more than the two rows listed: later waves are wider")
+        XCTAssertTrue(record.autoCap)
+    }
+
+    func testAnIntakeWithNoWaveGraphFallsBackToTheRowsItLists() async throws {
+        let r = try rig()
+        var intake = Intake(projectPath: project, intent: "x")
+        intake.release = ReleaseRecord(releasedAt: r.rig.now, appliedSteps: 2, idMap: ["b": "fx-valid", "a": "fx-pinned"])
+        intakes[intake.id] = intake
+        _ = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
+        XCTAssertEqual(r.service.record(forProject: project)?.cap, 2)
+    }
+
+    func testAWidthPastTheSteppersTopIsClamped() async throws {
+        let r = try rig()
+        var intake = Intake(projectPath: project, intent: "x")
+        intake.release = ReleaseRecord(releasedAt: r.rig.now, appliedSteps: 1, idMap: ["a": "fx-pinned"])
+        intakes[intake.id] = intake
+        waveWidths[intake.id] = 40
+        _ = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
+        XCTAssertEqual(r.service.record(forProject: project)?.cap, 16)
+    }
+
+    func testACapGivenForAnIntakeIsManual() async throws {
+        let r = try rig()
+        var intake = Intake(projectPath: project, intent: "x")
+        intake.release = ReleaseRecord(releasedAt: r.rig.now, appliedSteps: 1, idMap: ["a": "fx-pinned"])
+        intakes[intake.id] = intake
+        waveWidths[intake.id] = 9
+        _ = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: 4, poolCaps: nil)
+        let record = try XCTUnwrap(r.service.record(forProject: project))
+        XCTAssertEqual(record.cap, 4)
+        XCTAssertFalse(record.autoCap)
+    }
+
     // MARK: Staffing a release
 
     private func released(_ idMap: [String: String], now: Date) -> Intake {
@@ -217,8 +271,52 @@ final class SwarmWireStartTests: XCTestCase {
         let record = try XCTUnwrap(r.service.record(forProject: project))
         XCTAssertEqual(record.state, .running)
         XCTAssertEqual(record.filter, .intake(id: intake.id, tasks: ["fx-pinned", "fx-valid"]))
-        XCTAssertEqual(record.cap, ProjectETA.defaultCap, "the sheet's defaults")
+        XCTAssertEqual(record.cap, 2, "the sheet's defaults: auto, here the two tasks it lists")
+        XCTAssertTrue(record.autoCap)
         XCTAssertEqual(launched.map(\.0), [intake.id], "remembered for its ETAs, as Run Tasks remembers it")
+    }
+
+    func testAReleaseStartsAtItsBiggestWave() async throws {
+        let r = try rig()
+        let intake = released(["b": "fx-valid", "a": "fx-pinned"], now: r.rig.now)
+        waveWidths[intake.id] = 9
+        let outcome = await r.starter.staffRelease(intake.id)
+        XCTAssertEqual(outcome, .started)
+        let record = try XCTUnwrap(r.service.record(forProject: project))
+        XCTAssertEqual(record.cap, 9)
+        XCTAssertTrue(record.autoCap)
+    }
+
+    func testWideningAnAutoSwarmRaisesItsCapAndNeverLowersIt() async throws {
+        let r = try rig()
+        let first = released(["a": "fx-pinned"], now: r.rig.now)
+        waveWidths[first.id] = 3
+        _ = await r.starter.staffRelease(first.id)
+        XCTAssertEqual(r.service.record(forProject: project)?.cap, 3)
+
+        let wider = released(["b": "fx-valid"], now: r.rig.now)
+        waveWidths[wider.id] = 7
+        let admitted = await r.starter.staffRelease(wider.id)
+        XCTAssertEqual(admitted, .admitted)
+        XCTAssertEqual(r.service.record(forProject: project)?.cap, 7, "the biggest wave of the two intakes")
+        XCTAssertEqual(r.service.record(forProject: project)?.autoCap, true)
+
+        let narrower = released(["c": "fx-none"], now: r.rig.now)
+        waveWidths[narrower.id] = 2
+        _ = await r.starter.staffRelease(narrower.id)
+        XCTAssertEqual(r.service.record(forProject: project)?.cap, 7, "agents may be working above it")
+        XCTAssertEqual(r.service.controller(forProject: project)?.record.cap, 7, "the controller reads the same record")
+    }
+
+    func testWideningAManualSwarmLeavesItsCap() async throws {
+        let r = try rig()
+        let first = released(["a": "fx-pinned"], now: r.rig.now)
+        _ = await r.starter.start(project: project, token: UUID(), intake: first.id, cap: 2, poolCaps: nil)
+        let wider = released(["b": "fx-valid"], now: r.rig.now)
+        waveWidths[wider.id] = 9
+        let outcome = await r.starter.staffRelease(wider.id)
+        XCTAssertEqual(outcome, .admitted)
+        XCTAssertEqual(r.service.record(forProject: project)?.cap, 2, "a cap set by hand stays")
     }
 
     func testAReleaseWithNothingReadyYetStillStartsASwarm() async throws {

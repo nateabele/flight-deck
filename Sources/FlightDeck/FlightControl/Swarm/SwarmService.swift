@@ -129,16 +129,16 @@ final class SwarmService: ObservableObject {
 
     /// At most one swarm per project (spec §2): a stopped one is replaced, a live one refuses.
     @discardableResult
-    func launch(project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter) -> SwarmRecord? {
+    func launch(project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter, autoCap: Bool = false) -> SwarmRecord? {
         guard dependencies != nil else { return nil }
         let key = Self.key(project)
         if let existing = records[key], existing.state != .stopped { return nil }
         let record = SwarmRecord(id: UUID(), project: key, cap: max(1, cap), poolCaps: poolCaps, filter: filter,
-                                 state: .running, agents: [], createdAt: now())
+                                 state: .running, agents: [], createdAt: now(), autoCap: autoCap)
         guard let controller = makeController(record) else { return nil }
         records[key] = record
         controllers[key] = controller
-        store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)"), swarm: record.id)
+        store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)" + (autoCap ? " (auto)" : "")), swarm: record.id)
         persist(); publish()
         track { await controller.tick() }
         return record
@@ -161,9 +161,10 @@ final class SwarmService: ObservableObject {
         c.stop(reason: "stopped from the menu"); return true
     }
     /// Lets the project's swarm claim `tasks` too, and ticks it so free slots take them at once.
-    /// False when it has no controller or its filter already admitted them.
-    @discardableResult func admit(project: String, tasks: [String]) -> Bool {
-        guard let c = controller(forProject: project), c.admit(tasks) else { return false }
+    /// False when it has no controller or its filter already admitted them. `autoCap`: the widest
+    /// wave of the admitted work, which an auto swarm's cap rises to (`SwarmRecord.raiseAutoCap`).
+    @discardableResult func admit(project: String, tasks: [String], autoCap: Int? = nil) -> Bool {
+        guard let c = controller(forProject: project), c.admit(tasks, autoCap: autoCap) else { return false }
         track { await c.tick() }; return true
     }
 

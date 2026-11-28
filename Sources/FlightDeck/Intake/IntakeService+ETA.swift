@@ -58,8 +58,12 @@ extension IntakeService {
     /// waves are the tasks' own, as the Graph's bands read them.
     /// `released` reads a released set (only the tasks the release created run); `only` limits it to
     /// those task ids (`Node.taskID`) and what they wait on.
-    nonisolated static func reviewETA(_ set: TaskSet, cap: Int = ProjectETA.defaultCap, released: Bool = false,
+    /// No `cap` is auto: the cap a swarm would start this work with (`SwarmAutoCap`), so the estimate
+    /// is of what will run, and `ETAResult.cap` says which number that was.
+    nonisolated static func reviewETA(_ set: TaskSet, cap: Int? = nil, released: Bool = false,
                                       only: Set<String>? = nil) -> ETAResult? {
+        let cap = cap ?? SwarmAutoCap.resolve(width: SwarmAutoCap.waveWidth(
+            of: set, only: released ? only ?? Set(set.nodes.map(\.taskID)) : nil))
         guard var input = ProjectETA.input(set: set, released: released, cap: cap, ranking: [], overhead: 1,
                                            elapsed: { _ in nil }) else { return nil }
         if let only { input = input.restricted(to: Set(set.nodes.filter { only.contains($0.taskID) }.map(\.id))) }
@@ -71,12 +75,22 @@ extension IntakeService {
     /// the released set over the last live read. With no live read, only an intake no swarm has run is
     /// known to be untouched; any other has nothing to say, and the closure answers nil.
     func launchETA(_ id: UUID, only: Set<String>, known: @escaping () -> TaskSet?) -> (Int) -> ETAResult? {
+        launchPlan(id, only: only, known: known).eta
+    }
+
+    /// What the launch sheet reads of the released tasks `only`, off one task set built once: the
+    /// ETA at a cap, and the auto cap (the widest wave still to run, `SwarmAutoCap`; nil with no
+    /// set to read, then the sheet counts the rows it lists).
+    func launchPlan(_ id: UUID, only: Set<String>, known: @escaping () -> TaskSet?)
+        -> (eta: (Int) -> ETAResult?, autoCap: () -> Int?) {
         final class Built { var set: TaskSet?? }
         let built = Built()
-        return { [weak self] cap in
+        let set = { [weak self] () -> TaskSet? in
             if built.set == nil { built.set = .some(known() ?? self?.untrackedLaunchSet(id)) }
-            return (built.set ?? nil).flatMap { Self.reviewETA($0, cap: cap, released: true, only: only) }
+            return built.set ?? nil
         }
+        return (eta: { cap in set().flatMap { Self.reviewETA($0, cap: cap, released: true, only: only) } },
+                autoCap: { set().map { SwarmAutoCap.waveWidth(of: $0, only: only) } })
     }
 
     private func untrackedLaunchSet(_ id: UUID) -> TaskSet? {

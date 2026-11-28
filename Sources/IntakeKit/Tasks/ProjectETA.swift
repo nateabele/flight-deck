@@ -77,6 +77,9 @@ public struct ETAResult: Equatable, Sendable {
     public var waitingOutside: Int
     /// Tasks whose time is a median stand-in.
     public var unestimated: Int
+    /// The agents at once the simulation ran at, so a line that names it ("at 9 agents") is the
+    /// number behind the minutes.
+    public var cap: Int
 }
 
 extension TaskSet {
@@ -95,8 +98,8 @@ extension TaskSet {
 /// to the cap in scheduler order, so it neither waits on a wave's unrelated long task nor runs
 /// a wave wider than the cap at once. Pure and deterministic.
 public enum ProjectETA {
-    /// The agents a plan is simulated at before a swarm picks its own: the review bar, the phone's
-    /// review, and the launch sheet's cap until it is moved.
+    /// The agents a snapshot assumes when nothing says otherwise. A plan not yet launched is
+    /// simulated at its own auto cap instead (`SwarmAutoCap`), the number a swarm would start with.
     public static let defaultCap = 3
 
     public static func simulate(_ input: ETAInput, waves: [String: Int] = [:]) -> ETAResult {
@@ -195,7 +198,7 @@ public enum ProjectETA {
 
         return ETAResult(makespan: finish.values.max() ?? 0, floor: longestChain(tasks, deps: deps), start: start, finish: finish,
                          waveSpans: waveSpans, waitingOutside: waitingOutside,
-                         unestimated: tasks.filter(\.isFallback).count)
+                         unestimated: tasks.filter(\.isFallback).count, cap: cap)
     }
 
     /// The longest `dependsOn` chain of time left ending at a running or queued task, with no

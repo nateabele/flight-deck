@@ -2907,10 +2907,23 @@ final class SessionStore: ObservableObject {
 
     /// Starts or widens a swarm for each release (`IntakeService.onReleased`), the way Run Tasks
     /// would with its defaults. Built on the first release, which builds the swarm service too.
-    private lazy var releaseStaffer = SwarmWireStarter(
-        service: swarmService,
-        intake: { [weak self] in self?.intakeService.intake($0) },
-        onLaunched: { [weak self] intake, record in self?.intakeService.noteSwarmLaunched(intake, swarm: record.id) })
+    private lazy var releaseStaffer = swarmWireStarter()
+
+    /// The starter every wire-driven launch uses (`swarm.start`, `swarm.options`, a release's
+    /// staffing): the launch sheet without a window, auto sized by the intake's task set.
+    func swarmWireStarter() -> SwarmWireStarter {
+        SwarmWireStarter(
+            service: swarmService,
+            intake: { [weak self] in self?.intakeService.intake($0) },
+            onLaunched: { [weak self] intake, record in self?.intakeService.noteSwarmLaunched(intake, swarm: record.id) },
+            waveWidth: { [weak self] intake, tasks in self?.launchPlan(intake, only: tasks).autoCap() })
+    }
+
+    /// An intake's released tasks `only`, as the launch sheet reads them: simulated at a cap, and
+    /// their auto cap, off the live task set the ETA coordinator holds or else the released plan.
+    func launchPlan(_ intake: UUID, only: Set<String>) -> (eta: (Int) -> ETAResult?, autoCap: () -> Int?) {
+        intakeService.launchPlan(intake, only: only, known: { [weak self] in self?.etaCoordinator.snapshots[intake]?.set })
+    }
 
     /// Makes sure a released intake's tasks have agents. When none can be found, the release
     /// says so in its warnings, so the tasks never sit unclaimed in silence.

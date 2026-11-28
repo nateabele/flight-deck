@@ -394,6 +394,33 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertNil(svc.launchETA(UUID(), only: [], known: { nil })(3), "no set known for an unknown intake")
     }
 
+    /// Not yet launched, the plan is simulated at the cap a swarm would start with: its biggest
+    /// wave (five tasks at once here), not a fixed three that would stretch the estimate.
+    func testReviewETADefaultsToTheAutoCapOfItsTasks() throws {
+        let id = try reviewIntake(ops: (1...5).map {
+            .createBead(NewBead(tempId: "n\($0)", title: "T\($0)", description: "d", estimateMinutes: 10))
+        })
+        let svc = service(runner())
+        let set = TaskSet.review(amendments: try XCTUnwrap(svc.amendments(id)), graph: svc.triageGraph(id))
+        let eta = try XCTUnwrap(IntakeService.reviewETA(set))
+        XCTAssertEqual(eta.cap, 5)
+        XCTAssertEqual(eta.makespan, 11, accuracy: 0.001, "all five run together, a minute of overhead")
+        XCTAssertEqual(try XCTUnwrap(IntakeService.reviewETA(set, cap: 3)).makespan, 22, accuracy: 0.001, "an explicit cap still wins")
+    }
+
+    /// The launch sheet reads the same wave width off the set it simulates, for the released tasks it runs.
+    func testLaunchPlanReadsTheAutoCapOffTheSameSetAndBuildsOnce() throws {
+        let svc = service(runner())
+        let set = TaskGaugeTests.snapshot(paused: false).set   // a (done) <- b 45 <- c 30 <- d 30: a chain
+        let ids = set.nodes.reduce(into: [String: String]()) { $0[$1.id] = $1.taskID }
+        var builds = 0
+        let plan = svc.launchPlan(UUID(), only: Set(ids.values), known: { builds += 1; return set })
+        XCTAssertEqual(plan.autoCap(), 1, "a chain runs one at a time; the done task is not counted")
+        XCTAssertEqual(try XCTUnwrap(plan.eta(3)).makespan, 108, accuracy: 0.001)
+        XCTAssertEqual(builds, 1)
+        XCTAssertNil(svc.launchPlan(UUID(), only: [], known: { nil }).autoCap(), "no set known: no wave graph to read")
+    }
+
     func testReviewETAIsNilWithNoEstimateAndHistoryReadsBack() throws {
         let id = try reviewIntake()
         let svc = service(runner())

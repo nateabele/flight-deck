@@ -166,11 +166,15 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// The scheduler-ordered ready task ids the last fill saw, before the filter: the order the
     /// project's tasks are expected to start in.
     public var ranking: [String] = []
+    /// `cap` was left on auto (`SwarmAutoCap`): it holds the resolved number, which the controller
+    /// reads as any other, and a release that widens the swarm raises it. A cap set by hand is not.
+    public var autoCap: Bool = false
 
     public init(id: UUID, project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter,
-                state: SwarmState, agents: [SwarmAgentRecord], createdAt: Date) {
+                state: SwarmState, agents: [SwarmAgentRecord], createdAt: Date, autoCap: Bool = false) {
         self.id = id; self.project = project; self.cap = cap; self.poolCaps = poolCaps
         self.filter = filter; self.state = state; self.agents = agents; self.createdAt = createdAt
+        self.autoCap = autoCap
         self.banner = nil; self.waiting = []; self.unroutable = []; self.spawnFailures = [:]
     }
 
@@ -192,6 +196,17 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         unroutable = try c.decode([WaitingTask].self, forKey: .unroutable)
         spawnFailures = try c.decode([String: Int].self, forKey: .spawnFailures)
         ranking = try c.decodeIfPresent([String].self, forKey: .ranking) ?? []
+        autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
+    }
+
+    /// An auto swarm that now runs wider work: `cap` goes up to `auto`, never down (agents may be
+    /// working above it). False, and nothing changes, for a swarm whose cap was set by hand.
+    @discardableResult
+    public mutating func raiseAutoCap(to auto: Int) -> Bool {
+        let wanted = SwarmAutoCap.resolve(width: auto)
+        guard autoCap, wanted > cap else { return false }
+        cap = wanted
+        return true
     }
 
     public func agent(_ session: UUID) -> SwarmAgentRecord? { agents.first { $0.session == session } }

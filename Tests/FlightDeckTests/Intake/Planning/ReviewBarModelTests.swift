@@ -31,10 +31,13 @@ final class ReviewBarModelTests: XCTestCase {
                        export: export, exportRefusal: exportRefusal)
     }
 
-    func testEtaLineAtTheDefaultCap() {
-        let result = TaskGaugeTests.snapshot(paused: false).result
+    func testEtaLineNamesTheCapTheEstimateRanAt() {
+        var result = TaskGaugeTests.snapshot(paused: false).result
         let withETA = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result)
         XCTAssertEqual(withETA.etaLine, "~1h 45m at 3 agents")
+        result.cap = 9
+        XCTAssertEqual(ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result).etaLine,
+                       "~1h 45m at 9 agents", "the review's auto cap, not a fixed three")
         XCTAssertNil(model().etaLine, "no estimates, no line")
         let nothingLeft = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles,
                                          eta: TaskGaugeTests.snapshot(paused: false, allDone: true).result)

@@ -12,6 +12,9 @@ final class SwarmWireStarter {
     private let intake: (UUID) -> Intake?
     /// Called with the intake a swarm ran for, as the sheet's `onLaunched` is.
     private let onLaunched: (UUID, SwarmRecord) -> Void
+    /// The widest wave of an intake's released tasks (`IntakeService.launchPlan`), which is what auto
+    /// agents-at-once is for an intake; nil when its task set is not known.
+    private let waveWidth: (UUID, Set<String>) -> Int?
     /// Tokens already started, newest last: a repeat is acked without a second swarm (a retry after
     /// a lost ack). Only a launched swarm burns its token, so a refusal can be retried corrected.
     /// A token is one project's: the same token for another project is another start.
@@ -25,8 +28,9 @@ final class SwarmWireStarter {
         let token: UUID
     }
 
-    init(service: SwarmService, intake: @escaping (UUID) -> Intake?, onLaunched: @escaping (UUID, SwarmRecord) -> Void) {
-        self.service = service; self.intake = intake; self.onLaunched = onLaunched
+    init(service: SwarmService, intake: @escaping (UUID) -> Intake?, onLaunched: @escaping (UUID, SwarmRecord) -> Void,
+         waveWidth: @escaping (UUID, Set<String>) -> Int? = { _, _ in nil }) {
+        self.service = service; self.intake = intake; self.onLaunched = onLaunched; self.waveWidth = waveWidth
     }
 
     /// The refusal code, or nil once the swarm is running (or `token` already started one).
@@ -64,7 +68,8 @@ final class SwarmWireStarter {
         await model.load()
         if model.error != nil { return "tasks_unreadable" }
         guard !requireReady || model.rows.contains(where: { $0.unroutable == nil }) else { return "no_tasks" }
-        // The sheet's steppers: left alone they hold what the sheet opened with.
+        // The sheet's steppers: left alone they hold what the sheet opened with (auto, a cap not
+        // named); a cap given is chosen by hand, as moving the stepper is.
         if let cap { model.cap = cap }
         for (pool, value) in poolCaps { model.poolCaps[pool] = value }
         guard let record = await model.launch() else {
@@ -105,7 +110,10 @@ final class SwarmWireStarter {
         }
         guard live.state == .running else { return .held(live.state) }
         if tasks.allSatisfy(live.filter.admits) { return .alreadyCovered }
-        guard service.admit(project: project, tasks: tasks) else { return .refused("not_ready") }
+        // An auto swarm now has this release's waves to run too: its cap rises to the wider one.
+        guard service.admit(project: project, tasks: tasks, autoCap: waveWidth(intakeID, Set(tasks))) else {
+            return .refused("not_ready")
+        }
         onLaunched(intakeID, live)
         return .admitted
     }
@@ -132,7 +140,7 @@ final class SwarmWireStarter {
             tasks: model.rows.map {
                 WireLaunchTask(id: $0.id, title: $0.title, routing: $0.block == nil ? nil : $0.summary, unroutable: $0.unroutable)
             },
-            existing: model.existing?.state.rawValue, error: model.error)
+            existing: model.existing?.state.rawValue, error: model.error, autoCap: model.isAuto)
     }
 
     struct Refusal: Error { let code: String }
@@ -147,9 +155,11 @@ final class SwarmWireStarter {
     }
 
     private func sheet(project: String, filter: SwarmFilter) -> LaunchSheetModel {
-        LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: filter,
-                                                     title: URL(fileURLWithPath: project).lastPathComponent),
-                         backend: service.backend, service: service, registry: service.registry)
+        var autoWidth: (() -> Int?)?
+        if case .intake(let id, let tasks) = filter { autoWidth = { [waveWidth] in waveWidth(id, Set(tasks)) } }
+        return LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: filter,
+                                                            title: URL(fileURLWithPath: project).lastPathComponent),
+                                backend: service.backend, service: service, registry: service.registry, autoWidth: autoWidth)
     }
 }
 

@@ -71,5 +71,15 @@ final class SwarmControlWireTests: XCTestCase {
         let options = try JSONDecoder().decode(WireSwarmOptions.self, from: Data(text.utf8))
         XCTAssertNil(options.existing)
         XCTAssertNil(options.error)
+        XCTAssertFalse(options.autoCap, "a Mac from before auto defaulted to a fixed number")
+    }
+
+    func testTheAutoDefaultRoundTripsAndKeepsTheResolvedNumberInDefaultCap() throws {
+        let options = WireSwarmOptions(defaultCap: 9, minCap: 1, maxCap: 16, poolCaps: [:], agents: [], pools: [], tasks: [],
+                                       autoCap: true)
+        let json = try object(options)
+        XCTAssertEqual(json["defaultCap"] as? Int, 9, "an old reader still gets a number")
+        XCTAssertEqual(json["autoCap"] as? Bool, true)
+        XCTAssertEqual(try JSONDecoder().decode(WireSwarmOptions.self, from: JSONEncoder().encode(options)), options)
     }
 }

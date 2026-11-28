@@ -23,7 +23,7 @@ struct ReviewBarModel {
     let export: PlanExportPreview?
     /// Why release would refuse to export the plan (`ReleaseReview.exportRefusal`).
     let exportRefusal: String?
-    /// The review's tasks simulated at `ProjectETA.defaultCap` agents (`IntakeService.reviewETA`);
+    /// The review's tasks simulated at the auto cap a swarm would start them with (`IntakeService.reviewETA`);
     /// nil when none has an estimate.
     let eta: ETAResult?
     /// What this project's finished tasks say about its estimates (`IntakeService.cachedCalibration`).
@@ -67,7 +67,7 @@ struct ReviewBarModel {
     private var workLeft: ETAResult? { eta.flatMap { $0.makespan > 0 ? $0 : nil } }
 
     /// "~2h 45m at 3 agents": how long the plan's tasks take, nothing started; nil with no estimate.
-    var etaLine: String? { workLeft.map { ETAFormat.reviewLine(minutes: $0.makespan, cap: ProjectETA.defaultCap) } }
+    var etaLine: String? { workLeft.map { ETAFormat.reviewLine(minutes: $0.makespan, cap: $0.cap) } }
 
     /// The ETA popover's lines: the critical path, the tasks the number guesses at, and what it is calibrated on.
     var etaDetails: [String] {

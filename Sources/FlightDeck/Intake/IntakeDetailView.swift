@@ -154,7 +154,7 @@ struct IntakeDetailView: View {
     /// Released with no swarm running it: what its swarms' logs say the tasks took
     /// (`IntakeService.loggedActuals`), so a done task keeps its actual once the swarm stops.
     @State private var loggedActuals: TaskActuals?
-    /// Before release: the review's tasks simulated at the default cap (`IntakeService.reviewETA`).
+    /// Before release: the review's tasks simulated at their auto cap (`IntakeService.reviewETA`).
     @State private var reviewETA: ETAResult?
     /// The estimate history the inspector shows, read once per snapshot (`estimateHistory()`).
     @State private var historyCache = EstimateHistoryCache()
@@ -539,7 +539,7 @@ struct IntakeDetailView: View {
 
     private var isReleased: Bool { intake.state == .released || intake.state == .partiallyReleased }
 
-    /// The review's tasks as the views show them (drift and drops in), simulated at the default cap.
+    /// The review's tasks as the views show them (drift and drops in), simulated at their auto cap.
     private func refreshReviewETA() {
         reviewETA = reviewTasks.flatMap { isReleased ? nil : IntakeService.reviewETA($0) }
     }

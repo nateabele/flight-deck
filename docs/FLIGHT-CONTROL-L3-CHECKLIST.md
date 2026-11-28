@@ -13,7 +13,7 @@ context menu, on a throwaway repo under your home directory).
 1. **Launch.** Release a small intake (3–4 tasks). On the released intake, click **Run Tasks…**
    (the project's context menu also has **Run Ready Tasks…**). Check every row shows a kind, a
    model and a source chip, and any unroutable task reads "unroutable: <reason>". Set
-   **Agents at once** to 2 and click **Launch**.
+   **Agents at once** (it opens on **Auto**, the biggest wave) to 2 and click **Launch**.
    - Two new tabs open, each starting with "Your task is <id>: …".
    - Each tab's sidebar row shows `<id> · <kind>`.
    - Right-click the project → **Swarm Details…** shows the counts (`swarm 2/2` in the header).
