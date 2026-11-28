@@ -5,6 +5,17 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone architecture card: what is left (2026-11-27)
+
+d9f5a1d97 wraps an architecture row's task chips on the phone, so the card no longer runs past a
+portrait screen and leaves its height blank. Left:
+- **A large plan's card is very long on the phone.** It opens to the module level, so the
+  History H2a plan (Quarry, Polish 6) lists 633 rows, about 23,700 pt in portrait. Consider
+  opening the phone's card to the package level only, or capping its height with a "Show all".
+- **`IntakeRenderHarness` cannot draw a block deep in a plan.** `startBlock`'s `scrollTo` does
+  not fire offscreen, so a repro draws only the plan's top. The workaround was a plan trimmed to
+  the blocks around the one wanted.
+
 ## Phone agent settings: what is left (2026-11-26)
 
 The phone's session sheet shows each tab's model, effort and mode, read only
