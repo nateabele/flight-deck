@@ -265,7 +265,7 @@ final class RoundConfigEditorTests: XCTestCase {
 
     func testSwitchingHarnessOnIntegratorSeat() throws {
         let config = try fullPlan()
-        let updated = RoundConfigEditor.selecting(config, at: .init(keyPath: .integrator), agent: .codex, model: "gpt-6-sol", available: available)
+        let updated = RoundConfigEditor.selecting(config, at: .init(keyPath: .integrator), agent: .codex, model: "gpt-6-astra", available: available)
         XCTAssertEqual(updated.integrator, available.codex)
     }
 
