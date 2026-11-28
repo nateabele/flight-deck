@@ -118,7 +118,9 @@ final class IntakePhoneReviewTests: XCTestCase {
     // MARK: - read
 
     /// n1 (~25m) then n2 (~40m), and n3 with no estimate (a median stand-in, ~25m): one more minute
-    /// each for the agent's start, so the chain is 26 + 41 and the first wave 26.
+    /// each for the agent's start, so the chain is 26 + 41 and the first wave 26 as planned. Nothing
+    /// is measured here, so each estimate is scaled by the built-in prior (0.15, `EstimateScale`): 25
+    /// reads 3.75 and 40 reads 6, plus the minute, and the chain is 5 + 7.
     func testTheReviewCarriesEstimatesAndTheProjectEta() async throws {
         let id = try reviewIntake()
         let review = try await read(service(runner()), id)
@@ -135,14 +137,14 @@ final class IntakePhoneReviewTests: XCTestCase {
             XCTAssertNil(task.overrun)
         }
         let eta = try XCTUnwrap(review.projectETA)
-        XCTAssertEqual(eta.minutes, 67)
-        XCTAssertEqual(eta.floorMinutes, 67)
+        XCTAssertEqual(eta.minutes, 12)
+        XCTAssertEqual(eta.floorMinutes, 12)
         XCTAssertEqual(eta.cap, 2, "auto: n1 and n3 are the widest wave, so two agents run at once")
         XCTAssertEqual(eta.unestimated, 1)
         XCTAssertEqual(eta.waitingOutside, 0)
         XCTAssertNil(eta.etaAt)
         XCTAssertNil(eta.currentWave)
-        XCTAssertEqual(review.waveSpans, [WireWaveSpan(wave: 0, minutes: 26), WireWaveSpan(wave: 1, minutes: 41)],
+        XCTAssertEqual(review.waveSpans, [WireWaveSpan(wave: 0, minutes: 5), WireWaveSpan(wave: 1, minutes: 7)],
                        "0-based, as the rows' wave")
     }
 
@@ -437,7 +439,7 @@ final class IntakePhoneReviewTests: XCTestCase {
         ])
         guard case .success(let tasks) = await svc.phoneTasks(id, fresh: true) else { return XCTFail("no tasks") }
         XCTAssertEqual(tasks.review.tasks.first { $0.op == 3 }?.drift?.kind, "drifted")
-        XCTAssertEqual(tasks.review.projectETA?.minutes, 67)
+        XCTAssertEqual(tasks.review.projectETA?.minutes, 12, "scaled by the built-in prior")
         XCTAssertNotNil(tasks.review.waveSpans)
         XCTAssertEqual(tasks.estimateHistory.map(\.to), [25, 40])
         XCTAssertEqual(tasks.estimateHistory.last?.reason, "bigger")
