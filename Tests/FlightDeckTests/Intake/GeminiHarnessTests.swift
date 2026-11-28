@@ -190,6 +190,29 @@ final class HarnessOutputGeminiTests: XCTestCase {
         }
     }
 
+    /// One reply ran past the 64K-token cap; agy asked the model to go on more briefly and it
+    /// finished with a whole answer, yet agy ended the turn ERROR with that notice (agy 1.5.18,
+    /// 2026-11-27). The answer is taken. The same notice with no answer is still an error.
+    func testAnAnswerAfterAgysOutputCapRetryIsTaken() throws {
+        let notice = "Your previous response was cut off because it exceeded the output token limit\\nPlease continue from where you left off, keeping your response shorter\\nRetries remaining: 3"
+        func stream(_ structured: String) -> Data {
+            Data(("""
+                {"event":"init","conversation_id":"c-cap","init":{}}
+                {"event":"step_update","step_update":{"conversation_id":"c-cap","step_index":2,"state":"DONE","step_type":"error_message"}}
+                {"event":"step_update","step_update":{"conversation_id":"c-cap","step_index":4,"state":"DONE","step_type":"finish"}}
+                {"event":"result","result":{"conversation_id":"c-cap","status":"ERROR","finished_reason":"error","error":"\(notice)","response":"{}","structured_output":\(structured)}}
+
+                """).utf8)
+        }
+        let out = try HeadlessOutput.parse(.gemini, stdout: stream(#"{"summary":"polished"}"#))
+        XCTAssertEqual(out.sessionID, "c-cap")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: out.structured) as? [String: String], ["summary": "polished"])
+        XCTAssertThrowsError(try HeadlessOutput.parse(.gemini, stdout: stream("null"))) {
+            guard case .isError(let message) = $0 as? HeadlessOutput.ParseError else { return XCTFail("\($0)") }
+            XCTAssertTrue(message.hasPrefix("Your previous response was cut off"), message)
+        }
+    }
+
     func testAStreamThatNeverFinishedHasNoResult() {
         let stdout = Data(#"{"event":"init","conversation_id":"c1","init":{}}"#.utf8 + [0x0A])
         XCTAssertThrowsError(try HeadlessOutput.parse(.gemini, stdout: stdout)) {

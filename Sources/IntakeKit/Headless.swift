@@ -692,8 +692,15 @@ public enum HeadlessOutput {
             throw geminiSession(stdout) == nil ? ParseError.noSession : ParseError.noResult
         }
         let status = result["status"] as? String ?? ""
-        guard status == "SUCCESS" else {
-            throw ParseError.isError(result["error"] as? String ?? (status.isEmpty ? "no status" : status))
+        let error = result["error"] as? String
+        // agy's own retry after one reply ran past the 64K-token cap: it asks the model to go on
+        // more briefly, the model then finishes with a whole answer, and agy still ends the turn
+        // ERROR with that notice (agy 1.5.18, a Polish 5 seat, 2026-11-27: `structured_output`
+        // held its 5.5 KB patch). An answer is an answer; validation still checks it.
+        let retriedPastTheCap = error?.hasPrefix(Self.geminiOutputCapNotice) == true
+            && result["structured_output"].map { !($0 is NSNull) } == true
+        guard status == "SUCCESS" || retriedPastTheCap else {
+            throw ParseError.isError(error ?? (status.isEmpty ? "no status" : status))
         }
         guard let session = geminiSession(stdout) else { throw ParseError.noSession }
         if let structured = result["structured_output"], !(structured is NSNull) {
@@ -704,6 +711,9 @@ public enum HeadlessOutput {
         throw ParseError.isError(GeminiProfile.answerlessTurnMarker
             + (denied.isEmpty ? "" : " (denied: \(denied.joined(separator: ", ")))"))
     }
+
+    /// How agy's `error` begins when a reply hit the output cap and it asked the model to go on.
+    static let geminiOutputCapNotice = "Your previous response was cut off because it exceeded the output token limit"
 
     private static func geminiResult(_ stdout: Data) -> [String: Any]? {
         if let obj = try? JSONSerialization.jsonObject(with: stdout) as? [String: Any], obj["event"] == nil { return obj }

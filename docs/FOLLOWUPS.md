@@ -5095,6 +5095,9 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 - **A request in flight when the old token expires may still get a 401.** nginx's reload lets open requests
   finish on the old token, which has 2.5 minutes left at the swap, so only a single generation request longer
   than that is at risk.
+- **Gemini sometimes spends one reply to the 64K-token cap mid-turn** (a Polish 5 seat: 65,532 output tokens in
+  one reply, then a 5.5 KB patch after agy's "keep your response shorter" retry). The answer is now taken
+  (`HeadlessCommand.geminiOutputCapNotice`), but the wasted reply still costs about 10 minutes; nothing yet stops it.
 - **agy 1.5.18 ends a turn on any denied command, even one denied by name.** In a container a Gemini seat now
   runs every command (`GeminiPlanningProject.containerFileContents`, the read-only mounts are the boundary), so this
   is fixed there. A seat confined by the Mac sandbox instead (no Docker) still has the command list, and the prompt
