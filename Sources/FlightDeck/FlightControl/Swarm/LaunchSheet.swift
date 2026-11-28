@@ -68,6 +68,8 @@ final class LaunchSheetModel: ObservableObject {
     private let service: SwarmService
     private let registry: RoutingCapabilityRegistry
     private var directory: (any PoolDirectory)?
+    /// The pools the project's account assignment names; they override the directory's defaults.
+    private var assignedPools: [AgentID: PoolID] = [:]
     /// Set for the whole of `launch()`, so a double press starts one swarm.
     private var launching = false
     private let now: () -> Date
@@ -126,7 +128,11 @@ final class LaunchSheetModel: ObservableObject {
 
     /// The pools the Override picker offers for `harness`; empty means the sheet falls back to free text.
     func poolOptions(for agent: AgentID) -> [PoolSummary] { directory?.pools().filter { $0.agent == agent } ?? [] }
-    func defaultPool(for agent: AgentID) -> PoolID? { directory?.defaultPool(for: agent) }
+    /// The project's assigned pool for `agent` when the directory lists it, else the directory's default.
+    func defaultPool(for agent: AgentID) -> PoolID? {
+        if let assigned = assignedPools[agent], poolOptions(for: agent).contains(where: { $0.id == assigned }) { return assigned }
+        return directory?.defaultPool(for: agent)
+    }
 
     /// The pool to show after the harness changes: its default, else its first listed pool, else
     /// empty (free text). Never the previous harness's pool.
@@ -161,6 +167,7 @@ final class LaunchSheetModel: ObservableObject {
         case .failure(let failure): error = failure.message; return
         }
         directory = deps.pools
+        assignedPools = deps.projectPools(request.project)
         let router = deps.makeRouter()
         let kinds = (try? deps.kinds.kinds(project: projectURL)) ?? []
         let catalogs = await (deps.catalogs ?? { await self.registry.catalogs(enabled: Set(self.registry.agents)) })()

@@ -64,7 +64,8 @@ enum FlightControlComposition {
         store.swarmDependencies = SwarmDependencies(makeRouter: { routing.makeRouter() }, kinds: routing.kindStore,
                                                     allocator: allocator, capacity: allocator, pools: pools,
                                                     // Settings' enabled agents, like release and validation: not every registered harness.
-                                                    catalogs: { [weak routing] in await routing?.catalogs() ?? AdapterCatalogs([]) })
+                                                    catalogs: { [weak routing] in await routing?.catalogs() ?? AdapterCatalogs([]) },
+                                                    projectPools: { [weak routing] in routing?.assignedPools(project: $0) ?? [:] })
 
         // Usage: which tabs are swarm agents, so manual tabs alone get the over-limit notice.
         // Never builds the lazy swarm service: a Mac that never ran a swarm has no swarm tabs.

@@ -249,6 +249,18 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertNil(model.defaultPool(for: .gemini))
     }
 
+    func testOverrideDefaultsToTheProjectsAssignedPool() async throws {
+        let (_, service, model, _) = try rig()
+        pools.summaries = [PoolSummary(id: "claude-field", agent: .claude, label: "Field"),
+                           PoolSummary(id: "claude-personal", agent: .claude, label: "Personal")]
+        pools.defaults = [.claude: "claude-field"]
+        service.dependencies?.projectPools = { [project] in $0 == project ? [.claude: "claude-personal", .codex: "codex-gone"] : [:] }
+        await model.load()
+        XCTAssertEqual(model.defaultPool(for: .claude), "claude-personal")
+        XCTAssertEqual(model.pool(afterChangingTo: .claude), "claude-personal")
+        XCTAssertNil(model.defaultPool(for: .codex), "an assignment to an unlisted pool is not offered")
+    }
+
     func testOverrideIsDisabledOnABlockFromANewerFlightDeck() async throws {
         let (rig, _, model, _) = try rig()
         await model.load()

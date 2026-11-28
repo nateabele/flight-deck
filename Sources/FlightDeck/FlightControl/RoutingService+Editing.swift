@@ -77,7 +77,7 @@ extension RoutingService {
             return "only a compiled rule can be adjusted"
         }
         let catalogs = lastCatalogs
-        let defaults = defaultPools(catalogs)
+        let defaults = defaultPools(catalogs, scope: scope)
         let proposed = Self.applying(change, to: current, catalogs: catalogs, defaultPools: defaults)
         let input = RuleCompilerInput(sentence: rule.sentence, kinds: kinds(for: scope), catalogs: catalogs,
                                       pools: pools.pools(), defaultPools: defaults)

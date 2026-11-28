@@ -154,6 +154,68 @@ final class RoutingServiceTests: XCTestCase {
                        .claude, "a project with no choice gets the first global agent")
     }
 
+    // MARK: - A project assigned to a pool
+
+    /// Claude's work pool is listed first, so it is the global default; the project is assigned the other.
+    private func twoClaudePools(_ svc: RoutingService) {
+        let directory = FakePoolDirectory()
+        directory.summaries = [PoolSummary(id: "claude-field", agent: .claude, label: "Field"),
+                               PoolSummary(id: "claude-personal", agent: .claude, label: "Personal"),
+                               PoolSummary(id: "codex-default", agent: .codex, label: "Codex")]
+        directory.defaults = [.claude: "claude-field", .codex: "codex-default"]
+        svc.pools = directory
+    }
+
+    func testTheRouterHonorsTheProjectsAssignedPool() {
+        let prefs = PreferencesStore(persistence: nil)
+        prefs.setProjectSettings(path, ProjectSettings(accounts: [.claude: .pool("claude-personal")]))
+        let svc = make(prefs: prefs)
+        twoClaudePools(svc)
+        let a = svc.makeRouter().assign(kind: D.docs, project: project, catalogs: D.catalogs, now: D.at)
+        XCTAssertEqual(a.block.agent, .claude)
+        XCTAssertEqual(a.block.pool, "claude-personal")
+        let elsewhere = URL(fileURLWithPath: "/elsewhere", isDirectory: true)
+        XCTAssertEqual(svc.makeRouter().assign(kind: D.docs, project: elsewhere, catalogs: D.catalogs, now: D.at).block.pool,
+                       "claude-field", "a project with no assignment keeps the global default")
+    }
+
+    func testTheRouterHonorsAPoolInheritedFromAFolderAboveTheProject() {
+        let prefs = PreferencesStore(persistence: nil)
+        prefs.setProjectSettings(project.deletingLastPathComponent().path,
+                                 ProjectSettings(accounts: [.claude: .pool("claude-personal")]))
+        let svc = make(prefs: prefs)
+        twoClaudePools(svc)
+        XCTAssertEqual(svc.makeRouter().assign(kind: D.docs, project: project, catalogs: D.catalogs, now: D.at).block.pool,
+                       "claude-personal")
+    }
+
+    func testASingleAccountAssignmentLeavesRoutingAsItWas() {
+        let prefs = PreferencesStore(persistence: nil)
+        prefs.setProjectSettings(path, ProjectSettings(accounts: [.claude: .account(UUID())]))
+        let svc = make(prefs: prefs)
+        twoClaudePools(svc)
+        XCTAssertEqual(svc.makeRouter().assign(kind: D.docs, project: project, catalogs: D.catalogs, now: D.at).block.pool,
+                       "claude-field")
+    }
+
+    func testAProjectRuleCompilesAgainstTheProjectsAssignedPool() async throws {
+        let prefs = PreferencesStore(persistence: nil)
+        prefs.setProjectSettings(path, ProjectSettings(accounts: [.codex: .pool("codex-b")]))
+        let svc = make(prefs: prefs)
+        let directory = FakePoolDirectory()
+        directory.summaries = [PoolSummary(id: "codex-a", agent: .codex, label: "A"), PoolSummary(id: "codex-b", agent: .codex, label: "B"),
+                               PoolSummary(id: "claude-default", agent: .claude, label: "Claude")]
+        directory.defaults = [.codex: "codex-a", .claude: "claude-default"]
+        svc.pools = directory
+        let scope = RuleScope.project(path)
+        let id = try XCTUnwrap(svc.addRule(D.specSentence, to: scope))
+        await svc.compile(id, in: scope)
+        XCTAssertEqual(svc.rules(scope).first?.compiled?.assign.pool, "codex-b")
+        let global = try XCTUnwrap(svc.addRule(D.specSentence, to: .global))
+        await svc.compile(global, in: .global)
+        XCTAssertEqual(svc.rules(.global).first?.compiled?.assign.pool, "codex-a", "a global rule keeps the global default")
+    }
+
     func testHintsShowOnConfirmedRulesAndStayDismissedUntilTheSnapshotChanges() async throws {
         let prefs = PreferencesStore(persistence: nil)
         let first = RuleHint(ruleID: "r1", text: "gpt-6-luna scores 0.14 higher on test-authoring (confidence 0.8)",

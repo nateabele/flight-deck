@@ -175,22 +175,36 @@ public struct RuleRouter: Router {
     public let index: any CapabilityIndex
     public let pools: any PoolDirectory
     public let defaultAgent: @Sendable (URL) -> AgentID?
+    /// The pool each agent's account assignment pins a project to. Such an agent routes inside
+    /// that pool only (see `context`); an agent absent here routes by the global directory.
+    public let projectPools: @Sendable (URL) -> [AgentID: PoolID]
     public let confidenceFloor: Double
 
     public init(rules: any RoutingRuleSource, kinds: any KindRegistry, index: any CapabilityIndex,
                 pools: any PoolDirectory, defaultAgent: @escaping @Sendable (URL) -> AgentID?,
+                projectPools: @escaping @Sendable (URL) -> [AgentID: PoolID] = { _ in [:] },
                 confidenceFloor: Double = RouterCore.defaultConfidenceFloor) {
         self.rules = rules; self.kinds = kinds; self.index = index; self.pools = pools
-        self.defaultAgent = defaultAgent; self.confidenceFloor = confidenceFloor
+        self.defaultAgent = defaultAgent; self.projectPools = projectPools; self.confidenceFloor = confidenceFloor
     }
 
     /// An unreadable registry routes with no kinds: the task's own weights still decide, and
     /// a broken `kinds.json` must not stop the swarm.
     public func context(project: URL, catalogs: AdapterCatalogs, now: Date) -> RoutingContext {
         let lists = rules.rules(project: project)
+        var listed = pools.pools()
+        var defaults = pools.defaultPools(for: catalogs.order)
+        // A project that bills an agent to a pool routes that agent there and nowhere else: the
+        // default, a rule naming another pool of the agent (`usable` needs the pool listed) and a
+        // spill all stay inside it, so a personal project is never billed to a work pool. An
+        // assignment to a pool the directory does not list changes nothing.
+        for (agent, assigned) in projectPools(project) where listed.contains(where: { $0.id == assigned && $0.agent == agent }) {
+            defaults[agent] = assigned
+            listed.removeAll { $0.agent == agent && $0.id != assigned }
+        }
         return RoutingContext(projectRules: lists.project, globalRules: lists.global,
                               kinds: (try? kinds.kinds(project: project)) ?? [],
-                              catalogs: catalogs, pools: pools.pools(), defaultPools: pools.defaultPools(for: catalogs.order),
+                              catalogs: catalogs, pools: listed, defaultPools: defaults,
                               defaultAgent: defaultAgent(project), index: index,
                               confidenceFloor: confidenceFloor, now: now)
     }

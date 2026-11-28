@@ -178,7 +178,7 @@ final class RoutingService: ObservableObject {
     func compilerInput(sentence: String, scope: RuleScope) async -> RuleCompilerInput {
         let catalogs = await self.catalogs()
         return RuleCompilerInput(sentence: sentence, kinds: kinds(for: scope), catalogs: catalogs,
-                                 pools: pools.pools(), defaultPools: defaultPools(catalogs))
+                                 pools: pools.pools(), defaultPools: defaultPools(catalogs, scope: scope))
     }
 
     /// Global rules compile against the seed kinds (deviation 6): the registry is per project.
@@ -195,8 +195,15 @@ final class RoutingService: ObservableObject {
         return loaded
     }
 
-    func defaultPools(_ catalogs: AdapterCatalogs) -> [AgentID: PoolID] {
-        pools.defaultPools(for: catalogs.order)
+    /// A project's rules compile against the pools that project bills each agent to, so a
+    /// sentence naming no pool lands where the router will actually send it.
+    func defaultPools(_ catalogs: AdapterCatalogs, scope: RuleScope = .global) -> [AgentID: PoolID] {
+        var out = pools.defaultPools(for: catalogs.order)
+        guard case .project(let path) = scope else { return out }
+        let listed = pools.pools()
+        for (agent, id) in assignedPools(project: url(path).standardizedFileURL.path)
+        where listed.contains(where: { $0.id == id && $0.agent == agent }) { out[agent] = id }
+        return out
     }
 
     /// The one write path for both lists. A project whose `routing.json` is invalid is refused:
@@ -233,7 +240,23 @@ final class RoutingService: ObservableObject {
         let defaults = byProject
         return RuleRouter(rules: ProjectFileRuleSource(global: preferences.globalRoutingRules, store: projectStore),
                           kinds: kindStore, index: index, pools: pools,
-                          defaultAgent: { project in defaults[project.standardizedFileURL.path] ?? fallback })
+                          defaultAgent: { project in defaults[project.standardizedFileURL.path] ?? fallback },
+                          // Read live, not snapshotted: an assignment can be inherited from any folder above the project.
+                          projectPools: { [weak self] project in
+                              guard Thread.isMainThread else { return [:] }
+                              return MainActor.assumeIsolated { self?.assignedPools(project: project.standardizedFileURL.path) ?? [:] }
+                          })
+    }
+
+    /// The pool each agent's account assignment bills `project` to, the same answer a normal tab
+    /// gets (`PreferencesStore.effectiveAssignment`). An assignment to a single account names no
+    /// pool, so that agent is left to the global pools.
+    func assignedPools(project: String) -> [AgentID: PoolID] {
+        var out: [AgentID: PoolID] = [:]
+        for agent in preferences.preferences.agents.map(\.id) {
+            if case .pool(let id)? = preferences.effectiveAssignment(for: agent, project: project) { out[agent] = id }
+        }
+        return out
     }
 
     // MARK: - Hints (spec §7)

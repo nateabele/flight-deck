@@ -24,6 +24,9 @@ struct SwarmDependencies {
     /// `RoutingService.catalogs()`, so a harness disabled in Settings is never a target. Nil
     /// (fixtures, tests that stub the router) falls back to every registered harness enabled.
     var catalogs: (() async -> AdapterCatalogs)? = nil
+    /// The pool each agent's account assignment bills a project to (`RoutingService.assignedPools`),
+    /// so the launch sheet's Override defaults to it. Empty (fixtures, tests) leaves the directory's defaults.
+    var projectPools: (String) -> [AgentID: PoolID] = { _ in [:] }
 }
 
 /// L3-U's hand-off driver answers these; L3-S only routes the phone's decision to it.
