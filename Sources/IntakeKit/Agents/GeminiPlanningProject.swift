@@ -15,10 +15,12 @@ import Foundation
 ///
 /// Allow rules are `permissionGrants.permissionGrants.allow` — `read_file(<path prefix>)` and
 /// `command(<binary [subcommand]>)`, matched per simple command so `cd x && ls | head` works.
-/// Deny rules beat allow rules anywhere they come from, and a denied rule returns an error to
-/// the model instead of ending its turn (probed), so every writer the seat might reach for is
-/// denied by name. `--sandbox` is not used: it is NOT a write boundary (`sed -i` inside the
-/// workspace ran under it, probed), and on 1.3.6 it hides every directory outside the project
+/// Deny rules beat allow rules anywhere they come from, so every writer the seat might reach for
+/// is denied by name. On agy 1.3.6 a denied rule returned an error to the model (probed); on
+/// 1.5.18 it ends the turn with no answer like any auto-deny (two Refine 5 cross-review runs on
+/// 2026-11-27, `find` and `strings`), so `Headless.geminiReadOnlyNote` names the allowed commands
+/// in full and harmless readers belong in `readCommands`. `--sandbox` is not used: it is NOT a
+/// write boundary (`sed -i` inside the workspace ran under it, probed), and on 1.3.6 it hides every directory outside the project
 /// from shell commands, so a seat could not `ls` another repository. That is also why
 /// `sed`/`find`/`awk` are denied rather than allowed.
 public enum GeminiPlanningProject {
@@ -29,10 +31,11 @@ public enum GeminiPlanningProject {
     /// `tee`, `awk` with redirects), and never `xargs`/`env`/`sh`, which run anything.
     /// The filters a pipeline ends in (`rg … | cut -f1 | jq …`) are here too: a command the rules
     /// leave out is auto-denied and ends the turn, which is how a Polish round was lost to
-    /// `grep … | sort | uniq -c` (2026-10-16).
+    /// `grep … | sort | uniq -c` (2026-10-16). `strings` and `od` write nothing (a Refine 5
+    /// repair was lost to `strings`, 2026-11-27).
     static let readCommands = ["cd", "echo", "pwd", "ls", "cat", "head", "tail", "wc", "stat", "file", "du", "tree", "rg", "grep",
                                "cut", "tr", "nl", "comm", "diff", "jq", "column", "basename", "dirname", "realpath", "printf",
-                               "date", "which",
+                               "date", "which", "strings", "od",
                                "git log", "git show", "git diff", "git status", "git ls-files", "git rev-parse", "git blame",
                                "br list", "br show", "br graph", "br ready"]
 

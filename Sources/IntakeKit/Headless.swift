@@ -483,11 +483,22 @@ public enum HeadlessCommand {
     /// Appended to every read-only agy seat's prompt. agy ends a headless turn with NO answer
     /// the moment it auto-denies a tool (probed 2026-10-07), so a seat that "just checks" with a
     /// write or an unsandboxed command loses its whole turn; saying so up front avoids most of
-    /// those, and `SchemaRepair` resumes the rest once.
-    public static let geminiReadOnlyNote = "\n\n(This run is read-only. Writing or editing files, or running commands "
-        + "that change anything, is denied and ends your turn without an answer. Read and search only: view_file reads "
-        + "any file, and ls, cat, head, tail, wc, rg, grep and read-only git commands list and search "
-        + "(run git from inside the repository, not with -C).)"
+    /// those, and `SchemaRepair` resumes the rest once. The commands are the project's own list,
+    /// named in full: on agy 1.5.18 a denied command ends the turn even when a rule denies it by
+    /// name, so a seat that reached for `find -exec grep` or `strings` lost its Refine 5
+    /// cross-review and then its repair (2026-11-27). Both runs had also wandered into Flight
+    /// Deck's own folders and agy's logs, so the note keeps the seat to the files it was given.
+    public static let geminiReadOnlyNote: String = {
+        let commands = GeminiPlanningProject.readCommands.filter { !$0.hasPrefix("git ") && !$0.hasPrefix("br ") }
+        return "\n\n(This run is read-only. view_file reads any file. The only shell commands you may run are "
+            + commands.joined(separator: ", ")
+            + ", read-only git (log, show, diff, status, ls-files, rev-parse, blame; run git from inside the repository, "
+            + "not with -C) and read-only br (list, show, graph, ready). Any other command, find, sed, awk, sort, uniq, "
+            + "xargs, a shell or a script included, is refused and ends your turn at once with no answer, and so does "
+            + "writing or editing a file. To find files use rg --files or rg -l with -g globs; to search use rg or grep. "
+            + "Read the files this prompt names and the project's own files: never search Flight Deck's folders, your "
+            + "own logs or conversations, or your home for them.)"
+    }()
 
     /// Every headless `agy` run (probed on agy 1.3.1, 2026-10-07):
     /// - stream-json so the seat shows live activity; the final `result` event carries the same

@@ -5080,9 +5080,21 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 - **The micro-VM still refuses Gemini.** Its in-process proxy (`AgentLoginProxy`, `AgentProxyRules`) serves one
   host at `fd-proxy`. agy needs `byName`: two Google hosts by their own names, 443, and a certificate naming them.
   On a Mac whose runtime is the VM, a Gemini seat reads "can't go through the micro-VM's login proxy yet".
-- **A Gemini turn longer than about an hour fails with 401.** Google's access token lasts an hour and the proxy
-  holds a fixed one. Flight Deck runs `agy models` on the Mac to refresh it before a turn when under 30 minutes
-  remain. A fix is a proxy that re-reads a token file Flight Deck rewrites, as it rewrites the heartbeat.
+- ~~**A Gemini turn longer than about an hour fails with 401.**~~ Fixed 2026-11-27: the proxy takes each renewed
+  token mid-turn (`AgentTokenRenewal`, `fd-proxy-init`), and a turn needs 2 minutes of token, not 30.
 - **agy's hosts were measured on agy 1.5.0 with one consumer (Google One) account.** A Workspace or Cloud
   account may use `cloudcode-pa.googleapis.com` (no `daily-`) or other paths; its turn then fails with a
   `fd-proxy refused` line in the log naming the host and path.
+
+## Gemini login renewal and denied commands (2026-11-27)
+
+- **No real turn has crossed a renewal yet.** The proxy's reload was tested live with a stand-in upstream
+  (`testAProxyTakesARenewedLoginMidTurnAndRefusesABadOne`), and real agy turns pass through the new proxy, but
+  none has run across a token's last 5 minutes. A turn that did shows `renewed the turn proxy's login`
+  (subsystem `dev.flightdeck.FlightDeck`, category `AgentContainer`).
+- **A request in flight when the old token expires may still get a 401.** nginx's reload lets open requests
+  finish on the old token, which has 2.5 minutes left at the swap, so only a single generation request longer
+  than that is at risk.
+- **agy 1.5.18 ends a turn on any denied command, even one denied by name.** The prompt note now names the
+  allowed commands in full and steers file search to `rg --files`. A seat that still reaches for `find` loses its
+  turn: if it keeps happening, the remaining choice is a wrapper that answers a refused command with an error.

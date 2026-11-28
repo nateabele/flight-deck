@@ -102,7 +102,12 @@ final class HeadlessThreadReadTests: XCTestCase {
             "agy", "-p", "P" + HeadlessCommand.geminiReadOnlyNote, "--output-format", "stream-json", "--json-schema", "{}",
             "--model", "gemini-3-pro", "--disable-slash-commands", "--project", "flight-deck-planning",
             "--add-dir", "/intake/threads/t/workspace"])
-        XCTAssertTrue(HeadlessCommand.geminiReadOnlyNote.hasPrefix("\n\n(This run is read-only. Writing or editing files"))
+        let note = HeadlessCommand.geminiReadOnlyNote
+        XCTAssertTrue(note.hasPrefix("\n\n(This run is read-only. view_file reads any file."), note)
+        // agy 1.5.18 ends the turn on any denied command: the note names every allowed one and
+        // the ones seats reached for that lost them their turn (2026-11-27).
+        XCTAssertTrue(note.contains("rg, grep") && note.contains("strings") && note.contains("jq"), note)
+        XCTAssertTrue(note.contains("find, sed, awk") && note.contains("rg --files"), note)
         XCTAssertEqual(try pinned(.gemini, write), [
             "agy", "-p", "P", "--output-format", "stream-json", "--json-schema", "{}", "--model", "gemini-3-pro",
             "--disable-slash-commands", "--mode", "accept-edits", "--sandbox"])
