@@ -1,5 +1,6 @@
 import Foundation
 import IntakeKit
+import os
 
 /// Where a routing rule lives (spec L3-R §2): the global list in preferences, or one project's
 /// `.flightdeck/routing.json`, which is checked first.
@@ -243,7 +244,13 @@ final class RoutingService: ObservableObject {
                           defaultAgent: { project in defaults[project.standardizedFileURL.path] ?? fallback },
                           // Read live, not snapshotted: an assignment can be inherited from any folder above the project.
                           projectPools: { [weak self] project in
-                              guard Thread.isMainThread else { return [:] }
+                              guard Thread.isMainThread else {
+                                  // Every router user is main-actor today. One that is not would route this project's
+                                  // agents by the global pools, the very billing bug this exists to prevent: say so loudly.
+                                  Logger(subsystem: "dev.flightdeck.FlightDeck", category: "routing")
+                                      .fault("check=project_pools_off_main project=\(project.path, privacy: .public)")
+                                  return [:]
+                              }
                               return MainActor.assumeIsolated { self?.assignedPools(project: project.standardizedFileURL.path) ?? [:] }
                           })
     }
