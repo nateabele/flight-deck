@@ -39,9 +39,13 @@ A swarm is a persisted record. There is at most one swarm per project.
   error). A `swarms.json` that does not decode, or that a newer build wrote, is moved aside
   (`swarms.json.corrupt-<time>`, `swarms.json.v<N>-<time>`) before the app starts with no swarms,
   so the next save never overwrites it.
-- **After an app restart, a swarm comes back `paused`**, with a banner on the project header:
-  "Swarm paused after restart · Resume". The agents themselves survive (fd-abduco). FD does not
-  start claiming again until you say so.
+- **After an app restart, a running swarm resumes by itself** (changed 2026-11-28; it used to stay
+  paused until you pressed Resume, and nothing outside the swarm panel said so). It comes back
+  paused, with the banner "Swarm paused after restart · Resume", only until its restart reconcile
+  has handed back the claims the restart cut off; then it resumes. The agents themselves survive
+  (fd-abduco). A draining swarm stays draining. A swarm paused by hand, or by its own failing
+  launches, stays paused. While any swarm is paused, its released intakes read **Paused**, and one
+  that paused itself counts as needing you.
 - A **config key** is `harness|model|knobs|pool`. Two agents with equal keys are interchangeable
   for reuse.
 

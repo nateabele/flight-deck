@@ -27,6 +27,10 @@ final class IntakeStyleTests: XCTestCase {
         XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "executing")).tone, .live)
         XCTAssertNotEqual(IntakeRowStyle.glyph(s("released", execution: "blocked")).symbol, "checkmark")
         XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "blocked")).tone, .attention)
+        // A paused swarm runs nothing: not a checkmark, and it wants a person.
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "paused")), "Paused")
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "paused")).symbol, "pause.fill")
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "paused")).tone, .attention)
         XCTAssertNotEqual(IntakeRowStyle.glyph(s("partiallyReleased", execution: "executing")).symbol, "checkmark")
     }
 
@@ -40,6 +44,7 @@ final class IntakeStyleTests: XCTestCase {
     func testTheFactCountsTheTasksDone() {
         XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "executing", tasksDone: 2), clock: nil), "2 of 6 tasks done")
         XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "blocked", tasksDone: 0), clock: nil), "0 of 6 tasks done")
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 43, execution: "paused", tasksDone: 23), clock: nil), "23 of 43 tasks done")
         XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "completed", tasksDone: 6), clock: nil), "All 6 tasks done")
         XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 1, execution: "completed", tasksDone: 1), clock: nil), "1 task done")
         // Not read yet, or from an older Mac: what it always said.
@@ -143,7 +148,8 @@ final class IntakeStyleTests: XCTestCase {
     func testBannerWordsPerState() {
         let base = s("triaging")
         for (state, words) in [("review", "is ready for review"), ("awaitingChoice", "is ready to plan"),
-                               ("failed", "failed"), ("interrupted", "was interrupted"), ("shaping", "is paused")] {
+                               ("failed", "failed"), ("interrupted", "was interrupted"), ("shaping", "is paused"),
+                               ("released", "is waiting: its swarm paused")] {
             var next = base; next.state = state; next.needsAttention = true
             XCTAssertEqual(BannerPolicy.banners(previous: [base.id: base], next: [next], project: "p", onScreen: nil).first?.title,
                            "T \(words)")

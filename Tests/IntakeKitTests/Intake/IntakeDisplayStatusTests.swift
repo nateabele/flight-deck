@@ -55,6 +55,21 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertEqual(status(released(), statuses("open", "deferred", "open")).execution, .executing)
     }
 
+    /// A paused swarm runs nothing: open tasks wait on a Resume, so the intake reads Paused. A stuck
+    /// task still reads Blocked, and a finished intake Completed, whatever the swarm does.
+    func testAPausedSwarmPausesAnIntakeWithOpenTasks() {
+        let i = released()
+        func paused(_ live: [String: String]?, blocked: Set<String> = []) -> IntakeDisplayStatus.Execution? {
+            IntakeDisplayStatus.derive(i, taskStatuses: live, blockedTasks: blocked, swarmPaused: true).execution
+        }
+        XCTAssertEqual(paused(statuses("closed", "open", "open")), .paused)
+        XCTAssertEqual(paused(nil), .paused, "before a read lands")
+        XCTAssertEqual(paused(statuses("closed", "blocked", "open")), .blocked)
+        XCTAssertEqual(paused(statuses("open", "open", "open"), blocked: ["bd-1"]), .blocked)
+        XCTAssertEqual(paused(statuses("closed", "closed", "closed")), .completed)
+        XCTAssertEqual(IntakeDisplayStatus.Execution.paused.word, "Paused")
+    }
+
     func testEveryTaskClosedIsCompleted() {
         let s = status(released(), statuses("closed", "closed", "closed"))
         XCTAssertEqual(s.execution, .completed)

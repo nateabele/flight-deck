@@ -64,6 +64,7 @@ final class FlightControlSidebarStatusTests: XCTestCase {
             (row("P", .parked, attention: true, now: "Ready"), "P: choose a fidelity"),
             (row("P", .review, attention: true, now: "Review"), "P: review the plan"),
             (row("P", .partiallyReleased, attention: true), "P: finish the release"),
+            (row("P", .released, attention: true, now: "Review"), "P: swarm paused, resume it"),
             (row("P", .failed, attention: true), "P: failed"),
             (row("P", .interrupted, attention: true), "P: interrupted"),
             (row("P", .shaping, attention: true, now: "Refine 2", run: .paused), "P: paused at Refine 2"),

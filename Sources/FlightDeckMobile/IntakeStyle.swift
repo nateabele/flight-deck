@@ -53,6 +53,7 @@ enum IntakeRowStyle {
             switch s.execution {
             case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
             case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
+            case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
             default: IntakeGlyph(symbol: "checkmark", tone: .quiet)
             }
         default:
@@ -107,7 +108,7 @@ enum IntakeRowStyle {
             // The Mac's read of the tasks: what is done, not just what was written.
             switch (s.execution, s.releasedTasksDone) {
             case ("completed", _?): return count == 1 ? "1 task done" : "All \(tasks) done"
-            case ("executing", let done?), ("blocked", let done?): return "\(done) of \(tasks) done"
+            case ("executing", let done?), ("blocked", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
             default: return "Released \(tasks)"
             }
         case "shaping":
@@ -143,6 +144,8 @@ enum BannerPolicy {
             case "review", "partiallyReleased": "is ready for review"
             case "failed": "failed"
             case "interrupted": "was interrupted"
+            // A released plan needs you only when its swarm paused itself and its tasks wait on a Resume.
+            case "released": "is waiting: its swarm paused"
             default: "is paused"
             }
             // No fact → just the project: the state word would only repeat the title's words.

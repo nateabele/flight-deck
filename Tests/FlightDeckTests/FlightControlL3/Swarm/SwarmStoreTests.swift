@@ -44,13 +44,15 @@ final class SwarmStoreTests: XCTestCase {
         XCTAssertEqual(old.map(\.cap), [3])
     }
 
-    func testRestoreBringsRunningAndDrainingBackPausedWithBanner() {
+    /// Running comes back paused with the banner only until its reconcile resumes it; draining
+    /// stays draining, since it claims nothing new and pausing it lost its "finish, then stop".
+    func testRestorePausesRunningUntilReconciledAndKeepsDrainingDraining() {
         let store = SwarmStore(root: root)
         store.save([record(.running, project: "/a"), record(.draining, project: "/b"),
                     record(.paused, project: "/c"), record(.stopped, project: "/d")])
         let restored = SwarmStore(root: root).restore()
-        XCTAssertEqual(restored.map(\.state), [.paused, .paused, .paused, .stopped])
-        XCTAssertEqual(restored.map(\.banner), [SwarmStore.restartBanner, SwarmStore.restartBanner, nil, nil])
+        XCTAssertEqual(restored.map(\.state), [.paused, .draining, .paused, .stopped])
+        XCTAssertEqual(restored.map(\.banner), [SwarmStore.restartBanner, nil, nil, nil])
         XCTAssertEqual(SwarmStore.restartBanner, "Swarm paused after restart · Resume")
     }
 

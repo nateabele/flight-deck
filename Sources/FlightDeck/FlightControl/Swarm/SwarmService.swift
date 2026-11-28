@@ -250,14 +250,20 @@ final class SwarmService: ObservableObject {
     }
 
     /// Controllers are rebuilt from the records whenever the dependencies change — the records,
-    /// not the controllers, are the source of truth. A restored swarm is reconciled once.
+    /// not the controllers, are the source of truth. A restored swarm is reconciled once, then
+    /// resumed: a restart never leaves a swarm waiting on a Resume nobody asked to give.
     private func rebuildControllers() {
         controllers = [:]
         guard dependencies != nil else { return }
         for (key, record) in records where record.state != .stopped {
             guard let controller = makeController(record) else { continue }
             controllers[key] = controller
-            if needsReconcile.remove(key) != nil { track { await controller.reconcileAfterRestart() } }
+            if needsReconcile.remove(key) != nil {
+                track {
+                    await controller.reconcileAfterRestart()
+                    await controller.resumeAfterRestart()
+                }
+            }
         }
     }
 

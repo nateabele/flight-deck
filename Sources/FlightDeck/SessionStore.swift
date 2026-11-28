@@ -3120,6 +3120,10 @@ final class SessionStore: ObservableObject {
         // `useSwarmService` instead would build this service on every Mac that runs a swarm.
         service.phoneBlockers = { [weak self] project in self?.swarmServiceIfBuilt?.blockers(project: project) ?? [:] }
         service.etaSnapshot = { [weak self] id in self?.etaCoordinator.snapshots[id] }
+        service.swarmPause = { [weak self] project in
+            guard let record = self?.swarmServiceIfBuilt?.record(forProject: project), record.state == .paused else { return nil }
+            return record.banner.map(SwarmPause.unasked) ?? .byHand
+        }
         service.phoneSendBlockerReply = { [weak self] text, session in
             self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
         }

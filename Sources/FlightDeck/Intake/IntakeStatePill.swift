@@ -88,14 +88,14 @@ struct IntakeStatePill: View {
         return status.isPartial ? "Partially released · \(execution.word)" : execution.word
     }
 
-    /// A derived status's colour: Completed is green, Blocked is orange (it wants a person), and
-    /// Executing the accent of work in progress. A partial release is the warning's orange
+    /// A derived status's colour: Completed is green, Blocked and Paused are orange (nothing moves
+    /// until a person acts), and Executing the accent of work in progress. A partial release is the warning's orange
     /// whatever its tasks do.
     static func tint(for status: IntakeDisplayStatus) -> Color {
         guard let execution = status.execution, !status.isPartial else { return tint(for: status.state) }
         switch execution {
         case .executing: return .accentColor
-        case .blocked: return .orange
+        case .blocked, .paused: return .orange
         case .completed: return .green
         }
     }

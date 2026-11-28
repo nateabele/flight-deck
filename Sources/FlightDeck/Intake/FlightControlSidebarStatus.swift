@@ -90,6 +90,8 @@ struct FlightControlSidebarStatus: Equatable {
         case IntakeState.awaitingChoice.rawValue, IntakeState.parked.rawValue: return "choose a fidelity"
         case IntakeState.review.rawValue: return "review the plan"
         case IntakeState.partiallyReleased.rawValue: return "finish the release"
+        // A released plan needs you only when its swarm paused itself (`IntakeService.swarmPausedUnasked`).
+        case IntakeState.released.rawValue: return "swarm paused, resume it"
         case IntakeState.failed.rawValue: return "failed"
         case IntakeState.interrupted.rawValue: return "interrupted"
         default:

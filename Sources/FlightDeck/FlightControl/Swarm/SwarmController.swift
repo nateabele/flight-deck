@@ -535,6 +535,15 @@ final class SwarmController {
         changed()
     }
 
+    /// Run after `reconcileAfterRestart`: a swarm the restart paused (`SwarmStore.restartBanner`)
+    /// goes back to running. One paused by hand before the restart, or by its own failing launches,
+    /// carries no restart banner and stays paused. An agent whose claim could not be read yet is
+    /// still `starting`, so it is given no new work, and `tick` keeps retrying it.
+    func resumeAfterRestart() async {
+        guard record.state == .paused, record.banner == SwarmStore.restartBanner else { return }
+        await resume()
+    }
+
     private func retryUnreconciled() async {
         for session in unreconciled {
             guard let agent = record.agent(session), agent.state == .starting || agent.pendingClaim != nil else {

@@ -54,15 +54,17 @@ final class SwarmServiceTests: XCTestCase {
         XCTAssertNil(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
     }
 
-    func testRestoredSwarmsArePausedAndReconciledOnce() async {
+    /// A restored swarm is reconciled once, then resumes by itself: a restart never leaves it
+    /// waiting on a Resume nobody asked to give.
+    func testRestoredSwarmsAreReconciledOnceThenResumed() async {
         let rig = SwarmRig()
         var a = rig.agent("BlueLake", state: .starting); a.pendingClaim = "fx-1"
         rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
         rig.store.save([rig.record(state: .running, agents: [a])])
         let s = service(rig)
         await s.settle()
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused)
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.banner, SwarmStore.restartBanner)
+        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "resumed after the reconcile")
+        XCTAssertNil(s.record(forProject: SwarmFixtures.project)?.banner)
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
         let again = s.dependencies; s.dependencies = again   // a re-set must not reconcile again
         await s.settle()
@@ -184,12 +186,12 @@ final class SwarmServiceTests: XCTestCase {
 
     // MARK: final review
 
-    /// A restored swarm is always paused, and the ruling retries an unreadable restored claim
-    /// "also while paused" — which only happens if the clock ticks paused swarms.
-    func testAPausedRestoredSwarmRetriesAnUnreadableClaimOnTheClock() async {
+    /// A restored swarm resumes after its reconcile even when one claim could not be read yet:
+    /// the clock keeps retrying that claim, and the agent, still starting, is given no new work.
+    func testARestoredSwarmRetriesAnUnreadableClaimOnTheClock() async {
         let rig = SwarmRig()
         var a = rig.agent("BlueLake", state: .starting); a.pendingClaim = "fx-1"
-        rig.store.save([rig.record(state: .running, agents: [a])])   // restored as paused
+        rig.store.save([rig.record(state: .running, agents: [a])])
         let clock = WatchClock(appIsActive: { true })
         let s = service(rig, clock: clock)
         await s.settle()
@@ -198,8 +200,8 @@ final class SwarmServiceTests: XCTestCase {
         rig.now += SwarmService.tickInterval
         clock.fire(); await s.settle()
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "ticking a paused swarm claims nothing")
-        XCTAssertTrue(rig.backend.claims.isEmpty)
+        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "resumed after the reconcile")
+        XCTAssertTrue(rig.backend.claims.isEmpty, "nothing is ready, and the starting agent took no new work")
     }
 
     /// Every throttled tick and projection change starts a task; only `settle()` (a test) used to

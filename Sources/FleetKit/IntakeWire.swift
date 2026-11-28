@@ -75,6 +75,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         switch execution {
         case "executing": "Executing"
         case "blocked": "Blocked"
+        case "paused": "Paused"
         case "completed": "Completed"
         default: nil
         }

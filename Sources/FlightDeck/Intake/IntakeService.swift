@@ -804,7 +804,7 @@ final class IntakeService: ObservableObject {
     /// The ONE attention rule — the sidebar's count, the phone's badge and banner all read it,
     /// so an intake cannot need you on one surface and not the other.
     func needsAttention(_ i: Intake) -> Bool {
-        i.state.needsAttention || shapingNeedsAttention(i)
+        i.state.needsAttention || shapingNeedsAttention(i) || swarmPausedUnasked(i)
     }
 
     /// `project`'s selected intake, or nil when nothing is selected there OR the selection
@@ -1542,6 +1542,9 @@ final class IntakeService: ObservableObject {
     /// swarm knows of no block and sends nothing.
     var phoneBlockers: (_ project: String) -> [String: TaskBlocker] = { _ in [:] }
     var phoneSendBlockerReply: (_ text: String, _ session: UUID) -> String? = { _, _ in "No swarm is running on this Mac." }
+    /// Whether a project's swarm is paused, and why (`SwarmPause`); nil when it has none or it is not
+    /// paused. Handed in by `SessionStore`, which owns the swarm; a service with no swarm knows of no pause.
+    var swarmPause: (_ project: String) -> SwarmPause? = { _ in nil }
     /// The ETA coordinator's snapshot for a released intake (`ETACoordinator.snapshots`), handed in by
     /// `SessionStore`, which owns the coordinator; a service with none knows of no ETA.
     var etaSnapshot: (UUID) -> ETASnapshot? = { _ in nil }

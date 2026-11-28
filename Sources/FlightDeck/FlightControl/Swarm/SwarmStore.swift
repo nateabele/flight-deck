@@ -63,12 +63,15 @@ final class SwarmStore {
         }
     }
 
-    /// `load()` with spec §2's relaunch rule applied: a running or draining swarm comes back
-    /// paused with the restart banner. The agents survive in their tabs (fd-abduco); FD does not.
+    /// `load()` with spec §2's relaunch rule applied: a running swarm comes back paused with the
+    /// restart banner, only until its restart reconcile has handed back the claims a restart cut
+    /// off (`SwarmService` then resumes it, `SwarmController.resumeAfterRestart`). The agents survive
+    /// in their tabs (fd-abduco); FD does not. A draining swarm stays draining: it claims nothing
+    /// new anyway, and pausing it lost the "finish, then stop" it was asked for.
     func restore() -> [SwarmRecord] {
         load().map { record in
             var r = record
-            if r.state == .running || r.state == .draining {
+            if r.state == .running {
                 r.state = .paused
                 r.banner = Self.restartBanner
             }

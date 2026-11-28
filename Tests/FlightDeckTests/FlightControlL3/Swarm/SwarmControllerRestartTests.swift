@@ -87,6 +87,26 @@ final class SwarmControllerRestartTests: XCTestCase {
         XCTAssertEqual(rig.backend.claims.map(\.task), ["fx-1"])
     }
 
+    /// Only the restart's own pause is lifted: a swarm paused by hand, or by its failing launches,
+    /// before the restart stays paused.
+    func testResumeAfterRestartLiftsOnlyTheRestartsPause() async {
+        let rig = SwarmRig()
+        var restarted = rig.record(state: .paused); restarted.banner = SwarmStore.restartBanner
+        let c = rig.controller(restarted)
+        await c.resumeAfterRestart()
+        XCTAssertNotEqual(c.record.state, .paused, "resumed (and, with nothing ready, it then stops itself)")
+        XCTAssertNil(c.record.banner)
+
+        let byHand = rig.controller(rig.record(state: .paused))
+        await byHand.resumeAfterRestart()
+        XCTAssertEqual(byHand.record.state, .paused)
+
+        var failing = rig.record(state: .paused); failing.banner = "Paused: 3 launches in a row failed for k — no login"
+        let selfPaused = rig.controller(failing)
+        await selfPaused.resumeAfterRestart()
+        XCTAssertEqual(selfPaused.record.state, .paused)
+    }
+
     func testAnUnreadableRestoredClaimIsRetriedOnTheNextTickEvenWhilePaused() async {
         let rig = SwarmRig()
         var a = rig.agent("BlueLake", state: .starting)
