@@ -229,9 +229,16 @@ public enum ProjectETA {
     /// The simulation's input for `set`. Swarm tasks are the non-dropped tasks it creates or
     /// follows up (once `released`, only those the release created); outside tasks are every
     /// other non-dropped task one of them waits on. `ranking` and `elapsed` key a task by
-    /// `Node.taskID`. Nil when no swarm task has an estimate.
+    /// `Node.taskID`. Nil when no swarm task has an estimate. Every estimate a task still has to
+    /// run is multiplied by `scale`, the measured agent time over the planned one, except the
+    /// tasks in `unscaled` (`Node.taskID`s a re-estimate already wrote in agent time); the
+    /// overhead is a measured time and stays as it is.
     public static func input(set: TaskSet, released: Bool, cap: Int, ranking: [String],
-                             overhead: Double, elapsed: (String) -> Double?) -> ETAInput? {
+                             overhead: Double, elapsed: (String) -> Double?,
+                             scale: EstimateScale = .identity, unscaled: Set<String> = []) -> ETAInput? {
+        func agentMinutes(_ node: TaskSet.Node, _ minutes: Int) -> Double {
+            unscaled.contains(node.taskID) ? Double(minutes) : scale.scaled(Double(minutes))
+        }
         let swarm = set.swarmNodes(released: released)
         guard let setMedian = lowerMedian(swarm.compactMap(\.estimateMinutes)) else { return nil }
         var byKind: [String: [Int]] = [:]
@@ -255,14 +262,15 @@ public enum ProjectETA {
         let tasks = set.nodes.compactMap { node -> ETAInput.Task? in
             let deps = (dependsOn[node.id] ?? []).filter(present.contains)
             if outsideIDs.contains(node.id) {
-                let state: ETAInput.State = node.status == .done ? .done : .outside(finish: node.estimateMinutes.map(Double.init))
+                let state: ETAInput.State = node.status == .done ? .done : .outside(finish: node.estimateMinutes.map { agentMinutes(node, $0) })
                 return ETAInput.Task(id: node.id, dependsOn: deps, state: state)
             }
             guard swarmIDs.contains(node.id) else { return nil }
             if node.status == .done || node.status == .deferred {
                 return ETAInput.Task(id: node.id, dependsOn: deps, state: .done)
             }
-            let estimate = Double(node.estimateMinutes ?? node.taskKind.flatMap { byKind[$0] }.flatMap(lowerMedian) ?? setMedian)
+            let estimate = node.estimateMinutes.map { agentMinutes(node, $0) }
+                ?? scale.scaled(Double(node.taskKind.flatMap { byKind[$0] }.flatMap(lowerMedian) ?? setMedian))
             let state: ETAInput.State = node.status == .inProgress
                 ? .running(remaining: max(estimate - minutes(elapsed(node.taskID) ?? 0), 0.1 * estimate, 1))
                 : .queued(work: estimate + minutes(overhead))

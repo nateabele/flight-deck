@@ -20,6 +20,17 @@ final class ETAFormatTests: XCTestCase {
                                waitingOutside: waitingOutside, locale: posix, timeZone: utc)
     }
 
+    func testAFailedReestimateShowsItsError() {
+        func failed(_ error: String?, reestimating: Bool = false) -> String {
+            ETAFormat.progressLine(remaining: 30, etaAt: nil, paused: false, reestimatedAfterWave: nil, reestimating: reestimating,
+                                   waitingOutside: 0, reestimateError: error, locale: posix, timeZone: utc)
+        }
+        XCTAssertEqual(failed("Codex exited 255"), "~30m left · re-estimate failed: Codex exited 255")
+        XCTAssertEqual(failed(nil), "~30m left")
+        XCTAssertEqual(failed("Codex exited 255", reestimating: true), "~30m left · re-estimating…", "a retry under way shows that")
+        XCTAssertLessThan(failed(String(repeating: "x", count: 500)).count, 150, "a long error is cut")
+    }
+
     func testDuration() {
         XCTAssertEqual(ETAFormat.duration(23), "~25m")
         XCTAssertEqual(ETAFormat.duration(2), "~5m")

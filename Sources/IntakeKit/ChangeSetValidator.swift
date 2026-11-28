@@ -53,8 +53,10 @@ public struct ValidatedChangeSet: Equatable, Sendable {
 }
 
 public enum ChangeSetValidator {
-    /// Whole minutes one agent needs from claim to close: a minute to a day.
-    public static let estimateRange = 1...1440
+    /// Whole minutes one agent needs from claim to close: a minute to four hours. A task the planner
+    /// expects past about two hours is split instead (`Triage.changeSetRulesText`), so 240 leaves
+    /// room without letting a person's day-sized number through.
+    public static let estimateRange = 1...240
 
     /// `knownVisuals`: the ids of the visuals the plan has. nil skips the visual check, which is
     /// right for every caller that predates visuals. `Set()` is different: it means the plan

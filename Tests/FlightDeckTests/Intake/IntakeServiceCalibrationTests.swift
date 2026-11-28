@@ -85,10 +85,107 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         XCTAssertEqual(calibration.sampleCount, 5)
     }
 
-    func testTooFewFinishedTasksIsNoCalibration() throws {
+    /// Quarry had four finished tasks, one short of the five this once needed, and got nothing.
+    func testAFewFinishedTasksAreACalibrationAndNoneIsNot() throws {
         let store = IntakeStore(root: root)
         let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
-        XCTAssertNil(service(store, logs: [a.swarmIDs[0]: logA]).calibration(project: "/p"))
+        let calibration = try XCTUnwrap(service(store, logs: [a.swarmIDs[0]: logA]).calibration(project: "/p"))
+        XCTAssertEqual(calibration.sampleCount, 3)
+        XCTAssertNil(calibration.machineWide)
+        XCTAssertEqual(try XCTUnwrap(calibration.medianMinutes), 20, accuracy: 0.001)
+        XCTAssertNil(service(store, logs: [:]).calibration(project: "/p"), "no log, no sample")
+    }
+
+    /// A project that has finished nothing yet is calibrated by the machine's other projects.
+    func testAProjectWithNoFinishedTasksUsesTheMachinesCalibration() throws {
+        let store = IntakeStore(root: root)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        var fresh = Intake(projectPath: "/new", intent: "Fresh")
+        fresh.state = .review
+        try store.save(fresh)
+        let calibration = try XCTUnwrap(service(store, logs: [a.swarmIDs[0]: logA]).calibration(project: "/new"))
+        XCTAssertEqual(calibration.machineWide, true)
+        XCTAssertEqual(calibration.sampleCount, 3)
+        XCTAssertTrue(calibration.promptBlock.hasPrefix("## Estimate calibration\nOn this machine, tasks took 2.00×"), calibration.promptBlock)
+    }
+
+    // MARK: - The ETA's scale
+
+    func testTheScaleIsTheBuiltInPriorWithNothingMeasured() throws {
+        let store = IntakeStore(root: root)
+        var fresh = Intake(projectPath: "/new", intent: "Fresh")
+        fresh.state = .review
+        try store.save(fresh)
+        let scaling = service(store, logs: [:]).estimateScale(fresh.id)
+        XCTAssertEqual(scaling.scale.ratio, EstimateScale.builtInRatio, accuracy: 1e-9)
+        XCTAssertEqual(scaling.scale.sampleCount, 0)
+        XCTAssertEqual(scaling.unscaled, [])
+    }
+
+    /// The running swarm's own tasks count most, then the project's other intakes, then the machine's.
+    func testTheScaleBlendsTheSwarmThenTheProjectThenTheMachine() throws {
+        let store = IntakeStore(root: root)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        let (b, logB) = try releasedIntake(project: "/p", prefix: "b", count: 3, store: store)
+        let (other, logOther) = try releasedIntake(project: "/elsewhere", prefix: "c", count: 3, store: store)
+        let svc = service(store, logs: [a.swarmIDs[0]: logA, b.swarmIDs[0]: logB, other.swarmIDs[0]: logOther])
+        let scale = svc.estimateScale(a.id).scale
+        XCTAssertEqual(scale.sampleCount, 9)
+        let expected = EstimateScale.blend(machine: Array(repeating: .init(kind: nil, estimate: 10, actual: 20), count: 3),
+                                           project: Array(repeating: .init(kind: nil, estimate: 10, actual: 20), count: 3),
+                                           swarm: Array(repeating: .init(kind: nil, estimate: 10, actual: 20), count: 3))
+        XCTAssertEqual(scale.ratio, expected.ratio, accuracy: 1e-9)
+        XCTAssertGreaterThan(scale.ratio, EstimateScale.builtInRatio)
+    }
+
+    /// An estimate a re-estimate wrote is already agent time: it is not a sample of how long the
+    /// planner runs, and the ETA does not scale it.
+    func testAReestimatedTaskIsNeitherASampleNorScaled() throws {
+        let store = IntakeStore(root: root)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        try EstimateHistory(intakeDirectory: store.directory(for: a.id))
+            .append([EstimateChange(task: "a-1", from: 10, to: 18, source: "reestimate:1", at: t0.addingTimeInterval(60))])
+        let scaling = service(store, logs: [a.swarmIDs[0]: logA]).estimateScale(a.id)
+        XCTAssertEqual(scaling.scale.sampleCount, 2, "a-1's claim came after its re-estimate")
+        XCTAssertEqual(scaling.unscaled, ["a-1"])
+    }
+
+    func testTheScaleIsReusedWithinItsWindowAndReadAgainAfter() throws {
+        let store = IntakeStore(root: root)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        let svc = service(store, logs: [a.swarmIDs[0]: logA])
+        _ = svc.estimateScale(a.id)
+        let reads = logReads
+        clock.addTimeInterval(IntakeService.scaleTTL - 1)
+        _ = svc.estimateScale(a.id)
+        XCTAssertEqual(logReads, reads)
+        clock.addTimeInterval(2)
+        _ = svc.estimateScale(a.id)
+        XCTAssertGreaterThan(logReads, reads)
+    }
+
+    // MARK: - Swarms the intake was not told about
+
+    /// larkOS's intake had `swarmIDs: null` though swarm 479AC403 ran its tasks: it was launched on
+    /// 2026-11-06, two weeks before intakes remembered their swarms (2026-11-20). A swarm's log
+    /// names the tasks it claimed, so the link is made from that.
+    func testASwarmThatClaimedAnIntakesTasksIsLinkedToIt() throws {
+        let store = IntakeStore(root: root)
+        var (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        let swarm = a.swarmIDs[0]
+        a.swarmIDs = []
+        try store.save(a)
+        let (b, _) = try releasedIntake(project: "/p", prefix: "b", count: 3, store: store)
+        let svc = service(store, logs: [swarm: logA])
+        XCTAssertNil(svc.calibration(project: "/p"), "unlinked, its tasks are no sample")
+
+        svc.linkSwarms([swarm])
+        XCTAssertEqual(svc.intake(a.id)?.swarmIDs, [swarm])
+        XCTAssertEqual(svc.intake(b.id)?.swarmIDs.contains(swarm), false, "another intake's tasks were not claimed")
+        svc.linkSwarms([swarm])
+        XCTAssertEqual(svc.intake(a.id)?.swarmIDs, [swarm], "once")
+        clock.addTimeInterval(IntakeService.calibrationTTL + 1)
+        XCTAssertEqual(svc.calibration(project: "/p")?.sampleCount, 3)
     }
 
     func testWriteCalibrationWritesTheFileAndRemovesAStaleOne() throws {

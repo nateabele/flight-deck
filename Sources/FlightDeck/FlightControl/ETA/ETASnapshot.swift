@@ -19,6 +19,9 @@ struct ETASnapshot: Equatable {
     var reestimatedAfterWave: Int?
     /// A run is underway: it has its estimator and a lease (a deferred one never was).
     var reestimating: Bool
+    /// Why the last re-estimate failed (`ReestimateRetry.lastError`), until a run applies; the
+    /// released bar shows it.
+    var reestimateError: String?
     var actuals: TaskActuals
     var set: TaskSet
     /// Node ids whose time is a median stand-in (`ETAInput.Task.isFallback`).
@@ -27,18 +30,24 @@ struct ETASnapshot: Equatable {
     private(set) var tag: String
 
     init(result: ETAResult, cap: Int = ProjectETA.defaultCap, computedAt: Date, etaAt: Date?, paused: Bool, progress: WaveProgress,
-         reestimatedAfterWave: Int?, reestimating: Bool, actuals: TaskActuals, set: TaskSet, fallbacks: Set<String>) {
+         reestimatedAfterWave: Int?, reestimating: Bool, actuals: TaskActuals, set: TaskSet, fallbacks: Set<String>,
+         reestimateError: String? = nil) {
         self.result = result; self.cap = cap; self.computedAt = computedAt; self.etaAt = etaAt; self.paused = paused
         self.progress = progress; self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
-        self.actuals = actuals; self.set = set; self.fallbacks = fallbacks
-        tag = Self.tag(set: set, reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, paused: paused)
+        self.actuals = actuals; self.set = set; self.fallbacks = fallbacks; self.reestimateError = reestimateError
+        tag = Self.tag(set: set, reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, paused: paused,
+                       reestimateError: reestimateError)
     }
 
-    /// The same snapshot with a run starting or ending.
+    /// The same snapshot with a run starting or ending, and the error it has as it was.
     func with(reestimating: Bool, reestimatedAfterWave: Int?) -> ETASnapshot {
+        with(reestimating: reestimating, reestimatedAfterWave: reestimatedAfterWave, reestimateError: reestimateError)
+    }
+
+    func with(reestimating: Bool, reestimatedAfterWave: Int?, reestimateError: String?) -> ETASnapshot {
         ETASnapshot(result: result, cap: cap, computedAt: computedAt, etaAt: etaAt, paused: paused, progress: progress,
                     reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, actuals: actuals,
-                    set: set, fallbacks: fallbacks)
+                    set: set, fallbacks: fallbacks, reestimateError: reestimateError)
     }
 
     /// The node's estimate badge (spec §9.1); nil for a dropped task, or one with nothing to show.
@@ -60,14 +69,15 @@ struct ETASnapshot: Equatable {
         let remaining = paused ? result.makespan : max(0, etaAt.map { $0.timeIntervalSince(now) / 60 } ?? result.makespan)
         return ETAFormat.progressLine(remaining: remaining, etaAt: etaAt, paused: paused,
                                       reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating,
-                                      waitingOutside: result.waitingOutside)
+                                      waitingOutside: result.waitingOutside, reestimateError: reestimateError)
     }
 
     /// A digest of each node's status and estimate, in id order, and the run and pause state.
-    static func tag(set: TaskSet, reestimatedAfterWave: Int?, reestimating: Bool, paused: Bool) -> String {
+    static func tag(set: TaskSet, reestimatedAfterWave: Int?, reestimating: Bool, paused: Bool,
+                    reestimateError: String? = nil) -> String {
         let nodes = set.nodes.sorted { $0.id < $1.id }
             .map { "\($0.id)=\($0.status.rawValue)/\($0.estimateMinutes.map(String.init) ?? "-")" }
-        let text = nodes.joined(separator: ",") + "|\(reestimatedAfterWave.map(String.init) ?? "-")|\(reestimating)|\(paused)"
+        let text = nodes.joined(separator: ",") + "|\(reestimatedAfterWave.map(String.init) ?? "-")|\(reestimating)|\(paused)|\(reestimateError ?? "")"
         return IntakeDetailProjection.hash(Data(text.utf8))
     }
 }

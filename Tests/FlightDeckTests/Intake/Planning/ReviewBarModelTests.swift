@@ -54,7 +54,7 @@ final class ReviewBarModelTests: XCTestCase {
         let calibrated = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result,
                                         calibration: EstimateCalibration(sampleCount: 12, ratio: 1.3))
         XCTAssertEqual(calibrated.etaDetails, ["fastest possible: ~1h 45m", "1 task without an estimate",
-                                               "calibrated on 12 tasks (1.3×)"])
+                                               "calibrated on 12 tasks (1.30×)"])
     }
 
     /// The button, the summary line, the counts line and the dropped caption tie together: the

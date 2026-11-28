@@ -541,7 +541,10 @@ struct IntakeDetailView: View {
 
     /// The review's tasks as the views show them (drift and drops in), simulated at their auto cap.
     private func refreshReviewETA() {
-        reviewETA = reviewTasks.flatMap { isReleased ? nil : IntakeService.reviewETA($0) }
+        let scaling = service.estimateScale(intake.id)
+        reviewETA = reviewTasks.flatMap {
+            isReleased ? nil : IntakeService.reviewETA($0, scale: scaling.scale, unscaled: scaling.unscaled)
+        }
     }
 
     /// Every estimate change the plans made, for the inspector's task; only a released intake has any

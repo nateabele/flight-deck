@@ -16,7 +16,7 @@ final class ChangeSetValidatorTests: XCTestCase {
         let v = try ChangeSetValidator.validate(cs, against: graph).get()
         XCTAssertEqual(v.heldOpIndices, [1])
     }
-    func testAnEstimateOutsideOneToFourteenFortyIsRefused() {
+    func testAnEstimateOutsideOneToTwoFortyIsRefused() {
         let open = Precondition(status: "open", assignee: nil)
         func errors(_ minutes: Int) -> [ValidationError] {
             let cs = ChangeSet(graphObservedAt: t0, ops: [
@@ -26,10 +26,10 @@ final class ChangeSetValidatorTests: XCTestCase {
             return ChangeSetValidator.validate(cs, against: graph).failureErrors
         }
         XCTAssertEqual(errors(0), [0, 1, 2].map { .estimateOutOfRange(op: $0, minutes: 0) })
-        XCTAssertEqual(errors(1441), [0, 1, 2].map { .estimateOutOfRange(op: $0, minutes: 1441) })
+        XCTAssertEqual(errors(241), [0, 1, 2].map { .estimateOutOfRange(op: $0, minutes: 241) })
         XCTAssertEqual(errors(1), [])
-        XCTAssertEqual(errors(1440), [])
-        XCTAssertEqual(ChangeSetValidator.estimateRange, 1...1440)
+        XCTAssertEqual(errors(240), [])
+        XCTAssertEqual(ChangeSetValidator.estimateRange, 1...240)
     }
     func testDanglingTempIdRejected() {
         let cs = ChangeSet(graphObservedAt: t0, ops: [.addEdge(from: .new("ghost"), to: .existing("b1"), kind: .blocks)])

@@ -56,12 +56,50 @@ final class ReestimateTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Sources/A.swift"))
         XCTAssertTrue(prompt.contains("shipped"))
         XCTAssertTrue(prompt.contains("Agent2"))
-        XCTAssertTrue(prompt.contains("1.3×"))
+        XCTAssertTrue(prompt.contains("1.30×"))
         // The finished task is evidence, not a task to re-estimate.
         let toReestimate = prompt.components(separatedBy: "## Tasks to re-estimate").last ?? ""
         XCTAssertFalse(toReestimate.contains("fd-1"))
         XCTAssertTrue(toReestimate.contains("### fd-2"))
         XCTAssertTrue(toReestimate.contains("### fd-3"))
+    }
+
+    func testThePromptDefinesAnEstimateAsAgentWallTimeFromClaimToClose() {
+        let prompt = Reestimate.prompt(plan: "p", wave: 0, tasks: [facts("fd-3", status: "ready")], calibration: nil, swarmRatio: nil)
+        XCTAssertTrue(prompt.contains("agent wall-time ETA from task claim to task close"), prompt)
+        XCTAssertTrue(prompt.contains("not a person's time"), prompt)
+        XCTAssertTrue(prompt.contains("no human review, meetings or calendar waiting"), prompt)
+        XCTAssertTrue(prompt.contains("whole minutes, 1–240"), prompt)
+        XCTAssertTrue(prompt.contains("more than about 120 minutes"), prompt)
+        XCTAssertFalse(prompt.contains("1440"), prompt)
+        XCTAssertTrue(prompt.contains("median of about 17 minutes"), "the built-in anchor when nothing is measured: \(prompt)")
+    }
+
+    func testAMeasuredMedianIsTheAnchor() {
+        let calibration = EstimateCalibration(sampleCount: 6, ratio: 0.1, medianMinutes: 25)
+        let prompt = Reestimate.prompt(plan: "p", wave: 0, tasks: [facts("fd-3", status: "ready")],
+                                       calibration: calibration, swarmRatio: nil)
+        XCTAssertTrue(prompt.contains("median of 25 minutes"), prompt)
+        XCTAssertFalse(prompt.contains("median of about 17 minutes"), prompt)
+    }
+
+    /// The Quarry plan alone (175 KB) was over Linux's 128 KiB limit for one argument, so Codex
+    /// in its container died with E2BIG. The argument is a pointer to the prompt's file.
+    func testTheArgvPromptIsAPointerNotThePlan() throws {
+        let plan = String(repeating: "A line of the plan.\n", count: 9_000)   // 180 KB
+        let full = Reestimate.prompt(plan: plan, wave: 0, tasks: [facts("fd-3", status: "ready")], calibration: nil, swarmRatio: nil)
+        XCTAssertGreaterThan(full.utf8.count, 131_072)
+        let file = URL(fileURLWithPath: "/intake/reestimate-prompt.md")
+        let pointer = Reestimate.pointerPrompt(file: file.path)
+        XCTAssertLessThan(pointer.utf8.count, 1_000)
+        XCTAssertTrue(pointer.contains("/intake/reestimate-prompt.md"))
+        XCTAssertTrue(pointer.contains("{\"estimates\""))
+
+        let request = HeadlessRequest(agent: .codex, model: "m", effort: "low", cwd: URL(fileURLWithPath: "/p"), readableDirs: [],
+                                      prompt: pointer, schemaFile: URL(fileURLWithPath: "/s.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil, readableFiles: [file])
+        let argv = try HeadlessCommand.build(request, home: URL(fileURLWithPath: "/nonexistent")).arguments
+        XCTAssertLessThan(argv.map(\.utf8.count).max() ?? 0, 131_072)
     }
 
     func testThePromptWithoutCalibrationOrRatioSaysNothingOfThem() {
@@ -80,8 +118,8 @@ final class ReestimateTests: XCTestCase {
         XCTAssertEqual(Reestimate.validate(output([("fd-1", 30)]), open: open), .failure(.unknownTask("fd-1")))
         XCTAssertEqual(Reestimate.validate(output([("fd-2", 30), ("fd-2", 40)]), open: open), .failure(.duplicate("fd-2")))
         XCTAssertEqual(Reestimate.validate(output([("fd-2", 0)]), open: open), .failure(.outOfRange("fd-2", 0)))
-        XCTAssertEqual(Reestimate.validate(output([("fd-3", 1441)]), open: open), .failure(.outOfRange("fd-3", 1441)))
-        let valid = output([("fd-2", 30), ("fd-3", 1440)])
+        XCTAssertEqual(Reestimate.validate(output([("fd-3", 241)]), open: open), .failure(.outOfRange("fd-3", 241)))
+        let valid = output([("fd-2", 30), ("fd-3", 240)])
         XCTAssertEqual(Reestimate.validate(valid, open: open), .success(valid.estimates))
         XCTAssertEqual(Reestimate.validate(output([]), open: open), .success([]), "a task left out keeps its estimate")
     }

@@ -7,8 +7,24 @@ final class EstimateCalibrationTests: XCTestCase {
     }
     private let fiveSamples: [(Int, Double)] = [(10, 15), (20, 30), (30, 45), (40, 60), (50, 75)]
 
-    func testCalibrationNeedsFiveSamples() {
-        XCTAssertNil(EstimateCalibration.from(samples(Array(fiveSamples.prefix(4)))))
+    /// Fewer than five used to give nothing, so a project with four finished tasks (Quarry) was
+    /// uncalibrated; the blend weighs a short sample instead.
+    func testAFewSamplesAreEnoughButNoneAreNot() throws {
+        XCTAssertNil(EstimateCalibration.from([]))
+        XCTAssertNil(EstimateCalibration.from(samples([(0, 5)])))
+        let four = try XCTUnwrap(EstimateCalibration.from(samples(Array(fiveSamples.prefix(4)))))
+        XCTAssertEqual(four.sampleCount, 4)
+    }
+
+    func testTheMedianMinutesOfAllTheTasksAreKept() throws {
+        let calibration = try XCTUnwrap(EstimateCalibration.from(samples(fiveSamples, kind: nil)))
+        XCTAssertEqual(calibration.medianMinutes, 45)
+    }
+
+    func testAnOldFileWithoutMedianMinutesStillDecodes() throws {
+        let old = #"{"sampleCount":5,"ratio":1.5,"medianByKind":{}}"#
+        let decoded = try JSONDecoder().decode(EstimateCalibration.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.medianMinutes)
     }
 
     func testCalibrationRatioAndKindMedians() throws {
@@ -36,16 +52,26 @@ final class EstimateCalibrationTests: XCTestCase {
         let calibration = try XCTUnwrap(EstimateCalibration.from(mixed))
         XCTAssertEqual(calibration.promptBlock, """
             ## Estimate calibration
-            In this project, tasks took 1.5× their estimates (median of 5 tasks).
+            In this project, tasks took 1.50× their estimates (median of 5 tasks).
             Median actual minutes by kind: bug: 60, feature: 30
             Adjust your estimates for this.
             """)
     }
 
-    func testTheRatioRoundsToOneDecimalInThePrompt() throws {
-        let calibration = try XCTUnwrap(EstimateCalibration.from(samples(Array(repeating: (100, 146.0), count: 5))))
-        XCTAssertEqual(calibration.ratio, 1.46, accuracy: 1e-9)
-        XCTAssertTrue(calibration.promptBlock.contains("1.5×"))
+    /// One decimal read a real 0.071 as "0.1" and 0.041 as "0.0", losing the number where it matters most.
+    func testTheRatioPrintsWithTwoDecimalsInThePrompt() throws {
+        let calibration = try XCTUnwrap(EstimateCalibration.from(samples(Array(repeating: (100, 7.1), count: 5))))
+        XCTAssertTrue(calibration.promptBlock.contains("0.07×"), calibration.promptBlock)
+        let long = try XCTUnwrap(EstimateCalibration.from(samples(Array(repeating: (100, 146.0), count: 5))))
+        XCTAssertTrue(long.promptBlock.contains("1.46×"))
+    }
+
+    func testAMachineWideCalibrationSaysSo() throws {
+        var calibration = try XCTUnwrap(EstimateCalibration.from(samples(fiveSamples)))
+        XCTAssertTrue(calibration.promptBlock.contains("In this project, tasks took"))
+        calibration.machineWide = true
+        XCTAssertTrue(calibration.promptBlock.contains("On this machine, tasks took"), calibration.promptBlock)
+        XCTAssertTrue(Triage.estimateAnchor(calibration: calibration).hasPrefix("on this machine, finished tasks took a median of 45"))
     }
 
     func testCodableRoundTrips() throws {

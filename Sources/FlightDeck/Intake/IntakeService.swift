@@ -496,6 +496,11 @@ final class IntakeService: ObservableObject {
     /// `calibration(project:)`'s last answer per `projectKey`, so a runner restarted on every tick
     /// does not re-read every swarm log.
     var calibrationCache: [String: (value: EstimateCalibration?, computedAt: Date)] = [:]
+    /// Each linked intake's planner-estimate samples (`estimateScale(_:)`), read together so the
+    /// ETA's refreshes do not re-read every swarm log; reused for `scaleTTL`.
+    var scaleSampleCache: (samples: [UUID: [EstimateCalibration.Sample]], computedAt: Date)?
+    /// How many log entries each swarm had when `linkSwarms(_:)` last read it.
+    var linkedLogEntries: [UUID: Int] = [:]
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -2480,9 +2485,10 @@ final class IntakeService: ObservableObject {
         mutate(intakeID) { if !$0.swarmIDs.contains(swarm) { $0.swarmIDs.append(swarm) } }
     }
 
-    /// Records the waves a re-estimate has fired for, so a relaunch never fires one twice.
+    /// Records the waves a re-estimate has fired for, so a relaunch never fires one twice. Exactly
+    /// `waves`: a run that failed takes its waves back, to be tried again.
     func markReestimated(_ intakeID: UUID, waves: Set<Int>) {
-        mutate(intakeID) { $0.reestimatedWaves.formUnion(waves) }
+        mutate(intakeID) { $0.reestimatedWaves = waves }
     }
 
     /// Records the wave (as a person counts it) after which a re-estimate was applied.

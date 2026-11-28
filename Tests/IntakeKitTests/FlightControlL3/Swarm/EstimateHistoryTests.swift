@@ -58,6 +58,22 @@ final class EstimateHistoryTests: XCTestCase {
         XCTAssertEqual(EstimateHistory.estimate(of: "b1", at: t0, in: changes), 45)
     }
 
+    func testTheChangeInForceNamesItsSource() {
+        let t1 = t0.addingTimeInterval(10)
+        let changes = [
+            EstimateChange(task: "b1", from: nil, to: 300, source: "plan", reason: nil, at: t0),
+            EstimateChange(task: "b1", from: 300, to: 25, source: "reestimate:2", reason: "ran short", at: t1),
+        ]
+        XCTAssertEqual(EstimateHistory.change(of: "b1", at: t0, in: changes)?.source, "plan")
+        XCTAssertEqual(EstimateHistory.change(of: "b1", at: t1, in: changes)?.to, 25)
+        XCTAssertNil(EstimateHistory.change(of: "b2", at: t1, in: changes))
+        XCTAssertFalse(changes[0].isReestimate)
+        XCTAssertTrue(changes[1].isReestimate)
+        XCTAssertEqual(EstimateHistory.reestimatedTasks(in: changes), ["b1"])
+        XCTAssertEqual(EstimateHistory.reestimatedTasks(in: changes + [EstimateChange(task: "b1", from: 25, to: 40, source: "review", at: t1.addingTimeInterval(1))]), [],
+                       "a person's later edit is the estimate in force, and it is a planner's number again")
+    }
+
     func testAGarbageLineIsSkipped() throws {
         let history = EstimateHistory(intakeDirectory: directory)
         let change = EstimateChange(task: "b1", from: nil, to: 20, source: "plan", reason: nil, at: t0)

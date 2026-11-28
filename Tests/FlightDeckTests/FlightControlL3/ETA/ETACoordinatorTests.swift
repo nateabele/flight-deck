@@ -21,6 +21,9 @@ final class ETACoordinatorTests: XCTestCase {
         /// as `IntakeService.reestimate` defers before its first turn.
         var outcomes: [IntakeService.ReestimateOutcome] = []
         var hold = false
+        /// What the scale dep answers: the ratio and the tasks a re-estimate already wrote in agent time.
+        var scale = EstimateScale.identity
+        var unscaled: Set<String> = []
         private var held: [CheckedContinuation<Void, Never>] = []
         private(set) var runs: [Int] = []
         private(set) var labels: [Int] = []
@@ -83,6 +86,7 @@ final class ETACoordinatorTests: XCTestCase {
                 noteApplied: { [unowned self] id, label in
                     if id == intake.id { intake.lastReestimatedWave = label }
                 },
+                etaScale: { [unowned self] _, _ in (scale, unscaled) },
                 now: { [unowned self] in now })
         }
     }
@@ -345,10 +349,11 @@ final class ETACoordinatorTests: XCTestCase {
         try await change(world, ["a": "closed", "b": "closed", "c": "open", "d": "open"])
         try await change(world, ["a": "closed", "b": "closed", "c": "closed", "d": "open"])
         XCTAssertEqual(world.runs, [0], "one run at a time")
-        XCTAssertEqual(world.intake.reestimatedWaves, [0, 1, 2], "each wave is marked as it completes")
+        XCTAssertEqual(world.intake.reestimatedWaves, [0], "a wave is marked when its run starts, not before")
         world.release()
         await settle()
         XCTAssertEqual(world.runs, [0, 2], "wave 2's request replaced wave 1's")
+        XCTAssertEqual(world.intake.reestimatedWaves, [0, 1, 2], "the run for wave 2 covers the wave below it")
         XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimating, false)
     }
 
@@ -411,16 +416,103 @@ final class ETACoordinatorTests: XCTestCase {
         XCTAssertNil(world.intake.lastReestimatedWave, "a failed run")
         XCTAssertNil(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave)
 
+        world.now = t0.addingTimeInterval(ReestimateRetry.delays[0])
         try await change(world, ["a": "closed", "b": "closed", "c": "open", "d": "open"])
         XCTAssertEqual(world.runs, [0, 1])
         XCTAssertNil(world.intake.lastReestimatedWave, "a deferred run")
         XCTAssertNil(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave)
 
-        world.now = t0.addingTimeInterval(ETACoordinator.deferredRetry)
+        world.now = t0.addingTimeInterval(ReestimateRetry.delays[0] + ETACoordinator.deferredRetry)
         try await change(world, ["a": "closed", "b": "closed", "c": "closed", "d": "open"])
         XCTAssertEqual(world.runs, [0, 1, 2])
         XCTAssertEqual(world.intake.lastReestimatedWave, 3)
         XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave, 3)
+    }
+
+    // MARK: - Failed runs
+
+    /// The first Quarry re-estimate died (E2BIG) and was never tried again: the wave had been marked
+    /// before it ran and a failure left it marked.
+    func testAFailedRunLeavesTheWaveUnmarkedAndRetriesAfterTheBackoff() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        world.outcomes = [.failed("Codex exited 255: argument list too long")]
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open"])
+        XCTAssertEqual(world.runs, [0])
+        XCTAssertEqual(world.markedAtRun, [[0]])
+        XCTAssertEqual(world.intake.reestimatedWaves, [], "a failed wave is not a re-estimated one")
+        XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimateError, "Codex exited 255: argument list too long")
+
+        world.now = t0.addingTimeInterval(ReestimateRetry.delays[0] - 1)
+        try await change(world, ["a": "closed", "b": "in_progress"])
+        XCTAssertEqual(world.runs, [0], "inside the backoff nothing is asked")
+        XCTAssertEqual(world.intake.reestimatedWaves, [], "and the waiting wave stays unmarked")
+
+        world.now = t0.addingTimeInterval(ReestimateRetry.delays[0])
+        try await change(world, ["a": "closed", "b": "open"])
+        XCTAssertEqual(world.runs, [0, 0], "the same wave, again")
+        XCTAssertEqual(world.intake.reestimatedWaves, [0])
+        XCTAssertEqual(world.intake.lastReestimatedWave, 1)
+        XCTAssertNil(coordinator.snapshots[world.intake.id]?.reestimateError, "an applied run clears the error")
+    }
+
+    func testARunThatKeepsFailingIsTriedAtMostTheBoundedNumberOfTimes() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        world.outcomes = Array(repeating: .failed("harness would not start"), count: 20)
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open"])
+        var elapsed = 0.0
+        for delay in ReestimateRetry.delays {
+            elapsed += delay
+            world.now = t0.addingTimeInterval(elapsed)
+            coordinator.sync(records: [record(world)])
+            await settle()
+        }
+        XCTAssertEqual(world.runs.count, ReestimateRetry.maxAttempts)
+        // Hours of ticks later it is still four runs: no loop, no unbounded spend.
+        for tick in 1...50 {
+            world.now = t0.addingTimeInterval(elapsed + Double(tick) * 600)
+            coordinator.sync(records: [record(world)])
+            try await change(world, ["a": "closed", "b": tick.isMultiple(of: 2) ? "open" : "in_progress"])
+        }
+        XCTAssertEqual(world.runs.count, ReestimateRetry.maxAttempts)
+        XCTAssertEqual(world.intake.reestimatedWaves, [0], "given up: the wave is consumed")
+        XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimateError, "harness would not start",
+                       "the last error stays where the bar shows it")
+    }
+
+    func testTheErrorShowsOnTheProgressLine() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        world.outcomes = [.failed("estimator exited 255")]
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open"])
+        let line = try XCTUnwrap(coordinator.snapshots[world.intake.id]?.progressLine(now: t0))
+        XCTAssertTrue(line.contains("re-estimate failed: estimator exited 255"), line)
+    }
+
+    // MARK: - The measured scale
+
+    func testTheSnapshotSimulatesTheScaledEstimates() async throws {
+        let world = world(["a": 200, "b": 100], chain: ["a", "b"])
+        world.scale = EstimateScale(ratio: 0.1, sampleCount: 4)
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "open", "b": "open"])
+        // 200 and 100 minutes planned, a tenth of each, and a minute of overhead apiece.
+        XCTAssertEqual(try XCTUnwrap(coordinator.snapshots[world.intake.id]).result.makespan, 32, accuracy: 0.001)
+    }
+
+    func testATaskAReestimateWroteIsNotScaledAgain() async throws {
+        let world = world(["a": 200, "b": 100], chain: ["a", "b"])
+        world.scale = EstimateScale(ratio: 0.1, sampleCount: 4)
+        world.unscaled = ["fd-b"]
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "open", "b": "open"])
+        XCTAssertEqual(try XCTUnwrap(coordinator.snapshots[world.intake.id]).result.makespan, 21 + 101, accuracy: 0.001)
     }
 
     // MARK: - Deferred runs

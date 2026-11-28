@@ -258,6 +258,56 @@ final class ProjectETATests: XCTestCase {
         XCTAssertTrue(x.isFallback)
     }
 
+    // MARK: - Scaling to measured agent time
+
+    private func scaledInput(_ set: TaskSet, ratio: Double, unscaled: Set<String> = [], released: Bool = false,
+                             elapsed: @escaping (String) -> Double? = { _ in nil }) -> ETAInput? {
+        ProjectETA.input(set: set, released: released, cap: 3, ranking: [], overhead: 1, elapsed: elapsed,
+                         scale: EstimateScale(ratio: ratio, sampleCount: 4), unscaled: unscaled)
+    }
+
+    func testQueuedEstimatesAreScaledAndTheOverheadIsNot() {
+        let set = tasks([create("a", minutes: 200), create("b", minutes: 100, kind: "ui")])
+        let scaled = scaledInput(set, ratio: 0.1)
+        XCTAssertEqual(state("new:a", in: scaled), .queued(work: 21))   // 200 x 0.1 + 1 overhead
+        XCTAssertEqual(state("new:b", in: scaled), .queued(work: 11))
+    }
+
+    func testTheFallbackMedianIsScaledToo() throws {
+        let set = tasks([create("a", minutes: 100), create("b", minutes: nil)])
+        let b = try XCTUnwrap(scaledInput(set, ratio: 0.1)?.tasks.first { $0.id == "new:b" })
+        XCTAssertEqual(b.state, .queued(work: 11))
+        XCTAssertTrue(b.isFallback)
+    }
+
+    func testTheRunningFloorUsesTheScaledEstimate() {
+        let working = BeadSnapshot(id: "", title: "", status: "in_progress")
+        let set = tasks([create("a", minutes: 200), create("b", minutes: 200)],
+                        live: ["fd-a": working, "fd-b": working], idMap: ["a": "fd-a", "b": "fd-b"])
+        // Scaled to 20 min: 15 min in leaves 5, and 25 min in leaves the 10% floor of 2 (not 20).
+        let input = scaledInput(set, ratio: 0.1, released: true) { $0 == "fd-a" ? 15 : 25 }
+        XCTAssertEqual(state("new:a", in: input), .running(remaining: 5))
+        XCTAssertEqual(state("new:b", in: input), .running(remaining: 2))
+    }
+
+    func testAReestimatedTaskKeepsItsEstimateAsWritten() {
+        let set = tasks([create("a", minutes: 200), create("b", minutes: 30)], idMap: ["a": "fd-a", "b": "fd-b"])
+        let scaled = scaledInput(set, ratio: 0.1, unscaled: ["fd-b"])
+        XCTAssertEqual(state("new:a", in: scaled), .queued(work: 21))
+        XCTAssertEqual(state("new:b", in: scaled), .queued(work: 31), "an agent-time estimate is not scaled twice")
+    }
+
+    func testAnOutsideBlockersEstimateIsScaled() {
+        let graph = GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Open", status: "open", estimatedMinutes: 100)])
+        let set = tasks([create("a", minutes: 10), blocks("a", on: .existing("fd-9"))], graph: graph)
+        XCTAssertEqual(state("fd-9", in: scaledInput(set, ratio: 0.1)), .outside(finish: 10))
+    }
+
+    func testTheDefaultScaleChangesNothing() {
+        let set = tasks([create("a", minutes: 200)])
+        XCTAssertEqual(state("new:a", in: input(set)), .queued(work: 200))
+    }
+
     func testNoEstimatesGivesNoETA() {
         XCTAssertNil(input(tasks([create("a", minutes: nil), create("b", minutes: nil)])))
     }

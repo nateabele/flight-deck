@@ -3025,11 +3025,14 @@ final class SessionStore: ObservableObject {
             },
             markReestimated: { [weak self] id, waves in self?.intakeService.markReestimated(id, waves: waves) },
             noteApplied: { [weak self] id, label in self?.intakeService.noteReestimateApplied(id, wave: label) },
+            etaScale: { [weak self] id, _ in self?.intakeService.estimateScale(id) ?? (.identity, []) },
             now: { [weak self] in self?.now() ?? Date() }))
     }()
 
     private func syncETAs() {
         guard let service = swarmServiceStorage else { return }
+        // Before the ETAs: a swarm that ran an intake's tasks without being told is that intake's now.
+        intakeService.linkSwarms(service.allRecords.map(\.id))
         etaCoordinator.sync(records: service.allRecords)
     }
 

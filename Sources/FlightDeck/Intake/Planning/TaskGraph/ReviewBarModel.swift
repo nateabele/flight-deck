@@ -76,7 +76,7 @@ struct ReviewBarModel {
         if eta.unestimated > 0 {
             lines.append("\(eta.unestimated) task\(eta.unestimated == 1 ? "" : "s") without an estimate")
         }
-        lines.append(calibration.map { "calibrated on \($0.sampleCount) tasks (\(String(format: "%.1f", $0.ratio))×)" }
+        lines.append(calibration.map { "calibrated on \($0.sampleCount) tasks (\(String(format: "%.2f", $0.ratio))×)" }
                      ?? "no history yet")
         return lines
     }

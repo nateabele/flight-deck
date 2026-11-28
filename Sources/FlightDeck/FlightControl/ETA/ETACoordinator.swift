@@ -34,10 +34,14 @@ final class ETACoordinator: ObservableObject {
         /// estimator and a lease); `isOpen` reads the latest live status.
         var reestimate: @MainActor (Request, _ onStart: @MainActor () -> Void, _ isOpen: @MainActor (String) -> Bool) async
             -> IntakeService.ReestimateOutcome
-        /// Persists `Intake.reestimatedWaves`.
+        /// Persists `Intake.reestimatedWaves`: exactly this set, so a failed run's wave can be taken back.
         var markReestimated: (UUID, Set<Int>) -> Void
         /// Persists `Intake.lastReestimatedWave` (a request's label) once its run applied.
         var noteApplied: (UUID, Int) -> Void
+        /// How the intake's planned estimates read as agent time: the measured scale for (intake,
+        /// watched swarm), and the tasks (`Node.taskID`) a re-estimate already wrote in agent time,
+        /// which it leaves alone. The default scales nothing.
+        var etaScale: (UUID, UUID) -> (scale: EstimateScale, unscaled: Set<String>) = { _, _ in (.identity, []) }
         var now: () -> Date
     }
 
@@ -71,8 +75,13 @@ final class ETACoordinator: ObservableObject {
     private var runs: [UUID: Run] = [:]
     /// The wave to run next: the highest asked for while one ran, or one that was deferred.
     private var pending: [UUID: Int] = [:]
-    /// No run before this, after a deferral.
+    /// No run before this, after a deferral or a failure.
     private var retryAt: [UUID: Date] = [:]
+    /// The waves the run out (or last failed or deferred) marked, which a failure or deferral
+    /// takes back: a wave is re-estimated only once a run applied.
+    private var marked: [UUID: Set<Int>] = [:]
+    /// Failed runs and the last error, by intake (`ReestimateRetry`): the backoff and its bound.
+    private var retries: [UUID: ReestimateRetry] = [:]
     /// The record and intake a watch could not start for: asked again only once either changes.
     private var failedStarts: [UUID: (record: UUID, intake: Intake?)] = [:]
 
@@ -152,9 +161,11 @@ final class ETACoordinator: ObservableObject {
         let swarms = intake.swarmIDs.contains(record.id) ? intake.swarmIDs : intake.swarmIDs + [record.id]
         let actuals = TaskActuals.build(deps.logs(swarms))
         let cap = ProjectETA.effectiveCap(cap: record.cap, poolCaps: record.poolCaps)
+        let scaling = deps.etaScale(id, record.id)
         guard let input = ProjectETA.input(set: set, released: true, cap: cap,
                                            ranking: record.ranking, overhead: actuals.overheadMinutes ?? 1,
-                                           elapsed: { actuals.elapsed($0, now: now) }) else {
+                                           elapsed: { actuals.elapsed($0, now: now) },
+                                           scale: scaling.scale, unscaled: scaling.unscaled) else {
             if snapshots[id] != nil { snapshots[id] = nil }
             return
         }
@@ -162,10 +173,9 @@ final class ETACoordinator: ObservableObject {
                                                                   uniquingKeysWith: { first, _ in first }))
         let progress = WaveProgress.of(set)
 
-        // Marked before the run starts, so a relaunch mid-run never fires the wave again.
-        let newly = progress.newlyCompleted(since: intake.reestimatedWaves)
-        if let wave = newly.max() {
-            deps.markReestimated(id, intake.reestimatedWaves.union(newly))
+        // Asked for, not marked: a wave is marked when its run starts (`pump`), so one that fails
+        // is taken back and tried again, which the early mark here used to make impossible.
+        if let wave = progress.newlyCompleted(since: intake.reestimatedWaves).max() {
             pending[id] = max(pending[id] ?? wave, wave)
         }
 
@@ -174,7 +184,7 @@ final class ETACoordinator: ObservableObject {
             result: result, cap: cap, computedAt: now, etaAt: paused ? nil : now.addingTimeInterval(result.makespan * 60),
             paused: paused, progress: progress, reestimatedAfterWave: intake.lastReestimatedWave,
             reestimating: runs[id]?.started == true, actuals: actuals, set: set,
-            fallbacks: Set(input.tasks.filter(\.isFallback).map(\.id)))
+            fallbacks: Set(input.tasks.filter(\.isFallback).map(\.id)), reestimateError: retries[id]?.lastError)
         if snapshots[id].map({ Self.moved(from: $0, to: next) }) ?? true { snapshots[id] = next }
         pump(id)
     }
@@ -187,17 +197,26 @@ final class ETACoordinator: ObservableObject {
     }
 
     /// Starts the pending run when none is out, over the latest snapshot's tasks. With no swarm
-    /// task left unfinished there is nothing to re-estimate (§8.1): the request is dropped.
+    /// task left unfinished there is nothing to re-estimate (§8.1): the request is dropped, its
+    /// waves marked so they are not asked for again. A run's waves are marked as it starts, so a
+    /// second never fires for them; `finished` takes them back if it did not apply.
     private func pump(_ id: UUID) {
-        guard let watch = watches[id], runs[id] == nil, let wave = pending[id], let snapshot = snapshots[id] else { return }
+        guard let watch = watches[id], runs[id] == nil, let wave = pending[id], let snapshot = snapshots[id],
+              let intake = deps.intake(id) else { return }
+        let newly = snapshot.progress.newlyCompleted(since: intake.reestimatedWaves).filter { $0 <= wave }
         guard snapshot.progress.unfinished > 0, snapshot.progress.waves.contains(wave) else {
             pending[id] = nil
             retryAt[id] = nil
+            // `newlyCompleted` is empty once nothing is unfinished, so the finished waves are read directly.
+            let finished = snapshot.progress.completed.subtracting(intake.reestimatedWaves)
+            if !finished.isEmpty { deps.markReestimated(id, intake.reestimatedWaves.union(finished)) }
             return
         }
         if let at = retryAt[id], deps.now() < at { return }
         retryAt[id] = nil
         pending[id] = nil
+        marked[id] = newly
+        deps.markReestimated(id, intake.reestimatedWaves.union(newly))
         let token = UUID()
         runs[id] = Run(token: token)
         let request = Request(intake: id, swarm: watch.record.id, wave: wave, label: wave + 1,
@@ -213,31 +232,55 @@ final class ETACoordinator: ObservableObject {
         guard runs[id]?.token == token else { return }
         runs[id]?.started = true
         if let snapshot = snapshots[id] {
-            snapshots[id] = snapshot.with(reestimating: true, reestimatedAfterWave: snapshot.reestimatedAfterWave)
+            snapshots[id] = snapshot.with(reestimating: true, reestimatedAfterWave: snapshot.reestimatedAfterWave,
+                                          reestimateError: snapshot.reestimateError)
         }
     }
 
-    /// An applied run sets the label; a deferred one waits `deferredRetry`, then for the next read
-    /// or sync. Otherwise a request that came in meanwhile runs now.
+    /// An applied run sets the label and keeps its waves marked. A deferred one waits `deferredRetry`,
+    /// a failed one the next of `ReestimateRetry.delays`, each then for the next read or sync, with
+    /// its waves taken back so a relaunch asks again too; a failed one past its bound stays marked
+    /// (no more spend) and its last error stays on the snapshot. Otherwise a request that came in
+    /// meanwhile runs now.
     private func finished(_ request: Request, token: UUID, _ outcome: IntakeService.ReestimateOutcome) {
         let id = request.intake
         guard runs[id]?.token == token else { return }
         runs[id] = nil
+        var waiting = false
         switch outcome {
         case .applied:
+            retries[id] = nil
+            marked[id] = nil
             deps.noteApplied(id, request.label)
         case .deferred:
+            takeBack(id)
             pending[id] = max(pending[id] ?? request.wave, request.wave)
             retryAt[id] = deps.now().addingTimeInterval(Self.deferredRetry)
-        case .failed:
-            break
+            waiting = true
+        case .failed(let message):
+            var retry = retries[id] ?? ReestimateRetry()
+            if let delay = retry.failed(wave: request.wave, message: message) {
+                takeBack(id)
+                pending[id] = max(pending[id] ?? request.wave, request.wave)
+                retryAt[id] = deps.now().addingTimeInterval(delay)
+                waiting = true
+            } else {
+                marked[id] = nil
+            }
+            retries[id] = retry
         }
         if let snapshot = snapshots[id] {
-            let next = snapshot.with(reestimating: false, reestimatedAfterWave: deps.intake(id)?.lastReestimatedWave)
+            let next = snapshot.with(reestimating: false, reestimatedAfterWave: deps.intake(id)?.lastReestimatedWave,
+                                     reestimateError: retries[id]?.lastError)
             if next != snapshot { snapshots[id] = next }
         }
-        if case .deferred = outcome { return }
-        pump(id)
+        if !waiting { pump(id) }
+    }
+
+    /// The waves the run just ended had marked, unmarked: it did not apply and will run again.
+    private func takeBack(_ id: UUID) {
+        guard let waves = marked.removeValue(forKey: id), !waves.isEmpty, let intake = deps.intake(id) else { return }
+        deps.markReestimated(id, intake.reestimatedWaves.subtracting(waves))
     }
 
     /// The task's latest live status, as the estimator's answer arrives: neither done nor deferred.

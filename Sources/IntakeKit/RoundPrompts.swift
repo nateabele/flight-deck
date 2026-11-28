@@ -681,7 +681,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(archCatalogue(c.archKeys))\(steering(c))\(calibrationBlock(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals))\(archCatalogue(c.archKeys))\(steering(c))\(calibrationBlock(c))
 
         Return only JSON matching the provided schema: `{"changeSet": {...}, "summary": "..."}`.
         """)
@@ -791,7 +791,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)
@@ -811,7 +811,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)
@@ -827,7 +827,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)
@@ -876,7 +876,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)

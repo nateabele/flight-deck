@@ -14,12 +14,22 @@ public struct EstimateCalibration: Codable, Equatable, Sendable {
     public var sampleCount: Int
     public var ratio: Double                 // median actual/estimate
     public var medianByKind: [String: Double]
+    /// Median actual minutes over every sample, kind or not: the measured anchor the planning
+    /// prompt gives. nil in a file written before it existed.
+    public var medianMinutes: Double?
+    /// The project had no finished task of its own, so these are the machine's (every project's):
+    /// the prompt says so. nil is a project's own.
+    public var machineWide: Bool?
 
-    public init(sampleCount: Int, ratio: Double, medianByKind: [String: Double] = [:]) {
+    public init(sampleCount: Int, ratio: Double, medianByKind: [String: Double] = [:], medianMinutes: Double? = nil,
+                machineWide: Bool? = nil) {
         self.sampleCount = sampleCount; self.ratio = ratio; self.medianByKind = medianByKind
+        self.medianMinutes = medianMinutes; self.machineWide = machineWide
     }
 
-    static let minimumSamples = 5
+    /// One measured task is enough to make one: the ratio the prompt and the ETA use is blended
+    /// toward it by `EstimateScale`, so a short sample counts for little instead of for nothing.
+    static let minimumSamples = 1
 
     public static func from(_ samples: [Sample]) -> EstimateCalibration? {
         let usable = samples.filter { $0.estimate > 0 }
@@ -29,14 +39,15 @@ public struct EstimateCalibration: Codable, Equatable, Sendable {
         return EstimateCalibration(
             sampleCount: usable.count,
             ratio: ratio,
-            medianByKind: byKind.compactMapValues { Median.lower($0.map(\.actual)) }
+            medianByKind: byKind.compactMapValues { Median.lower($0.map(\.actual)) },
+            medianMinutes: Median.lower(usable.map(\.actual))
         )
     }
 
     public var promptBlock: String {
         var lines = [
             "## Estimate calibration",
-            "In this project, tasks took \(String(format: "%.1f", ratio))× their estimates (median of \(sampleCount) tasks).",
+            "\(machineWide == true ? "On this machine" : "In this project"), tasks took \(String(format: "%.2f", ratio))× their estimates (median of \(sampleCount) tasks).",
         ]
         if !medianByKind.isEmpty {
             let kinds = medianByKind.keys.sorted().map { "\($0): \(Int(medianByKind[$0]!.rounded()))" }

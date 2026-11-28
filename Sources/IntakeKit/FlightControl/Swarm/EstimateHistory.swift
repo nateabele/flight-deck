@@ -17,6 +17,11 @@ public struct EstimateChange: Codable, Equatable, Sendable {
     }
 }
 
+extension EstimateChange {
+    /// Written by a wave's re-estimate (`reestimate:<wave>`), not by the plan, the review or an intake.
+    public var isReestimate: Bool { source.hasPrefix("reestimate") }
+}
+
 /// The append-only record of every estimate a plan set or changed, one JSON object per line in
 /// `<intake directory>/estimate-history.jsonl`. It lets a later view ask what a task's estimate
 /// was at any moment, not just what it is now.
@@ -57,10 +62,23 @@ public struct EstimateHistory: Sendable {
     /// The latest `to` at or before `date` for `task`; of changes at the same instant, the last
     /// one in file order.
     public static func estimate(of task: String, at date: Date, in changes: [EstimateChange]) -> Int? {
+        change(of: task, at: date, in: changes)?.to
+    }
+
+    /// The change that set `task`'s estimate as of `date`: the one `estimate(of:at:in:)` reads.
+    public static func change(of task: String, at date: Date, in changes: [EstimateChange]) -> EstimateChange? {
         var latest: EstimateChange?
         for change in changes where change.task == task && change.at <= date {
             if latest.map({ change.at >= $0.at }) ?? true { latest = change }
         }
-        return latest?.to
+        return latest
+    }
+
+    /// The tasks whose estimate in force now was written by a re-estimate: already in agent time,
+    /// so the ETA does not scale it again (`ProjectETA.input`).
+    public static func reestimatedTasks(in changes: [EstimateChange]) -> Set<String> {
+        Set(Set(changes.map(\.task)).filter { task in
+            change(of: task, at: .distantFuture, in: changes)?.isReestimate == true
+        })
     }
 }

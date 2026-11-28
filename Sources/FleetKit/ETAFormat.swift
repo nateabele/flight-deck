@@ -66,7 +66,7 @@ public enum ETAFormat {
     /// The released-bar and phone-card line, as in spec §9.1.
     public static func progressLine(remaining: Double, etaAt: Date?, paused: Bool,
                                     reestimatedAfterWave: Int?, reestimating: Bool,
-                                    waitingOutside: Int, locale: Locale = .current,
+                                    waitingOutside: Int, reestimateError: String? = nil, locale: Locale = .current,
                                     timeZone: TimeZone = .current) -> String {
         let left = duration(remaining)
         var parts = [paused ? "\(left) of work left" : waitingOutside > 0 ? "at least \(left) left" : "\(left) left"]
@@ -78,6 +78,9 @@ public enum ETAFormat {
             parts.append("re-estimating…")
         } else if let reestimatedAfterWave {
             parts.append("re-estimated after wave \(reestimatedAfterWave)")
+        }
+        if let reestimateError, !reestimateError.isEmpty, !reestimating {
+            parts.append("re-estimate failed: \(reestimateError.prefix(80))")
         }
         if waitingOutside > 0 {
             parts.append("waiting on \(waitingOutside) outside task\(waitingOutside == 1 ? "" : "s")")

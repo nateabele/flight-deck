@@ -72,14 +72,19 @@ public enum Reestimate {
     public static func prompt(plan: String, wave: Int, tasks: [TaskFacts],
                               calibration: EstimateCalibration?, swarmRatio: Double?) -> String {
         let range = ChangeSetValidator.estimateRange
+        let anchor = Triage.estimateAnchor(calibration: calibration)
         var sections = [
             """
             A swarm of coding agents is working through this plan's tasks, and wave \(wave + 1) has \
             just finished. Re-estimate every task under "Tasks to re-estimate", using what the \
             finished tasks really took.
 
-            An estimate is the wall-clock minutes one coding agent needs from claim to close, \
-            including tests and verification: whole minutes, \(range.lowerBound)–\(range.upperBound).
+            An estimate is an agent wall-time ETA from task claim to task close: the minutes one \
+            coding agent takes, running unattended, from claiming the task to closing it, tests and \
+            verification included. It is not a person's time: count no human review, meetings or \
+            calendar waiting. Measured anchor: \(anchor); a large UI or integration task can take \
+            about an hour. Give whole minutes, \(range.lowerBound)–\(range.upperBound). A task you expect to take \
+            more than about 120 minutes should have been split: still estimate it, and say so in the reason.
             - For a task in progress, give its total minutes from claim to close, not the minutes remaining.
             - Give a one-line reason for each estimate.
             - Keep an estimate (give it unchanged) when the evidence does not say to move it. A task \
@@ -93,7 +98,7 @@ public enum Reestimate {
         ]
         if let calibration { sections.append(calibration.promptBlock) }
         if let swarmRatio {
-            sections.append("## This swarm so far\nIts finished tasks took \(String(format: "%.1f", swarmRatio))× "
+            sections.append("## This swarm so far\nIts finished tasks took \(String(format: "%.2f", swarmRatio))× "
                             + "the estimates they had when claimed (median).")
         }
         let closed = tasks.filter(\.isClosed)
@@ -103,6 +108,18 @@ public enum Reestimate {
         let open = tasks.filter { !$0.isClosed }
         sections.append((["## Tasks to re-estimate"] + open.map(openBlock)).joined(separator: "\n\n"))
         return sections.joined(separator: "\n\n")
+    }
+
+    /// The prompt as the one argument a harness gets: a pointer to the file the whole prompt was
+    /// written to (the intake's folder, readable to the seat). The plan alone can pass Linux's
+    /// 128 KiB limit for one argument, which killed Codex in its container with E2BIG; the encode
+    /// round points at its plan file the same way.
+    public static func pointerPrompt(file: String) -> String {
+        """
+        Your complete instructions, the plan and the tasks to re-estimate are in the file \(file). \
+        Read all of it first, then follow it exactly. Reply with JSON \
+        {"estimates": [{"id": "...", "minutes": 30, "reason": "..."}]}.
+        """
     }
 
     private static func finishedLine(_ task: TaskFacts) -> String {

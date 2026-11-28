@@ -219,7 +219,8 @@ public enum Triage {
     /// The change-set rules (spec §4). `RoundPrompts.encode`/`polish`/`freshEyes`/`dedup`
     /// reuse this verbatim — they all produce the same change-set shape triage does at Single-task
     /// fidelity, so a second wording of the same rules is a second place for them to drift.
-    public static func changeSetRulesText(observedAt: Date, kinds: [TaskKind] = []) -> String {
+    public static func changeSetRulesText(observedAt: Date, kinds: [TaskKind] = [],
+                                          calibration: EstimateCalibration? = nil) -> String {
         """
         Change-set rules, whenever you return a change set:
         - Set `changeSet.graphObservedAt` to exactly "\(IntakeJSON.string(from: observedAt))"
@@ -241,9 +242,7 @@ public enum Triage {
           wrong, and say why in its reason.
         - Before creating a task, check for duplicates against both open and closed tasks,
           not just open ones.
-        - Set `estimateMinutes` on every createTask and followUp: the
-          minutes one coding agent needs from claim to close, including tests and
-          verification (1–1440). Use null on other ops.
+        \(estimateRuleText(calibration: calibration))
 
         Each op must fill in exactly the fields its kind needs, and set every other field
         to null:
@@ -261,6 +260,37 @@ public enum Triage {
         - `archRefs`: the same for the plan's architecture entries; set them only as an
           architecture list below says, otherwise null.
         """ + kindsRulesText(kinds)
+    }
+
+    /// What a finished task takes, as a clause: this project's measured median when `calibration`
+    /// has one, else the built-in default (`EstimateScale.typicalMinutes`, `usualMinutes`).
+    public static func estimateAnchor(calibration: EstimateCalibration?) -> String {
+        calibration?.medianMinutes.map {
+            "\(calibration?.machineWide == true ? "on this machine" : "in this project"), finished tasks took a median of \(Int($0.rounded())) minutes"
+        }
+            ?? "finished swarm tasks took a median of about \(EstimateScale.typicalMinutes) minutes, and most took "
+            + "\(EstimateScale.usualMinutes.lowerBound)–\(EstimateScale.usualMinutes.upperBound)"
+    }
+
+    /// The `estimateMinutes` rule, one wording for every prompt that asks for an estimate. Stated as
+    /// agent wall time because plans written without it came back in a person's working days (10 to
+    /// 24 times what the swarm took). The anchor is this project's measured median when it has one
+    /// (`EstimateCalibration.medianMinutes`), else the built-in `EstimateScale` default. Indented
+    /// to sit in the rules' bullet list.
+    public static func estimateRuleText(calibration: EstimateCalibration? = nil) -> String {
+        let anchor = estimateAnchor(calibration: calibration)
+        let range = ChangeSetValidator.estimateRange
+        return """
+        - Set `estimateMinutes` on every createTask and followUp, and use null on other ops. It is
+          an agent wall-time ETA from task claim to task close:
+          the minutes one coding agent takes, running unattended, from claiming the task to
+          closing it, tests and verification included.
+          It is not a person's time: count no human review, meetings or calendar waiting, and
+          ignore any "Owner" or "Due" lines in the plan. An agent reads, edits and runs tests in
+          minutes, so think in minutes. Measured anchor: \(anchor); a large UI or integration
+          task can take about an hour. Give whole minutes, \(range.lowerBound)–\(range.upperBound). If you
+          expect a task to take more than about 120 minutes, split it into smaller tasks instead.
+        """
     }
 
     /// The project's kinds, for every round that creates tasks (spec L3-R §4). Empty when there

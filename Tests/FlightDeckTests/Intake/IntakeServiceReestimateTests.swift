@@ -106,6 +106,11 @@ final class IntakeServiceReestimateTests: XCTestCase {
                                  log: { [unowned self] in self.logged.append($0) })
     }
 
+    /// The prompt the last run wrote for the estimator to read: the argument holds only its path.
+    private func promptFile(_ service: IntakeService, _ id: UUID) throws -> String {
+        try String(contentsOf: service.directory(id).appendingPathComponent("reestimate-prompt.md"), encoding: .utf8)
+    }
+
     private func history(_ service: IntakeService, _ id: UUID) -> [EstimateChange] {
         EstimateHistory(intakeDirectory: service.directory(id)).read()
     }
@@ -129,7 +134,7 @@ final class IntakeServiceReestimateTests: XCTestCase {
         XCTAssertEqual(started, 1)
 
         XCTAssertEqual(headless.commands.count, 1)
-        let prompt = try XCTUnwrap(headless.commands.first?.last)
+        let prompt = try promptFile(service, id)
         XCTAssertTrue(prompt.contains("took 32 min (estimate 25)"), prompt)
         XCTAssertTrue(prompt.contains("Sources/A.swift, Sources/B.swift"), "the done task's files, unique")
         XCTAssertTrue(prompt.contains("Close reason: Shipped with the editor."))
@@ -257,8 +262,23 @@ final class IntakeServiceReestimateTests: XCTestCase {
         XCTAssertEqual(outcome, .applied(changed: 1))
         XCTAssertEqual(history(service, id).filter { $0.source.hasPrefix("reestimate") }.map(\.source), ["reestimate:1"])
         XCTAssertEqual(logged.last?.detail, "wave 1: 1 changed")
-        let prompt = try XCTUnwrap(headless.commands.first?.last)
+        let prompt = try promptFile(service, id)
         XCTAssertTrue(prompt.contains("wave 2 has"), prompt)
+    }
+
+    /// The Quarry plan (175 KB) went to Codex as one argument, past Linux's 128 KiB limit for it:
+    /// "exec /sbin/docker-init: argument list too long". The argument is a pointer to a file now.
+    func testThePromptTravelsInAFileAndTheArgumentIsAPointer() async throws {
+        let headless = ScriptedHeadless([Self.valid])
+        let (service, id, set, actuals) = try rig(headless: headless)
+        _ = await run(service, id, set, actuals, backend: FakeSwarmBackend(log: SwarmCallLog()))
+
+        let file = service.directory(id).appendingPathComponent("reestimate-prompt.md")
+        let argument = try XCTUnwrap(headless.commands.first?.last)
+        XCTAssertEqual(argument, Reestimate.pointerPrompt(file: file.path))
+        XCTAssertLessThan(argument.utf8.count, 1_000)
+        XCTAssertGreaterThan(try promptFile(service, id).utf8.count, argument.utf8.count)
+        XCTAssertTrue(try promptFile(service, id).contains("## Tasks to re-estimate"))
     }
 
     /// The facts, `git log` included, are gathered before the lease is taken, so the lease is held
@@ -278,7 +298,7 @@ final class IntakeServiceReestimateTests: XCTestCase {
 
         XCTAssertEqual(gitCallsAtLease, [1, 1], "git ran before the first lease, and not again")
         XCTAssertEqual(git.calls.count, 1)
-        XCTAssertTrue(try XCTUnwrap(headless.commands.last?.last).contains("Sources/A.swift, Sources/B.swift"),
+        XCTAssertTrue(try promptFile(service, id).contains("Sources/A.swift, Sources/B.swift"),
                       "the second prompt has the files from the cache")
     }
 

@@ -62,7 +62,7 @@ final class ReviewAmendmentsTests: XCTestCase {
 
     func testAnEstimateEditOutsideTheRangeIsRefused() {
         var r = ReviewAmendments(base: base, patch: nil)
-        for bad in ["0", "1441", "abc"] {
+        for bad in ["0", "241", "abc"] {
             XCTAssertThrowsError(try r.set(.estimate, to: bad, at: 0), bad)
         }
         XCTAssertThrowsError(try r.set(.estimate, to: "0", at: 0)) {

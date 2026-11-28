@@ -53,18 +53,23 @@ extension IntakeService {
             return .failed(message)
         }
         let schema = directory(id).appendingPathComponent("reestimate-schema.json")
+        // The prompt (the whole plan in it) goes in a file the seat reads, as the encode round's
+        // plan does; as an argument it was past Linux's 128 KiB limit for one.
+        let promptFile = directory(id).appendingPathComponent("reestimate-prompt.md")
         do {
             try FileManager.default.createDirectory(at: directory(id), withIntermediateDirectories: true)
             try Data(Reestimate.schemaJSON.utf8).write(to: schema, options: .atomic)
+            try Data(prompt.utf8).write(to: promptFile, options: .atomic)
         } catch {
             Self.logger.error("check=reestimate_schema_write_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
-            return fail("the answer's schema could not be written")
+            return fail("the estimator's prompt or answer schema could not be written")
         }
-        let turn = EstimatorTurn(seat: seat, project: project, schema: schema, account: billing?.ref, open: open,
-                                 namedPaths: intake.namedPaths)
+        let turn = EstimatorTurn(seat: seat, project: project, schema: schema, promptFile: promptFile,
+                                 account: billing?.ref, open: open, namedPaths: intake.namedPaths)
+        let pointer = Reestimate.pointerPrompt(file: promptFile.path)
 
         var reply: EstimatorReply
-        switch await estimatorTurn(turn, prompt: prompt, resume: nil) {
+        switch await estimatorTurn(turn, prompt: pointer, resume: nil) {
         case .failure(let failure): return fail(failure.message)
         case .success(let first): reply = first
         }
@@ -72,7 +77,7 @@ extension IntakeService {
             // One repair turn on the same session, as polish gets (§8.4). A reply too broken to
             // name its session is asked afresh, with the correction after the prompt.
             let correction = Reestimate.correction(problem)
-            let repair = await estimatorTurn(turn, prompt: reply.session == nil ? prompt + "\n\n" + correction : correction,
+            let repair = await estimatorTurn(turn, prompt: reply.session == nil ? pointer + "\n\n" + correction : correction,
                                              resume: reply.session)
             switch repair {
             case .failure(let failure): return fail(failure.message)
@@ -156,7 +161,7 @@ extension IntakeService {
         let request = HeadlessRequest(agent: seat.agent, model: seat.model, effort: seat.effort, cwd: turn.project,
                                       readableDirs: named.folders, prompt: prompt + NamedPaths.promptSection(turn.namedPaths),
                                       schemaFile: turn.schema, schemaJSON: Reestimate.schemaJSON, resumeSessionID: resume,
-                                      access: .readOnly, account: turn.account, readableFiles: named.files,
+                                      access: .readOnly, account: turn.account, readableFiles: named.files + [turn.promptFile],
                                       namedFolders: named.folders)
         let out: (stdout: Data, stderr: String, exitCode: Int32)
         do {
@@ -191,6 +196,8 @@ private struct EstimatorTurn {
     var seat: ModelChoice
     var project: URL
     var schema: URL
+    /// The whole prompt, which the seat reads (`Reestimate.pointerPrompt`).
+    var promptFile: URL
     var account: AgentAccountRef?
     var open: Set<String>
     /// What the intake's request named outside the project (`Intake.namedPaths`), readable.
