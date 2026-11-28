@@ -5,6 +5,26 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Flight Control release, pools, cap, status and ETAs: what is left (2026-11-27)
+
+719d23eef (a release starts or widens a swarm), bc6629381/ce36989a4 (routing honors the
+project's pool), b2d9bb271 (auto cap), fdc30626c (intake status follows its tasks) and
+ff43cff4c..b57d4bd42 (agent wall-time ETAs). Left:
+- **Quarry's 39 H2a tasks are pinned to the Personal pool** (`pool-28cd71c9`), a stopgap
+  written by hand with `br update --agent-context` while the running app still had the routing
+  bug. Once a build with bc6629381 runs, unpin them so they can spill within Personal again.
+- **Settings surfaces with no project** (the rule pill's pool list, the routing pane's default
+  pool) still show the global pools; only routing with a project is scoped.
+- **A project assigned a single account, not a pool,** is routed by the global pools as before.
+- **Auto cap after `admit`** raises to the admitted intake's widest wave, never recomputing the
+  max over every intake the swarm runs. The "Auto (N)" control is model-tested only, not UI-tested.
+- **A blocked intake does not count as needing attention** in the sidebar
+  (`FlightControlSidebarStatus`, `needsAttention`); a released intake's action still says
+  "Dismiss" while its tasks run. Both are open product questions.
+- **ETA:** per-task badges still show the plan's raw estimate (only the project ETA, wave spans and
+  finish times are scaled); the phone wire has no field for the last re-estimate error; an estimate's
+  basis is per intake, so a legacy intake revised under the new wording keeps the legacy scale.
+
 ## Phone architecture card: what is left (2026-11-27)
 
 d9f5a1d97 wraps an architecture row's task chips on the phone, so the card no longer runs past a
