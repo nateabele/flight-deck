@@ -45,20 +45,23 @@ public struct WireReleaseReview: Codable, Equatable, Sendable {
     public var projectETA: WireProjectETA?
     /// Each wave's span in minutes, over the waves the simulation ran. nil as `projectETA`.
     public var waveSpans: [WireWaveSpan]?
+    /// Released only: `executing`, `blocked` or `completed`, as `WireIntakeSummary.execution`. nil from
+    /// a Mac that predates it.
+    public var execution: String?
 
     public init(
         state: String, summary: String, droppedLine: String? = nil, canRelease: Bool, releaseHelp: String? = nil,
         releaseButton: String, confirmation: String, exportRefusal: String? = nil, visualWarnings: [String] = [],
         canSendBack: Bool = true, tasks: [WireReviewTask] = [], result: WireReleaseResult? = nil,
         contextTasks: [WireContextTask]? = nil, progress: String? = nil,
-        projectETA: WireProjectETA? = nil, waveSpans: [WireWaveSpan]? = nil
+        projectETA: WireProjectETA? = nil, waveSpans: [WireWaveSpan]? = nil, execution: String? = nil
     ) {
         self.state = state; self.summary = summary; self.droppedLine = droppedLine
         self.canRelease = canRelease; self.releaseHelp = releaseHelp; self.releaseButton = releaseButton
         self.confirmation = confirmation; self.exportRefusal = exportRefusal
         self.visualWarnings = visualWarnings; self.canSendBack = canSendBack; self.tasks = tasks
         self.result = result; self.contextTasks = contextTasks; self.progress = progress
-        self.projectETA = projectETA; self.waveSpans = waveSpans
+        self.projectETA = projectETA; self.waveSpans = waveSpans; self.execution = execution
     }
 }
 

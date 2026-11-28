@@ -3357,6 +3357,27 @@ none of it is engine state, all of it is a view or the service glue that feeds o
   a wait on the human); idle with a target is a runner about to start. Discard while shaping sends
   ⏹, reaps, then discards.
 
+### A released intake's status follows its tasks (`IntakeKit/IntakeDisplayStatus.swift`, `Intake/IntakeService+Execution.swift`)
+
+`.released` only means planning finished and the task graph was written, so no surface calls it
+done. `IntakeDisplayStatus.derive(intake, taskStatuses:, blockedTasks:)` is the pure display-level
+status over `release.idMap.values` (the persisted `IntakeState`, `released` and `partiallyReleased`,
+is untouched on disk and on the wire): **Executing** while any task is not closed (br `closed` or
+`tombstone`); **Blocked** when a not-closed task has br status `blocked` or a swarm agent's declared
+block (`SwarmService.blockers`) — a task merely waiting on an open prerequisite is plain `open` and
+is not blocked; **Completed** (the only one with the checkmark) once every task is closed. A task
+the read lacks, or no read yet, is not closed. A release that wrote no tasks has no progression and
+keeps its state's words. `.partiallyReleased` keeps saying so ("Partial · Executing", orange) through
+the same progression.
+
+`IntakeService.syncExecution` (its own beat on `WatchClock`) keeps one `ReleasedTaskWatcher` per
+project over the released tasks of its listed, unarchived intakes and publishes
+`executionReads` only when a status or block moved; `displayStatus(_:)` is what the Mac's pill,
+rail and detail eyebrow read. The phone gets `WireIntakeSummary.execution` / `releasedTasksDone` and
+`WireReleaseReview.execution` beside the raw `state` (optional, so an older phone decodes and falls
+back to the state's word); `flightdeck intake ls` appends the status to the STATE cell ("released · Executing 1/3"), `show` adds a
+`status` row, and `--json` keeps `state` and adds `execution`.
+
 ### Task views and inline review (`Sources/IntakeKit/Tasks/`, `Intake/Planning/TaskGraph/`)
 
 Spec: `docs/superpowers/specs/2026-11-01-task-graph-and-review-design.md`. The release sheet

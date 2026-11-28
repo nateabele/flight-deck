@@ -100,6 +100,7 @@ extension IntakeService {
     /// it: the tag moves when the read lands, and the phone reads again.
     private func liveReview(_ i: Intake) -> WireReleaseReview {
         var review = releasedReview(i)
+        review.execution = displayStatus(i).execution?.rawValue
         guard let am = amendments(i.id), i.release != nil else { return review }
         let live = phoneLiveTasks(i)
         let blockers = phoneBlockers(i.projectPath)

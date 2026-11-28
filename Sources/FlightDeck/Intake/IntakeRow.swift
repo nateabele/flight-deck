@@ -9,6 +9,8 @@ struct IntakeRow: View {
     let intake: Intake
     /// The intake's tape while shaping, for the pill's round label (`IntakeStatePill.tape`).
     var tape: Tape? = nil
+    /// A released intake's progress (`IntakeService.displayStatus`), for the pill.
+    var status: IntakeDisplayStatus? = nil
     /// Shown only under Show Archived: the row dims and carries an "Archived" badge, so an
     /// archived plan can't be mistaken for an active one.
     var archived = false
@@ -17,7 +19,7 @@ struct IntakeRow: View {
         let title = IntakeTitle(intake: intake)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                IntakeStatePill(intake: intake, tape: tape)
+                IntakeStatePill(intake: intake, tape: tape, status: status)
                 if archived {
                     Text("Archived")
                         .font(.caption2.weight(.semibold))

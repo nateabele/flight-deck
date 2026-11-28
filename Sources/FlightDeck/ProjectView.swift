@@ -291,7 +291,9 @@ struct ProjectView: View {
     private func intakesColumn(collapsed: Bool) -> some View {
         ZStack(alignment: .topLeading) {
             if collapsed {
-                IntakeRail(intakes: intakes, tapes: intakeService.tapes, selection: selectionBinding,
+                IntakeRail(intakes: intakes, tapes: intakeService.tapes,
+                           statuses: Dictionary(uniqueKeysWithValues: intakes.map { ($0.id, intakeService.displayStatus($0)) }),
+                           selection: selectionBinding,
                            intent: $intent, onTriage: { triage() }, onExpand: { composerExpanded = true })
                     .transition(.opacity)
             } else {
@@ -329,6 +331,7 @@ struct ProjectView: View {
             List(selection: selectionBinding) {
                 ForEach(intakes) { intake in
                     IntakeRow(intake: intake, tape: intakeService.tapes[intake.id],
+                              status: intakeService.displayStatus(intake),
                               archived: intakeService.isArchived(intake.id))
                         .tag(intake.id)
                         .accessibilityIdentifier("intake-row")

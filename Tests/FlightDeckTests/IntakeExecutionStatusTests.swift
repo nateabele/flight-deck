@@ -1,0 +1,231 @@
+import XCTest
+import FleetKit
+import IntakeKit
+@testable import FlightDeck
+
+private final class NoHeadless: HeadlessRunner, @unchecked Sendable {
+    func run(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+             cwd: URL) async throws -> (stdout: Data, stderr: String, exitCode: Int32) { (Data(), "", 1) }
+}
+
+/// A `br` that answers `br list` / `br graph` from what the test last set.
+private final class GraphRunner: FlywheelProcessRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _list: String
+    init(_ list: String) { _list = list }
+    func set(_ list: String) { lock.withLock { _list = list } }
+    func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+        lock.withLock {
+            switch args.first {
+            case "list": return (_list, 0)
+            case "graph": return (#"{"components":[]}"#, 0)
+            default: return ("", 127)
+            }
+        }
+    }
+}
+
+/// A released intake's display status follows its tasks, live: Executing while any is open, Blocked
+/// on br's `blocked` or an agent's declared block, Completed only when every one is closed. The raw
+/// `IntakeState` is never touched.
+@MainActor
+final class IntakeExecutionStatusTests: XCTestCase {
+    private var root: URL!
+    private var project: URL!
+    private var store: URL!
+    override func setUp() {
+        super.setUp()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("IntakeExecutionStatusTests-\(UUID())", isDirectory: true)
+        project = root.appendingPathComponent("project", isDirectory: true)
+        store = project.appendingPathComponent(".beads/issues.jsonl")
+        try? FileManager.default.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: store.path, contents: Data())
+    }
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+        super.tearDown()
+    }
+
+    private static func list(_ one: String, _ two: String) -> String {
+        #"{"issues":[{"id":"fd-1","title":"First","status":"\#(one)"},{"id":"fd-2","title":"Second","status":"\#(two)"},"#
+            + #"{"id":"other","title":"Not ours","status":"open"}]}"#
+    }
+
+    private func touchStore() throws {
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(.random(in: 5...50))],
+                                              ofItemAtPath: store.path)
+    }
+
+    private func released(_ state: IntakeState = .released, tasks: [String: String] = ["n1": "fd-1", "n2": "fd-2"]) throws -> UUID {
+        var i = Intake(projectPath: project.path, intent: "Self-hosted mini-app platform")
+        i.state = state
+        i.release = ReleaseRecord(releasedAt: Date(timeIntervalSince1970: 1_800_000_000), appliedSteps: 4, idMap: tasks)
+        try IntakeStore(root: root).save(i)
+        return i.id
+    }
+
+    private func service(_ br: GraphRunner) -> IntakeService {
+        IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
+                      triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"), clock: nil,
+                      inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+    }
+
+    /// One beat: the project watcher reads (it has no clock here), then the service folds the read in.
+    private func beat(_ svc: IntakeService) async throws {
+        svc.syncExecution()
+        for watch in svc.executionWatches.values { await watch.watcher.drain() }
+        svc.syncExecution()
+    }
+
+    private func execution(_ svc: IntakeService, _ id: UUID) -> IntakeDisplayStatus.Execution? {
+        svc.displayStatus(svc.intake(id)!).execution
+    }
+
+    func testBeforeAnyReadAReleasedIntakeIsExecutingNeverCompleted() throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("closed", "closed")))
+        XCTAssertEqual(execution(svc, id), .executing)
+        XCTAssertNil(svc.displayStatus(svc.intake(id)!).done)
+    }
+
+    func testTheStatusFollowsTheTasksFromOpenToCompleted() async throws {
+        let id = try released()
+        let br = GraphRunner(Self.list("open", "open"))
+        let svc = service(br)
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+        XCTAssertEqual(svc.displayStatus(svc.intake(id)!).done, 0)
+
+        br.set(Self.list("closed", "in_progress"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+        XCTAssertEqual(svc.displayStatus(svc.intake(id)!).done, 1)
+
+        br.set(Self.list("closed", "closed"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .completed)
+        XCTAssertEqual(svc.intake(id)?.state, .released, "the persisted state is the planner's, and does not move")
+    }
+
+    func testBrBlockedStatusBlocksAndAReopenedTaskUnCompletes() async throws {
+        let id = try released()
+        let br = GraphRunner(Self.list("closed", "blocked"))
+        let svc = service(br)
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .blocked)
+
+        br.set(Self.list("closed", "closed"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .completed)
+
+        br.set(Self.list("closed", "open"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+    }
+
+    func testASwarmAgentsDeclaredBlockBlocksUntilItClears() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("in_progress", "open")))
+        var blockers: [String: TaskBlocker] = [:]
+        svc.phoneBlockers = { _ in blockers }
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+
+        blockers["fd-1"] = TaskBlocker(task: "fd-1", session: UUID(), agentName: "PinkPelican", summary: "Need a key", form: nil, since: nil)
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .blocked)
+
+        blockers = [:]
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+    }
+
+    func testABlockOnAnotherIntakesTaskDoesNotBlockThisOne() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("open", "open")))
+        svc.phoneBlockers = { _ in ["other": TaskBlocker(task: "other", session: UUID(), agentName: "A", summary: "s", form: nil, since: nil)] }
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+    }
+
+    func testAPartialReleaseFollowsTheTasksThatLanded() async throws {
+        let id = try released(.partiallyReleased, tasks: ["n1": "fd-1"])
+        let br = GraphRunner(Self.list("open", "open"))
+        let svc = service(br)
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+        XCTAssertTrue(svc.displayStatus(svc.intake(id)!).isPartial)
+
+        br.set(Self.list("closed", "open"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .completed, "fd-2 never landed with this release")
+        XCTAssertTrue(svc.displayStatus(svc.intake(id)!).isPartial)
+    }
+
+    func testABeatThatLearnsNothingPublishesNothing() async throws {
+        _ = try released()
+        let svc = service(GraphRunner(Self.list("open", "open")))
+        var published = 0
+        let sink = svc.$executionReads.dropFirst().sink { _ in published += 1 }
+        try await beat(svc)
+        try await beat(svc)
+        XCTAssertEqual(published, 2, "the unread entry, then the read one; a beat that learns nothing publishes nothing")
+        sink.cancel()
+    }
+
+    func testAnIntakeWithNoTasksOrNotReleasedIsNotWatched() async throws {
+        _ = try released(.partiallyReleased, tasks: [:])
+        var review = Intake(projectPath: project.path, intent: "still planning")
+        review.state = .review
+        try IntakeStore(root: root).save(review)
+        let svc = service(GraphRunner(Self.list("open", "open")))
+        try await beat(svc)
+        XCTAssertTrue(svc.executionWatches.isEmpty)
+        XCTAssertTrue(svc.executionReads.isEmpty)
+        XCTAssertNil(svc.displayStatus(svc.intake(review.id)!).execution)
+    }
+
+    func testArchivingAnIntakeStopsWatchingItAndTheDismissPathStillWorks() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("closed", "closed")))
+        try await beat(svc)
+        XCTAssertEqual(svc.executionWatches.count, 1)
+        XCTAssertTrue(svc.archive(id, inProject: project.path))
+        try await beat(svc)
+        XCTAssertTrue(svc.executionWatches.isEmpty)
+        XCTAssertNil(svc.executionReads[id])
+        XCTAssertEqual(svc.intake(id)?.state, .released)
+    }
+
+    func testThePhoneSummaryAndReviewCarryTheStatusBesideTheRawState() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("closed", "blocked")))
+        try await beat(svc)
+        let i = try XCTUnwrap(svc.intake(id))
+        let wire = IntakeSummaryProjection.summary(i, tape: nil, seats: nil, needsAttention: false, status: svc.displayStatus(i))
+        XCTAssertEqual(wire.state, "released")
+        XCTAssertEqual(wire.execution, "blocked")
+        XCTAssertEqual(wire.releasedTasksDone, 1)
+        XCTAssertEqual(wire.releasedTaskCount, 2)
+        XCTAssertEqual(IntakeSummaryProjection.summaries(for: [i], service: svc).first?.execution, "blocked")
+    }
+
+    func testAReleasedSummaryWithNoStatusSaysExecutingNotDone() throws {
+        let id = try released()
+        let svc = service(GraphRunner(""))
+        let wire = IntakeSummaryProjection.summary(try XCTUnwrap(svc.intake(id)), tape: nil, seats: nil, needsAttention: false)
+        XCTAssertEqual(wire.execution, "executing")
+        XCTAssertNil(wire.releasedTasksDone)
+    }
+
+    func testOtherStatesCarryNoExecution() throws {
+        var i = Intake(projectPath: "/p", intent: "x")
+        i.state = .review
+        XCTAssertNil(IntakeSummaryProjection.summary(i, tape: nil, seats: nil, needsAttention: true).execution)
+    }
+}

@@ -703,6 +703,7 @@ final class IntakeService: ObservableObject {
             self.pollTapes()
         }
         clock?.add(self) { [weak self] in self?.pollTapes() }
+        clock?.add(executionBeat) { [weak self] in self?.syncExecution() }
 
         // Warm the model probe off the main actor so Start never waits on a login shell. Through
         // `recheckAgents`, so a "Check again" pressed before it lands joins it.
@@ -1520,6 +1521,13 @@ final class IntakeService: ObservableObject {
     /// service already ticks there as itself (`pollTapes`), and registering it again would
     /// replace that.
     let phoneWatchSweeper = PhoneWatchSweeper()
+    /// Where each released intake's tasks stand, for its display status (`IntakeService+Execution`).
+    /// Published: the list, the rail and the phone's rows redraw when a task closes or blocks.
+    @Published var executionReads: [UUID: ExecutionRead] = [:]
+    /// One watcher per project that has a released intake, keyed by `projectKey`.
+    var executionWatches: [String: ExecutionWatch] = [:]
+    /// The execution reads' own beat on `watchClock`, which keys subscribers by object identity.
+    let executionBeat = ExecutionBeat()
     /// The swarm's blocked tasks in a project, by task id (`SwarmService.blockers(project:)`),
     /// and the send that types a reply into a blocked agent's tab (`sendBlockerReply`: nil once
     /// sent, else why not). Handed in by `SessionStore`, which owns the swarm; a service with no

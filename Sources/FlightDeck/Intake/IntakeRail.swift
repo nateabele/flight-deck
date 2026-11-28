@@ -16,6 +16,21 @@ struct IntakeRailMark: Equatable {
         IntakeRailMark(symbol: symbol(for: state), tint: IntakeStatePill.tint(for: state), filled: state.needsAttention)
     }
 
+    /// A released intake's mark follows its tasks: a checkmark only once every one is closed, so
+    /// the glyph that used to say "released" no longer reads as "done" while they still run. A
+    /// blocked one is a solid disc, as the other states that want a person. Every other state is
+    /// `mark(for: state)`.
+    static func mark(for status: IntakeDisplayStatus) -> IntakeRailMark {
+        guard let execution = status.execution else { return mark(for: status.state) }
+        let symbol = switch execution {
+        case .executing: status.isPartial ? "circle.lefthalf.filled" : "bolt.fill"
+        case .blocked: "hand.raised.fill"
+        case .completed: "checkmark"
+        }
+        return IntakeRailMark(symbol: symbol, tint: IntakeStatePill.tint(for: status),
+                              filled: status.state.needsAttention || execution == .blocked)
+    }
+
     private static func symbol(for state: IntakeState) -> String {
         switch state {
         case .triaging: "magnifyingglass"
@@ -25,7 +40,7 @@ struct IntakeRailMark: Equatable {
         case .parked: "pause.fill"
         case .review: "eye.fill"
         case .releasing: "paperplane.fill"
-        case .released: "checkmark"
+        case .released: "bolt.fill"
         case .partiallyReleased: "circle.lefthalf.filled"
         case .failed: "xmark"
         case .interrupted: "exclamationmark"
@@ -34,8 +49,8 @@ struct IntakeRailMark: Equatable {
     }
 
     /// A rail row as VoiceOver reads it: the intake's title, then its state in the pill's words.
-    static func accessibilityLabel(for intake: Intake, tape: Tape? = nil) -> String {
-        "\(IntakeTitle(intake: intake).title), \(IntakeStatePill.label(for: intake, tape: tape))"
+    static func accessibilityLabel(for intake: Intake, tape: Tape? = nil, status: IntakeDisplayStatus? = nil) -> String {
+        "\(IntakeTitle(intake: intake).title), \(IntakeStatePill.label(for: intake, tape: tape, status: status))"
     }
 }
 
@@ -75,6 +90,8 @@ struct IntakeRail: View {
 
     let intakes: [Intake]
     let tapes: [UUID: Tape]
+    /// Each released intake's progress by id (`IntakeService.displayStatus`); one missing reads as its state's own mark.
+    var statuses: [UUID: IntakeDisplayStatus] = [:]
     @Binding var selection: UUID?
     @Binding var intent: String
     let onTriage: () -> Void
@@ -107,7 +124,7 @@ struct IntakeRail: View {
     private func row(_ intake: Intake) -> some View {
         let selected = selection == intake.id
         let key = hoverToken + intake.id.uuidString
-        return IntakeRailGlyph(mark: .mark(for: intake.state))
+        return IntakeRailGlyph(mark: statuses[intake.id].map { .mark(for: $0) } ?? .mark(for: intake.state))
             .frame(width: 38, height: 38)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -120,7 +137,7 @@ struct IntakeRail: View {
             .frame(width: Self.width)
             .contentShape(Rectangle())
             .background(FloatingCard(isPresented: hover.shown == key || focusedRow == intake.id,
-                                     card: IntakeRailCard(intake: intake, tape: tapes[intake.id]),
+                                     card: IntakeRailCard(intake: intake, tape: tapes[intake.id], status: statuses[intake.id]),
                                      side: .trailing, onDismiss: { hover.dismiss() }))
             .onHover { inside in
                 hovered = inside ? intake.id : (hovered == intake.id ? nil : hovered)
@@ -144,7 +161,7 @@ struct IntakeRail: View {
                 return .handled
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(IntakeRailMark.accessibilityLabel(for: intake, tape: tapes[intake.id]))
+            .accessibilityLabel(IntakeRailMark.accessibilityLabel(for: intake, tape: tapes[intake.id], status: statuses[intake.id]))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { selection = intake.id }
             .accessibilityIdentifier("intake-rail-row")
@@ -181,11 +198,12 @@ struct IntakeRail: View {
 struct IntakeRailCard: View {
     let intake: Intake
     var tape: Tape? = nil
+    var status: IntakeDisplayStatus? = nil
 
     var body: some View {
         let title = IntakeTitle(intake: intake)
         VStack(alignment: .leading, spacing: 7) {
-            IntakeStatePill(intake: intake, tape: tape)
+            IntakeStatePill(intake: intake, tape: tape, status: status)
             (Text(title.lead).fontWeight(.semibold)
                 + Text(title.rest.isEmpty ? "" : " " + title.rest).foregroundStyle(.secondary))
                 .font(.system(size: 12.5))

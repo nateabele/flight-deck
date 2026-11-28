@@ -5,10 +5,51 @@ import XCTest
 final class IntakeStyleTests: XCTestCase {
     private func s(_ state: String, attention: Bool = false, now: String? = nil, run: String? = nil,
                    created: Double = 0, questions: Int? = nil, released: Int? = nil,
-                   done: Int? = nil, total: Int? = nil) -> WireIntakeSummary {
+                   done: Int? = nil, total: Int? = nil, execution: String? = nil,
+                   tasksDone: Int? = nil) -> WireIntakeSummary {
         WireIntakeSummary(id: UUID(), title: "T", state: state, needsAttention: attention, now: now,
                           runStatus: run, agentsDone: done, agentsTotal: total, questionCount: questions,
-                          releasedTaskCount: released, createdAt: Date(timeIntervalSinceReferenceDate: created))
+                          releasedTaskCount: released, createdAt: Date(timeIntervalSinceReferenceDate: created),
+                          execution: execution, releasedTasksDone: tasksDone)
+    }
+
+    // Release only means planning finished: the row follows the tasks.
+    func testAReleasedIntakeIsExecutingBlockedOrCompletedByItsTasks() {
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "executing")), "Executing")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "blocked")), "Blocked")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "completed")), "Completed")
+        XCTAssertEqual(IntakeRowStyle.pill(s("released", execution: "executing")), "Executing")
+    }
+
+    func testOnlyCompletedGetsTheCheckmark() {
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "completed")), IntakeGlyph(symbol: "checkmark", tone: .quiet))
+        XCTAssertNotEqual(IntakeRowStyle.glyph(s("released", execution: "executing")).symbol, "checkmark")
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "executing")).tone, .live)
+        XCTAssertNotEqual(IntakeRowStyle.glyph(s("released", execution: "blocked")).symbol, "checkmark")
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "blocked")).tone, .attention)
+        XCTAssertNotEqual(IntakeRowStyle.glyph(s("partiallyReleased", execution: "executing")).symbol, "checkmark")
+    }
+
+    func testAPartialReleaseKeepsSayingSoWhileItsTasksProgress() {
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "executing")), "Partly released · Executing")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "blocked")), "Partly released · Blocked")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "completed")), "Partly released · Completed")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased")), "Partly released")
+    }
+
+    func testTheFactCountsTheTasksDone() {
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "executing", tasksDone: 2), clock: nil), "2 of 6 tasks done")
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "blocked", tasksDone: 0), clock: nil), "0 of 6 tasks done")
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "completed", tasksDone: 6), clock: nil), "All 6 tasks done")
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 1, execution: "completed", tasksDone: 1), clock: nil), "1 task done")
+        // Not read yet, or from an older Mac: what it always said.
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6, execution: "executing"), clock: nil), "Released 6 tasks")
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 6), clock: nil), "Released 6 tasks")
+    }
+
+    func testAnOlderMacsReleasedRowStillRenders() {
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released")), "Released")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "someFutureStatus")), "Released")
     }
 
     func testRowsOrderNeedsYouThenFlyingThenTheRestNewestFirst() {

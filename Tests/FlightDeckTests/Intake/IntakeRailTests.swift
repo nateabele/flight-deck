@@ -51,6 +51,64 @@ final class IntakeRailTests: XCTestCase {
         XCTAssertEqual(IntakeRailMark.accessibilityLabel(for: intake), "Add a dark mode toggle, released · 1 step")
     }
 
+    // MARK: - A released intake follows its tasks
+
+    private func released(_ state: IntakeState = .released) -> Intake {
+        var i = Intake(projectPath: "/p", intent: "Add a dark mode toggle.")
+        i.state = state
+        i.release = ReleaseRecord(releasedAt: Date(), appliedSteps: 2, idMap: ["a": "bd-1", "b": "bd-2"])
+        return i
+    }
+
+    private func mark(_ i: Intake, _ live: [String: String]?, blocked: Set<String> = []) -> IntakeRailMark {
+        .mark(for: IntakeDisplayStatus.derive(i, taskStatuses: live, blockedTasks: blocked))
+    }
+
+    func testOnlyACompletedIntakeGetsTheCheckmark() {
+        let i = released()
+        XCTAssertEqual(mark(i, ["bd-1": "closed", "bd-2": "closed"]).symbol, "checkmark")
+        XCTAssertEqual(mark(i, ["bd-1": "closed", "bd-2": "closed"]).tint, .green)
+        for live in [["bd-1": "open", "bd-2": "open"], ["bd-1": "closed", "bd-2": "in_progress"], nil] as [[String: String]?] {
+            XCTAssertNotEqual(mark(i, live).symbol, "checkmark", "\(String(describing: live))")
+            XCTAssertEqual(mark(i, live).tint, .accentColor)
+            XCTAssertFalse(mark(i, live).filled)
+        }
+        XCTAssertNotEqual(IntakeRailMark.mark(for: IntakeState.released).symbol, "checkmark")
+    }
+
+    func testBlockedIsASolidOrangeDisc() {
+        let i = released()
+        let blocked = mark(i, ["bd-1": "open", "bd-2": "blocked"])
+        XCTAssertEqual(blocked.tint, .orange)
+        XCTAssertTrue(blocked.filled)
+        XCTAssertEqual(mark(i, ["bd-1": "open", "bd-2": "open"], blocked: ["bd-2"]), blocked)
+        XCTAssertNotEqual(blocked.symbol, mark(i, nil).symbol)
+        XCTAssertNotEqual(blocked.symbol, "checkmark")
+    }
+
+    func testAPartialReleaseStaysTheWarningDiscThroughTheProgression() {
+        let i = released(.partiallyReleased)
+        for live in [["bd-1": "open", "bd-2": "open"], ["bd-1": "blocked", "bd-2": "open"], ["bd-1": "closed", "bd-2": "closed"]] {
+            let m = mark(i, live)
+            XCTAssertEqual(m.tint, .orange, "\(live)")
+            XCTAssertTrue(m.filled, "\(live)")
+        }
+        XCTAssertEqual(mark(i, ["bd-1": "closed", "bd-2": "closed"]).symbol, "checkmark")
+        XCTAssertNotEqual(mark(i, ["bd-1": "open", "bd-2": "open"]).symbol, "checkmark")
+    }
+
+    func testOtherStatesKeepTheirMarkWhateverTheStatus() {
+        var i = released()
+        i.state = .review
+        XCTAssertEqual(mark(i, ["bd-1": "closed", "bd-2": "closed"]), .mark(for: .review))
+    }
+
+    func testTheRowIsReadAsItsStatus() {
+        let i = released()
+        let s = IntakeDisplayStatus.derive(i, taskStatuses: ["bd-1": "closed", "bd-2": "closed"])
+        XCTAssertEqual(IntakeRailMark.accessibilityLabel(for: i, status: s), "Add a dark mode toggle, Completed")
+    }
+
     // MARK: - Navigation
 
     private let ids = [UUID(), UUID(), UUID()]

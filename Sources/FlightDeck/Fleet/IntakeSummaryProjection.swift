@@ -13,7 +13,7 @@ enum IntakeSummaryProjection {
     static func isListed(_ i: Intake) -> Bool { i.state != .discarded }
 
     static func summary(_ i: Intake, tape: Tape?, seats: SeatFiles?, needsAttention: Bool,
-                        threadsNeedingYou: Int? = nil) -> WireIntakeSummary {
+                        threadsNeedingYou: Int? = nil, status: IntakeDisplayStatus? = nil) -> WireIntakeSummary {
         var s = WireIntakeSummary(
             id: i.id, title: IntakeTitle(intake: i).lead, state: i.state.rawValue,
             needsAttention: needsAttention, preset: (i.chosenPreset ?? i.recommended)?.rawValue,
@@ -31,6 +31,10 @@ enum IntakeSummaryProjection {
         case .released, .partiallyReleased:
             s.now = "Review"
             s.releasedTaskCount = i.release?.idMap.count
+            // Beside the raw state, which stays: release only means planning finished.
+            let progress = status ?? IntakeDisplayStatus.derive(i, taskStatuses: nil)
+            s.execution = progress.execution?.rawValue
+            s.releasedTasksDone = progress.done
         case .shaping, .failed, .interrupted, .discarded:
             break
         }
@@ -67,7 +71,8 @@ enum IntakeSummaryProjection {
     static func summaries(for intakes: [Intake], service: IntakeService) -> [WireIntakeSummary] {
         intakes.filter(isListed).map { i in
             summary(i, tape: service.tapes[i.id], seats: service.seats.files(i.id), needsAttention: service.needsAttention(i),
-                    threadsNeedingYou: IntakeThreadProjection.needingYou(intake: i.id, service: service))
+                    threadsNeedingYou: IntakeThreadProjection.needingYou(intake: i.id, service: service),
+                    status: service.displayStatus(i))
         }
     }
 

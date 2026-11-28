@@ -48,7 +48,13 @@ enum IntakeRowStyle {
         case "failed", "interrupted": IntakeGlyph(symbol: "exclamationmark", tone: .failure)
         case "needsAnswers": IntakeGlyph(symbol: "questionmark", tone: .attention)
         case "awaitingChoice", "review", "partiallyReleased": IntakeGlyph(symbol: "diamond", tone: .attention)
-        case "released": IntakeGlyph(symbol: "checkmark", tone: .quiet)
+        // Release only means planning finished: a checkmark waits for every task to be closed.
+        case "released":
+            switch s.execution {
+            case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
+            case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
+            default: IntakeGlyph(symbol: "checkmark", tone: .quiet)
+            }
         default:
             if s.needsAttention { IntakeGlyph(symbol: "pause.fill", tone: .attention) }
             else if s.runStatus == "running" || s.state == "triaging" { IntakeGlyph(symbol: "airplane", tone: .live) }
@@ -79,8 +85,8 @@ enum IntakeRowStyle {
             }
         case "review": "Ready for review"
         case "releasing": "Releasing"
-        case "released": "Released"
-        case "partiallyReleased": "Partly released"
+        case "released": WireIntakeSummary.executionWord(s.execution) ?? "Released"
+        case "partiallyReleased": WireIntakeSummary.executionWord(s.execution).map { "Partly released · \($0)" } ?? "Partly released"
         case "failed": "Failed"
         case "interrupted": "Interrupted"
         default: "Flight Control"
@@ -96,7 +102,14 @@ enum IntakeRowStyle {
         case "needsAnswers":
             return s.questionCount.map { "\($0) question\($0 == 1 ? "" : "s")" }
         case "released", "partiallyReleased":
-            return s.releasedTaskCount.map { "Released \($0) task\($0 == 1 ? "" : "s")" }
+            guard let count = s.releasedTaskCount else { return nil }
+            let tasks = "\(count) task\(count == 1 ? "" : "s")"
+            // The Mac's read of the tasks: what is done, not just what was written.
+            switch (s.execution, s.releasedTasksDone) {
+            case ("completed", _?): return count == 1 ? "1 task done" : "All \(tasks) done"
+            case ("executing", let done?), ("blocked", let done?): return "\(done) of \(tasks) done"
+            default: return "Released \(tasks)"
+            }
         case "shaping":
             var parts = [s.now, clock].compactMap { $0 }
             if let d = s.agentsDone, let t = s.agentsTotal { parts.append("\(d) of \(t) agents") }

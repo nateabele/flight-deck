@@ -251,6 +251,12 @@ struct IntakeReviewSections: View {
                 Text(Self.releasedLine(review.result, partial: false)).font(.subheadline.weight(.semibold))
                 releasedProgress(review)
             }
+            // Release only finished planning; this is where its tasks stand.
+            if let word = WireIntakeSummary.executionWord(review.execution) {
+                Text(word).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(review.execution == "blocked" ? .orange : review.execution == "completed" ? .green : .secondary)
+                    .accessibilityIdentifier("review-execution")
+            }
             if let progress = review.progress { Text(progress).font(.caption).foregroundStyle(.secondary) }
             ForEach(review.result?.warnings ?? [], id: \.self) { warning in
                 Text(warning).font(.caption).foregroundStyle(.orange)

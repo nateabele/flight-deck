@@ -278,12 +278,29 @@ enum IntakeOutput {
         var rows = [["ID", "STATE", "ATTENTION", "NOW", "TASKS", "AGENTS", "TITLE"]]
         for intake in intakes.sorted(by: { $0.createdAt > $1.createdAt }) {
             rows.append([
-                String(intake.id.uuidString.prefix(8)), intake.state, attention(intake), intake.now ?? "-",
+                String(intake.id.uuidString.prefix(8)), stateCell(intake), attention(intake), intake.now ?? "-",
                 intake.releasedTaskCount.map(String.init) ?? "-",
                 intake.agentsTotal.map { "\(intake.agentsDone ?? 0)/\($0)" } ?? "-", intake.title,
             ])
         }
         return head + "\n" + CLIOutput.columns(rows).split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }.joined(separator: "\n")
+    }
+
+    /// `ls`'s STATE cell: the raw state, then for a released intake where its tasks stand ("released ·
+    /// Executing 1/3"). Appended rather than a column of its own, so every other row keeps its columns.
+    private static func stateCell(_ intake: WireIntakeSummary) -> String {
+        guard let word = WireIntakeSummary.executionWord(intake.execution) else { return intake.state }
+        var cell = "\(intake.state) · \(word)"
+        if intake.execution != "completed", let done = intake.releasedTasksDone, let total = intake.releasedTaskCount { cell += " \(done)/\(total)" }
+        return cell
+    }
+
+    /// `show`'s status row: `statusWord` (Executing, Blocked, Completed, a partial release's warning kept)
+    /// with how many tasks are closed.
+    private static func status(_ intake: WireIntakeSummary) -> String? {
+        guard let word = intake.statusWord else { return nil }
+        guard intake.execution != "completed", let done = intake.releasedTasksDone, let total = intake.releasedTaskCount else { return word }
+        return word + " · \(done) of \(total) tasks done"
     }
 
     private static func attention(_ intake: WireIntakeSummary) -> String {
@@ -301,6 +318,7 @@ enum IntakeOutput {
         row("id", d.summary.id.uuidString)
         row("project", project)
         row("state", d.summary.state + (d.summary.needsAttention ? "  (needs you)" : ""))
+        row("status", status(d.summary))
         row("fidelity", d.summary.preset.map(presetName))
         row("now", d.summary.now)
         row("intent", d.intent)

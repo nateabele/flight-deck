@@ -33,6 +33,14 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
     public var questionCount: Int?
     /// `released`/`partiallyReleased` only.
     public var releasedTaskCount: Int?
+    /// `released`/`partiallyReleased` only: where the released tasks stand, from their live status
+    /// (`IntakeDisplayStatus`): `executing`, `blocked` or `completed`. Release only means planning
+    /// finished, so a phone words the intake from this, not from `state`. nil from a Mac that
+    /// predates it, while the Mac has no tasks to follow, and for every other state.
+    public var execution: String?
+    /// `released`/`partiallyReleased` only: how many of `releasedTaskCount` are closed; nil until the
+    /// Mac has read them.
+    public var releasedTasksDone: Int?
     /// Orders "newest first" within a group on the phone.
     public var createdAt: Date
     /// How many of the intake's ask threads wait on the human (`needsYou`): the fleet list's
@@ -48,7 +56,8 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         now: String? = nil, runStatus: String? = nil, clockSince: Date? = nil,
         agentsDone: Int? = nil, agentsTotal: Int? = nil, questionCount: Int? = nil,
         releasedTaskCount: Int? = nil, createdAt: Date, threadsNeedingYou: Int? = nil,
-        haltKind: String? = nil, haltReason: String? = nil
+        haltKind: String? = nil, haltReason: String? = nil,
+        execution: String? = nil, releasedTasksDone: Int? = nil
     ) {
         self.id = id; self.title = title; self.state = state; self.needsAttention = needsAttention
         self.preset = preset; self.now = now; self.runStatus = runStatus; self.clockSince = clockSince
@@ -57,6 +66,25 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.threadsNeedingYou = threadsNeedingYou
         self.haltKind = haltKind; self.haltReason = haltReason
+        self.execution = execution; self.releasedTasksDone = releasedTasksDone
+    }
+
+    /// The word for an `execution` value, the same as the Mac's (`IntakeDisplayStatus.Execution.word`);
+    /// nil for a value this build does not know, so a newer Mac's status degrades to the state's word.
+    public static func executionWord(_ execution: String?) -> String? {
+        switch execution {
+        case "executing": "Executing"
+        case "blocked": "Blocked"
+        case "completed": "Completed"
+        default: nil
+        }
+    }
+
+    /// What a released intake says: its tasks' status, with the warning kept for a partial release.
+    /// nil when there is none to give, and the caller falls back to the state's own word.
+    public var statusWord: String? {
+        guard let word = Self.executionWord(execution) else { return nil }
+        return state == "partiallyReleased" ? "Partially released · \(word)" : word
     }
 }
 

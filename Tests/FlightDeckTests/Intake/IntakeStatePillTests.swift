@@ -64,10 +64,83 @@ final class IntakeStatePillTests: XCTestCase {
         XCTAssertEqual(IntakeStatePill.tint(for: .releasing), Color.accentColor)
     }
 
-    func testTintMarksReleasedGreenAndRestingStatesSecondary() {
-        XCTAssertEqual(IntakeStatePill.tint(for: .released), Color.green)
+    func testTintMarksRestingStatesSecondary() {
         XCTAssertEqual(IntakeStatePill.tint(for: .parked), Color.secondary)
         XCTAssertEqual(IntakeStatePill.tint(for: .discarded), Color.secondary)
+    }
+}
+
+/// A released intake's pill follows its tasks, not the release: the checkmark colour (green)
+/// is for Completed alone.
+extension IntakeStatePillTests {
+    private func released(_ state: IntakeState = .released) -> Intake {
+        var i = Intake(projectPath: "/tmp/project", intent: "do a thing")
+        i.state = state
+        i.release = ReleaseRecord(releasedAt: Date(), appliedSteps: 5, idMap: ["n1": "bd-1", "n2": "bd-2", "n3": "bd-3"])
+        return i
+    }
+
+    private func status(_ i: Intake, _ live: [String: String]?, blocked: Set<String> = []) -> IntakeDisplayStatus {
+        IntakeDisplayStatus.derive(i, taskStatuses: live, blockedTasks: blocked)
+    }
+
+    func testReleasedSaysExecutingWithoutAReadAndNeverCompleted() {
+        XCTAssertEqual(IntakeStatePill.label(for: released()), "Executing")
+        XCTAssertEqual(IntakeStatePill.tint(for: IntakeDisplayStatus.derive(released(), taskStatuses: nil)), .accentColor)
+        XCTAssertEqual(IntakeStatePill.stateName(.released), "Executing")
+    }
+
+    func testExecutingCountsTheClosedTasks() {
+        let i = released()
+        let s = status(i, ["bd-1": "closed", "bd-2": "open", "bd-3": "in_progress"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Executing · 1 of 3")
+        XCTAssertEqual(IntakeStatePill.tint(for: s), .accentColor)
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Executing")
+    }
+
+    func testBlockedIsOrange() {
+        let i = released()
+        let s = status(i, ["bd-1": "closed", "bd-2": "blocked", "bd-3": "open"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Blocked · 1 of 3")
+        XCTAssertEqual(IntakeStatePill.tint(for: s), .orange)
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Blocked")
+    }
+
+    func testCompletedIsGreenAndOnlyWhenEveryTaskIsClosed() {
+        let i = released()
+        let s = status(i, ["bd-1": "closed", "bd-2": "closed", "bd-3": "closed"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Completed")
+        XCTAssertEqual(IntakeStatePill.tint(for: s), .green)
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Completed")
+    }
+
+    func testPartialKeepsSayingPartialThroughTheProgression() {
+        let i = released(.partiallyReleased)
+        let running = status(i, ["bd-1": "closed", "bd-2": "open", "bd-3": "open"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: running), "Partial · Executing · 1 of 3")
+        XCTAssertEqual(IntakeStatePill.stateName(running), "Partially released · Executing")
+        let blocked = status(i, ["bd-1": "blocked", "bd-2": "open", "bd-3": "open"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: blocked), "Partial · Blocked · 0 of 3")
+        let done = status(i, ["bd-1": "closed", "bd-2": "closed", "bd-3": "closed"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: done), "Partial · Completed")
+        XCTAssertEqual(IntakeStatePill.stateName(done), "Partially released · Completed")
+        // A warning state stays orange whatever its tasks do.
+        for s in [running, blocked, done] { XCTAssertEqual(IntakeStatePill.tint(for: s), .orange) }
+    }
+
+    func testAReleaseThatWroteNoTasksKeepsItsStateWords() {
+        let none = Intake(projectPath: "/tmp/p", intent: "x").with(state: .partiallyReleased)
+        XCTAssertEqual(IntakeStatePill.label(for: none), "partial")
+        XCTAssertEqual(IntakeStatePill.stateName(IntakeDisplayStatus.derive(none, taskStatuses: [:])), "Partially released")
+    }
+
+    func testStatesBeforeReleaseAreUntouchedByAStatus() {
+        var i = Intake(projectPath: "/tmp/p", intent: "x")
+        i.state = .review
+        let s = IntakeDisplayStatus.derive(i, taskStatuses: nil)
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "review")
+        XCTAssertEqual(IntakeStatePill.tint(for: s), .orange)
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Review")
     }
 }
 
