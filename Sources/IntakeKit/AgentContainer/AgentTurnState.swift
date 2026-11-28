@@ -33,19 +33,25 @@ public struct AgentProxyPlan: Sendable, Equatable {
     /// certificate from its per-turn CA naming them; the agent trusts that CA (`SSL_CERT_FILE`).
     /// Every other name still resolves to nothing.
     public var byName: Bool
+    /// When `token` expires, for a login whose CLI renews it on the Mac during the turn (agy): the
+    /// turn's `AgentTokenRenewal` hands the proxy each newer token before this passes. Nil for a
+    /// login the proxy keeps for the whole turn.
+    public var renewsBefore: Date?
 
     public init(upstream: String, token: String?, environment: [String: String] = [:], arguments: [String] = [],
                 placeholders: [String: Data] = [:], allowedPaths: [String] = [], upgradePaths: [String] = [],
-                local: AgentLocalUpstream? = nil, otherHosts: [AgentProxyHost] = [], byName: Bool = false) {
+                local: AgentLocalUpstream? = nil, otherHosts: [AgentProxyHost] = [], byName: Bool = false,
+                renewsBefore: Date? = nil) {
         self.upstream = upstream; self.token = token; self.environment = environment
         self.arguments = arguments; self.placeholders = placeholders; self.allowedPaths = allowedPaths
         self.upgradePaths = upgradePaths; self.local = local; self.otherHosts = otherHosts; self.byName = byName
+        self.renewsBefore = renewsBefore
     }
 
     public static func == (a: Self, b: Self) -> Bool {
         a.upstream == b.upstream && a.token == b.token && a.environment == b.environment && a.arguments == b.arguments
             && a.placeholders == b.placeholders && a.allowedPaths == b.allowedPaths && a.upgradePaths == b.upgradePaths
-            && a.local == b.local && a.otherHosts == b.otherHosts && a.byName == b.byName
+            && a.local == b.local && a.otherHosts == b.otherHosts && a.byName == b.byName && a.renewsBefore == b.renewsBefore
     }
 
     /// The names the proxy joins the turn's network as: `fd-proxy`, and each host when the CLI
@@ -310,4 +316,60 @@ final class AgentHeartbeat: @unchecked Sendable {
         timer.cancel()
         SafeFiles.removeTree(folder)
     }
+}
+
+/// Keeps a long turn's proxy on a live login (agy: Google's access token lasts an hour, a turn up
+/// to three). Shortly before the token in use expires it asks `renew` for the login now on the
+/// Mac (agy's own refresh, `AgentLogin.renewedToken`) and, when that one lasts longer, writes its
+/// token as `token` in the proxy's login folder, through a temporary file and a rename so the
+/// proxy reads one whole value. `fd-proxy-init` takes it from there, removes it and reloads nginx.
+/// The value never goes to a log.
+final class AgentTokenRenewal: @unchecked Sendable {
+    let folder: URL
+    private let timer: DispatchSourceTimer
+    private let state: State
+
+    final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var expiry: Date
+        private var written = 0
+        init(_ expiry: Date) { self.expiry = expiry }
+        var current: Date { lock.lock(); defer { lock.unlock() }; return expiry }
+        func nextWrite() -> Int { lock.lock(); defer { lock.unlock() }; written += 1; return written }
+        func advance(to next: Date) { lock.lock(); defer { lock.unlock() }; expiry = next }
+    }
+
+    /// The expiry the proxy's login has now.
+    var expiry: Date { state.current }
+
+    /// Asks for a newer login once `lead` is left before `expiry`, checking every `tick` seconds.
+    init(folder: URL, expiry: Date, lead: TimeInterval, tick: TimeInterval, now: @escaping @Sendable () -> Date = Date.init,
+         renew: @escaping @Sendable () -> (token: String, expiry: Date)?) {
+        self.folder = folder
+        let state = State(expiry)
+        self.state = state
+        timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "dev.flightdeck.agent.renewal", qos: .utility))
+        timer.schedule(deadline: .now() + tick, repeating: tick)
+        timer.setEventHandler { [folder] in
+            guard state.current.timeIntervalSince(now()) <= lead, let next = renew(), next.expiry > state.current else { return }
+            if Self.place(next.token, in: folder, n: state.nextWrite()) {
+                state.advance(to: next.expiry)
+                AgentContainer.log.notice("renewed the turn proxy's login")
+            } else {
+                AgentContainer.log.error("could not hand the turn's proxy its renewed login: errno \(errno)")
+            }
+        }
+        timer.resume()
+    }
+
+    /// Writes `token` as `token` in `folder` through `.token-<n>` and a rename, following no link.
+    static func place(_ token: String, in folder: URL, n: Int) -> Bool {
+        let temporary = folder.appendingPathComponent(".token-\(n)").path
+        unlink(temporary)
+        guard SafeFiles.write(Data(token.utf8), to: temporary) else { return false }
+        guard rename(temporary, folder.appendingPathComponent("token").path) == 0 else { unlink(temporary); return false }
+        return true
+    }
+
+    func stop() { timer.cancel() }
 }

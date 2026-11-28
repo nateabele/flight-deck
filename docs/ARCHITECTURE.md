@@ -3769,8 +3769,13 @@ none of the Mac's processes.
     certificate naming them from the turn's CA (`SSL_CERT_FILE`), and passes the Cloud Code set-up,
     model list and generation paths and the account's `userinfo`. Its token file
     (`~/.gemini/antigravity-cli/antigravity-oauth-token`) is the placeholder; the real token comes
-    from the Mac's keychain item `gemini`, refreshed by `agy models` on the Mac when it has under 30
-    minutes left. The micro-VM still refuses agy. A command
+    from the Mac's keychain item `gemini`. agy takes a new hour-long token only in the last 5 minutes
+    of the old one (measured 2026-11-27), so a turn needs just 2 minutes left to start
+    (`AgentLogin.geminiMinimumLife`; `agy models` on the Mac refreshes a shorter one first), and
+    `AgentTokenRenewal` keeps it alive: 2.5 minutes before expiry it runs `agy models` again and
+    writes the newer token as `token` in the proxy's login folder, which `fd-proxy-init` checks,
+    removes and puts in `/run/fd-auth/auth.conf` before it has nginx reload. The micro-VM still
+    refuses agy. A command
     that is no agent CLI (a test's stand-in) runs with no network at all.
 - **Run flags** (both): `--rm --init --pull never --cap-drop ALL` plus `NET_ADMIN`, `SETUID`,
   `SETGID`, `SETPCAP`, `KILL` (and `CHOWN` for the proxy) for the init alone; `no-new-privileges`,
@@ -3818,7 +3823,7 @@ none of the Mac's processes.
   `safe.directory=*` plus the sandbox's command-disabling overrides.
 - **Logins** (`AgentLogin.stage`): only the turn's CLI's, read where the CLI keeps it (claude's
   keychain item, the others' files). A login that expires within 30 minutes is refused: the proxy
-  can't refresh it.
+  can't refresh it. agy's alone is renewed during the turn, so it needs 2 minutes.
 - **Records:** `RunRecord.confinement`/`confinementNote` in a seat's `run.json`, and
   `ThreadTurn.confinement`/`confinementNote`. The executor writes `confinement.json` into the
   turn's run folder, and ThreadRunner copies it onto the turn. The thread header shows

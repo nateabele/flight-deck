@@ -359,19 +359,19 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertNoThrow(try AgentProxyRules(plan), "the rules are ones the proxy accepts")
     }
 
-    /// An hour-long Google token is usually short of `minimumLife`: agy refreshes it on the Mac
-    /// once, and the fresh one is staged. One still short after that is refused.
+    /// A Google token short of `geminiMinimumLife` is refreshed by agy on the Mac once, and the
+    /// fresh one is staged. One still short after that is refused.
     func testAnExpiringAgyTokenIsRefreshedOnTheMacFirst() throws {
         let fresh = LockedBox<Bool>()
         let refreshes = LockedList()
         let login = AgentLogin(keychain: { _ in
             fresh.value == true ? Self.agyItem(access: "FRESH", expiry: Date().addingTimeInterval(59 * 60))
-                : Self.agyItem(access: "STALE", expiry: Date().addingTimeInterval(4 * 60))
+                : Self.agyItem(access: "STALE", expiry: Date().addingTimeInterval(60))
         }, userHome: home.path, refresh: { agent, _ in refreshes.append(agent.rawValue); fresh.set(true) })
         XCTAssertEqual(try login.stage(.gemini, environment: [:], arguments: []).token, "FRESH")
         XCTAssertEqual(refreshes.items, ["gemini"])
 
-        let stuck = AgentLogin(keychain: { _ in Self.agyItem(access: "STALE", expiry: Date().addingTimeInterval(4 * 60)) },
+        let stuck = AgentLogin(keychain: { _ in Self.agyItem(access: "STALE", expiry: Date().addingTimeInterval(60)) },
                                userHome: home.path, refresh: { _, _ in })
         XCTAssertThrowsError(try stuck.stage(.gemini, environment: [:], arguments: [])) { error in
             guard case AgentContainerError.loginUnavailable(.gemini, let why) = error else { return XCTFail("\(error)") }

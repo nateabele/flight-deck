@@ -347,8 +347,9 @@ public struct AgentContainer: Sendable {
         var heartbeat: AgentHeartbeat?
         // Stream I: a local model's turn has the Mac's proxy and a stdio relay for its sidecar.
         var relay: AgentStdioRelay?, localProxy: AgentLoginProxy?
+        var renewal: AgentTokenRenewal?
         func undo() {
-            relay?.stop(); localProxy?.stop()
+            renewal?.stop(); relay?.stop(); localProxy?.stop()
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
             for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
             heartbeat?.stop()
@@ -413,6 +414,14 @@ public struct AgentContainer: Sendable {
                       let joined = runtime.exec(["network", "connect"] + plan.networkAliases.flatMap { ["--alias", $0] } + [network, proxyName],
                                                 docker: docker, timeout: 30),
                       joined.status == 0 else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
+                // agy's hour-long token: each newer one goes to the proxy before the last expires.
+                if let agent, let expiry = plan.renewsBefore, plan.token != nil {
+                    let login = self.login
+                    renewal = AgentTokenRenewal(folder: folders.login, expiry: expiry, lead: AgentLogin.geminiRefreshWindow / 2,
+                                                tick: min(15, AgentLogin.geminiRefreshWindow / 8)) {
+                        login.renewedToken(agent, environment: environment)
+                    }
+                }
             }
         } catch let error as AgentContainerError {
             undo()
@@ -439,9 +448,9 @@ public struct AgentContainer: Sendable {
         var launch = AgentLaunch(executable: docker, arguments: arguments, environment: runtime.clientEnvironment(environment),
                                  scratch: scratch)
         launch.confinement = .container
-        let beat = heartbeat, turnRelay = relay, turnProxy = localProxy
+        let beat = heartbeat, turnRelay = relay, turnProxy = localProxy, turnRenewal = renewal
         launch.teardown = {
-            turnRelay?.stop(); turnProxy?.stop()
+            turnRenewal?.stop(); turnRelay?.stop(); turnProxy?.stop()
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
             // stopped turn) is removed here, then the proxy and the network. Never anything but
             // this turn's. Then the session files the turn changed or made go to the store (final review W-2). The

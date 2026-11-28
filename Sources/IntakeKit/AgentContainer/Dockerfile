@@ -273,7 +273,7 @@ server() {
     echo "      proxy_http_version 1.1; proxy_set_header Host $h;"
     echo "      proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection \$fd_connection;"
     if [ "$auth" = bearer ]; then
-      echo "      proxy_set_header Authorization \"Bearer $token\";"
+      echo "      proxy_set_header Authorization \$fd_auth;"
     else
       echo "      proxy_set_header Authorization \"\";"
     fi
@@ -292,9 +292,23 @@ server() {
   echo '  client_body_temp_path /tmp/cb; proxy_temp_path /tmp/pt; fastcgi_temp_path /tmp/f; uwsgi_temp_path /tmp/u; scgi_temp_path /tmp/s;'
   echo "  resolver $ns ipv6=off valid=60s;"
   echo '  map $http_upgrade $fd_connection { default upgrade; "" close; }'
+  [ "$auth" = bearer ] && echo '  include /run/fd-auth/auth.conf;'
   for i in "${!hosts[@]}"; do server "${hosts[$i]}" $(( i == 0 )) "${rules[$i]}" "${addrs[$i]:-}"; done
   echo '}'
 } > nginx.conf
+# The bearer lives in its own file, which a newer login replaces while the turn runs (an agy
+# token lasts an hour, a turn up to three): Flight Deck writes `token` into /run/fd-login again,
+# root here checks it, rewrites auth.conf and has nginx reload. Requests already on their way
+# finish on the old token; every new one carries the new. The folder is root's, so the root
+# process (no DAC_OVERRIDE) can replace the file that nginx, as fd-proxy, reads.
+mkdir -m 0711 /run/fd-auth || fail "no auth folder"
+auth_conf() {
+  local tmp=/run/fd-auth/.auth.conf
+  rm -f "$tmp"
+  printf 'map $host $fd_auth { default "Bearer %s"; }\n' "$1" > "$tmp" && chown fd-proxy:fd-proxy "$tmp" \
+    && mv -f "$tmp" /run/fd-auth/auth.conf
+}
+if [ "$auth" = bearer ]; then auth_conf "$token" || fail "could not write the login for nginx"; fi
 unset token
 rm -f /run/fd-login/upstream
 install -m 0644 ca.pem /run/fd-tls/ca.pem || fail "could not publish the CA"
@@ -305,8 +319,29 @@ exec 4<>/run/fd-proxy/refused || fail "no refusal log"
 cat <&4 >&2 &
 exec 4<&-
 chown fd-proxy:fd-proxy /run/fd-proxy/nginx.conf /run/fd-proxy/tls.pem /run/fd-proxy/tls.key /run/fd-proxy/refused /run/fd-proxy || fail "could not hand the configuration to nginx"
-exec setpriv --reuid=fd-proxy --regid=fd-proxy --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- \
-  /usr/sbin/nginx -e stderr -c /run/fd-proxy/nginx.conf -g 'daemon off;'
+setpriv --reuid=fd-proxy --regid=fd-proxy --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- \
+  /usr/sbin/nginx -e stderr -c /run/fd-proxy/nginx.conf -g 'daemon off;' &
+nginx=$!
+trap 'kill -TERM "$nginx" 2>/dev/null' TERM INT
+if [ "$auth" = bearer ]; then
+  (
+    while kill -0 "$nginx" 2>/dev/null; do
+      if [ -f /run/fd-login/token ]; then
+        # Never fatal: under `set -e` a failed read would end every renewal after it.
+        next=$(cat /run/fd-login/token 2>/dev/null || true)
+        rm -f /run/fd-login/token
+        if [[ -n "$next" && "$next" =~ ^[A-Za-z0-9._~+/=-]*$ ]] && auth_conf "$next"; then
+          kill -HUP "$nginx" && echo "fd-proxy: login renewed" >&2
+        else
+          echo "fd-proxy: a renewed login was refused" >&2
+        fi
+        unset next
+      fi
+      sleep 1
+    done
+  ) &
+fi
+wait "$nginx"
 PROXY
 
 ENV PATH=/opt/fd/bin:/usr/local/bin:/usr/bin:/bin HOME=/home/agent

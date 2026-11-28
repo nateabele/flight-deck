@@ -66,6 +66,20 @@ public struct AgentLogin: Sendable {
     /// refresh it: the agent is refused until its CLI has refreshed it on the Mac.
     public static let minimumLife: TimeInterval = 30 * 60
 
+    /// agy's token is renewed during the turn (`AgentTokenRenewal`), so it need only outlast the
+    /// turn's start. Its CLI takes a new one only in the last minutes of the old one's hour
+    /// (`geminiRefreshWindow`), so refusing tokens with under 30 minutes left refused every Gemini
+    /// seat for half of each hour: Polish 5 of an Quarry intake halted on it at 22:05 on
+    /// 2026-11-27, its token valid until 22:31.
+    public static let geminiMinimumLife: TimeInterval = 2 * 60
+
+    /// How long before its token's expiry `agy models` on the Mac takes a new one. Earlier, it
+    /// keeps the token it has. Measured on agy 1.5.18, 2026-11-27, `agy models` every 20 s: it kept
+    /// the token with 5 min 15 s left and took a new hour-long one with 4 min 55 s left.
+    public static let geminiRefreshWindow: TimeInterval = 5 * 60
+
+    public static func minimumLife(for agent: AgentID) -> TimeInterval { agent == .gemini ? geminiMinimumLife : minimumLife }
+
     /// Re-review NEW-2: the only paths each CLI's proxy passes on, each `<ANY|GET> <regex>`: the
     /// regex anchored, with no backslash or brace (`fd-proxy-init` refuses them); `GET` passes
     /// that method alone and no query string. Every other path on the host gets a 403
@@ -205,6 +219,7 @@ public struct AgentLogin: Sendable {
             guard var tokenShape = object["token"] as? [String: Any], let token = tokenShape["access_token"] as? String else {
                 throw .loginUnavailable(agent, "its login holds no access token")
             }
+            let expiry = (tokenShape["expiry"] as? String).flatMap(Self.isoDate)
             tokenShape["access_token"] = Self.placeholder
             tokenShape["refresh_token"] = Self.placeholder
             tokenShape["expiry"] = "2100-01-01T00:00:00Z"
@@ -219,8 +234,21 @@ public struct AgentLogin: Sendable {
                                                  ".gemini/config/projects/\(GeminiPlanningProject.id).json": GeminiPlanningProject.fileContents()],
                                   allowedPaths: Self.allowedPaths[.gemini] ?? [],
                                   otherHosts: [AgentProxyHost(host: Self.geminiAccountHost, allowedPaths: Self.geminiAccountPaths)],
-                                  byName: true)
+                                  byName: true, renewsBefore: expiry)
         }
+    }
+
+    /// The token and expiry of `agent`'s login on the Mac once its CLI has had the chance to
+    /// refresh it, for `AgentTokenRenewal`; nil for a CLI the proxy does not renew, or a login
+    /// that can't be read. agy alone. Never logs a value.
+    public func renewedToken(_ agent: AgentID, environment: [String: String]) -> (token: String, expiry: Date)? {
+        guard agent == .gemini else { return nil }
+        refresh(agent, environment)
+        guard let item = keychain(Self.geminiService), let login = Self.goKeyring(item),
+              let object = (try? JSONSerialization.jsonObject(with: login)) as? [String: Any],
+              let token = object["token"] as? [String: Any], let access = token["access_token"] as? String, !access.isEmpty,
+              let expiry = (token["expiry"] as? String).flatMap(Self.isoDate) else { return nil }
+        return (access, expiry)
     }
 
     /// go-keyring's secret, `go-keyring-base64:<base64>` (or the plain text it stores as itself).
@@ -334,8 +362,9 @@ public struct AgentLogin: Sendable {
         case .opencode:
             expiry = nil
         }
-        if let expiry, expiry.timeIntervalSince(now) < minimumLife {
-            throw .loginUnavailable(agent, "its access token expires in under \(Int(minimumLife / 60)) minutes")
+        let shortest = Self.minimumLife(for: agent)
+        if let expiry, expiry.timeIntervalSince(now) < shortest {
+            throw .loginUnavailable(agent, "its access token expires in under \(Int(shortest / 60)) minutes")
         }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
             throw .loginUnavailable(agent, "its login could not be rewritten")

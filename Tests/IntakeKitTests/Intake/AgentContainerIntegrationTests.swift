@@ -778,6 +778,87 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertEqual(lines.first { $0.hasPrefix("RAW /fd/denied ") }, "RAW /fd/denied refused")
     }
 
+    /// agy's token lasts an hour, a turn up to three: a token Flight Deck writes into the login
+    /// folder mid-turn (`AgentTokenRenewal`) is the bearer of every request after it, the file is
+    /// taken back out of the Mac's folder, and a value a header cannot carry is refused, leaving
+    /// the last good one in place.
+    func testAProxyTakesARenewedLoginMidTurnAndRefusesABadOne() async throws {
+        let runtime = try readyRuntime()
+        let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin"))
+        let image = try XCTUnwrap(runtime.imageTag)
+        let echo = "echo.free.beeceptor.com"
+        let reachable = Self.ran("/usr/bin/curl", ["-s", "-o", "/dev/null", "-m", "15", "-w", "%{http_code}", "https://\(echo)/fd/ping"], timeout: 30)
+        guard reachable.stdout.hasPrefix("2") else { throw XCTSkip("\(echo) is unreachable from this Mac (\(reachable.stdout))") }
+
+        let id = String(UUID().uuidString.prefix(8).lowercased())
+        let net = "flightdeck-agent-rn-\(id)-net", egress = "flightdeck-agent-rn-\(id)-egress", proxy = "flightdeck-agent-rn-\(id)-proxy"
+        let folder = root.appendingPathComponent("rn", isDirectory: true)
+        let login = folder.appendingPathComponent("login"), tls = folder.appendingPathComponent("tls"), beat = folder.appendingPathComponent("hb")
+        for d in [login, tls, beat] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        try Data("DECOYTOKEN-first".utf8).write(to: login.appendingPathComponent("token"))
+        try Data("\(echo) bearer\nallow ANY ^/fd/allowed$\n".utf8).write(to: login.appendingPathComponent("upstream"))
+        let beating = Task {
+            var n = 0
+            while !Task.isCancelled {
+                n += 1
+                try? Data("\(n)\n".utf8).write(to: beat.appendingPathComponent("beat"), options: .atomic)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        defer {
+            beating.cancel()
+            _ = Self.ran(docker, ["rm", "-f", proxy], timeout: 60)
+            _ = Self.ran(docker, ["network", "rm", net, egress], timeout: 60)
+        }
+        try Data("0\n".utf8).write(to: beat.appendingPathComponent("beat"))
+        let labels = ["--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1"]
+        XCTAssertEqual(Self.ran(docker, ["network", "create", "--internal"] + labels + [net], timeout: 60).status, 0)
+        XCTAssertEqual(Self.ran(docker, ["network", "create", "-o", "com.docker.network.bridge.enable_icc=false"] + labels + [egress],
+                                timeout: 60).status, 0)
+        let fields = Self.ran(docker, ["network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}}", net], timeout: 30)
+            .stdout.split(whereSeparator: \.isWhitespace).map(String.init)
+        XCTAssertEqual(fields.count, 2, "\(fields)")
+        let started = Self.ran(docker, ["run", "-d", "--rm", "--init", "--name", proxy] + labels
+                                + ["--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "SETUID", "--cap-add", "SETGID",
+                                   "--cap-add", "SETPCAP", "--cap-add", "KILL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
+                                   "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/run:rw,size=16m", "--network", egress,
+                                   "-e", "FD_AGENT_SUBNET=\(fields.first ?? "")", "-e", "FD_AGENT_GATEWAY=\(fields.last ?? "")",
+                                   "--entrypoint", "/opt/fd/bin/fd-proxy-init",
+                                   "--mount", "type=bind,src=\(login.path),dst=/run/fd-login",
+                                   "--mount", "type=bind,src=\(tls.path),dst=/run/fd-tls",
+                                   "--mount", "type=bind,src=\(beat.path),dst=/run/fd-heartbeat,readonly", image], timeout: 300)
+        XCTAssertEqual(started.status, 0, started.stderr)
+        XCTAssertEqual(Self.ran(docker, ["network", "connect", "--alias", "fd-proxy", net, proxy], timeout: 60).status, 0)
+        try await waitUntil("the proxy's CA") { FileManager.default.fileExists(atPath: tls.appendingPathComponent("ca.pem").path) }
+
+        // The bearer the upstream saw, from a probe container on the agent's network.
+        func bearer() -> String {
+            let out = Self.ran(docker, ["run", "--rm"] + labels + ["--network", net, "--entrypoint", "/bin/bash", image, "-c",
+                                       "curl -s -m 30 http://fd-proxy:8080/fd/allowed | tr -d '\\n' | grep -o '\"Authorization\": *\"[^\"]*\"' || echo none"],
+                               timeout: 120)
+            return out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        XCTAssertTrue(bearer().hasSuffix("\"Bearer DECOYTOKEN-first\""))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: login.appendingPathComponent("token").path), "the first token left the Mac")
+
+        try Data("DECOYTOKEN-second".utf8).write(to: login.appendingPathComponent("token"))
+        try await waitUntil("the renewed token taken", seconds: 20) {
+            !FileManager.default.fileExists(atPath: login.appendingPathComponent("token").path)
+        }
+        try await waitUntil("the renewed token in use", seconds: 30) { bearer().hasSuffix("\"Bearer DECOYTOKEN-second\"") }
+
+        try Data("bad token\"; more_set_headers x".utf8).write(to: login.appendingPathComponent("token"))
+        try await waitUntil("the bad token taken", seconds: 20) {
+            !FileManager.default.fileExists(atPath: login.appendingPathComponent("token").path)
+        }
+        XCTAssertTrue(bearer().hasSuffix("\"Bearer DECOYTOKEN-second\""), "a refused token leaves the last good one")
+        let logs = Self.ran(docker, ["logs", proxy], timeout: 30)
+        let text = logs.stdout + logs.stderr
+        XCTAssertTrue(text.contains("fd-proxy: login renewed"), text)
+        XCTAssertTrue(text.contains("fd-proxy: a renewed login was refused"), text)
+        XCTAssertFalse(text.contains("DECOYTOKEN"), "no token reaches the proxy's log")
+    }
+
     func testAStoppedTurnLeavesNoContainerBehind() async throws {
         let runtime = try readyRuntime()
         let repo = root.appendingPathComponent("repo")
