@@ -52,12 +52,17 @@ struct ArchOutlineView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
-                if !model.isCompact { Text("Architecture").fontWeight(.semibold) }
+            // A phone held upright has no room for the word and the whole tally: the word goes, so
+            // the tally never reads "+2…".
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    icon
+                    if !model.isCompact { Text("Architecture").fontWeight(.semibold).fixedSize() }
+                }
+                icon
             }
             .font(ArchMetrics.title)
-            tally
+            tally.fixedSize()
             Spacer(minLength: 0)
             if !filterOnOwnLine { filterField.frame(maxWidth: ArchMetrics.filterWidth) }
             toolButton("rectangle.expand.vertical", help: "Expand all (\u{2325}\u{2318}\u{2192})", id: "arch-expand") { model.state.expandAll() }
@@ -65,6 +70,10 @@ struct ArchOutlineView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .overlay(alignment: .bottom) { ArchMetrics.line.frame(height: 0.5) }
+    }
+
+    private var icon: some View {
+        Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
     }
 
     private var tally: some View {
@@ -309,7 +318,7 @@ private struct ArchRowView: View {
                 if let comment { comment }
                 // The phone is too narrow for the counts and chips beside a name: they go under it.
                 if model.style == .phone, (!open && expandable) || !model.chips(for: entry).isEmpty {
-                    HStack(spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
                         if !open, expandable { counts }
                         tasks
                     }
@@ -335,27 +344,35 @@ private struct ArchRowView: View {
         .font(ArchMetrics.count).monospacedDigit().fixedSize()
     }
 
+    /// The tasks citing the entry. On the phone they wrap under the name: a module five tasks cite
+    /// is a row of chips wider than a phone held upright, and one unwrappable row widened the whole
+    /// card past the screen, where it drew nothing and left its height blank.
     @ViewBuilder private var tasks: some View {
         let chips = model.chips(for: entry)
         if !chips.isEmpty {
-            HStack(spacing: 3) {
-                ForEach(chips, id: \.self) { chip in
-                    let label = Text(chip.label)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(ArchPalette.accent)
-                        .padding(.horizontal, 4)
-                        .background(ArchPalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
-                    if model.onSelectTask != nil {
-                        Button { model.select(chip) } label: { label }
-                            .buttonStyle(.plain)
-                            .help("Show \(chip.label) in the inspector")
-                            .accessibilityIdentifier("arch-task-\(chip.label)")
-                    } else {
-                        label
-                    }
-                }
+            if model.style == .phone {
+                ChipFlow(spacing: 3, lineSpacing: 3) { chipViews(chips) }
+            } else {
+                HStack(spacing: 3) { chipViews(chips) }.fixedSize()
             }
-            .fixedSize()
+        }
+    }
+
+    private func chipViews(_ chips: [ArchTaskChip]) -> some View {
+        ForEach(chips, id: \.self) { chip in
+            let label = Text(chip.label)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(ArchPalette.accent)
+                .padding(.horizontal, 4)
+                .background(ArchPalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+            if model.onSelectTask != nil {
+                Button { model.select(chip) } label: { label }
+                    .buttonStyle(.plain)
+                    .help("Show \(chip.label) in the inspector")
+                    .accessibilityIdentifier("arch-task-\(chip.label)")
+            } else {
+                label
+            }
         }
     }
 }
