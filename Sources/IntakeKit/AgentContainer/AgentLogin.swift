@@ -231,7 +231,7 @@ public struct AgentLogin: Sendable {
             return AgentProxyPlan(upstream: Self.geminiUpstream, token: token,
                                   environment: ["SSL_CERT_FILE": "/tmp/fd-ca-bundle.pem", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"],
                                   placeholders: [Self.geminiTokenFile: json(object),
-                                                 ".gemini/config/projects/\(GeminiPlanningProject.id).json": GeminiPlanningProject.fileContents()],
+                                                 ".gemini/config/projects/\(GeminiPlanningProject.id).json": GeminiPlanningProject.containerFileContents()],
                                   allowedPaths: Self.allowedPaths[.gemini] ?? [],
                                   otherHosts: [AgentProxyHost(host: Self.geminiAccountHost, allowedPaths: Self.geminiAccountPaths)],
                                   byName: true, renewsBefore: expiry)

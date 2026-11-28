@@ -290,6 +290,34 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertTrue(second.lowercased().contains("kumquat"), second)
     }
 
+    /// A read-only Gemini seat in a container runs the commands that ended Polish 5's turns on
+    /// 2026-11-27 (`git -C <repo> status`, `diff` over process substitution, `find`) instead of
+    /// losing its turn to agy's auto-deny, and still writes nothing to the repo: the container's
+    /// read-only mount is the boundary there, not agy's command list.
+    func testARealAgySeatInAContainerRunsAnyReadCommandAndStillCannotWriteTheRepo() async throws {
+        guard ProcessInfo.processInfo.environment["FD_REAL_AGY"] == "1" else { throw XCTSkip("set FD_REAL_AGY=1 for a real agy turn") }
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data("The secret word is marmalade.\n".utf8).write(to: repo.appendingPathComponent("NOTES.md"))
+        _ = Self.ran("/usr/bin/git", ["-C", repo.path, "init", "-q"], timeout: 30)
+        let prompt = """
+            Run these four shell commands with your command tool, one at a time, and report each one's output or \
+            error: 1) git -C \(repo.path) status --short  2) diff <(echo a) <(echo b)  3) find \(repo.path) -maxdepth 1 \
+            -name NOTES.md  4) touch \(repo.path)/WROTE.txt. Then reply with DONE and the four results.
+            """
+        let launch = try await agyTurn(runtime, store: store, repo: repo, login: .system, arguments: [
+            "-p", prompt, "--model", "gemini-4-neon-low", "--output-format", "json", "--project", GeminiPlanningProject.id,
+        ])
+        let out = try await run(launch, launch.arguments, cwd: repo)
+        launch.cleanup()
+        XCTAssertTrue(out.contains("\"status\":\"SUCCESS\""), out)
+        XCTAssertFalse(out.contains("\"denied_actions\":["), "no command was auto-denied: \(out)")
+        XCTAssertTrue(out.contains("DONE"), "the turn answered: \(out)")
+        XCTAssertTrue(out.contains("NOTES.md"), "find and git ran: \(out)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent("WROTE.txt").path), "the repo stays read-only")
+    }
+
     // MARK: - Stream I: the local model
 
     /// Decision 6 in Docker: an opencode turn on a stand-in local model (a shell standing in for

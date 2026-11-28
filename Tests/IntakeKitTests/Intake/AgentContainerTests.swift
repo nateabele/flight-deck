@@ -347,7 +347,14 @@ final class AgentContainerTests: XCTestCase {
         let file = String(decoding: try XCTUnwrap(plan.placeholders[".gemini/antigravity-cli/antigravity-oauth-token"]), as: UTF8.self)
         XCTAssertFalse(file.contains("DECOY"), file)
         XCTAssertTrue(file.contains("me@example.com") && file.contains("2100-01-01"), file)
-        XCTAssertNotNil(plan.placeholders[".gemini/config/projects/flight-deck-planning.json"], "the read-only rules go in with it")
+        let project = try XCTUnwrap(plan.placeholders[".gemini/config/projects/flight-deck-planning.json"], "the rules go in with it")
+        let grants = try XCTUnwrap((try JSONSerialization.jsonObject(with: project) as? [String: Any])?["permissionGrants"] as? [String: Any])
+        let rules = try XCTUnwrap(grants["permissionGrants"] as? [String: [String]])
+        // In the container the mounts are the boundary: every command runs (a refused one ended
+        // the turn, 2026-11-27), and agy's own editor stays refused.
+        XCTAssertEqual(rules["allow"], ["read_file(/)", "command(*)"])
+        XCTAssertEqual(rules["deny"], ["write_file(/)"])
+        XCTAssertNotEqual(project, GeminiPlanningProject.fileContents(), "the Mac's copy keeps its command list")
         XCTAssertEqual(plan.upstreamSpec, """
             daily-cloudcode-pa.googleapis.com bearer
             allow ANY ^/v1internal:(loadCodeAssist|fetchAvailableModels|fetchUserInfo|fetchAdminControls|streamGenerateContent)$

@@ -70,6 +70,25 @@ public enum GeminiPlanningProject {
             ?? Data()
     }
 
+    /// The same project inside a turn's container (`AgentLogin.stage` seeds it in the fresh home),
+    /// where every command is allowed: there the repo and the plan are read-only mounts and the
+    /// only writable folders are the turn's own, so the container is the write boundary and the
+    /// command list only cost turns. agy matches a rule per simple command, so `git -C <repo>
+    /// status` matched no `git status` rule and `diff <(…) <(…)` none at all: each was auto-denied
+    /// and ended a Polish 5 turn with no answer (2026-11-27, agy 1.5.18). `write_file` stays denied,
+    /// as a read-only seat should never reach for agy's editor.
+    public static func containerFileContents() -> Data {
+        let file: [String: Any] = [
+            "id": id, "name": displayName, "projectResources": [String: Any](),
+            "permissionGrants": ["permissionGrants": ["allow": containerAllow, "deny": ["write_file(/)"]], "v2Migrated": true]
+                as [String: Any],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))
+            ?? Data()
+    }
+
+    static let containerAllow = ["read_file(/)", "command(*)"]
+
     /// `~/.gemini/config/projects/flight-deck-planning.json`
     public static func fileURL(home: URL) -> URL {
         home.appendingPathComponent(".gemini/config/projects/\(id).json")
