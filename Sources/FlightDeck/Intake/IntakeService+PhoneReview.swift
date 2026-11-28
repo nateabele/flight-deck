@@ -44,8 +44,7 @@ extension IntakeService {
         let model = reviewBar(i, review)
         let set = TaskSet.review(amendments: am, graph: triageGraph(id), drift: review.drift)
         let tasks = reviseDiff(id).map { Self.markingRevised(set, by: $0) } ?? set
-        let scaling = estimateScale(id)
-        let eta = Self.reviewETA(tasks, scale: scaling.scale, unscaled: scaling.unscaled)
+        let eta = Self.reviewETA(tasks, scaling: estimateScale(id))
         return .success(WireReleaseReview(
             state: i.state.rawValue, summary: model.countsLine, droppedLine: model.droppedLine,
             canRelease: model.canRelease, releaseHelp: model.releaseHelp, releaseButton: model.releaseButton,

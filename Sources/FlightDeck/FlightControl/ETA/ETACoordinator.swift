@@ -38,10 +38,10 @@ final class ETACoordinator: ObservableObject {
         var markReestimated: (UUID, Set<Int>) -> Void
         /// Persists `Intake.lastReestimatedWave` (a request's label) once its run applied.
         var noteApplied: (UUID, Int) -> Void
-        /// How the intake's planned estimates read as agent time: the measured scale for (intake,
-        /// watched swarm), and the tasks (`Node.taskID`) a re-estimate already wrote in agent time,
-        /// which it leaves alone. The default scales nothing.
-        var etaScale: (UUID, UUID) -> (scale: EstimateScale, unscaled: Set<String>) = { _, _ in (.identity, []) }
+        /// How the intake's estimates read as agent time for (intake, watched swarm): a measured scale
+        /// per wording they were written under, and each task's wording; a re-estimated task is left
+        /// alone. The default scales nothing.
+        var etaScale: (UUID, UUID) -> EstimateScaling = { _, _ in .identity }
         var now: () -> Date
     }
 
@@ -165,7 +165,7 @@ final class ETACoordinator: ObservableObject {
         guard let input = ProjectETA.input(set: set, released: true, cap: cap,
                                            ranking: record.ranking, overhead: actuals.overheadMinutes ?? 1,
                                            elapsed: { actuals.elapsed($0, now: now) },
-                                           scale: scaling.scale, unscaled: scaling.unscaled) else {
+                                           scaling: scaling) else {
             if snapshots[id] != nil { snapshots[id] = nil }
             return
         }

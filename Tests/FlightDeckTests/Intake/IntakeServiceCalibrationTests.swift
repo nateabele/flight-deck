@@ -15,10 +15,11 @@ final class IntakeServiceCalibrationTests: XCTestCase {
 
     /// A released intake that created `count` tasks, each estimated 10 minutes and closed after 20
     /// by its swarm: returns the intake and the swarm's log.
-    private func releasedIntake(project: String, prefix: String, count: Int,
-                                store: IntakeStore) throws -> (Intake, [SwarmLogEntry]) {
+    private func releasedIntake(project: String, prefix: String, count: Int, store: IntakeStore,
+                                basis: EstimateBasis? = nil) throws -> (Intake, [SwarmLogEntry]) {
         var intake = Intake(projectPath: project, intent: "Ship \(prefix)")
         intake.state = .released
+        intake.estimateBasis = basis
         let swarm = UUID()
         intake.swarmIDs = [swarm]
         var ops: [ChangeOp] = []
@@ -29,7 +30,7 @@ final class IntakeServiceCalibrationTests: XCTestCase {
             let bead = "\(prefix)-\(n)"
             ops.append(.createBead(NewBead(tempId: "n\(n)", title: "Task \(n)", description: "d", taskKind: "ui")))
             idMap["n\(n)"] = bead
-            changes.append(EstimateChange(task: bead, from: nil, to: 10, source: "plan", at: t0))
+            changes.append(EstimateChange(task: bead, from: nil, to: 10, source: "plan", at: t0, basis: basis))
             let claim = t0.addingTimeInterval(Double(n) * 3600)
             log.append(SwarmLogEntry(at: claim, kind: .claim, task: bead, session: UUID()))
             log.append(SwarmLogEntry(at: claim.addingTimeInterval(20 * 60), kind: .close, task: bead))
@@ -99,14 +100,14 @@ final class IntakeServiceCalibrationTests: XCTestCase {
     /// A project that has finished nothing yet is calibrated by the machine's other projects.
     func testAProjectWithNoFinishedTasksUsesTheMachinesCalibration() throws {
         let store = IntakeStore(root: root)
-        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store, basis: .agentWallTime)
         var fresh = Intake(projectPath: "/new", intent: "Fresh")
         fresh.state = .review
         try store.save(fresh)
         let calibration = try XCTUnwrap(service(store, logs: [a.swarmIDs[0]: logA]).calibration(project: "/new"))
         XCTAssertEqual(calibration.machineWide, true)
         XCTAssertEqual(calibration.sampleCount, 3)
-        XCTAssertTrue(calibration.promptBlock.hasPrefix("## Estimate calibration\nOn this machine, tasks took 2.00×"), calibration.promptBlock)
+        XCTAssertTrue(calibration.promptBlock.hasPrefix("## Estimate calibration\nOn this machine, tasks estimated as agent time took 2.00×"), calibration.promptBlock)
     }
 
     // MARK: - The ETA's scale
@@ -117,9 +118,71 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         fresh.state = .review
         try store.save(fresh)
         let scaling = service(store, logs: [:]).estimateScale(fresh.id)
-        XCTAssertEqual(scaling.scale.ratio, EstimateScale.builtInRatio, accuracy: 1e-9)
-        XCTAssertEqual(scaling.scale.sampleCount, 0)
+        XCTAssertEqual(scaling.legacy.ratio, EstimateScale.builtInRatio, accuracy: 1e-9)
+        XCTAssertEqual(scaling.legacy.sampleCount, 0)
+        XCTAssertEqual(scaling.agentWallTime.ratio, 1.0, accuracy: 1e-9, "a fresh agent-time plan is read as written")
+        XCTAssertEqual(scaling.defaultBasis, .legacy, "an intake with no basis is an old one")
         XCTAssertEqual(scaling.unscaled, [])
+    }
+
+    /// A plan made by this build is agent time from the start, and what the old wording measured
+    /// (0.07 on Quarry) does not touch it.
+    func testLegacySamplesDoNotScaleAFreshAgentTimePlan() throws {
+        let store = IntakeStore(root: root)
+        let (old, logOld) = try releasedIntake(project: "/p", prefix: "o", count: 4, store: store)
+        var fresh = Intake(projectPath: "/p", intent: "Fresh")
+        fresh.state = .review
+        fresh.estimateBasis = .agentWallTime
+        try store.save(fresh)
+        let scaling = service(store, logs: [old.swarmIDs[0]: logOld]).estimateScale(fresh.id)
+        XCTAssertEqual(scaling.defaultBasis, .agentWallTime)
+        XCTAssertEqual(scaling.agentWallTime.ratio, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(scaling.agentWallTime.sampleCount, 0)
+        XCTAssertEqual(scaling.legacy.sampleCount, 4, "the legacy scale does learn from them")
+        XCTAssertGreaterThan(scaling.legacy.ratio, EstimateScale.builtInRatio)
+    }
+
+    /// Estimates written under each wording are samples for that wording's scale only.
+    func testEachBasisLearnsFromItsOwnTasks() throws {
+        let store = IntakeStore(root: root)
+        let (old, logOld) = try releasedIntake(project: "/p", prefix: "o", count: 3, store: store)
+        let (new, logNew) = try releasedIntake(project: "/p", prefix: "n", count: 3, store: store, basis: .agentWallTime)
+        let scaling = service(store, logs: [old.swarmIDs[0]: logOld, new.swarmIDs[0]: logNew]).estimateScale(new.id)
+        XCTAssertEqual(scaling.agentWallTime.sampleCount, 3)
+        XCTAssertEqual(scaling.legacy.sampleCount, 3)
+        XCTAssertGreaterThan(scaling.agentWallTime.ratio, 1.0, "its tasks ran twice their estimates")
+        XCTAssertEqual(scaling.basisByTask["n-1"], .agentWallTime)
+        XCTAssertNil(scaling.basisByTask["o-1"], "an old intake's line is in its own history")
+    }
+
+    /// A legacy intake whose task a newer intake updated, and one a re-estimate rewrote, in one set.
+    func testAMixedIntakeKeepsEachTasksOwnBasis() throws {
+        let store = IntakeStore(root: root)
+        let (old, logOld) = try releasedIntake(project: "/p", prefix: "o", count: 3, store: store)
+        try EstimateHistory(intakeDirectory: store.directory(for: old.id)).append([
+            EstimateChange(task: "o-1", from: 10, to: 17, source: "intake:\(UUID().uuidString)", at: t0.addingTimeInterval(10), basis: .agentWallTime),
+            EstimateChange(task: "o-2", from: 10, to: 12, source: "reestimate:1", at: t0.addingTimeInterval(20), basis: .agentWallTime),
+        ])
+        let scaling = service(store, logs: [old.swarmIDs[0]: logOld]).estimateScale(old.id)
+        XCTAssertEqual(scaling.basisByTask["o-1"], .agentWallTime)
+        XCTAssertEqual(scaling.basisByTask["o-3"], .legacy)
+        XCTAssertEqual(scaling.unscaled, ["o-2"])
+        XCTAssertEqual(scaling.scaled(100, task: "o-3"), 100 * scaling.legacy.ratio, accuracy: 1e-9)
+        XCTAssertEqual(scaling.scaled(17, task: "o-1"), 17 * scaling.agentWallTime.ratio, accuracy: 1e-9)
+        XCTAssertEqual(scaling.scaled(12, task: "o-2"), 12)
+    }
+
+    /// The release records the wording on every line it writes.
+    func testReleaseLinesCarryTheIntakesBasis() {
+        let step = ApplyStep.create(NewBead(tempId: "n1", title: "t", description: "d", estimateMinutes: 17))
+        func lines(_ basis: EstimateBasis?) -> [EstimateChange] {
+            IntakeService.estimateChanges(steps: [step], applied: 1, idMap: ["n1": "fd-1"],
+                                          ops: [.createBead(NewBead(tempId: "n1", title: "t", description: "d", estimateMinutes: 17))],
+                                          stable: [0], reviewEdited: [0: [.estimate]], live: GraphSnapshot(),
+                                          intake: UUID(), at: t0, basis: basis)
+        }
+        XCTAssertEqual(lines(.agentWallTime).map(\.basis), [.agentWallTime], "a review edit inherits it too")
+        XCTAssertEqual(lines(nil).map(\.effectiveBasis), [.legacy])
     }
 
     /// The running swarm's own tasks count most, then the project's other intakes, then the machine's.
@@ -129,7 +192,7 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         let (b, logB) = try releasedIntake(project: "/p", prefix: "b", count: 3, store: store)
         let (other, logOther) = try releasedIntake(project: "/elsewhere", prefix: "c", count: 3, store: store)
         let svc = service(store, logs: [a.swarmIDs[0]: logA, b.swarmIDs[0]: logB, other.swarmIDs[0]: logOther])
-        let scale = svc.estimateScale(a.id).scale
+        let scale = svc.estimateScale(a.id).legacy
         XCTAssertEqual(scale.sampleCount, 9)
         let expected = EstimateScale.blend(machine: Array(repeating: .init(kind: nil, estimate: 10, actual: 20), count: 3),
                                            project: Array(repeating: .init(kind: nil, estimate: 10, actual: 20), count: 3),
@@ -146,7 +209,7 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         try EstimateHistory(intakeDirectory: store.directory(for: a.id))
             .append([EstimateChange(task: "a-1", from: 10, to: 18, source: "reestimate:1", at: t0.addingTimeInterval(60))])
         let scaling = service(store, logs: [a.swarmIDs[0]: logA]).estimateScale(a.id)
-        XCTAssertEqual(scaling.scale.sampleCount, 2, "a-1's claim came after its re-estimate")
+        XCTAssertEqual(scaling.legacy.sampleCount, 2, "a-1's claim came after its re-estimate")
         XCTAssertEqual(scaling.unscaled, ["a-1"])
     }
 

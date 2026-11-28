@@ -102,7 +102,8 @@ extension IntakeService {
                 continue
             }
             written.append(EstimateChange(task: estimate.id, from: before, to: estimate.minutes,
-                                          source: "reestimate:\(label)", reason: estimate.reason, at: self.now()))
+                                          source: "reestimate:\(label)", reason: estimate.reason, at: self.now(),
+                                          basis: .agentWallTime))
         }
         do {
             try history.append(written)

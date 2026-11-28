@@ -543,7 +543,7 @@ struct IntakeDetailView: View {
     private func refreshReviewETA() {
         let scaling = service.estimateScale(intake.id)
         reviewETA = reviewTasks.flatMap {
-            isReleased ? nil : IntakeService.reviewETA($0, scale: scaling.scale, unscaled: scaling.unscaled)
+            isReleased ? nil : IntakeService.reviewETA($0, scaling: scaling)
         }
     }
 

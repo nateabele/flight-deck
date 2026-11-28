@@ -128,7 +128,8 @@ final class IntakeServiceReestimateTests: XCTestCase {
         XCTAssertEqual(backend.estimates.map(\.1), [40])
         let written = history(service, id).filter { $0.source == "reestimate:1" }
         XCTAssertEqual(written, [EstimateChange(task: "fd-2", from: 25, to: 40, source: "reestimate:1",
-                                                reason: "slower than planned", at: t0.addingTimeInterval(7200))])
+                                                reason: "slower than planned", at: t0.addingTimeInterval(7200),
+                                                basis: .agentWallTime)])
         XCTAssertEqual(logged.map(\.kind), [.reestimate])
         XCTAssertEqual(logged.first?.detail, "wave 1: 1 changed")
         XCTAssertEqual(started, 1)

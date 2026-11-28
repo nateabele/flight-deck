@@ -230,17 +230,21 @@ public enum ProjectETA {
     /// follows up (once `released`, only those the release created); outside tasks are every
     /// other non-dropped task one of them waits on. `ranking` and `elapsed` key a task by
     /// `Node.taskID`. Nil when no swarm task has an estimate. Every estimate a task still has to
-    /// run is multiplied by `scale`, the measured agent time over the planned one, except the
-    /// tasks in `unscaled` (`Node.taskID`s a re-estimate already wrote in agent time); the
-    /// overhead is a measured time and stays as it is.
+    /// run is scaled to agent time by its own basis' scale (`EstimateScaling`; a re-estimated task
+    /// is not); the overhead is a measured time and stays as it is. A task with no estimate takes
+    /// the set's median, scaled as the set's estimates are: by the agent-time scale only if every
+    /// estimate in it is agent time.
     public static func input(set: TaskSet, released: Bool, cap: Int, ranking: [String],
                              overhead: Double, elapsed: (String) -> Double?,
-                             scale: EstimateScale = .identity, unscaled: Set<String> = []) -> ETAInput? {
+                             scaling: EstimateScaling = .identity) -> ETAInput? {
         func agentMinutes(_ node: TaskSet.Node, _ minutes: Int) -> Double {
-            unscaled.contains(node.taskID) ? Double(minutes) : scale.scaled(Double(minutes))
+            scaling.scaled(Double(minutes), task: node.taskID)
         }
         let swarm = set.swarmNodes(released: released)
         guard let setMedian = lowerMedian(swarm.compactMap(\.estimateMinutes)) else { return nil }
+        let fallbackScale = swarm.filter { $0.estimateMinutes != nil }
+            .allSatisfy { scaling.unscaled.contains($0.taskID) || scaling.basis(of: $0.taskID) == .agentWallTime }
+            ? scaling.agentWallTime : scaling.legacy
         var byKind: [String: [Int]] = [:]
         for node in swarm {
             if let kind = node.taskKind, let minutes = node.estimateMinutes { byKind[kind, default: []].append(minutes) }
@@ -270,7 +274,7 @@ public enum ProjectETA {
                 return ETAInput.Task(id: node.id, dependsOn: deps, state: .done)
             }
             let estimate = node.estimateMinutes.map { agentMinutes(node, $0) }
-                ?? scale.scaled(Double(node.taskKind.flatMap { byKind[$0] }.flatMap(lowerMedian) ?? setMedian))
+                ?? fallbackScale.scaled(Double(node.taskKind.flatMap { byKind[$0] }.flatMap(lowerMedian) ?? setMedian))
             let state: ETAInput.State = node.status == .inProgress
                 ? .running(remaining: max(estimate - minutes(elapsed(node.taskID) ?? 0), 0.1 * estimate, 1))
                 : .queued(work: estimate + minutes(overhead))

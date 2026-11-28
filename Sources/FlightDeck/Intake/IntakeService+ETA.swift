@@ -24,24 +24,34 @@ extension IntakeService {
     /// How long the samples behind `estimateScale(_:)` are reused.
     static let scaleTTL: TimeInterval = 60
 
-    /// What scales `id`'s planned estimates into agent time (`ProjectETA.input`), and the tasks a
-    /// re-estimate already wrote, which it leaves alone. The ratio blends the built-in prior with
-    /// the machine's other projects' finished tasks, then this project's other intakes', then this
-    /// intake's own (`EstimateScale.blend`), so it is usable before any re-estimate and sharpens as
-    /// tasks close. Only tasks run on a planner's estimate count: one a re-estimate had already
-    /// written says nothing about how long a planner runs.
-    func estimateScale(_ id: UUID) -> (scale: EstimateScale, unscaled: Set<String>) {
-        guard let intake = intake(id) else { return (.identity, []) }
+    /// What turns `id`'s estimates into agent time (`ProjectETA.input`): one scale per wording an
+    /// estimate was written under, each blended only from finished tasks of that wording (the
+    /// legacy one from its 0.15 prior, the agent wall-time one from 1.0: a fresh plan reads as
+    /// written), and which wording each task's estimate in force has. Each blends the machine's
+    /// other projects' finished tasks, then this project's other intakes', then this intake's own
+    /// (`EstimateScale.blend`), so it is usable before any re-estimate and sharpens as tasks close.
+    /// A task whose estimate a re-estimate wrote is agent time already and is not scaled, nor a
+    /// sample. A task with no history line (a plan not yet released) has the intake's own wording.
+    func estimateScale(_ id: UUID) -> EstimateScaling {
+        guard let intake = intake(id) else { return .identity }
         let samples = scaleSamples()
         let key = Self.projectKey(intake.projectPath)
         func pooled(_ include: (Intake) -> Bool) -> [EstimateCalibration.Sample] {
             intakes.filter { !$0.swarmIDs.isEmpty && include($0) }.flatMap { samples[$0.id] ?? [] }
         }
-        let scale = EstimateScale.blend(
-            machine: pooled { Self.projectKey($0.projectPath) != key },
-            project: pooled { Self.projectKey($0.projectPath) == key && $0.id != id },
-            swarm: samples[id] ?? [])
-        return (scale, EstimateHistory.reestimatedTasks(in: estimateHistory(id)))
+        let machine = pooled { Self.projectKey($0.projectPath) != key }
+        let project = pooled { Self.projectKey($0.projectPath) == key && $0.id != id }
+        let own = samples[id] ?? []
+        func blend(_ basis: EstimateBasis) -> EstimateScale {
+            EstimateScale.blend(basis: basis, machine: machine, project: project, swarm: own)
+        }
+        let history = estimateHistory(id)
+        let basisByTask = Dictionary(uniqueKeysWithValues: Set(history.map(\.task)).compactMap { task in
+            EstimateHistory.change(of: task, at: .distantFuture, in: history).map { (task, $0.effectiveBasis) }
+        })
+        return EstimateScaling(legacy: blend(.legacy), agentWallTime: blend(.agentWallTime), basisByTask: basisByTask,
+                               defaultBasis: intake.estimateBasis ?? .legacy,
+                               unscaled: EstimateHistory.reestimatedTasks(in: history))
     }
 
     private func scaleSamples() -> [UUID: [EstimateCalibration.Sample]] {
@@ -123,14 +133,13 @@ extension IntakeService {
     /// those task ids (`Node.taskID`) and what they wait on.
     /// No `cap` is auto: the cap a swarm would start this work with (`SwarmAutoCap`), so the estimate
     /// is of what will run, and `ETAResult.cap` says which number that was.
-    /// `scale` and `unscaled` turn planned estimates into agent time (`ProjectETA.input`).
+    /// `scaling` turns estimates into agent time (`ProjectETA.input`).
     nonisolated static func reviewETA(_ set: TaskSet, cap: Int? = nil, released: Bool = false,
-                                      only: Set<String>? = nil, scale: EstimateScale = .identity,
-                                      unscaled: Set<String> = []) -> ETAResult? {
+                                      only: Set<String>? = nil, scaling: EstimateScaling = .identity) -> ETAResult? {
         let cap = cap ?? SwarmAutoCap.resolve(width: SwarmAutoCap.waveWidth(
             of: set, only: released ? only ?? Set(set.nodes.map(\.taskID)) : nil))
         guard var input = ProjectETA.input(set: set, released: released, cap: cap, ranking: [], overhead: 1,
-                                           elapsed: { _ in nil }, scale: scale, unscaled: unscaled) else { return nil }
+                                           elapsed: { _ in nil }, scaling: scaling) else { return nil }
         if let only { input = input.restricted(to: Set(set.nodes.filter { only.contains($0.taskID) }.map(\.id))) }
         return ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) }, uniquingKeysWith: { first, _ in first }))
     }
@@ -148,7 +157,7 @@ extension IntakeService {
     /// still to run, `SwarmAutoCap`; nil with no set to read, then the sheet counts the rows it lists).
     func launchPlan(_ id: UUID, only: Set<String>, known: @escaping () -> TaskSet?)
         -> (eta: (Int) -> ETAResult?, autoCap: () -> Int?) {
-        final class Built { var set: TaskSet??; var scaling: (scale: EstimateScale, unscaled: Set<String>)? }
+        final class Built { var set: TaskSet??; var scaling: EstimateScaling? }
         let built = Built()
         let set = { [weak self] () -> TaskSet? in
             if built.set == nil {
@@ -159,8 +168,7 @@ extension IntakeService {
         }
         return (eta: { cap in
                     set().flatMap {
-                        Self.reviewETA($0, cap: cap, released: true, only: only, scale: built.scaling?.scale ?? .identity,
-                                       unscaled: built.scaling?.unscaled ?? [])
+                        Self.reviewETA($0, cap: cap, released: true, only: only, scaling: built.scaling ?? .identity)
                     }
                 },
                 autoCap: { set().map { SwarmAutoCap.waveWidth(of: $0, only: only) } })
@@ -233,7 +241,8 @@ extension IntakeService {
                   let change = EstimateHistory.change(of: task, at: claim, in: history),
                   !(plannerOnly && change.isReestimate),
                   let actual = actuals.actual(task) else { return nil }
-            return EstimateCalibration.Sample(kind: node.taskKind, estimate: change.to, actual: actual)
+            return EstimateCalibration.Sample(kind: node.taskKind, estimate: change.to, actual: actual,
+                                              basis: change.effectiveBasis)
         }
     }
 }

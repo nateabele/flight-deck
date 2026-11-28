@@ -9,9 +9,13 @@ extension IntakeService {
     /// - Parameters:
     ///   - reviewEdited: the fields the review changed, by the stable index of `ops`' source op.
     ///   - stable: for each op of `validated.ops`, its stable review index.
+    ///   - basis: the wording the releasing intake's estimates were written under, which every line
+    ///     carries. A review edit takes it too: it replaces an estimate of this same intake, so it
+    ///     inherits that estimate's basis. An update to another intake's task is this intake's wording.
     static func estimateChanges(steps: [ApplyStep], applied: Int, idMap: [String: String],
                                 ops: [ChangeOp], stable: [Int], reviewEdited: [Int: Set<TaskSet.Field>],
-                                live: GraphSnapshot, intake: UUID, at date: Date) -> [EstimateChange] {
+                                live: GraphSnapshot, intake: UUID, at date: Date,
+                                basis: EstimateBasis? = nil) -> [EstimateChange] {
         var edited = Set<String>()
         for (n, op) in ops.enumerated() where reviewEdited[stable[n]]?.contains(.estimate) == true {
             switch op {
@@ -26,13 +30,13 @@ extension IntakeService {
             case .create(let bead):
                 guard let minutes = bead.estimateMinutes, let task = idMap[bead.tempId] else { continue }
                 out.append(EstimateChange(task: task, from: nil, to: minutes,
-                                          source: edited.contains(bead.tempId) ? "review" : "plan", at: date))
+                                          source: edited.contains(bead.tempId) ? "review" : "plan", at: date, basis: basis))
             case .update(let id, let set):
                 guard let minutes = set.estimateMinutes else { continue }
                 // `from` is the live graph read at release: the value this write overwrites, and
                 // fresher than the triage-time `graph.json`.
                 out.append(EstimateChange(task: id, from: live.beads[id]?.estimatedMinutes, to: minutes,
-                                          source: "intake:\(intake.uuidString)", at: date))
+                                          source: "intake:\(intake.uuidString)", at: date, basis: basis))
             default: break
             }
         }

@@ -263,7 +263,25 @@ final class ProjectETATests: XCTestCase {
     private func scaledInput(_ set: TaskSet, ratio: Double, unscaled: Set<String> = [], released: Bool = false,
                              elapsed: @escaping (String) -> Double? = { _ in nil }) -> ETAInput? {
         ProjectETA.input(set: set, released: released, cap: 3, ranking: [], overhead: 1, elapsed: elapsed,
-                         scale: EstimateScale(ratio: ratio, sampleCount: 4), unscaled: unscaled)
+                         scaling: EstimateScaling(legacy: EstimateScale(ratio: ratio, sampleCount: 4), agentWallTime: .identity,
+                                                  unscaled: unscaled))
+    }
+
+    /// A fresh plan's 17-minute task, an agent-time estimate with nothing measured, stays 17; the
+    /// same set with a legacy default is a tenth. A mixed set takes each task's own basis.
+    func testEachTaskIsScaledByTheScaleOfItsOwnBasis() {
+        let set = tasks([create("old", minutes: 300), create("new", minutes: 17)], idMap: ["old": "fd-old", "new": "fd-new"])
+        let scaling = EstimateScaling(legacy: EstimateScale(ratio: 0.1, sampleCount: 4), agentWallTime: .identity,
+                                      basisByTask: ["fd-new": .agentWallTime], defaultBasis: .legacy)
+        let mixed = ProjectETA.input(set: set, released: true, cap: 3, ranking: [], overhead: 0, elapsed: { _ in nil }, scaling: scaling)
+        XCTAssertEqual(state("new:old", in: mixed), .queued(work: 30))
+        XCTAssertEqual(state("new:new", in: mixed), .queued(work: 17))
+        var fresh = scaling
+        fresh.defaultBasis = .agentWallTime
+        fresh.basisByTask = [:]
+        let allNew = ProjectETA.input(set: set, released: true, cap: 3, ranking: [], overhead: 0, elapsed: { _ in nil }, scaling: fresh)
+        XCTAssertEqual(state("new:old", in: allNew), .queued(work: 300))
+        XCTAssertEqual(state("new:new", in: allNew), .queued(work: 17), "a fresh agent-time plan is unscaled")
     }
 
     func testQueuedEstimatesAreScaledAndTheOverheadIsNot() {

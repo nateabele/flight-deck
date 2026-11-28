@@ -142,6 +142,9 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     /// The waves a re-estimate has fired for, so a relaunch never fires one twice: raw `TaskSet`
     /// waves (0-based), where `lastReestimatedWave` holds the label a person reads.
     public var reestimatedWaves: Set<Int>
+    /// The wording this intake's planner estimates were written under. Set on an intake made by a
+    /// build whose prompts ask for agent wall time; nil (every older intake) reads as legacy.
+    public var estimateBasis: EstimateBasis?
     /// The wave after which the last re-estimate was applied, as a person counts it: the planned
     /// wave number (the raw `TaskSet` wave + 1), as the graph's bands and "wave n of N" number it.
     /// Nil until one is applied.
@@ -204,6 +207,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.reestimatedWaves = Set<Int>()
         self.lastReestimatedWave = nil
         self.namedPaths = []
+        self.estimateBasis = nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -211,7 +215,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
         case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
-        case swarmIDs, reestimatedWaves, lastReestimatedWave, namedPaths
+        case swarmIDs, reestimatedWaves, lastReestimatedWave, namedPaths, estimateBasis
     }
 
     public init(from decoder: Decoder) throws {
@@ -243,6 +247,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         reestimatedWaves = Set(try container.decodeIfPresent([Int].self, forKey: .reestimatedWaves) ?? [])
         lastReestimatedWave = try container.decodeIfPresent(Int.self, forKey: .lastReestimatedWave)
         namedPaths = try container.decodeIfPresent([String].self, forKey: .namedPaths) ?? []
+        estimateBasis = try container.decodeIfPresent(EstimateBasis.self, forKey: .estimateBasis)
         // Written before the review patch: the dropped indices are the patch's `remove`.
         let legacyDropped = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
         if let changeSet, !legacyDropped.isEmpty {
@@ -289,5 +294,6 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         if !reestimatedWaves.isEmpty { try container.encode(reestimatedWaves.sorted(), forKey: .reestimatedWaves) }
         try container.encodeIfPresent(lastReestimatedWave, forKey: .lastReestimatedWave)
         if !namedPaths.isEmpty { try container.encode(namedPaths, forKey: .namedPaths) }
+        try container.encodeIfPresent(estimateBasis, forKey: .estimateBasis)
     }
 }

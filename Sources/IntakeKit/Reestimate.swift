@@ -96,7 +96,7 @@ public enum Reestimate {
             """,
             "## The plan\n" + (plan.isEmpty ? "(The plan text is not available.)" : plan),
         ]
-        if let calibration { sections.append(calibration.promptBlock) }
+        if let block = calibration?.reestimateBlock, !block.isEmpty { sections.append(block) }
         if let swarmRatio {
             sections.append("## This swarm so far\nIts finished tasks took \(String(format: "%.2f", swarmRatio))× "
                             + "the estimates they had when claimed (median).")

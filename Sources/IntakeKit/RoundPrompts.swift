@@ -690,8 +690,8 @@ public enum RoundPrompts {
     /// The project's estimate calibration, for the rounds that write estimates. Empty without one,
     /// so such a prompt is what it always was.
     static func calibrationBlock(_ c: RoundContext) -> String {
-        guard let calibration = c.calibration else { return "" }
-        return "\n\n" + calibration.promptBlock
+        guard let block = c.calibration?.promptBlock, !block.isEmpty else { return "" }
+        return "\n\n" + block
     }
 
     /// The visuals catalogue encode reads (spec §12): each visual a task may cite, with the files

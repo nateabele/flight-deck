@@ -3025,7 +3025,7 @@ final class SessionStore: ObservableObject {
             },
             markReestimated: { [weak self] id, waves in self?.intakeService.markReestimated(id, waves: waves) },
             noteApplied: { [weak self] id, label in self?.intakeService.noteReestimateApplied(id, wave: label) },
-            etaScale: { [weak self] id, _ in self?.intakeService.estimateScale(id) ?? (.identity, []) },
+            etaScale: { [weak self] id, _ in self?.intakeService.estimateScale(id) ?? .identity },
             now: { [weak self] in self?.now() ?? Date() }))
     }()
 

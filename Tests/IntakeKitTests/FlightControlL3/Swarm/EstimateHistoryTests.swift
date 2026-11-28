@@ -74,6 +74,25 @@ final class EstimateHistoryTests: XCTestCase {
                        "a person's later edit is the estimate in force, and it is a planner's number again")
     }
 
+    /// Every line written before `basis` existed (Quarry's 43) reads as legacy.
+    func testAnOldLineReadsAsLegacyAndABasisRoundTrips() throws {
+        let old = #"{"at":"2026-11-20T10:00:00Z","source":"plan","task":"b1","to":335}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(EstimateChange.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.basis)
+        XCTAssertEqual(decoded.effectiveBasis, .legacy)
+
+        let history = EstimateHistory(intakeDirectory: directory)
+        let line = EstimateChange(task: "b2", from: nil, to: 17, source: "plan", at: t0, basis: .agentWallTime)
+        try history.append([line, EstimateChange(task: "b3", from: nil, to: 20, source: "plan", at: t0)])
+        let read = history.read()
+        XCTAssertEqual(read.map(\.effectiveBasis), [.agentWallTime, .legacy])
+        let raw = try String(contentsOf: directory.appendingPathComponent("estimate-history.jsonl"), encoding: .utf8)
+        XCTAssertEqual(raw.components(separatedBy: "agentWallTime").count - 1, 1)
+        XCTAssertFalse(raw.contains("legacy"), "a legacy line stays as it always was")
+    }
+
     func testAGarbageLineIsSkipped() throws {
         let history = EstimateHistory(intakeDirectory: directory)
         let change = EstimateChange(task: "b1", from: nil, to: 20, source: "plan", reason: nil, at: t0)

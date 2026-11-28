@@ -1138,6 +1138,9 @@ final class IntakeService: ObservableObject {
         }
         var intake = Intake(projectPath: Self.projectKey(project), intent: intent, createdAt: now(), id: id)
         intake.namedPaths = granted
+        // This build's prompts ask for agent wall time (`Triage.estimateRuleText`); an intake made
+        // before it has no basis and reads as legacy.
+        intake.estimateBasis = .agentWallTime
         save(intake)
         requestTitle(intake.id)
         // The start of an intake is when the model menus are refreshed (and what they list is
@@ -2889,7 +2892,8 @@ final class IntakeService: ObservableObject {
         // must not fail a release whose tasks are already written; it is a release warning instead.
         let changes = Self.estimateChanges(steps: steps, applied: outcome.applied, idMap: outcome.idMap,
                                            ops: validated.changeSet.ops, stable: kept.map { stable[$0] },
-                                           reviewEdited: am.editedFields, live: current, intake: id, at: now())
+                                           reviewEdited: am.editedFields, live: current, intake: id, at: now(),
+                                           basis: i.estimateBasis)
         var historyWarning: String?
         for (owner, lines) in historyOwners(changes, releasing: id, project: i.projectPath) {
             do { try EstimateHistory(intakeDirectory: directory(owner)).append(lines) }

@@ -24,6 +24,8 @@ final class ETACoordinatorTests: XCTestCase {
         /// What the scale dep answers: the ratio and the tasks a re-estimate already wrote in agent time.
         var scale = EstimateScale.identity
         var unscaled: Set<String> = []
+        /// The wording of every task's estimate: legacy unless a test says otherwise.
+        var defaultBasis = EstimateBasis.legacy
         private var held: [CheckedContinuation<Void, Never>] = []
         private(set) var runs: [Int] = []
         private(set) var labels: [Int] = []
@@ -86,7 +88,9 @@ final class ETACoordinatorTests: XCTestCase {
                 noteApplied: { [unowned self] id, label in
                     if id == intake.id { intake.lastReestimatedWave = label }
                 },
-                etaScale: { [unowned self] _, _ in (scale, unscaled) },
+                etaScale: { [unowned self] _, _ in
+                    EstimateScaling(legacy: scale, agentWallTime: .identity, defaultBasis: defaultBasis, unscaled: unscaled)
+                },
                 now: { [unowned self] in now })
         }
     }
@@ -503,6 +507,16 @@ final class ETACoordinatorTests: XCTestCase {
         try await change(world, ["a": "open", "b": "open"])
         // 200 and 100 minutes planned, a tenth of each, and a minute of overhead apiece.
         XCTAssertEqual(try XCTUnwrap(coordinator.snapshots[world.intake.id]).result.makespan, 32, accuracy: 0.001)
+    }
+
+    func testAnAgentTimePlanIsNotScaledByTheLegacyRatio() async throws {
+        let world = world(["a": 200, "b": 100], chain: ["a", "b"])
+        world.scale = EstimateScale(ratio: 0.1, sampleCount: 4)
+        world.defaultBasis = .agentWallTime
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "open", "b": "open"])
+        XCTAssertEqual(try XCTUnwrap(coordinator.snapshots[world.intake.id]).result.makespan, 302, accuracy: 0.001)
     }
 
     func testATaskAReestimateWroteIsNotScaledAgain() async throws {

@@ -1,5 +1,14 @@
 import Foundation
 
+/// The wording an estimate was written under, which decides whether the ETA scales it.
+public enum EstimateBasis: String, Codable, Sendable {
+    /// Before the agent wall-time wording: a person's working days, about ten times the agent's
+    /// time. Every line written before `basis` existed reads as this.
+    case legacy
+    /// Written as agent wall time from task claim to task close (`Triage.estimateRuleText`).
+    case agentWallTime
+}
+
 /// One change to a task's estimate: what it was, what it became, and who changed it.
 public struct EstimateChange: Codable, Equatable, Sendable {
     /// The bead id.
@@ -10,11 +19,17 @@ public struct EstimateChange: Codable, Equatable, Sendable {
     public var source: String
     public var reason: String?
     public var at: Date
+    /// The wording the new estimate was written under; nil in a line written before it existed.
+    public var basis: EstimateBasis?
 
-    public init(task: String, from: Int?, to: Int, source: String, reason: String? = nil, at: Date) {
+    public init(task: String, from: Int?, to: Int, source: String, reason: String? = nil, at: Date,
+                basis: EstimateBasis? = nil) {
         self.task = task; self.from = from; self.to = to
-        self.source = source; self.reason = reason; self.at = at
+        self.source = source; self.reason = reason; self.at = at; self.basis = basis
     }
+
+    /// `basis`, with a line that has none read as `legacy`.
+    public var effectiveBasis: EstimateBasis { basis ?? .legacy }
 }
 
 extension EstimateChange {
