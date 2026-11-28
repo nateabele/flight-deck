@@ -66,9 +66,9 @@ final class AgentProfileMigrationTests: XCTestCase {
     // MARK: - Models and defaults (regression)
 
     func testPlanningAndTriageDefaultsAreUnchanged() {
-        XCTAssertEqual(AvailableModels.defaults.codex, ModelChoice(agent: .codex, model: "gpt-6-sol", effort: "high"))
+        XCTAssertEqual(AvailableModels.defaults.codex, ModelChoice(agent: .codex, model: "gpt-6-astra", effort: "high"))
         XCTAssertEqual(AvailableModels.defaults.claude, ModelChoice(agent: .claude, model: "opus", effort: "high"))
-        XCTAssertEqual(TriageSettings.codexDefault, TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"))
+        XCTAssertEqual(TriageSettings.codexDefault, TriageSettings(agent: .codex, model: "gpt-6-astra", effort: "high"))
         XCTAssertEqual(TriageSettings.claudeDefault, TriageSettings(agent: .claude, model: "opus", effort: "high"))
     }
 
@@ -108,7 +108,7 @@ final class AgentProfileMigrationTests: XCTestCase {
     }
 
     func testCodexSuggestionsAreItsListWhenKnownElseItsDefault() {
-        XCTAssertEqual(RoundConfigEditor.modelSuggestions(for: .codex), ["gpt-6-sol"])
+        XCTAssertEqual(RoundConfigEditor.modelSuggestions(for: .codex), ["gpt-6-astra"])
         XCTAssertEqual(RoundConfigEditor.modelSuggestions(for: .codex, codexListed: ["gpt-6.1-sol", "gpt-6-sol"]),
                        ["gpt-6.1-sol", "gpt-6-sol"])
         XCTAssertEqual(RoundConfigEditor.modelSuggestions(for: .claude, codexListed: ["gpt-6.1-sol"]),

@@ -254,7 +254,7 @@ final class ModelOptionsTests: XCTestCase {
         let claude = a.menuOptions(for: .claude)
         XCTAssertEqual(claude.map(\.id), ["fable", "opus", "sonnet", "haiku"])
         XCTAssertEqual(claude.map(\.name), ["Fable (latest)", "Opus (latest)", "Sonnet (latest)", "Haiku (latest)"])
-        XCTAssertEqual(a.menuOptions(for: .codex).map(\.name), ["GPT 6 Sol"], "the profile's default, named by derivation")
+        XCTAssertEqual(a.menuOptions(for: .codex).map(\.name), ["GPT 6 Astra"], "the profile's default, named by derivation")
         XCTAssertEqual(a.modelLabel(agent: .claude, model: "opus"), "Claude > Opus (latest)", "a saved alias still reads sensibly")
     }
 

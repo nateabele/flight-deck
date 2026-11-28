@@ -204,7 +204,7 @@ final class RoundConfigTests: XCTestCase {
 
     /// Offered in the editor, never seated by a preset.
     func testOpenCodeIsNeverADefaultSeat() throws {
-        let onlyOpenCodeExtra = AvailableModels(choices: [.codex: choice(.codex, "gpt-6-sol"), .claude: choice(.claude, "opus"),
+        let onlyOpenCodeExtra = AvailableModels(choices: [.codex: choice(.codex, "gpt-6-astra"), .claude: choice(.claude, "opus"),
                                                           .opencode: choice(.opencode, "anthropic/claude-sonnet-5-5")])
         for available in [everyAgent, onlyOpenCodeExtra] {
             XCTAssertTrue(available.agents.contains(.opencode), "available to pick")

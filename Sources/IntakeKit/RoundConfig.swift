@@ -304,7 +304,7 @@ public struct AvailableModels: Sendable, Equatable {
         set { choices[.claude] = newValue }
     }
 
-    /// Each profile's planning default — codex gpt-6-sol/high and claude opus/high — when
+    /// Each profile's planning default — codex gpt-6-astra/high and claude opus/high — when
     /// both are present.
     public static let defaults = AvailableModels(
         codex: CodexProfile().defaultPlanningChoice,

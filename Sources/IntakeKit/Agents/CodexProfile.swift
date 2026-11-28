@@ -17,7 +17,7 @@ public struct CodexProfile: AgentProfile {
     public static let catalog = ProfileModelCatalog(
         aliases: [],
         listArguments: nil,
-        defaultPlanningModel: "gpt-6-sol",
+        defaultPlanningModel: "gpt-6-astra",
         defaultPlanningEffort: "high",
         effortValues: ["low", "medium", "high", "xhigh", "max"])
 
