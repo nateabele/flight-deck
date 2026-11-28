@@ -2610,7 +2610,8 @@ final class IntakeService: ObservableObject {
         guard let cs = i.changeSet else { return ([], 0) }
         let amended = ReviewAmendments(base: cs, patch: i.reviewPatch, drops: i.reviewDrops).amended
         let ops = amended.ops
-        let errors: [ValidationError] = if case .failure(let f) = ChangeSetValidator.validate(amended, against: graph) { f.errors } else { [] }
+        // The plan's own ops keep their estimates (`accepted`); a person's are checked as they edit.
+        let errors: [ValidationError] = if case .failure(let f) = ChangeSetValidator.validate(amended, against: graph, accepted: cs) { f.errors } else { [] }
         var seen: [ChangeOp] = []
         var duplicates = 0
         for op in ops { if case .addEdge = op { if seen.contains(op) { duplicates += 1 } else { seen.append(op) } } }

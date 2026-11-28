@@ -736,7 +736,8 @@ public struct RoundExecutor: Sendable {
                     return .failure(Rejected(messages: refused.map(\.message), userMessages: refused.map(\.userMessage)))
                 }
                 cs.graphObservedAt = observedAt
-                switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
+                switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch,
+                                                   accepted: base) {
                 case .failure(let errors):
                     return .failure(Rejected(messages: errors.errors.map(\.message), userMessages: errors.errors.map(\.userMessage)))
                 case .success(let v): return .success(v)

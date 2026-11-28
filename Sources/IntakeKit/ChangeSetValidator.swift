@@ -63,10 +63,17 @@ public enum ChangeSetValidator {
     /// has no visuals, so every `visualRefs` entry is dropped. `visualStates` names each known
     /// visual's states; a ref's state outside them is dropped. `knownArchKeys` is the same for
     /// `archRefs` (`PlanArchKeys.keys(in:)`). Drops are `warnings`, not errors.
+    ///
+    /// `accepted`: a change set an earlier round already passed, which `cs` builds on (a patch
+    /// round's base, the review's plan). An op it holds unchanged keeps its estimate even outside
+    /// `estimateRange`: the range arrived on 2026-11-27, after plans had estimates up to 900
+    /// minutes, and holding a patch to ops it never touched sent a Polish 5 correction to rewrite
+    /// 56 whole tasks, past Gemini's 64K-token reply. Every op a round writes is still checked.
     public static func validate(_ cs: ChangeSet, against graph: GraphSnapshot,
                                 knownVisuals: Set<String>? = nil,
                                 visualStates: [String: Set<String>] = [:],
-                                knownArchKeys: Set<String>? = nil) -> Result<ValidatedChangeSet, ValidationErrors> {
+                                knownArchKeys: Set<String>? = nil,
+                                accepted: ChangeSet? = nil) -> Result<ValidatedChangeSet, ValidationErrors> {
         var errors: [ValidationError] = []
         var temps = Set<String>()
         for op in cs.ops {
@@ -84,7 +91,9 @@ public enum ChangeSetValidator {
         var warnings: [String] = []
         var blocking: [(String, String)] = graph.edges.map { ($0.dependent, $0.dependency) }
         func checkEstimate(_ minutes: Int?, op i: Int) {
-            if let minutes, !estimateRange.contains(minutes) { errors.append(.estimateOutOfRange(op: i, minutes: minutes)) }
+            guard let minutes, !estimateRange.contains(minutes) else { return }
+            if let accepted, accepted.ops.contains(cs.ops[i]) { return }
+            errors.append(.estimateOutOfRange(op: i, minutes: minutes))
         }
         for (i, op) in cs.ops.enumerated() {
             switch op {

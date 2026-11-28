@@ -82,7 +82,8 @@ public struct ShadowGraph: Sendable {
         // for reads because they happen to be safe on their own.
         let snapshot = try await readGraph(dbPath: dbPath, cwd: dir)
         let validated: ValidatedChangeSet
-        switch ChangeSetValidator.validate(changeSet, against: snapshot) {
+        // A preview of a plan a round already accepted: no estimate holds it back (`accepted`).
+        switch ChangeSetValidator.validate(changeSet, against: snapshot, accepted: changeSet) {
         case .success(let v): validated = v
         case .failure(let errors):
             throw ShadowGraphBuildFailed(detail: errors.errors.map(\.message).joined(separator: "; "))

@@ -31,6 +31,21 @@ final class ChangeSetValidatorTests: XCTestCase {
         XCTAssertEqual(errors(240), [])
         XCTAssertEqual(ChangeSetValidator.estimateRange, 1...240)
     }
+    /// A plan made before the range (estimates up to 900): its unchanged ops keep their estimates
+    /// against the change set an earlier round accepted, and an op a round writes is still held to
+    /// the range. Polish 5 of a 63-task plan was otherwise asked to rewrite 56 tasks it never touched.
+    func testAnAcceptedOpKeepsItsEstimateAndAWrittenOneIsStillChecked() {
+        func task(_ t: String, _ minutes: Int, _ title: String = "t") -> ChangeOp {
+            .createBead(NewBead(tempId: t, title: title, description: "d", estimateMinutes: minutes))
+        }
+        let base = ChangeSet(graphObservedAt: t0, ops: [task("n1", 900), task("n2", 480)])
+        XCTAssertEqual(ChangeSetValidator.validate(base, against: graph).failureErrors.count, 2, "without `accepted`, every op is checked")
+        let patched = ChangeSet(graphObservedAt: t0, ops: [task("n1", 900), task("n2", 480, "renamed"), task("n3", 300)])
+        XCTAssertEqual(ChangeSetValidator.validate(patched, against: graph, accepted: base).failureErrors,
+                       [.estimateOutOfRange(op: 1, minutes: 480), .estimateOutOfRange(op: 2, minutes: 300)],
+                       "the untouched op passes; the rewritten and the new one are checked")
+        XCTAssertEqual(ChangeSetValidator.validate(base, against: graph, accepted: base).failureErrors, [])
+    }
     func testDanglingTempIdRejected() {
         let cs = ChangeSet(graphObservedAt: t0, ops: [.addEdge(from: .new("ghost"), to: .existing("b1"), kind: .blocks)])
         XCTAssertEqual(ChangeSetValidator.validate(cs, against: graph).failureErrors, [.undefinedTempId("ghost")])

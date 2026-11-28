@@ -125,10 +125,14 @@ extension IntakeService {
 
     /// `cs` validated against `graph` with `id`'s visuals: refs to a removed visual or state are
     /// dropped with a warning (final review A-I2, A-M5). `archKeys` does the same for `archRefs`
-    /// (nil skips that check).
+    /// (nil skips that check). Release's check, of a plan the rounds already accepted and the
+    /// review amended (`ReviewAmendments` range-checks a person's estimate): no estimate is held to
+    /// `ChangeSetValidator.estimateRange` here, so a plan made before the range (estimates up to 900
+    /// minutes) still releases. Nobody could correct it at this point.
     func validate(_ cs: ChangeSet, against graph: GraphSnapshot, visuals: [String: Set<String>],
                   archKeys: Set<String>? = nil) -> Result<ValidatedChangeSet, ValidationErrors> {
-        ChangeSetValidator.validate(cs, against: graph, knownVisuals: Set(visuals.keys), visualStates: visuals, knownArchKeys: archKeys)
+        ChangeSetValidator.validate(cs, against: graph, knownVisuals: Set(visuals.keys), visualStates: visuals, knownArchKeys: archKeys,
+                                    accepted: cs)
     }
 
     /// What release writes to `docs/plans/<slug>/` (D14, §12: every plan), or nil for an intake

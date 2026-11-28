@@ -665,6 +665,34 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertEqual(runner.calls("polisher").map(\.executable), ["claude", "codex", "claude"])
     }
 
+    /// A plan encoded before the 1-240 estimate range (a 900-minute task): a polish patch that
+    /// leaves that task alone is taken as it is, with no correction turn. Held to the range, the
+    /// untouched task sent Polish 5 of a 63-task plan into a correction that rewrote 56 tasks and
+    /// ran past Gemini's 64K-token reply (2026-11-27). A task the patch writes is still checked.
+    func testAPolishPatchIsNotHeldToTheEstimateRangeOnTasksItLeavesAlone() async throws {
+        var tape = try refineTape()
+        let legacy = ChangeOp.createBead(NewBead(tempId: "old", title: "Old", description: "d", estimateMinutes: 900))
+        let cs = ChangeSet(graphObservedAt: encodeObservedAt, ops: [legacy,
+            .editBead(id: "fd-1", set: FieldSet(title: "Renamed"), pre: existingPre, delivery: nil)])
+        let graph = GraphSnapshot(beads: ["fd-1": BeadSnapshot(id: "fd-1", title: "Existing", status: "open")])
+        try seed(&tape, .encode, files: ["changeset.json": String(decoding: try cs.encoded(), as: UTF8.self), "plan.md": draftPlan,
+                                         "graph.json": json(graph)])
+        let runner = ScriptedHarnessRunner { [unowned self] call in ok(call, "pol", self.patchReply(ChangeSetPatch(add: [self.newBead]))) }
+        let (cp, files) = try checkpoint(try await executor(runner).run(PlannedRound(stage: .polish, round: 1, major: true),
+                                                                        inputs(config(), tape: tape)))
+        XCTAssertEqual(runner.calls("correction").count, 0, "no correction for a task the patch never touched")
+        XCTAssertEqual(cp.record.slots.last?.status, .ok)
+        let out = try ChangeSet.decode(try XCTUnwrap(files["changeset.json"]))
+        XCTAssertEqual(out.ops.first, legacy, "the old estimate is kept as it was")
+
+        let rewrite = ChangeSetPatch(replace: [.init(index: 0, op: .createBead(NewBead(tempId: "old", title: "Older", description: "d",
+                                                                                         estimateMinutes: 900)))])
+        let strict = ScriptedHarnessRunner { [unowned self] call in ok(call, "pol", self.patchReply(rewrite)) }
+        _ = try paused(try await executor(strict).run(PlannedRound(stage: .polish, round: 1, major: true), inputs(config(), tape: tape)))
+        let correction = try XCTUnwrap(strict.calls("correction").first)
+        XCTAssertTrue(correction.prompt.contains("estimateMinutes 900"), "a task the patch writes is checked")
+    }
+
     func testRefineConsumesAnnotations() async throws {
         let runner = ScriptedHarnessRunner { [unowned self] call in
             call.role == "reviewer" ? ok(call, "rev", self.review(1)) : self.editingIntegrator(call)
