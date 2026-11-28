@@ -19,14 +19,13 @@ final class AccountCredentialsTests: XCTestCase {
 
     // MARK: - Locations, per agent
 
-    /// The suffix is the first eight hex digits of sha256 of the config dir path. Checked against
-    /// the real keychain on 2026-11-13: `/Users/me/.claude` is `Claude Code-credentials-b120b8a0`
-    /// and `/Users/me/.claude-field-api` is `…-f5551a45`.
+    /// The suffix is the first eight hex digits of sha256 of the config dir path, which was checked
+    /// against the real keychain on 2026-11-13. These are the hashes of the generic paths below.
     func testClaudesKeychainServiceIsTheHashOfTheConfigDir() {
         XCTAssertEqual(AccountCredentialLocator.claudeService(home: URL(fileURLWithPath: "/Users/me/.claude")),
-                       "Claude Code-credentials-b120b8a0")
+                       "Claude Code-credentials-0bd83d07")
         XCTAssertEqual(AccountCredentialLocator.claudeService(home: URL(fileURLWithPath: "/Users/me/.claude-field-api")),
-                       "Claude Code-credentials-f5551a45")
+                       "Claude Code-credentials-e8403d96")
     }
 
     func testClaudesLoginIsAKeychainItemAndTheOauthAccountKey() throws {
