@@ -10,9 +10,13 @@ carried forward on trust.
 719d23eef (a release starts or widens a swarm), bc6629381/ce36989a4 (routing honors the
 project's pool), b2d9bb271 (auto cap), fdc30626c (intake status follows its tasks) and
 ff43cff4c..b57d4bd42 (agent wall-time ETAs). Left:
-- **Quarry's 39 H2a tasks are pinned to the Personal pool** (`pool-28cd71c9`), a stopgap
-  written by hand with `br update --agent-context` while the running app still had the routing
-  bug. Once a build with bc6629381 runs, unpin them so they can spill within Personal again.
+- **Full gate at a871dc6bb: 8891 tests, 4 failures, none from this work.** Three fail on the
+  pre-session base fa64452c4 too: `FleetServiceTests.testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent`
+  and `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`
+  (codex on the UI-test Mac) and `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`.
+  `IntakeServiceReviewEditTests.testReviewETAOn150TasksTakesUnderFiveMilliseconds` read 10 ms in
+  the 6-shard run but 3.5 ms alone (base 2.8 ms alone; the pure ETA code benches faster on master than
+  base): a wall-clock budget under shard load, worth moving to the serial lane or a CPU-time measure.
 - **Settings surfaces with no project** (the rule pill's pool list, the routing pane's default
   pool) still show the global pools; only routing with a project is scoped.
 - **A project assigned a single account, not a pool,** is routed by the global pools as before.
