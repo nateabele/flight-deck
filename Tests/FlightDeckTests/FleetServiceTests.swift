@@ -189,6 +189,11 @@ final class FleetServiceTests: XCTestCase {
     /// the row-to-launch translation lives in the wire handler.
     func testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent() async throws {
         let (store, _, key, port) = try await standUpWithALogin()   // claude only; codex has none
+        // Codex has no login here, so `createSession` resolves it to account nil. Without these
+        // it builds a real stack and starts `codex app-server`, which a host without codex
+        // cannot answer.
+        store.overrideAdapter(StubCodexAdapter(thread: UUID()), for: .codex, account: nil)
+        store.overrideRuntime(FakeAgentRuntime(), for: .codex, account: nil)
         _ = store.newSession(in: URL(fileURLWithPath: "/w/target"))
         let target = try XCTUnwrap(store.repos.first { $0.url.path == "/w/target" })
         let before = Set(target.sessions.map(\.id))

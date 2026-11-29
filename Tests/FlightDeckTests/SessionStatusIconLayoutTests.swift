@@ -71,7 +71,7 @@ final class SessionStatusIconLayoutTests: XCTestCase {
     /// The trailing count draws for busy rows with sub-agents, and — for count-only providers
     /// that have no outline to attribute a wait to — for waiting rows too. A waiting row whose
     /// outline shows no blocked agent has nothing to point at, so it draws no count.
-    func testTrailingCountRendersOnlyForBusyWithSubagents() {
+    func testTrailingCountDrawsForBusyAndCountOnlyWaitingRowsButNotForAWaitingRowWithNoBlockedAgent() {
         let running = SubagentTree(nodes: [
             SubagentNode(id: "a0aaaaaa", parentID: nil, type: "general-purpose",
                          description: "Controller", state: .running, modified: Date(timeIntervalSince1970: 1_000)),
