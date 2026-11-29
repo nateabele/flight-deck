@@ -27,6 +27,8 @@ enum UITestHarness {
     static let promptArrival = "promptArrival"
     /// Plan diagram cards (`DiagramBlockCard`) with the Quarry H2a plan's diagrams and a broken one.
     static let planDiagram = "planDiagram"
+    /// The real intake screen on a 101-task released plan, for `TaskViewScrollPerfTests`.
+    static let taskViewPerf = "taskViewPerf"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -49,6 +51,8 @@ enum UITestHarness {
             PromptArrivalHarness()
         case planDiagram:
             PlanDiagramHarness()
+        case taskViewPerf:
+            TaskViewPerfHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")

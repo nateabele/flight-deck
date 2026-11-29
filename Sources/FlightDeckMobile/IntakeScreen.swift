@@ -97,13 +97,13 @@ struct IntakeScreen: View {
                 }
                 .padding(.horizontal, 16)
             }
-            TimelineView(ClockSchedule(since: strip.clockSince, offset: model.macClockOffset, frozenAt: frozenAt, idle: strip.idle)) { context in
-                let now = (frozenAt ?? context.date).addingTimeInterval(model.macClockOffset)
-                List {
-                    sections(for: d, now: now)
-                }
-                .opacity(frozenAt == nil ? 1 : 0.5)
+            // The clock ticks the agent rows only, which are all that read it: around the whole
+            // list it re-ran every section's body once a second, a released plan's 101 tasks too.
+            List {
+                sections(for: d, clock: ClockSchedule(since: strip.clockSince, offset: model.macClockOffset,
+                                                      frozenAt: frozenAt, idle: strip.idle))
             }
+            .opacity(frozenAt == nil ? 1 : 0.5)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ReviewReleaseBar(model: review, commands: commands, live: frozenAt == nil)
@@ -213,7 +213,7 @@ struct IntakeScreen: View {
         }
     }
 
-    @ViewBuilder private func sections(for d: WireIntakeDetail, now: Date) -> some View {
+    @ViewBuilder private func sections(for d: WireIntakeDetail, clock: ClockSchedule) -> some View {
         if let open = AnswerFormModel.openRound(d) {
             let form = answerForm
             StructuredQuestionForm(
@@ -281,7 +281,11 @@ struct IntakeScreen: View {
         if !d.agents.isEmpty {
             let done = d.agents.filter(AgentRowStyle.finished).count
             Section("Agents · \(done) of \(d.agents.count) done") {
-                ForEach(d.agents, id: \.id) { AgentRow(agent: $0, now: now) }
+                ForEach(d.agents, id: \.id) { agent in
+                    TimelineView(clock) { context in
+                        AgentRow(agent: agent, now: (frozenAt ?? context.date).addingTimeInterval(model.macClockOffset))
+                    }
+                }
             }
         }
         if !d.rounds.isEmpty {

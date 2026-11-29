@@ -868,7 +868,11 @@ targets:
         # copied into the host's PlugIns and signed as part of it, so an unsigned test bundle
         # invalidates the host's signature — and the host's signature is what gives it the
         # keychain access group that made pairing work at all. See FlightDeckMobile above.
-        CODE_SIGN_IDENTITY: "-"
+        # On a device the host is development-signed, so the bundle is too: `xcodebuild test`
+        # on a phone builds every test target in the scheme, and iOS 26 refuses ad-hoc there.
+        CODE_SIGN_IDENTITY[sdk=iphonesimulator*]: "-"
+        CODE_SIGN_IDENTITY[sdk=iphoneos*]: Apple Development
+        DEVELOPMENT_TEAM[sdk=iphoneos*]: ZM74LQ6QWG
         CODE_SIGNING_REQUIRED: "YES"
         CODE_SIGNING_ALLOWED: "YES"
         # Same reason as every other target that links FleetKit: resolving FleetKit's module
@@ -936,6 +940,16 @@ schemes:
         FlightDeckMobileUITests: [test]
     test:
       targets: [FlightDeckMobileTests, FlightDeckMobileUITests]
+  # The UI tests alone, for running them on a phone in Release (TaskViewScrollPerfTests): the
+  # unit bundle `@testable import`s the app, which a Release build without testability refuses,
+  # and a perf number from a build with testability on is not the shipping build's.
+  FlightDeckMobileUITests:
+    build:
+      targets:
+        FlightDeckMobile: all
+        FlightDeckMobileUITests: [test]
+    test:
+      targets: [FlightDeckMobileUITests]
 
 # FlightDeck is declared explicitly for the opposite reason: xcodebuild otherwise synthesizes an
 # implicit scheme for it, and that scheme GATHERS CODE COVERAGE, which compiles every target it

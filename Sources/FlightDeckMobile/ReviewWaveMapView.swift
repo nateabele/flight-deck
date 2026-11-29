@@ -49,7 +49,9 @@ struct ReviewWaveMapView: View {
     private func pager(_ page: Int) -> some View {
         ScrollViewReader { scroller in
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 0) {
+                // Lazy: only the shown page and the ones swiping in are built. Eager, every wave's
+                // cards, preferences and lines were laid out on each render, all 14 of them.
+                LazyHStack(alignment: .top, spacing: 0) {
                     ForEach(map.pages.indices, id: \.self) { p in
                         pageView(p)
                             .fixedSize(horizontal: false, vertical: true)
@@ -164,7 +166,12 @@ private struct WaveMapPage: View {
         .frame(maxWidth: .infinity, alignment: .top)
         .overlayPreferenceValue(MapAnchors.self) { anchors in
             GeometryReader { proxy in
-                WaveMapLines(lines: map.lines(page: page, selected: selected), anchors: anchors, proxy: proxy)
+                // Resolved here, in the page's own space, and compared: a vertical scroll of the
+                // list moves every anchor but none of these, and an unchanged set of frames
+                // skips rebuilding the paths on every frame of it.
+                WaveMapLines(lines: map.lines(page: page, selected: selected),
+                             frames: anchors.mapValues { proxy[$0] }, width: proxy.size.width)
+                    .equatable()
             }
             .allowsHitTesting(false)
         }
@@ -343,13 +350,16 @@ private struct StatusDot: View {
 /// The page's edge lines. A lit line runs from the edge into its chip on the open card,
 /// entering above the chip so it reads as one curve; a dim one is a short stub from the edge to
 /// its collapsed row, fanned when a row has several.
-private struct WaveMapLines: View {
+private struct WaveMapLines: View, @MainActor Equatable {
     let lines: (left: [ReviewWaveMap.Line], right: [ReviewWaveMap.Line])
-    let anchors: [MapAnchor: Anchor<CGRect>]
-    let proxy: GeometryProxy
+    let frames: [MapAnchor: CGRect]
+    let width: CGFloat
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.width == b.width && a.frames == b.frames && a.lines.left == b.lines.left && a.lines.right == b.lines.right
+    }
 
     var body: some View {
-        let width = proxy.size.width
         ZStack {
             stubs(lines.left, out: false, width: width).stroke(Color(.systemGray4), lineWidth: 2.5)
             stubs(lines.right, out: true, width: width).stroke(Color(.systemGray4), lineWidth: 2.5)
@@ -362,8 +372,7 @@ private struct WaveMapLines: View {
         Path { path in
             let byRow = Dictionary(grouping: lines.filter { !$0.lit }, by: \.task)
             for (task, group) in byRow {
-                guard let anchor = anchors[.row(task)] else { continue }
-                let rect = proxy[anchor]
+                guard let rect = frames[.row(task)] else { continue }
                 let edgeX = out ? width : 0
                 let rowX = out ? rect.maxX : rect.minX
                 for (i, _) in group.enumerated() {
@@ -380,12 +389,11 @@ private struct WaveMapLines: View {
 
     private func lit(_ lines: [ReviewWaveMap.Line], out: Bool, width: CGFloat) -> Path {
         Path { path in
-            guard let card = anchors[.card].map({ proxy[$0] }) else { return }
+            guard let card = frames[.card] else { return }
             let edgeX = out ? width : 0
             let gutter = out ? width - card.maxX : card.minX
             for (i, line) in lines.filter(\.lit).enumerated() {
-                guard let anchor = anchors[.chip(line.other, out: out)] else { continue }
-                let chip = proxy[anchor]
+                guard let chip = frames[.chip(line.other, out: out)] else { continue }
                 let chipX = out ? chip.maxX : chip.minX
                 // Into the edge above the chip, never above the card's title.
                 let edgeY = max(card.minY + 28 + CGFloat(i) * 14, chip.midY - (out ? 44 : 56))
