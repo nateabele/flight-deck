@@ -5106,14 +5106,6 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   lines were `info`, not kept). From now on `~/Library/Logs/flight-deck-agent-turns.log` names the path and the
   reason; read it the next time a container stops with `fd-watchdog: the heartbeat is unreadable`.
 
-## Phone deploy owed: Paused status (2026-11-28)
-
-- **The phone app on master `5f236bd11` is built but not installed.** `./scripts/deploy-phone.sh --release`
-  built it, then the phone did not answer on the network (asleep). Until it is installed, the phone shows a
-  released plan whose swarm is paused with no icon (its row's glyph falls back to a checkmark) and no
-  "is waiting: its swarm paused" banner. Re-run the script with the phone awake.
-- **Done 2026-11-29:** the phone release from master `df5f6bc11` includes it (installed; see below).
-
 ## Phone /switch-account and moving tabs (2026-11-29)
 
 - **Why the Mac refused to type the lost `/switch-account` is unknown.** The prompt log shows
