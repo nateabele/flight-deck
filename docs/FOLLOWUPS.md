@@ -5112,3 +5112,17 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   built it, then the phone did not answer on the network (asleep). Until it is installed, the phone shows a
   released plan whose swarm is paused with no icon (its row's glyph falls back to a checkmark) and no
   "is waiting: its swarm paused" banner. Re-run the script with the phone awake.
+- **Done 2026-11-29:** the phone release from master `df5f6bc11` includes it (installed; see below).
+
+## Phone /switch-account and moving tabs (2026-11-29)
+
+- **Why the Mac refused to type the lost `/switch-account` is unknown.** The prompt log shows
+  `inject=false` on an idle claude tab with an empty composer, on every retry, but no viewport is
+  logged, so the failing `injectionGate` predicate cannot be named. Log the screen (or the predicate
+  that vetoed) when the gate refuses, so the next lost message says why.
+- **The phone release from `df5f6bc11` installed but did not relaunch** (device locked). Open the app once.
+- **hostd release is still due.** `build/hostd-release` was rebuilt from `df5f6bc11` (FleetKit changed);
+  its `SHA256SUMS` digest `556deef5…` is what the Mac app now embeds. Add Host → Linux fails its checksum
+  until a hostd release is published from these bytes (docs/HANDOFF.md, "Releasing the Linux host").
+- **The first x86_64 hostd build after starting OrbStack crashed** (`swiftc -version` signalled 11 under
+  emulation); the retry passed. If it repeats, `build-hostd-linux.sh` could retry that step once.
