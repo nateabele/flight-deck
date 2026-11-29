@@ -79,6 +79,11 @@ public enum FleetEvent: Equatable, Sendable {
     /// throws on an unknown tag.
     case sessionCloudChanged(id: UUID, cloud: WireSessionCloud?)
 
+    /// This session's conversation started or finished moving to another account or project
+    /// (`WireSession.moving`). `nil` clears. Sent only to peers that advertise
+    /// `FleetCapability.moving`: an older phone's decoder throws on an unknown tag.
+    case sessionMovingChanged(id: UUID, moving: String?)
+
     /// A paired host's `host ls` row changed: its status (online, reclaiming, offline, …),
     /// detail or interruption notice. The whole row, so a `flightdeck tail` consumer needs no
     /// second call to act on it. Not fleet state: no snapshot holds hosts, so it folds into
@@ -128,7 +133,7 @@ extension FleetEvent {
              .renamed(let id, _, _), .activityChanged(let id, _, _, _, _, _, _, _, _, _),
              .unreadChanged(let id, _), .planGateChanged(let id, _),
              .promptExpired(let id, _), .promptTyped(let id, _), .apiErrorChanged(let id, _),
-             .sessionCloudChanged(let id, _):
+             .sessionCloudChanged(let id, _), .sessionMovingChanged(let id, _):
             return id
         case .projectAdded, .projectRemoved, .projectCollapsed,
              .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm, .hostChanged:
@@ -145,7 +150,7 @@ extension FleetEvent {
             return id
         case .sessionAdded, .sessionRemoved, .sessionMoved, .projectsReordered,
              .renamed, .activityChanged, .unreadChanged, .planGateChanged, .promptExpired,
-             .promptTyped, .apiErrorChanged, .sessionCloudChanged, .hostChanged:
+             .promptTyped, .apiErrorChanged, .sessionCloudChanged, .sessionMovingChanged, .hostChanged:
             return nil
         }
     }

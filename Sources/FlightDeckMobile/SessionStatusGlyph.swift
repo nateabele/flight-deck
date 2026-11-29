@@ -35,13 +35,28 @@ struct SessionStatusGlyph: View {
         // over the `nil` branch, which renders no accessibility element at all: a session that
         // died and whose process then exited has `activity == nil`, and that is the case this
         // badge matters most for.
-        if let apiError = session.apiError {
+        if let moving = Self.movingCaption(for: session) {
+            // A move retires one agent and resumes another, so `activity` is the old agent's
+            // or nil for most of it. A spinner, because something is happening on the Mac.
+            glyph(ProgressView().controlSize(.mini), label: moving)
+        } else if let apiError = session.apiError {
             glyph(
                 Image(systemName: "exclamationmark.triangle.fill").font(.caption)
                     .foregroundStyle(.red),
                 label: apiError.label)
         } else {
             activityGlyph
+        }
+    }
+
+    /// What a tab whose conversation is moving says, or nil when it is not moving
+    /// (`WireSession.moving`). A kind this build does not know still says something.
+    static func movingCaption(for session: WireSession) -> String? {
+        switch session.moving {
+        case nil: return nil
+        case WireSessionMove.account: return "Switching accounts…"
+        case WireSessionMove.project: return "Moving to another project…"
+        default: return "Moving…"
         }
     }
 
@@ -175,6 +190,9 @@ struct SessionStatusGlyph: View {
         // this state must still announce. Not appended like the background clause either — this
         // replaces the label rather than decorating it, because the session is not in the state
         // the base string would describe.
+        // First of all: the tab is between two agents, so neither the old one's activity nor
+        // the error it died on describes it.
+        if let moving = movingCaption(for: session) { return moving }
         if let apiError = session.apiError { return apiError.label }
         guard let base = baseLabel(for: session) else { return nil }
         guard session.hasBackgroundWork else { return base }

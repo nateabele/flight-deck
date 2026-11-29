@@ -8,6 +8,25 @@ final class SessionInfoStyleTests: XCTestCase {
                        "/switch-account 6F9619FF-8B86-D011-B42D-00C04FC964FF")
     }
 
+    /// A bare `/switch-account` sent from the composer opens the account sheet, and nothing is
+    /// sent: typed at the Mac it opens a terminal picker that nobody at the phone can answer
+    /// (lost as `neverDelivered`, 2026-11-29).
+    func testABareSwitchAccountOpensTheSheetInAClaudeTab() {
+        XCTAssertTrue(SessionInfoStyle.opensAccountSheet("/switch-account", agent: "claude"))
+        XCTAssertTrue(SessionInfoStyle.opensAccountSheet("  /switch-account \n", agent: "claude"))
+        XCTAssertTrue(SessionInfoStyle.opensAccountSheet("/Switch-Account", agent: "claude"))
+    }
+
+    func testOnlyTheBareCommandInAClaudeTabOpensTheSheet() {
+        // With a target the command moves the tab itself, which is what the sheet sends.
+        XCTAssertFalse(SessionInfoStyle.opensAccountSheet(
+            SessionInfoStyle.switchCommand("6F9619FF-8B86-D011-B42D-00C04FC964FF"), agent: "claude"))
+        XCTAssertFalse(SessionInfoStyle.opensAccountSheet("/switch-accounts", agent: "claude"))
+        XCTAssertFalse(SessionInfoStyle.opensAccountSheet("please /switch-account", agent: "claude"))
+        XCTAssertFalse(SessionInfoStyle.opensAccountSheet("/switch-account", agent: "codex"))
+        XCTAssertFalse(SessionInfoStyle.opensAccountSheet("/switch-account", agent: nil))
+    }
+
     func testOnlyClaudeTabsOfferTheSwitcher() {
         XCTAssertTrue(SessionInfoStyle.canSwitch(agent: "claude"))
         XCTAssertFalse(SessionInfoStyle.canSwitch(agent: "codex"))

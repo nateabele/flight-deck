@@ -37,10 +37,15 @@ struct PromptComposer: View {
     /// The `draft` parameter is gone with the `@State` it seeded; the offscreen render harness
     /// sets `model.draft` before building the composer, which is one fewer way for the two to
     /// disagree about what is in the box.
-    init(session: WireSession?, model: SessionTimelineModel) {
+    init(session: WireSession?, model: SessionTimelineModel, onOpenAccounts: (() -> Void)? = nil) {
         self.session = session
         self.model = model
+        self.onOpenAccounts = onOpenAccounts
     }
+
+    /// Opens the session's account sheet. A bare `/switch-account` calls this in place of a
+    /// send (`SessionInfoStyle.opensAccountSheet`). Nil where there is no sheet to open.
+    let onOpenAccounts: (() -> Void)?
 
     /// Why this tab cannot take a message right now, or `nil` when it can.
     ///
@@ -80,6 +85,15 @@ struct PromptComposer: View {
         // input box. `"shell"` used to be refused alongside it on the theory that it was a
         // bare prompt; it is not, and never was: it is `idle` with a background task, which
         // is a tab at its prompt waiting for exactly this.
+        // Before the activity check: mid-move the old agent's status is dropped, and "no agent
+        // running" would read as something wrong rather than a few seconds' wait. The Mac
+        // refuses a message then, or would type it into the agent the move is retiring.
+        switch session.moving {
+        case nil: break
+        case WireSessionMove.account: return "Switching accounts. This tab takes messages again in a few seconds."
+        case WireSessionMove.project: return "Moving to another project. This tab takes messages again in a few seconds."
+        default: return "This tab is moving. It takes messages again in a few seconds."
+        }
         guard session.activity != nil else {
             return "There's no agent running in this tab right now."
         }
@@ -183,7 +197,11 @@ struct PromptComposer: View {
     /// uses is for a caption-sized control in a panel header, which this is not.
     private var sendButton: some View {
         Button {
-            model.send(model.draft)
+            if let onOpenAccounts, SessionInfoStyle.opensAccountSheet(model.draft, agent: session?.agent) {
+                onOpenAccounts()
+            } else {
+                model.send(model.draft)
+            }
             model.draft = ""
             // And again on the next turn of the run loop, which is not redundant.
             //

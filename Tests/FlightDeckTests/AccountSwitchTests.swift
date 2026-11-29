@@ -418,6 +418,26 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertNil(rig.store.pendingPrompts[rig.tab.id], "nothing to continue")
     }
 
+    /// A paired phone is told the tab is moving for as long as it moves, and told when it is
+    /// done: `session.moving` goes out as the move is scheduled and clears when it ends. The
+    /// attached replicator fails the test if the snapshot and the events ever disagree.
+    func testAPhoneIsToldWhileTheTabMovesToAnotherAccount() async {
+        let rig = rig()
+        let replicator = attachedReplicator(to: rig.store)
+        rig.store.injectorOverride = Composer("❯")
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok)
+        XCTAssertEqual(FleetProjection.snapshot(of: rig.store).projects.flatMap(\.sessions)
+            .first { $0.id == rig.tab.id }?.moving, WireSessionMove.account)
+        await settle(rig)
+        let moves = replicator.recorded.compactMap { event -> String?? in
+            if case .sessionMovingChanged(let id, let moving) = event, id == rig.tab.id { return moving }
+            return nil
+        }
+        XCTAssertEqual(moves, [WireSessionMove.account, nil])
+        XCTAssertNil(FleetProjection.snapshot(of: rig.store).projects.flatMap(\.sessions)
+            .first { $0.id == rig.tab.id }?.moving)
+    }
+
     /// The picker's false positive: a background subagent lifts `activity` to busy over an
     /// idle composer. The agent is not interrupted, but the subagent dies with the process the
     /// move retires, so the resumed agent is told to carry on.

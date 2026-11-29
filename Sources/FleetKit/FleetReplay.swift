@@ -111,7 +111,7 @@ public enum FleetReplay {
     /// exists to absorb is machine-generated status flaps.
     private enum FoldKey: Hashable {
         case activity(UUID), rename(UUID), unread(UUID), collapsed(UUID), planGate(UUID)
-        case apiError(UUID), intakes(UUID), swarm(UUID), cloud(UUID), host(String)
+        case apiError(UUID), intakes(UUID), swarm(UUID), cloud(UUID), moving(UUID), host(String)
     }
 
     private static func key(_ event: FleetEvent) -> FoldKey? {
@@ -131,6 +131,8 @@ public enum FleetReplay {
         case .apiErrorChanged(let id, _): return .apiError(id)
         // Same rationale as `.activity`: only the last cloud summary inside a gap is real.
         case .sessionCloudChanged(let id, _): return .cloud(id)
+        // Same rationale: a move that started and finished inside a gap is no move at all.
+        case .sessionMovingChanged(let id, _): return .moving(id)
         // Same rationale as `.activity`: a list that changed five times inside one resume gap
         // is only real in its last form by the time a reconnecting phone sees it.
         case .projectIntakes(let id, _): return .intakes(id)

@@ -832,7 +832,7 @@ final class SessionStore: ObservableObject {
         stack.adapter.controlSocket = controlSocket
         // Read the active screen without injector(for:), which would wake sleeping tabs.
         stack.runtime.readViewport = { [weak self] tab in
-            guard let self, !self.rollingOver.contains(tab) else { return nil }
+            guard let self, self.moving[tab] == nil else { return nil }
             return (self.injectorOverride ?? self.surfaces[tab])?.readViewport()
         }
         // Composed on top of the stack's own hook rather than replacing it: failing every
@@ -881,7 +881,7 @@ final class SessionStore: ObservableObject {
         if let open = adapter?.nativeDialogs?.openPrompt(for: session.pinnedConversationID) {
             return open
         }
-        guard !rollingOver.contains(tab), let viewport = (injectorOverride ?? surfaces[tab])?.readViewport() else { return nil }
+        guard moving[tab] == nil, let viewport = (injectorOverride ?? surfaces[tab])?.readViewport() else { return nil }
         return CodexScreenPrompt.read(viewport)
     }
 
@@ -1389,7 +1389,7 @@ final class SessionStore: ObservableObject {
     private func needsTabLeaseProbe(
         _ session: Session, preferences: PreferencesStore, resolver: AccountResolver
     ) -> Bool {
-        if sleepController.asleep.contains(session.id) || rollingOver.contains(session.id) { return false }
+        if sleepController.asleep.contains(session.id) || moving[session.id] != nil { return false }
         if !resolver.leases(heldBy: session.id).isEmpty { return true }
         if case .pool? = preferences.effectiveAssignment(for: session.agent, project: session.workingDirectory) { return true }
         return false
@@ -1425,7 +1425,7 @@ final class SessionStore: ObservableObject {
         for session in repos.flatMap(\.sessions) {
             present.insert(session.id)
             let holds = !resolver.leases(heldBy: session.id).isEmpty
-            if sleepController.asleep.contains(session.id) || rollingOver.contains(session.id) {
+            if sleepController.asleep.contains(session.id) || moving[session.id] != nil {
                 tabLeaseAgentGoneSince[session.id] = nil
                 if holds { resolver.release(holder: session.id) }
                 continue
@@ -1468,8 +1468,21 @@ final class SessionStore: ObservableObject {
     }
 
     private(set) var frozenComposers: [UUID: FrozenComposer] = [:]
-    /// Tabs whose thaw is carrying their conversation to another account right now.
-    private(set) var rollingOver: Set<UUID> = []
+    /// Tabs whose conversation is moving right now, to another account (a thaw's rollover,
+    /// `/switch-account`) or another project (`flightdeck move`), and which: a `WireSessionMove`
+    /// value. The tab cannot take a message while it moves, and a paired phone is told so
+    /// (`WireSession.moving`); every change is emitted here, so no call site can forget it.
+    private(set) var moving: [UUID: String] = [:] {
+        didSet {
+            guard moving != oldValue else { return }
+            let ids = Set(moving.keys).union(oldValue.keys).sorted { $0.uuidString < $1.uuidString }
+            emit(ids.compactMap { id in
+                moving[id] == oldValue[id] ? nil : .sessionMovingChanged(id: id, moving: moving[id])
+            })
+        }
+    }
+    /// The tabs in `moving`, whatever they are moving to.
+    var rollingOver: Set<UUID> { Set(moving.keys) }
     /// Drafts read off a frozen agent, waiting for the resumed agent's composer
     /// (`flushPendingDrafts`). Expire after `draftRestoreWindow`.
     private(set) var pendingDrafts: [UUID: DeferredPrompt] = [:]
@@ -1581,7 +1594,7 @@ final class SessionStore: ObservableObject {
     /// the move cut work short, and the user asked for it to carry on, not to start over.
     private func rollOver(_ id: UUID, to account: AgentAccount, resolution: AccountResolution, draft: String,
                           origin: RolloverOrigin = .thaw, continuing: Bool = false) async {
-        defer { rollingOver.remove(id) }
+        defer { moving[id] = nil }
         // A failed move leaves the old agent running: a thawed one is woken where it sat, a
         // live one was never stopped.
         func stayPut() { if origin == .thaw { thawInPlace(id, notice: nil) } }
@@ -1666,7 +1679,7 @@ final class SessionStore: ObservableObject {
         updated.accountID = account.id
         updated.transcriptPath = moved.transcriptPath
         repos[at.repo].sessions[at.session] = updated
-        statuses.removeValue(forKey: id)
+        dropRetiredStatus(id)
         // The anchor named the retired process. Kept, it is followed for as long as that pid's
         // row survives — and if the kill above missed, that is forever: the tab read the old
         // agent's status, never `waiting`, and the new agent's questions never reached a phone.
@@ -1776,7 +1789,7 @@ final class SessionStore: ObservableObject {
     /// sleeping tab answers from its files alone.
     func agentSettings(for id: UUID) async -> WireAgentSettings? {
         guard let session = session(for: id) else { return nil }
-        let viewport = rollingOver.contains(id) ? nil : (injectorOverride ?? surfaces[id])?.readViewport()
+        let viewport = moving[id] != nil ? nil : (injectorOverride ?? surfaces[id])?.readViewport()
         let recorded = session.transcriptPath.map { URL(fileURLWithPath: $0) }
         let reading: AgentSettingsReading?
         switch session.agent {
@@ -1894,7 +1907,7 @@ final class SessionStore: ObservableObject {
         if sleepController.asleep.contains(id) {
             return "This tab is asleep. Open it, then try again."
         }
-        if rollingOver.contains(id) { return "This conversation is already moving to another account." }
+        if moving[id] != nil { return "This conversation is already moving to another account." }
         if accountIsMissing(for: session) || account(for: session) == nil {
             return "This tab has no account on file to move it from."
         }
@@ -1923,7 +1936,7 @@ final class SessionStore: ObservableObject {
         case .stay(let account):
             return WireAccountSwitchResult(ok: true, message: "Already on “\(account.displayName)”.")
         case .move(let account, let note):
-            rollingOver.insert(id)
+            moving[id] = WireSessionMove.account
             // Not inline: the reply must be on its way first.
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: self?.accountSwitchDelay ?? .zero)
@@ -2087,14 +2100,14 @@ final class SessionStore: ObservableObject {
     /// Never abandons the move: a turn that will not end is killed with its agent, and the
     /// resumed agent is told to carry on.
     private func beginRequestedMove(_ id: UUID, to account: AgentAccount) async {
-        guard session(for: id) != nil else { rollingOver.remove(id); return }
+        guard session(for: id) != nil else { moving[id] = nil; return }
         let wound = await windDown(id)
-        guard let session = session(for: id) else { rollingOver.remove(id); return }
+        guard let session = session(for: id) else { moving[id] = nil; return }
         // Before anything is stopped: the move ends by building a new terminal, and one built
         // with the display asleep is inert, so the old agent would be gone and nothing would
         // replace it. See `wakeIfAsleep`, where a thaw's rollover is guarded the same way.
         guard await awaitTerminalCreatable() else {
-            rollingOver.remove(id)
+            moving[id] = nil
             notifier?.notify(sessionID: id, title: "Could not move to “\(account.displayName)”", subtitle: session.title,
                              body: Self.displayAsleepMoveBody)
             return
@@ -2159,7 +2172,7 @@ final class SessionStore: ObservableObject {
            Self.comparablePath(session.transcriptDirectory) == Self.comparablePath(project.path) {
             return WireProjectMoveResult(ok: true, message: "Already in “\(name)”.")
         }
-        rollingOver.insert(id)
+        moving[id] = WireSessionMove.project
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: self?.accountSwitchDelay ?? .zero)
             await self?.beginProjectMove(id, to: project)
@@ -2184,7 +2197,7 @@ final class SessionStore: ObservableObject {
             return "This tab is a swarm agent; its project is the swarm's."
         }
         if sleepController.asleep.contains(id) { return "This tab is asleep. Open it, then try again." }
-        if rollingOver.contains(id) { return "This conversation is already being moved." }
+        if moving[id] != nil { return "This conversation is already being moved." }
         if accountIsMissing(for: session) { return "This tab's account is missing, so its transcript cannot be found." }
         return nil
     }
@@ -2193,7 +2206,7 @@ final class SessionStore: ObservableObject {
     /// `project`, and resume it there. A transcript that cannot be moved leaves the agent
     /// resuming where it was, filed where it was.
     private func beginProjectMove(_ id: UUID, to project: URL) async {
-        defer { rollingOver.remove(id) }
+        defer { moving[id] = nil }
         guard session(for: id) != nil else { return }
         let wound = await windDown(id)
         guard let old = session(for: id) else { return }
@@ -2252,7 +2265,7 @@ final class SessionStore: ObservableObject {
             repos[at.repo].sessions[at.session] = updated
             moveSession(id, toProjectAt: project)
         }
-        statuses.removeValue(forKey: id)
+        dropRetiredStatus(id)
         // The anchor named the retired process; see `rollOver`.
         anchors.removeValue(forKey: id)
         guard let current = session(for: id) else { return }
@@ -3442,7 +3455,8 @@ final class SessionStore: ObservableObject {
             subagents: FleetProjection.subagentModel(
                 of: session, trees: subagentTrees, status: statuses[session.id]),
             openPromptAgent: openPromptAgents[session.id],
-            openPrompt: openPromptOffers[session.id]
+            openPrompt: openPromptOffers[session.id],
+            moving: moving[session.id]
         )
     }
 
@@ -3744,7 +3758,7 @@ final class SessionStore: ObservableObject {
     /// nil, so nothing is typed into the agent being replaced.
     @MainActor
     func wakeIfAsleep(_ id: UUID) {
-        guard sleepController.asleep.contains(id), !rollingOver.contains(id) else { return }
+        guard sleepController.asleep.contains(id), moving[id] == nil else { return }
         guard let session = session(for: id) else { return sleepController.wake(id) }
         // Both arms below build a terminal, and one built with the display asleep is inert
         // (`DisplayState`): a phone prompt that thawed a frozen tab overnight got a surface with
@@ -3757,7 +3771,7 @@ final class SessionStore: ObservableObject {
         case .inPlace(let notice):
             thawInPlace(id, notice: notice)
         case .rollOver(let account, let resolution):
-            rollingOver.insert(id)
+            moving[id] = WireSessionMove.account
             // Never inline: this is reached from `TerminalPane.updateNSView`, where mutating
             // the store would publish during a view update.
             Task { @MainActor [weak self] in
@@ -12463,6 +12477,18 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// Forgets the status of a tab whose agent a move just retired, and tells a paired phone.
+    /// The status named the old process; the next tick reads the new one. Not through
+    /// `commitStatuses`: the old agent did not finish a turn, so nothing here may mark the tab
+    /// unread or notify. Written directly, as it was before, it reached no phone: the phone
+    /// kept the old activity until the new agent's first status, and the replicator's drift
+    /// check failed on the next event recorded in between.
+    private func dropRetiredStatus(_ id: UUID) {
+        guard let old = statuses.removeValue(forKey: id) else { return }
+        emitActivity([StatusTransition(id: id, old: old, new: nil)],
+                     backgroundWorkChanged: [], openPromptChanged: [])
+    }
+
     /// The fourth consumer of a tick's transitions, and the only one of the four that also
     /// answers to `backgroundWorkChanged`: `SessionStatus` equality is silent about the
     /// background flag, so a tick that moves only that set produces transitions with
@@ -12632,7 +12658,7 @@ final class SessionStore: ObservableObject {
     /// real read a tick, and only while a tab is blocked on something it cannot name.
     private func screenPrompt(for id: UUID) -> OpenPrompt? {
         guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude,
-              !rollingOver.contains(id),
+              moving[id] == nil,
               let viewport = (injectorOverride ?? surfaces[id])?.readViewport()
         else { return nil }
         return ScreenPromptReader.read(inViewport: viewport)
@@ -12645,7 +12671,7 @@ final class SessionStore: ObservableObject {
     func trustScreen(for id: UUID) -> ScreenPromptReader.WorkspaceTrust? {
         guard let at = locate(id),
               let reader = repos[at.repo].sessions[at.session].agent.trustScreen,
-              !rollingOver.contains(id),
+              moving[id] == nil,
               let viewport = (injectorOverride ?? surfaces[id])?.readViewport()
         else { return nil }
         return reader.read(inViewport: viewport)
@@ -12914,7 +12940,7 @@ final class SessionStore: ObservableObject {
         // Mid-rollover the agent on screen (if any) is the one being replaced: anything typed
         // now would land in a process about to be killed. nil defers every caller to a later
         // tick, which finds the resumed agent.
-        guard !rollingOver.contains(id) else { return nil }
+        guard moving[id] == nil else { return nil }
         return injectorOverride ?? surfaces[id]
     }
 

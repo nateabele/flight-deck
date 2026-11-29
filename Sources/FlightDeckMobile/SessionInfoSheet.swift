@@ -226,6 +226,16 @@ enum SessionInfoStyle {
     /// The command the sheet types into the tab.
     static func switchCommand(_ target: String) -> String { "/switch-account \(target)" }
 
+    /// Whether a message from the composer is a bare `/switch-account`, which opens this sheet
+    /// instead of being sent. Typed at the Mac, the bare command opens a picker in the terminal,
+    /// which nobody at the phone can see or answer; on 2026-11-29 one sent from the phone was
+    /// acknowledged and never typed (`neverDelivered`). With a target it is sent as usual: that
+    /// is the form this sheet sends itself. Claude tabs only, as for `canSwitch`.
+    static func opensAccountSheet(_ draft: String, agent: String?) -> Bool {
+        canSwitch(agent: agent)
+            && draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/switch-account"
+    }
+
     /// The same short names the Mac's meters use (`MeterFormatter.windowLabel`, which the phone
     /// target cannot reach): "<limitId>:<base>" is base's label, "<n>m" is hours when it divides
     /// evenly, and a leading "<vendor>-" is dropped ("gemini-weekly" is "wk").

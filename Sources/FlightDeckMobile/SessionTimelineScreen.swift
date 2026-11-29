@@ -206,7 +206,7 @@ struct SessionTimelineScreen: View {
                 // `PromptCard.hidesComposer(for:minimized:)`. Gated on a card being up as well,
                 // so a card that leaves without reporting cannot strand the composer gone.
                 if !(promptHidesComposer && model.blockedPrompt != nil) {
-                    PromptComposer(session: session, model: model)
+                    PromptComposer(session: session, model: model, onOpenAccounts: { showsInfo = true })
                 }
             }
         }
@@ -546,6 +546,8 @@ struct SessionTimelineScreen: View {
     /// session, not about `activity`, so it is checked first and wins outright.
     static func activityFooter(for session: WireSession?) -> Activity? {
         guard let session, let label = SessionStatusGlyph.label(for: session) else { return nil }
+        // A move is work in progress on the Mac, whatever the retiring agent last reported.
+        if session.moving != nil { return .working(label) }
         if session.apiError != nil { return .error(label) }
         switch session.activity {
         case "busy":

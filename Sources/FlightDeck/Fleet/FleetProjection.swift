@@ -41,7 +41,8 @@ enum FleetProjection {
                 subagentTrees: store.subagentTrees,
                 openPromptAgents: store.openPromptAgents,
                 openPromptOffers: store.openPromptOffers,
-                clouds: store.sessionClouds
+                clouds: store.sessionClouds,
+                moving: store.moving
             )
         })
     }
@@ -57,7 +58,8 @@ enum FleetProjection {
         subagentTrees: [UUID: SubagentTree] = [:],
         openPromptAgents: [UUID: String] = [:],
         openPromptOffers: [UUID: OpenPrompt] = [:],
-        clouds: [UUID: WireSessionCloud] = [:]
+        clouds: [UUID: WireSessionCloud] = [:],
+        moving: [UUID: String] = [:]
     ) -> WireProject {
         WireProject(
             id: repo.id,
@@ -75,7 +77,8 @@ enum FleetProjection {
                     subagents: subagentModel(of: $0, trees: subagentTrees, status: statuses[$0.id]),
                     openPromptAgent: openPromptAgents[$0.id],
                     openPrompt: openPromptOffers[$0.id],
-                    cloud: clouds[$0.id]
+                    cloud: clouds[$0.id],
+                    moving: moving[$0.id]
                 )
             },
             intakes: intakes,
@@ -92,7 +95,8 @@ enum FleetProjection {
         planGates: PlanGateService? = nil, allowsBlockedAbort: Bool = false,
         subagents: SubagentTree? = nil, openPromptAgent: String? = nil,
         openPrompt: OpenPrompt? = nil,
-        cloud: WireSessionCloud? = nil
+        cloud: WireSessionCloud? = nil,
+        moving: String? = nil
     ) -> WireSession {
         WireSession(
             id: session.id,
@@ -130,7 +134,8 @@ enum FleetProjection {
             // Only for an agent whose transcript cannot carry the dialog — `SessionStore`
             // records no offer for any other — so a claude tab's bytes are unchanged.
             openPrompt: openPrompt.map(WireOpenPrompt.init),
-            cloud: cloud
+            cloud: cloud,
+            moving: moving
         )
     }
 

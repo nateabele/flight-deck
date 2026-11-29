@@ -726,6 +726,7 @@ final class FleetService: ObservableObject {
         if case .projectIntakes = event { return FleetCapability.flightControl }
         if case .projectSwarm = event { return FleetCapability.swarm }
         if case .sessionCloudChanged = event { return FleetCapability.cloud }
+        if case .sessionMovingChanged = event { return FleetCapability.moving }
         if case .hostChanged = event { return FleetCapability.hosts }
         return nil
     }

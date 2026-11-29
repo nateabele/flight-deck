@@ -108,6 +108,9 @@ extension FleetSnapshot {
         case .sessionCloudChanged(let id, let cloud):
             mutate(id) { $0.cloud = cloud }
 
+        case .sessionMovingChanged(let id, let moving):
+            mutate(id) { $0.moving = moving }
+
         case .planGateChanged(let id, let gate):
             mutate(id) { $0.planGate = gate }
 

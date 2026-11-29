@@ -821,7 +821,9 @@ struct FleetListScreen: View {
                 // VoiceOver (`glyph(_:label:)`'s `.accessibilityLabel`, sourced from
                 // `SessionStatusGlyph.label`) already said "Still working (no response
                 // needed)". Sharing the source is what keeps the two from disagreeing again.
-                if let waitingCaption = SessionStatusGlyph.waitingCaption(for: session) {
+                if let moving = SessionStatusGlyph.movingCaption(for: session) {
+                    Text(moving).font(.caption).foregroundStyle(.secondary)
+                } else if let waitingCaption = SessionStatusGlyph.waitingCaption(for: session) {
                     Text(waitingCaption).font(.caption).foregroundStyle(.orange)
                 }
                 if let swarm, let chip = SwarmStyle.chip(swarm) {

@@ -22,6 +22,7 @@ enum FleetEventTag: String, Codable {
     case promptTyped = "prompt.typed"
     case apiErrorChanged = "session.apiError"
     case sessionCloudChanged = "session.cloud"
+    case sessionMovingChanged = "session.moving"
     case hostChanged = "host.changed"
 }
 
@@ -37,7 +38,7 @@ extension FleetEvent: Codable {
         case intakes, swarm
         case subagents, openPromptAgent
         case openPrompt
-        case cloud
+        case cloud, moving
         case host
     }
 
@@ -134,6 +135,11 @@ extension FleetEvent: Codable {
             try c.encode(id, forKey: .id)
             // Absent, not `null`, for nil: the `apiErrorChanged` rule.
             try c.encodeIfPresent(cloud, forKey: .cloud)
+        case .sessionMovingChanged(let id, let moving):
+            try c.encode(FleetEventTag.sessionMovingChanged, forKey: .t)
+            try c.encode(id, forKey: .id)
+            // Absent, not `null`, for nil: the `apiErrorChanged` rule.
+            try c.encodeIfPresent(moving, forKey: .moving)
         case .projectIntakes(let project, let intakes):
             try c.encode(FleetEventTag.projectIntakes, forKey: .t)
             try c.encode(project, forKey: .project)
@@ -225,6 +231,10 @@ extension FleetEvent: Codable {
             self = .sessionCloudChanged(
                 id: try c.decode(UUID.self, forKey: .id),
                 cloud: try c.decodeIfPresent(WireSessionCloud.self, forKey: .cloud))
+        case .sessionMovingChanged:
+            self = .sessionMovingChanged(
+                id: try c.decode(UUID.self, forKey: .id),
+                moving: try c.decodeIfPresent(String.self, forKey: .moving))
         case .hostChanged:
             self = .hostChanged(try c.decode(WireHost.self, forKey: .host))
         }

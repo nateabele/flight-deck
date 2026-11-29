@@ -359,6 +359,11 @@ public struct WireSession: Codable, Equatable, Sendable, Identifiable {
     /// `FleetEvent.sessionCloudChanged`, which a peer without `FleetCapability.cloud` is never
     /// sent; such a peer simply never sees the key, since a session with no cloud writes none.
     public var cloud: WireSessionCloud?
+    /// What this tab's conversation is moving to right now, a `WireSessionMove` value, or nil
+    /// when it is not moving. While it moves the Mac stops one agent and resumes another, so
+    /// the tab cannot take a message for a few seconds. A `String` for `agent`'s reason: a kind
+    /// a newer Mac adds must not take the snapshot down. Moved by `FleetEvent.sessionMovingChanged`.
+    public var moving: String?
 
     public init(
         id: UUID, title: String, agent: String,
@@ -374,11 +379,13 @@ public struct WireSession: Codable, Equatable, Sendable, Identifiable {
         subagents: [WireSubagent]? = nil,
         openPromptAgent: String? = nil,
         openPrompt: WireOpenPrompt? = nil,
-        cloud: WireSessionCloud? = nil
+        cloud: WireSessionCloud? = nil,
+        moving: String? = nil
     ) {
         self.id = id
         self.title = title
         self.agent = agent
+        self.moving = moving
         self.activity = activity
         self.waitingFor = waitingFor
         self.subagentCount = subagentCount
@@ -412,7 +419,7 @@ public struct WireSession: Codable, Equatable, Sendable, Identifiable {
         case id, title, agent, activity, waitingFor, subagentCount, isUnread
         case hasBackgroundWork, planGate, openPromptCall, apiError, allowsBlockedAbort
         case answerless, acceptsTypedAnswers, subagents, openPromptAgent, openPrompt
-        case cloud
+        case cloud, moving
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -445,6 +452,8 @@ public struct WireSession: Codable, Equatable, Sendable, Identifiable {
         // Absent, not `null`: every session without a machine — every one an older phone has
         // ever seen — keeps its bytes.
         try c.encodeIfPresent(cloud, forKey: .cloud)
+        // Absent, not `null`: a tab that is not moving keeps the bytes an older phone knows.
+        try c.encodeIfPresent(moving, forKey: .moving)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -511,7 +520,16 @@ public struct WireSession: Codable, Equatable, Sendable, Identifiable {
         // `try?` for `openPrompt`'s reason: a cloud summary a newer Mac reshaped must cost the
         // icon, never the snapshot.
         cloud = try? c.decodeIfPresent(WireSessionCloud.self, forKey: .cloud)
+        moving = try? c.decodeIfPresent(String.self, forKey: .moving)
     }
+}
+
+/// The values of `WireSession.moving`.
+public enum WireSessionMove {
+    /// To another account or account pool (`/switch-account`, or a thaw that rolls over).
+    public static let account = "account"
+    /// To another project (`flightdeck move`).
+    public static let project = "project"
 }
 
 /// One paired host as `flightdeck host ls` prints it: what the Mac's registry holds, plus the
