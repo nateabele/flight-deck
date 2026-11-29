@@ -325,9 +325,14 @@ final class FlywheelSpawnTests: XCTestCase {
         preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
         let fake = FakeRunner(stdout: Self.blueFalconJSON)
         let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        // Keyed by the account `createSession` resolves, which is preferences' seeded built-in
+        // codex account rather than nil once a real `PreferencesStore` is in play (see
+        // `testACodexBootFailureRefusesTheTabAndTearsDownTheAppServer`). Under nil the override
+        // is never found and `createSession` starts a real `codex app-server`.
+        let accountID = preferences.account(for: .codex, project: url.path)?.id
         store.overrideAdapter(
             CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
-            for: .codex, account: nil
+            for: .codex, account: accountID
         )
 
         let result = await store.createSession(agent: .codex, in: url.path)

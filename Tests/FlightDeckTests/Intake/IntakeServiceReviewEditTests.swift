@@ -366,11 +366,15 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         var set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
         for i in set.nodes.indices { set.nodes[i].estimateMinutes = 10 + i % 40 }
         XCTAssertNotNil(IntakeService.reviewETA(set))
-        let runs = 50
+        // The fastest of several batches, not one average over all of them: a loaded machine
+        // (the sharded full run) only ever adds time, so the minimum is the cost of the code
+        // itself, while a real slowdown raises every batch and still trips the bound.
+        let batches = 10, runsPerBatch = 10
         let clock = ContinuousClock()
-        let elapsed = clock.measure { for _ in 0..<runs { _ = IntakeService.reviewETA(set) } }
-        let perRun = elapsed / runs
-        print("reviewETA 150 tasks: \(perRun)")
+        let perRun = (0..<batches).map { _ in
+            clock.measure { for _ in 0..<runsPerBatch { _ = IntakeService.reviewETA(set) } } / runsPerBatch
+        }.min()!
+        print("reviewETA 150 tasks, best of \(batches) batches: \(perRun)")
         XCTAssertLessThan(perRun, .milliseconds(5))
     }
 

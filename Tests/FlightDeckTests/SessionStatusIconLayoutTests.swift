@@ -62,17 +62,25 @@ final class SessionStatusIconLayoutTests: XCTestCase {
         )
     }
 
-    private func countWidth(_ status: SessionStatus?) -> CGFloat {
-        let host = NSHostingView(rootView: SubagentCount(status: status, tree: .empty))
+    private func countWidth(_ status: SessionStatus?, tree: SubagentTree = .empty) -> CGFloat {
+        let host = NSHostingView(rootView: SubagentCount(status: status, tree: tree))
         host.layoutSubtreeIfNeeded()
         return host.fittingSize.width
     }
 
-    /// The trailing count draws only where the old inline one did: busy, with sub-agents.
+    /// The trailing count draws for busy rows with sub-agents, and — for count-only providers
+    /// that have no outline to attribute a wait to — for waiting rows too. A waiting row whose
+    /// outline shows no blocked agent has nothing to point at, so it draws no count.
     func testTrailingCountRendersOnlyForBusyWithSubagents() {
+        let running = SubagentTree(nodes: [
+            SubagentNode(id: "a0aaaaaa", parentID: nil, type: "general-purpose",
+                         description: "Controller", state: .running, modified: Date(timeIntervalSince1970: 1_000)),
+        ])
         XCTAssertGreaterThan(countWidth(SessionStatus(activity: .busy, subagentCount: 3)), 0)
         XCTAssertEqual(countWidth(SessionStatus(activity: .busy)), 0)
-        XCTAssertEqual(countWidth(SessionStatus(activity: .waiting, subagentCount: 3)), 0)
+        XCTAssertGreaterThan(countWidth(SessionStatus(activity: .waiting, subagentCount: 3)), 0,
+                             "a count-only provider's count stays visible while waiting")
+        XCTAssertEqual(countWidth(SessionStatus(activity: .waiting, subagentCount: 3), tree: running), 0)
         XCTAssertEqual(countWidth(nil), 0)
     }
 
