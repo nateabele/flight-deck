@@ -1,6 +1,6 @@
 # Flight Control: human needs, surfaced in planning
 
-Status: design, awaiting approval. Date: 2026-11-29.
+Status: approved 2026-11-29.
 
 ## Why
 
