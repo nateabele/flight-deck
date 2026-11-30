@@ -63,9 +63,9 @@ final class ProjectViewInspectorLiveTests: XCTestCase {
         // The mode control is there, still on Rounds (a paused Feature plan's default), with the
         // plan focused: the focus that used to hand the column to the notes rail moves nothing.
         let modes = try XCTUnwrap(all(NSSegmentedControl.self, in: try XCTUnwrap(window.contentView)).first { control in
-            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds"]
-        }, "the inspector's Notes/Rounds control")
-        XCTAssertEqual(modes.segmentCount, 2)
+            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds", "Needs"]
+        }, "the inspector's Notes/Rounds/Needs control")
+        XCTAssertEqual(modes.segmentCount, 3)
         XCTAssertEqual(modes.label(forSegment: modes.selectedSegment), "Rounds")
 
         // Pressed while the column is still opening (it takes about a second here) — the case
@@ -125,8 +125,8 @@ final class ProjectViewInspectorLiveTests: XCTestCase {
         XCTAssertTrue(pressInspectorChord(in: window))
         settle(1.5)
         let modes = try XCTUnwrap(all(NSSegmentedControl.self, in: try XCTUnwrap(window.contentView)).first { control in
-            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds"]
-        }, "the inspector's Notes/Rounds control")
+            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds", "Needs"]
+        }, "the inspector's Notes/Rounds/Needs control")
         XCTAssertEqual(modes.label(forSegment: modes.selectedSegment), "Rounds")
 
         var background = 0
@@ -171,8 +171,8 @@ final class ProjectViewInspectorLiveTests: XCTestCase {
         }
         let content = try XCTUnwrap(window.contentView)
         let inspector = try XCTUnwrap(all(NSSegmentedControl.self, in: content).first { control in
-            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds"]
-        }, "the inspector's Notes/Rounds control")
+            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds", "Needs"]
+        }, "the inspector's Notes/Rounds/Needs control")
         XCTAssertGreaterThan(inspector.frame.width, 0)
         XCTAssertNotNil(inspector.window, "the control is in the window")
         // The sidebar's and the Intakes list's rows are still there beside it.
@@ -195,8 +195,8 @@ final class ProjectViewInspectorLiveTests: XCTestCase {
         settle(1.5)
         let rounds = window.contentMinSize.height
         let modes = try XCTUnwrap(all(NSSegmentedControl.self, in: try XCTUnwrap(window.contentView)).first { control in
-            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds"]
-        }, "the inspector's Notes/Rounds control")
+            (0..<control.segmentCount).map { control.label(forSegment: $0) } == ["Notes", "Rounds", "Needs"]
+        }, "the inspector's Notes/Rounds/Needs control")
         modes.selectedSegment = 0
         XCTAssertTrue(modes.sendAction(modes.action, to: modes.target))
         settle(1.5)
