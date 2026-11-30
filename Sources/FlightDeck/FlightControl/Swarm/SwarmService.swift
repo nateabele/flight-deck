@@ -163,22 +163,22 @@ final class SwarmService: ObservableObject {
     /// Reads the project's open need beads once and publishes if what blocks on them changed.
     /// `edges` are the projection's dependency edges (`from` the dependent task, `to` the need it
     /// waits on), or nil when that lane is unavailable. A dependent counts as open unless br says
-    /// closed; those in `inProgress` are known open without a read.
+    /// closed; those in `inProgress` are known open. At most two br reads: the open needs, then one
+    /// status list, and only when some open need has a dependent not known open.
     func refreshNeedBlockers(project key: String, edges: [FlywheelProjection.DepEdge]?, inProgress: Set<String>) async {
         let url = URL(fileURLWithPath: key, isDirectory: true)
         let needs = await backend.openNeeds(project: url)
         var blockers: [String: Set<String>] = [:]
         if let edges {
-            var statusOf: [String: Bool] = [:]
-            for need in needs {
-                var open: Set<String> = []
-                for from in edges.filter({ $0.kind == .dependency && $0.to == need.id }).map(\.from) {
-                    if statusOf[from] == nil {
-                        statusOf[from] = inProgress.contains(from) ? true : await backend.status(from, project: url)?.status != "closed"
-                    }
-                    if statusOf[from] == true { open.insert(from) }
-                }
-                if !open.isEmpty { blockers[need.id] = open }
+            let needIDs = Set(needs.map(\.id))
+            var dependents: [String: Set<String>] = [:]
+            for edge in edges where edge.kind == .dependency && needIDs.contains(edge.to) { dependents[edge.to, default: []].insert(edge.from) }
+            // One read of every status, and only when a dependent is not already known open.
+            let unknown = dependents.values.contains { !$0.isSubset(of: inProgress) }
+            let statuses = unknown ? await backend.taskStatuses(project: url) ?? [:] : [:]
+            for (need, from) in dependents {
+                let open = from.filter { inProgress.contains($0) || statuses[$0] != "closed" }
+                if !open.isEmpty { blockers[need] = open }
             }
         } else {
             blockers = Dictionary(uniqueKeysWithValues: needs.map { ($0.id, [$0.id]) })

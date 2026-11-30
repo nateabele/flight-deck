@@ -114,6 +114,15 @@ public enum SwarmTaskDecoding {
         }
     }
 
+    /// `br list --all --json`: every bead's id and status, for one read of many tasks' states.
+    public static func statuses(_ data: Data) -> [String: String]? {
+        rows(data).map { rows in
+            Dictionary(rows.compactMap { row in
+                (row["id"] as? String).flatMap { id in (row["status"] as? String).map { (id, $0) } }
+            }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
     public static func detail(_ data: Data) -> TaskDetail? {
         let object: [String: Any]?
         switch json(data) {

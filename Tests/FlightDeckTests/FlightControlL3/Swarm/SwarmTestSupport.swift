@@ -36,6 +36,9 @@ final class FakeSwarmBackend: SwarmBackend {
     struct ClaimCall: Equatable { let task: String; let actor: String }
     struct WriteCall: Equatable { let task: String; let block: ExecutionBlock }
     private(set) var readyCalls = 0
+    private(set) var statusCalls = 0
+    private(set) var statusListCalls = 0
+    private(set) var openNeedsCalls = 0
     private(set) var claims: [ClaimCall] = []
     private(set) var returned: [String] = []
     private(set) var released: [String] = []
@@ -65,8 +68,14 @@ final class FakeSwarmBackend: SwarmBackend {
     }
     func taskDetail(_ id: String, project: URL) async -> TaskDetail? { details[id] }
     func status(_ id: String, project: URL) async -> TaskStatusReading? {
+        statusCalls += 1
         await onStatus?(id)
         return statuses[id]
+    }
+    /// The batched read: every scripted status, by id.
+    func taskStatuses(project: URL) async -> [String: String]? {
+        statusListCalls += 1
+        return statuses.mapValues(\.status)
     }
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
         claims.append(ClaimCall(task: id, actor: actor)); log.add("claim \(id) \(actor)")
@@ -96,7 +105,7 @@ final class FakeSwarmBackend: SwarmBackend {
         if estimateFails.contains(id) { return false }
         estimates.append((id, minutes)); return true
     }
-    func openNeeds(project: URL) async -> [OpenNeed] { needs }
+    func openNeeds(project: URL) async -> [OpenNeed] { openNeedsCalls += 1; return needs }
     func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
         await onCreateNeed?()
         if createNeedFails { return nil }

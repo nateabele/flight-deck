@@ -78,6 +78,24 @@ final class SwarmHeaderTests: XCTestCase {
         XCTAssertTrue(s.summary(forProject: SwarmFixtures.project)?.text.hasSuffix("1 need waiting") == true)
     }
 
+    func testARefreshReadsStatusesOnceHoweverManyDependentsAndNotAtAllWithoutNeeds() async throws {
+        let rig = SwarmRig()
+        rig.backend.needs = needs("fx-n1")
+        let tasks = (1...5).map { "fx-\($0)" }
+        for t in tasks { rig.backend.statuses[t] = TaskStatusReading(status: t == "fx-5" ? "closed" : "open", assignee: nil) }
+        let s = service(rig)
+        await s.applyProjections([key: projection(tasks.map { ($0, "fx-n1") })])
+        XCTAssertEqual(rig.backend.openNeedsCalls, 1)
+        XCTAssertEqual(rig.backend.statusListCalls, 1, "one batched status read for five dependents")
+        XCTAssertEqual(rig.backend.statusCalls, 0, "no per-task br show")
+        XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project)["fx-n1"], ["fx-1", "fx-2", "fx-3", "fx-4"])
+
+        rig.backend.needs = []
+        await s.applyProjections([key: projection(tasks.map { ($0, "fx-n1") })])
+        XCTAssertEqual(rig.backend.openNeedsCalls, 2)
+        XCTAssertEqual(rig.backend.statusListCalls, 1, "no open needs, no status read")
+    }
+
     func testAnUnavailableDependencyLaneFallsBackToAllOpenNeeds() async throws {
         let rig = SwarmRig()
         rig.backend.needs = needs("fx-n1", "fx-n2")

@@ -139,6 +139,17 @@ final class BrSwarmBackendTests: XCTestCase {
         XCTAssertEqual(fake.argv.last, ["br", "list", "--status", "deferred", "-l", "need", "--json"])
     }
 
+    func testTaskStatusesIsOneListOfEveryBead() async {
+        let fake = MultiRunner()
+        fake.responses["br list --all"] = (#"{"issues":[{"id":"p-1","status":"open"},{"id":"p-2","status":"closed"}]}"#, 0)
+        let statuses = await BrSwarmBackend(runner: fake).taskStatuses(project: project)
+        XCTAssertEqual(statuses, ["p-1": "open", "p-2": "closed"])
+        XCTAssertEqual(fake.argv, [["br", "list", "--all", "--json", "--limit", "0"]])
+        fake.responses["br list --all"] = ("boom", 1)
+        let failed = await BrSwarmBackend(runner: fake).taskStatuses(project: project)
+        XCTAssertNil(failed)
+    }
+
     func testDependencyAndCommentArgv() async {
         let fake = MultiRunner()
         fake.responses["br dep add"] = ("Dependency already exists: p-1 → p-n1", 0)

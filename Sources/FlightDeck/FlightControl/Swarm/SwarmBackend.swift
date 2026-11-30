@@ -10,6 +10,8 @@ protocol SwarmBackend: AnyObject {
     func readyTasks(project: URL) async -> Result<[ReadyTask], SwarmBackendError>
     func taskDetail(_ id: String, project: URL) async -> TaskDetail?
     func status(_ id: String, project: URL) async -> TaskStatusReading?
+    /// Every bead's id to its status in one read (`br list --all`); nil when the read fails.
+    func taskStatuses(project: URL) async -> [String: String]?
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome
     func returnToOpen(_ id: String, project: URL) async -> Bool
     func writeBlock(_ block: ExecutionBlock, task: String, existingContext: String?, project: URL) async -> Bool
@@ -74,6 +76,11 @@ final class BrSwarmBackend: SwarmBackend {
 
     func status(_ id: String, project: URL) async -> TaskStatusReading? {
         await taskDetail(id, project: project).map { TaskStatusReading(status: $0.status, assignee: $0.assignee) }
+    }
+
+    func taskStatuses(project: URL) async -> [String: String]? {
+        guard let out = await run(brPath, ["list", "--all", "--json", "--limit", "0"], project), out.exitCode == 0 else { return nil }
+        return SwarmTaskDecoding.statuses(Data(out.stdout.utf8))
     }
 
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
