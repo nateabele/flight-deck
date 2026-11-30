@@ -134,7 +134,7 @@ public struct TaskSet: Equatable, Sendable {
         func existing(_ id: String) -> Node {
             var node = blank(id, .existing, title: existingTitle(id))
             node.labels = graph?.beads[id]?.labels ?? []
-            if node.labels.contains("need") { node.need = graph?.beads[id]?.description.flatMap(NeedBlock.parse(in:)) }
+            node.need = NeedQueue.need(labels: node.labels, description: graph?.beads[id]?.description)
             return node
         }
 
@@ -228,12 +228,12 @@ public struct TaskSet: Equatable, Sendable {
 
         // Dependencies, from the edges that count (a dropped one is only a ghost line).
         var dependsIDs: [String: [String]] = [:]
-        // A need is not a task: what waits on one is not pushed a wave later by it.
-        for edge in builtEdges where edge.kind == .blocks && !edge.isDropped && byID[edge.to]?.need == nil {
+        for edge in builtEdges where edge.kind == .blocks && !edge.isDropped {
             dependsIDs[edge.from, default: []].append(edge.to)
         }
         let ordered = Self.dependencyOrder(order, dependsOn: dependsIDs)
-        let waves = Self.waves(ordered, dependsOn: dependsIDs)
+        // A need is not a task: what waits on one is not pushed a wave later by it.
+        let waves = Self.waves(ordered, dependsOn: dependsIDs.mapValues { $0.filter { byID[$0]?.need == nil } })
 
         var status: [String: Status] = [:]
         for id in ordered {
@@ -279,6 +279,9 @@ public struct TaskSet: Equatable, Sendable {
                 default: node.status = waiting ? .blocked : .ready
                 }
             }
+            // A need the maintainer marked met before release is done; one still open holds its
+            // dependents blocked (live, its own status says so).
+            if snapshot == nil, node.need?.met != nil { node.status = .done }
             status[id] = node.status
             byID[id] = node
         }

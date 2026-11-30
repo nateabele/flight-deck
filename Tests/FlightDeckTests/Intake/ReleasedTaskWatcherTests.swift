@@ -63,6 +63,30 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         XCTAssertEqual(watcher.liveEdges, [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "plain")])
     }
 
+    func testFollowDeliversWhenOnlyEdgesChange() async throws {
+        let (dir, db) = try project()
+        let reads = Reads()
+        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open")])
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
+        await watcher.drain()
+        var got = 0
+        let consumer = Task { await watcher.follow { _ in got += 1 } }
+        await Task.yield()
+        var need = bead("n", "deferred")
+        need.labels = ["need"]
+        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open"), "n": need], edges: [DepEdge(dependent: "a", dependency: "n")])
+        try touch(db)
+        await watcher.drain()
+        let before = got
+        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open"), "n": need],
+                                       edges: [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "zz")])
+        try touch(db)
+        await watcher.drain()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertGreaterThan(got, before, "an edge-only change reaches the follower")
+        consumer.cancel()
+    }
+
     func testReadFiltersToReleasedIds() async throws {
         let (dir, _) = try project()
         let reads = Reads()

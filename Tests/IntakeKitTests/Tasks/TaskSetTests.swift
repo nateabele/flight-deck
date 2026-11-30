@@ -373,4 +373,34 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(tasks.swarmNodes(released: false).map(\.id), ["new:a", "new:b"])
         XCTAssertFalse(tasks.criticalPath.contains("new:k"))
     }
+
+    private func needTasks(met: Bool) -> TaskSet {
+        var need = Need(kind: .approval, source: .declared)
+        if met { need.met = NeedResolution(reason: "ok", at: at) }
+        return TaskSet(changeSet: set([
+            task("a", "A"),
+            .createBead(NewBead(tempId: "k", title: "Sign-off", description: "d", labels: need.labels, need: need)),
+            .addEdge(from: .new("a"), to: .new("k"), kind: .blocks),
+        ]), graph: nil)
+    }
+
+    func testTaskOnUnmetNeedReadsBlockedAndOnMetNeedReady() {
+        XCTAssertEqual(needTasks(met: false).node("new:a")?.status, .blocked)
+        XCTAssertEqual(needTasks(met: true).node("new:a")?.status, .ready)
+    }
+
+    func testExistingNeedBeadParsesFromGraph() {
+        let need = Need(kind: .credential, source: .declared, probe: .env("K"))
+        let g = GraphSnapshot(beads: [
+            "n1": BeadSnapshot(id: "n1", title: "Key", status: "deferred", labels: need.labels,
+                               description: NeedBlock.appending(need, to: "p")),
+            "n2": BeadSnapshot(id: "n2", title: "Odd", status: "deferred", labels: ["need", "need:infra"], description: "no block"),
+        ])
+        let tasks = TaskSet(changeSet: set([task("a", "A"),
+                                            .addEdge(from: .new("a"), to: .existing("n1"), kind: .blocks),
+                                            .addEdge(from: .new("a"), to: .existing("n2"), kind: .blocks)]), graph: g)
+        XCTAssertEqual(tasks.node("n1")?.need, need)
+        XCTAssertEqual(tasks.node("n2")?.need, Need(kind: .infra, source: .declared))
+        XCTAssertEqual(NeedQueue.items(tasks: tasks, live: nil).count, 2)
+    }
 }

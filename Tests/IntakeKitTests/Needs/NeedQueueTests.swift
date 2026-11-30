@@ -102,4 +102,23 @@ final class NeedQueueTests: XCTestCase {
         XCTAssertTrue(items[0].isMet)
         XCTAssertEqual(NeedQueue.unmetCount(items), 0)
     }
+
+    func testMetNeedSortsAfterUnmetEvenWithMoreDependents() {
+        let set = tasks([task("a"), task("b"), task("c"),
+                         needOp("m", title: "Aaa met", met: NeedResolution(reason: "ok", at: at)), needOp("u", title: "Zzz unmet"),
+                         .addEdge(from: .new("a"), to: .new("m"), kind: .blocks),
+                         .addEdge(from: .new("b"), to: .new("m"), kind: .blocks),
+                         .addEdge(from: .new("c"), to: .new("m"), kind: .blocks),
+                         .addEdge(from: .new("a"), to: .new("u"), kind: .blocks)])
+        let items = NeedQueue.items(tasks: set, live: nil)
+        XCTAssertEqual(items.map(\.id), ["new:u", "new:m"])
+        XCTAssertEqual(items[1].unclaimedBlocked, 0)
+    }
+
+    func testClosedLiveNeedHasNoUnclaimedBlocked() {
+        let live = GraphSnapshot(beads: [
+            "n": bead("n", status: "closed", labels: need.labels), "t": bead("t", status: "open"),
+        ], edges: [DepEdge(dependent: "t", dependency: "n")])
+        XCTAssertEqual(NeedQueue.items(tasks: tasks([]), live: live).first?.unclaimedBlocked, 0)
+    }
 }

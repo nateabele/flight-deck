@@ -31,4 +31,13 @@ final class GraphSnapshotTests: XCTestCase {
                                          graph: Data(#"{"components":[]}"#.utf8))
         XCTAssertTrue(g.beads.isEmpty); XCTAssertTrue(g.edges.isEmpty)
     }
+
+    func testDescriptionIsReadFromListButNeverEncoded() throws {
+        let list = Data(#"{"issues":[{"id":"a","title":"A","status":"open","description":"hello"}]}"#.utf8)
+        let g = try GraphSnapshot.decode(list: list, graph: Data(#"{"components":[]}"#.utf8))
+        XCTAssertEqual(g.beads["a"]?.description, "hello")
+        let json = String(decoding: try IntakeJSON.encoder.encode(g), as: UTF8.self)
+        XCTAssertFalse(json.contains("hello"))
+        XCTAssertFalse(json.contains("description"))
+    }
 }
