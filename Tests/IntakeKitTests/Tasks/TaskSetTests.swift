@@ -353,4 +353,24 @@ final class TaskSetTests: XCTestCase {
         }
         XCTAssertTrue(tasks.edges.contains { $0.kind == .parentChild })
     }
+
+    // MARK: - Needs
+
+    func testNeedNodesAreFlaggedAndOutsideWavesAndCounts() throws {
+        let need = Need(kind: .approval, source: .declared)
+        let tasks = TaskSet(changeSet: set([
+            task("a", "A"), task("b", "B"),
+            .createBead(NewBead(tempId: "k", title: "Sign-off", description: "d", labels: need.labels, need: need)),
+            .addEdge(from: .new("a"), to: .new("k"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: nil)
+        XCTAssertEqual(tasks.node("new:k")?.need, need)
+        XCTAssertNil(tasks.node("new:a")?.need)
+        XCTAssertEqual(tasks.node("new:a")?.wave, 0, "a need does not push its dependents a wave later")
+        XCTAssertEqual(tasks.node("new:b")?.wave, 1)
+        XCTAssertEqual(tasks.waveCount, 2)
+        XCTAssertEqual(tasks.statusCounts.values.reduce(0, +), 2, "the need is not a ready or blocked task")
+        XCTAssertEqual(tasks.swarmNodes(released: false).map(\.id), ["new:a", "new:b"])
+        XCTAssertFalse(tasks.criticalPath.contains("new:k"))
+    }
 }

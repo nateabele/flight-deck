@@ -68,6 +68,10 @@ public struct TaskSet: Equatable, Sendable {
         /// The swarm agent working on it said BLOCKED: and waits on a person
         /// (`markingAgentBlocked`). Set from the swarm, never by `TaskSet.init`.
         public var isAgentBlocked = false
+        /// Set when the task is a need (something only a person can provide): a created need's
+        /// payload, or the `fd-need` block of an existing bead labeled `need`. A need is not work
+        /// the swarm runs, so it is outside waves, ETA and the status counts.
+        public var need: Need? = nil
         /// The id br knows the task by: the released id of a created task, else its own.
         public var taskID: String { releasedID ?? id }
     }
@@ -130,6 +134,7 @@ public struct TaskSet: Equatable, Sendable {
         func existing(_ id: String) -> Node {
             var node = blank(id, .existing, title: existingTitle(id))
             node.labels = graph?.beads[id]?.labels ?? []
+            if node.labels.contains("need") { node.need = graph?.beads[id]?.description.flatMap(NeedBlock.parse(in:)) }
             return node
         }
 
@@ -167,6 +172,7 @@ public struct TaskSet: Equatable, Sendable {
                     n.taskKind = b.kindProposal?.name ?? b.taskKind?.rawValue
                     n.description = b.description; n.acceptance = b.acceptance
                     n.archRefs = b.archRefs ?? []
+                    n.need = b.need
                     return n
                 }, claim)
             case .followUp(let tempId, let of, let title, let description, _, let estimateMinutes):
@@ -222,7 +228,8 @@ public struct TaskSet: Equatable, Sendable {
 
         // Dependencies, from the edges that count (a dropped one is only a ghost line).
         var dependsIDs: [String: [String]] = [:]
-        for edge in builtEdges where edge.kind == .blocks && !edge.isDropped {
+        // A need is not a task: what waits on one is not pushed a wave later by it.
+        for edge in builtEdges where edge.kind == .blocks && !edge.isDropped && byID[edge.to]?.need == nil {
             dependsIDs[edge.from, default: []].append(edge.to)
         }
         let ordered = Self.dependencyOrder(order, dependsOn: dependsIDs)
@@ -287,7 +294,7 @@ public struct TaskSet: Equatable, Sendable {
     /// plan writes or touches; one only an edge names (`.existing`) and a dropped ghost are not
     /// part of what the release converges on.
     public var statusCounts: [Status: Int] {
-        nodes.filter { $0.origin != .existing && !$0.isDropped }.reduce(into: [:]) { $0[$1.status, default: 0] += 1 }
+        nodes.filter { $0.origin != .existing && !$0.isDropped && $0.need == nil }.reduce(into: [:]) { $0[$1.status, default: 0] += 1 }
     }
 
     public func node(_ id: String) -> Node? { position[id].map { nodes[$0] } }
@@ -333,12 +340,12 @@ public struct TaskSet: Equatable, Sendable {
         return seen
     }
 
-    public var waveCount: Int { (nodes.map(\.wave).max() ?? -1) + 1 }
+    public var waveCount: Int { (nodes.filter { $0.need == nil }.map(\.wave).max() ?? -1) + 1 }
 
     /// The longest `blocks` chain among the tasks this plan makes or changes (an existing task
     /// only an edge names is outside it), first wave first. Ties go to the smaller id.
     public var criticalPath: [String] {
-        let planned = Set(nodes.filter { $0.origin != .existing && !$0.isDropped }.map(\.id))
+        let planned = Set(nodes.filter { $0.origin != .existing && !$0.isDropped && $0.need == nil }.map(\.id))
         var depth: [String: Int] = [:], via: [String: String] = [:]
         for node in nodes where planned.contains(node.id) {
             var best = 0

@@ -28,6 +28,9 @@ final class ReleasedTaskWatcher: ObservableObject {
     @Published private(set) var live: [String: BeadSnapshot] = [:]
     /// `live` once a read has landed, else nil: "not read yet" is not "none of them".
     var snapshots: [String: BeadSnapshot]? { loaded ? live : nil }
+    /// The dependency edges with a watched task at either end, so a need filed mid-run (an edge
+    /// the plan never had) reaches the Needs inspector.
+    @Published private(set) var liveEdges: Set<DepEdge> = []
 
     private let watchPaths: [URL]
     private let ids: Set<String>
@@ -153,7 +156,13 @@ final class ReleasedTaskWatcher: ObservableObject {
             failures = 0
             retryAt = nil
             guard !stopped else { continue }
-            let next = snapshot.beads.filter { ids.contains($0.key) }
+            let edges = snapshot.edges.filter { ids.contains($0.dependent) || ids.contains($0.dependency) }
+            // A need a task waits on is watched even when the release never named it: the swarm
+            // files them mid-run.
+            let needIDs = Set(edges.filter { ids.contains($0.dependent) }.map(\.dependency)
+                .filter { snapshot.beads[$0]?.labels.contains("need") ?? false })
+            let next = snapshot.beads.filter { ids.contains($0.key) || needIDs.contains($0.key) }
+            if edges != liveEdges { liveEdges = edges }
             if !loaded || next != live { live = next }
             loaded = true
         } while dirty && !stopped

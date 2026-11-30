@@ -48,6 +48,21 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         XCTAssertEqual(reads.count, 2, "and the read's own baseline does not retrigger")
     }
 
+    func testWatchesNeedsFiledMidRunAndEdgesTouchingWatchedIds() async throws {
+        let (dir, _) = try project()
+        let reads = Reads()
+        var need = bead("n", "deferred")
+        need.labels = ["need", "need:credential"]
+        reads.snapshot = GraphSnapshot(
+            beads: ["a": bead("a", "open"), "n": need, "plain": bead("plain", "open"), "other": bead("other", "open")],
+            edges: [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "plain"),
+                    DepEdge(dependent: "other", dependency: "plain")])
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
+        await watcher.drain()
+        XCTAssertEqual(Set(watcher.live.keys), ["a", "n"], "a need a watched task waits on is watched; a plain dependency is not")
+        XCTAssertEqual(watcher.liveEdges, [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "plain")])
+    }
+
     func testReadFiltersToReleasedIds() async throws {
         let (dir, _) = try project()
         let reads = Reads()

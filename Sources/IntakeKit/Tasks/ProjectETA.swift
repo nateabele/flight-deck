@@ -89,7 +89,7 @@ extension TaskSet {
     public func swarmNodes(released: Bool) -> [Node] {
         nodes.filter { node in
             let isCreate = switch node.origin { case .new, .followUp: true; case .edit, .reopen, .existing: false }
-            return isCreate && !node.isDropped && (!released || node.releasedID != nil)
+            return isCreate && !node.isDropped && node.need == nil && (!released || node.releasedID != nil)
         }
     }
 }
@@ -260,7 +260,7 @@ public enum ProjectETA {
             dependsOn[id] = deps
             stack += deps.filter { upstream.insert($0).inserted }
         }
-        let outsideIDs = Set(set.nodes.filter { !swarmIDs.contains($0.id) && !$0.isDropped && upstream.contains($0.id) }.map(\.id))
+        let outsideIDs = Set(set.nodes.filter { !swarmIDs.contains($0.id) && !$0.isDropped && $0.need == nil && upstream.contains($0.id) }.map(\.id))
         let present = swarmIDs.union(outsideIDs)
 
         let tasks = set.nodes.compactMap { node -> ETAInput.Task? in
