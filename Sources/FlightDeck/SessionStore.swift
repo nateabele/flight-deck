@@ -3160,6 +3160,14 @@ final class SessionStore: ObservableObject {
             service.modelListTargets = { [weak preferences] in preferences.map(ModelListTargets.init) ?? ModelListTargets() }
             service.loadCachedModelLists()
         }
+        // A need's probe runs under each account that could be leased for the tasks it blocks.
+        if let preferences {
+            service.needProbeSetup = { [weak preferences] in
+                guard let preferences else { return NeedProbeSetup() }
+                return NeedProbeSetup(pools: preferences.effectivePools, accounts: preferences.preferences.accounts,
+                                      environment: { preferences.sessionEnvironment(for: $0) })
+            }
+        }
         // Every member of a planning pool over its hard limit: the same banner a tab posts
         // (`fileLease`), keyed by the intake so a second start replaces rather than stacks it.
         let postNotice: (UUID, String, AccountNotice) -> Void = { [weak self] id, project, notice in

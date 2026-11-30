@@ -210,6 +210,29 @@ public struct ReviewAmendments: Equatable, Sendable {
         }
     }
 
+    // MARK: - Needs
+
+    /// Marks the need the op at `index` creates as met. A need's JSON travels on the op itself
+    /// (`NewBead.need`), so this is a replacement like any field edit.
+    public mutating func setNeedMet(at index: Int, resolution: NeedResolution) throws(ReviewEditError) {
+        guard base.ops.indices.contains(index), !patch.remove.contains(index),
+              case .createBead(var bead) = current(index), var need = bead.need else { throw .notEditable }
+        need.met = resolution
+        bead.need = need
+        store(.createBead(bead), at: index)
+    }
+
+    /// Folds the need at `index` into `target`: each of `dependents` gets its own edge to `target`
+    /// (a task depends on its need, so the edge runs from the task), then the need is dropped with
+    /// the edges that named it. Never writes a redirect. An edge the plan already has is not doubled.
+    public mutating func merge(need index: Int, into target: BeadRef, dependents: [BeadRef]) {
+        for dependent in dependents {
+            let edge = ChangeOp.addEdge(from: dependent, to: target, kind: .blocks)
+            if !amended.ops.contains(edge) { patch.add.append(edge) }
+        }
+        drop(index)
+    }
+
     // MARK: - Op helpers
 
     private static func isEdge(_ op: ChangeOp) -> Bool { if case .addEdge = op { true } else { false } }

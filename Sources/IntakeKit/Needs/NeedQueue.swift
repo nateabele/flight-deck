@@ -14,6 +14,12 @@ public struct NeedItem: Equatable, Identifiable, Sendable {
     public var blocks: [String]
     /// How many of those no one has picked up: blocked, not in progress, not closed, no assignee.
     public var unclaimedBlocked: Int
+
+    public init(id: String, opIndex: Int?, title: String, need: Need, isMet: Bool, closeReason: String?,
+                blocks: [String], unclaimedBlocked: Int) {
+        self.id = id; self.opIndex = opIndex; self.title = title; self.need = need; self.isMet = isMet
+        self.closeReason = closeReason; self.blocks = blocks; self.unclaimedBlocked = unclaimedBlocked
+    }
 }
 
 public enum NeedQueue {

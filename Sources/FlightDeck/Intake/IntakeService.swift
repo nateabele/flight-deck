@@ -390,7 +390,8 @@ final class IntakeService: ObservableObject {
     private let store: IntakeStore
     let headless: HeadlessRunner
     let processRunner: FlywheelProcessRunner
-    private let brPath: String, bvPath: String, amPath: String
+    let brPath: String
+    private let bvPath: String, amPath: String
     /// The shared beat the released tasks' watcher registers on.
     private let watchClock: WatchClock?
     /// nil until first needed: detection spawns a login shell, which must not run on the
@@ -1955,6 +1956,15 @@ final class IntakeService: ObservableObject {
     /// `SessionStore`, which owns preferences, so this service never reads them itself. nil (a
     /// test host) runs triage on the built-in home and shows no billing line.
     var accountResolver: AccountResolving?
+    /// The pools, accounts and session environments a need's probe runs under — set by
+    /// `SessionStore`, which owns preferences. nil (a test host) probes under no account.
+    var needProbeSetup: (@MainActor () -> NeedProbeSetup)?
+    /// Runs a probe's command; a recorder in tests.
+    var needCommandRunner: any CommandRunner = SystemCommandRunner()
+    /// The latest probe of each need, by `NeedItem.id`. In memory only: a probe is the maintainer's
+    /// click, and what it showed is stale after a restart.
+    @Published private(set) var lastProbe: [String: ProbeOutcome] = [:]
+    func recordProbe(_ outcome: ProbeOutcome, for needID: String) { lastProbe[needID] = outcome }
     /// Told when triage starts on a pool whose every member is over its hard limit (intake id,
     /// project path, notice) — the runner's starts report through `IntakeRunnerController
     /// .onAccountNotice`. `SessionStore` posts both as a user notification.
@@ -2716,7 +2726,7 @@ final class IntakeService: ObservableObject {
     /// Applies `change` to the intake's amendments and saves, in review only. Deleting added
     /// edges shifts the stable indices after them, so the state keyed by those goes too.
     @discardableResult
-    private func amending<T>(_ id: UUID, _ change: (inout ReviewAmendments) throws(ReviewEditError) -> T) -> Result<T, ReviewEditError>? {
+    func amending<T>(_ id: UUID, _ change: (inout ReviewAmendments) throws(ReviewEditError) -> T) -> Result<T, ReviewEditError>? {
         guard var i = intake(id), i.state == .review, var am = amendments(id) else { return nil }
         let added = am.patch.add.count
         let out: T

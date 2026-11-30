@@ -348,4 +348,38 @@ final class ReviewAmendmentsTests: XCTestCase {
         XCTAssertEqual(r.amended.ops.count, r.stableIndices.count)
         XCTAssertEqual(r.amended, base)
     }
+
+    // MARK: - Needs
+
+    /// 0 need n1, 1 need n2, 2 task t1, 3 task t2, 4 t1 needs n1, 5 t2 needs n1.
+    private var needBase: ChangeSet {
+        func need(_ t: String) -> ChangeOp {
+            .createBead(NewBead(tempId: t, title: t, description: "d", need: Need(kind: .approval, source: .declared)))
+        }
+        return ChangeSet(graphObservedAt: at, ops: [
+            need("n1"), need("n2"), task("t1"), task("t2"),
+            .addEdge(from: .new("t1"), to: .new("n1"), kind: .blocks),
+            .addEdge(from: .new("t2"), to: .new("n1"), kind: .blocks),
+        ])
+    }
+
+    func testSetNeedMetRecordsTheResolutionOnTheNeed() throws {
+        var r = ReviewAmendments(base: needBase, patch: nil)
+        let resolution = NeedResolution(reason: "met", at: at)
+        try r.setNeedMet(at: 0, resolution: resolution)
+        guard case .createBead(let b) = r.amended.ops[0] else { return XCTFail("not a create") }
+        XCTAssertEqual(b.need?.met, resolution)
+        XCTAssertThrowsError(try r.setNeedMet(at: 2, resolution: resolution)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+    }
+
+    func testMergeRepointsDependentsAndNeverWritesARedirect() {
+        var r = ReviewAmendments(base: needBase, patch: nil)
+        r.merge(need: 0, into: .new("n2"), dependents: [.new("t1"), .new("t2")])
+        XCTAssertEqual(r.patch.redirect, [])
+        XCTAssertEqual(r.patch.remove, [0, 4, 5])
+        XCTAssertEqual(r.patch.add, [.addEdge(from: .new("t1"), to: .new("n2"), kind: .blocks),
+                                     .addEdge(from: .new("t2"), to: .new("n2"), kind: .blocks)])
+        XCTAssertEqual(r.amended.ops.count, 5)
+        XCTAssertEqual(r.stableIndices, [1, 2, 3, 6, 7])
+    }
 }
