@@ -2352,6 +2352,31 @@ final class IntakeService: ObservableObject {
         startRunner(id)
     }
 
+    /// The change set and graph of the latest checkpoint that carries a change set; nil when none
+    /// does, or that one's change set or graph cannot be read.
+    private func latestCheckpointPlan(_ id: UUID, tape: Tape) -> (changeSet: ChangeSet, graph: Data)? {
+        let store = tapeStore(id)
+        for cp in tape.checkpoints.reversed() {
+            let dir = store.checkpointDirectory(cp.id)
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent("changeset.json")) else { continue }
+            guard let cs = try? ChangeSet.decode(data),
+                  let graph = try? Data(contentsOf: dir.appendingPathComponent("graph.json")) else { return nil }
+            return (cs, graph)
+        }
+        return nil
+    }
+
+    /// The tasks a plan stands on before it reaches review, for the Needs inspector: while shaping,
+    /// the latest round's checkpoint (so a round that finishes shows its needs), else the change
+    /// set triage proposed over the triage graph. nil when there is no change set yet.
+    func workingTasks(_ id: UUID) -> TaskSet? {
+        guard let i = intake(id) else { return nil }
+        if i.state == .shaping, let plan = latestCheckpointPlan(id, tape: storedTape(id)) {
+            return TaskSet(changeSet: plan.changeSet, graph: try? IntakeJSON.decoder.decode(GraphSnapshot.self, from: plan.graph))
+        }
+        return i.changeSet.map { TaskSet(changeSet: $0, graph: triageGraph(id)) }
+    }
+
     /// The runner reached review: its final change set is whatever the LATEST checkpoint that
     /// carries one says (a freshEyes/dedup round may have come after polish, or a plan-only
     /// round after both). Its `graph.json` — the snapshot encode validated against, carried
@@ -2360,16 +2385,7 @@ final class IntakeService: ObservableObject {
     /// shaped change set may reference, and would make the review sheet fail to load.
     private func finishShaping(_ id: UUID) {
         guard var i = intake(id), i.state == .shaping, let tape = latestTapes[id] else { return }
-        let store = tapeStore(id)
-        var found: (changeSet: ChangeSet, graph: Data)?
-        for cp in tape.checkpoints.reversed() {
-            let dir = store.checkpointDirectory(cp.id)
-            guard let data = try? Data(contentsOf: dir.appendingPathComponent("changeset.json")) else { continue }
-            guard let cs = try? ChangeSet.decode(data),
-                  let graph = try? Data(contentsOf: dir.appendingPathComponent("graph.json")) else { break }
-            found = (cs, graph)
-            break
-        }
+        let found = latestCheckpointPlan(id, tape: tape)
         pendingReaps.insert(id)
         // Never an empty review: with nothing to release, "review" would be a dead end that
         // looks like success.

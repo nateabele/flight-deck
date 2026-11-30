@@ -144,6 +144,9 @@ struct IntakeDetailView: View {
     /// From review on, the tasks the task views draw: the change set over the triage graph, with
     /// drift and drops (`TaskSet.review`). Rebuilt when one of those changes, not per redraw.
     @State private var reviewTasks: TaskSet?
+    /// Before review, the tasks the plan stands on so far (`IntakeService.workingTasks`), for the
+    /// Needs inspector alone; re-read with the derived state when a round finishes.
+    @State private var workingTasks: TaskSet?
     /// Released only: task id → its swarm agent's block (`SwarmService.blockers(project:)`).
     @State private var blockers: [String: TaskBlocker] = [:]
     /// Once released, the released tasks' live snapshots while the Tasks view is on screen
@@ -515,10 +518,13 @@ struct IntakeDetailView: View {
     /// The Needs inspector's watch: a released intake's, while the inspector shows Needs.
     private var needsWatchKey: ReleasedWatchKey? { inspectorMode == .needs && showsInspector ? releasedWatchKey : nil }
 
+    /// The tasks the needs are read from: the review's from review on, else the working change set.
+    private var needsTasks: TaskSet? { DetailLayout.planIsFinal(for: intake.state) ? reviewTasks : workingTasks }
+
     /// The plan's human needs: the change set's before release, the live graph's after it (nothing
     /// to list until the first live read lands).
     private var needItems: [NeedItem] {
-        guard let reviewTasks else { return [] }
+        guard let reviewTasks = needsTasks else { return [] }
         let live = isReleased ? liveTasks.map { GraphSnapshot(beads: $0, edges: liveEdges) } : nil
         return NeedQueue.items(tasks: reviewTasks, live: live)
     }
@@ -709,6 +715,7 @@ struct IntakeDetailView: View {
 
     private func refreshDerived() {
         finalTape = DetailLayout.planIsFinal(for: intake.state) ? service.storedTape(intake.id) : nil
+        workingTasks = DetailLayout.planIsFinal(for: intake.state) ? nil : service.workingTasks(intake.id)
         let tape = planTape ?? .empty
         let load: (Int, String) -> Data? = { [service, id = intake.id] in service.checkpointFile(id, checkpoint: $0, $1) }
         summary = ProgressSummary.line(intake: intake, tape: tape, triage: service.triageActivity(intake.id), loadFile: load)
@@ -1348,6 +1355,7 @@ struct IntakeDetailView: View {
                             case .task: TaskFocusReader(tasks: taskFocus) { taskInspector }
                             case .needs:
                                 NeedsInspector(items: needs, probes: service.lastProbe,
+                                               planned: needsTasks != nil, resolvable: intake.state == .review || isReleased,
                                                loading: isReleased && liveTasks == nil && reviewTasks != nil,
                                                taskTitle: needTaskTitle, actions: needActions)
                             case .empty(let placeholder):

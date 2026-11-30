@@ -74,6 +74,8 @@ struct NeedRow: View {
     let outcome: ProbeOutcome?
     /// The other unmet needs this one can be merged into.
     let mergeTargets: [NeedItem]
+    /// False before review: only the read-only probe check is offered.
+    var resolvable = true
     let taskTitle: (String) -> String
     let actions: NeedActions
 
@@ -196,7 +198,7 @@ struct NeedRow: View {
 
     private var buttons: some View {
         PillFlow(spacing: 8, lineSpacing: 6) {
-            Button("Mark met") { Task { await perform { await actions.markMet(item) } } }
+            if resolvable { Button("Mark met") { Task { await perform { await actions.markMet(item) } } } }
             if item.need.probe != nil || item.need.anyOf?.contains(where: { $0.probe != nil }) == true {
                 Button("Check again") {
                     Task {
@@ -207,8 +209,8 @@ struct NeedRow: View {
                     }
                 }
             }
-            Button("Not needed…") { sheet = .notNeeded }
-            if !mergeTargets.isEmpty {
+            if resolvable { Button("Not needed…") { sheet = .notNeeded } }
+            if resolvable, !mergeTargets.isEmpty {
                 Menu("Merge into…") {
                     ForEach(mergeTargets) { target in
                         Button(target.title) { Task { await perform { await actions.merge(item, target) } } }
@@ -217,7 +219,7 @@ struct NeedRow: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            Button("Add note…") { sheet = .note }
+            if resolvable { Button("Add note…") { sheet = .note } }
             if running { ProgressView().controlSize(.small).accessibilityLabel("Running the probe") }
         }
         .controlSize(.small)
