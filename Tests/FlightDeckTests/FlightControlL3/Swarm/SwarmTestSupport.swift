@@ -98,8 +98,10 @@ final class FakeSwarmBackend: SwarmBackend {
         if writeFails.contains(task) { return false }
         written.append(WriteCall(task: task, block: block)); return true
     }
+    /// Whether `releaseReservations` fails (after recording the call).
+    var releaseFails = false
     func releaseReservations(agent: String, project: URL) async -> Bool {
-        released.append(agent); log.add("release \(agent)"); onReleaseReservations?(); return true
+        released.append(agent); log.add("release \(agent)"); onReleaseReservations?(); return !releaseFails
     }
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool {
         if estimateFails.contains(id) { return false }

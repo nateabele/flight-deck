@@ -80,6 +80,21 @@ final class AgentOutputSignalTests: XCTestCase {
         XCTAssertEqual(AgentOutputScan.signals(line: empty.line, record: empty.record), [.blocked("need credential:")])
     }
 
+    /// Final review M9: `sign-off` (and `_` or `-` inside any kind) is the `signoff` kind, not an
+    /// unknown one defaulting to approval; the line and the JSON agree.
+    func testAHyphenatedKindNormalizes() throws {
+        let line = try assistant("BLOCKED: need sign-off: the launch copy")
+        XCTAssertEqual(AgentOutputScan.signals(line: line.line, record: line.record).last,
+                       .need(NeedSignal(kind: .signoff, what: "the launch copy")))
+        let underscore = try assistant("BLOCKED: need Sign_Off: the launch copy")
+        XCTAssertEqual(AgentOutputScan.signals(line: underscore.line, record: underscore.record).last,
+                       .need(NeedSignal(kind: .signoff, what: "the launch copy")))
+        let json = try assistant("BLOCKED: waiting\n```fd-blocked\n{\"need\":{\"kind\":\"sign-off\",\"what\":\"the launch copy\"}}\n```")
+        XCTAssertEqual(AgentOutputScan.signals(line: json.line, record: json.record).last,
+                       .need(NeedSignal(kind: .signoff, what: "the launch copy")))
+        XCTAssertEqual(NeedSignal.parse(blocked: "need in-fra: a db")?.kind, .infra)
+    }
+
     func testNeedJSONEmitsProbe() throws {
         let text = "BLOCKED: need infra: staging db\n```fd-blocked\n{\"need\":{\"kind\":\"infra\",\"what\":\"Staging database\",\"probe\":{\"command\":\"pg_isready\",\"timeout_s\":5}}}\n```"
         let said = try assistant(text)

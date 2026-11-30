@@ -27,13 +27,18 @@ public struct NeedSignal: Codable, Equatable, Sendable {
     static func make(kind: String, what: String, probe: NeedProbe?) -> NeedSignal? {
         let what = BlockerForm.oneLine(what)
         guard !what.isEmpty else { return nil }
-        let kind = NeedKind(rawValue: kind.trimmingCharacters(in: .whitespaces).lowercased()) ?? .approval
+        let kind = NeedKind(rawValue: normalized(kind)) ?? .approval
         return NeedSignal(kind: kind, what: what, probe: kind.takesProbe ? probe : nil)
+    }
+
+    /// `Sign-Off` and `sign_off` are `signoff`: lowercased, with `-` and `_` dropped.
+    static func normalized(_ kind: String) -> String {
+        kind.trimmingCharacters(in: .whitespaces).lowercased().filter { $0 != "-" && $0 != "_" }
     }
 
     /// The need in the text after `BLOCKED:`: `need <kind>: <what>`, any case.
     public static func parse(blocked rest: String) -> NeedSignal? {
-        guard let match = rest.range(of: #"^need\s+([A-Za-z]+)\s*:(.*)$"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        guard let match = rest.range(of: #"^need\s+([A-Za-z][A-Za-z_-]*)\s*:(.*)$"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
         let parts = rest[match].dropFirst(4).split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2 else { return nil }
         return make(kind: String(parts[0]), what: String(parts[1]), probe: nil)

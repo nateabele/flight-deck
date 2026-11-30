@@ -229,6 +229,98 @@ final class SwarmNeedReleaseTests: XCTestCase {
         XCTAssertTrue(errors.contains { $0.detail.contains("still claimed") }, "\(errors.map(\.detail))")
     }
 
+    /// Final review M8: a give-back that failed is retried on the next tick, so the task does not
+    /// stay in_progress under an agent that has left the swarm.
+    func testAFailedGiveBackIsRetriedOnTheNextTick() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        rig.backend.returnToOpenFails = ["fx-1"]
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        XCTAssertEqual(rig.backend.returned, [])
+        rig.backend.returnToOpenFails = []
+        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        await controller.tick()
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        await controller.tick()
+        XCTAssertEqual(rig.backend.returned, ["fx-1"], "retried until it lands, then dropped")
+    }
+
+    /// A retry never takes back a task someone else has claimed (or closed) since.
+    func testARetriedGiveBackLeavesATaskSomeoneElseHolds() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        rig.backend.returnToOpenFails = ["fx-1"]
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        rig.backend.returnToOpenFails = []
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "GreenHill")
+        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        await controller.tick()
+        XCTAssertEqual(rig.backend.returned, [])
+    }
+
+    /// Final review F4: a released agent's Agent Mail reservations go back with its task, or
+    /// they block every other agent's commit on those files.
+    func testReleaseGivesBackReservations() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        XCTAssertEqual(rig.backend.released, ["BlueLake"])
+        let order = ["release BlueLake", "open fx-1"].map { rig.log.index(of: $0) ?? -1 }
+        XCTAssertEqual(order, order.sorted())
+        XCTAssertFalse(order.contains(-1))
+        XCTAssertEqual(agent(s, a.session)?.state, .done)
+    }
+
+    func testAFailedReservationReleaseIsLoggedAndStillReleases() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        rig.backend.releaseFails = true
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        XCTAssertEqual(agent(s, a.session)?.state, .done)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        let errors = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id).filter { $0.kind == .error }
+        XCTAssertTrue(errors.contains { $0.detail.contains("reservations") }, "\(errors.map(\.detail))")
+    }
+
+    /// stop() during the reservation release: the agent is retired once, by stop, not as a need.
+    func testAStopDuringTheReservationReleaseRetiresOnce() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        rig.backend.onReleaseReservations = { [unowned controller] in controller.stop(reason: "test") }
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        XCTAssertEqual(rig.allocator.released.map(\.account.label), ["Held"], "released once")
+        XCTAssertNil(agent(s, a.session)?.marker)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+    }
+
+    /// Final review F1: the need signal can land after the idle transition (the scan trails the
+    /// activity monitor). The need is still filed and the slot freed.
+    func testNeedArrivingAfterIdleStillFreesTheSlot() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        s.agentActivityChanged(a.session, busy: false)
+        s.recordSignals([.blocked("need credential: OpenAI test API key"), .need(key)], session: a.session)
+        await s.settle()
+        XCTAssertEqual(rig.backend.createdNeeds.count, 1)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertEqual(agent(s, a.session)?.state, .done)
+        XCTAssertEqual(rig.backend.claims.map(\.task), ["fx-9"], "the freed slot claims the next ready task")
+        s.agentActivityChanged(a.session, busy: false)
+        await s.settle()
+        XCTAssertEqual(rig.backend.createdNeeds.count, 1, "a later idle edge files nothing more")
+    }
+
+    /// A busy agent's need waits for the turn to end: words may still follow it.
+    func testNeedWhileBusyWaitsForTheTurnEnd() async {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        rig.host.busy.insert(a.session)
+        s.recordSignals([.blocked("need credential: OpenAI test API key"), .need(key)], session: a.session)
+        await s.settle()
+        XCTAssertEqual(rig.backend.createdNeeds, [])
+    }
+
     /// Task 9 review gap: the service stores the need with its block, and words past it clear both.
     func testRecordSignalsStoresTheNeedAndSpokeClearsIt() async {
         let rig = SwarmRig()

@@ -390,6 +390,10 @@ extension SwarmService {
         }
         guard signals[session] != current else { return }
         signals[session] = current
+        // The scan can trail the activity monitor: a need that lands after the idle edge is the
+        // turn's end already, so it is released now. The release clears the need as it starts, so
+        // a later idle edge files nothing more.
+        if current.need != nil, current.blocked != nil, host?.isAgentIdle(session) == true { releaseForNeed(session) }
         publish()
     }
 

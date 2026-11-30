@@ -47,6 +47,9 @@ final class SwarmController {
     private var unreconciled: Set<UUID> = []
     /// Agents a need release is filing for right now; a second call for one returns at once.
     private var releasing: Set<UUID> = []
+    /// Task → the released agent still holding it: a need release whose give-back failed. Every
+    /// tick retries exactly these, while br still says that agent holds the task.
+    private var unreturned: [String: String] = [:]
 
     init(record: SwarmRecord, store: SwarmStore, deps: Dependencies, now: @escaping () -> Date = Date.init) {
         self.record = record; self.store = store; self.deps = deps; self.now = now
@@ -66,6 +69,7 @@ final class SwarmController {
         isTicking = true
         defer { isTicking = false }
         await retryUnreconciled()
+        await retryUnreturned()
         await sweepClosedTabs()
         switch record.state {
         case .running: await fillSlots()
@@ -301,6 +305,11 @@ final class SwarmController {
         // Retired BEFORE the give-back awaits, so no tick can re-prompt it in between. stop() or
         // the closed-tab sweep may already have retired it (releasing its lease then); it is
         // retired once, and only this call's retirement is logged as the need.
+        // Its Agent Mail reservations go with the task, or they block every other agent's commit
+        // on those files. Released before the retirement so the agent is still live to check.
+        if isLive(session), !(await deps.backend.releaseReservations(agent: agent.agentName, project: project)) {
+            log(.error, session: session, detail: "could not release \(agent.agentName)'s reservations")
+        }
         var retired = false
         if isLive(session), let current = record.agent(session), current.task == task {
             if let lease = current.lease { deps.allocator.release(lease.lease) }
@@ -314,7 +323,8 @@ final class SwarmController {
         }
         if !(await deps.backend.returnToOpen(task, project: project)) {
             log(.error, task: task, session: session,
-                detail: "could not give \(task) back; it is still claimed by \(agent.agentName), which has left the swarm")
+                detail: "could not give \(task) back; it is still claimed by \(agent.agentName), which has left the swarm; retrying each tick")
+            unreturned[task] = agent.agentName
         }
         await tick()
         await settle()
@@ -620,6 +630,21 @@ final class SwarmController {
                 unreconciled.remove(session); continue
             }
             await reconcileRestored(agent)
+        }
+    }
+
+    /// A status that cannot be read keeps the task listed; one now closed or held by someone
+    /// else is dropped, never taken back.
+    private func retryUnreturned() async {
+        for (task, agentName) in unreturned.sorted(by: { $0.key < $1.key }) {
+            guard let reading = await deps.backend.status(task, project: project) else { continue }
+            guard reading.status == "in_progress", reading.assignee == agentName else {
+                unreturned[task] = nil; continue
+            }
+            if await deps.backend.returnToOpen(task, project: project) {
+                unreturned[task] = nil
+                log(.released, task: task, detail: "given back after \(agentName) left the swarm on a need")
+            }
         }
     }
 
