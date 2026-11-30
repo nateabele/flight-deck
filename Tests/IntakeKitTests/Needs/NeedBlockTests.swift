@@ -38,6 +38,29 @@ final class NeedBlockTests: XCTestCase {
         XCTAssertNil(need?.probe)
     }
 
+    /// Final review M14: a kind that takes no probe keeps none in its `any_of` alternatives either.
+    func testAnyOfProbesOnSignoffAreDropped() throws {
+        let need = Need(kind: .signoff, source: .declared,
+                        anyOf: [NeedAlternative(label: "Legal", probe: .env("X")), NeedAlternative(label: "CEO")])
+        XCTAssertEqual(need.anyOf, [NeedAlternative(label: "Legal"), NeedAlternative(label: "CEO")])
+        let text = "```fd-need\n{\"kind\":\"approval\",\"source\":\"declared\",\"any_of\":[{\"label\":\"A\",\"probe\":{\"command\":\"true\"}}]}\n```"
+        XCTAssertEqual(NeedBlock.parse(in: text)?.anyOf, [NeedAlternative(label: "A")])
+        let credential = Need(kind: .credential, source: .declared, anyOf: [NeedAlternative(label: "Key", probe: .env("K"))])
+        XCTAssertEqual(credential.anyOf?.first?.probe, .env("K"), "a probe-taking kind keeps them")
+    }
+
+    /// Final review M13: the probes a click runs. One `any_of` alternative with none means the
+    /// person's word settles it, so there is nothing to run.
+    func testProbesToRun() {
+        XCTAssertEqual(Need(kind: .infra, source: .declared, probe: .env("A")).probesToRun, [.env("A")])
+        XCTAssertEqual(Need(kind: .infra, source: .declared,
+                            anyOf: [NeedAlternative(label: "a", probe: .env("A")), NeedAlternative(label: "b", probe: .env("B"))]).probesToRun,
+                       [.env("A"), .env("B")])
+        XCTAssertEqual(Need(kind: .infra, source: .declared,
+                            anyOf: [NeedAlternative(label: "a", probe: .env("A")), NeedAlternative(label: "b")]).probesToRun, [])
+        XCTAssertEqual(Need(kind: .approval, source: .declared).probesToRun, [])
+    }
+
     func testFirstFenceThatDecodesWins() {
         let text = "```fd-need\nnot json\n```\n\n```fd-need\n{\"kind\":\"infra\",\"source\":\"declared\"}\n```"
         XCTAssertEqual(NeedBlock.parse(in: text)?.kind, .infra)

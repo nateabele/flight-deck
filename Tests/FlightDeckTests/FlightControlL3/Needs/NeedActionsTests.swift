@@ -12,8 +12,12 @@ private final class BrRecorder: FlywheelProcessRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[String]] = []
     var exits: [String: Int32] = [:]
+    /// What `br list` prints; no tasks unless a test scripts some.
+    var list = #"{"issues":[]}"#
+    /// What `br show <id>` prints, by id; a show for any other id prints nothing.
+    var shows: [String: String] = [:]
     var calls: [[String]] { lock.withLock { _calls } }
-    var writes: [[String]] { calls.filter { $0.first != "list" } }
+    var writes: [[String]] { calls.filter { $0.first != "list" && $0.first != "show" } }
 
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
         let (out, _, code) = try await runCapturingStderr(exe, args, cwd: cwd)
@@ -22,7 +26,8 @@ private final class BrRecorder: FlywheelProcessRunner, @unchecked Sendable {
 
     func runCapturingStderr(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, stderr: String, exitCode: Int32) {
         lock.withLock { _calls.append(args) }
-        if args.first == "list" { return (#"{"issues":[]}"#, "", 0) }
+        if args.first == "list" { return (list, "", 0) }
+        if args.first == "show" { return (shows[args.dropFirst().first ?? ""] ?? "", "", 0) }
         let code = exits[args.first ?? ""] ?? 0
         return ("", code == 0 ? "" : "boom", code)
     }
@@ -61,7 +66,8 @@ final class NeedActionsTests: XCTestCase {
 
     /// An intake saved first, then a service that loads it (the service reads its store at init):
     /// released, or in review over need n1 (op 0), need n2 (op 1) and task t1 (op 2, needs n1).
-    private func setUp(_ br: BrRecorder, probe: Int32 = 0, state: IntakeState) throws -> (IntakeService, UUID, ProbeCommands) {
+    private func setUp(_ br: BrRecorder, probe: Int32 = 0, state: IntakeState,
+                       pools: [CapacityPool]? = nil) throws -> (IntakeService, UUID, ProbeCommands) {
         var i = Intake(projectPath: "/p", intent: "Do things")
         i.state = state
         i.recommended = .fullPlan
@@ -78,9 +84,9 @@ final class NeedActionsTests: XCTestCase {
                                 inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
         svc.needCommandRunner = commands
         let (work, team) = (work, team)
+        let pools = pools ?? [.hosted(id: "claude-a", label: "A", agent: .claude, accounts: [work.id, team.id])]
         svc.needProbeSetup = {
-            NeedProbeSetup(pools: [.hosted(id: "claude-a", label: "A", agent: .claude, accounts: [work.id, team.id])],
-                           accounts: [work, team], environment: { _ in ["SHELL": "/bin/fakesh"] })
+            NeedProbeSetup(pools: pools, accounts: [work, team], environment: { _ in ["SHELL": "/bin/fakesh"] })
         }
         return (svc, i.id, commands)
     }
@@ -155,6 +161,23 @@ final class NeedActionsTests: XCTestCase {
         XCTAssertEqual(commands.runs, 0)
         XCTAssertEqual(br.writes.first.map { Array($0.prefix(4)) }, ["close", "fd-9", "--reason", "met: Sam said yes"])
         XCTAssertNil(svc.lastProbe["fd-9"])
+    }
+
+    /// T7 (deferred): after release, a dependent's pinned execution block narrows the probe to
+    /// its own pool's accounts; the other pool's account never runs it.
+    func testPostReleasePinnedBlockNarrowsToItsPool() async throws {
+        let br = BrRecorder()
+        let block = ExecutionBlock(kind: "code", agent: .claude, model: "m", pool: "claude-a",
+                                   source: AssignmentSource(by: .rule, reason: "t", at: Date(timeIntervalSince1970: 0)), pinned: true)
+        let context = try ExecutionBlockCodec.encode(block, into: nil)
+        let row = try JSONSerialization.data(withJSONObject: ["issues": [["id": "fd-1", "agent_context": context]]])
+        br.list = String(decoding: row, as: UTF8.self)
+        let pools: [CapacityPool] = [.hosted(id: "claude-a", label: "A", agent: .claude, accounts: [work.id]),
+                                     .hosted(id: "claude-b", label: "B", agent: .claude, accounts: [team.id])]
+        let (svc, id, commands) = try setUp(br, state: .released, pools: pools)
+        let outcome = await svc.checkNeed(item("fd-9", blocks: ["fd-1"]), intake: id)
+        XCTAssertEqual(outcome?.results.map(\.account), ["Work"])
+        XCTAssertEqual(commands.runs, 1)
     }
 
     func testCheckAgainRecordsOutcomeWithoutWriting() async throws {

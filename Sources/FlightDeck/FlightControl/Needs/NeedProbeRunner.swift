@@ -27,24 +27,24 @@ final class NeedProbeRunner {
     private let environment: (AgentAccount) -> [String: String]
     private let now: () -> Date
 
-    /// `environment` is the account's shell-pane overlay (`PreferencesStore.sessionEnvironment`);
-    /// it is laid over this process's environment to make the child's complete one.
+    /// Probes are model-written POSIX shell. The user's login shell may be fish, which rejects
+    /// `if [ ]; then; fi`, `[[ ]]` and `for/do/done`, so `$SHELL` is never used.
+    static let shell = "/bin/zsh"
+
+    /// `environment` is the account's shell-pane overlay (`PreferencesStore.sessionEnvironment`).
+    /// It is laid over this process's environment, then the account's agent kind adds its own
+    /// (`AgentProfile.environment(base:account:)`), as a swarm agent's environment is built: for
+    /// claude that is the account's `settings.json` `env`; for codex, `CODEX_HOME`.
     init(runner: any CommandRunner, environment: @escaping (AgentAccount) -> [String: String],
          now: @escaping () -> Date) {
         self.runner = runner; self.environment = environment; self.now = now
     }
 
-    /// Nil when the need has no probe to run. `any_of` passes when some alternative passes on
+    /// Nil when the need has no probe to run (`Need.probesToRun`). `any_of` passes when some alternative passes on
     /// every account; otherwise the outcome shows the alternative that came closest.
     func run(_ need: Need, accounts: [AgentAccount], cwd: URL) async -> ProbeOutcome? {
-        let probes: [NeedProbe]
-        if let alternatives = need.anyOf?.compactMap(\.probe), !alternatives.isEmpty {
-            probes = alternatives
-        } else if let probe = need.probe {
-            probes = [probe]
-        } else {
-            return nil
-        }
+        let probes = need.probesToRun
+        guard !probes.isEmpty else { return nil }
         guard !accounts.isEmpty else {
             return ProbeOutcome(passed: false,
                                 results: [ProbeAccountResult(account: "no account", passed: false, output: "no account can run these tasks")],
@@ -76,14 +76,15 @@ final class NeedProbeRunner {
             script = command
             timeout = seconds
         }
-        let env = ProcessInfo.processInfo.environment.merging(environment(account)) { _, overlay in overlay }
-        let shell = ShellResolver.resolve(environment: env)
-        let (passed, output) = await execute(shell: shell, script: script, timeout: timeout, cwd: cwd, environment: env,
+        let base = ProcessInfo.processInfo.environment.merging(environment(account)) { _, overlay in overlay }
+        let env = AgentProfiles.profile(for: account.agent)
+            .environment(base: base, account: AgentAccountRef(id: account.id.uuidString, home: account.home))
+        let (passed, output) = await execute(shell: Self.shell, script: script, timeout: timeout, cwd: cwd, environment: env,
                                              failure: probe.isEnv ? "not set or empty" : nil)
         return ProbeAccountResult(account: account.displayName, passed: passed, output: Self.capped(SecretRedaction.redact(output)))
     }
 
-    /// The script is one argv element of `<shell> -lc`, never spliced into another string. A
+    /// The script is one argv element of `zsh -lc`, never spliced into another string. A
     /// timeout cancels the run; the runner's own guarded SIGTERM-then-SIGKILL ladder reaches the
     /// process group, so this class never signals a pid itself.
     private func execute(shell: String, script: String, timeout: Int, cwd: URL, environment: [String: String],
@@ -131,7 +132,6 @@ final class NeedProbeRunner {
 private extension NeedProbe {
     var isEnv: Bool { if case .env = self { true } else { false } }
 }
-
 
 /// Whether the watchdog fired, shared between the run and its watchdog.
 private final class TimeoutFlag: @unchecked Sendable {

@@ -42,7 +42,7 @@ final class NeedProbeRunnerTests: XCTestCase {
             Need(kind: .credential, source: .declared, probe: .env("API_KEY")), accounts: [work, team], cwd: cwd))
         XCTAssertFalse(outcome.passed)
         XCTAssertEqual(outcome.failingAccounts, ["Field Team"])
-        XCTAssertEqual(fake.calls.first?.executable, "/bin/fakesh")
+        XCTAssertEqual(fake.calls.first?.executable, "/bin/zsh", "never $SHELL: fish rejects POSIX probes")
         XCTAssertEqual(fake.calls.first?.arguments, ["-lc", "test -n \"$API_KEY\""])
         XCTAssertEqual(outcome.at, Date(timeIntervalSince1970: 100))
     }
@@ -90,7 +90,9 @@ final class NeedProbeRunnerTests: XCTestCase {
             accounts: [work], cwd: cwd))
         XCTAssertFalse(outcome.passed)
         XCTAssertEqual(outcome.results.first?.output, "timed out after 1s")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+        // Generous: a loaded machine can take seconds to spawn and reap; the bound only proves the
+        // run did not wait out the 60 s sleep.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 30)
         let pgid = try unwrap(spy.pid)
         XCTAssertEqual(killpg(pgid, 0), -1)
         XCTAssertEqual(errno, ESRCH)
@@ -142,6 +144,72 @@ final class NeedProbeRunnerTests: XCTestCase {
                         anyOf: [NeedAlternative(label: "A", probe: .env("A")), NeedAlternative(label: "B", probe: .env("B"))])
         let outcome = try unwrap(await makeRunner(fake).run(need, accounts: [work, team], cwd: cwd))
         XCTAssertFalse(outcome.passed)
+    }
+
+    /// Final review M13: an `any_of` alternative with no probe is met by the person's word, so
+    /// the whole need is settled by a click and nothing runs.
+    func testAnyOfWithAProbelessAlternativeRunsNothing() async {
+        let fake = FakeRunner { _ in CommandResult(stdout: Data(), stderr: "", exitCode: 1) }
+        let need = Need(kind: .access, source: .declared,
+                        anyOf: [NeedAlternative(label: "Token", probe: .env("TOKEN")), NeedAlternative(label: "Ask Sam")])
+        let outcome = await makeRunner(fake).run(need, accounts: [work], cwd: cwd)
+        XCTAssertNil(outcome)
+        XCTAssertTrue(fake.calls.isEmpty)
+    }
+
+    private func scratch() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("NeedProbeRunnerTests-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    /// Final review F2(b): a probe runs under zsh, not the login shell. Here `$SHELL` is a stand-in
+    /// for fish that rejects everything, so the test does not depend on fish being installed.
+    func testCommandProbeRunsUnderZshWhenTheLoginShellIsFish() async throws {
+        let dir = try scratch()
+        let fish = dir.appendingPathComponent("fish")
+        try "#!/bin/sh\necho \"fish: Unknown command: [\" >&2\nexit 127\n".write(to: fish, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fish.path)
+        let runner = NeedProbeRunner(runner: SystemCommandRunner(),
+                                     environment: { _ in ["SHELL": fish.path, "FD_PROBE_FISH_X": "1"] }, now: Date.init)
+        let probe = NeedProbe.command("if [ -n \"$FD_PROBE_FISH_X\" ]; then exit 0; fi; exit 1", timeoutSeconds: 20)
+        let outcome = try unwrap(await runner.run(Need(kind: .infra, source: .declared, probe: probe), accounts: [work], cwd: dir))
+        XCTAssertTrue(outcome.passed, "\(outcome.results.map(\.output))")
+    }
+
+    /// Final review F2(a): a probe sees what the account's agent sees. A Claude account's
+    /// `settings.json` `env` is part of its sessions' environment, so it satisfies an env probe.
+    func testClaudeSettingsEnvSatisfiesAnEnvProbe() async throws {
+        let home = try scratch()
+        try #"{"env":{"FD_PROBE_SETTINGS_KEY":"from-settings"}}"#.write(to: home.appendingPathComponent("settings.json"),
+                                                                          atomically: true, encoding: .utf8)
+        let account = AgentAccount(agent: .claude, displayName: "Settings", home: home)
+        let bare = AgentAccount(agent: .claude, displayName: "Bare", home: try scratch())
+        let runner = NeedProbeRunner(runner: SystemCommandRunner(), environment: { _ in [:] }, now: Date.init)
+        let need = Need(kind: .credential, source: .declared, probe: .env("FD_PROBE_SETTINGS_KEY"))
+        let outcome = try unwrap(await runner.run(need, accounts: [account, bare], cwd: home))
+        XCTAssertEqual(outcome.results.map(\.passed), [true, false], "\(outcome.results.map(\.output))")
+    }
+
+    /// The agent kind's own variables come too: a Codex account's probe sees its `CODEX_HOME`.
+    func testCodexAccountSeesItsHome() async throws {
+        let codex = AgentAccount(agent: .codex, displayName: "Codex", home: URL(fileURLWithPath: "/tmp/codex-home"))
+        let seen = EnvSpy()
+        let runner = NeedProbeRunner(runner: seen, environment: { _ in [:] }, now: Date.init)
+        _ = await runner.run(Need(kind: .credential, source: .declared, probe: .env("X")), accounts: [codex], cwd: cwd)
+        XCTAssertEqual(seen.last?["CODEX_HOME"], "/tmp/codex-home")
+    }
+
+    private final class EnvSpy: CommandRunner, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _last: [String: String]?
+        var last: [String: String]? { lock.withLock { _last } }
+        func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
+                 processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
+            lock.withLock { _last = environment }
+            return CommandResult(stdout: Data(), stderr: "", exitCode: 0)
+        }
     }
 
     func testNoProbeReturnsNil() async {

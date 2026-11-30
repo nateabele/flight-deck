@@ -102,10 +102,21 @@ public struct Need: Codable, Equatable, Sendable {
                 anyOf: [NeedAlternative]? = nil, met: NeedResolution? = nil) {
         self.kind = kind; self.source = source; self.evidence = evidence
         self.probe = kind.takesProbe ? probe : nil
-        self.anyOf = anyOf; self.met = met
+        self.anyOf = kind.takesProbe ? anyOf : anyOf?.map { NeedAlternative(label: $0.label) }
+        self.met = met
     }
 
     public var labels: [String] { ["need", "need:\(kind.rawValue)"] }
+
+    /// What Mark met and Check again run: the need's own probe, else every `any_of`
+    /// alternative's. Empty when a click alone settles it — no probe at all, or an `any_of`
+    /// alternative without one, which the person's word meets.
+    public var probesToRun: [NeedProbe] {
+        if let probe { return [probe] }
+        guard let anyOf, !anyOf.isEmpty else { return [] }
+        let probes = anyOf.compactMap(\.probe)
+        return probes.count == anyOf.count ? probes : []
+    }
 
     private enum CodingKeys: String, CodingKey {
         case kind, source, evidence, probe, met

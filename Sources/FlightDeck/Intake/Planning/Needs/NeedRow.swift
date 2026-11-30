@@ -199,7 +199,7 @@ struct NeedRow: View {
     private var buttons: some View {
         PillFlow(spacing: 8, lineSpacing: 6) {
             if resolvable { Button("Mark met") { Task { await perform { await actions.markMet(item) } } } }
-            if item.need.probe != nil || item.need.anyOf?.contains(where: { $0.probe != nil }) == true {
+            if !item.need.probesToRun.isEmpty {
                 Button("Check again") {
                     Task {
                         running = true
