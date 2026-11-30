@@ -96,6 +96,10 @@ final class SwarmService: ObservableObject {
     private weak var clock: WatchClock?
 
     private(set) var records: [String: SwarmRecord] = [:]
+    /// Project key → its open need beads, as of the last refresh. Read by the header and the
+    /// intake row, which must not read br themselves; refreshed when a swarm starts and in
+    /// `applyProjections` (the task set changed), never on a timer of its own.
+    private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
     private var controllers: [String: SwarmController] = [:]
     private var needsReconcile: Set<String> = []
     private var lastClockTick = Date.distantPast
@@ -140,8 +144,22 @@ final class SwarmService: ObservableObject {
         controllers[key] = controller
         store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)" + (autoCap ? " (auto)" : "")), swarm: record.id)
         persist(); publish()
-        track { await controller.tick() }
+        track { [weak self] in
+            await self?.refreshOpenNeeds(project: key)
+            await controller.tick()
+        }
         return record
+    }
+
+    /// The cached open need beads of a project (empty until the first refresh).
+    func openNeeds(forProject path: String) -> [OpenNeed] { cachedOpenNeeds[Self.key(path)] ?? [] }
+
+    /// Reads the project's open need beads once and publishes if they changed.
+    func refreshOpenNeeds(project key: String) async {
+        let needs = await backend.openNeeds(project: URL(fileURLWithPath: key, isDirectory: true))
+        guard cachedOpenNeeds[key] != needs else { return }
+        cachedOpenNeeds[key] = needs
+        publish()
     }
 
     @discardableResult func pause(project: String) -> Bool {
@@ -179,6 +197,7 @@ final class SwarmService: ObservableObject {
             guard let controller = controllers[key] else { continue }
             let inProgress = Set(projection.beadsByID.values.filter { $0.status == "in_progress" }.map(\.id))
             await controller.taskSetChanged(inProgress: inProgress)
+            await refreshOpenNeeds(project: key)
         }
     }
 

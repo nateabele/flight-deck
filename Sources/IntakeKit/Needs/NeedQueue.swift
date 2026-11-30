@@ -36,6 +36,21 @@ public enum NeedQueue {
 
     public static func unmetCount(_ items: [NeedItem]) -> Int { items.filter { !$0.isMet }.count }
 
+    /// Before release: the unmet needs the change set creates. Reads only the ops, so a list row
+    /// can ask it without building a `TaskSet` or touching the graph.
+    public static func waitingCount(changeSet: ChangeSet?) -> Int {
+        (changeSet?.ops ?? []).filter {
+            if case .createBead(let bead) = $0, let need = bead.need { need.met == nil } else { false }
+        }.count
+    }
+
+    /// After release: the project's open need beads (`SwarmBackend.openNeeds`) that are among the
+    /// intake's released ids. `OpenNeed` carries no dependents, so a need filed mid-run is not
+    /// counted until it is in the intake's id map.
+    public static func waitingCount(open: [OpenNeed], releasedIDs: Set<String>) -> Int {
+        open.filter { releasedIDs.contains($0.id) }.count
+    }
+
     private static func fromChangeSet(_ tasks: TaskSet) -> [NeedItem] {
         tasks.nodes.compactMap { node in
             guard let need = node.need, !node.isDropped else { return nil }

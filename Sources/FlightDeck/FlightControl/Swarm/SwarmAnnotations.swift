@@ -58,11 +58,15 @@ enum SwarmAnnotations {
             lastActive: activeAgo(lastActive, now: now))
     }
 
+    /// "2 needs waiting", "1 need waiting": the swarm header's and the intake row's chip text.
+    static func needsWaitingText(_ n: Int) -> String { n == 1 ? "1 need waiting" : "\(n) needs waiting" }
+
     /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
-    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil) -> SwarmHeaderSummary {
+    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0) -> SwarmHeaderSummary {
         let counts = "\(record.activeCount)/\(record.cap)"
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
+        if needsWaiting > 0 { parts.append(needsWaitingText(needsWaiting)) }
         if contested > 0 { parts.append("\(contested) contested") }
         if let eta {
             // Every task done is no time left, not "~5m left".
@@ -97,7 +101,8 @@ extension SwarmService {
         if case .intake(let id, _) = record.filter { snapshot = eta(id) }
         let contested = record.agents.filter { $0.state == .working || $0.state == .idle }
             .filter { isContested($0.session) }.count
-        return SwarmAnnotations.header(record, contested: contested, eta: snapshot)
+        return SwarmAnnotations.header(record, contested: contested, eta: snapshot,
+                                       needsWaiting: openNeeds(forProject: path).count)
     }
 }
 

@@ -35,6 +35,20 @@ final class NeedQueueTests: XCTestCase {
         XCTAssertEqual(NeedQueue.unmetCount(items), 1)
     }
 
+    func testWaitingCountOfAChangeSetCountsUnmetNeedCreates() {
+        let met = NeedResolution(reason: "pasted", at: at)
+        let cs = ChangeSet(graphObservedAt: at, ops: [task("a"), needOp("k1"), needOp("k2", met: met), needOp("k3")])
+        XCTAssertEqual(NeedQueue.waitingCount(changeSet: cs), 2)
+        XCTAssertEqual(NeedQueue.waitingCount(changeSet: nil), 0)
+    }
+
+    func testWaitingCountOfAReleasedIntakeIntersectsTheOpenNeedsWithItsIdMap() {
+        let open = [OpenNeed(id: "p-n1", title: "a", need: need), OpenNeed(id: "p-n2", title: "b", need: need),
+                    OpenNeed(id: "p-other", title: "c", need: need)]
+        XCTAssertEqual(NeedQueue.waitingCount(open: open, releasedIDs: ["p-n1", "p-n2", "p-t1"]), 2)
+        XCTAssertEqual(NeedQueue.waitingCount(open: [], releasedIDs: ["p-n1"]), 0)
+    }
+
     private func bead(_ id: String, status: String, labels: [String] = [], assignee: String? = nil,
                       description: String? = nil, closeReason: String? = nil) -> BeadSnapshot {
         BeadSnapshot(id: id, title: "bead \(id)", status: status, assignee: assignee, labels: labels,

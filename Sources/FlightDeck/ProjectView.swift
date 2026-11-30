@@ -321,6 +321,14 @@ struct ProjectView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: collapsed)
     }
 
+    /// The row chip's count, from data already in memory: the change set's unmet needs before
+    /// release, the swarm service's cached open need beads among the released ids after. No graph read.
+    private func needsWaiting(_ intake: Intake) -> Int {
+        guard let release = intake.release, !release.idMap.isEmpty else { return NeedQueue.waitingCount(changeSet: intake.changeSet) }
+        let open = store.swarmServiceIfBuilt?.openNeeds(forProject: projectPath) ?? []
+        return NeedQueue.waitingCount(open: open, releasedIDs: Set(release.idMap.values))
+    }
+
     private var expandedList: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(repo.displayName).font(.title3.weight(.semibold))
@@ -332,7 +340,8 @@ struct ProjectView: View {
                 ForEach(intakes) { intake in
                     IntakeRow(intake: intake, tape: intakeService.tapes[intake.id],
                               status: intakeService.displayStatus(intake),
-                              archived: intakeService.isArchived(intake.id))
+                              archived: intakeService.isArchived(intake.id),
+                              needsWaiting: needsWaiting(intake))
                         .tag(intake.id)
                         .accessibilityIdentifier("intake-row")
                         .contextMenu { planActions(intake.id) }

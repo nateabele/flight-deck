@@ -14,6 +14,8 @@ struct IntakeRow: View {
     /// Shown only under Show Archived: the row dims and carries an "Archived" badge, so an
     /// archived plan can't be mistaken for an active one.
     var archived = false
+    /// Needs only a person can provide that still block this intake's tasks; the chip is hidden at 0.
+    var needsWaiting = 0
 
     var body: some View {
         let title = IntakeTitle(intake: intake)
@@ -27,6 +29,14 @@ struct IntakeRow: View {
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .overlay(Capsule().strokeBorder(.secondary.opacity(0.6)))
                         .accessibilityIdentifier("intake-archived-badge")
+                }
+                if needsWaiting > 0 {
+                    Text(SwarmAnnotations.needsWaitingText(needsWaiting))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .overlay(Capsule().strokeBorder(.orange.opacity(0.6)))
+                        .accessibilityIdentifier("intake-needs-waiting")
                 }
             }
             // A hierarchical style, not `Color.secondary`: it follows the selected row's
