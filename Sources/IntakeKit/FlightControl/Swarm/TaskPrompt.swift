@@ -17,7 +17,21 @@ public enum TaskPrompt {
         Kinds: choice (pick one of options), multi (any of options), check (a yes/no the person \
         confirms, such as "I sent the request"), text (a short value), longText (a paragraph). \
         Give each field a short, specific label. Never ask for a password, API key or token as a \
-        field: ask the person to set it where you need it, with a check field.
+        field: use the need form below.
+        """
+
+    /// How to mark an outside input (`NeedSignal`): the controller files it as a need, gives the
+    /// task back and frees the slot. A decision is not a need, so `approval` is not offered.
+    /// Part of the instructions, so it is never cut.
+    public static let needRules = """
+        Read `br comments <id>` first: an earlier attempt may have left notes. \
+        If you cannot go on without something only a person can provide, write one line \
+        BLOCKED: need <kind>: <what you need>, then stop. Kinds: credential (key, token, login), \
+        infra (a service or environment), access (a permission), outbound (a message someone must \
+        send), signoff (a sign-off someone must give). A decision or question for the maintainer \
+        is a plain BLOCKED: question, not a need. To add a check, put an fd-blocked block after \
+        the line: {"need":{"kind":"infra","what":"Staging database","probe":{"command":"pg_isready","timeout_s":10}}} \
+        (a probe may also be {"env":"NAME"}). Commit the work you have finished before you write a need.
         """
 
     public static func text(for task: TaskDetail) -> String {
@@ -27,6 +41,7 @@ public enum TaskPrompt {
             When the acceptance criteria hold and your work is committed, run `br close \(task.id)`.
             If you are blocked, say so in one line that starts with BLOCKED:, then stop.
             \(blockerFormRules)
+            \(needRules)
             """
         var description = clean(task.description).trimmingCharacters(in: .whitespacesAndNewlines)
         var acceptance = clean(task.acceptance).trimmingCharacters(in: .whitespacesAndNewlines)

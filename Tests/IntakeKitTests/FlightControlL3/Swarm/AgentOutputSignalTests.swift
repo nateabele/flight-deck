@@ -60,6 +60,49 @@ final class AgentOutputSignalTests: XCTestCase {
         XCTAssertEqual(AgentOutputScan.signals(line: "BLOCKED:", record: codex), [.blocked("waiting on a.swift")])
     }
 
+    private func assistant(_ text: String) throws -> (line: String, record: [String: Any]) {
+        let record: [String: Any] = ["type": "assistant", "message": ["content": [["type": "text", "text": text]]]]
+        return (String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self), record)
+    }
+
+    func testNeedLineEmitsNeed() throws {
+        let said = try assistant("Stopping.\nBLOCKED: need credential: OpenAI test API key")
+        XCTAssertEqual(AgentOutputScan.signals(line: said.line, record: said.record),
+                       [.blocked("need credential: OpenAI test API key"),
+                        .need(NeedSignal(kind: .credential, what: "OpenAI test API key", probe: nil))])
+        let cased = try assistant("BLOCKED: Need Infra:  a staging database \nmore")
+        XCTAssertTrue(AgentOutputScan.signals(line: cased.line, record: cased.record)
+            .contains(.need(NeedSignal(kind: .infra, what: "a staging database", probe: nil))))
+        let unknown = try assistant("BLOCKED: need decision: which retention?")
+        XCTAssertTrue(AgentOutputScan.signals(line: unknown.line, record: unknown.record)
+            .contains(.need(NeedSignal(kind: .approval, what: "which retention?", probe: nil))))
+        let empty = try assistant("BLOCKED: need credential:   ")
+        XCTAssertEqual(AgentOutputScan.signals(line: empty.line, record: empty.record), [.blocked("need credential:")])
+    }
+
+    func testNeedJSONEmitsProbe() throws {
+        let text = "BLOCKED: need infra: staging db\n```fd-blocked\n{\"need\":{\"kind\":\"infra\",\"what\":\"Staging database\",\"probe\":{\"command\":\"pg_isready\",\"timeout_s\":5}}}\n```"
+        let said = try assistant(text)
+        let signals = AgentOutputScan.signals(line: said.line, record: said.record)
+        XCTAssertEqual(signals.filter { if case .need = $0 { true } else { false } },
+                       [.need(NeedSignal(kind: .infra, what: "Staging database", probe: .command("pg_isready", timeoutSeconds: 5)))],
+                       "one need, the JSON's, since it can carry a probe")
+        XCTAssertTrue(signals.contains(.blocked("need infra: staging db")))
+    }
+
+    func testPlainBlockedHasNoNeed() throws {
+        let said = try assistant("BLOCKED: should retention be 1 year or 7?\n```fd-blocked\n{\"fields\":[{\"label\":\"Retention\",\"kind\":\"text\"}]}\n```")
+        let signals = AgentOutputScan.signals(line: said.line, record: said.record)
+        XCTAssertFalse(signals.contains { if case .need = $0 { true } else { false } })
+        let sentence = try assistant("BLOCKED: need to know which retention applies")
+        XCTAssertEqual(AgentOutputScan.signals(line: sentence.line, record: sentence.record), [.blocked("need to know which retention applies")])
+    }
+
+    func testNeedInUserRecordIgnored() throws {
+        let prompt = try object(#"{"type":"user","message":{"content":"BLOCKED: need credential: OpenAI test API key"}}"#)
+        XCTAssertEqual(AgentOutputScan.signals(line: "BLOCKED:", record: prompt), [])
+    }
+
     func testALineWithoutAMarkerIsNotParsed() throws {
         XCTAssertEqual(AgentOutputScan.signals(line: #"{"type":"assistant"}"#, record: ["type": "assistant"]), [])
     }

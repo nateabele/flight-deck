@@ -7,7 +7,9 @@ import Foundation
 /// not parse, still blocks the task: the card then offers only a free-text reply.
 public struct BlockerForm: Codable, Equatable, Sendable {
     public var fields: [BlockerField]
-    public init(fields: [BlockerField]) { self.fields = fields }
+    /// The outside input the same block declares, when it does (`parseNeed`).
+    public var need: NeedSignal?
+    public init(fields: [BlockerField], need: NeedSignal? = nil) { self.fields = fields; self.need = need }
 
     public static let fenceInfo = "fd-blocked"
     /// Caps on what one agent message can put on a card.
@@ -24,14 +26,14 @@ public struct BlockerForm: Codable, Equatable, Sendable {
                   let raw = try? JSONDecoder().decode(RawForm.self, from: data) else { continue }
             var used = Set<String>()
             var fields: [BlockerField] = []
-            for (index, field) in raw.fields.prefix(maxFields).enumerated() {
+            for (index, field) in (raw.fields ?? []).prefix(maxFields).enumerated() {
                 guard let made = field.field(index: index) else { continue }
                 var id = made.id
                 while used.contains(id) { id += "_" }
                 used.insert(id)
                 fields.append(BlockerField(id: id, label: made.label, kind: made.kind, options: made.options))
             }
-            if !fields.isEmpty { return BlockerForm(fields: fields) }
+            if !fields.isEmpty { return BlockerForm(fields: fields, need: raw.need?.signal) }
         }
         return nil
     }
@@ -67,8 +69,36 @@ public struct BlockerForm: Codable, Equatable, Sendable {
         return out
     }
 
+    /// The first `fd-blocked` block in `text` that carries a usable `need` object, fields or not.
+    public static func parseNeed(in text: String) -> NeedSignal? {
+        for body in fenceBodies(in: text) {
+            if let data = body.data(using: .utf8), let raw = try? JSONDecoder().decode(RawForm.self, from: data),
+               let need = raw.need?.signal { return need }
+        }
+        return nil
+    }
+
     private struct RawForm: Decodable {
-        var fields: [RawField]
+        var fields: [RawField]?
+        var need: RawNeed?
+    }
+
+    /// `{"kind":"infra","what":"…","probe":{…}}`. A probe that does not decode is no probe.
+    private struct RawNeed: Decodable {
+        var kind: String?
+        var what: String?
+        var probe: NeedProbe?
+
+        private enum CodingKeys: String, CodingKey { case kind, what, probe }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+            what = try? c.decodeIfPresent(String.self, forKey: .what)
+            probe = (try? c.decodeIfPresent(NeedProbe.self, forKey: .probe)) ?? nil
+        }
+
+        var signal: NeedSignal? { NeedSignal.make(kind: kind ?? "", what: what ?? "", probe: probe) }
     }
 
     private struct RawField: Decodable {

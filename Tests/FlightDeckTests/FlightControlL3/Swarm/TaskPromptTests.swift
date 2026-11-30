@@ -22,7 +22,37 @@ final class TaskPromptTests: XCTestCase {
             Reserve the files you will edit with Agent Mail before you edit them.
             When the acceptance criteria hold and your work is committed, run `br close fd-3x9`.
             If you are blocked, say so in one line that starts with BLOCKED:, then stop.
-            """ + "\n" + TaskPrompt.blockerFormRules)
+            """ + "\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules)
+    }
+
+    func testPromptDescribesNeedForm() throws {
+        let rules = TaskPrompt.needRules
+        XCTAssertFalse(rules.contains("\n"), "one paragraph")
+        for kind in ["credential", "infra", "access", "outbound", "signoff"] { XCTAssertTrue(rules.contains(kind), kind) }
+        XCTAssertFalse(rules.contains("approval"), "approval is the fallback, not something an agent picks")
+        XCTAssertTrue(rules.contains("BLOCKED: need <kind>: <what you need>"))
+        XCTAssertTrue(rules.contains("Commit the work you have finished before you write a need."))
+        XCTAssertTrue(rules.contains("Read `br comments <id>` first: an earlier attempt may have left notes."))
+        XCTAssertTrue(rules.contains("plain BLOCKED: question"))
+        XCTAssertLessThanOrEqual(rules.split(separator: " ").count, 140)
+        XCTAssertTrue(TaskPrompt.blockerFormRules.contains("need form"), "the password line points to the need form")
+        // The form the prompt shows parses to a need, line and JSON alike.
+        let line = try XCTUnwrap(AgentOutputScan.blockedLines(in: "BLOCKED: need credential: OpenAI test API key").first)
+        XCTAssertEqual(NeedSignal.parse(blocked: line), NeedSignal(kind: .credential, what: "OpenAI test API key"))
+        let start = try XCTUnwrap(rules.range(of: "{\"need\""))
+        let end = try XCTUnwrap(rules.range(of: "}}}", range: start.upperBound..<rules.endIndex))
+        let need = BlockerForm.parseNeed(in: "```fd-blocked\n\(rules[start.lowerBound..<end.upperBound])\n```")
+        XCTAssertEqual(need?.kind, .infra)
+        XCTAssertNotNil(need?.probe)
+    }
+
+    func testPromptStillWithinBudget() {
+        let long = String(repeating: "word ", count: 4_000)
+        let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: long, acceptance: long,
+                                                   status: "open", assignee: nil))
+        XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
+        XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.hasSuffix(TaskPrompt.needRules), "the need rules are instructions: never cut")
     }
 
     /// The card's form (`BlockerForm`) parses exactly the shape the rules show the agent.
@@ -61,6 +91,6 @@ final class TaskPromptTests: XCTestCase {
         XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
         XCTAssertNil(PromptText.rejection(for: text))
         XCTAssertTrue(text.contains("run `br show fd-1` for the rest"))
-        XCTAssertTrue(text.hasSuffix("If you are blocked, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules))
+        XCTAssertTrue(text.hasSuffix("If you are blocked, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules))
     }
 }

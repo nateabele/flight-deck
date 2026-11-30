@@ -14,6 +14,32 @@ public struct GuardBlock: Codable, Equatable, Sendable {
     }
 }
 
+/// An outside input the agent cannot go on without: `BLOCKED: need <kind>: <what>`, or an
+/// `fd-blocked` block with a `need` object.
+public struct NeedSignal: Codable, Equatable, Sendable {
+    public var kind: NeedKind
+    public var what: String
+    public var probe: NeedProbe?
+    public init(kind: NeedKind, what: String, probe: NeedProbe? = nil) { self.kind = kind; self.what = what; self.probe = probe }
+
+    /// An unknown kind is an `approval`; an empty `what` is no need. A probe is kept only for a
+    /// kind that takes one.
+    static func make(kind: String, what: String, probe: NeedProbe?) -> NeedSignal? {
+        let what = BlockerForm.oneLine(what)
+        guard !what.isEmpty else { return nil }
+        let kind = NeedKind(rawValue: kind.trimmingCharacters(in: .whitespaces).lowercased()) ?? .approval
+        return NeedSignal(kind: kind, what: what, probe: kind.takesProbe ? probe : nil)
+    }
+
+    /// The need in the text after `BLOCKED:`: `need <kind>: <what>`, any case.
+    public static func parse(blocked rest: String) -> NeedSignal? {
+        guard let match = rest.range(of: #"^need\s+([A-Za-z]+)\s*:(.*)$"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let parts = rest[match].dropFirst(4).split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        return make(kind: String(parts[0]), what: String(parts[1]), probe: nil)
+    }
+}
+
 public enum AgentOutputSignal: Equatable, Sendable {
     case guardBlock(GuardBlock)
     /// The text after `BLOCKED:` in a line the agent wrote (the task prompt asks for exactly that).
@@ -21,6 +47,9 @@ public enum AgentOutputSignal: Equatable, Sendable {
     /// The `fd-blocked` form in the same message as a `BLOCKED:` line; always right after its
     /// `.blocked`, which clears any earlier form.
     case blockerForm(BlockerForm)
+    /// The block is an outside input, not a question: always after its `.blocked`. The controller
+    /// files it as a need and frees the slot.
+    case need(NeedSignal)
     /// The agent wrote words with no `BLOCKED:` line: whatever it said blocked it, it has gone
     /// on past it. The same rule the relaunch seed applies (`lastBlock`).
     case spoke
@@ -50,6 +79,11 @@ public enum AgentOutputScan {
                 let lines = blockedLines(in: text)
                 for blocked in lines where !out.contains(.blocked(blocked)) { out.append(.blocked(blocked)) }
                 if !lines.isEmpty, let form = BlockerForm.parse(in: text), !out.contains(.blockerForm(form)) { out.append(.blockerForm(form)) }
+                // The JSON wins over the line: it can carry a probe.
+                if !lines.isEmpty, let need = BlockerForm.parseNeed(in: text) ?? lines.lazy.compactMap(NeedSignal.parse(blocked:)).first,
+                   !out.contains(.need(need)) {
+                    out.append(.need(need))
+                }
             }
         }
         return out

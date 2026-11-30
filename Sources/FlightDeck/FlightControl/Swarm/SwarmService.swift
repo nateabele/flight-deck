@@ -331,12 +331,13 @@ extension SwarmService {
             switch signal {
             case .guardBlock(let block): current.guardBlock = block; current.guardBlockAt = now()
             case .blocked(let text):
-                current.blocked = text; current.blockedAt = now(); current.blockerForm = nil
+                current.blocked = text; current.blockedAt = now(); current.blockerForm = nil; current.need = nil
                 blockEpoch[session, default: 0] += 1
             case .blockerForm(let form): current.blockerForm = form
+            case .need(let need): current.need = need
             case .spoke:
                 guard current.blocked != nil else { continue }
-                current.blocked = nil; current.blockedAt = nil; current.blockerForm = nil
+                current.blocked = nil; current.blockedAt = nil; current.blockerForm = nil; current.need = nil
                 blockEpoch[session, default: 0] += 1
             }
         }
@@ -362,6 +363,7 @@ extension SwarmService {
         signals[session]?.blocked = nil
         signals[session]?.blockedAt = nil
         signals[session]?.blockerForm = nil
+        signals[session]?.need = nil
         blockEpoch[session, default: 0] += 1
         publish()
     }

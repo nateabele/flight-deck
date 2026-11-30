@@ -20,10 +20,12 @@ public struct SessionSignals: Equatable, Sendable {
     public var blockedAt: Date?
     /// The `fd-blocked` form that came with `blocked`; nil when its message had none.
     public var blockerForm: BlockerForm?
+    /// The outside input that `blocked` names, when it is a need and not a question.
+    public var need: NeedSignal?
     public init(guardBlock: GuardBlock? = nil, guardBlockAt: Date? = nil, blocked: String? = nil, blockedAt: Date? = nil,
-                blockerForm: BlockerForm? = nil) {
+                blockerForm: BlockerForm? = nil, need: NeedSignal? = nil) {
         self.guardBlock = guardBlock; self.guardBlockAt = guardBlockAt; self.blocked = blocked; self.blockedAt = blockedAt
-        self.blockerForm = blockerForm
+        self.blockerForm = blockerForm; self.need = need
     }
 }
 
