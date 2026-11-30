@@ -6,14 +6,15 @@ import SwiftUI
 struct NeedActions {
     typealias Result = IntakeService.NeedActionResult
     var open: (String) -> Void
-    var markMet: (NeedItem) async -> Result
+    /// The optional note says how it was met; it reaches the tasks the need blocks.
+    var markMet: (NeedItem, String?) async -> Result
     var check: (NeedItem) async -> ProbeOutcome?
     var notNeeded: (NeedItem, String) async -> Result
     var merge: (NeedItem, NeedItem) async -> Result
     var addNote: (NeedItem, String) async -> Result
 
     /// Does nothing; for renders.
-    static let inert = NeedActions(open: { _ in }, markMet: { _ in .met }, check: { _ in nil },
+    static let inert = NeedActions(open: { _ in }, markMet: { _, _ in .met }, check: { _ in nil },
                                    notNeeded: { _, _ in .met }, merge: { _, _ in .met }, addNote: { _, _ in .met })
 }
 
@@ -82,6 +83,11 @@ struct NeedRow: View {
     @State private var running = false
     @State private var message: String?
     @State private var sheet: NoteSheet.Kind?
+    /// A probe need's optional Mark met note; a need with no probe asks for it in a sheet.
+    @State private var metNote = ""
+
+    /// Whether Mark met runs a probe (one click) or is the person's word (a note sheet).
+    private var probed: Bool { !item.need.probesToRun.isEmpty }
 
     private var probes: [(label: String?, probe: NeedProbe)] {
         if let probe = item.need.probe { return [(nil, probe)] }
@@ -114,6 +120,12 @@ struct NeedRow: View {
             ForEach(Array(probes.enumerated()), id: \.offset) { _, entry in probeText(entry.label, entry.probe) }
             if let outcome { resultView(outcome) }
             if let message { Text(message).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if resolvable, probed {
+                TextField("Note for Mark met (optional)", text: $metNote)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("need-met-note")
+            }
             buttons
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -122,6 +134,7 @@ struct NeedRow: View {
                 switch kind {
                 case .notNeeded: await perform { await actions.notNeeded(item, text) }
                 case .note: await perform { await actions.addNote(item, text) }
+                case .met: await perform { await actions.markMet(item, text.isEmpty ? nil : text) }
                 }
             }
         }
@@ -198,8 +211,16 @@ struct NeedRow: View {
 
     private var buttons: some View {
         PillFlow(spacing: 8, lineSpacing: 6) {
-            if resolvable { Button("Mark met") { Task { await perform { await actions.markMet(item) } } } }
-            if !item.need.probesToRun.isEmpty {
+            if resolvable, probed {
+                Button("Mark met") {
+                    Task {
+                        let note = metNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if await perform({ await actions.markMet(item, note.isEmpty ? nil : note) }) == .met { metNote = "" }
+                    }
+                }
+            }
+            if resolvable, !probed { Button("Mark met…") { sheet = .met } }
+            if probed {
                 Button("Check again") {
                     Task {
                         running = true
@@ -228,14 +249,14 @@ struct NeedRow: View {
 
     /// Runs an action with the row's buttons off, and shows what went wrong. A probe that failed
     /// shows through the last result above, so it adds no message of its own.
-    private func perform(_ action: () async -> NeedActions.Result) async {
+    @discardableResult
+    private func perform(_ action: () async -> NeedActions.Result) async -> NeedActions.Result {
         running = true
         defer { running = false }
         message = nil
-        switch await action() {
-        case .met, .probeFailed: break
-        case .failed(let text): message = text
-        }
+        let result = await action()
+        if case .failed(let text) = result { message = text }
+        return result
     }
 }
 
@@ -257,10 +278,11 @@ struct NeedMetRow: View {
     }
 }
 
-/// The small sheet behind Not needed… (a reason is required) and Add note….
+/// The small sheet behind Not needed… (a reason is required), Add note… and a probe-less
+/// need's Mark met… (the note is optional).
 struct NoteSheet: View {
     enum Kind: String, Identifiable {
-        case notNeeded, note
+        case notNeeded, note, met
         var id: String { rawValue }
     }
 
@@ -270,8 +292,20 @@ struct NoteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
 
-    private var prompt: String { kind == .notNeeded ? "Why isn't this needed?" : "Note" }
-    private var confirm: String { kind == .notNeeded ? "Not Needed" : "Add Note" }
+    private var prompt: String {
+        switch kind {
+        case .notNeeded: "Why isn't this needed?"
+        case .note: "Note"
+        case .met: "How was it met? (optional)"
+        }
+    }
+    private var confirm: String {
+        switch kind {
+        case .notNeeded: "Not Needed"
+        case .note: "Add Note"
+        case .met: "Mark Met"
+        }
+    }
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -289,7 +323,7 @@ struct NoteSheet: View {
                     Task { await submit(reason) }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(trimmed.isEmpty)
+                .disabled(kind != .met && trimmed.isEmpty)
             }
         }
         .padding(16)

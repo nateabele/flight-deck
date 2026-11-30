@@ -542,7 +542,7 @@ struct IntakeDetailView: View {
                 taskFocus.focus = taskFocus.tasks?.nodes.first { $0.taskID == task || $0.id == task }?.id ?? task
                 showInspector(.task)
             },
-            markMet: { await service.markNeedMet($0, intake: id, note: nil) },
+            markMet: { await service.markNeedMet($0, intake: id, note: $1) },
             check: { await service.checkNeed($0, intake: id) },
             notNeeded: { await service.markNeedNotNeeded($0, intake: id, reason: $1) },
             merge: { await service.mergeNeed($0, into: $1, intake: id) },

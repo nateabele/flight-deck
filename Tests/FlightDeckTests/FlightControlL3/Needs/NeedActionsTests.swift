@@ -12,6 +12,8 @@ private final class BrRecorder: FlywheelProcessRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[String]] = []
     var exits: [String: Int32] = [:]
+    /// A `comments add` on this id exits 1.
+    var failComment: String?
     /// What `br list` prints; no tasks unless a test scripts some.
     var list = #"{"issues":[]}"#
     /// What `br show <id>` prints, by id; a show for any other id prints nothing.
@@ -28,7 +30,7 @@ private final class BrRecorder: FlywheelProcessRunner, @unchecked Sendable {
         lock.withLock { _calls.append(args) }
         if args.first == "list" { return (list, "", 0) }
         if args.first == "show" { return (shows[args.dropFirst().first ?? ""] ?? "", "", 0) }
-        let code = exits[args.first ?? ""] ?? 0
+        let code = Array(args.prefix(3)) == ["comments", "add", failComment ?? "-"] ? 1 : exits[args.first ?? ""] ?? 0
         return ("", code == 0 ? "" : "boom", code)
     }
 }
@@ -237,11 +239,65 @@ final class NeedActionsTests: XCTestCase {
 
     }
 
+    /// Final review F3: a note after release reaches the tasks that wait on the need too, so the
+    /// next agent to pick one up reads it.
+    func testNoteAfterReleaseReachesEachDependent() async throws {
+        let br = BrRecorder()
+        let (svc, id, _) = try released(br)
+        let result = await svc.addNeedNote(item("fd-9", blocks: ["fd-1", "fd-2"]), intake: id, note: "asked Sam")
+        XCTAssertEqual(result, .met)
+        XCTAssertEqual(br.writes.map { Array($0.prefix(4)) }, [
+            ["comments", "add", "fd-9", "asked Sam"],
+            ["comments", "add", "fd-1", "Note on need fd-9 (Key): asked Sam"],
+            ["comments", "add", "fd-2", "Note on need fd-9 (Key): asked Sam"],
+        ])
+    }
+
+    func testNoteThatMissesADependentSaysSo() async throws {
+        let br = BrRecorder()
+        let (svc, id, _) = try released(br)
+        br.failComment = "fd-2"
+        let result = await svc.addNeedNote(item("fd-9", blocks: ["fd-1", "fd-2"]), intake: id, note: "asked Sam")
+        guard case .failed(let message) = result else { return XCTFail("\(result)") }
+        XCTAssertTrue(message.contains("fd-2"), message)
+        XCTAssertEqual(br.writes.count, 3, "every dependent is still tried")
+    }
+
     func testNoteAppendsToDescriptionBeforeRelease() async throws {
         let (svc, id, _) = try setUp(BrRecorder(), state: .review)
         let result = await svc.addNeedNote(item("new:n1", opIndex: 0), intake: id, note: "asked Sam")
         XCTAssertEqual(result, .met)
         guard case .createBead(let bead)? = svc.reviewOps(id).first else { return XCTFail("not a create") }
-        XCTAssertEqual(bead.description, "d\n\nasked Sam")
+        XCTAssertEqual(bead.description, "d\n\nNote: asked Sam")
+    }
+
+    /// Final review F3: Mark met folds the need's notes (its comments, and any added to its
+    /// description before release) into each dependent's "met" comment, with the click's own note.
+    func testMarkMetFoldsNotesIntoDependentComments() async throws {
+        let br = BrRecorder()
+        let description = NeedBlock.appending(Need(kind: .approval, source: .declared),
+                                              to: "Legal must approve.\n\nNote: Sam is out until Monday")
+        let show: [[String: Any]] = [["id": "fd-9", "description": description,
+                                      "comments": [["id": 1, "text": "asked Sam"], ["id": 2, "text": "Sam said yes"]]]]
+        br.shows["fd-9"] = String(decoding: try JSONSerialization.data(withJSONObject: show), as: UTF8.self)
+        let (svc, id, _) = try released(br)
+        let approval = Need(kind: .approval, source: .declared)
+        let result = await svc.markNeedMet(item("fd-9", need: approval, blocks: ["fd-1"]), intake: id, note: "approved in #legal")
+        XCTAssertEqual(result, .met)
+        XCTAssertEqual(br.writes.map { Array($0.prefix(4)) }, [
+            ["close", "fd-9", "--reason", "met: approved in #legal"],
+            ["comments", "add", "fd-1",
+             "Need fd-9 met: approved in #legal\n\nNotes on the need:\n- Sam is out until Monday\n- asked Sam\n- Sam said yes"],
+        ])
+    }
+
+    /// A probe need's optional note rides along with the probe's result.
+    func testMarkMetProbeNeedKeepsTheNote() async throws {
+        let br = BrRecorder()
+        let (svc, id, _) = try released(br)
+        let result = await svc.markNeedMet(item("fd-9", blocks: ["fd-1"]), intake: id, note: "rotated today")
+        XCTAssertEqual(result, .met)
+        XCTAssertEqual(br.writes.first.map { Array($0.prefix(4)) },
+                       ["close", "fd-9", "--reason", "probe passed: Work, Field Team; rotated today"])
     }
 }
