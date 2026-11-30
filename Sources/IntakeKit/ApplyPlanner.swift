@@ -8,6 +8,8 @@ public enum ApplyStep: Equatable, Sendable {
     case recheck(id: String, pre: Precondition?)
     case update(id: String, set: FieldSet)
     case reopen(id: String, reason: String)
+    /// Closes a bead after its edges are written: a need that was already met when released.
+    case close(id: BeadRef, reason: String)
 }
 
 public enum ApplyPlanner {
@@ -26,7 +28,7 @@ public enum ApplyPlanner {
 
         let ops = v.changeSet.ops.enumerated().filter { !skipping.contains($0.offset) }
         var creates: [ApplyStep] = [], edges: [ApplyStep] = [], edits: [ApplyStep] = []
-        var reopens: [ApplyStep] = [], held: [ApplyStep] = []
+        var reopens: [ApplyStep] = [], closes: [ApplyStep] = [], held: [ApplyStep] = []
         // What a held edge's recheck may demand of its `from` bead. Held edges run LAST, after
         // every edit and reopen: an edit leaves status and assignee alone, so its `pre` still
         // describes the bead then; a reopen does not — it has just set the bead open itself,
@@ -44,7 +46,9 @@ public enum ApplyPlanner {
         }
         for (i, op) in ops {
             switch op {
-            case .createBead(let b): creates.append(.create(b))
+            case .createBead(let b):
+                creates.append(.create(b))
+                if let met = b.need?.met { closes.append(.close(id: .new(b.tempId), reason: met.reason)) }
             case .followUp(let t, let of, let title, let d, _, let minutes):
                 creates.append(.create(NewBead(tempId: t, title: title, description: d, estimateMinutes: minutes)))
                 edges.append(.depend(dependent: .new(t), dependency: .existing(of), kind: .related))
@@ -63,6 +67,8 @@ public enum ApplyPlanner {
             case .reopen(let id, let r, let p): reopens += [.recheck(id: id, pre: p), .reopen(id: id, reason: r)]
             }
         }
-        return creates + edges + edits + reopens + held
+        // Closes run after held edges too: a need's own edge ("task blocked by need") has an
+        // existing `from`, so it is held, and a met need is closed only once every edge is written.
+        return creates + edges + edits + reopens + held + closes
     }
 }

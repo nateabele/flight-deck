@@ -99,7 +99,7 @@ public struct ShadowGraph: Sendable {
                                  kind: kind, dbPath: dbPath, cwd: dir)
             case .update(let id, let set):
                 try await update(id, set: set, dbPath: dbPath, cwd: dir)
-            case .recheck, .reopen:
+            case .recheck, .reopen, .close:
                 // The shadow is a one-shot snapshot with no concurrent writer to race, so
                 // `recheck`'s precondition guard has nothing to protect against here; `reopen`
                 // changes status, which `bv`'s ready-set/critical-path metrics do care about,

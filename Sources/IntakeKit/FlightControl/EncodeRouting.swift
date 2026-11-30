@@ -24,7 +24,8 @@ public enum EncodeRouting {
                              catalogs: AdapterCatalogs, now: Date) -> Outcome {
         var outcome = Outcome()
         for step in steps {
-            guard case .create(let bead) = step else { continue }
+            // A need bead is for a person, not an agent: it gets no routing block.
+            guard case .create(let bead) = step, !bead.isNeed else { continue }
             let (kind, classified) = classify(bead, project: project, registry: registry, now: now, proposed: &outcome.proposed)
             let assignment = router.assign(kind: kind, project: project, catalogs: catalogs, now: now)
             // `Assignment.isUnroutable` is the contract's one test for "no route" (deviation 5).

@@ -71,13 +71,19 @@ struct BeadWriter {
         let description = describe(step)
         switch step {
         case .create(let bead):
+            var description = FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug)
+            if let need = bead.need { description = NeedBlock.appending(need, to: description) }
             var args = ["create", "--title", bead.title, "-t", bead.type, "-p", String(bead.priority),
-                        "--description", FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug)]
+                        "--description", description]
+            // A met need is closed by its own step once its edges exist, so it is created deferred too.
+            if bead.isNeed { args += ["--status", "deferred"] }
             // `--acceptance` here, `--acceptance-criteria` on `.update` below — both spellings
             // verified live against `br 0.6.0 --help` (create's is a documented alias); this
             // is not a mismatch to "fix".
             if let acceptance = bead.acceptance { args += ["--acceptance", acceptance] }
-            if !bead.labels.isEmpty { args += ["-l", bead.labels.joined(separator: ",")] }
+            var labels = bead.labels
+            for label in bead.need?.labels ?? [] where !labels.contains(label) { labels.append(label) }
+            if !labels.isEmpty { args += ["-l", labels.joined(separator: ",")] }
             // L3-R §4: the routed execution block, plus the plan architecture entries the task
             // cites (`ArchReferences`, `flight_deck.architecture`). A new task has no other
             // `agent_context` to keep, so these two are the whole value.
@@ -136,6 +142,15 @@ struct BeadWriter {
             case .success: return .ok
             }
 
+        case .close(let id, let reason):
+            guard let beadID = resolve(id, idMap: idMap) else {
+                return .failed("\(description): unresolved temp id \(id.wireValue)")
+            }
+            switch await exec(["close", beadID, "--reason", reason, "--actor", actor], description: description, project: project) {
+            case .failure(let error): return .failed(error.message)
+            case .success: return .ok
+            }
+
         case .recheck(let id, let pre):
             // Read-only, so no `--actor` — matches `IntakeGraphReader`, which never writes.
             switch await exec(["show", id, "--json"], description: description, project: project) {
@@ -170,6 +185,7 @@ struct BeadWriter {
         case .depend(let dependent, let dependency, _): "dep add \(dependent.wireValue) \(dependency.wireValue)"
         case .update(let id, _): "update \(id)"
         case .reopen(let id, _): "reopen \(id)"
+        case .close(let id, _): "close \(id.wireValue)"
         case .recheck(let id, _): "recheck \(id)"
         }
     }

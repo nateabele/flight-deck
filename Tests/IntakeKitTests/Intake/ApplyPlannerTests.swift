@@ -34,6 +34,21 @@ final class ApplyPlannerTests: XCTestCase {
         XCTAssertEqual(ApplyPlanner.plan(v, skipping: []).first,
                        .create(NewBead(tempId: "n1", title: "f", description: "fd", estimateMinutes: 15)))
     }
+    func testMetNeedClosesAfterEdges() throws {
+        let g = GraphSnapshot(beads: ["b1": BeadSnapshot(id: "b1", title: "t", status: "open")])
+        let met = NeedResolution(reason: "probe passed: FOO set", at: .init(timeIntervalSince1970: 0))
+        let need = Need(kind: .credential, source: .declared, met: met)
+        let cs = ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [
+            .createBead(NewBead(tempId: "t", title: "need", description: "d", need: need)),
+            .addEdge(from: .existing("b1"), to: .new("t"), kind: .blocks),
+        ])
+        let v = try ChangeSetValidator.validate(cs, against: g).get()
+        let steps = ApplyPlanner.plan(v, skipping: [])
+        XCTAssertEqual(steps.last, .close(id: .new("t"), reason: "probe passed: FOO set"))
+        let close = try XCTUnwrap(steps.firstIndex { if case .close = $0 { true } else { false } })
+        let depend = try XCTUnwrap(steps.firstIndex { if case .depend = $0 { true } else { false } })
+        XCTAssertLessThan(depend, close)
+    }
     func testSkippedOpsAreOmitted() throws {
         let g = GraphSnapshot(beads: ["b1": BeadSnapshot(id: "b1", title: "t", status: "open")])
         let cs = ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [

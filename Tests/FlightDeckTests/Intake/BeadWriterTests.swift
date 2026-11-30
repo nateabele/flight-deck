@@ -101,6 +101,31 @@ final class BeadWriterTests: XCTestCase {
         XCTAssertEqual(r.calls[1], ["br", "comments", "add", "b1",
                                      "Reopened by Flight Deck intake: needs more work", "--actor", "flightdeck-intake:X"])
     }
+    func testNeedCreateArgs() async throws {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let need = Need(kind: .credential, source: .declared)
+        let bead = NewBead(tempId: "n1", title: "Need", description: "prose", labels: ["need", "extra"], need: need)
+        let out = await w.apply([.create(bead)], project: "/p")
+        XCTAssertNil(out.error)
+        let args = r.calls[0]
+        let status = try XCTUnwrap(args.firstIndex(of: "--status"))
+        XCTAssertEqual(args[status + 1], "deferred")
+        let labels = try XCTUnwrap(args.firstIndex(of: "-l"))
+        XCTAssertEqual(args[labels + 1], "need,extra,need:credential")
+        let description = try XCTUnwrap(args.firstIndex(of: "--description"))
+        XCTAssertTrue(args[description + 1].hasPrefix("prose"))
+        XCTAssertTrue(args[description + 1].trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("```"))
+        XCTAssertTrue(args[description + 1].contains("```fd-need"))
+        XCTAssertFalse(args.contains("--agent-context"))
+    }
+    func testCloseStep() async {
+        let r = RecordingRunner(replies: ["br close": ("", 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let out = await w.apply([.close(id: .existing("b9"), reason: "probe passed: FOO set")], project: "/p")
+        XCTAssertNil(out.error); XCTAssertEqual(out.applied, 1)
+        XCTAssertEqual(r.calls[0], ["br", "close", "b9", "--reason", "probe passed: FOO set", "--actor", "a"])
+    }
     /// `FlywheelProcessRunner` discards stderr, so a failure with empty stdout (a real
     /// possibility — `br` sometimes writes only to stderr) must still name what happened.
     /// Without the exit code in the message, this case degrades to `"reopen b1: "` — the
