@@ -272,8 +272,31 @@ public enum Triage {
           `[]` drops them. Set them only as a visuals list below says.
         - `archRefs`: the same for the plan's architecture entries; set them only as an
           architecture list below says, otherwise null.
+
+        \(needRulesText)
         """ + kindsRulesText(kinds)
     }
+
+    /// The declare rules for human needs (needs spec §2), part of `changeSetRulesText` so every
+    /// change-set round carries them. A need is a `createTask` with `need` set; the task depends
+    /// on it through the same `from` depends on `to` edge every other dependency uses.
+    public static let needRulesText = """
+        Human needs — inputs only a person can provide:
+        - For every task, ask what it needs from outside the repo and your own tools: a
+          credential, infra, access, an approval, an outbound message, or a sign-off.
+          Declare each one as a need: a `createTask` op with `need` set (`kind`, `source: declared`, and `probe`
+          or `any_of` when a machine check exists). A need's own fields are `title` (an imperative
+          saying what to provide), `description` (why it is needed and how to satisfy it), and
+          `need`. Never put `need` on an ordinary task.
+        - Link each task to its need with `addEdge` `from: <task>`, `to: "new:<needTempId>"`,
+          `kind: blocks`: the task depends on the need. Reuse one need for every task that wants
+          the same input, and reuse an existing need instead of declaring a duplicate.
+        - `approval`, `outbound`, and `signoff` needs get no probe. For a credential, prefer an
+          `env` probe. Use `any_of` when either of several inputs would do.
+        - When only an end-to-end or sign-off criterion needs the outside input, split the task:
+          the agent-doable part becomes its own task with no need, and the part that needs the
+          input depends on the need.
+        """
 
     /// What a finished task takes, as a clause: this project's measured median when `calibration`
     /// has one, else the built-in default (`EstimateScale.typicalMinutes`, `usualMinutes`).

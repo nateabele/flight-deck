@@ -793,9 +793,33 @@ public enum RoundPrompts {
 
         \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
+        \(needsAuditBlock)
+
         \(patchReturn)
         """)
     }
+
+    /// The needs audit (needs spec §3), folded into polish and fresh-eyes so it runs even when
+    /// fresh-eyes-and-dedup is off. It reads every task and patches in the needs nobody declared.
+    public static let needsAuditBlock = """
+        Needs audit — also read every task's title, description, acceptance, labels, and owner \
+        lines for human needs nobody declared, and patch them in:
+        - A need is something your environment cannot provide and you may not do yourself: \
+        secrets you don't have, money-spending infra, accounts, messages to outside parties, \
+        and human judgment. These are never needs: reading more code, running tests, or \
+        anything an agent can do with the repo and its own tools.
+        - Look closely at: an owner line naming a human role, an `external-dependency` label, \
+        a real, live, or deployed service, a test API key, someone who signs off or does a \
+        security review, "in writing" or "sent to", named instance types or regions, and \
+        Business or Enterprise accounts.
+        - Add each missing need as a `createTask` with `need` set, `source: inferred`, and \
+        `evidence` that is the exact text implying it: quote the task text verbatim. Link \
+        each task to it with `addEdge` `from: <task>`, `to: "new:<needTempId>"`, `kind: blocks`. Use \
+        `any_of` for "X or Y" inputs.
+        - Link a task to an existing need instead of adding a duplicate, and merge two needs \
+        that ask for the same input. Remove a declared need only when it plainly isn't one, \
+        and give the reason.
+        """
 
     public static func freshEyes(_ c: RoundContext, planFile: String, changeSetFile: String,
                                   analytics: ShadowAnalytics? = nil) -> String {
@@ -813,6 +837,8 @@ public enum RoundPrompts {
 
         \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
+        \(needsAuditBlock)
+
         \(patchReturn)
         """)
     }
@@ -829,9 +855,17 @@ public enum RoundPrompts {
 
         \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds, calibration: c.calibration))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
+        \(needsMergeLine)
+
         \(patchReturn)
         """)
     }
+
+    /// Dedup's one need rule: a shared need is one bead, so duplicates collapse like any task.
+    public static let needsMergeLine = """
+        Needs are tasks too: merge needs that ask for the same input into one, and point every \
+        task that depended on a duplicate at the survivor.
+        """
 
     /// The Revise round (spec §7.5): one patch round on the tasks the reviewer sent back, with the
     /// note. `base` is the review checkpoint's change set — the one `changeSetFile` numbers — so

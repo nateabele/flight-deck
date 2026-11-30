@@ -430,6 +430,29 @@ final class RoundPromptsTests: XCTestCase {
         XCTAssertTrue(p.contains("Never lose a feature"))
     }
 
+    func testEncodeCarriesNeedRules() {
+        let p = RoundPrompts.encode(context(), planFile: "/i/plan.md")
+        XCTAssertTrue(p.contains("Declare each one as a need"))
+        XCTAssertTrue(p.contains("split the task"))
+    }
+
+    func testPolishAndFreshEyesCarryAudit() {
+        let c = context()
+        let prompts = [
+            RoundPrompts.polish(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", round: 1),
+            RoundPrompts.freshEyes(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json"),
+        ]
+        for p in prompts {
+            XCTAssertTrue(p.contains("quote the task text"))
+            XCTAssertTrue(p.contains("never needs: reading more code, running tests"))
+        }
+    }
+
+    func testDedupMergesNeeds() {
+        XCTAssertTrue(RoundPrompts.dedup(context(), changeSetFile: "/i/cs.json")
+            .contains("merge needs that ask for the same input"))
+    }
+
     /// Every change-set round copies `pre` out of the graph, so each must be told where it is.
     func testChangeSetPromptsNameTheGraphFile() {
         let c = context()
