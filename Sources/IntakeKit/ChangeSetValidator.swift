@@ -5,6 +5,13 @@ public enum ValidationError: Equatable, Sendable {
     case selfEdge(String), cycle, missingDelivery(String), preconditionMismatch(String)
     /// An op's `estimateMinutes` is outside `ChangeSetValidator.estimateRange`. `op` is the op's index.
     case estimateOutOfRange(op: Int, minutes: Int)
+    /// A `blocks` edge from a need to a task: backwards, since the task depends on the need.
+    /// Refs are wire values (`new:n1`, `fd-9`).
+    case needEdgeBackwards(need: String, task: String)
+    /// A need made to depend on another need; a need depends on nothing.
+    case needDependsOnNeed(need: String, on: String)
+    /// An `inferred` or `blocked` need with no evidence. `tempId` is the need's.
+    case needWithoutEvidence(String)
 }
 public struct ValidationErrors: Error, Equatable, Sendable { public let errors: [ValidationError] }
 
@@ -23,6 +30,12 @@ extension ValidationError {
         case .preconditionMismatch(let id): "the `pre` for `\(id)` does not match its current status and assignee in the graph"
         case .estimateOutOfRange(let op, let minutes):
             "op \(op) has estimateMinutes \(minutes), which is outside \(ChangeSetValidator.estimateRange.lowerBound) to \(ChangeSetValidator.estimateRange.upperBound); give whole minutes in that range, or null"
+        case .needEdgeBackwards(let need, let task):
+            "an addEdge of kind blocks goes from the need `\(need)` to `\(task)`, which is backwards: the task depends on the need, so write `from: \"\(task)\"`, `to: \"\(need)\"`"
+        case .needDependsOnNeed(let need, let on):
+            "an addEdge of kind blocks makes the need `\(need)` depend on the need `\(on)`; a need depends on nothing, so remove it or merge the two needs"
+        case .needWithoutEvidence(let t):
+            "the need tempId `\(t)` has source inferred or blocked but no `evidence`; quote the exact task text that implies it"
         }
     }
     /// The same failure for the human, when the corrected change set fails too (spec §11): in
@@ -38,6 +51,9 @@ extension ValidationError {
         case .missingDelivery(let id): "\(id) is in progress, so its edit needs a rating for how to tell its holder"
         case .preconditionMismatch(let id): "\(id)'s status or holder doesn't match the task graph"
         case .estimateOutOfRange(_, let minutes): "a task's time estimate of \(minutes) minutes is out of range"
+        case .needEdgeBackwards: "a need was made to wait on the task that needs it"
+        case .needDependsOnNeed: "a need was made to wait on another need"
+        case .needWithoutEvidence: "a need the planner found has no quote saying why it is needed"
         }
     }
 }
@@ -86,6 +102,19 @@ public enum ChangeSetValidator {
             case .new(let t): if !temps.contains(t) { errors.append(.undefinedTempId(t)) }
             }
         }
+        // Needs: the new ones by tempId and the graph's (labeled `need`). An op an earlier round
+        // accepted unchanged is not held to the need rules, as with estimates: a plan saved before
+        // they existed must not be stuck correcting edges no round wrote.
+        let newNeeds = Set(cs.ops.compactMap { op -> String? in
+            if case .createBead(let b) = op, b.need != nil { b.tempId } else { nil }
+        })
+        func isNeed(_ ref: BeadRef) -> Bool {
+            switch ref {
+            case .new(let t): newNeeds.contains(t)
+            case .existing(let id): graph.beads[id]?.labels.contains("need") ?? false
+            }
+        }
+        func written(_ i: Int) -> Bool { !(accepted?.ops.contains(cs.ops[i]) ?? false) }
         var held = Set<Int>()
         var ops = cs.ops
         var warnings: [String] = []
@@ -99,6 +128,10 @@ public enum ChangeSetValidator {
             switch op {
             case .createBead(var bead):
                 checkEstimate(bead.estimateMinutes, op: i)
+                if let need = bead.need, need.source != .declared, written(i),
+                   need.evidence?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                    errors.append(.needWithoutEvidence(bead.tempId))
+                }
                 // A ref to a visual the plan no longer has, or to a state its visual lacks, is
                 // dropped with a warning, never a failure (V4 final review, A-I2, A-M5): a block
                 // removed after encode must not block release or pause polish.
@@ -135,6 +168,10 @@ public enum ChangeSetValidator {
                 if from == to { errors.append(.selfEdge(from.wireValue)) }
                 if case .existing = from, case .new = to { held.insert(i) }
                 if kind != .related { blocking.append((from.wireValue, to.wireValue)) }
+                if kind == .blocks, isNeed(from), written(i) {
+                    errors.append(isNeed(to) ? .needDependsOnNeed(need: from.wireValue, on: to.wireValue)
+                                             : .needEdgeBackwards(need: from.wireValue, task: to.wireValue))
+                }
             case .editBead(let id, let set, let pre, let delivery):
                 check(.existing(id))
                 checkEstimate(set.estimateMinutes, op: i)

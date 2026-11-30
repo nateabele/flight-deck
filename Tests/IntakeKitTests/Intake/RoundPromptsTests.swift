@@ -448,6 +448,18 @@ final class RoundPromptsTests: XCTestCase {
         }
     }
 
+    /// T4 (deferred): every prompt that links a task to a need names the edge's direction, the task
+    /// as `from` and the need as `to`, since a backwards edge would block the need on its task.
+    func testNeedEdgesAreFromTheTask() {
+        let c = context()
+        let edge = "`addEdge` `from: <task>`, `to: \"new:<needTempId>\"`"
+        XCTAssertTrue(Triage.needRulesText.contains(edge))
+        XCTAssertTrue(RoundPrompts.needsAuditBlock.contains(edge))
+        XCTAssertTrue(RoundPrompts.encode(c, planFile: "/i/plan.md").contains(edge))
+        XCTAssertTrue(RoundPrompts.polish(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", round: 1).contains(edge))
+        XCTAssertTrue(RoundPrompts.freshEyes(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json").contains(edge))
+    }
+
     func testDedupMergesNeeds() {
         XCTAssertTrue(RoundPrompts.dedup(context(), changeSetFile: "/i/cs.json")
             .contains("merge needs that ask for the same input"))

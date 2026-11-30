@@ -83,6 +83,55 @@ final class ChangeSetValidatorTests: XCTestCase {
         XCTAssert(errors.contains(where: { if case .missingDelivery("b2") = $0 { true } else { false } }))
         XCTAssert(errors.contains(where: { if case .preconditionMismatch("b2") = $0 { true } else { false } }))
     }
+    // MARK: - Needs (final review F5): the round's own retry corrects these.
+
+    private func need(_ t: String, source: NeedSource = .declared, evidence: String? = nil) -> ChangeOp {
+        .createBead(NewBead(tempId: t, title: t, description: t, need: Need(kind: .credential, source: source, evidence: evidence)))
+    }
+    private var needGraph: GraphSnapshot {
+        var g = graph
+        g.beads["bn"] = BeadSnapshot(id: "bn", title: "key", status: "deferred", labels: ["need", "need:credential"])
+        return g
+    }
+
+    func testATaskDependingOnANeedIsValid() throws {
+        let cs = ChangeSet(graphObservedAt: t0, ops: [need("n1"), new("t1"),
+            .addEdge(from: .new("t1"), to: .new("n1"), kind: .blocks),
+            .addEdge(from: .existing("b1"), to: .existing("bn"), kind: .blocks)])
+        XCTAssertEqual(ChangeSetValidator.validate(cs, against: needGraph).failureErrors, [])
+    }
+
+    func testABackwardsNeedEdgeIsRefused() {
+        let cs = ChangeSet(graphObservedAt: t0, ops: [need("n1"), new("t1"),
+            .addEdge(from: .new("n1"), to: .new("t1"), kind: .blocks),
+            .addEdge(from: .existing("bn"), to: .existing("b1"), kind: .blocks)])
+        let errors = ChangeSetValidator.validate(cs, against: needGraph).failureErrors
+        XCTAssertEqual(errors, [.needEdgeBackwards(need: "new:n1", task: "new:t1"), .needEdgeBackwards(need: "bn", task: "b1")])
+        XCTAssertTrue(errors[0].message.contains("`from: \"new:t1\"`, `to: \"new:n1\"`"), errors[0].message)
+    }
+
+    func testANeedDependingOnANeedIsRefused() {
+        let cs = ChangeSet(graphObservedAt: t0, ops: [need("n1"), need("n2"),
+            .addEdge(from: .new("n1"), to: .new("n2"), kind: .blocks)])
+        XCTAssertEqual(ChangeSetValidator.validate(cs, against: graph).failureErrors, [.needDependsOnNeed(need: "new:n1", on: "new:n2")])
+    }
+
+    func testARelatedEdgeFromANeedIsFine() {
+        let cs = ChangeSet(graphObservedAt: t0, ops: [need("n1"), new("t1"),
+            .addEdge(from: .new("n1"), to: .new("t1"), kind: .related)])
+        XCTAssertEqual(ChangeSetValidator.validate(cs, against: graph).failureErrors, [])
+    }
+
+    func testAnInferredOrBlockedNeedNeedsEvidence() {
+        let cs = ChangeSet(graphObservedAt: t0, ops: [
+            need("n1", source: .inferred), need("n2", source: .blocked, evidence: "  "),
+            need("n3", source: .inferred, evidence: "uses S3"), need("n4")])
+        let errors = ChangeSetValidator.validate(cs, against: graph).failureErrors
+        XCTAssertEqual(errors, [.needWithoutEvidence("n1"), .needWithoutEvidence("n2")])
+        XCTAssertTrue(errors[0].message.contains("evidence"))
+        XCTAssertFalse(errors[0].userMessage.contains("tempId"))
+    }
+
     func testMatchingPreconditionIsValid() throws {
         // Agent wrote pre: in_progress for b2, which matches the graph, and provided a delivery rating
         let cs = ChangeSet(graphObservedAt: t0, ops: [
