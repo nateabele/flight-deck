@@ -108,4 +108,57 @@ final class BrSwarmBackendTests: XCTestCase {
         _ = await BrSwarmBackend(runner: fake).releaseReservations(agent: "BlueLake", project: project)
         XCTAssertEqual(fake.argv.last, ["am", "file_reservations", "release", "/tmp/p", "BlueLake"])
     }
+
+    func testCreateNeedArgv() async throws {
+        let fake = MultiRunner()
+        fake.responses["br create --title"] = (#"{"id":"p-n1","title":"OpenAI key","status":"deferred"}"#, 0)
+        let need = Need(kind: .credential, source: .blocked, evidence: "no key", probe: .env("OPENAI_API_KEY"))
+        let id = await BrSwarmBackend(runner: fake).createNeed(title: "OpenAI key", description: "Filed by swarm agent BlueLake on task p-1.",
+                                                              need: need, project: project)
+        XCTAssertEqual(id, "p-n1")
+        let argv = try XCTUnwrap(fake.argv.last)
+        let description = NeedBlock.appending(need, to: "Filed by swarm agent BlueLake on task p-1.")
+        XCTAssertEqual(argv, ["br", "create", "--title", "OpenAI key", "-t", "task", "--status", "deferred",
+                              "-l", "need,need:credential", "--description", description, "--actor", "flight-deck", "--json"])
+        XCTAssertEqual(NeedBlock.parse(in: description), need, "the need reads back from the description")
+
+        fake.responses["br create --title"] = ("boom", 1)
+        let failed = await BrSwarmBackend(runner: fake).createNeed(title: "x", description: "", need: need, project: project)
+        XCTAssertNil(failed)
+    }
+
+    func testOpenNeedsReadsDeferredNeedBeads() async {
+        let fake = MultiRunner()
+        let block = NeedBlock.appending(Need(kind: .infra, source: .declared), to: "Staging")
+        let list = try! JSONSerialization.data(withJSONObject: ["issues": [
+            ["id": "p-n1", "title": "Staging database", "description": block, "status": "deferred"],
+            ["id": "p-n2", "title": "No block", "description": "plain", "status": "deferred"]]])
+        fake.responses["br list --status"] = (String(decoding: list, as: UTF8.self), 0)
+        let needs = await BrSwarmBackend(runner: fake).openNeeds(project: project)
+        XCTAssertEqual(needs, [OpenNeed(id: "p-n1", title: "Staging database", need: Need(kind: .infra, source: .declared))])
+        XCTAssertEqual(fake.argv.last, ["br", "list", "--status", "deferred", "-l", "need", "--json"])
+    }
+
+    func testDependencyAndCommentArgv() async {
+        let fake = MultiRunner()
+        fake.responses["br dep add"] = ("Dependency already exists: p-1 → p-n1", 0)
+        fake.responses["br comments add"] = ("", 0)
+        let backend = BrSwarmBackend(runner: fake)
+        let linked = await backend.addDependency("p-1", on: "p-n1", project: project)
+        XCTAssertTrue(linked, "an edge br already has is linked")
+        XCTAssertEqual(fake.argv.last, ["br", "dep", "add", "p-1", "p-n1", "--type", "blocks", "--actor", "flight-deck"])
+        let commented = await backend.comment("p-1", "Blocked on p-n1: no key", project: project)
+        XCTAssertTrue(commented)
+        XCTAssertEqual(fake.argv.last, ["br", "comments", "add", "p-1", "Blocked on p-n1: no key", "--actor", "flight-deck"])
+    }
+
+    func testDirtyPaths() async {
+        let fake = MultiRunner()
+        fake.responses["git status --porcelain"] = (" M Sources/A.swift\n?? notes.txt\nR  Old.swift -> New.swift\n", 0)
+        let paths = await BrSwarmBackend(runner: fake).dirtyPaths(project: project)
+        XCTAssertEqual(paths, ["Sources/A.swift", "notes.txt", "New.swift"])
+        XCTAssertEqual(fake.argv.last, ["git", "status", "--porcelain"])
+        let none = await BrSwarmBackend(runner: MultiRunner()).dirtyPaths(project: project)
+        XCTAssertEqual(none, [], "git that fails lists nothing")
+    }
 }

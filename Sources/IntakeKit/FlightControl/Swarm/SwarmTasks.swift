@@ -44,6 +44,21 @@ public struct ReadyRow: Equatable, Sendable {
     public init(id: String, title: String, priority: Int) { self.id = id; self.title = title; self.priority = priority }
 }
 
+/// An unmet need bead (`deferred`, label `need`) a blocked agent's task can be linked to.
+public struct OpenNeed: Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var need: Need
+    public init(id: String, title: String, need: Need) { self.id = id; self.title = title; self.need = need }
+
+    /// The same need as `signal`: the same probe (both set), or the same title, ignoring case.
+    public func matches(_ signal: NeedSignal) -> Bool {
+        if let probe = signal.probe, need.probe == probe { return true }
+        let norm = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return norm(title) == norm(signal.what)
+    }
+}
+
 public enum SwarmTaskDecoding {
     private static func json(_ data: Data) -> Any? { try? JSONSerialization.jsonObject(with: data) }
 
@@ -87,6 +102,16 @@ public enum SwarmTaskDecoding {
             if let id = row["id"] as? String, let ctx = row["agent_context"] as? String { out[id] = ctx }
         }
         return out
+    }
+
+    /// `br list --status deferred -l need --json`: the rows whose description holds a usable
+    /// `fd-need` block. A row without one is not a need the swarm can link to.
+    public static func openNeeds(_ data: Data) -> [OpenNeed]? {
+        rows(data)?.compactMap { row in
+            guard let id = row["id"] as? String,
+                  let need = NeedBlock.parse(in: row["description"] as? String ?? "") else { return nil }
+            return OpenNeed(id: id, title: row["title"] as? String ?? id, need: need)
+        }
     }
 
     public static func detail(_ data: Data) -> TaskDetail? {

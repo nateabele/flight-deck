@@ -42,7 +42,10 @@ enum SwarmAnnotations {
         case .starting: marker = "starting"
         case .idle: marker = agent.marker ?? agent.lastTask.map { "done \($0)" } ?? "waiting"
         case .handedOff: marker = "handed off →"
-        case .done: marker = agent.marker == "tab closed" ? nil : "done"
+        case .done:
+            // An agent released on a need (spec §6) keeps its tab so its transcript can be read.
+            if let note = agent.marker, note.hasPrefix("blocked on ") { marker = "released: \(note)" }
+            else { marker = agent.marker == "tab closed" ? nil : "done" }
         }
         let meter: Double?
         switch headroom?.state {

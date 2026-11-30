@@ -231,6 +231,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case launch, claim, conflict, spawn, spawnFailed, reuse, resetFailed, prompt, stuck
         case close, reopen, released, handoff, spill, pause, resume, drain, stop, error, reestimate
+        /// An agent's turn ended on a need: the task now depends on it and the agent left the swarm.
+        case need
     }
     public var at: Date
     public var kind: Kind

@@ -41,6 +41,16 @@ final class FakeSwarmBackend: SwarmBackend {
     private(set) var released: [String] = []
     private(set) var written: [WriteCall] = []
     private(set) var estimates: [(String, Int)] = []
+    /// Need beads `openNeeds` lists; a created need is not added (a test scripts what br holds).
+    var needs: [OpenNeed] = []
+    var createNeedFails = false
+    var depFails = false
+    var dirty: [String] = []
+    struct CreatedNeed: Equatable { let id: String; let title: String; let description: String; let need: Need }
+    struct DepCall: Equatable { let dependent: String; let dependency: String }
+    private(set) var createdNeeds: [CreatedNeed] = []
+    private(set) var deps: [DepCall] = []
+    private(set) var comments: [(id: String, text: String)] = []
 
     init(log: SwarmCallLog) { self.log = log }
 
@@ -80,6 +90,22 @@ final class FakeSwarmBackend: SwarmBackend {
         if estimateFails.contains(id) { return false }
         estimates.append((id, minutes)); return true
     }
+    func openNeeds(project: URL) async -> [OpenNeed] { needs }
+    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+        if createNeedFails { return nil }
+        let id = "need-\(createdNeeds.count + 1)"
+        createdNeeds.append(CreatedNeed(id: id, title: title, description: description, need: need)); log.add("create-need \(id)")
+        return id
+    }
+    func addDependency(_ dependent: String, on dependency: String, project: URL) async -> Bool {
+        if depFails { return false }
+        deps.append(DepCall(dependent: dependent, dependency: dependency)); log.add("dep \(dependent) \(dependency)")
+        return true
+    }
+    func comment(_ id: String, _ text: String, project: URL) async -> Bool {
+        comments.append((id, text)); log.add("comment \(id)"); return true
+    }
+    func dirtyPaths(project: URL) async -> [String] { dirty }
 }
 
 /// The spawner as a script. With nothing scripted, a creation succeeds as `Agent<n>`.

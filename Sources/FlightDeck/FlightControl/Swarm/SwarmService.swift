@@ -349,14 +349,26 @@ extension SwarmService {
     /// The tab's agent changed activity. A move to busy is a new turn: whatever it said it was
     /// blocked on, it is working again, and an old block the relaunch read has not found yet is
     /// past too. Any other move matters only to a blocked agent, whose card shows once it is idle.
+    /// A turn that ended on a need (spec §6) is handed to the swarm's controller, once: the need
+    /// is cleared as it goes, and the block stays, so a release that fails leaves the card.
     func agentActivityChanged(_ session: UUID, busy: Bool) {
         if busy {
             blockEpoch[session, default: 0] += 1
             seeded.insert(session)
             if signals[session]?.blocked != nil { clearBlock(session) }
         } else if signals[session]?.blocked != nil {
+            releaseForNeed(session)
             publish()
         }
+    }
+
+    /// The scan only emits a need for the message's last `BLOCKED:` line, and a later block
+    /// clears it, so a stored need always names the stored block.
+    private func releaseForNeed(_ session: UUID) {
+        guard let need = signals[session]?.need, let summary = signals[session]?.blocked,
+              let (record, _) = agentRecord(session), let controller = controller(forProject: record.project) else { return }
+        signals[session]?.need = nil
+        track { await controller.releaseForNeed(session: session, signal: need, summary: summary) }
     }
 
     private func clearBlock(_ session: UUID) {

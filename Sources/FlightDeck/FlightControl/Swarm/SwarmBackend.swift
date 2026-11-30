@@ -16,6 +16,15 @@ protocol SwarmBackend: AnyObject {
     func releaseReservations(agent: String, project: URL) async -> Bool
     /// Minutes of wall-clock work for one agent, from claim to close (`br update --estimate`).
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool
+    /// Unmet need beads a blocked agent's task may be linked to instead of filing a duplicate.
+    func openNeeds(project: URL) async -> [OpenNeed]
+    /// A deferred need bead with `description` then the need's `fd-need` block; its id, or nil.
+    func createNeed(title: String, description: String, need: Need, project: URL) async -> String?
+    /// `dependent` waits on `dependency` (a `blocks` edge). An edge that already exists is success.
+    func addDependency(_ dependent: String, on dependency: String, project: URL) async -> Bool
+    func comment(_ id: String, _ text: String, project: URL) async -> Bool
+    /// Every path `git status --porcelain` lists in the project's checkout.
+    func dirtyPaths(project: URL) async -> [String]
 }
 
 /// `br`/`am` through the same `FlywheelProcessRunner` seam Observe and release use. Every call
@@ -26,9 +35,12 @@ final class BrSwarmBackend: SwarmBackend {
     private let runner: FlywheelProcessRunner
     private let brPath: String
     private let amPath: String
+    private let gitPath: String
+    /// Who br records for the swarm's own writes, as `returnToOpen` names it.
+    private let actor = "flight-deck"
 
-    init(runner: FlywheelProcessRunner, brPath: String = "br", amPath: String = "am") {
-        self.runner = runner; self.brPath = brPath; self.amPath = amPath
+    init(runner: FlywheelProcessRunner, brPath: String = "br", amPath: String = "am", gitPath: String = "git") {
+        self.runner = runner; self.brPath = brPath; self.amPath = amPath; self.gitPath = gitPath
     }
 
     private func run(_ exe: String, _ args: [String], _ project: URL) async -> (stdout: String, exitCode: Int32)? {
@@ -90,5 +102,41 @@ final class BrSwarmBackend: SwarmBackend {
 
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool {
         await run(brPath, ["update", id, "--estimate", "\(minutes)"], project)?.exitCode == 0
+    }
+
+    /// A failed read is no open needs: the worst case is a duplicate need, which the Needs
+    /// inspector merges.
+    func openNeeds(project: URL) async -> [OpenNeed] {
+        guard let out = await run(brPath, ["list", "--status", "deferred", "-l", "need", "--json"], project),
+              out.exitCode == 0 else { return [] }
+        return SwarmTaskDecoding.openNeeds(Data(out.stdout.utf8)) ?? []
+    }
+
+    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+        let args = ["create", "--title", title, "-t", "task", "--status", "deferred",
+                    "-l", need.labels.joined(separator: ","),
+                    "--description", NeedBlock.appending(need, to: description), "--actor", actor, "--json"]
+        guard let out = await run(brPath, args, project), out.exitCode == 0 else { return nil }
+        return SwarmTaskDecoding.detail(Data(out.stdout.utf8))?.id
+    }
+
+    /// br exits 0 and prints "Dependency already exists" for an edge it has (probed).
+    func addDependency(_ dependent: String, on dependency: String, project: URL) async -> Bool {
+        guard let out = await run(brPath, ["dep", "add", dependent, dependency, "--type", EdgeKind.blocks.rawValue,
+                                           "--actor", actor], project) else { return false }
+        return out.exitCode == 0 || out.stdout.contains("Dependency already exists")
+    }
+
+    func comment(_ id: String, _ text: String, project: URL) async -> Bool {
+        await run(brPath, ["comments", "add", id, text, "--actor", actor], project)?.exitCode == 0
+    }
+
+    func dirtyPaths(project: URL) async -> [String] {
+        guard let out = await run(gitPath, ["status", "--porcelain"], project), out.exitCode == 0 else { return [] }
+        return out.stdout.split(separator: "\n").compactMap { line in
+            guard line.count > 3 else { return nil }
+            // `XY path`, or `XY old -> new` for a rename: the path as it is now.
+            return line.dropFirst(3).components(separatedBy: " -> ").last
+        }
     }
 }

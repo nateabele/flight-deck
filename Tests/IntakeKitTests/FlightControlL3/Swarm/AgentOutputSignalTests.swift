@@ -98,6 +98,26 @@ final class AgentOutputSignalTests: XCTestCase {
         XCTAssertEqual(AgentOutputScan.signals(line: sentence.line, record: sentence.record), [.blocked("need to know which retention applies")])
     }
 
+    /// The block that is stored is the message's LAST `BLOCKED:` line, so the need must be that
+    /// line's: a question after a need line is a question, and the slot is not freed for it.
+    func testTheNeedIsTheLastBlockedLines() throws {
+        let questionLast = try assistant("BLOCKED: need credential: OpenAI key\nBLOCKED: which account should I use?")
+        let signals = AgentOutputScan.signals(line: questionLast.line, record: questionLast.record)
+        XCTAssertEqual(signals, [.blocked("need credential: OpenAI key"), .blocked("which account should I use?")])
+
+        let needLast = try assistant("BLOCKED: which account?\nBLOCKED: need access: the billing dashboard")
+        XCTAssertEqual(AgentOutputScan.signals(line: needLast.line, record: needLast.record).last,
+                       .need(NeedSignal(kind: .access, what: "the billing dashboard")))
+
+        let json = "{\"need\":{\"kind\":\"infra\",\"what\":\"Staging database\"}}"
+        let jsonAfterQuestion = try assistant("BLOCKED: need infra: staging db\nBLOCKED: which region?\n```fd-blocked\n\(json)\n```")
+        XCTAssertFalse(AgentOutputScan.signals(line: jsonAfterQuestion.line, record: jsonAfterQuestion.record)
+            .contains { if case .need = $0 { true } else { false } }, "the question after the need line wins")
+        let jsonWithPlainLine = try assistant("BLOCKED: I need a staging database\n```fd-blocked\n\(json)\n```")
+        XCTAssertEqual(AgentOutputScan.signals(line: jsonWithPlainLine.line, record: jsonWithPlainLine.record).last,
+                       .need(NeedSignal(kind: .infra, what: "Staging database")), "the JSON names the need for a plain line")
+    }
+
     func testNeedInUserRecordIgnored() throws {
         let prompt = try object(#"{"type":"user","message":{"content":"BLOCKED: need credential: OpenAI test API key"}}"#)
         XCTAssertEqual(AgentOutputScan.signals(line: "BLOCKED:", record: prompt), [])

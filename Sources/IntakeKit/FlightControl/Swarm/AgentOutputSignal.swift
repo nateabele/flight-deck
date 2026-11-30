@@ -47,8 +47,9 @@ public enum AgentOutputSignal: Equatable, Sendable {
     /// The `fd-blocked` form in the same message as a `BLOCKED:` line; always right after its
     /// `.blocked`, which clears any earlier form.
     case blockerForm(BlockerForm)
-    /// The block is an outside input, not a question: always after its `.blocked`. The controller
-    /// files it as a need and frees the slot.
+    /// The block is an outside input, not a question: always after its message's `.blocked` lines,
+    /// and only when the last of them (the one stored) is the need. The controller files it as a
+    /// need and frees the slot.
     case need(NeedSignal)
     /// The agent wrote words with no `BLOCKED:` line: whatever it said blocked it, it has gone
     /// on past it. The same rule the relaunch seed applies (`lastBlock`).
@@ -79,14 +80,21 @@ public enum AgentOutputScan {
                 let lines = blockedLines(in: text)
                 for blocked in lines where !out.contains(.blocked(blocked)) { out.append(.blocked(blocked)) }
                 if !lines.isEmpty, let form = BlockerForm.parse(in: text), !out.contains(.blockerForm(form)) { out.append(.blockerForm(form)) }
-                // The JSON wins over the line: it can carry a probe.
-                if !lines.isEmpty, let need = BlockerForm.parseNeed(in: text) ?? lines.lazy.compactMap(NeedSignal.parse(blocked:)).first,
-                   !out.contains(.need(need)) {
-                    out.append(.need(need))
-                }
+                if let need = need(lines: lines, text: text), !out.contains(.need(need)) { out.append(.need(need)) }
             }
         }
         return out
+    }
+
+    /// The need the message's LAST `BLOCKED:` line declares, since that is the block that is
+    /// stored. The JSON wins over the line, since it can carry a probe; it also names the need for
+    /// a plain line, unless that plain line follows a need line (a question after a need is a
+    /// question, and the question path wins).
+    private static func need(lines: [String], text: String) -> NeedSignal? {
+        guard let last = lines.last else { return nil }
+        let json = BlockerForm.parseNeed(in: text)
+        if let line = NeedSignal.parse(blocked: last) { return json ?? line }
+        return lines.contains { NeedSignal.parse(blocked: $0) != nil } ? nil : json
     }
 
     public static func guardBlocks(in text: String) -> [GuardBlock] {

@@ -263,6 +263,65 @@ final class SwarmController {
         return true
     }
 
+    /// Spec §6: the agent's turn ended on a need. The task depends on that need (an open one with
+    /// the same probe or title, else a new one) and goes back to open, which leaves it not ready;
+    /// the agent leaves the swarm with its tab kept, and its slot claims the next ready task.
+    /// Until the edge is in, nothing changes: a failed create or link leaves the agent holding its
+    /// task, and its blocker card still shows.
+    func releaseForNeed(session: UUID, signal: NeedSignal, summary: String) async {
+        guard isLive(session), let agent = record.agent(session), let task = agent.task else { return }
+        let needID: String
+        if let open = await deps.backend.openNeeds(project: project).first(where: { $0.matches(signal) }) {
+            needID = open.id
+        } else {
+            let need = Need(kind: signal.kind, source: .blocked, evidence: summary, probe: signal.probe)
+            guard let id = await deps.backend.createNeed(title: signal.what,
+                                                         description: "Filed by swarm agent \(agent.agentName) on task \(task).",
+                                                         need: need, project: project) else {
+                log(.error, task: task, session: session, detail: "could not file the need \"\(signal.what)\"; \(agent.agentName) keeps \(task)")
+                return
+            }
+            needID = id
+        }
+        guard await deps.backend.addDependency(task, on: needID, project: project) else {
+            log(.error, task: task, session: session, detail: "could not make \(task) depend on \(needID); \(agent.agentName) keeps \(task)")
+            return
+        }
+        let note = Self.needComment(need: needID, summary: summary, dirty: await deps.backend.dirtyPaths(project: project))
+        if !(await deps.backend.comment(task, note, project: project)) {
+            log(.error, task: task, session: session, detail: "could not comment on \(task)")
+        }
+        if !(await deps.backend.returnToOpen(task, project: project)) {
+            log(.error, task: task, session: session,
+                detail: "could not give \(task) back; it is still claimed by \(agent.agentName), which has left the swarm")
+        }
+        // stop() or the closed-tab sweep may have retired the agent during the awaits, releasing
+        // its lease then; it is retired once.
+        if isLive(session), let current = record.agent(session), current.task == task {
+            if let lease = current.lease { deps.allocator.release(lease.lease) }
+            record.update(session) {
+                $0.state = .done; $0.lastTask = task; $0.task = nil; $0.pendingClaim = nil
+                $0.marker = "blocked on \(needID)"; $0.stateSince = now()
+            }
+        }
+        log(.need, task: task, session: session, detail: "\(agent.agentName) blocked on \(needID): \(signal.what)")
+        changed()
+        await tick()
+        await settle()
+    }
+
+    /// The bead comment a released task carries: the agent's reason, then what the shared checkout
+    /// holds uncommitted. Listed, never stashed or reset: the files may be another agent's.
+    static func needComment(need: String, summary: String, dirty: [String]) -> String {
+        var text = "Blocked on \(need): \(summary)"
+        guard !dirty.isEmpty else { return text }
+        let cap = 20
+        text += "\n\nUncommitted in the shared checkout (not necessarily this agent's):\n"
+        text += dirty.prefix(cap).map { "- \($0)" }.joined(separator: "\n")
+        if dirty.count > cap { text += "\n+\(dirty.count - cap) more" }
+        return text
+    }
+
     private func retire(_ agent: SwarmAgentRecord) {
         if let lease = agent.lease { deps.allocator.release(lease.lease) }
         record.update(agent.session) { $0.state = .done; $0.stateSince = now() }
