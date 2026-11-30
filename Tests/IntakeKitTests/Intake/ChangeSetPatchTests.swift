@@ -30,6 +30,17 @@ final class ChangeSetPatchTests: XCTestCase {
                                  .createBead(NewBead(tempId: "b", title: "B2", description: "d", estimateMinutes: 45))])
     }
 
+    func testAReplacedNeedWithoutMetKeepsTheOldMet() throws {
+        let met = NeedResolution(reason: "pasted", at: at)
+        let b = base([.createBead(NewBead(tempId: "a", title: "A", description: "d",
+                                          need: Need(kind: .credential, source: .declared, met: met)))])
+        let revised = NewBead(tempId: "a", title: "A2", description: "d",
+                              need: Need(kind: .credential, source: .declared, evidence: "e"))
+        let out = try ChangeSetPatch(replace: [.init(index: 0, op: .createBead(revised))]).apply(to: b).get()
+        XCTAssertEqual(out.ops, [.createBead(NewBead(tempId: "a", title: "A2", description: "d",
+                                                     need: Need(kind: .credential, source: .declared, evidence: "e", met: met)))])
+    }
+
     func testAnEmptyPatchChangesNothing() throws {
         let b = base([task("a"), edge("new:a", "fd-1")])
         XCTAssertEqual(try ChangeSetPatch().apply(to: b).get(), b)

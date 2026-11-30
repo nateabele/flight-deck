@@ -1,0 +1,56 @@
+{
+  "graphObservedAt" : "2026-09-26T20:00:00.000Z",
+  "ops" : [
+    {
+      "acceptance" : "a",
+      "description" : "d",
+      "labels" : [
+        "ui"
+      ],
+      "op" : "createTask",
+      "priority" : 2,
+      "tempId" : "n1",
+      "title" : "Tooltip",
+      "type" : "task"
+    },
+    {
+      "from" : "new:n1",
+      "kind" : "blocks",
+      "op" : "addEdge",
+      "to" : "br-42"
+    },
+    {
+      "delivery" : {
+        "rating" : "scopeChange",
+        "reason" : "scope grew"
+      },
+      "id" : "br-17",
+      "op" : "editTask",
+      "pre" : {
+        "assignee" : "BlueFalcon",
+        "status" : "in_progress"
+      },
+      "set" : {
+        "acceptance" : "new ac"
+      }
+    },
+    {
+      "id" : "br-9",
+      "op" : "reopen",
+      "pre" : {
+        "status" : "closed"
+      },
+      "reason" : "acceptance never met"
+    },
+    {
+      "description" : "more",
+      "of" : "br-12",
+      "op" : "followUp",
+      "pre" : {
+        "status" : "closed"
+      },
+      "tempId" : "n2",
+      "title" : "Extend"
+    }
+  ]
+}

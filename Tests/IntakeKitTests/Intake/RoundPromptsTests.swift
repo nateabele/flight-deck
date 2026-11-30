@@ -1,5 +1,5 @@
 import XCTest
-import IntakeKit
+@testable import IntakeKit
 
 final class RoundPromptsTests: XCTestCase {
     private let observedAt = Date(timeIntervalSince1970: 1_798_920_000)
@@ -96,6 +96,21 @@ final class RoundPromptsTests: XCTestCase {
         XCTAssertNil(out.verdicts(forChanges: 2))
     }
     func testChangeSetSchemaIsStrict() throws { assertStrict(try parse(RoundSchemas.changeSet)) }
+
+    func testOpSchemaRequiresANullableNeedWithoutMet() throws {
+        for schema in [RoundSchemas.changeSet, RoundSchemas.patch] {
+            XCTAssertTrue(schema.contains(#""need":{"type":["object","null"]"#), "op schema carries need")
+        }
+        let op = try XCTUnwrap(try parse(Triage.op) as? [String: Any])
+        XCTAssertTrue((op["required"] as? [String] ?? []).contains("need"))
+        let props = try XCTUnwrap(op["properties"] as? [String: Any])
+        let need = try XCTUnwrap(props["need"] as? [String: Any])
+        XCTAssertEqual(need["type"] as? [String], ["object", "null"])
+        let needProps = try XCTUnwrap(need["properties"] as? [String: Any])
+        XCTAssertEqual(Set(needProps.keys), ["kind", "source", "evidence", "probe", "any_of"])
+        let probe = try XCTUnwrap(needProps["probe"] as? [String: Any])
+        XCTAssertEqual(Set((probe["properties"] as? [String: Any] ?? [:]).keys), ["env", "command", "timeout_s"])
+    }
 
     func testChangeSetSchemaEmbedsTriageFragmentExactly() throws {
         let outer = try XCTUnwrap(try parse(RoundSchemas.changeSet) as? [String: Any])

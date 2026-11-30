@@ -44,6 +44,16 @@ public enum NeedProbe: Codable, Equatable, Sendable {
         }
     }
 
+    /// Reads an optional probe the way a strict-mode model writes it: an object whose `env` and
+    /// `command` are both null means "no probe", not a malformed one.
+    fileprivate static func decodeIfPresent<K: CodingKey>(from container: KeyedDecodingContainer<K>, forKey key: K) throws -> NeedProbe? {
+        guard container.contains(key), try !container.decodeNil(forKey: key) else { return nil }
+        let shape = try container.nestedContainer(keyedBy: CodingKeys.self, forKey: key)
+        let named = try shape.decodeIfPresent(String.self, forKey: .env) != nil
+            || shape.decodeIfPresent(String.self, forKey: .command) != nil
+        return named ? try container.decode(NeedProbe.self, forKey: key) : nil
+    }
+
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
@@ -60,6 +70,14 @@ public struct NeedAlternative: Codable, Equatable, Sendable {
     public var label: String
     public var probe: NeedProbe?
     public init(label: String, probe: NeedProbe? = nil) { self.label = label; self.probe = probe }
+
+    private enum CodingKeys: String, CodingKey { case label, probe }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decode(String.self, forKey: .label)
+        probe = try NeedProbe.decodeIfPresent(from: c, forKey: .probe)
+    }
 }
 
 /// A need the maintainer marked met without a passing probe.
@@ -99,7 +117,7 @@ public struct Need: Codable, Equatable, Sendable {
         self.init(kind: try c.decode(NeedKind.self, forKey: .kind),
                   source: try c.decode(NeedSource.self, forKey: .source),
                   evidence: try c.decodeIfPresent(String.self, forKey: .evidence),
-                  probe: try c.decodeIfPresent(NeedProbe.self, forKey: .probe),
+                  probe: try NeedProbe.decodeIfPresent(from: c, forKey: .probe),
                   anyOf: try c.decodeIfPresent([NeedAlternative].self, forKey: .anyOf),
                   met: try c.decodeIfPresent(NeedResolution.self, forKey: .met))
     }

@@ -63,6 +63,62 @@ final class ChangeSetCodingTests: XCTestCase {
         XCTAssertFalse(String(decoding: try cs.encoded(), as: UTF8.self).contains("estimateMinutes"))
     }
 
+    // MARK: - Needs
+
+    private func createOp(need: String) throws -> NewBead {
+        let json = #"{"graphObservedAt":"2026-09-26T20:00:00Z","ops":[{"op":"createTask","tempId":"n1","title":"t","description":"d","need":\#(need)}]}"#
+        guard case .createBead(let b) = try ChangeSet.decode(Data(json.utf8)).ops[0] else { throw XCTSkip("shape") }
+        return b
+    }
+
+    func testNeedRoundTrips() throws {
+        let need = Need(kind: .credential, source: .inferred, evidence: "calls the Stripe API",
+                        probe: .command("stripe whoami", timeoutSeconds: 20),
+                        anyOf: [NeedAlternative(label: "env", probe: .env("STRIPE_KEY"))],
+                        met: NeedResolution(reason: "pasted", at: Date(timeIntervalSince1970: 100)))
+        let cs = ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [
+            .createBead(NewBead(tempId: "n1", title: "Stripe key", description: "d", labels: need.labels, need: need)),
+        ])
+        let back = try ChangeSet.decode(try cs.encoded())
+        XCTAssertEqual(back, cs)
+        guard case .createBead(let b) = back.ops[0] else { return XCTFail("shape") }
+        XCTAssertEqual(b.need, need)
+        XCTAssertTrue(b.isNeed)
+    }
+
+    func testOldBytesUnchanged() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(
+            forResource: "changeset-all-ops-encoded", withExtension: "json", subdirectory: "Fixtures/Intake"))
+        XCTAssertEqual(try ChangeSet.decode(try fixture()).encoded(), try Data(contentsOf: url))
+        let plain = NewBead(tempId: "n1", title: "t", description: "d")
+        XCTAssertNil(plain.need)
+        XCTAssertFalse(plain.isNeed)
+    }
+
+    func testANullNeedDecodesAsNil() throws {
+        let b = try createOp(need: "null")
+        XCTAssertNil(b.need)
+        XCTAssertFalse(b.isNeed)
+    }
+
+    func testAStrictModeNeedWithNullOptionalsDecodes() throws {
+        let b = try createOp(need: #"{"kind":"approval","source":"declared","evidence":null,"probe":null,"any_of":null}"#)
+        XCTAssertEqual(b.need, Need(kind: .approval, source: .declared))
+        XCTAssertNil(b.need?.met)
+    }
+
+    func testAProbeWithNullEnvAndCommandDecodesAsNoProbe() throws {
+        let nullProbe = #"{"env":null,"command":null,"timeout_s":null}"#
+        let b = try createOp(need: #"{"kind":"credential","source":"blocked","evidence":"e","probe":\#(nullProbe),"any_of":[{"label":"a","probe":\#(nullProbe)}]}"#)
+        XCTAssertNil(b.need?.probe)
+        XCTAssertEqual(b.need?.anyOf, [NeedAlternative(label: "a")])
+    }
+
+    func testAStrictModeCommandProbeDecodes() throws {
+        let b = try createOp(need: #"{"kind":"infra","source":"declared","evidence":null,"probe":{"env":null,"command":"true","timeout_s":5},"any_of":null}"#)
+        XCTAssertEqual(b.need?.probe, .command("true", timeoutSeconds: 5))
+    }
+
     func testUnknownOpIsAnError() {
         let data = Data(#"{"graphObservedAt":"2026-09-26T20:00:00Z","ops":[{"op":"deleteEverything"}]}"#.utf8)
         XCTAssertThrowsError(try ChangeSet.decode(data))

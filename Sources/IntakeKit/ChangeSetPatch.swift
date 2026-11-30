@@ -87,7 +87,11 @@ public struct ChangeSetPatch: Codable, Equatable, Sendable {
         var oldRefs: [String: [VisualRef]] = [:]
         var oldArch: [String: [String]] = [:]
         var oldEstimate: [String: Int] = [:]
+        // A replaced need that leaves `met` unset keeps the resolution its tempId had: models
+        // never set `met`, so a polish must not undo a maintainer's Mark met.
+        var oldMet: [String: NeedResolution] = [:]
         for case .createBead(let b) in base.ops {
+            if let met = b.need?.met { oldMet[b.tempId] = met }
             if let refs = b.visualRefs { oldRefs[b.tempId] = refs }
             if let refs = b.archRefs { oldArch[b.tempId] = refs }
             if let minutes = b.estimateMinutes { oldEstimate[b.tempId] = minutes }
@@ -97,6 +101,7 @@ public struct ChangeSetPatch: Codable, Equatable, Sendable {
             if b.visualRefs == nil, let refs = oldRefs[b.tempId] { b.visualRefs = refs }
             if b.archRefs == nil, let refs = oldArch[b.tempId] { b.archRefs = refs }
             if b.estimateMinutes == nil, let minutes = oldEstimate[b.tempId] { b.estimateMinutes = minutes }
+            if b.need != nil, b.need?.met == nil, let met = oldMet[b.tempId] { b.need?.met = met }
             return (r.index, .createBead(b))
         }, uniquingKeysWith: { first, _ in first })
         var ops: [ChangeOp] = base.ops.indices.compactMap { i in

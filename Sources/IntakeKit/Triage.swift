@@ -28,10 +28,23 @@ public enum Triage {
     /// `estimateMinutes`: the minutes one coding agent needs from claim to close. Every op carries it
     /// (strict mode); a `createTask` or `followUp` sets it, and an `editTask` may inside `set`.
     private static let estimateMinutes = #"{"type":["integer","null"]}"#
+    /// A probe, as a strict-mode model writes it: `env` or `command` (the other null). Decoding
+    /// reads an object with both null as no probe.
+    private static let needProbe = #"{"type":["object","null"],"additionalProperties":false,"required":["env","command","timeout_s"],"properties":{"env":{"type":["string","null"]},"command":{"type":["string","null"]},"timeout_s":{"type":["integer","null"]}}}"#
+    /// `need`: set when a new task is something only a person can provide. Every op carries it
+    /// (strict mode); only a `createTask` sets it. `met` is not here: models never set it.
+    private static let need = """
+    {"type":["object","null"],"additionalProperties":false,"required":["kind","source","evidence","probe","any_of"],
+     "properties":{"kind":{"type":"string","enum":["credential","infra","access","approval","outbound","signoff"]},
+                   "source":{"type":"string","enum":["declared","inferred","blocked"]},
+                   "evidence":{"type":["string","null"]},"probe":\(needProbe),
+                   "any_of":{"type":["array","null"],"items":{"type":"object","additionalProperties":false,"required":["label","probe"],
+                                                              "properties":{"label":{"type":"string"},"probe":\(needProbe)}}}}}
+    """
     /// One op's schema — also every op inside a polish-family patch (`RoundSchemas.patch`).
     static let op = """
     {"type":"object","additionalProperties":false,
-     "required":["op","tempId","title","type","priority","description","acceptance","labels","from","to","kind","id","set","pre","delivery","reason","of","taskKind","kindProposal","visualRefs","archRefs","estimateMinutes"],
+     "required":["op","tempId","title","type","priority","description","acceptance","labels","from","to","kind","id","set","pre","delivery","reason","of","taskKind","kindProposal","visualRefs","archRefs","estimateMinutes","need"],
      "properties":{
       "op":{"type":"string","enum":["createTask","addEdge","editTask","reopen","followUp"]},
       "tempId":\(nullableString),"title":\(nullableString),"type":\(nullableString),
@@ -46,7 +59,7 @@ public enum Triage {
       "delivery":{"type":["object","null"],"additionalProperties":false,"required":["rating","reason"],
                   "properties":{"rating":{"type":"string","enum":["clarifying","scopeChange","invalidating"]},"reason":{"type":"string"}}},
       "reason":\(nullableString),"of":\(nullableString),
-      "taskKind":\(nullableString),"kindProposal":\(kindProposal),"visualRefs":\(visualRefs),"archRefs":\(archRefs),"estimateMinutes":\(estimateMinutes)}}
+      "taskKind":\(nullableString),"kindProposal":\(kindProposal),"visualRefs":\(visualRefs),"archRefs":\(archRefs),"estimateMinutes":\(estimateMinutes),"need":\(need)}}
     """
 
     /// The `changeSet` object on its own — a nullable `{graphObservedAt, ops}` shape, `ops`

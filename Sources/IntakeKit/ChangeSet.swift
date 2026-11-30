@@ -108,10 +108,15 @@ public struct NewBead: Codable, Equatable, Sendable {
     /// nil on every change set written before estimates existed; a `replace` that leaves it nil
     /// keeps the old one.
     public var estimateMinutes: Int?
+    /// Set when this task is a need: something only a person can provide. nil on every change set
+    /// written before needs existed, and on every ordinary task.
+    public var need: Need?
+    public var isNeed: Bool { need != nil }
     public init(tempId: String, title: String, type: String = "task", priority: Int = 2,
                 description: String, acceptance: String? = nil, labels: [String] = [],
                 taskKind: KindID? = nil, kindProposal: KindProposal? = nil, visualRefs: [VisualRef]? = nil,
-                archRefs: [String]? = nil, estimateMinutes: Int? = nil) {
+                archRefs: [String]? = nil, estimateMinutes: Int? = nil, need: Need? = nil) {
+        self.need = need
         self.tempId = tempId; self.title = title; self.type = type; self.priority = priority
         self.description = description; self.acceptance = acceptance; self.labels = labels
         self.taskKind = taskKind; self.kindProposal = kindProposal; self.visualRefs = visualRefs
@@ -139,7 +144,7 @@ public enum ChangeOp: Equatable, Sendable {
 
 extension ChangeOp: Codable {
     private enum Key: String, CodingKey {
-        case op, tempId, title, type, priority, description, acceptance, labels, taskKind, kindProposal, visualRefs, archRefs, estimateMinutes
+        case op, tempId, title, type, priority, description, acceptance, labels, taskKind, kindProposal, visualRefs, archRefs, estimateMinutes, need
         case from, to, kind, id, set, pre, delivery, reason, of
     }
     public struct UnknownOp: Error, Equatable { public let op: String }
@@ -165,7 +170,8 @@ extension ChangeOp: Codable {
                 kindProposal: try c.decodeIfPresent(KindProposal.self, forKey: .kindProposal),
                 visualRefs: try c.decodeIfPresent([VisualRef].self, forKey: .visualRefs),
                 archRefs: try c.decodeIfPresent([String].self, forKey: .archRefs),
-                estimateMinutes: try c.decodeIfPresent(Int.self, forKey: .estimateMinutes)))
+                estimateMinutes: try c.decodeIfPresent(Int.self, forKey: .estimateMinutes),
+                need: try c.decodeIfPresent(Need.self, forKey: .need)))
         case "addEdge":
             self = .addEdge(from: try c.decode(BeadRef.self, forKey: .from),
                             to: try c.decode(BeadRef.self, forKey: .to),
@@ -206,6 +212,7 @@ extension ChangeOp: Codable {
             try c.encodeIfPresent(b.visualRefs, forKey: .visualRefs)
             try c.encodeIfPresent(b.archRefs, forKey: .archRefs)
             try c.encodeIfPresent(b.estimateMinutes, forKey: .estimateMinutes)
+            try c.encodeIfPresent(b.need, forKey: .need)
         case .addEdge(let from, let to, let kind):
             try c.encode("addEdge", forKey: .op)
             try c.encode(from, forKey: .from); try c.encode(to, forKey: .to); try c.encode(kind, forKey: .kind)
