@@ -25,7 +25,12 @@ final class ProbeAccountsTests: XCTestCase {
 
     func testUnpinnedIncludesSpillPools() {
         let got = ProbeAccounts.resolve(blocks: [block(pool: "claude-a", pinned: false)], pools: pools, accounts: [work, team, codex])
-        XCTAssertEqual(got.map(\.displayName), ["Work", "Field Team"])
+        XCTAssertEqual(got.map(\.displayName), ["Work", "Field Team", "Codex"])
+    }
+
+    func testNoBlocksCoversEveryAccount() {
+        let got = ProbeAccounts.resolve(blocks: [], pools: pools, accounts: [work, team, codex])
+        XCTAssertEqual(got.map(\.displayName), ["Work", "Field Team", "Codex"])
     }
 
     func testNilBlockCoversEveryAccount() {
@@ -38,6 +43,6 @@ final class ProbeAccountsTests: XCTestCase {
         gone.removedAt = Date()
         let got = ProbeAccounts.resolve(blocks: [block(pool: "claude-a", pinned: false), block(pool: "claude-b", pinned: true)],
                                         pools: pools, accounts: [work, gone, codex])
-        XCTAssertEqual(got.map(\.displayName), ["Work"])
+        XCTAssertEqual(got.map(\.displayName), ["Work", "Codex"])
     }
 }

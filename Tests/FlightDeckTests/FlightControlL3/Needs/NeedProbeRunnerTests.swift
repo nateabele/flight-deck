@@ -29,9 +29,9 @@ final class NeedProbeRunnerTests: XCTestCase {
         CommandResult(stdout: Data(out.utf8), stderr: err, exitCode: code)
     }
 
-    private func makeRunner(_ fake: FakeRunner, grace: TimeInterval = 0.05) -> NeedProbeRunner {
+    private func makeRunner(_ fake: FakeRunner) -> NeedProbeRunner {
         NeedProbeRunner(runner: fake, environment: { ["FAKE_HOME": $0.home.path, "SHELL": "/bin/fakesh"] },
-                        now: { Date(timeIntervalSince1970: 100) }, killGrace: grace)
+                        now: { Date(timeIntervalSince1970: 100) })
     }
 
     func testEnvProbeNamesMissingAccount() async throws {
@@ -63,6 +63,37 @@ final class NeedProbeRunnerTests: XCTestCase {
             Need(kind: .access, source: .declared, probe: .command(command, timeoutSeconds: 5)), accounts: [work], cwd: cwd))
         XCTAssertTrue(outcome.passed)
         XCTAssertEqual(fake.calls.first?.arguments, ["-lc", command])
+    }
+
+    /// Spies the process-group leader's pid, then delegates to the real runner.
+    private final class SpawnSpy: CommandRunner, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _pid: Int32?
+        var pid: Int32? { lock.withLock { _pid } }
+
+        func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
+                 processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
+            try await SystemCommandRunner().run(executable: executable, arguments: arguments, cwd: cwd, environment: environment,
+                                                processGroup: processGroup, onSpawn: { [self] pid in
+                lock.withLock { _pid = pid }
+                onSpawn?(pid)
+            })
+        }
+    }
+
+    func testTimeoutKillsTheWholeProcessGroup() async throws {
+        let spy = SpawnSpy()
+        let runner = NeedProbeRunner(runner: spy, environment: { _ in ["SHELL": "/bin/sh"] }, now: Date.init)
+        let started = Date()
+        let outcome = try unwrap(await runner.run(
+            Need(kind: .infra, source: .declared, probe: .command("sleep 60 & sleep 60; wait", timeoutSeconds: 1)),
+            accounts: [work], cwd: cwd))
+        XCTAssertFalse(outcome.passed)
+        XCTAssertEqual(outcome.results.first?.output, "timed out after 1s")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+        let pgid = try unwrap(spy.pid)
+        XCTAssertEqual(killpg(pgid, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
     }
 
     func testCommandTimesOut() async throws {

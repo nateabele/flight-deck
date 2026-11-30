@@ -26,13 +26,12 @@ final class NeedProbeRunner {
     private let runner: any CommandRunner
     private let environment: (AgentAccount) -> [String: String]
     private let now: () -> Date
-    private let killGrace: TimeInterval
 
     /// `environment` is the account's shell-pane overlay (`PreferencesStore.sessionEnvironment`);
     /// it is laid over this process's environment to make the child's complete one.
     init(runner: any CommandRunner, environment: @escaping (AgentAccount) -> [String: String],
-         now: @escaping () -> Date, killGrace: TimeInterval = 2) {
-        self.runner = runner; self.environment = environment; self.now = now; self.killGrace = killGrace
+         now: @escaping () -> Date) {
+        self.runner = runner; self.environment = environment; self.now = now
     }
 
     /// Nil when the need has no probe to run. `any_of` passes when some alternative passes on
@@ -85,27 +84,24 @@ final class NeedProbeRunner {
     }
 
     /// The script is one argv element of `<shell> -lc`, never spliced into another string. A
-    /// timeout sends SIGTERM to the process group, SIGKILL after `killGrace`, then cancels.
+    /// timeout cancels the run; the runner's own guarded SIGTERM-then-SIGKILL ladder reaches the
+    /// process group, so this class never signals a pid itself.
     private func execute(shell: String, script: String, timeout: Int, cwd: URL, environment: [String: String],
                          failure: String?) async -> (Bool, String) {
-        let child = ProbeChild()
+        let timedOut = TimeoutFlag()
         let runner = runner
         let work = Task {
             try await runner.run(executable: shell, arguments: ["-lc", script], cwd: cwd, environment: environment,
-                                 processGroup: true, onSpawn: { child.pid = $0 })
+                                 processGroup: true, onSpawn: nil)
         }
-        let grace = killGrace
         let watchdog = Task {
             try await Task.sleep(nanoseconds: UInt64(timeout) * 1_000_000_000)
-            child.timedOut = true
-            child.signal(SIGTERM)
-            try await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
-            child.signal(SIGKILL)
+            timedOut.set()
             work.cancel()
         }
         let outcome = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
         watchdog.cancel()
-        if child.timedOut { return (false, "timed out after \(timeout)s") }
+        if timedOut.isSet { return (false, "timed out after \(timeout)s") }
         switch outcome {
         case .failure(let error):
             return (false, "could not run: \(error.localizedDescription)")
@@ -136,23 +132,11 @@ private extension NeedProbe {
     var isEnv: Bool { if case .env = self { true } else { false } }
 }
 
-/// The child's pid and whether the watchdog fired, shared between the run and its watchdog.
-private final class ProbeChild: @unchecked Sendable {
+
+/// Whether the watchdog fired, shared between the run and its watchdog.
+private final class TimeoutFlag: @unchecked Sendable {
     private let lock = NSLock()
-    private var _pid: Int32?
-    private var _timedOut = false
-
-    var pid: Int32? {
-        get { lock.withLock { _pid } }
-        set { lock.withLock { _pid = newValue } }
-    }
-    var timedOut: Bool {
-        get { lock.withLock { _timedOut } }
-        set { lock.withLock { _timedOut = newValue } }
-    }
-
-    /// `pid` leads its own group (`processGroup: true`); 0 and 1 would be a broadcast.
-    func signal(_ signal: Int32) {
-        if let pid, pid > 1 { killpg(pid, signal) }
-    }
+    private var fired = false
+    var isSet: Bool { lock.withLock { fired } }
+    func set() { lock.withLock { fired = true } }
 }
