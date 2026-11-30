@@ -26,6 +26,8 @@ struct ProjectHeaderRow: View {
     // `flywheelStatus`'s doc comment for why this exists at all.
     @State private var probedFlywheelStatus: FlywheelStatus?
     @State private var showingSwarmPopover = false
+    /// The project's Needs popover, from the swarm chip's "N needs waiting" or the menu.
+    @State private var showingNeedsPopover = false
     @State private var showingTurnOff = false
     @State private var showingRemoval = false
     /// The lines the removal dialog lists, read from disk (AGENTS.md, the hooks) when the user
@@ -159,7 +161,13 @@ struct ProjectHeaderRow: View {
             Spacer(minLength: 4)
 
             if let summary = swarmSummary {
-                SwarmHeaderChip(summary: summary)
+                SwarmHeaderChip(summary: summary, onNeeds: { showingNeedsPopover = true })
+                    .popover(isPresented: $showingNeedsPopover, arrowEdge: .trailing) {
+                        if let service = store.swarmServiceIfBuilt {
+                            ProjectNeedsPopover(swarm: service, service: store.intakeService,
+                                                project: repo.url.standardizedFileURL.path)
+                        }
+                    }
             }
 
             if repo.isCollapsed {
@@ -270,6 +278,9 @@ struct ProjectHeaderRow: View {
                 }
                 if let summary = swarmSummary {
                     Button("Swarm Details…") { showingSwarmPopover = true }
+                    if summary.needsSegment != nil {
+                        Button("Needs Waiting…") { showingNeedsPopover = true }
+                    }
                     if summary.canPause {
                         Button("Pause Swarm") { store.swarmService.pause(project: repo.url.standardizedFileURL.path) }
                     }

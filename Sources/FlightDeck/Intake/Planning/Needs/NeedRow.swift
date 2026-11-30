@@ -77,6 +77,8 @@ struct NeedRow: View {
     let mergeTargets: [NeedItem]
     /// False before review: only the read-only probe check is offered.
     var resolvable = true
+    /// False where a task cannot be opened (the project's Needs popover): its pills are labels.
+    var opensTasks = true
     let taskTitle: (String) -> String
     let actions: NeedActions
 
@@ -151,22 +153,28 @@ struct NeedRow: View {
                 Text("Blocks:").font(.callout).foregroundStyle(.secondary)
                 PillFlow(spacing: 6, lineSpacing: 6) {
                     ForEach(item.blocks, id: \.self) { id in
-                        Button { actions.open(id) } label: {
-                            Text(taskTitle(id))
-                                .font(.caption)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 220)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(.quaternary, in: Capsule())
+                        if opensTasks {
+                            Button { actions.open(id) } label: { pill(id) }
+                                .buttonStyle(.plain)
+                                .help("Open \(taskTitle(id))")
+                        } else {
+                            pill(id).textSelection(.enabled)
                         }
-                        .buttonStyle(.plain)
-                        .help("Open \(taskTitle(id))")
                     }
                 }
             }
         }
+    }
+
+    private func pill(_ id: String) -> some View {
+        Text(taskTitle(id))
+            .font(.caption)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: 220)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: Capsule())
     }
 
     private func probeText(_ label: String?, _ probe: NeedProbe) -> some View {

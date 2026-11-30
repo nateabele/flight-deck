@@ -20,6 +20,9 @@ struct SwarmHeaderSummary: Equatable {
     var text: String
     var banner: String?
     var state: SwarmState
+    /// The "N needs waiting" segment of `text`, when there is one: the sidebar chip makes it the
+    /// click that opens the project's Needs popover.
+    var needsSegment: String? = nil
     var canPause: Bool { state == .running || state == .draining }
     var canResume: Bool { state == .paused || state == .draining }
     /// The header chip shows the banner when there is one — it is what needs the human.
@@ -66,14 +69,16 @@ enum SwarmAnnotations {
         let counts = "\(record.activeCount)/\(record.cap)"
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
-        if needsWaiting > 0 { parts.append(needsWaitingText(needsWaiting)) }
+        let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
+        if let needsSegment { parts.append(needsSegment) }
         if contested > 0 { parts.append("\(contested) contested") }
         if let eta {
             // Every task done is no time left, not "~5m left".
             if eta.result.makespan > 0 { parts.append("\(ETAFormat.duration(eta.result.makespan)) left") }
             if let wave = eta.progress.displayIndex { parts.append("wave \(wave) of \(eta.progress.displayCount)") }
         }
-        return SwarmHeaderSummary(text: parts.joined(separator: " · "), banner: record.banner, state: record.state)
+        return SwarmHeaderSummary(text: parts.joined(separator: " · "), banner: record.banner, state: record.state,
+                                  needsSegment: needsSegment)
     }
 }
 
@@ -159,13 +164,36 @@ struct SwarmRowChips: View {
 /// for its drag (see that file). Its popover opens from the header's context menu.
 struct SwarmHeaderChip: View {
     let summary: SwarmHeaderSummary
+    /// Opens the project's Needs popover from the "N needs waiting" segment. Not a `Button`, as
+    /// `FlightControlSidebarIndicator` explains: a tap on this short run of text costs only a
+    /// drag started exactly on it.
+    var onNeeds: (() -> Void)? = nil
+
     var body: some View {
-        Text(summary.chipText)
+        chipText
             .font(.caption2)
             .lineLimit(1)
             .padding(.horizontal, 5)
             .background(Capsule().fill(summary.banner == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.orange.opacity(0.25))))
             .accessibilityIdentifier("swarm-header-chip")
+    }
+
+    @ViewBuilder private var chipText: some View {
+        if summary.banner == nil, let onNeeds, let needs = summary.needsSegment,
+           let range = summary.text.range(of: needs) {
+            HStack(spacing: 0) {
+                Text(summary.text[..<range.lowerBound])
+                Text(needs)
+                    .underline()
+                    .onTapGesture(perform: onNeeds)
+                    .help("Show the needs waiting")
+                    .accessibilityIdentifier("swarm-header-needs")
+                Text(summary.text[range.upperBound...])
+            }
+            .lineLimit(1)
+        } else {
+            Text(summary.chipText)
+        }
     }
 }
 

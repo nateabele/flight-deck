@@ -114,6 +114,27 @@ final class SwarmHeaderTests: XCTestCase {
         XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n1": ["fx-1"]])
     }
 
+    /// Final review F6: the header's Needs popover lists the open needs with their titles and
+    /// dependents, from the same refresh the count comes from; a need settled from it leaves the
+    /// list and the count at once.
+    func testNeedItemsComeFromTheCachedRefresh() async throws {
+        let rig = SwarmRig()
+        rig.backend.needs = [OpenNeed(id: "fx-n1", title: "OpenAI key", need: Need(kind: .credential, source: .declared))]
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
+        let s = service(rig)
+        XCTAssertNotNil(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
+        await s.applyProjections([key: projection([("fx-1", "fx-n1")])])
+        let items = s.needItems(forProject: SwarmFixtures.project)
+        XCTAssertEqual(items.map(\.title), ["OpenAI key"])
+        XCTAssertEqual(items.first?.blocks, ["fx-1"])
+        XCTAssertEqual(s.summary(forProject: SwarmFixtures.project)?.needsSegment, "1 need waiting")
+
+        s.needSettled("fx-n1", project: SwarmFixtures.project)
+        XCTAssertEqual(s.needItems(forProject: SwarmFixtures.project), [])
+        XCTAssertEqual(s.needsWaiting(forProject: SwarmFixtures.project), 0)
+        XCTAssertNil(s.summary(forProject: SwarmFixtures.project)?.needsSegment)
+        await s.settle()
+    }
 
     func testThePopoverListsWaitingTasksWithReasons() {
         var record = SwarmRecord(id: UUID(), project: "/p", cap: 2, poolCaps: [:], filter: .allReady, state: .running,

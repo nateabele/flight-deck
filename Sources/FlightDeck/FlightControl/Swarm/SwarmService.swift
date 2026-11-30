@@ -102,6 +102,8 @@ final class SwarmService: ObservableObject {
     /// launch, never on a timer of its own. While the dependency lane is unavailable (and before
     /// a project's first projection) every open need maps to itself: all open needs, unfiltered.
     private var cachedNeedBlockers: [String: [String: Set<String>]] = [:]
+    /// Project key → its open need beads, from the same read: the header's Needs popover lists them.
+    private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
     private var controllers: [String: SwarmController] = [:]
     private var needsReconcile: Set<String> = []
     private var lastClockTick = Date.distantPast
@@ -160,6 +162,21 @@ final class SwarmService: ObservableObject {
     /// The header's count: unmet needs with at least one open dependent.
     func needsWaiting(forProject path: String) -> Int { needBlockers(forProject: path).count }
 
+    /// The needs behind that count, titled, for the header's Needs popover: a need an `.allReady`
+    /// swarm filed on a task no intake owns has nowhere else to be settled.
+    func needItems(forProject path: String) -> [NeedItem] {
+        NeedQueue.projectItems(open: cachedOpenNeeds[Self.key(path)] ?? [], blockers: needBlockers(forProject: path))
+    }
+
+    /// A need the popover closed leaves the list and the count now, not at the next refresh.
+    func needSettled(_ id: String, project path: String) {
+        let key = Self.key(path)
+        guard cachedNeedBlockers[key]?[id] != nil || cachedOpenNeeds[key]?.contains(where: { $0.id == id }) == true else { return }
+        cachedNeedBlockers[key]?[id] = nil
+        cachedOpenNeeds[key]?.removeAll { $0.id == id }
+        publish()
+    }
+
     /// Reads the project's open need beads once and publishes if what blocks on them changed.
     /// `edges` are the projection's dependency edges (`from` the dependent task, `to` the need it
     /// waits on), or nil when that lane is unavailable. A dependent counts as open unless br says
@@ -183,8 +200,9 @@ final class SwarmService: ObservableObject {
         } else {
             blockers = Dictionary(uniqueKeysWithValues: needs.map { ($0.id, [$0.id]) })
         }
-        guard cachedNeedBlockers[key] != blockers else { return }
+        guard cachedNeedBlockers[key] != blockers || cachedOpenNeeds[key] != needs else { return }
         cachedNeedBlockers[key] = blockers
+        cachedOpenNeeds[key] = needs
         publish()
     }
 

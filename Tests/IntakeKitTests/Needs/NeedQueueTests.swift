@@ -157,4 +157,25 @@ final class NeedQueueTests: XCTestCase {
         ], edges: [DepEdge(dependent: "t", dependency: "n")])
         XCTAssertEqual(NeedQueue.items(tasks: tasks([]), live: live).first?.unclaimedBlocked, 0)
     }
+
+    /// Final review F6: the project's Needs popover lists every open need that blocks something,
+    /// whoever filed it, with its dependents; a need that blocks nothing is left out, and the
+    /// lane-unavailable fallback (a need mapped to itself) lists it with no dependents.
+    func testProjectItemsFromOpenNeedsAndBlockers() {
+        let open = [OpenNeed(id: "fx-n1", title: "OpenAI key", need: need),
+                    OpenNeed(id: "fx-n2", title: "Legal sign-off", need: Need(kind: .signoff, source: .blocked, evidence: "e")),
+                    OpenNeed(id: "fx-n3", title: "Unused", need: need)]
+        let items = NeedQueue.projectItems(open: open, blockers: ["fx-n1": ["fx-2", "fx-1"], "fx-n2": ["fx-1", "fx-3", "fx-4"],
+                                                                  "fx-gone": ["fx-9"]])
+        XCTAssertEqual(items.map(\.id), ["fx-n2", "fx-n1"], "most blocked first; a need not open is not listed")
+        XCTAssertEqual(items.map(\.blocks), [["fx-1", "fx-3", "fx-4"], ["fx-1", "fx-2"]])
+        XCTAssertEqual(items.map(\.title), ["Legal sign-off", "OpenAI key"])
+        XCTAssertEqual(items.first?.need.kind, .signoff)
+        XCTAssertTrue(items.allSatisfy { !$0.isMet && $0.opIndex == nil })
+        XCTAssertEqual(items.map(\.unclaimedBlocked), [3, 2])
+
+        let fallback = NeedQueue.projectItems(open: open, blockers: ["fx-n1": ["fx-n1"]])
+        XCTAssertEqual(fallback.map(\.id), ["fx-n1"])
+        XCTAssertEqual(fallback.first?.blocks, [])
+    }
 }

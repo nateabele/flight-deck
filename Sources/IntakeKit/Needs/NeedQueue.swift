@@ -61,6 +61,19 @@ public enum NeedQueue {
         blockers.values.filter { !$0.isDisjoint(with: releasedIDs) }.count
     }
 
+    /// A project's open needs no intake has to own (the header's Needs popover): each open need
+    /// in `blockers` (need id to its open dependents, `SwarmService.needBlockers`), most blocked
+    /// first. A need mapped to itself is the lane-unavailable fallback: listed, dependents unknown.
+    public static func projectItems(open: [OpenNeed], blockers: [String: Set<String>]) -> [NeedItem] {
+        open.compactMap { need -> NeedItem? in
+            guard let dependents = blockers[need.id] else { return nil }
+            let blocks = dependents.subtracting([need.id]).sorted()
+            return NeedItem(id: need.id, opIndex: nil, title: need.title, need: need.need, isMet: false, closeReason: nil,
+                            blocks: blocks, unclaimedBlocked: blocks.count)
+        }
+        .sorted { (-$0.unclaimedBlocked, $0.title, $0.id) < (-$1.unclaimedBlocked, $1.title, $1.id) }
+    }
+
     private static func fromChangeSet(_ tasks: TaskSet) -> [NeedItem] {
         tasks.nodes.compactMap { node in
             guard let need = node.need, !node.isDropped else { return nil }
