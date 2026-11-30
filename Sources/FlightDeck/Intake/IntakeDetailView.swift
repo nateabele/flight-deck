@@ -149,6 +149,8 @@ struct IntakeDetailView: View {
     /// Once released, the released tasks' live snapshots while the Tasks view is on screen
     /// (`ReleasedTaskWatcher`); nil until the first read lands. Kept when the view leaves.
     @State private var liveTasks: [String: BeadSnapshot]?
+    /// The dependency edges read with `liveTasks`, so the Needs inspector sees a need filed mid-run.
+    @State private var liveEdges: Set<DepEdge> = []
     /// Released only: this intake's project ETA as its swarm runs (`ETACoordinator.snapshots`).
     @State private var etaSnapshot: ETASnapshot?
     /// Released with no swarm running it: what its swarms' logs say the tasks took
@@ -272,7 +274,7 @@ struct IntakeDetailView: View {
         .task(id: ReviewKey(id: intake.id, state: intake.state, confirmed: intake.confirmedDrift,
                             patch: intake.reviewPatch, retry: reviewRetry)) { await loadReview() }
         // Another intake's snapshots must not colour this one's tasks.
-        .onChange(of: intake.id) { liveTasks = nil }
+        .onChange(of: intake.id) { liveTasks = nil; liveEdges = [] }
         .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks(); refreshReviewETA(); refreshLoggedActuals() }
         .onReceive(etaCoordinator?.$snapshots.map { $0[intake.id] }.removeDuplicates().eraseToAnyPublisher()
                    ?? Empty().eraseToAnyPublisher()) { etaSnapshot = $0; refreshLoggedActuals() }
@@ -497,13 +499,48 @@ struct IntakeDetailView: View {
         return ReleasedWatchKey(id: intake.id, idMap: release.idMap)
     }
 
-    /// Reads the released tasks' live status for as long as the Tasks view stays up, then stops.
+    /// Reads the released tasks' live status for as long as the Tasks view or the Needs inspector
+    /// stays up, then stops.
     private func watchReleasedTasks() async {
         guard releasedWatchKey != nil, reviewTasks != nil else { return }
         let ids = service.releasedWatchIDs(intake.id, graph: service.triageGraph(intake.id))
         let watcher = service.releasedTaskWatcher(project: intake.projectPath, ids: ids)
         // The last read stays up after the watch ends: the bar's gauge still reads true on Plan.
-        await watcher.follow { liveTasks = $0 }
+        await watcher.follow {
+            liveEdges = watcher.liveEdges
+            liveTasks = $0
+        }
+    }
+
+    /// The Needs inspector's watch: a released intake's, while the inspector shows Needs.
+    private var needsWatchKey: ReleasedWatchKey? { inspectorMode == .needs && showsInspector ? releasedWatchKey : nil }
+
+    /// The plan's human needs: the change set's before release, the live graph's after it (nothing
+    /// to list until the first live read lands).
+    private var needItems: [NeedItem] {
+        guard let reviewTasks else { return [] }
+        let live = isReleased ? liveTasks.map { GraphSnapshot(beads: $0, edges: liveEdges) } : nil
+        return NeedQueue.items(tasks: reviewTasks, live: live)
+    }
+
+    /// A task's title for a need's "Blocks" chip: its own, else its id.
+    private func needTaskTitle(_ id: String) -> String {
+        reviewTasks?.nodes.first { $0.taskID == id || $0.id == id }?.title ?? id
+    }
+
+    private var needActions: NeedActions {
+        let (service, id) = (service, intake.id)
+        return NeedActions(
+            open: { [taskFocus] task in
+                // The views focus a task by its node id; a released task's live id is its release id.
+                taskFocus.focus = taskFocus.tasks?.nodes.first { $0.taskID == task || $0.id == task }?.id ?? task
+                showInspector(.task)
+            },
+            markMet: { await service.markNeedMet($0, intake: id, note: nil) },
+            check: { await service.checkNeed($0, intake: id) },
+            notNeeded: { await service.markNeedNotNeeded($0, intake: id, reason: $1) },
+            merge: { await service.mergeNeed($0, into: $1, intake: id) },
+            addNote: { await service.addNeedNote($0, intake: id, note: $1) })
     }
 
     /// The change set over the triage graph — the graph its tasks were written against — with the
@@ -1286,9 +1323,10 @@ struct IntakeDetailView: View {
         let content = DetailLayout.inspector(for: intake.state, preset: preset, mode: mode,
                                              seatSelected: selectedSeat != nil && tape?.roundInProgress != nil,
                                              hasRoundConfig: intake.roundConfig != nil, hasTasks: taskFocus.hasTasks)
+        let needs = needItems
         return VStack(spacing: 0) {
             InspectorModeHeader(modes: DetailLayout.inspectorModes(preset: preset, hasTasks: taskFocus.hasTasks), mode: mode,
-                                select: selectInspectorMode)
+                                unmetNeeds: NeedQueue.unmetCount(needs), select: selectInspectorMode)
             Divider()
             if content == .notesRail {
                 notesRailSlot
@@ -1308,6 +1346,10 @@ struct IntakeDetailView: View {
                             case .seat: seatInspector
                             case .notesRail: EmptyView()
                             case .task: TaskFocusReader(tasks: taskFocus) { taskInspector }
+                            case .needs:
+                                NeedsInspector(items: needs, probes: service.lastProbe,
+                                               loading: isReleased && liveTasks == nil && reviewTasks != nil,
+                                               taskTitle: needTaskTitle, actions: needActions)
                             case .empty(let placeholder):
                                 InspectorPlaceholder(title: placeholder.title, message: placeholder.message)
                             }
@@ -1315,6 +1357,8 @@ struct IntakeDetailView: View {
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
+                    // A released plan's needs follow the live graph while they are on screen.
+                    .task(id: needsWatchKey) { if needsWatchKey != nil { await watchReleasedTasks() } }
                     // After the column (or the mode) has laid out: a scroll asked for before the
                     // section exists goes nowhere. The mark then fades, so it says "this one"
                     // without staying as a second selection.

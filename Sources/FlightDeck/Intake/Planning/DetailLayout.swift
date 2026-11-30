@@ -36,13 +36,14 @@ enum DetailLayout {
     /// column read as two unrelated panels taking turns (the maintainer, 2026-10-09: "The sidebar is also
     /// for notes, which is confusing"). Remembered per plan (`IntakeService.inspectorMode`).
     enum InspectorMode: String, CaseIterable, Codable {
-        case notes, rounds, task
+        case notes, rounds, task, needs
 
         var title: String {
             switch self {
             case .notes: "Notes"
             case .rounds: "Rounds"
             case .task: "Task"
+            case .needs: "Needs"
             }
         }
 
@@ -51,6 +52,7 @@ enum DetailLayout {
             case .notes: "note.text"
             case .rounds: "person.2"
             case .task: "checklist"
+            case .needs: "exclamationmark.bubble"
             }
         }
 
@@ -60,14 +62,16 @@ enum DetailLayout {
             case .notes: "1"
             case .rounds: "2"
             case .task: "3"
+            case .needs: "4"
             }
         }
     }
 
     /// What the trailing inspector shows (spec §3), decided from the mode the human chose.
     /// `seat` is the Rounds mode drilled in on an agent of the running round; `roundsRecord` the
-    /// config that planned a plan past shaping, read-only. `task` is the Task mode: the selected task.
-    enum InspectorContent: Equatable { case roundsEditor, roundsRecord, seat, notesRail, task, empty(Placeholder) }
+    /// config that planned a plan past shaping, read-only. `task` is the Task mode: the selected task;
+    /// `needs` the Needs mode: the plan's human needs.
+    enum InspectorContent: Equatable { case roundsEditor, roundsRecord, seat, notesRail, task, needs, empty(Placeholder) }
 
     /// An empty state: what the mode would show, and why it shows nothing yet.
     struct Placeholder: Equatable {
@@ -192,9 +196,10 @@ enum DetailLayout {
     /// nothing for a Rounds mode to configure and offers Notes alone. `preset` is nil until a
     /// fidelity is in view (triage): both modes, each with its empty state, so the column doesn't
     /// lose a segment and grow it back as triage finishes. Task comes last, once the plan has
-    /// tasks (`hasTasks`) to select.
+    /// tasks (`hasTasks`) to select. Needs is last and always offered: a single task and a released
+    /// plan have human needs too.
     static func inspectorModes(preset: Preset?, hasTasks: Bool = false) -> [InspectorMode] {
-        (preset == .bead ? [.notes] : [.notes, .rounds]) + (hasTasks ? [.task] : [])
+        (preset == .bead ? [.notes] : [.notes, .rounds]) + (hasTasks ? [.task] : []) + [.needs]
     }
 
     /// The mode shown: the one last chosen for this plan while the plan still offers it, else
@@ -218,6 +223,8 @@ enum DetailLayout {
         switch inspectorModes(preset: preset, hasTasks: hasTasks).contains(mode) ? mode : .notes {
         case .task:
             return .task
+        case .needs:
+            return .needs
         case .notes:
             if preset == .bead { return .empty(.notesSingleTask) }
             switch state {

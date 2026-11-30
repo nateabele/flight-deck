@@ -15,7 +15,7 @@ struct InspectorModeActions {
     var select: (DetailLayout.InspectorMode) -> Void
 
     func offers(_ mode: DetailLayout.InspectorMode) -> Bool {
-        modes.contains(mode) || (mode == .task && hasTasks())
+        mode == .needs || modes.contains(mode) || (mode == .task && hasTasks())
     }
 }
 

@@ -123,6 +123,8 @@ struct InspectorPlaceholder: View {
 struct InspectorModeHeader: View {
     let modes: [DetailLayout.InspectorMode]
     let mode: DetailLayout.InspectorMode
+    /// Needs still waiting on a person, for the Needs segment's "Needs (n)".
+    var unmetNeeds = 0
     let select: (DetailLayout.InspectorMode) -> Void
 
     var body: some View {
@@ -130,13 +132,15 @@ struct InspectorModeHeader: View {
             if modes.count > 1 {
                 Picker("Inspector", selection: Binding(get: { mode }, set: select)) {
                     ForEach(modes, id: \.self) { mode in
-                        Text(mode.title)
+                        Text(Self.label(mode, unmetNeeds: unmetNeeds))
                             .tag(mode)
                             .accessibilityLabel("\(mode.title) Inspector")
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                // Four segments with "Needs (n)" outgrow the column's 300 pt minimum at full size.
+                .controlSize(modes.count > 3 ? .small : .regular)
                 .fixedSize()
                 .help(Self.help(modes))
                 .accessibilityLabel("Inspector Mode")
@@ -150,6 +154,11 @@ struct InspectorModeHeader: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 38)
+    }
+
+    /// The segment's text: the mode's title, with the count of unmet needs on Needs ("Needs (2)").
+    static func label(_ mode: DetailLayout.InspectorMode, unmetNeeds: Int) -> String {
+        mode == .needs && unmetNeeds > 0 ? "\(mode.title) (\(unmetNeeds))" : mode.title
     }
 
     /// "Notes (⌥⌘1) · Rounds (⌥⌘2)" — the chords are otherwise only in the View menu.

@@ -88,21 +88,21 @@ final class DetailLayoutTests: XCTestCase {
     /// runs no rounds, so it offers Notes alone.
     func testInspectorOffersNotesAndRoundsExceptForASingleTask() {
         typealias M = DetailLayout.InspectorMode
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan), [M.notes, .rounds])
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: .sketch), [M.notes, .rounds])
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: .bead), [M.notes])
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: nil), [M.notes, .rounds], "no fidelity yet: both, each empty")
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan), [M.notes, .rounds, .needs])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .sketch), [M.notes, .rounds, .needs])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .bead), [M.notes, .needs])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: nil), [M.notes, .rounds, .needs], "no fidelity yet: both, each empty")
         XCTAssertEqual(M.notes.title, "Notes")
         XCTAssertEqual(M.rounds.title, "Rounds")
-        XCTAssertEqual(M.allCases.map(\.shortcut), ["1", "2", "3"])
+        XCTAssertEqual(M.allCases.map(\.shortcut), ["1", "2", "3", "4"])
     }
 
     /// Task joins the modes once the plan has tasks, after the others, for every fidelity.
     func testTaskModeOfferedWhenTasksExist() {
         typealias M = DetailLayout.InspectorMode
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan, hasTasks: true), [M.notes, .rounds, .task])
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: .bead, hasTasks: true), [M.notes, .task])
-        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan, hasTasks: false), [M.notes, .rounds])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan, hasTasks: true), [M.notes, .rounds, .task, .needs])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .bead, hasTasks: true), [M.notes, .task, .needs])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan, hasTasks: false), [M.notes, .rounds, .needs])
         XCTAssertEqual(M.task.title, "Task")
         XCTAssertEqual(DetailLayout.inspectorMode(stored: .task, preset: .fullPlan, hasTasks: true), M.task)
         XCTAssertEqual(DetailLayout.inspectorMode(stored: .task, preset: .fullPlan), M.rounds, "no tasks: falls back")

@@ -87,7 +87,7 @@ final class InspectorMenuTests: XCTestCase {
     }
 
     func testTheItemsFillTheShellWithTheirChords() {
-        XCTAssertEqual(shell.items.filter { !$0.isHidden }.map(\.title), ["Notes", "Rounds", "Task"])
+        XCTAssertEqual(shell.items.filter { !$0.isHidden }.map(\.title), ["Notes", "Rounds", "Task", "Needs"])
         XCTAssertEqual(shell.items.filter(\.isHidden).map(\.title), ["—"], "SwiftUI's placeholder, hidden, not removed")
         XCTAssertEqual(item(.notes).keyEquivalent, "1")
         XCTAssertEqual(item(.rounds).keyEquivalent, "2")
@@ -155,7 +155,7 @@ final class InspectorMenuTests: XCTestCase {
         mainMenu.removeItem(at: viewIndex)
         mainMenu.insertItem(Self.host(Self.viewMenu()), at: viewIndex)
         turn(until: { shell.items.contains { !$0.isHidden && $0.title == "Notes" } })
-        XCTAssertEqual(shell.items.filter { !$0.isHidden }.map(\.title), ["Notes", "Rounds", "Task"], "moved into the new shell")
+        XCTAssertEqual(shell.items.filter { !$0.isHidden }.map(\.title), ["Notes", "Rounds", "Task", "Needs"], "moved into the new shell")
         XCTAssertTrue(controller.menu === shell)
     }
 }
