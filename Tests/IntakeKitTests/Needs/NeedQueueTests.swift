@@ -35,19 +35,41 @@ final class NeedQueueTests: XCTestCase {
         XCTAssertEqual(NeedQueue.unmetCount(items), 1)
     }
 
-    func testWaitingCountOfAChangeSetCountsUnmetNeedCreates() {
-        let met = NeedResolution(reason: "pasted", at: at)
-        let cs = ChangeSet(graphObservedAt: at, ops: [task("a"), needOp("k1"), needOp("k2", met: met), needOp("k3")])
-        XCTAssertEqual(NeedQueue.waitingCount(changeSet: cs), 2)
-        XCTAssertEqual(NeedQueue.waitingCount(changeSet: nil), 0)
+    private func amendments(_ ops: [ChangeOp], remove: [Int] = []) -> ReviewAmendments {
+        ReviewAmendments(base: ChangeSet(graphObservedAt: at, ops: ops), patch: ChangeSetPatch(remove: remove))
     }
 
-    func testWaitingCountOfAReleasedIntakeIntersectsTheOpenNeedsWithItsIdMap() {
-        let open = [OpenNeed(id: "p-n1", title: "a", need: need), OpenNeed(id: "p-n2", title: "b", need: need),
-                    OpenNeed(id: "p-other", title: "c", need: need)]
-        XCTAssertEqual(NeedQueue.waitingCount(open: open, releasedIDs: ["p-n1", "p-n2", "p-t1"]), 2)
-        XCTAssertEqual(NeedQueue.waitingCount(open: [], releasedIDs: ["p-n1"]), 0)
+    private func blocks(_ t: String, _ k: String) -> ChangeOp { .addEdge(from: .new(t), to: .new(k), kind: .blocks) }
+
+    func testWaitingCountOfAPlanCountsUnmetNeedCreates() {
+        let met = NeedResolution(reason: "pasted", at: at)
+        let am = amendments([task("a"), needOp("k1"), needOp("k2", met: met), needOp("k3")])
+        XCTAssertEqual(NeedQueue.waitingCount(amendments: am), 2)
+        XCTAssertEqual(NeedQueue.waitingCount(amendments: nil), 0)
     }
+
+    func testWaitingCountSkipsDroppedNeedsAndNeedsWhoseOnlyDependentsAreDropped() {
+        // ops: 0 a, 1 b, 2 k1, 3 k2, 4 a->k1, 5 b->k2, 6 k3 (no dependents ever)
+        let ops = [task("a"), task("b"), needOp("k1"), needOp("k2"), blocks("a", "k1"), blocks("b", "k2"), needOp("k3")]
+        XCTAssertEqual(NeedQueue.waitingCount(amendments: amendments(ops)), 3)
+        // Dropping task a cascades its edge: k1 now has no dependent left.
+        XCTAssertEqual(NeedQueue.waitingCount(amendments: amendments(ops, remove: [0, 4])), 2)
+        // Dropping the need k2 (and its edge) removes it.
+        XCTAssertEqual(NeedQueue.waitingCount(amendments: amendments(ops, remove: [3, 5])), 2)
+    }
+
+    func testWaitingCountOfAReleasedIntakeCountsNeedsBlockingItsTasks() {
+        let blockers: [String: Set<String>] = ["p-n1": ["p-t1"], "p-n2": ["p-t2", "p-other"], "p-n3": ["p-other"]]
+        XCTAssertEqual(NeedQueue.waitingCount(blockers: blockers, releasedIDs: ["p-t1", "p-t2"]), 2)
+        XCTAssertEqual(NeedQueue.waitingCount(blockers: [:], releasedIDs: ["p-t1"]), 0)
+    }
+
+    func testAMidRunNeedWithNoIdMapEntryStillCountsWhenItBlocksAReleasedTask() {
+        // p-mid was filed by an agent, so the intake's id map (task ids only here) has no entry for it.
+        let blockers: [String: Set<String>] = ["p-mid": ["p-t1"]]
+        XCTAssertEqual(NeedQueue.waitingCount(blockers: blockers, releasedIDs: ["p-t1", "p-t2"]), 1)
+    }
+
 
     private func bead(_ id: String, status: String, labels: [String] = [], assignee: String? = nil,
                       description: String? = nil, closeReason: String? = nil) -> BeadSnapshot {

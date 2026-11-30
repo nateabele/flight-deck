@@ -96,10 +96,12 @@ final class SwarmService: ObservableObject {
     private weak var clock: WatchClock?
 
     private(set) var records: [String: SwarmRecord] = [:]
-    /// Project key → its open need beads, as of the last refresh. Read by the header and the
-    /// intake row, which must not read br themselves; refreshed when a swarm starts and in
-    /// `applyProjections` (the task set changed), never on a timer of its own.
-    private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
+    /// Project key → the unmet need beads that block something: need id to the ids of its open
+    /// dependents, as of the last refresh. Read by the header and the intake rows, which must not
+    /// read br themselves; refreshed in `applyProjections` (every projected project) and once at
+    /// launch, never on a timer of its own. While the dependency lane is unavailable (and before
+    /// a project's first projection) every open need maps to itself: all open needs, unfiltered.
+    private var cachedNeedBlockers: [String: [String: Set<String>]] = [:]
     private var controllers: [String: SwarmController] = [:]
     private var needsReconcile: Set<String> = []
     private var lastClockTick = Date.distantPast
@@ -145,20 +147,44 @@ final class SwarmService: ObservableObject {
         store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)" + (autoCap ? " (auto)" : "")), swarm: record.id)
         persist(); publish()
         track { [weak self] in
-            await self?.refreshOpenNeeds(project: key)
+            if self?.cachedNeedBlockers[key] == nil { await self?.refreshNeedBlockers(project: key, edges: nil, inProgress: []) }
             await controller.tick()
         }
         return record
     }
 
-    /// The cached open need beads of a project (empty until the first refresh).
-    func openNeeds(forProject path: String) -> [OpenNeed] { cachedOpenNeeds[Self.key(path)] ?? [] }
+    /// Need bead id to the ids of its open dependents, for the project's unmet needs that block
+    /// something (empty until the first refresh). The intake rows intersect it with their tasks.
+    func needBlockers(forProject path: String) -> [String: Set<String>] { cachedNeedBlockers[Self.key(path)] ?? [:] }
 
-    /// Reads the project's open need beads once and publishes if they changed.
-    func refreshOpenNeeds(project key: String) async {
-        let needs = await backend.openNeeds(project: URL(fileURLWithPath: key, isDirectory: true))
-        guard cachedOpenNeeds[key] != needs else { return }
-        cachedOpenNeeds[key] = needs
+    /// The header's count: unmet needs with at least one open dependent.
+    func needsWaiting(forProject path: String) -> Int { needBlockers(forProject: path).count }
+
+    /// Reads the project's open need beads once and publishes if what blocks on them changed.
+    /// `edges` are the projection's dependency edges (`from` the dependent task, `to` the need it
+    /// waits on), or nil when that lane is unavailable. A dependent counts as open unless br says
+    /// closed; those in `inProgress` are known open without a read.
+    func refreshNeedBlockers(project key: String, edges: [FlywheelProjection.DepEdge]?, inProgress: Set<String>) async {
+        let url = URL(fileURLWithPath: key, isDirectory: true)
+        let needs = await backend.openNeeds(project: url)
+        var blockers: [String: Set<String>] = [:]
+        if let edges {
+            var statusOf: [String: Bool] = [:]
+            for need in needs {
+                var open: Set<String> = []
+                for from in edges.filter({ $0.kind == .dependency && $0.to == need.id }).map(\.from) {
+                    if statusOf[from] == nil {
+                        statusOf[from] = inProgress.contains(from) ? true : await backend.status(from, project: url)?.status != "closed"
+                    }
+                    if statusOf[from] == true { open.insert(from) }
+                }
+                if !open.isEmpty { blockers[need.id] = open }
+            }
+        } else {
+            blockers = Dictionary(uniqueKeysWithValues: needs.map { ($0.id, [$0.id]) })
+        }
+        guard cachedNeedBlockers[key] != blockers else { return }
+        cachedNeedBlockers[key] = blockers
         publish()
     }
 
@@ -194,10 +220,12 @@ final class SwarmService: ObservableObject {
 
     func applyProjections(_ projections: [String: FlywheelProjection]) async {
         for (key, projection) in projections {
-            guard let controller = controllers[key] else { continue }
             let inProgress = Set(projection.beadsByID.values.filter { $0.status == "in_progress" }.map(\.id))
+            // Every projected project, swarm or not: an intake row counts its needs before any swarm launches.
+            await refreshNeedBlockers(project: key, edges: projection.lanesUnavailable.contains("depEdges") ? nil : projection.depEdges,
+                                      inProgress: inProgress)
+            guard let controller = controllers[key] else { continue }
             await controller.taskSetChanged(inProgress: inProgress)
-            await refreshOpenNeeds(project: key)
         }
     }
 

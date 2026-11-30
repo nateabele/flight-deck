@@ -36,23 +36,66 @@ final class SwarmHeaderTests: XCTestCase {
         XCTAssertEqual(SwarmAnnotations.header(record(), contested: 0).text, "swarm 0/5")
     }
 
-    func testTheServiceCountsItsCachedOpenNeeds() async throws {
-        let rig = SwarmRig()
-        rig.backend.needs = [OpenNeed(id: "fx-n1", title: "Key", need: Need(kind: .credential, source: .declared)),
-                             OpenNeed(id: "fx-n2", title: "Box", need: Need(kind: .infra, source: .declared))]
+    private let key = FlywheelObserveService.key(SwarmFixtures.project)
+
+    private func service(_ rig: SwarmRig) -> SwarmService {
         let s = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: FakeSwarmSpawner(),
-                             host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { [unowned rig] in rig.now })
+                             host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { [rig] in rig.now })
         s.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
                                            allocator: rig.allocator, capacity: rig.capacity)
+        return s
+    }
+
+    private func projection(_ edges: [(String, String)], unavailable: Set<String> = []) -> FlywheelProjection {
+        FlywheelProjection(agents: [], reservations: [],
+                           depEdges: edges.map { .init(from: $0.0, to: $0.1, kind: .dependency) },
+                           beadsByID: [:], lanesUnavailable: unavailable)
+    }
+
+    private func needs(_ ids: String...) -> [OpenNeed] {
+        ids.map { OpenNeed(id: $0, title: $0, need: Need(kind: .credential, source: .declared)) }
+    }
+
+    func testBeforeTheFirstProjectionEveryOpenNeedCounts() async throws {
+        let rig = SwarmRig()
+        rig.backend.needs = needs("fx-n1", "fx-n2")
+        let s = service(rig)
         XCTAssertNotNil(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
         await s.settle()
         XCTAssertTrue(s.summary(forProject: SwarmFixtures.project)?.text.hasSuffix("2 needs waiting") == true)
+    }
 
-        rig.backend.needs = [rig.backend.needs[0]]
-        await s.applyProjections([FlywheelObserveService.key(SwarmFixtures.project): FlywheelProjection(
-            agents: [], reservations: [], depEdges: [], beadsByID: [:], lanesUnavailable: [])])
+    func testOnlyNeedsWithAnOpenDependentCount() async throws {
+        let rig = SwarmRig()
+        rig.backend.needs = needs("fx-n1", "fx-n2", "fx-n3")
+        rig.backend.statuses["fx-closed"] = TaskStatusReading(status: "closed", assignee: nil)
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
+        let s = service(rig)
+        XCTAssertNotNil(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
+        // fx-1 (open) waits on n1; only a closed task waits on n2; nothing waits on n3.
+        await s.applyProjections([key: projection([("fx-1", "fx-n1"), ("fx-closed", "fx-n2")])])
+        XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n1": ["fx-1"]])
         XCTAssertTrue(s.summary(forProject: SwarmFixtures.project)?.text.hasSuffix("1 need waiting") == true)
     }
+
+    func testAnUnavailableDependencyLaneFallsBackToAllOpenNeeds() async throws {
+        let rig = SwarmRig()
+        rig.backend.needs = needs("fx-n1", "fx-n2")
+        let s = service(rig)
+        await s.applyProjections([key: projection([], unavailable: ["depEdges"])])
+        XCTAssertEqual(s.needsWaiting(forProject: SwarmFixtures.project), 2)
+    }
+
+    func testProjectsWithNoSwarmAreRefreshedToo() async throws {
+        let rig = SwarmRig()
+        rig.backend.needs = needs("fx-n1")
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
+        let s = service(rig)
+        XCTAssertNil(s.record(forProject: SwarmFixtures.project))
+        await s.applyProjections([key: projection([("fx-1", "fx-n1")])])
+        XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n1": ["fx-1"]])
+    }
+
 
     func testThePopoverListsWaitingTasksWithReasons() {
         var record = SwarmRecord(id: UUID(), project: "/p", cap: 2, poolCaps: [:], filter: .allReady, state: .running,

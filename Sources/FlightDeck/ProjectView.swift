@@ -321,12 +321,17 @@ struct ProjectView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: collapsed)
     }
 
-    /// The row chip's count, from data already in memory: the change set's unmet needs before
-    /// release, the swarm service's cached open need beads among the released ids after. No graph read.
+    /// The row chip's count, from data already in memory: the plan's unmet needs (review drops
+    /// applied) before release, the swarm service's cached need blockers among the released tasks
+    /// after. No graph read. The store forwards the swarm service's changes, so the chip updates with the header.
     private func needsWaiting(_ intake: Intake) -> Int {
-        guard let release = intake.release, !release.idMap.isEmpty else { return NeedQueue.waitingCount(changeSet: intake.changeSet) }
-        let open = store.swarmServiceIfBuilt?.openNeeds(forProject: projectPath) ?? []
-        return NeedQueue.waitingCount(open: open, releasedIDs: Set(release.idMap.values))
+        guard let release = intake.release, !release.idMap.isEmpty else {
+            return NeedQueue.waitingCount(amendments: intake.changeSet.map {
+                ReviewAmendments(base: $0, patch: intake.reviewPatch, drops: intake.reviewDrops)
+            })
+        }
+        let blockers = store.swarmServiceIfBuilt?.needBlockers(forProject: projectPath) ?? [:]
+        return NeedQueue.waitingCount(blockers: blockers, releasedIDs: Set(release.idMap.values))
     }
 
     private var expandedList: some View {

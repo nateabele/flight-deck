@@ -102,7 +102,7 @@ extension SwarmService {
         let contested = record.agents.filter { $0.state == .working || $0.state == .idle }
             .filter { isContested($0.session) }.count
         return SwarmAnnotations.header(record, contested: contested, eta: snapshot,
-                                       needsWaiting: openNeeds(forProject: path).count)
+                                       needsWaiting: needsWaiting(forProject: path))
     }
 }
 

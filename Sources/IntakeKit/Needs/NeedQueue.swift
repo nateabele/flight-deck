@@ -36,19 +36,29 @@ public enum NeedQueue {
 
     public static func unmetCount(_ items: [NeedItem]) -> Int { items.filter { !$0.isMet }.count }
 
-    /// Before release: the unmet needs the change set creates. Reads only the ops, so a list row
-    /// can ask it without building a `TaskSet` or touching the graph.
-    public static func waitingCount(changeSet: ChangeSet?) -> Int {
-        (changeSet?.ops ?? []).filter {
-            if case .createBead(let bead) = $0, let need = bead.need { need.met == nil } else { false }
+    /// Before release: the unmet needs the plan still creates, as the Needs inspector counts them
+    /// (`fromChangeSet`): a dropped need is out, and so is one that had dependents all of which
+    /// the review dropped. Reads only the ops, so a list row can ask it without a `TaskSet` or a graph.
+    public static func waitingCount(amendments: ReviewAmendments?) -> Int {
+        guard let amendments else { return 0 }
+        func dependents(_ ops: [ChangeOp], of temp: String) -> Int {
+            ops.filter {
+                if case .addEdge(_, let to, .blocks) = $0 { to == .new(temp) } else { false }
+            }.count
+        }
+        let kept = amendments.amended.ops
+        let all = amendments.base.ops + amendments.patch.add
+        return kept.filter {
+            guard case .createBead(let bead) = $0, let need = bead.need, need.met == nil else { return false }
+            return dependents(kept, of: bead.tempId) > 0 || dependents(all, of: bead.tempId) == 0
         }.count
     }
 
-    /// After release: the project's open need beads (`SwarmBackend.openNeeds`) that are among the
-    /// intake's released ids. `OpenNeed` carries no dependents, so a need filed mid-run is not
-    /// counted until it is in the intake's id map.
-    public static func waitingCount(open: [OpenNeed], releasedIDs: Set<String>) -> Int {
-        open.filter { releasedIDs.contains($0.id) }.count
+    /// After release: the needs (`blockers`: need bead id to the ids of its open dependents) that
+    /// block at least one of the intake's released tasks. A need an agent filed mid-run has no
+    /// id-map entry but counts as soon as a released task depends on it.
+    public static func waitingCount(blockers: [String: Set<String>], releasedIDs: Set<String>) -> Int {
+        blockers.values.filter { !$0.isDisjoint(with: releasedIDs) }.count
     }
 
     private static func fromChangeSet(_ tasks: TaskSet) -> [NeedItem] {
