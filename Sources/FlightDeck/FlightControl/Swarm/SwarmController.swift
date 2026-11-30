@@ -45,6 +45,8 @@ final class SwarmController {
     private var isTicking = false
     /// Restored agents whose claim could not be read or reopened; every tick retries exactly these.
     private var unreconciled: Set<UUID> = []
+    /// Agents a need release is filing for right now; a second call for one returns at once.
+    private var releasing: Set<UUID> = []
 
     init(record: SwarmRecord, store: SwarmStore, deps: Dependencies, now: @escaping () -> Date = Date.init) {
         self.record = record; self.store = store; self.deps = deps; self.now = now
@@ -267,9 +269,12 @@ final class SwarmController {
     /// the same probe or title, else a new one) and goes back to open, which leaves it not ready;
     /// the agent leaves the swarm with its tab kept, and its slot claims the next ready task.
     /// Until the edge is in, nothing changes: a failed create or link leaves the agent holding its
-    /// task, and its blocker card still shows.
-    func releaseForNeed(session: UUID, signal: NeedSignal, summary: String) async {
-        guard isLive(session), let agent = record.agent(session), let task = agent.task else { return }
+    /// task, and its blocker card still shows. True when this call retired the agent.
+    @discardableResult
+    func releaseForNeed(session: UUID, signal: NeedSignal, summary: String) async -> Bool {
+        guard !releasing.contains(session), isLive(session), let agent = record.agent(session), let task = agent.task else { return false }
+        releasing.insert(session)
+        defer { releasing.remove(session) }
         let needID: String
         if let open = await deps.backend.openNeeds(project: project).first(where: { $0.matches(signal) }) {
             needID = open.id
@@ -279,35 +284,41 @@ final class SwarmController {
                                                          description: "Filed by swarm agent \(agent.agentName) on task \(task).",
                                                          need: need, project: project) else {
                 log(.error, task: task, session: session, detail: "could not file the need \"\(signal.what)\"; \(agent.agentName) keeps \(task)")
-                return
+                return false
             }
             needID = id
         }
         guard await deps.backend.addDependency(task, on: needID, project: project) else {
             log(.error, task: task, session: session, detail: "could not make \(task) depend on \(needID); \(agent.agentName) keeps \(task)")
-            return
+            return false
         }
+        // Best-effort context for the next agent, not part of the gate: the edge is in, so a
+        // comment that fails is logged and the release goes on.
         let note = Self.needComment(need: needID, summary: summary, dirty: await deps.backend.dirtyPaths(project: project))
         if !(await deps.backend.comment(task, note, project: project)) {
             log(.error, task: task, session: session, detail: "could not comment on \(task)")
         }
-        if !(await deps.backend.returnToOpen(task, project: project)) {
-            log(.error, task: task, session: session,
-                detail: "could not give \(task) back; it is still claimed by \(agent.agentName), which has left the swarm")
-        }
-        // stop() or the closed-tab sweep may have retired the agent during the awaits, releasing
-        // its lease then; it is retired once.
+        // Retired BEFORE the give-back awaits, so no tick can re-prompt it in between. stop() or
+        // the closed-tab sweep may already have retired it (releasing its lease then); it is
+        // retired once, and only this call's retirement is logged as the need.
+        var retired = false
         if isLive(session), let current = record.agent(session), current.task == task {
             if let lease = current.lease { deps.allocator.release(lease.lease) }
             record.update(session) {
                 $0.state = .done; $0.lastTask = task; $0.task = nil; $0.pendingClaim = nil
                 $0.marker = "blocked on \(needID)"; $0.stateSince = now()
             }
+            retired = true
+            log(.need, task: task, session: session, detail: "\(agent.agentName) blocked on \(needID): \(signal.what)")
+            changed()
         }
-        log(.need, task: task, session: session, detail: "\(agent.agentName) blocked on \(needID): \(signal.what)")
-        changed()
+        if !(await deps.backend.returnToOpen(task, project: project)) {
+            log(.error, task: task, session: session,
+                detail: "could not give \(task) back; it is still claimed by \(agent.agentName), which has left the swarm")
+        }
         await tick()
         await settle()
+        return retired
     }
 
     /// The bead comment a released task carries: the agent's reason, then what the shared checkout

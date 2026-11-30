@@ -45,6 +45,11 @@ final class FakeSwarmBackend: SwarmBackend {
     var needs: [OpenNeed] = []
     var createNeedFails = false
     var depFails = false
+    var commentFails = false
+    /// Runs inside `createNeed`, before it answers, so a test can act while a release is mid-flight.
+    var onCreateNeed: (() async -> Void)?
+    /// Runs inside `returnToOpen`, before it answers.
+    var onReturnToOpen: ((String) -> Void)?
     var dirty: [String] = []
     struct CreatedNeed: Equatable { let id: String; let title: String; let description: String; let need: Need }
     struct DepCall: Equatable { let dependent: String; let dependency: String }
@@ -74,6 +79,7 @@ final class FakeSwarmBackend: SwarmBackend {
         return outcome
     }
     func returnToOpen(_ id: String, project: URL) async -> Bool {
+        onReturnToOpen?(id)
         if returnToOpenFails.contains(id) { return false }
         returned.append(id); log.add("open \(id)")
         statuses[id] = TaskStatusReading(status: "open", assignee: nil)
@@ -92,6 +98,7 @@ final class FakeSwarmBackend: SwarmBackend {
     }
     func openNeeds(project: URL) async -> [OpenNeed] { needs }
     func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+        await onCreateNeed?()
         if createNeedFails { return nil }
         let id = "need-\(createdNeeds.count + 1)"
         createdNeeds.append(CreatedNeed(id: id, title: title, description: description, need: need)); log.add("create-need \(id)")
@@ -103,6 +110,7 @@ final class FakeSwarmBackend: SwarmBackend {
         return true
     }
     func comment(_ id: String, _ text: String, project: URL) async -> Bool {
+        if commentFails { return false }
         comments.append((id, text)); log.add("comment \(id)"); return true
     }
     func dirtyPaths(project: URL) async -> [String] { dirty }

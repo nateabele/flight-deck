@@ -363,12 +363,18 @@ extension SwarmService {
     }
 
     /// The scan only emits a need for the message's last `BLOCKED:` line, and a later block
-    /// clears it, so a stored need always names the stored block.
+    /// clears it, so a stored need always names the stored block. A released agent's block ends
+    /// with the release (no card, no notification: the need is the Needs inspector's now); one
+    /// whose create or link failed keeps it, so its card still shows.
     private func releaseForNeed(_ session: UUID) {
         guard let need = signals[session]?.need, let summary = signals[session]?.blocked,
               let (record, _) = agentRecord(session), let controller = controller(forProject: record.project) else { return }
         signals[session]?.need = nil
-        track { await controller.releaseForNeed(session: session, signal: need, summary: summary) }
+        track { [weak self] in
+            guard await controller.releaseForNeed(session: session, signal: need, summary: summary),
+                  let self, self.signals[session]?.blocked != nil else { return }
+            self.clearBlock(session)
+        }
     }
 
     private func clearBlock(_ session: UUID) {

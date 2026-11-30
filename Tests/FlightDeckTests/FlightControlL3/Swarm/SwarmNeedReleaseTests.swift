@@ -40,7 +40,13 @@ final class SwarmNeedReleaseTests: XCTestCase {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
         rig.backend.dirty = (1...22).map { "Sources/F\($0).swift" }
-        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        rig.host.agentsByProject[project] = [(a.session, "BlueLake")]
+        var stateAtReturn: SwarmAgentState?
+        rig.backend.onReturnToOpen = { [unowned s] _ in stateAtReturn = s.record(forProject: self.project)?.agent(a.session)?.state }
+        s.recordSignals([.blocked("need credential: OpenAI test API key"), .need(key)], session: a.session)
+        XCTAssertEqual(s.declaredBlocked(project: project), ["BlueLake"])
+        s.agentActivityChanged(a.session, busy: false)
+        await s.settle()
 
         let created = try XCTUnwrap(rig.backend.createdNeeds.first)
         XCTAssertEqual(rig.backend.createdNeeds.count, 1)
@@ -62,6 +68,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         let order = ["dep fx-1 \(created.id)", "comment fx-1", "open fx-1"].map { rig.log.index(of: $0) ?? -1 }
         XCTAssertEqual(order, order.sorted(), "linked, then noted, then given back")
         XCTAssertFalse(order.contains(-1))
+        XCTAssertEqual(stateAtReturn, .done, "retired before the give-back awaits, so nothing re-prompts it")
 
         let released = try XCTUnwrap(agent(s, a.session))
         XCTAssertEqual(released.state, .done)
@@ -73,7 +80,67 @@ final class SwarmNeedReleaseTests: XCTestCase {
         XCTAssertNil(s.signals[a.session]?.need, "filed once")
         XCTAssertEqual(rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id).filter { $0.kind == .need }.count, 1)
         XCTAssertEqual(s.blockers(project: project), [:], "no card: the agent holds no task")
+        XCTAssertEqual(s.declaredBlocked(project: project), [], "the release ends the block: no notification either")
+        XCTAssertNil(s.signals[a.session]?.blocked)
         XCTAssertEqual(s.annotation(for: a.session)?.marker, "released: blocked on \(created.id)")
+    }
+
+    /// The comment is best-effort context, not part of the gate.
+    func testCommentFailureStillReleases() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        rig.backend.commentFails = true
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        XCTAssertEqual(rig.backend.deps.map(\.dependent), ["fx-1"])
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertEqual(agent(s, a.session)?.state, .done)
+        let log = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id)
+        XCTAssertEqual(log.filter { $0.kind == .error }.count, 1)
+        XCTAssertEqual(log.filter { $0.kind == .need }.count, 1)
+    }
+
+    /// A second release for the same agent while the first is mid-flight returns at once.
+    func testAReentrantReleaseReturnsAtOnce() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        var second: Bool?
+        rig.backend.onCreateNeed = { [unowned controller] in
+            rig.backend.onCreateNeed = nil
+            second = await controller.releaseForNeed(session: a.session, signal: self.key, summary: "again")
+        }
+        let first = await controller.releaseForNeed(session: a.session, signal: key, summary: "need credential: OpenAI test API key")
+        XCTAssertTrue(first)
+        XCTAssertEqual(second, false)
+        XCTAssertEqual(rig.backend.createdNeeds.count, 1)
+        XCTAssertEqual(rig.backend.deps.count, 1)
+        await s.settle()
+    }
+
+    func testTwoIdleEdgesFileOnce() async {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        s.recordSignals([.blocked("need credential: OpenAI test API key"), .need(key)], session: a.session)
+        s.agentActivityChanged(a.session, busy: false)
+        s.agentActivityChanged(a.session, busy: false)
+        await s.settle()
+        XCTAssertEqual(rig.backend.createdNeeds.count, 1)
+    }
+
+    /// stop() retired the agent mid-release: the need is still linked and the task given back,
+    /// but this call retired nobody, so it logs no `.need` and the service keeps the block.
+    func testAStopMidReleaseLogsNoNeed() async throws {
+        let rig = SwarmRig()
+        let (s, a) = await running(rig)
+        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        rig.backend.onCreateNeed = { [unowned controller] in controller.stop(reason: "test") }
+        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
+        XCTAssertEqual(rig.backend.deps.map(\.dependent), ["fx-1"])
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertEqual(agent(s, a.session)?.marker, nil, "stop's retirement, not a need release")
+        let log = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id)
+        XCTAssertEqual(log.filter { $0.kind == .need }.count, 0)
+        XCTAssertNotNil(s.signals[a.session]?.blocked)
     }
 
     /// Review Focus 2: words after the need, before the turn ends, mean the agent went on.
@@ -125,6 +192,8 @@ final class SwarmNeedReleaseTests: XCTestCase {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
         rig.backend.createNeedFails = true
+        rig.host.agentsByProject[project] = [(a.session, "BlueLake")]
+        defer { XCTAssertEqual(s.declaredBlocked(project: project), ["BlueLake"], "the block stays") }
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.backend.deps, [])
         XCTAssertEqual(rig.backend.comments.count, 0)
