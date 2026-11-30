@@ -87,11 +87,13 @@ public struct ChangeSetPatch: Codable, Equatable, Sendable {
         var oldRefs: [String: [VisualRef]] = [:]
         var oldArch: [String: [String]] = [:]
         var oldEstimate: [String: Int] = [:]
-        // A replaced need that leaves `met` unset keeps the resolution its tempId had: models
-        // never set `met`, so a polish must not undo a maintainer's Mark met.
-        var oldMet: [String: NeedResolution] = [:]
+        // `need` follows the same rule: strict mode forces the field on every op, so a null one
+        // would otherwise turn a need into a dispatchable task. A replacement need that leaves
+        // `met` unset keeps the resolution its tempId had (models never set `met`, so a polish
+        // must not undo a maintainer's Mark met), unless the need changed kind.
+        var oldNeed: [String: Need] = [:]
         for case .createBead(let b) in base.ops {
-            if let met = b.need?.met { oldMet[b.tempId] = met }
+            if let need = b.need { oldNeed[b.tempId] = need }
             if let refs = b.visualRefs { oldRefs[b.tempId] = refs }
             if let refs = b.archRefs { oldArch[b.tempId] = refs }
             if let minutes = b.estimateMinutes { oldEstimate[b.tempId] = minutes }
@@ -101,7 +103,10 @@ public struct ChangeSetPatch: Codable, Equatable, Sendable {
             if b.visualRefs == nil, let refs = oldRefs[b.tempId] { b.visualRefs = refs }
             if b.archRefs == nil, let refs = oldArch[b.tempId] { b.archRefs = refs }
             if b.estimateMinutes == nil, let minutes = oldEstimate[b.tempId] { b.estimateMinutes = minutes }
-            if b.need != nil, b.need?.met == nil, let met = oldMet[b.tempId] { b.need?.met = met }
+            if let old = oldNeed[b.tempId] {
+                if b.need == nil { b.need = old }
+                else if b.need?.met == nil, b.need?.kind == old.kind { b.need?.met = old.met }
+            }
             return (r.index, .createBead(b))
         }, uniquingKeysWith: { first, _ in first })
         var ops: [ChangeOp] = base.ops.indices.compactMap { i in

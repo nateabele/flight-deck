@@ -41,6 +41,25 @@ final class ChangeSetPatchTests: XCTestCase {
                                                      need: Need(kind: .credential, source: .declared, evidence: "e", met: met)))])
     }
 
+    func testReplaceWithNullNeedKeepsNeed() throws {
+        let need = Need(kind: .credential, source: .inferred, evidence: "e",
+                        met: NeedResolution(reason: "pasted", at: at))
+        let b = base([.createBead(NewBead(tempId: "a", title: "A", description: "d", need: need))])
+        let revised = NewBead(tempId: "a", title: "A2", description: "d")
+        let out = try ChangeSetPatch(replace: [.init(index: 0, op: .createBead(revised))]).apply(to: b).get()
+        XCTAssertEqual(out.ops, [.createBead(NewBead(tempId: "a", title: "A2", description: "d", need: need))])
+    }
+
+    func testMetNotCarriedAcrossKindChange() throws {
+        let met = NeedResolution(reason: "pasted", at: at)
+        let b = base([.createBead(NewBead(tempId: "a", title: "A", description: "d",
+                                          need: Need(kind: .credential, source: .declared, met: met)))])
+        let revised = NewBead(tempId: "a", title: "A", description: "d",
+                              need: Need(kind: .approval, source: .declared))
+        let out = try ChangeSetPatch(replace: [.init(index: 0, op: .createBead(revised))]).apply(to: b).get()
+        XCTAssertEqual(out.ops, [.createBead(revised)])
+    }
+
     func testAnEmptyPatchChangesNothing() throws {
         let b = base([task("a"), edge("new:a", "fd-1")])
         XCTAssertEqual(try ChangeSetPatch().apply(to: b).get(), b)
