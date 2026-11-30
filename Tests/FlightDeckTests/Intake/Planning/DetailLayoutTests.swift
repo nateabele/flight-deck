@@ -327,4 +327,23 @@ final class DetailLayoutTests: XCTestCase {
         XCTAssertEqual(RunMenuController.heatmapTitle(open: false), "Show Section Heatmap")
         XCTAssertEqual(RunMenuController.heatmapTitle(open: true), "Hide Section Heatmap")
     }
+
+    /// Final review M7: after release the Needs badge never counts the change set's needs. It is
+    /// the swarm's cached blockers among the released tasks, as the intake row's chip is; with no
+    /// swarm service it waits for the live read, and shows nothing until then.
+    func testNeedsBadgeAfterReleaseFollowsTheSwarm() {
+        let item = NeedItem(id: "new:n1", opIndex: 0, title: "Key", need: Need(kind: .credential, source: .declared),
+                            isMet: false, closeReason: nil, blocks: ["new:t1"], unclaimedBlocked: 1)
+        XCTAssertEqual(DetailLayout.unmetNeedsBadge(released: false, items: [item], liveRead: false,
+                                                    swarmBlockers: nil, releasedIDs: []), 1, "before release: the plan's")
+        XCTAssertEqual(DetailLayout.unmetNeedsBadge(released: true, items: [item], liveRead: false,
+                                                    swarmBlockers: nil, releasedIDs: ["fd-1"]), 0, "no live read, no swarm: hidden")
+        XCTAssertEqual(DetailLayout.unmetNeedsBadge(released: true, items: [item], liveRead: true,
+                                                    swarmBlockers: nil, releasedIDs: ["fd-1"]), 1, "the live read's")
+        XCTAssertEqual(DetailLayout.unmetNeedsBadge(released: true, items: [item], liveRead: false,
+                                                    swarmBlockers: ["fd-9": ["fd-1"], "fd-8": ["fx-5"]], releasedIDs: ["fd-1"]), 1,
+                       "the swarm's blockers among the released tasks")
+        XCTAssertEqual(DetailLayout.unmetNeedsBadge(released: true, items: [item], liveRead: true,
+                                                    swarmBlockers: [:], releasedIDs: ["fd-1"]), 0)
+    }
 }

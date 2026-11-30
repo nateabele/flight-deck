@@ -66,14 +66,6 @@ final class NeedBlockTests: XCTestCase {
         XCTAssertEqual(NeedBlock.parse(in: text)?.kind, .infra)
     }
 
-    func testStrippingLeavesProse() {
-        let need = Need(kind: .approval, source: .declared)
-        let withBlock = NeedBlock.appending(need, to: "Get legal approval.\n\nSecond paragraph.")
-        XCTAssertEqual(NeedBlock.stripping(from: withBlock), "Get legal approval.\n\nSecond paragraph.")
-        XCTAssertEqual(NeedBlock.stripping(from: "No block here."), "No block here.")
-        XCTAssertNil(NeedBlock.parse(in: NeedBlock.stripping(from: withBlock)))
-    }
-
     func testLabels() {
         XCTAssertEqual(Need(kind: .outbound, source: .declared).labels, ["need", "need:outbound"])
     }

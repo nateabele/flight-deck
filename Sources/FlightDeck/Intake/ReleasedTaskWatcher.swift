@@ -69,12 +69,13 @@ final class ReleasedTaskWatcher: ObservableObject {
         clock?.add(self) { [weak self] in Task { await self?.drain() } }
     }
 
-    /// Hands `apply` each read that changed `live` or `liveEdges` as it lands, until the calling task is cancelled (the Tasks view
-    /// leaving the screen); then stops the watcher, which takes it off the clock.
-    func follow(_ apply: (_ live: [String: BeadSnapshot]) -> Void) async {
+    /// Hands `apply` each read that changed `live` or `liveEdges` as it lands, the two together,
+    /// until the calling task is cancelled (the Tasks view leaving the screen); then stops the
+    /// watcher, which takes it off the clock.
+    func follow(_ apply: (_ live: [String: BeadSnapshot], _ edges: Set<DepEdge>) -> Void) async {
         defer { stop() }
         // Past the empty value it starts with: only a read that landed is news.
-        for await (live, _) in $live.combineLatest($liveEdges).values.dropFirst() { apply(live) }
+        for await (live, edges) in $live.combineLatest($liveEdges).values.dropFirst() { apply(live, edges) }
     }
 
     /// Whether a read has landed by `timeout`: at once when one already has, else when the first

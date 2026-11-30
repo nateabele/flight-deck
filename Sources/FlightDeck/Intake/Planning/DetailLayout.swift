@@ -198,6 +198,16 @@ enum DetailLayout {
     /// lose a segment and grow it back as triage finishes. Task comes last, once the plan has
     /// tasks (`hasTasks`) to select. Needs is last and always offered: a single task and a released
     /// plan have human needs too.
+    /// The Needs mode's badge. Before release, the plan's unmet needs. After it, never the change
+    /// set's (they may be met by now): the swarm's cached blockers among the released tasks, as the
+    /// intake row's chip counts them, else the live read's unmet needs once it has landed, else none.
+    static func unmetNeedsBadge(released: Bool, items: [NeedItem], liveRead: Bool,
+                                swarmBlockers: [String: Set<String>]?, releasedIDs: Set<String>) -> Int {
+        guard released else { return NeedQueue.unmetCount(items) }
+        if let swarmBlockers { return NeedQueue.waitingCount(blockers: swarmBlockers, releasedIDs: releasedIDs) }
+        return liveRead ? NeedQueue.unmetCount(items) : 0
+    }
+
     static func inspectorModes(preset: Preset?, hasTasks: Bool = false) -> [InspectorMode] {
         (preset == .bead ? [.notes] : [.notes, .rounds]) + (hasTasks ? [.task] : []) + [.needs]
     }

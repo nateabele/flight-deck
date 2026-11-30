@@ -509,9 +509,9 @@ struct IntakeDetailView: View {
         let ids = service.releasedWatchIDs(intake.id, graph: service.triageGraph(intake.id))
         let watcher = service.releasedTaskWatcher(project: intake.projectPath, ids: ids)
         // The last read stays up after the watch ends: the bar's gauge still reads true on Plan.
-        await watcher.follow {
-            liveEdges = watcher.liveEdges
-            liveTasks = $0
+        await watcher.follow { live, edges in
+            liveEdges = edges
+            liveTasks = live
         }
     }
 
@@ -1333,7 +1333,11 @@ struct IntakeDetailView: View {
         let needs = needItems
         return VStack(spacing: 0) {
             InspectorModeHeader(modes: DetailLayout.inspectorModes(preset: preset, hasTasks: taskFocus.hasTasks), mode: mode,
-                                unmetNeeds: NeedQueue.unmetCount(needs), select: selectInspectorMode)
+                                unmetNeeds: DetailLayout.unmetNeedsBadge(
+                                    released: isReleased, items: needs, liveRead: liveTasks != nil,
+                                    swarmBlockers: swarm?.needBlockers(forProject: intake.projectPath),
+                                    releasedIDs: intake.release.map { Set($0.idMap.values) } ?? []),
+                                select: selectInspectorMode)
             Divider()
             if content == .notesRail {
                 notesRailSlot

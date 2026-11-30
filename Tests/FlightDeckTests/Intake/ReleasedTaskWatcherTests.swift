@@ -70,7 +70,8 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
         await watcher.drain()
         var got = 0
-        let consumer = Task { await watcher.follow { _ in got += 1 } }
+        var edges: Set<DepEdge> = []
+        let consumer = Task { await watcher.follow { _, delivered in got += 1; edges = delivered } }
         await Task.yield()
         var need = bead("n", "deferred")
         need.labels = ["need"]
@@ -84,6 +85,8 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         await watcher.drain()
         for _ in 0..<20 { await Task.yield() }
         XCTAssertGreaterThan(got, before, "an edge-only change reaches the follower")
+        XCTAssertEqual(edges, [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "zz")],
+                       "with the edges of the same read (final review M11)")
         consumer.cancel()
     }
 
@@ -164,7 +167,7 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         let clock = WatchClock()
         let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: clock, read: { reads.read() })
         var got: [[String: BeadSnapshot]] = []
-        let consumer = Task { await watcher.follow { got.append($0) } }
+        let consumer = Task { await watcher.follow { live, _ in got.append(live) } }
         // Waited for by deadline, not by a count of yields: the consumer skips the value already
         // there when it starts listening, so a read that lands before then never reaches it. Each
         // round lands a different read until one does.
