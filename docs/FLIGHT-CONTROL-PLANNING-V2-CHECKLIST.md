@@ -207,9 +207,9 @@ Needs a real Mac with claude signed in, a shaping intake on a repo, and the phon
 
 ### Round visuals (Mac)
 
-- [ ] Unverified. Triage on an intent with a flow and a protocol asks "Which visuals should Flight Control make?" with checkboxes, each saying "about N s, N tokens", and an Other… field.
-- [ ] Unverified. A kind ticked in triage, then requested by a round's integrator, is made with no click: the placeholder shows "Generating…" and then the diagram.
-- [ ] Unverified. A kind not ticked shows "Suggested visual · <kind> · about N s · Nk tokens" with Make it; nothing runs until Make it is clicked, and then it is made.
+- [ ] Unverified. Triage on an intent with a flow and a protocol asks no question about visuals (no "Which visuals should Flight Control make?").
+- [ ] Unverified. A visual of any kind requested by a round's integrator is made with no click and no approval: the placeholder shows "Generating…" and then the diagram.
+- [ ] Unverified. A visual whose job failed shows "Couldn't make this visual" with the reason, is tried again on the next runner start (at most twice more), and then stays failed.
 - [ ] Unverified. A round-proposed alternate appears in the filmstrip with the amber outline and its reason.
 - [ ] Unverified. A round whose integrator removes a visual block pauses with "the integrator removed the visual block <id>; a round may not delete a visual".
 - [ ] Unverified. The round card's note lists any visual request it refused, and "Read the visuals as source only" for a codex reviewer.
@@ -223,7 +223,8 @@ Needs a real Mac with claude signed in, a shaping intake on a repo, and the phon
 - [ ] Unverified. `flightdeck provider check` on `Contents/Resources/VisualProviders/fd.diagram.mermaid` and `fd.diagram.svg` exits 0.
 - [ ] Unverified. `flightdeck provider check DIR --sample` makes one sample per kind with Haiku, prints "sample <kind>: ok, made …" for each and "samples: N made, 0 failed", and exits 0.
 - [ ] Unverified. In review, a plan with a placeholder never made shows the refusal naming it, with "Release without them" and "Keep them as notes"; each releases.
-- [ ] Unverified. Make it in review makes the visual (the block goes to "Generating…", then the diagram) without leaving review.
+- [ ] Unverified. In review, a visual still to make (a job an older version left suggested, or a failed one with runs left) is made on its own: the block goes to "Generating…", then the diagram, without leaving review.
+- [ ] Unverified. In review, with a visual whose job failed, release's refusal says "`<id>` failed: <reason>".
 - [ ] Unverified. A block on screen turns from "Generating…" to the diagram when its job ends, with no click.
 - [ ] Unverified. Make primary after the last round moves the ★ on the Mac and the phone, and release exports that revision.
 

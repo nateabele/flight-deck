@@ -194,7 +194,6 @@ final class PlanNotesBridge {
         controller?.onThreadSwitched = nil
         if let overlay = textView?.visualBlocks {
             overlay.onMakePrimary = nil
-            overlay.onMakeIt = nil
             overlay.onAnotherView = nil
             overlay.onAsk = nil
         }
@@ -270,14 +269,13 @@ final class PlanNotesBridge {
         diffGutter.redraw()
     }
 
-    /// The visual blocks' actions go to the intake's thread commands (wave 2): Make primary and
-    /// Make it are commands ThreadRunner folds; Ask and "＋ Another view…" open the block's thread.
+    /// The visual blocks' actions go to the intake's thread commands (wave 2): Make primary is a
+    /// command ThreadRunner folds; Ask and "＋ Another view…" open the block's thread.
     /// An editor with no threads (a render, a diff pane) leaves them off.
     private func wireVisualBlocks(_ controller: PlanNotesController, _ textView: PlanNSTextView) {
         let overlay = textView.visualBlocks
         guard controller.threads != nil else { return }
         overlay.onMakePrimary = { [weak controller] id, r in controller?.makeVisualPrimary(id, revision: r) }
-        overlay.onMakeIt = { [weak controller] id, job in controller?.makeSuggestedVisual(id, job: job) }
         overlay.onAnotherView = { [weak controller] id in controller?.askAboutVisual(id, prefill: PlanNotesController.anotherViewRequest(id)) }
         overlay.onAsk = { [weak controller] id in controller?.askAboutVisual(id, prefill: nil) }
     }

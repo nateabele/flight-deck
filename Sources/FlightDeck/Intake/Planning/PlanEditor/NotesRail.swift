@@ -623,12 +623,6 @@ final class PlanNotesController: ObservableObject {
         }
     }
 
-    func makeSuggestedVisual(_ visualID: String, job: String) {
-        if let refusal = threads?.makeSuggestedVisual(visualID, job: job) {
-            PlanNotesController.logger.error("make it refused: \(refusal.code, privacy: .public)")
-        }
-    }
-
     /// Scrolls the plan to a thread's quote and flashes it: choosing a thread in the index.
     func reveal(thread record: ThreadRecord) {
         guard let anchor = record.anchor.note else { return }

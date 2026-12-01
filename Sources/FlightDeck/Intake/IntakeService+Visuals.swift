@@ -166,10 +166,11 @@ extension IntakeService {
                                                      blockStates: states(markdown))
                 }
                 guard export.missing.isEmpty || choice == .keep else {
-                    let ids = export.missing.map { "`\($0)`" }.joined(separator: ", ")
+                    let jobs = VisualJobStore(intakeDirectory: tapes.intakeDirectory)
+                    let unmade = export.missing.map(jobs.unmadeSummary).joined(separator: "; ")
                     return .failure(ReleaseExportRefusal(
-                        message: "The plan names visuals that were never made (\(ids)). Make them (Make it on the block), "
-                            + "or choose Release without them or Keep them as notes.",
+                        message: "The plan names visuals that are not made: \(unmade). A failed visual is tried again on its own "
+                            + "a couple of times; release when they are made, or choose Release without them or Keep them as notes.",
                         unmade: export.missing))
                 }
                 return .success(export)

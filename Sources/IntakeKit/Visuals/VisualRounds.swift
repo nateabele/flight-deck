@@ -2,7 +2,7 @@ import Foundation
 
 // What rounds may ask of visuals (spec §11, D16) and what they may not. A round never writes
 // `visuals/`: its integrator asks, the ask is recorded in the checkpoint, and ThreadRunner makes
-// the visual (or offers it as a suggestion) when it reads the checkpoint.
+// the visual when it reads the checkpoint.
 
 /// The integrator's `visualRequest`: make a visual for the `fd-visual id=… pending` placeholder
 /// it wrote into the plan.

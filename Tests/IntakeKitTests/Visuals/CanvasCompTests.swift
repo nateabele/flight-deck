@@ -761,7 +761,7 @@ final class CanvasCompThreadTests: XCTestCase {
         let jobs = VisualJobStore(intakeDirectory: directory)
         try FileManager.default.createDirectory(at: jobs.draftDirectory(vid, r: 2), withIntermediateDirectories: true)
         try JSONEncoder().encode([VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", alternate: true, by: .round("refine-1"),
-                                            checkpoint: 1, state: .suggested, revision: 2, createdAt: Date())])
+                                            checkpoint: 1, state: .failed, revision: 2, createdAt: Date())])
             .write(to: jobs.jobsURL(vid))
         try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
         await run(StubMaker())

@@ -121,11 +121,9 @@ final class VisualBlockOverlay {
     /// The block's actions, each by visual id (wave 2), bound by the notes bridge to the
     /// intake's thread commands. Nil leaves the control disabled or hidden.
     /// - `onMakePrimary`: Compare's "Make primary" — a command; ThreadRunner writes `block.json`.
-    /// - `onMakeIt`: "Make it" on a round's suggested visual, by job id.
     /// - `onAnotherView`: "＋ Another view…", the block's thread with a `makeVisual` request filled in.
     /// - `onAsk`: ✦ Ask, the block's thread.
     var onMakePrimary: ((String, Int) -> Void)? { didSet { rewire() } }
-    var onMakeIt: ((String, String) -> Void)? { didSet { rewire() } }
     var onAnotherView: ((String) -> Void)? { didSet { rewire() } }
     var onAsk: ((String) -> Void)? { didSet { rewire() } }
 
@@ -135,7 +133,6 @@ final class VisualBlockOverlay {
 
     private func wire(_ block: VisualBlockView, id: String) {
         block.onMakePrimary = onMakePrimary.map { action in { r in action(id, r) } }
-        block.onMakeIt = onMakeIt.map { action in { job in action(id, job) } }
         block.onAnotherView = onAnotherView.map { action in { action(id) } }
         block.onAsk = onAsk.map { action in { action(id) } }
     }

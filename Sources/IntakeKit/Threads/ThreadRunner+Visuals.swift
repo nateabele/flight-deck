@@ -117,86 +117,6 @@ public enum VisualPrompts {
     }
 }
 
-/// The triage visual offer's approvals (§11, D11): the kinds the human ticked in triage's
-/// `visual-offer` question, approved for the intake in advance.
-public enum VisualOffer {
-    public static let questionID = "visual-offer"
-
-    /// An option's id is the kind, or `<kind>#<n>` when two candidates share a kind.
-    public static func kind(ofOption id: String) -> String {
-        String(id.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring(id))
-    }
-
-    /// What triage is told about the offer, with the kinds it may name; empty with none.
-    public static func triageRule(_ kinds: [VisualKindOffer]) -> String {
-        let usable = kinds.filter { $0.unavailable == nil }
-        guard !usable.isEmpty else { return "" }
-        return """
-
-        - If the plan would be clearer with diagrams (a flow across components, a protocol's \
-          message order, a state machine, a data model), add ONE question with id `\(questionID)`, kind \
-          `multi`, `allowOther` true, asking which visuals Flight Control should make. One option per \
-          candidate visual: its id is the kind (add `#2`, `#3` for a second of the same kind), its label \
-          what the visual shows. Recommend the ones you would make. Leave the question out when no \
-          visual would help. The kinds:
-        \(usable.map { "  - `\($0.kind)`: \($0.summary)" }.joined(separator: "\n"))
-        """
-    }
-
-    /// Triage's `visual-offer` question as the human sees it: always `multi` with Other…, each
-    /// option a kind that can be made here (others dropped), carrying its cost from the
-    /// manifest, scaled for `model` (`scale`), and saying so in its detail.
-    public static func decorate(_ questions: [StructuredQuestion], kinds: [VisualKindOffer], model: String) -> [StructuredQuestion] {
-        questions.compactMap { q in
-            guard q.id == questionID else { return q }
-            var offer = q
-            offer.kind = .multi
-            offer.allowOther = true
-            offer.options = q.options.compactMap { option in
-                guard let kind = kinds.first(where: { $0.kind == kind(ofOption: option.id) && $0.unavailable == nil }) else { return nil }
-                var o = option
-                if let base = kind.cost {
-                    let factor = scale(model)
-                    let cost = StructuredQuestion.Cost(seconds: Int((Double(base.seconds) * factor).rounded()),
-                                                       tokens: Int((Double(base.tokens) * factor).rounded()))
-                    o.cost = cost
-                    // The model the estimate is for, and whose provider makes it (A2-10, A1-8).
-                    let text = "about \(cost.seconds) s, \(cost.tokens) tokens with \(model)"
-                        + (kind.providerName.isEmpty ? "" : " · \(kind.providerName)")
-                    o.detail = o.detail.map { "\($0) · \(text)" } ?? text
-                }
-                return o
-            }
-            offer.recommended = offer.recommended.filter { id in offer.options.contains { $0.id == id } }
-            offer.cost = offer.options.compactMap(\.cost).reduce(nil) { sum, c in
-                StructuredQuestion.Cost(seconds: (sum?.seconds ?? 0) + c.seconds, tokens: (sum?.tokens ?? 0) + c.tokens)
-            }
-            return offer.options.isEmpty ? nil : offer
-        }
-    }
-
-    /// How a manifest's estimate scales with the model that makes the visual. A manifest states
-    /// one estimate; a larger model thinks longer and a small one less. Coarse on purpose: there
-    /// is no price table in Flight Deck, so this scales time and tokens by family, never money.
-    public static func scale(_ model: String) -> Double {
-        let m = model.lowercased()
-        if ["opus", "pro", "max", "-high", "ultra"].contains(where: m.contains) { return 1.5 }
-        if ["haiku", "mini", "flash", "nano", "lite", "small"].contains(where: m.contains) { return 0.6 }
-        return 1
-    }
-
-    public static func approvedKinds(_ intake: Intake) -> Set<String> {
-        var kinds = Set<String>()
-        for exchange in intake.exchanges {
-            guard let offer = exchange.structured?.first(where: { $0.id == questionID }),
-                  let answer = exchange.structuredAnswers?.first(where: { $0.questionID == questionID }) else { continue }
-            let valid = Set(offer.options.map(\.id))
-            kinds.formUnion(answer.selected.filter(valid.contains).map(kind(ofOption:)))
-        }
-        return kinds
-    }
-}
-
 // MARK: - The keeper's side: jobs on disk
 
 extension ThreadKeeper {
@@ -205,7 +125,7 @@ extension ThreadKeeper {
         switch command {
         case .makeSuggested(let raw, let jobID):
             guard let id = VisualID(rawValue: raw), var job = jobStore.jobs(id).first(where: { $0.id == jobID }) else { return true }
-            try jobStore.approve(job.kind)
+            // An old "Make it": nothing waits for approval now, so it only queues a job still suggested.
             guard job.state == .suggested else { return true }
             job.state = .queued
             try jobStore.upsert(job)
@@ -227,10 +147,24 @@ extension ThreadKeeper {
         }
     }
 
-    /// A job a dead runner left running is waiting again.
+    /// At the runner's start: a job a dead runner left running is waiting again; a job an older
+    /// version left suggested is queued (visuals need no approval); a failed job with runs left is
+    /// put back up, once per start, so a retry is never a loop inside one runner.
     func settleStrandedJobs() {
         for var job in jobStore.allJobs() where job.state == .running && !runningJobs.contains(job.id) {
             job.state = .queued
+            try? jobStore.upsert(job)
+        }
+        for var job in jobStore.allJobs() where job.state == .suggested {
+            job.state = .queued
+            try? jobStore.upsert(job)
+        }
+        for var job in jobStore.requeueable(jobStore.allJobs()) {
+            job.state = .queued
+            job.requeues = (job.requeues ?? 0) + 1
+            job.attempts = 0
+            job.failure = nil
+            job.endedAt = nil
             try? jobStore.upsert(job)
         }
     }
@@ -259,16 +193,14 @@ extension ThreadKeeper {
     func saveJob(_ job: VisualJob) { try? jobStore.upsert(job) }
     func jobs(_ id: VisualID) -> [VisualJob] { jobStore.jobs(id) }
 
-    /// Turns each checkpoint's recorded visual requests into jobs, once (spec §11): made at once
-    /// when the kind is approved (in triage, or earlier for this intake), else offered as a
-    /// suggested chip with its cost, spending nothing until the human clicks Make it.
-    func pickUpRoundRequests(offers catalogue: @Sendable () -> [VisualKindOffer], triageApproved: Set<String>) {
+    /// Turns each checkpoint's recorded visual requests into queued jobs, once (spec §11): every
+    /// one is made, with no approval step (errata 2026-12-01).
+    func pickUpRoundRequests(offers catalogue: @Sendable () -> [VisualKindOffer]) {
         let cursor = jobStore.roundsCursor()
         let checkpoints = RoundVisualRecord.checkpoints(in: tapeStore).filter { $0 > cursor }
         guard !checkpoints.isEmpty else { return }
         let offers = catalogue()
         let tape = tapeStore.loadTape()
-        let approved = triageApproved.union(jobStore.approvedKinds())
         for cp in checkpoints {
             guard let record = RoundVisualRecord.load(checkpoint: cp, tape: tapeStore) else { continue }
             let label = tape.checkpoints.first { $0.id == cp }.map(ThreadWorkspace.label) ?? "checkpoint \(cp)"
@@ -286,8 +218,7 @@ extension ThreadKeeper {
                 let offer = offers.first { $0.kind == ask.kind }
                 var job = VisualJob(id: jobID, visualID: id, kind: ask.kind, brief: ask.brief, reason: ask.reason,
                                     alternate: ask.alternate, by: .round(label), checkpoint: cp,
-                                    state: approved.contains(ask.kind) ? .queued : .suggested, cost: offer?.cost,
-                                    maker: record.maker, createdAt: now())
+                                    cost: offer?.cost, maker: record.maker, createdAt: now())
                 // The comp the round was shown, which its comp changes (R3-2, R3-4, NEW-6, NEW-8).
                 job.base = DiskVisualStore(intakeDirectory: tapeStore.intakeDirectory).compBase(id)
                 if offer == nil || offer?.unavailable != nil {

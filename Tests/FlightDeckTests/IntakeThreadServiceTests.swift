@@ -599,28 +599,36 @@ final class IntakeThreadServiceTests: XCTestCase {
         XCTAssertEqual(drawn, 0)
     }
 
-    /// Make primary and Make it are commands for ThreadRunner, through the thread binding.
-    func testMakePrimaryAndMakeItAppendVisualCommands() async throws {
+    /// Make primary is a command for ThreadRunner, through the thread binding.
+    func testMakePrimaryAppendsAVisualCommand() async throws {
         let i = try shapingIntake()
         let svc = await makeService()
         let binding = svc.threadBinding(for: i.id)
         XCTAssertNil(binding.makeVisualPrimary("flow", revision: 2))
-        XCTAssertNil(binding.makeSuggestedVisual("flow", job: "cp3-0"))
-        XCTAssertEqual(threadCommands(i.id), [.makePrimary(visualID: "flow", revision: 2), .makeSuggested(visualID: "flow", job: "cp3-0")])
+        XCTAssertEqual(threadCommands(i.id), [.makePrimary(visualID: "flow", revision: 2)])
         XCTAssertEqual(threadRunner.started.first, i.id, "the runner is started for them")
     }
 
-    /// A2-4: Make it works in review, where thread messages don't: the command is taken and the
-    /// runner started, so a suggestion made late doesn't block release.
-    func testMakeItInReviewStartsTheThreadRunner() async throws {
+    /// No approval step: in review the tick starts the runner for a job an older version left suggested
+    /// (its start queues it) and for a failed one with runs left, so a visual still to make never blocks
+    /// release for good.
+    private func assertInReviewAJobStartsTheThreadRunner(_ state: VisualJob.State) async throws {
         var i = try shapingIntake()
         i.state = .review
         try IntakeStore(root: root).save(i)
+        let vid = VisualID(rawValue: "flow")!
+        let tape = TapeStore(intakeDirectory: directory(i.id))
+        try FileManager.default.createDirectory(at: tape.visualsDirectory(vid), withIntermediateDirectories: true)
+        try IntakeJSON.encoder.encode([VisualJob(id: "cp2-0", visualID: vid, kind: "diagram.flow", brief: "b", by: .round("Refine 2"),
+                                                 checkpoint: 2, state: state, failure: state == .failed ? "x" : nil, createdAt: date)])
+            .write(to: tape.visualsDirectory(vid).appendingPathComponent("jobs.json"))
         let svc = await makeService()
-        XCTAssertNil(svc.threadBinding(for: i.id).makeSuggestedVisual("flow", job: "cp3-0"))
-        XCTAssertEqual(threadCommands(i.id), [.makeSuggested(visualID: "flow", job: "cp3-0")])
-        XCTAssertEqual(threadRunner.started, [i.id])
+        svc.pollTapes()
+        XCTAssertEqual(threadRunner.started, [i.id], "\(state)")
     }
+
+    func testInReviewASuggestedJobStartsTheThreadRunner() async throws { try await assertInReviewAJobStartsTheThreadRunner(.suggested) }
+    func testInReviewAFailedJobWithRunsLeftStartsTheThreadRunner() async throws { try await assertInReviewAJobStartsTheThreadRunner(.failed) }
 
     /// NEW-4: in review a queued thread turn is not work: the tick starts no runner for it.
     func testInReviewAQueuedTurnStartsNoRunner() async throws {
