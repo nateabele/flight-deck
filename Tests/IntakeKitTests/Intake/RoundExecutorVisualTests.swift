@@ -195,7 +195,7 @@ extension RoundExecutorTests {
         let jobs = VisualJobStore(intakeDirectory: store.intakeDirectory)
         try FileManager.default.createDirectory(at: store.visualsDirectory(VisualID(rawValue: "handshake")!), withIntermediateDirectories: true)
         try IntakeJSON.encoder.encode([VisualJob(id: "cp1-0", visualID: VisualID(rawValue: "handshake")!, kind: "diagram.sequence",
-                                                 brief: "b", by: .round("Refine 1"), checkpoint: 1, state: .suggested, createdAt: now)])
+                                                 brief: "b", by: .round("Refine 1"), checkpoint: 1, state: .queued, createdAt: now)])
             .write(to: jobs.jobsURL(VisualID(rawValue: "handshake")!))
         let runner = ScriptedHarnessRunner { [unowned self] call in
             guard call.role == "integrator" else { return ok(call, "syn", self.review(1)) }

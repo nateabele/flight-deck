@@ -903,6 +903,26 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertTrue(exported.contains("After."))
     }
 
+    /// Release's refusal says where each unmade visual's job stands, with the reason it failed.
+    func testTheReleaseRefusalNamesEachUnmadeVisualsJob() async throws {
+        let repo = try repo()
+        let plan = "# Pair the phone\n\n```fd-visual id=gone pending\nGone\n```\n\n```fd-visual id=slow pending\nSlow\n```\n"
+        let id = try reviewIntake(project: repo, cites: nil, plan: plan, installVisual: false)
+        let svc = makeService(headless: FakeHeadlessRunner([]), br: releaseBr)
+        let tape = svc.tapeStore(id)
+        for (visual, state, failure) in [("gone", VisualJob.State.failed, "the draft was empty"), ("slow", .running, nil)] {
+            let vid = VisualID(rawValue: visual)!
+            try FileManager.default.createDirectory(at: tape.visualsDirectory(vid), withIntermediateDirectories: true)
+            try IntakeJSON.encoder.encode([VisualJob(id: "cp1-0", visualID: vid, kind: "diagram.state", brief: "b", by: .round("Refine 1"),
+                                                     checkpoint: 1, state: state, failure: failure, createdAt: Date())])
+                .write(to: tape.visualsDirectory(vid).appendingPathComponent("jobs.json"))
+        }
+        let read = await svc.reviewModel(id)
+        let refusal = try XCTUnwrap(read?.exportRefusal)
+        XCTAssertTrue(refusal.contains("`gone` failed: the draft was empty"), refusal)
+        XCTAssertTrue(refusal.contains("`slow` is still being made"), refusal)
+    }
+
     func testUnmadePlaceholdersKeptAsNotes() async throws {
         let repo = try repo()
         let id = try reviewIntake(project: repo, cites: nil, plan: "# Pair the phone\n\n```fd-visual id=gone pending\nGone\n```\n",

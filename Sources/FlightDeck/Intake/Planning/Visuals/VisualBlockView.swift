@@ -13,10 +13,9 @@ import SwiftUI
 ///   picture `VisualRenderHost` drew in memory.
 /// - **Filmstrip:** a thumbnail per representation, ★ on the primary, an amber outline and the
 ///   reason on an alternate a round proposed, a dashed tile per alternate still to come
-///   ("Generating…", "Couldn't make", or a round's suggestion with "Make it"), and
-///   "＋ Another view…".
-/// - **Placeholder:** a visual not made yet says where its job stands: "Generating…", "Couldn't
-///   make this visual" with the reason, or a suggested visual with its cost and "Make it" (wave 2).
+///   ("Generating…" or "Couldn't make"), and "＋ Another view…".
+/// - **Placeholder:** a visual not made yet says where its job stands: "Generating…" or "Couldn't
+///   make this visual" with the reason (wave 2).
 /// - **Compare** splits the body two-up, the primary on the left and another on the right with
 ///   "Make primary", and collapses back on Done. Both panes are pictures: a compare never takes a
 ///   second live web view.
@@ -36,8 +35,6 @@ final class VisualBlockView: NSView {
     var onAnotherView: (() -> Void)? { didSet { rebuildFilmstrip() } }
     /// Ask about this visual in its thread. Nil hides the button.
     var onAsk: (() -> Void)? { didSet { rebuildHeader() } }
-    /// "Make it" on a round's suggested visual, by job id. Nil disables it.
-    var onMakeIt: ((String) -> Void)? { didSet { apply() } }
     /// The live page drew a revision that has no stored snapshot: its shape, width over height,
     /// so the overlay can size the block's body to it (final review B-M1).
     var onDrawnAspect: ((_ id: VisualID, _ r: Int, _ aspect: Double) -> Void)?
@@ -282,12 +279,6 @@ final class VisualBlockView: NSView {
                 tile.label = job.label
                 tile.reason = "Couldn't make it"
                 detail = why
-            case .suggested(let cost):
-                tile.label = "\(job.label) · Make it"
-                tile.reason = "Suggested" + (VisualBlockModel.costText(cost).map { " · \($0)" } ?? "")
-                detail = job.reason ?? job.brief
-                tile.onClick = { [weak self] in self?.onMakeIt?(job.id) }
-                tile.isEnabled = onMakeIt != nil
             }
             tile.toolTip = [tile.reason, detail].compactMap { $0 }.joined(separator: ": ")
             tile.setAccessibilityIdentifier(job.editParent == nil ? "visual-job-\(job.id)" : "visual-edit-\(job.id)")
@@ -316,10 +307,6 @@ final class VisualBlockView: NSView {
             return ("Generating… · \(job.label)", caption.isEmpty ? job.brief : caption)
         case .failed(let why):
             return ("Couldn't make this visual · \(model.id)", why)
-        case .suggested(let cost):
-            return ("Suggested visual · \(job.label)" + (VisualBlockModel.costText(cost).map { " · \($0)" } ?? ""),
-                    [job.reason ?? (caption.isEmpty ? job.brief : caption), "Nothing is spent until you make it."]
-                        .joined(separator: " · "))
         }
     }
 
@@ -336,21 +323,8 @@ final class VisualBlockView: NSView {
         line2.lineBreakMode = .byTruncatingTail
         if case .failed? = model.placeholderJob?.phase { line1.textColor = .systemRed }
         [line1, line2].forEach(placeholder.addSubview)
-        if let job = model.placeholderJob, case .suggested = job.phase {
-            let make = NSButton(title: "Make it", target: self, action: #selector(makeItTapped))
-            make.bezelStyle = .rounded
-            make.controlSize = .small
-            make.isEnabled = onMakeIt != nil
-            make.setAccessibilityIdentifier("visual-make-it")
-            placeholder.addSubview(make)
-        }
         placeholder.setAccessibilityIdentifier("visual-placeholder")
         needsLayout = true
-    }
-
-    @objc private func makeItTapped() {
-        guard let job = model.placeholderJob else { return }
-        onMakeIt?(job.id)
     }
 
     // MARK: - Pictures
@@ -898,11 +872,10 @@ final class VisualBlockView: NSView {
          placeholder.isHidden ? nil : (placeholder.subviews.first as? NSTextField)?.stringValue)
     }
 
-    /// The placeholder's second line and whether it offers Make it (tests).
-    var testPlaceholderDetail: (detail: String?, makeIt: Bool) {
+    /// The placeholder's second line (tests).
+    var testPlaceholderDetail: String? {
         let fields = placeholder.subviews.compactMap { $0 as? NSTextField }
-        return (placeholder.isHidden ? nil : fields.dropFirst().first?.stringValue,
-                placeholder.subviews.contains { ($0 as? NSButton)?.title == "Make it" })
+        return placeholder.isHidden ? nil : fields.dropFirst().first?.stringValue
     }
 }
 

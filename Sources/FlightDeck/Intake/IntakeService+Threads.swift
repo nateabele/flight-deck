@@ -219,7 +219,7 @@ extension IntakeService {
 
     /// Appends `commands` to the intake's thread log, in order, and makes sure a ThreadRunner
     /// will fold them.
-    /// A visual command (Make primary, Make it, snapshots): taken in review too (A2-4), where
+    /// A visual command (Make primary, snapshots): taken in review too (A2-4), where
     /// thread messages are not, since a visual still to make must not block release for good.
     func appendVisualCommand(_ id: UUID, _ command: ThreadCommand) -> ThreadRefusal? {
         guard let i = intake(id) else { return ThreadRefusal(code: "unknown_intake") }
@@ -344,8 +344,9 @@ extension IntakeService {
         if let memo = threadWorkMemo[id], memo.stamp == stamp, memo.turns == turns { return memo.pending }
         // A visual job to run, or a round's visual requests not yet read, is ThreadRunner's work
         // too (wave 2): a round that lands with a request starts the runner on the next tick. In
-        // review a queued turn is not (NEW-4): the runner would run none, and exit at once.
-        let pending = threads.hasPendingWork(turns: turns) || jobs.hasPendingWork()
+        // review a queued turn is not (NEW-4): the runner would run none, and exit at once. A
+        // suggested job, or a failed one with runs left, is work too: the runner's start queues it.
+        let pending = threads.hasPendingWork(turns: turns) || jobs.hasPendingWork(toStart: true)
         threadWorkMemo[id] = (stamp, pending, turns)
         return pending
     }
@@ -468,11 +469,5 @@ struct IntakeThreadBinding {
     func makeVisualPrimary(_ visualID: String, revision: Int) -> ThreadRefusal? {
         guard let service else { return IntakeService.unavailable }
         return service.appendVisualCommand(intakeID, .makePrimary(visualID: visualID, revision: revision))
-    }
-
-    /// "Make it" on a round's suggested visual (§11): runs its job, and approves its kind for the intake.
-    func makeSuggestedVisual(_ visualID: String, job: String) -> ThreadRefusal? {
-        guard let service else { return IntakeService.unavailable }
-        return service.appendVisualCommand(intakeID, .makeSuggested(visualID: visualID, job: job))
     }
 }

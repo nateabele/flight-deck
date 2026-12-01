@@ -338,14 +338,9 @@ final class ThreadRunnerVisualTests: XCTestCase {
                                               RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(record)], into: &tape)
     }
 
-    /// Approved in triage: made at once, on the integrator, in a fresh session.
-    func testARoundsRequestForAnApprovedKindIsMadeAtOnce() async throws {
-        var intake = try IntakeStore(root: root).load(id: intakeID)
-        let offer = StructuredQuestion(id: VisualOffer.questionID, text: "Make these visuals?", kind: .multi,
-                                       options: [.init(id: "diagram.sequence", label: "Pairing sequence")], allowOther: true)
-        intake.exchanges = [TriageExchange(questions: ["Make these visuals?"], answers: ["Pairing sequence"], structured: [offer],
-                                           structuredAnswers: [StructuredAnswer(questionID: offer.id, selected: ["diagram.sequence"])])]
-        try IntakeStore(root: root).save(intake)
+    /// No approval step (ruling 2026-12-01): a round's request is made at once, whatever its kind,
+    /// on the integrator, in a fresh session.
+    func testARoundsRequestIsMadeAtOnce() async throws {
         try landRoundWithRequest(kind: "diagram.sequence")
         let agent = VisualAgent()
         await runner(agent).run()
@@ -361,25 +356,128 @@ final class ThreadRunnerVisualTests: XCTestCase {
         XCTAssertEqual(jobs.roundsCursor(), 2)
     }
 
-    /// Not approved: a suggestion with its cost, and nothing runs until Make it; then the kind is
-    /// approved for the intake.
-    func testARoundsRequestForAnUnapprovedKindWaitsAsASuggestionUntilMakeIt() async throws {
+    /// A round's request and its proposed alternate are queued when read, never suggested.
+    func testARoundsRequestAndAlternateAreQueuedNeverSuggested() async throws {
+        let plan = Self.plan + "\n\n```fd-visual id=handshake pending\nThe handshake\n```\n"
+        var tape = tapeStore.loadTape()
+        let record = RoundVisualRecord(
+            requests: [RoundVisualRequest(id: "handshake", kind: "diagram.state", brief: "b", reason: "r")],
+            alternates: [RoundAlternateProposal(visualID: "handshake", kind: "diagram.flow", brief: "As a flow", reason: "loop")])
+        try tapeStore.writeCheckpoint(Checkpoint(id: 2, parent: 1, stage: .refine, round: 2, major: false, createdAt: created),
+                                      files: ["plan.md": Data(plan.utf8), RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(record)],
+                                      into: &tape)
+        let keeper = ThreadKeeper(store: store, tapeStore: tapeStore, commands: commands, now: Date.init)
+        let offers = FakeHost().kinds(repo: nil) + [VisualKindOffer(kind: "diagram.state", providerID: "p", summary: "States",
+                                                                   output: "mermaid", entry: "diagram.mmd")]
+        await keeper.pickUpRoundRequests(offers: { offers })
+        let made = jobs.jobs(VisualID(rawValue: "handshake")!)
+        XCTAssertEqual(made.map(\.id), ["cp2-0", "cp2-1"])
+        XCTAssertEqual(made.map(\.state), [.queued, .queued])
+        XCTAssertEqual(made.map(\.alternate), [false, true])
+    }
+
+    /// A job an older version left suggested is queued when the runner starts and made, with no command.
+    /// An old approved.json is ignored, and an old `makeSuggested` line is harmless.
+    func testAStoredSuggestedJobIsQueuedAtStartAndMadeWithNoCommand() async throws {
         try landRoundWithRequest(kind: "diagram.sequence")
+        let id = VisualID(rawValue: "handshake")!
+        try jobs.save([VisualJob(id: "cp2-0", visualID: id, kind: "diagram.sequence", brief: "The handshake", by: .round("Refine 2"),
+                                 checkpoint: 2, state: .suggested, cost: .init(seconds: 20, tokens: 6000), createdAt: created)], for: id)
+        try FileManager.default.createDirectory(at: jobs.stateDirectory, withIntermediateDirectories: true)
+        try Data(#"{"kinds":["diagram.flow"]}"#.utf8).write(to: jobs.stateDirectory.appendingPathComponent("approved.json"))
+        try commands.append(.makeSuggested(visualID: "nowhere", job: "cp9-9"))
+        try jobs.saveRoundsCursor(2)
+        XCTAssertTrue(jobs.hasPendingWork(toStart: true), "the app starts a runner to queue it")
+        XCTAssertFalse(jobs.hasPendingWork(), "a runner already alive does not wait on it")
+
         let agent = VisualAgent()
         await runner(agent).run()
-
-        let id = VisualID(rawValue: "handshake")!
-        let suggested = try XCTUnwrap(jobs.jobs(id).first)
-        XCTAssertEqual(suggested.state, .suggested)
-        XCTAssertEqual(suggested.cost, StructuredQuestion.Cost(seconds: 20, tokens: 6000))
-        XCTAssertTrue(agent.requests.isEmpty, "nothing is spent on a suggestion")
-        XCTAssertFalse(jobs.hasPendingWork())
-
-        try commands.append(.makeSuggested(visualID: id.rawValue, job: suggested.id))
-        await runner(agent).run()
-        XCTAssertEqual(jobs.jobs(id).first?.state, .done)
-        XCTAssertEqual(jobs.approvedKinds(), ["diagram.sequence"])
+        XCTAssertEqual(jobs.jobs(id).first?.state, .done, jobs.jobs(id).first?.failure ?? "")
+        XCTAssertEqual(agent.jobRequests.count, 1)
         XCTAssertNotNil(visuals.revision(id, r: 1))
+        XCTAssertFalse(jobs.hasPendingWork(toStart: true))
+    }
+
+    /// An old command log's `makeSuggested` still queues a job that is somehow still suggested.
+    func testAnOldMakeSuggestedStillQueuesASuggestedJob() async throws {
+        try landRoundWithRequest(kind: "diagram.sequence")
+        let id = VisualID(rawValue: "handshake")!
+        try jobs.save([VisualJob(id: "cp2-0", visualID: id, kind: "diagram.sequence", brief: "b", by: .round("Refine 2"),
+                                 checkpoint: 2, state: .suggested, createdAt: created)], for: id)
+        try commands.append(.makeSuggested(visualID: id.rawValue, job: "cp2-0"))
+        let keeper = ThreadKeeper(store: store, tapeStore: tapeStore, commands: commands, now: Date.init)
+        await keeper.fold()
+        XCTAssertEqual(jobs.jobs(id).first?.state, .queued)
+    }
+
+    /// A failed job is put back up on a later runner start, at most twice (three runs in all, each with
+    /// the agent's own retries), counted on disk so a restart doesn't give it more; then it stays failed.
+    func testAFailedJobIsRequeuedAtMostTwiceAcrossRestartsThenStaysFailed() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW_BAD the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        XCTAssertEqual(jobs.jobs(id).first?.state, .failed)
+        XCTAssertNil(jobs.jobs(id).first?.requeues)
+        XCTAssertFalse(jobs.hasPendingWork(), "a runner that just failed it does not loop on it")
+        XCTAssertTrue(jobs.hasPendingWork(toStart: true), "the next start puts it back")
+        let perRun = agent.jobRequests.count
+        XCTAssertEqual(perRun, 1 + ThreadRunner.retries)
+
+        await runner(agent).run()
+        XCTAssertEqual(jobs.jobs(id).first?.requeues, 1)
+        XCTAssertEqual(jobs.jobs(id).first?.state, .failed)
+        XCTAssertEqual(agent.jobRequests.count, perRun * 2)
+
+        await runner(agent).run()
+        XCTAssertEqual(jobs.jobs(id).first?.requeues, 2)
+        XCTAssertEqual(jobs.jobs(id).first?.state, .failed)
+        XCTAssertEqual(agent.jobRequests.count, perRun * 3)
+        XCTAssertFalse(jobs.hasPendingWork(toStart: true), "out of runs: nothing starts a runner for it")
+
+        await runner(agent).run()
+        XCTAssertEqual(agent.jobRequests.count, perRun * 3, "a fourth start runs nothing")
+        XCTAssertEqual(jobs.jobs(id).first?.state, .failed)
+        XCTAssertEqual(jobs.jobs(id).first?.requeues, 2)
+    }
+
+    /// A failed job that a later job superseded is not put back up.
+    func testAFailedJobWithALaterJobOnTheVisualIsNotRequeued() throws {
+        let id = VisualID(rawValue: "handshake")!
+        let failed = VisualJob(id: "cp2-0", visualID: id, kind: "diagram.sequence", brief: "b", by: .round("Refine 2"),
+                               checkpoint: 2, state: .failed, failure: "x", createdAt: created)
+        let later = VisualJob(id: "cp3-0", visualID: id, kind: "diagram.sequence", brief: "b", by: .round("Refine 3"),
+                              checkpoint: 3, state: .running, createdAt: created)
+        XCTAssertEqual(jobs.requeueable([failed]).map(\.id), ["cp2-0"])
+        XCTAssertEqual(jobs.requeueable([failed, later]).map(\.id), [])
+    }
+
+    /// Release's refusal names each unmade visual with where its job stands.
+    func testUnmadeSummaryNamesTheJobsStateAndFailure() throws {
+        let failed = VisualID(rawValue: "template-module-dependencies")!
+        let running = VisualID(rawValue: "install-outcomes")!
+        try jobs.save([VisualJob(id: "cp2-0", visualID: failed, kind: "diagram.state", brief: "b", by: .round("Refine 2"), checkpoint: 2,
+                                 state: .failed, failure: "the draft was empty", createdAt: created)], for: failed)
+        try jobs.save([VisualJob(id: "cp2-1", visualID: running, kind: "diagram.state", brief: "b", by: .round("Refine 2"), checkpoint: 2,
+                                 state: .running, createdAt: created)], for: running)
+        XCTAssertEqual(jobs.unmadeSummary("template-module-dependencies"), "`template-module-dependencies` failed: the draft was empty")
+        XCTAssertEqual(jobs.unmadeSummary("install-outcomes"), "`install-outcomes` is still being made")
+        XCTAssertEqual(jobs.unmadeSummary("nobody-asked"), "`nobody-asked` was never made")
+    }
+
+    /// Old files still decode: a jobs.json with a suggested job and no `requeues`, and one with it.
+    func testOldJobsFilesDecode() throws {
+        let id = VisualID(rawValue: "handshake")!
+        // As an older version wrote it: no `requeues` key at all.
+        let written = try IntakeJSON.encoder.encode([VisualJob(id: "cp2-0", visualID: id, kind: "diagram.state", brief: "b",
+                                                               by: .round("Refine 2"), checkpoint: 2, state: .suggested,
+                                                               createdAt: created)])
+        XCTAssertFalse(String(decoding: written, as: UTF8.self).contains("requeues"))
+        try FileManager.default.createDirectory(at: jobs.jobsURL(id).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try written.write(to: jobs.jobsURL(id))
+        let job = try XCTUnwrap(jobs.jobs(id).first)
+        XCTAssertEqual(job.state, .suggested)
+        XCTAssertNil(job.requeues)
     }
 
     // MARK: - Snapshots
@@ -466,12 +564,6 @@ final class ThreadRunnerVisualTests: XCTestCase {
         try tapeStore.writeCheckpoint(Checkpoint(id: 2, parent: 1, stage: .refine, round: 2, major: false, createdAt: created),
                                       files: ["plan.md": Data(Self.plan.utf8),
                                               RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(record)], into: &t)
-        var intake = try IntakeStore(root: root).load(id: intakeID)
-        let offer = StructuredQuestion(id: VisualOffer.questionID, text: "?", kind: .multi,
-                                       options: [.init(id: "diagram.flow", label: "a"), .init(id: "diagram.sequence", label: "b")])
-        intake.exchanges = [TriageExchange(questions: ["?"], structured: [offer],
-                                           structuredAnswers: [StructuredAnswer(questionID: offer.id, selected: ["diagram.flow", "diagram.sequence"])])]
-        try IntakeStore(root: root).save(intake)
         await runner(agent).run()
         let state = try XCTUnwrap(visuals.blockState(id))
         XCTAssertEqual(state.representations.map(\.r), [1, 2, 3])
@@ -506,7 +598,6 @@ final class ThreadRunnerVisualTests: XCTestCase {
 
     /// A1-7: root bookkeeping lives where no visual id can reach it.
     func testRootBookkeepingIsOutOfReachOfVisualIds() {
-        XCTAssertTrue(jobs.approvedURL.path.contains("/visuals/.state/"))
         XCTAssertTrue(jobs.roundsCursorURL.path.contains("/visuals/.state/"))
     }
 
@@ -570,8 +661,6 @@ final class ThreadRunnerVisualTests: XCTestCase {
                                       files: ["plan.md": Data(plan.utf8), RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(record)],
                                       into: &tape)
         let agent = VisualAgent()
-        await runner(agent).run()
-        try commands.append(.makeSuggested(visualID: "handshake", job: "cp2-0"))
         await runner(agent).run()
         XCTAssertEqual(agent.jobRequests.first?.model, "rotated")
     }
@@ -750,8 +839,6 @@ final class ThreadRunnerVisualTests: XCTestCase {
         intake.state = .review
         try IntakeStore(root: root).save(intake)
         let agent = VisualAgent()
-        await runner(agent).run()
-        try commands.append(.makeSuggested(visualID: "handshake", job: "cp2-0"))
         await runner(agent).run()
         XCTAssertEqual(agent.requests.filter { $0.writable == nil }.count, 0, "no thread turn ran in review")
         XCTAssertNil(store.turns(thread).first?.endedAt, "the turn waits for a send-back")

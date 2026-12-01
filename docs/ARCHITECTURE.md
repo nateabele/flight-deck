@@ -3942,7 +3942,7 @@ and its errata (V-R1–V-R6).
 | File | Writer | What |
 |---|---|---|
 | `visuals/<id>/r<n>/…`, `visuals/<id>/block.json` | ThreadRunner | a revision, final once written (its manifest gains snapshot entries once, nothing else); the block's representations, primary, and alternates' reasons |
-| `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/<id>/.lock`, `visuals/.state/approved.json`, `visuals/.state/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; kinds approved for the intake; the last checkpoint whose requests became jobs |
+| `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/<id>/.lock`, `visuals/.state/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; the last checkpoint whose requests became jobs (an old `visuals/.state/approved.json` is no longer read) |
 | `visual-snapshots/<id>/r<n>/` | app | snapshots `VisualRenderHost` drew, handed to ThreadRunner by `ThreadCommand.snapshots` |
 | `checkpoints/<n>/visual-requests.json` | IntakeRunner | a round's visual requests and alternates, what it refused and which seats read sources only |
 | `visuals/<id>/r<n>/pins.json` | ThreadRunner, from `ThreadCommand.pins` the app appends | a comp's canvas annotations on that revision; the one file of a final revision that changes, never in its manifest |
@@ -4102,8 +4102,10 @@ a job (`visuals/<id>/jobs.json`). ThreadRunner runs it with the agent's Write co
 draft (`HeadlessAccess.threadWrite`: claude only; the landed sandbox and containers did not change
 that, see `HeadlessCommand.threadConfinesWrites`), then the generator, then validation
 (entry exists, declared states exist, no external URL, 10 MB and 64 files), with two retries; a
-pass is renamed to `r<n>` and named in `block.json`. A round's request is made at once when its
-kind was approved (triage's `visual-offer`, or a "Make it"), else waits as a suggestion. The app
+pass is renamed to `r<n>` and named in `block.json`. Visuals need no approval (errata 2026-12-01):
+a round's request is queued and made at once, whatever its kind. A failed job is put back up at
+the runner's next start, at most twice (`VisualJob.requeues`), and a job an older version left
+`suggested` is queued at the start too; release's refusal names each unmade visual's job. The app
 draws snapshots into its own inbox and hands them over with `ThreadCommand.snapshots`.
 
 **Manifest.** `ProviderManifestParser` (HostKit, on `TOMLReader`) reads `id`, `name`, `version`,

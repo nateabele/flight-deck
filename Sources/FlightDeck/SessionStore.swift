@@ -3144,12 +3144,6 @@ final class SessionStore: ObservableObject {
         // Each swarm's log lives in the swarm store, decoded again only once its file moves.
         service.swarmLogs = { [weak self] ids in self?.swarmLogCache.logs(ids) ?? [] }
         service.cachedSwarmActuals = { [weak self] ids in self?.swarmLogCache.actuals(ids) ?? TaskActuals() }
-        // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
-        // the app names a state directory, so a store a test builds offers none.
-        if intakesRoot != nil {
-            let providers = ProviderHost.live()
-            service.visualKinds = { providers.kinds(repo: $0) }
-        }
         // Each intake's title is written by a model (`IntakeService.titleHeadless`); only the app
         // names a state directory, so a store a test builds spawns no agent for it.
         if intakesRoot != nil { service.titleHeadless = SystemHeadlessRunner() }

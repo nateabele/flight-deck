@@ -1402,3 +1402,16 @@ model") are the truth.
 - **I-R9, failure.** A model that is down refuses the turn before it starts
   (`localModelUnavailable`), naming its URL; the turn never runs unproxied or unconfined. The
   header label is unchanged.
+
+## Errata: visuals need no approval (2026-12-01)
+
+The maintainer ruled: "There should never be an approval step for diagrams or visuals. They should just get made automatically." It holds for every visual kind, comps included. It replaces D11's offer and §11's suggested chip.
+
+**What changed against D11 and §11.**
+- Every job a round creates is `queued`: a round's `visualRequest` and its proposed alternates. A thread's `makeVisual` and `addAlternate` already were. Nothing writes a `suggested` job now.
+- Triage no longer asks which visuals to make. The `visual-offer` question, its decoration (cost on each option), `VisualOffer.approvedKinds` and the prompt rule that told triage to ask it are gone. The round prompts still list the kinds an integrator may ask for.
+- There is no "Make it": no chip, no placeholder button, no `SelectionToolbar`/`NotesRail` hook, and the app sends no `makeSuggested` command. `VisualJobStore.approve`, `approvedKinds()` and the fingerprint of `visuals/.state/approved.json` are gone.
+- Failed jobs are the only way a visual stays unmade. A runner puts a failed job back up at its start, at most twice (three runs in all, each with the agent's own retries), counted in the job's optional `requeues` field so a restart does not give it more. A job a later job of the same visual replaced is not put back. It happens once per runner start, so a retry never loops inside one runner; the app's tick starts the next runner (`VisualJobStore.hasPendingWork(toStart:)`).
+- Release's refusal over visuals with nothing stored names each one with its job: "`x` failed: <reason>", "`x` is still being made", or "`x` was never made" when no job asked for it. The failed block already shows "Couldn't make this visual" with the reason.
+
+**Compatibility (§13: storage is only added to).** `VisualJob.State.suggested` and `ThreadCommand.makeSuggested` stay so old files decode. A job stored `suggested` is queued when a runner starts, in review too (the app's tick starts a runner for it), and is then made with no command; a stored `makeSuggested` queues a job still suggested and otherwise does nothing. An old `visuals/.state/approved.json` is never read. An old triage exchange holding `visual-offer` is an ordinary question and answer. `requeues` is optional, so a `jobs.json` without it decodes. No wire field or phone op existed for any of this.

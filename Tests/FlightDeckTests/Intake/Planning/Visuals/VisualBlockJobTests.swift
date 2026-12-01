@@ -4,8 +4,9 @@ import XCTest
 @testable import FlightDeck
 
 /// What a block says about its visual jobs (wave 2, spec §9 and §11), read from the jobs
-/// ThreadRunner keeps: Generating…, couldn't make this visual with the reason, a suggested visual
-/// with its cost and Make it, and alternates still to come in the filmstrip.
+/// ThreadRunner keeps: Generating…, couldn't make this visual with the reason, and alternates
+/// still to come in the filmstrip. Nothing waits for a click: a job an older version left
+/// suggested reads as Generating, since the runner queues it at its next start.
 @MainActor
 final class VisualBlockJobTests: XCTestCase {
     private var fixture: VisualFixture!
@@ -25,8 +26,7 @@ final class VisualBlockJobTests: XCTestCase {
         try fixture.job("flow", "t-1", kind: "diagram.flow", state: .running)
         let view = block("flow")
         XCTAssertEqual(view.testSnapshot.placeholder, "Generating… · Data flow")
-        XCTAssertEqual(view.testPlaceholderDetail.detail, "Pairing handshake")
-        XCTAssertFalse(view.testPlaceholderDetail.makeIt)
+        XCTAssertEqual(view.testPlaceholderDetail, "Pairing handshake")
         // A job for a visual the fence doesn't call pending still shows as the request it is.
         XCTAssertEqual(VisualBlockModel.load(id: "flow", pending: false, store: fixture.store).content, .pending)
     }
@@ -35,7 +35,7 @@ final class VisualBlockJobTests: XCTestCase {
         try fixture.job("flow", "t-1", state: .failed, failure: "the entry file diagram.mmd is missing")
         let view = block("flow")
         XCTAssertEqual(view.testSnapshot.placeholder, "Couldn't make this visual · flow")
-        XCTAssertEqual(view.testPlaceholderDetail.detail, "the entry file diagram.mmd is missing")
+        XCTAssertEqual(view.testPlaceholderDetail, "the entry file diagram.mmd is missing")
     }
 
     /// A2-5: the placeholder shows the newest job for the visual, not an old failure.
@@ -60,18 +60,12 @@ final class VisualBlockJobTests: XCTestCase {
         XCTAssertEqual(overlay.model(id: "flow", pending: true).representations.count, 1)
     }
 
-    func testASuggestionShowsItsCostAndMakeItSendsTheJob() throws {
+    func testAJobAnOlderVersionLeftSuggestedSaysGeneratingWithNoMakeIt() throws {
         try fixture.job("flow", "cp2-0", kind: "diagram.state", state: .suggested, reason: "It is a state machine")
         let view = block("flow")
-        XCTAssertEqual(view.testSnapshot.placeholder, "Suggested visual · State · about 20 s · 6k tokens")
-        XCTAssertEqual(view.testPlaceholderDetail.detail, "It is a state machine · Nothing is spent until you make it.")
-        XCTAssertTrue(view.testPlaceholderDetail.makeIt)
-        var made: [String] = []
-        view.onMakeIt = { made.append($0) }
-        let button = try XCTUnwrap(view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first { $0.title == "Make it" })
-        XCTAssertTrue(button.isEnabled)
-        button.performClick(nil)
-        XCTAssertEqual(made, ["cp2-0"])
+        XCTAssertEqual(view.testSnapshot.placeholder, "Generating… · State")
+        XCTAssertEqual(view.testPlaceholderDetail, "Pairing handshake")
+        XCTAssertNil(view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first { $0.title == "Make it" })
     }
 
     /// One representation and an alternate on the way: the filmstrip shows, with the job's tile
@@ -88,7 +82,7 @@ final class VisualBlockJobTests: XCTestCase {
         XCTAssertEqual(VisualBlockLayout.height(for: model),
                        VisualBlockLayout.header + VisualBlockLayout.body + VisualBlockLayout.filmstrip)
         let view = block("flow", pending: false)
-        XCTAssertEqual(view.testSnapshot.tiles, ["Data flow ★", "State · Make it", "Entity relations"])
+        XCTAssertEqual(view.testSnapshot.tiles, ["Data flow ★", "State", "Entity relations"])
     }
 
     /// The block's own alternates list (wave 2) carries the round's reason; the tile is amber.

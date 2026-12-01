@@ -4,20 +4,23 @@ import Foundation
 // visual to make: from a thread's `makeVisual` or `addAlternate`, or from a round's
 // `visualRequest` or proposed alternate. ThreadRunner is the only writer of `visuals/`, and so of
 // every file here; the app and the phone read them to draw a block's state ("Generating…",
-// "couldn't make this visual", a suggested chip) and only ever append commands.
+// "couldn't make this visual") and only ever append commands.
 //
 // ```
 // visuals/<id>/jobs.json      [VisualJob], oldest first, rewritten whole
 // visuals/<id>/draft-<n>/     the draft a job's agent writes into; renamed to r<n> when final
-// visuals/.state/approved.json   the kinds approved for this intake beyond triage's (a "Make it")
 // visuals/.state/rounds.cursor   the last checkpoint whose visual requests became jobs
 // ```
+//
+// Visuals need no approval (ruling 2026-12-01): every job is queued. A visual stays unmade only
+// when its job fails, after the runner has put it back up to `maxRequeues` more times.
+// `visuals/.state/approved.json`, which older intakes hold, is no longer read.
 
 /// One visual to make.
 public struct VisualJob: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
-        /// A round asked for a kind nobody approved: a chip with its cost and "Make it"; nothing
-        /// is spent until the human clicks it (§11).
+        /// Never written now. Older intakes hold jobs a round offered as a chip; the runner queues
+        /// them at its start (`ThreadKeeper.settleStrandedJobs`). Kept so those files still decode.
         case suggested
         case queued, running, done, failed
     }
@@ -67,6 +70,13 @@ public struct VisualJob: Codable, Equatable, Sendable {
     /// `<visual>-r<base>`, or with no comp to build on, the job's anchor `<visual>-job-<job>-base`,
     /// retained at the canvas head before attempt 1. Recorded before attempt 1 runs; a rerun reuses it.
     public var baseCheckpoint: String? = nil
+    /// How many times the runner has put this job back up after it failed; nil before the first.
+    /// Persisted, so a restart does not give a job more runs than `maxRequeues` allows.
+    public var requeues: Int? = nil
+
+    /// A failed job is put back up this many times: three runs in all, each with the runner's
+    /// own agent retries.
+    public static let maxRequeues = 2
 
     public init(id: String, visualID: VisualID, kind: String, brief: String, reason: String? = nil, caption: String? = nil,
                 alternate: Bool = false, by: VisualMaker, thread: ThreadID? = nil, checkpoint: Int, state: State = .queued,
@@ -83,13 +93,6 @@ public struct VisualJob: Codable, Equatable, Sendable {
     public var isWaiting: Bool { state == .queued || state == .running }
 }
 
-/// The kinds approved for one intake (§11): checked in triage's visual offer, or made once from a
-/// suggested chip. A round's request for one of these is made at once.
-public struct VisualApprovals: Codable, Equatable, Sendable {
-    public var kinds: [String]
-    public init(kinds: [String] = []) { self.kinds = kinds }
-}
-
 /// `visuals/` as jobs see it. Reads for everyone; writes for ThreadRunner alone.
 public struct VisualJobStore: Sendable {
     public let intakeDirectory: URL
@@ -100,7 +103,6 @@ public struct VisualJobStore: Sendable {
     /// `visuals/.state/`: bookkeeping in a folder no visual id can name (ids never start with
     /// `.`), so a visual called `rounds.cursor` can't take the cursor's place (A1-7).
     public var stateDirectory: URL { root.appendingPathComponent(".state", isDirectory: true) }
-    public var approvedURL: URL { stateDirectory.appendingPathComponent("approved.json") }
     public var roundsCursorURL: URL { stateDirectory.appendingPathComponent("rounds.cursor") }
     public func jobsURL(_ id: VisualID) -> URL { tape.visualsDirectory(id).appendingPathComponent("jobs.json") }
     public func draftDirectory(_ id: VisualID, r: Int) -> URL {
@@ -125,8 +127,15 @@ public struct VisualJobStore: Sendable {
         jobs(id).last { $0.state != .done }
     }
 
-    public func approvedKinds() -> Set<String> {
-        Set((try? Data(contentsOf: approvedURL)).flatMap { try? IntakeJSON.decoder.decode(VisualApprovals.self, from: $0) }?.kinds ?? [])
+    /// What release says of a visual with nothing stored, by its newest job: "`x` failed: <reason>",
+    /// "`x` is still being made", or "`x` was never made" when no job ever asked for it.
+    public func unmadeSummary(_ id: String) -> String {
+        guard let visual = VisualID(rawValue: id), let job = current(visual) else { return "`\(id)` was never made" }
+        switch job.state {
+        case .failed: return "`\(id)` failed: \(job.failure ?? "no reason was recorded")"
+        case .queued, .running, .suggested: return "`\(id)` is still being made"
+        case .done: return "`\(id)` was never made"
+        }
     }
 
     public func roundsCursor() -> Int {
@@ -134,18 +143,31 @@ public struct VisualJobStore: Sendable {
     }
 
     /// A job to run, or a checkpoint's requests not yet read: ThreadRunner's work beside threads.
-    public func hasPendingWork() -> Bool {
-        if allJobs().contains(where: \.isWaiting) { return true }
+    /// `toStart` is the app asking whether to start a runner: a runner's own start queues a
+    /// suggested job and puts a failed one back (`ThreadKeeper.settleStrandedJobs`),
+    /// so those count then. A runner already alive does not count them, or it would never exit.
+    public func hasPendingWork(toStart: Bool = false) -> Bool {
+        let jobs = allJobs()
+        if jobs.contains(where: \.isWaiting) { return true }
+        if toStart, jobs.contains(where: { $0.state == .suggested }) || !requeueable(jobs).isEmpty { return true }
         return RoundVisualRecord.checkpoints(in: tape).contains { $0 > roundsCursor() }
     }
 
-    /// Changes when any job file, the approvals or a checkpoint's record of requests could have.
+    /// The failed jobs the runner may put back up: runs left to give, and no later job on the same
+    /// visual (a round that asked again made its own).
+    public func requeueable(_ jobs: [VisualJob]) -> [VisualJob] {
+        jobs.filter { job in
+            guard job.state == .failed, (job.requeues ?? 0) < VisualJob.maxRequeues else { return false }
+            return jobs.last { $0.visualID == job.visualID }?.id == job.id
+        }
+    }
+
+    /// Changes when any job file or a checkpoint's record of requests could have.
     /// A `stat` per file: each checkpoint's `visual-requests.json` too, since a file written into
     /// an existing checkpoint folder does not move `checkpoints/`'s own stamp.
     public func fingerprint() -> Int {
         var h = Hasher()
         h.combine(FileStamp(root))
-        h.combine(FileStamp(approvedURL))
         h.combine(FileStamp(roundsCursorURL))
         let checkpoints = tape.intakeDirectory.appendingPathComponent("checkpoints", isDirectory: true)
         h.combine(FileStamp(checkpoints))
@@ -178,13 +200,6 @@ public struct VisualJobStore: Sendable {
         var all = jobs(job.visualID)
         if let i = all.firstIndex(where: { $0.id == job.id }) { all[i] = job } else { all.append(job) }
         try save(all, for: job.visualID)
-    }
-
-    func approve(_ kind: String) throws {
-        var kinds = approvedKinds()
-        guard kinds.insert(kind).inserted else { return }
-        try IntakeDirectory.create(stateDirectory, in: intakeDirectory)
-        try IntakeJSON.encoder.encode(VisualApprovals(kinds: kinds.sorted())).write(to: approvedURL, options: .atomic)
     }
 
     func saveRoundsCursor(_ checkpoint: Int) throws {

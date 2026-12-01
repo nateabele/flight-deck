@@ -482,9 +482,6 @@ final class IntakeService: ObservableObject {
     var snapshotDrawer: @MainActor (any VisualStoreReading, VisualID, Int, URL) async -> Bool = { store, id, r, folder in
         (try? await VisualRenderHost(store: store).writeSnapshots(id, r: r, to: folder)) != nil
     }
-    /// The visual kinds the providers offer a project (triage's visual offer). None until the app
-    /// binds `ProviderHost` (`SessionStore`), so a service a test builds offers none.
-    var visualKinds: (URL) -> [VisualKindOffer] = { _ in [] }
     /// The swarm logs of the given swarms, one list each, for `calibration(project:)`. None until
     /// the app binds the swarm store (`SessionStore`), so a service a test builds reads none.
     var swarmLogs: ([UUID]) -> [[SwarmLogEntry]] = { _ in [] }
@@ -2137,8 +2134,8 @@ final class IntakeService: ObservableObject {
             if folded?.status == .reachedReview { finishShaping(id) }
             else if !(folded.map { sendBackFailed(id, tape: $0) } ?? false) { resumeIfStalled(id) }
         }
-        // In review too (A2-4, A2-12): a Make it there needs a runner, and a revision made as the
-        // last round landed needs its snapshots before release.
+        // In review too (A2-4, A2-12): a visual still to make there needs a runner, and a revision
+        // made as the last round landed needs its snapshots before release.
         let inReview = Set(intakes.lazy.filter { $0.state == .review }.map(\.id))
         pollThreads(shaping.union(inReview))
         pollVisualSnapshots(shaping.union(inReview))
@@ -3181,13 +3178,7 @@ final class IntakeService: ObservableObject {
 
         switch result.triage {
         case .questions(let asked):
-            // Triage's visual offer (spec §11, D11): each candidate carries its cost, and a kind
-            // that can't be made here is not offered.
-            // Scaled for the agent that will make the visuals, the integrator, once there is one
-            // (A2-10); triage's own model before, and the option says which.
-            let q = VisualOffer.decorate(asked, kinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)),
-                                         model: i.roundConfig?.integrator.model ?? session.model)
-            i.exchanges.append(TriageExchange(questions: q.map(\.text), answers: nil, structured: q))
+            i.exchanges.append(TriageExchange(questions: asked.map(\.text), answers: nil, structured: asked))
             i.state = .needsAnswers
         case .recommendation(let preset, let reason, let cs):
             if case .encodeNow = turn, cs == nil {
@@ -3311,8 +3302,7 @@ final class IntakeService: ObservableObject {
         return Triage.initialPrompt(
             intent: i.intent, graphFile: files.graph.path, triageFile: files.bv.path,
             agentsFile: existing("AGENTS.md"), readmeFile: existing("README.md"), observedAt: observedAt,
-            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)),
-            visualKinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)))
+            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)))
     }
 
     // MARK: - Plumbing

@@ -29,14 +29,12 @@ struct VisualBlockModel: Equatable {
     }
 
     /// A visual job the block shows beside what is made (wave 2, spec §9 and §11): the visual
-    /// being generated, a job that gave up with its reason, or a round's suggestion with its cost
-    /// and "Make it". For the visual itself it fills the placeholder; for an alternate it is a
-    /// filmstrip tile.
+    /// being generated, or a job that gave up with its reason. For the visual itself it fills the
+    /// placeholder; for an alternate it is a filmstrip tile.
     struct Job: Equatable {
         enum Phase: Equatable {
             case generating
             case failed(String)
-            case suggested(StructuredQuestion.Cost?)
         }
         let id: String
         let label: String
@@ -104,19 +102,12 @@ struct VisualBlockModel: Equatable {
         let phase: Job.Phase
         switch job.state {
         case .done: return nil
-        case .queued, .running: phase = .generating
+        // A job an older version left suggested is queued by the runner's next start: generating.
+        case .queued, .running, .suggested: phase = .generating
         case .failed: phase = .failed(job.failure ?? "it gave up")
-        case .suggested: phase = .suggested(job.cost)
         }
         return Job(id: job.id, label: VisualKindLabel.label(job.kind), phase: phase, alternate: job.alternate,
                    reason: job.reason, brief: job.brief, byRound: job.by.kind == "round")
-    }
-
-    /// "about 20 s · 6k tokens", for a suggested chip.
-    static func costText(_ cost: StructuredQuestion.Cost?) -> String? {
-        guard let cost else { return nil }
-        let tokens = cost.tokens >= 1000 ? "\(Int((Double(cost.tokens) / 1000).rounded()))k" : "\(cost.tokens)"
-        return "about \(cost.seconds) s · \(tokens) tokens"
     }
 
     private static func loadMade(id: String, pending: Bool, store: (any VisualStoreReading)?, checkpoint: Int?) -> VisualBlockModel {

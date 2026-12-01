@@ -27,9 +27,9 @@ import Foundation
 /// - `stop` addresses no thread: the intake is being trashed or discarded, so ThreadRunner
 ///   cancels its running turns, runs no more, and exits (A-I1). The app follows it with SIGTERM
 ///   after a grace period, so an older runner that drops the line still stops.
-/// - The visual commands address a visual, not a thread (wave 2): `makeSuggested` is "Make it" on
-///   a round's suggested visual (it runs the job and approves its kind for the intake);
-///   `makePrimary` is the human's "Make primary" (ThreadRunner writes `block.json`); `snapshots`
+/// - The visual commands address a visual, not a thread (wave 2): `makeSuggested` was "Make it" on
+///   a round's suggested visual; visuals need no approval now, so a stored one only queues a job
+///   still suggested, and nothing sends it. `makePrimary` is the human's "Make primary" (ThreadRunner writes `block.json`); `snapshots`
 ///   says the app has drawn a final revision's snapshots into `visual-snapshots/<id>/r<n>/`, for
 ///   ThreadRunner to check and add to the revision.
 public enum ThreadCommand: Codable, Equatable, Sendable {
