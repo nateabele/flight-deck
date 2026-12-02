@@ -35,6 +35,9 @@ enum IntakeSummaryProjection {
             let progress = status ?? IntakeDisplayStatus.derive(i, taskStatuses: nil)
             s.execution = progress.execution?.rawValue
             s.releasedTasksDone = progress.done
+            if let first = progress.waitingOn.first {
+                s.waitingOn = progress.waitingOn.count > 1 ? "\(first) +\(progress.waitingOn.count - 1)" : first
+            }
         case .shaping, .failed, .interrupted, .discarded:
             break
         }

@@ -33,6 +33,15 @@ final class ReleasedTaskWatcher: ObservableObject {
     /// the plan never had) reaches the Needs inspector.
     @Published private(set) var liveEdges: Set<DepEdge> = []
 
+    /// One read's `live` and `liveEdges` together, published once so `follow` gets a read whole:
+    /// two publishes of one read can be delivered apart, and a task's dependencies now ride on
+    /// its snapshot, so an edge change moves both.
+    private struct Feed: Equatable {
+        var live: [String: BeadSnapshot] = [:]
+        var edges: Set<DepEdge> = []
+    }
+    @Published private var feed = Feed()
+
     private let watchPaths: [URL]
     private let ids: Set<String>
     private let read: () async throws -> GraphSnapshot
@@ -75,7 +84,7 @@ final class ReleasedTaskWatcher: ObservableObject {
     func follow(_ apply: (_ live: [String: BeadSnapshot], _ edges: Set<DepEdge>) -> Void) async {
         defer { stop() }
         // Past the empty value it starts with: only a read that landed is news.
-        for await (live, edges) in $live.combineLatest($liveEdges).values.dropFirst() { apply(live, edges) }
+        for await read in $feed.values.dropFirst() { apply(read.live, read.edges) }
     }
 
     /// Whether a read has landed by `timeout`: at once when one already has, else when the first
@@ -159,13 +168,18 @@ final class ReleasedTaskWatcher: ObservableObject {
             retryAt = nil
             guard !stopped else { continue }
             let edges = snapshot.edges.filter { ids.contains($0.dependent) || ids.contains($0.dependency) }
-            // A need a task waits on is watched even when the release never named it: the swarm
-            // files them mid-run.
-            let needIDs = Set(edges.filter { ids.contains($0.dependent) }.map(\.dependency)
-                .filter { snapshot.beads[$0]?.labels.contains("need") ?? false })
-            let next = snapshot.beads.filter { ids.contains($0.key) || needIDs.contains($0.key) }
-            if edges != liveEdges { liveEdges = edges }
+            // What a watched task waits on is watched even when the release never named it: a need
+            // the swarm files mid-run, or a task outside the intake (an external gate, say) that
+            // someone made it depend on. Its status is what says whether the task can run; the ids
+            // ride on the task's snapshot as `blockedBy`.
+            var waitsOn: [String: [String]] = [:]
+            for edge in edges where ids.contains(edge.dependent) { waitsOn[edge.dependent, default: []].append(edge.dependency) }
+            let dependencyIDs = Set(waitsOn.values.joined())
+            var next = snapshot.beads.filter { ids.contains($0.key) || dependencyIDs.contains($0.key) }
+            for (id, deps) in waitsOn { next[id]?.blockedBy = deps.sorted() }
             if !loaded || next != live { live = next }
+            if edges != liveEdges { liveEdges = edges }
+            if !loaded || feed.live != next || feed.edges != edges { feed = Feed(live: next, edges: edges) }
             loaded = true
         } while dirty && !stopped
     }

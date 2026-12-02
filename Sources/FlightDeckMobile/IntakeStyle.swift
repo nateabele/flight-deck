@@ -54,6 +54,8 @@ enum IntakeRowStyle {
             case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
             case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
             case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
+            // Not an error and nothing for you to do: it waits on something else closing.
+            case "waiting": IntakeGlyph(symbol: "hourglass", tone: .quiet)
             default: IntakeGlyph(symbol: "checkmark", tone: .quiet)
             }
         default:
@@ -108,6 +110,8 @@ enum IntakeRowStyle {
             // The Mac's read of the tasks: what is done, not just what was written.
             switch (s.execution, s.releasedTasksDone) {
             case ("completed", _?): return count == 1 ? "1 task done" : "All \(tasks) done"
+            case ("waiting", let done?):
+                return "\(done) of \(tasks) done" + (s.waitingOn.map { " · waits on \($0)" } ?? "")
             case ("executing", let done?), ("blocked", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
             default: return "Released \(tasks)"
             }

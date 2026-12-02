@@ -49,6 +49,14 @@ final class IntakeOutputExecutionTests: XCTestCase {
         XCTAssertTrue(out.contains("status    Blocked · 1 of 3 tasks done"), out)
     }
 
+    func testWaitingIsWordedAndNamesWhatItWaitsOn() {
+        var waiting = summary("released", execution: "waiting", done: 1)
+        XCTAssertTrue(IntakeOutput.list([project([waiting])]).contains("released · Waiting 1/3"))
+        waiting.waitingOn = "Sign-off +1"
+        let out = IntakeOutput.detail(detail(waiting), project: nil)
+        XCTAssertTrue(out.contains("status    Waiting · 1 of 3 tasks done · waiting on Sign-off +1"), out)
+    }
+
     func testShowHasNoStatusRowWithoutOne() {
         XCTAssertFalse(IntakeOutput.detail(detail(summary("review")), project: nil).contains("status"))
     }

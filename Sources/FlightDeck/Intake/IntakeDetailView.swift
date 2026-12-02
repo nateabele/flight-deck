@@ -1711,6 +1711,7 @@ private struct DetailHeader: View, Equatable {
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Capsule().fill(.quaternary))
                     .accessibilityLabel("State: \(IntakeStatePill.stateName(status))")
+                    .help(status.waitingOn.isEmpty ? "" : "Waiting on " + status.waitingOn.joined(separator: ", "))
                     .accessibilityIdentifier("intake-state-eyebrow")
             }
             if !namedPaths.isEmpty {

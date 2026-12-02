@@ -86,6 +86,14 @@ final class IntakeRailTests: XCTestCase {
         XCTAssertNotEqual(blocked.symbol, "checkmark")
     }
 
+    func testWaitingIsAQuietHourglassNotADisc() {
+        let waiting = IntakeRailMark.mark(for: IntakeDisplayStatus.derive(
+            released(), taskStatuses: ["bd-1": "closed", "bd-2": "open"], waitingTasks: ["bd-2"]))
+        XCTAssertEqual(waiting.symbol, "hourglass")
+        XCTAssertEqual(waiting.tint, .secondary)
+        XCTAssertFalse(waiting.filled)
+    }
+
     func testAPartialReleaseStaysTheWarningDiscThroughTheProgression() {
         let i = released(.partiallyReleased)
         for live in [["bd-1": "open", "bd-2": "open"], ["bd-1": "blocked", "bd-2": "open"], ["bd-1": "closed", "bd-2": "closed"]] {

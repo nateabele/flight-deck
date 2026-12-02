@@ -3,11 +3,15 @@ import IntakeKit
 
 /// Where a released intake's tasks stand: br's status for each, by task id (nil until a read has
 /// landed), the ones a swarm agent declared itself blocked on, and whether its project's swarm is
-/// paused (nil when the project has no swarm, or none is paused).
+/// paused (nil when the project has no swarm, or none is paused). `waiting` are the tasks with a
+/// `blocks` dependency that is not closed, and `waitingOn` the titles of those dependencies that
+/// are outside the intake.
 struct ExecutionRead: Equatable {
     var statuses: [String: String]?
     var blocked: Set<String>
     var swarmPause: SwarmPause? = nil
+    var waiting: Set<String> = []
+    var waitingOn: [String] = []
 }
 
 /// Why a project's swarm is paused. The swarm pauses itself, with a banner saying why, when the
@@ -30,8 +34,9 @@ struct ExecutionWatch {
 final class ExecutionBeat {}
 
 /// A released intake's display status (`IntakeDisplayStatus`): Executing while any of its tasks is
-/// not closed, Blocked when one is stuck, Paused while its project's swarm is paused, Completed
-/// only when every one is closed. Release only
+/// running or ready, Blocked when one is stuck, Waiting when nothing runs and every open task waits
+/// on a prerequisite that is not closed (one outside the intake included), Paused while its
+/// project's swarm is paused, Completed only when every one is closed. Release only
 /// means planning finished, so the status follows the tasks, and the list, rail and phone show
 /// it whether or not anyone has the intake open. `IntakeState` itself is untouched.
 ///
@@ -45,7 +50,8 @@ extension IntakeService {
     func displayStatus(_ i: Intake) -> IntakeDisplayStatus {
         let read = executionReads[i.id]
         return IntakeDisplayStatus.derive(i, taskStatuses: read?.statuses, blockedTasks: read?.blocked ?? [],
-                                          swarmPaused: read?.swarmPause != nil)
+                                          swarmPaused: read?.swarmPause != nil, waitingTasks: read?.waiting ?? [],
+                                          waitingOn: read?.waitingOn ?? [])
     }
 
     /// A released intake whose open tasks wait on a swarm that paused itself (a restart, failing
@@ -81,10 +87,31 @@ extension IntakeService {
             let pause = swarmPause(group[0].projectPath)
             for i in group {
                 let ids = Set(i.release?.idMap.values.map { $0 } ?? [])
+                let (waiting, waitingOn) = Self.waiting(ids, in: snapshots)
                 reads[i.id] = ExecutionRead(statuses: snapshots?.mapValues(\.status).filter { ids.contains($0.key) },
-                                            blocked: ids.filter { blockers[$0] != nil }, swarmPause: pause)
+                                            blocked: ids.filter { blockers[$0] != nil }, swarmPause: pause,
+                                            waiting: waiting, waitingOn: waitingOn)
             }
         }
         if reads != executionReads { executionReads = reads }
+    }
+
+    /// The tasks among `ids` with a `blocks` dependency (a plan edge, or one added in br after
+    /// release; `BeadSnapshot.blockedBy`) that is not closed, and the titles of those dependencies
+    /// that are outside `ids`. A dependency the read has no status for is not known to block.
+    static func waiting(_ ids: Set<String>, in snapshots: [String: BeadSnapshot]?) -> (tasks: Set<String>, outside: [String]) {
+        guard let snapshots else { return ([], []) }
+        var tasks: Set<String> = [], outside: Set<String> = []
+        for id in ids {
+            let open = (snapshots[id]?.blockedBy ?? []).compactMap { dep in
+                snapshots[dep].flatMap { IntakeDisplayStatus.isClosed($0.status) ? nil : $0 }
+            }
+            if !open.isEmpty { tasks.insert(id) }
+            // A task already closed waits on nothing, so only open ones name what holds the intake.
+            if !IntakeDisplayStatus.isClosed(snapshots[id]?.status) {
+                outside.formUnion(open.filter { !ids.contains($0.id) }.map(\.title))
+            }
+        }
+        return (tasks, outside.sorted())
     }
 }

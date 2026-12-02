@@ -31,6 +31,19 @@ final class IntakeExecutionWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WireIntakeSummary.self, from: data).execution, "someFutureStatus")
     }
 
+    /// A Mac that says Waiting, to a phone that predates it: the value decodes, is unknown to the
+    /// phone's words, and the row falls back to the state's own word instead of failing.
+    func testWaitingRoundTripsAndAnOlderMacDecodesWithoutWaitingOn() throws {
+        var sent = summary(execution: "waiting", done: 2)
+        sent.waitingOn = "Sign-off"
+        let data = try JSONEncoder().encode(sent)
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakeSummary.self, from: data), sent)
+        let old = #"{"id":"\#(UUID().uuidString)","title":"t","state":"released","needsAttention":false,"createdAt":1,"execution":"executing"}"#
+        XCTAssertNil(try JSONDecoder().decode(WireIntakeSummary.self, from: Data(old.utf8)).waitingOn)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(summary(execution: "waiting"))) as? [String: Any])
+        XCTAssertNil(json["waitingOn"], "nil is omitted")
+    }
+
     func testNilExecutionIsOmittedNotNull() throws {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(summary())) as? [String: Any])
         XCTAssertNil(json["execution"])
@@ -54,6 +67,7 @@ final class IntakeExecutionWireTests: XCTestCase {
         XCTAssertEqual(WireIntakeSummary.executionWord("executing"), "Executing")
         XCTAssertEqual(WireIntakeSummary.executionWord("blocked"), "Blocked")
         XCTAssertEqual(WireIntakeSummary.executionWord("completed"), "Completed")
+        XCTAssertEqual(WireIntakeSummary.executionWord("waiting"), "Waiting")
         XCTAssertNil(WireIntakeSummary.executionWord("someFutureStatus"))
         XCTAssertNil(WireIntakeSummary.executionWord(nil))
     }

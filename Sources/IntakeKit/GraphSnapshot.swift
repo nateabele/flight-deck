@@ -12,6 +12,9 @@ public struct BeadSnapshot: Codable, Equatable, Sendable {
     /// The bead's description, read from `br list`. Never encoded: `graph.json` is handed to an
     /// agent, who has no use for every description.
     public var description: String?
+    /// The ids this task depends on in the live graph (`blocks` edges, including ones added after
+    /// release). Stamped by `ReleasedTaskWatcher` on the snapshots it publishes; never encoded.
+    public var blockedBy: [String] = []
     private enum CodingKeys: String, CodingKey {
         case id, title, status, assignee, updatedAt, labels, estimatedMinutes, closeReason
     }

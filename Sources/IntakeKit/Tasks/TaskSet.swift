@@ -259,7 +259,7 @@ public struct TaskSet: Equatable, Sendable {
                 node.status = .notReleased
             } else {
                 // An open task waits while anything it depends on is not done.
-                // A dependency on an id outside the graph (and not in the plan) does not block.
+                // A plan dependency on an id outside the graph (and not in the plan) does not block.
                 func outsideGraph(_ dep: String) -> Bool {
                     byID[dep]?.origin == .existing && graph?.beads[dep] == nil && live?[dep] == nil
                 }
@@ -269,6 +269,14 @@ public struct TaskSet: Equatable, Sendable {
                     waiting = (graph?.edges ?? []).contains {
                         $0.dependent == id && (live?[$0.dependency] ?? graph?.beads[$0.dependency]).map { $0.status != "closed" } ?? false
                             && !(dependsIDs[id] ?? []).contains($0.dependency)
+                    }
+                }
+                if !waiting {
+                    // The live graph's own `blocks` edges, for every task: one added in br after
+                    // release (a created task's too) is in no plan, and what it waits on may be
+                    // outside the intake. A dependency we have a live status for that is not closed holds it.
+                    waiting = (snapshot?.blockedBy ?? []).contains { dep in
+                        live?[dep].map { !IntakeDisplayStatus.isClosed($0.status) } ?? false
                     }
                 }
                 switch snapshot?.status {

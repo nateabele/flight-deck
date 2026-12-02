@@ -59,8 +59,25 @@ final class ReleasedTaskWatcherTests: XCTestCase {
                     DepEdge(dependent: "other", dependency: "plain")])
         let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
         await watcher.drain()
-        XCTAssertEqual(Set(watcher.live.keys), ["a", "n"], "a need a watched task waits on is watched; a plain dependency is not")
+        XCTAssertEqual(Set(watcher.live.keys), ["a", "n", "plain"], "what a watched task waits on is watched; what waits on a dependency is not")
         XCTAssertEqual(watcher.liveEdges, [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "plain")])
+    }
+
+    /// What a watched task waits on is read with it, whatever it is: its status is what decides
+    /// whether the task can run. The task's snapshot carries the ids it waits on.
+    func testWatchesTheStatusOfEveryDependencyAndStampsWhatATaskWaitsOn() async throws {
+        let (dir, _) = try project()
+        let reads = Reads()
+        reads.snapshot = GraphSnapshot(
+            beads: ["a": bead("a", "open"), "gate": bead("gate", "deferred"), "dependent": bead("dependent", "open"),
+                    "other": bead("other", "open")],
+            edges: [DepEdge(dependent: "a", dependency: "gate"), DepEdge(dependent: "dependent", dependency: "a")])
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
+        await watcher.drain()
+        XCTAssertEqual(Set(watcher.live.keys), ["a", "gate"], "a task's dependencies are read; what waits on it is not")
+        XCTAssertEqual(watcher.live["gate"]?.status, "deferred")
+        XCTAssertEqual(watcher.live["a"]?.blockedBy, ["gate"])
+        XCTAssertEqual(watcher.live["gate"]?.blockedBy, [])
     }
 
     func testFollowDeliversWhenOnlyEdgesChange() async throws {

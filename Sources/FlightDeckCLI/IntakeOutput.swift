@@ -300,7 +300,7 @@ enum IntakeOutput {
     private static func status(_ intake: WireIntakeSummary) -> String? {
         guard let word = intake.statusWord else { return nil }
         guard intake.execution != "completed", let done = intake.releasedTasksDone, let total = intake.releasedTaskCount else { return word }
-        return word + " · \(done) of \(total) tasks done"
+        return word + " · \(done) of \(total) tasks done" + (intake.waitingOn.map { " · waiting on \($0)" } ?? "")
     }
 
     private static func attention(_ intake: WireIntakeSummary) -> String {

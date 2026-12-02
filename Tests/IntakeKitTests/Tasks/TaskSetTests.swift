@@ -212,6 +212,27 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(TaskSet(changeSet: set(ops), graph: waiting, live: live).node("fd-9")?.status, .ready)
     }
 
+    /// A dependency added in br after release (an edge the plan never had) holds a created task
+    /// back too, whether the task it waits on is in the intake or outside it, deferred or open.
+    func testALiveEdgeToAnUnclosedOutsideTaskBlocksACreatedTask() {
+        func status(_ gate: String?, edge: Bool = true) -> TaskSet.Status? {
+            var apply = BeadSnapshot(id: "fd-41", title: "Apply", status: "open")
+            if edge { apply.blockedBy = ["gate-1"] }
+            var live = ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed"),
+                        "fd-12": BeadSnapshot(id: "fd-12", title: "Settings window", status: "closed"),
+                        "fd-41": apply]
+            if let gate { live["gate-1"] = BeadSnapshot(id: "gate-1", title: "Sign-off", status: gate) }
+            return TaskSet(changeSet: set(chain), graph: graph, live: live,
+                           idMap: ["store": "fd-40", "apply": "fd-41", "menu": "fd-42"]).node("new:apply")?.status
+        }
+        XCTAssertEqual(status("deferred"), .blocked)
+        XCTAssertEqual(status("open"), .blocked)
+        XCTAssertEqual(status("closed"), .ready)
+        XCTAssertEqual(status("tombstone"), .ready)
+        XCTAssertEqual(status(nil), .ready, "a dependency with no live status is not known to block")
+        XCTAssertEqual(status("deferred", edge: false), .ready)
+    }
+
     func testStatusCounts() {
         let tasks = TaskSet(changeSet: set(chain), graph: graph,
                             live: ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed"),

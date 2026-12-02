@@ -12,13 +12,19 @@ private final class NoHeadless: HeadlessRunner, @unchecked Sendable {
 private final class GraphRunner: FlywheelProcessRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _list: String
+    private var _graph = #"{"components":[]}"#
     init(_ list: String) { _list = list }
     func set(_ list: String) { lock.withLock { _list = list } }
+    /// `br graph`'s `[dependent, dependency]` pairs.
+    func setEdges(_ pairs: [(String, String)]) {
+        let edges = pairs.map { #"["\#($0.0)","\#($0.1)"]"# }.joined(separator: ",")
+        lock.withLock { _graph = #"{"components":[{"edges":[\#(edges)]}]}"# }
+    }
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
         lock.withLock {
             switch args.first {
             case "list": return (_list, 0)
-            case "graph": return (#"{"components":[]}"#, 0)
+            case "graph": return (_graph, 0)
             default: return ("", 127)
             }
         }
@@ -125,6 +131,38 @@ final class IntakeExecutionStatusTests: XCTestCase {
         try touchStore()
         try await beat(svc)
         XCTAssertEqual(execution(svc, id), .executing)
+    }
+
+    /// Nothing running and every open task behind a task outside the intake that br has `deferred`
+    /// (an edge added after release): Waiting, not Executing. A task in progress, or the gate
+    /// closing, puts it back to Executing.
+    func testOpenTasksBehindADeferredOutsideTaskReadWaiting() async throws {
+        func list(_ one: String, _ two: String, gate: String) -> String {
+            Self.list(one, two).dropLast(2) + #",{"id":"gate","title":"Sign-off","status":"\#(gate)"}]}"#
+        }
+        let id = try released()
+        let br = GraphRunner(list("closed", "open", gate: "deferred"))
+        br.setEdges([("fd-2", "gate")])
+        let svc = service(br)
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .waiting)
+        XCTAssertEqual(svc.displayStatus(svc.intake(id)!).done, 1)
+        XCTAssertEqual(svc.displayStatus(svc.intake(id)!).waitingOn, ["Sign-off"], "names the outside task by its title")
+
+        br.set(list("closed", "in_progress", gate: "deferred"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing)
+
+        br.set(list("closed", "open", gate: "deferred"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .waiting)
+
+        br.set(list("closed", "open", gate: "closed"))
+        try touchStore()
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .executing, "the gate closed: the task is ready")
     }
 
     func testASwarmAgentsDeclaredBlockBlocksUntilItClears() async throws {

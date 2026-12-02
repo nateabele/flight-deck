@@ -3362,10 +3362,15 @@ none of it is engine state, all of it is a view or the service glue that feeds o
 `.released` only means planning finished and the task graph was written, so no surface calls it
 done. `IntakeDisplayStatus.derive(intake, taskStatuses:, blockedTasks:)` is the pure display-level
 status over `release.idMap.values` (the persisted `IntakeState`, `released` and `partiallyReleased`,
-is untouched on disk and on the wire): **Executing** while any task is not closed (br `closed` or
-`tombstone`); **Blocked** when a not-closed task has br status `blocked` or a swarm agent's declared
-block (`SwarmService.blockers`) — a task merely waiting on an open prerequisite is plain `open` and
-is not blocked; **Completed** (the only one with the checkmark) once every task is closed. A task
+is untouched on disk and on the wire). For open tasks (not br `closed`/`tombstone`) the first match
+wins: **Blocked** when a task has br status `blocked` or a swarm agent's declared block
+(`SwarmService.blockers`); **Waiting** when nothing is running and nothing could start (no task
+`in_progress`, none ready: each is `deferred` or has a `blocks` dependency, a plan edge or one added in
+br after release, that is not closed, one outside the intake included; the watcher reads those
+dependencies' status and stamps `BeadSnapshot.blockedBy`; the outside titles ride as `waitingOn`);
+**Paused** when the project's swarm is paused and something could run; else **Executing**.
+**Completed** (the only one with the checkmark) once every task is closed. The Tasks view reads the
+same live edges, so such a task is `blocked`, not `ready`. A task
 the read lacks, or no read yet, is not closed. A release that wrote no tasks has no progression and
 keeps its state's words. `.partiallyReleased` keeps saying so ("Partial · Executing", orange) through
 the same progression.

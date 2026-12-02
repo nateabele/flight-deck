@@ -34,6 +34,20 @@ final class IntakeStyleTests: XCTestCase {
         XCTAssertNotEqual(IntakeRowStyle.glyph(s("partiallyReleased", execution: "executing")).symbol, "checkmark")
     }
 
+    /// Waiting is not an error: a quiet hourglass, never the checkmark, and the fact names what it waits on.
+    func testWaitingIsAQuietHourglassThatNamesWhatItWaitsOn() {
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "waiting")), "Waiting")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "waiting")), "Partly released · Waiting")
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "waiting")), IntakeGlyph(symbol: "hourglass", tone: .quiet))
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 43, execution: "waiting", tasksDone: 29), clock: nil),
+                       "29 of 43 tasks done")
+        var named = s("released", released: 43, execution: "waiting", tasksDone: 29)
+        named.waitingOn = "Sign-off"
+        XCTAssertEqual(IntakeRowStyle.fact(named, clock: nil), "29 of 43 tasks done · waits on Sign-off")
+        // An older phone has no word for it and falls back to the state's own.
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "someFutureStatus")), "Released")
+    }
+
     func testAPartialReleaseKeepsSayingSoWhileItsTasksProgress() {
         XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "executing")), "Partly released · Executing")
         XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "blocked")), "Partly released · Blocked")

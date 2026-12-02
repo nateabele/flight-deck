@@ -25,6 +25,7 @@ struct IntakeRailMark: Equatable {
         let symbol = switch execution {
         case .executing: status.isPartial ? "circle.lefthalf.filled" : "bolt.fill"
         case .blocked: "hand.raised.fill"
+        case .waiting: "hourglass"
         case .paused: "pause.fill"
         case .completed: "checkmark"
         }

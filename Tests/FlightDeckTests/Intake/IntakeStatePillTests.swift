@@ -106,6 +106,20 @@ extension IntakeStatePillTests {
         XCTAssertEqual(IntakeStatePill.stateName(s), "Blocked")
     }
 
+    func testWaitingIsNeutralAndNamesWhatItWaitsOn() {
+        let i = released()
+        let s = IntakeDisplayStatus.derive(i, taskStatuses: ["bd-1": "closed", "bd-2": "open", "bd-3": "open"],
+                                           waitingTasks: ["bd-2", "bd-3"], waitingOn: ["Sign-off"])
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Waiting · 1 of 3")
+        XCTAssertEqual(IntakeStatePill.tint(for: s), .secondary)
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Waiting")
+        XCTAssertEqual(s.waitingOn, ["Sign-off"])
+        let running = IntakeDisplayStatus.derive(i, taskStatuses: ["bd-1": "closed", "bd-2": "in_progress", "bd-3": "open"],
+                                                 waitingTasks: ["bd-3"], waitingOn: ["Sign-off"])
+        XCTAssertEqual(running.execution, .executing)
+        XCTAssertEqual(running.waitingOn, [], "only a Waiting intake names what it waits on")
+    }
+
     func testCompletedIsGreenAndOnlyWhenEveryTaskIsClosed() {
         let i = released()
         let s = status(i, ["bd-1": "closed", "bd-2": "closed", "bd-3": "closed"])

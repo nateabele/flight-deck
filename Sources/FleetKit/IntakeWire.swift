@@ -34,10 +34,15 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
     /// `released`/`partiallyReleased` only.
     public var releasedTaskCount: Int?
     /// `released`/`partiallyReleased` only: where the released tasks stand, from their live status
-    /// (`IntakeDisplayStatus`): `executing`, `blocked` or `completed`. Release only means planning
-    /// finished, so a phone words the intake from this, not from `state`. nil from a Mac that
-    /// predates it, while the Mac has no tasks to follow, and for every other state.
+    /// (`IntakeDisplayStatus`): `executing`, `blocked`, `waiting`, `paused` or `completed`. Release
+    /// only means planning finished, so a phone words the intake from this, not from `state`. nil
+    /// from a Mac that predates it, while the Mac has no tasks to follow, and for every other
+    /// state. A phone that predates a value reads it as unknown and falls back to the state's word.
     public var execution: String?
+    /// `execution == "waiting"` only: what the intake waits on outside itself, the titles of the
+    /// tasks it depends on that are not closed ("Sign-off", "Sign-off +1"). nil when it waits on
+    /// nothing outside it, and from a Mac that predates it.
+    public var waitingOn: String?
     /// `released`/`partiallyReleased` only: how many of `releasedTaskCount` are closed; nil until the
     /// Mac has read them.
     public var releasedTasksDone: Int?
@@ -57,7 +62,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         agentsDone: Int? = nil, agentsTotal: Int? = nil, questionCount: Int? = nil,
         releasedTaskCount: Int? = nil, createdAt: Date, threadsNeedingYou: Int? = nil,
         haltKind: String? = nil, haltReason: String? = nil,
-        execution: String? = nil, releasedTasksDone: Int? = nil
+        execution: String? = nil, releasedTasksDone: Int? = nil, waitingOn: String? = nil
     ) {
         self.id = id; self.title = title; self.state = state; self.needsAttention = needsAttention
         self.preset = preset; self.now = now; self.runStatus = runStatus; self.clockSince = clockSince
@@ -66,7 +71,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.threadsNeedingYou = threadsNeedingYou
         self.haltKind = haltKind; self.haltReason = haltReason
-        self.execution = execution; self.releasedTasksDone = releasedTasksDone
+        self.execution = execution; self.releasedTasksDone = releasedTasksDone; self.waitingOn = waitingOn
     }
 
     /// The word for an `execution` value, the same as the Mac's (`IntakeDisplayStatus.Execution.word`);
@@ -75,6 +80,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         switch execution {
         case "executing": "Executing"
         case "blocked": "Blocked"
+        case "waiting": "Waiting"
         case "paused": "Paused"
         case "completed": "Completed"
         default: nil

@@ -50,7 +50,7 @@ final class IntakeDisplayStatusTests: XCTestCase {
     }
 
     func testWaitingOnAPrerequisiteIsNotBlocked() {
-        // A task behind an open dependency is plain `open` in br: ordinary execution.
+        // With nothing told to wait, an open task is ready: ordinary execution (see the Waiting tests).
         XCTAssertEqual(status(released(), statuses("in_progress", "open", "open")).execution, .executing)
         XCTAssertEqual(status(released(), statuses("open", "deferred", "open")).execution, .executing)
     }
@@ -68,6 +68,56 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertEqual(paused(statuses("open", "open", "open"), blocked: ["bd-1"]), .blocked)
         XCTAssertEqual(paused(statuses("closed", "closed", "closed")), .completed)
         XCTAssertEqual(IntakeDisplayStatus.Execution.paused.word, "Paused")
+    }
+
+    // MARK: - Waiting: nothing running, and every open task waits on a prerequisite that is not closed
+
+    private func derive(_ live: [String: String]?, waiting: Set<String> = [], blocked: Set<String> = [],
+                        paused: Bool = false) -> IntakeDisplayStatus.Execution? {
+        IntakeDisplayStatus.derive(released(), taskStatuses: live, blockedTasks: blocked, swarmPaused: paused,
+                                   waitingTasks: waiting).execution
+    }
+
+    func testOpenTasksAllWaitingOnAnOutsidePrerequisiteIsWaiting() {
+        XCTAssertEqual(derive(statuses("closed", "open", "open"), waiting: ["bd-2", "bd-3"]), .waiting)
+        XCTAssertEqual(IntakeDisplayStatus.Execution.waiting.word, "Waiting")
+    }
+
+    func testADeferredTaskInTheIntakeIsNotRunnable() {
+        XCTAssertEqual(derive(statuses("closed", "deferred", "deferred")), .waiting)
+        XCTAssertEqual(derive(statuses("closed", "deferred", "open"), waiting: ["bd-3"]), .waiting)
+    }
+
+    func testAnInProgressTaskKeepsItExecutingWhateverElseWaits() {
+        XCTAssertEqual(derive(statuses("in_progress", "open", "open"), waiting: ["bd-2", "bd-3"]), .executing)
+    }
+
+    func testAReadyTaskKeepsItExecuting() {
+        XCTAssertEqual(derive(statuses("closed", "open", "open"), waiting: ["bd-3"]), .executing)
+    }
+
+    func testNothingRunningWithAStuckTaskIsBlockedNotWaiting() {
+        XCTAssertEqual(derive(statuses("closed", "blocked", "open"), waiting: ["bd-3"]), .blocked)
+        XCTAssertEqual(derive(statuses("closed", "open", "open"), waiting: ["bd-2", "bd-3"], blocked: ["bd-2"]), .blocked)
+    }
+
+    /// A paused swarm only reads Paused when resuming would run something: with every open task
+    /// waiting on a prerequisite, Resume changes nothing, so the intake reads Waiting.
+    func testPausedOnlyWhenResumingWouldRunSomething() {
+        XCTAssertEqual(derive(statuses("closed", "open", "open"), waiting: ["bd-3"], paused: true), .paused)
+        XCTAssertEqual(derive(statuses("in_progress", "open", "open"), waiting: ["bd-2", "bd-3"], paused: true), .paused)
+        XCTAssertEqual(derive(statuses("closed", "open", "open"), waiting: ["bd-2", "bd-3"], paused: true), .waiting)
+    }
+
+    func testWaitingClearsToExecutingWhenThePrerequisiteCloses() {
+        let live = statuses("closed", "open", "open")
+        XCTAssertEqual(derive(live, waiting: ["bd-2", "bd-3"]), .waiting)
+        XCTAssertEqual(derive(live, waiting: []), .executing)
+    }
+
+    func testCompletedIsFinalAndUnreadIsExecuting() {
+        XCTAssertEqual(derive(statuses("closed", "closed", "closed"), waiting: ["bd-2"]), .completed)
+        XCTAssertEqual(derive(nil, waiting: ["bd-1", "bd-2", "bd-3"]), .executing)
     }
 
     func testEveryTaskClosedIsCompleted() {
