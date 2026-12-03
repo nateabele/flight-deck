@@ -27,8 +27,13 @@ final class ThreadPageModel {
     /// turn keeps the ones it had done, though the Mac sends no steps for a turn that has ended.
     @ObservationIgnored private var seenSteps: [Int: [WireThreadStep]] = [:]
     @ObservationIgnored private let now: () -> Date
+    /// Shortened only by a UI-test harness, so a silent Mac can be shown without a two-minute wait.
+    @ObservationIgnored private let silenceLimit: TimeInterval
 
-    init(now: @escaping () -> Date = Date.init) { self.now = now }
+    init(now: @escaping () -> Date = Date.init, silenceLimit: TimeInterval = ThreadClock.silenceLimit) {
+        self.now = now
+        self.silenceLimit = silenceLimit
+    }
 
     /// Fetched again from the first turn the Mac had not finished, so a reply that lands later
     /// replaces its empty turn.
@@ -96,7 +101,7 @@ final class ThreadPageModel {
     func silence(at date: Date) -> TimeInterval? {
         guard answering, let last = lastPageAt else { return nil }
         let quiet = date.timeIntervalSince(last)
-        return quiet >= ThreadClock.silenceLimit ? quiet : nil
+        return quiet >= silenceLimit ? quiet : nil
     }
 }
 
@@ -225,7 +230,8 @@ struct ThreadScreen: View {
             Text(t.reply ?? "").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         } else {
             if t.seq != model.firstTurn?.seq, let you = t.you {
-                ThreadBubble(text: you, time: t.startedAt, queued: phase == .queued)
+                // A resolved thread answers nothing more, so a message that never ran is not "Queued".
+                ThreadBubble(text: you, time: t.startedAt, queued: phase == .queued && !resolved)
             }
             if let answers = t.answers, !answers.isEmpty {
                 ThreadBubble(text: "You answered " + answers.map { ($0.selected + [$0.other].compactMap { $0 }).joined(separator: ", ") }.joined(separator: " · "),
@@ -253,15 +259,20 @@ struct ThreadScreen: View {
                     }
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                if let steps = t.steps, !steps.isEmpty { ThreadStepList(steps: steps) }
-                Spacer(minLength: 0)
-                if stopState != .hidden {
+            if let steps = t.steps, !steps.isEmpty { ThreadStepList(steps: steps) }
+            // Its own row, not beside the steps: "Stopping…" widened the button and made the step
+            // lines re-wrap, so the card jumped the moment Stop was pressed. An older Mac, with
+            // neither steps nor Stop, leaves the header alone.
+            if stopState != .hidden {
+                HStack {
+                    Spacer(minLength: 0)
                     ThreadStopButton(state: stopState) { stop(t.seq) }
                 }
             }
         }
         .threadCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("thread-running-card")
     }
 
     private func stoppedCard(_ t: WireThreadTurn) -> some View {

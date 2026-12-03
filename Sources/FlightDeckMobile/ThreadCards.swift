@@ -74,15 +74,25 @@ struct ThreadBubble: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .textSelection(.enabled)
-            if queued || time != nil {
-                Text([queued ? "Queued" : nil, time.map(ThreadClock.timeOfDay)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary)
+            if let caption = Self.caption(queued: queued, time: time) {
+                Text(caption).font(.caption2).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 48)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("You: \(text)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(text: text, queued: queued, time: time))
+    }
+
+    /// The small line under the bubble: `Queued · 15:58`.
+    static func caption(queued: Bool, time: Date?) -> String? {
+        let parts = [queued ? "Queued" : nil, time.map(ThreadClock.timeOfDay)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// What VoiceOver says: the message and its caption, so a queued message is not read as sent.
+    static func spoken(text: String, queued: Bool, time: Date?) -> String {
+        ["You: \(text)", caption(queued: queued, time: time)].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -176,6 +186,7 @@ struct ThreadPill: View {
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(tint.opacity(0.14), in: Capsule())
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("thread-status")
     }
 }
 
