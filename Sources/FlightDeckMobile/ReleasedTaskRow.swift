@@ -85,7 +85,7 @@ struct ReleasedTaskRow: View {
                 Text(meta)
                     .font(.caption)
                     .foregroundStyle(ReleasedTaskMeta.tint(entry.state))
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .multilineTextAlignment(.leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
