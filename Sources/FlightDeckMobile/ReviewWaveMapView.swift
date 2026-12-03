@@ -135,7 +135,8 @@ private struct WaveMapPage: View {
             ForEach(WaveMapRows.rows(map, page: page, index: index, expandDone: doneOpen.contains(page), open: open)) { row in
                 switch row {
                 case .task(let item, let state):
-                    if item.id == open { card(item, state) } else { taskRow(item, state) }
+                    // A dropped task has no card: its row, with Undo, replaces the one that was open.
+                    if item.id == open, !item.isDropped { card(item, state) } else { taskRow(item, state) }
                 case .done(let page, let items, let expanded):
                     doneRow(page: page, items: items, expanded: expanded)
                 }

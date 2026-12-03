@@ -293,7 +293,12 @@ struct WaveMapCard: Equatable {
         return WaveMapCard(title: item.title, chips: chips, description: description,
                            waitsHeader: waits.isEmpty ? nil : "Waits on \(waits.count)", waitsOn: waits,
                            unblocksHeader: unblocksHeader, unblocks: unblocks,
-                           gateNote: state == .gate ? (holds > 0 ? "Outside the swarm. Holds \(holds) tasks until it lands." : "Outside the swarm.") : nil)
+                           gateNote: state == .gate ? gateNote(holds: holds) : nil)
+    }
+
+    /// "Outside the swarm. Holds 61 tasks until it lands."
+    static func gateNote(holds: Int) -> String {
+        holds > 0 ? "Outside the swarm. Holds \(holds) \(holds == 1 ? "task" : "tasks") until it lands." : "Outside the swarm."
     }
 
     /// Whether three lines of the description may cut it short, so "More" is worth showing.

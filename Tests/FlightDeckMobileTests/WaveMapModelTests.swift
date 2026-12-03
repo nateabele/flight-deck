@@ -254,6 +254,23 @@ final class WaveMapModelTests: XCTestCase {
         XCTAssertNil(try self.card(R.finished[0]).gateNote)
     }
 
+    func testTheGateNoteSaysOneTaskNotOneTasks() {
+        XCTAssertEqual(WaveMapCard.gateNote(holds: 1), "Outside the swarm. Holds 1 task until it lands.")
+        XCTAssertEqual(WaveMapCard.gateNote(holds: 0), "Outside the swarm.")
+    }
+
+    /// The gate's own task screen listed nothing: a context task came through with no titles for what
+    /// waits on it, so "Needed by" never appeared on the one screen that explains the hold.
+    @MainActor func testAContextTasksScreenListsWhatWaitsOnIt() throws {
+        let model = IntakeReviewModel(id: UUID(), fetcher: nil)
+        model.load(R.review)
+        let gate = try XCTUnwrap(model.task(R.gate))
+        let needed = try XCTUnwrap(R.review.contextTasks?.first { $0.id == R.gate }).neededByIDs
+        XCTAssertFalse(needed.isEmpty)
+        XCTAssertEqual(gate.neededBy.count, needed.count)
+        XCTAssertFalse(gate.neededBy.contains { needed.contains($0) }, "titles, not node ids")
+    }
+
     func testARunningCardCountsItsMinutes() throws {
         var review = R.review
         review.tasks[3].blocker = nil

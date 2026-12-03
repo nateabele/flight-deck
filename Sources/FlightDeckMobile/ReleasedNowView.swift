@@ -156,6 +156,8 @@ struct ReleasedNowSections: View {
             }
             .font(.subheadline)
             .textCase(nil)
+            // Two buttons that both read "Show" tell VoiceOver nothing: each names what it opens.
+            .accessibilityLabel("\(open ? "Hide" : "Show") \(key) tasks")
         }
     }
 }
@@ -190,8 +192,8 @@ struct ReleasedReplySheet: View {
 
 extension View {
     /// A card or picker row at the list's own edge: no inset, no row background, no separator.
-    func releasedRow() -> some View {
-        listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+    func releasedRow(bottom: CGFloat = 4) -> some View {
+        listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: bottom, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
     }
