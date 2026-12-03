@@ -26,6 +26,9 @@ enum IntakeAction: Hashable {
     /// from a lost ✓ reused for a ✗ was acked as a duplicate while the plan took the edit, and one
     /// kept from turn N's answers reused for turn N+1's dropped them without a word.
     case threadSend(UUID), threadResolve(UUID), threadAnswer(UUID, turn: Int), diffDecide(UUID, accept: Bool)
+    /// A Stop on one turn of a thread: keyed on the turn, so a token kept from a lost Stop is not
+    /// reused for a later turn's, which the Mac would ack as a duplicate while that turn ran on.
+    case threadStop(UUID, turn: Int)
     /// Review: one op's drop, undo or confirm (by stable index and action, so an Undo after a
     /// timed-out Drop is a new press and not the kept one); the release; and a send-back keyed on
     /// what it says, so a token kept from one note is never reused for another.

@@ -199,6 +199,18 @@ final class PhoneThreadCommandTests: XCTestCase {
         XCTAssertEqual(svc.applyPhoneThreadAnswer(i.id, token: UUID(), threadID: t.raw, answers: [], reader: quiet), "stale_questions")
     }
 
+    /// Stop appends one `stopTurn` for the thread, once per token; a thread the Mac never heard
+    /// of is refused, and a retry under a new token is a second command the runner ignores if
+    /// nothing runs.
+    func testStopAppendsOnePerTokenAndRefusesAnUnknownThread() async throws {
+        let i = try seed(); let svc = await makeService(); let t = ThreadID(), token = UUID()
+        let reader = FakeThreadReader(records: [record(t, status: .answering)])
+        for _ in 0..<2 { XCTAssertNil(svc.applyPhoneThreadStop(i.id, token: token, threadID: t.raw, reader: reader)) }
+        XCTAssertEqual(threadCommands(i.id), [.stopTurn(t)])
+        XCTAssertEqual(svc.applyPhoneThreadStop(i.id, token: UUID(), threadID: UUID(), reader: reader), "unknown_thread")
+        XCTAssertEqual(threadCommands(i.id).count, 1)
+    }
+
     /// C-I1: answers name the turn they answer. Answers to an older turn than the newest one
     /// asking are `stale_questions`, and queue nothing; the right turn, or none (an older phone), lands.
     func testAnAnswerToAnOlderTurnIsStale() async throws {

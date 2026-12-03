@@ -27,6 +27,10 @@ import Foundation
 /// - `stop` addresses no thread: the intake is being trashed or discarded, so ThreadRunner
 ///   cancels its running turns, runs no more, and exits (A-I1). The app follows it with SIGTERM
 ///   after a grace period, so an older runner that drops the line still stops.
+/// - `stopTurn` is the human's Stop on ONE thread's running turn (the phone's button): that turn's agent
+///   is cancelled and the turn ends, marked `stopped`, with nothing run again for it. The thread's
+///   other turns, and every other thread, are untouched. Unlike `stop` it does not stop the runner.
+///   A thread with no turn running ignores it, so a Stop that lost the race with the answer is no-op.
 /// - The visual commands address a visual, not a thread (wave 2): `makeSuggested` was "Make it" on
 ///   a round's suggested visual; visuals need no approval now, so a stored one only queues a job
 ///   still suggested, and nothing sends it. `makePrimary` is the human's "Make primary" (ThreadRunner writes `block.json`); `snapshots`
@@ -40,6 +44,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     case setAgent(ThreadID, AgentID, model: String, effort: String)
     case resolve(ThreadID)
     case reopen(ThreadID)
+    case stopTurn(ThreadID)
     case repropose(ThreadID, diff: UUID)
     case decideDiff(ThreadID, diff: UUID, accept: Bool)
     /// N1: the human's typing replaced an accepted diff's change before it landed. The diff goes
@@ -68,7 +73,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     public var thread: ThreadID? {
         switch self {
         case .open(let t, _, _, _, _, _), .message(let t, _, _, _, _, _), .answer(let t, _, _), .setAutoAccept(let t, _),
-             .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .repropose(let t, _), .decideDiff(let t, _, _),
+             .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .stopTurn(let t), .repropose(let t, _), .decideDiff(let t, _, _),
              .reopenDiff(let t, _, _, _), .pins(let t, _, _, _), .compEdited(let t, _, _, _):
             t
         case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: nil
@@ -76,7 +81,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     }
 
     private enum Kind: String, Codable {
-        case open, message, answer, setAutoAccept, setAgent, resolve, reopen, repropose, decideDiff, stop, reopenDiff
+        case open, message, answer, setAutoAccept, setAgent, resolve, reopen, stopTurn, repropose, decideDiff, stop, reopenDiff
         case pins, compEdited
         case makeSuggested, makePrimary, snapshots, discardEdit
     }
@@ -129,6 +134,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
                              model: try c.decode(String.self, forKey: .model), effort: try c.decode(String.self, forKey: .effort))
         case .resolve: self = .resolve(thread)
         case .reopen: self = .reopen(thread)
+        case .stopTurn: self = .stopTurn(thread)
         case .repropose: self = .repropose(thread, diff: try c.decode(UUID.self, forKey: .diff))
         case .decideDiff:
             self = .decideDiff(thread, diff: try c.decode(UUID.self, forKey: .diff), accept: try c.decode(Bool.self, forKey: .accept))
@@ -196,6 +202,8 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
             try c.encode(Kind.resolve, forKey: .kind)
         case .reopen:
             try c.encode(Kind.reopen, forKey: .kind)
+        case .stopTurn:
+            try c.encode(Kind.stopTurn, forKey: .kind)
         case .repropose(_, let diff):
             try c.encode(Kind.repropose, forKey: .kind)
             try c.encode(diff, forKey: .diff)

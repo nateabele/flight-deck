@@ -182,6 +182,11 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
     /// drops the socket on an op it does not know. nil from such a Mac, and the phone shows the
     /// block without a form.
     public var blockerReply: Bool?
+    /// true from a Mac that accepts `intake.thread.stop` — the phone's licence to show Stop on a
+    /// thread's running turn. Separate from `threads` for the reason `blockerReply` is: an older
+    /// Mac drops the socket on an op it does not know. nil from such a Mac, and the phone shows
+    /// no Stop button.
+    public var threadStop: Bool?
 
     public init(
         etag: String, project: UUID, summary: WireIntakeSummary, intent: String,
@@ -194,7 +199,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         structuredQuestions: Bool? = nil, threads: Bool? = nil,
         visuals: Bool? = nil, halted: WireHalt? = nil, retry: Bool? = nil,
         review: Bool? = nil, reviewTag: String? = nil, comps: Bool? = nil,
-        arch: Bool? = nil, blockerReply: Bool? = nil
+        arch: Bool? = nil, blockerReply: Bool? = nil, threadStop: Bool? = nil
     ) {
         self.etag = etag; self.project = project; self.summary = summary; self.intent = intent
         self.progress = progress; self.board = board; self.agents = agents; self.rounds = rounds
@@ -213,6 +218,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         self.comps = comps
         self.arch = arch
         self.blockerReply = blockerReply
+        self.threadStop = threadStop
     }
 }
 

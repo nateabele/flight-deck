@@ -114,6 +114,7 @@ final class IntakeArgumentsTests: XCTestCase {
         XCTAssertEqual(try verb("intake", "thread", "ls", "I"), .threadList(intake: "I"))
         XCTAssertEqual(try verb("intake", "thread", "show", "I", "T"), .threadShow(intake: "I", thread: "T"))
         XCTAssertEqual(try verb("intake", "thread", "resolve", "I", "T"), .threadResolve(intake: "I", thread: "T"))
+        XCTAssertEqual(try verb("intake", "thread", "stop", "I", "T"), .threadStop(intake: "I", thread: "T"))
         XCTAssertEqual(try verb("intake", "thread", "send", "I", "why?", "--thread", "T"),
                        .threadSend(intake: "I", thread: "T", text: "why?", anchor: nil))
         XCTAssertEqual(try verb("intake", "thread", "send", "I", "why?", "--checkpoint", "2", "--block", "4", "--quote", "x"),

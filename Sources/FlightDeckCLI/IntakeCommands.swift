@@ -67,6 +67,7 @@ final class IntakeCommandRunner {
         case .threadSend(let name, let thread, let text, let anchor): threadSend(name, thread, text, anchor)
         case .threadAnswer(let name, let thread, let answers, let recommended): threadAnswer(name, thread, answers, recommended)
         case .threadResolve(let name, let thread): threadResolve(name, thread)
+        case .threadStop(let name, let thread): threadStop(name, thread)
         case .diffDecide(let name, let thread, let diff, let accept): diffDecide(name, thread, diff, accept: accept)
         case .reply(let name, let task, let fields, let note): reply(name, task, fields, note)
         }
@@ -406,6 +407,14 @@ final class IntakeCommandRunner {
         gated(name, \.threads, "ask threads from the command line") { id, _ in
             self.thread(id, threadToken) { summary in
                 self.act(.intakeThreadResolve(id: id, token: self.commandToken, threadID: summary.id))
+            }
+        }
+    }
+
+    private func threadStop(_ name: String, _ threadToken: String) {
+        gated(name, \.threadStop, "stopping a thread's answer from the command line") { id, _ in
+            self.thread(id, threadToken) { summary in
+                self.act(.intakeThreadStop(id: id, token: self.commandToken, threadID: summary.id))
             }
         }
     }

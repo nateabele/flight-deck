@@ -11,7 +11,9 @@ struct FakeThreadReader: ThreadStoreReading {
     func threads() -> [ThreadRecord] { records }
     func turns(_ id: ThreadID) -> [ThreadTurn] { turnsByThread[id] ?? [] }
     func diffs(_ id: ThreadID) -> [ThreadDiff] { diffsByThread[id] ?? [] }
+    var live: [ThreadID: SeatActivity] = [:]
     func activity(_ id: ThreadID) -> String? { nil }
+    func liveActivity(_ id: ThreadID) -> SeatActivity? { live[id] }
 }
 
 /// What the phone is told about threads: summaries with counts and an excerpt, pending diffs
@@ -87,6 +89,55 @@ final class IntakeThreadProjectionTests: XCTestCase {
         XCTAssertEqual(Set(diffs.map(\.state)), ["pending", "stale"])
         XCTAssertTrue(diffs.allSatisfy { $0.thread == a.raw && $0.old == "We ship on Friday." })
         XCTAssertTrue(diffs.allSatisfy { $0.blockIndex == blocks.blocks.first { $0.text.contains("Friday") }?.index })
+    }
+
+    private func running(_ seq: Int, you: String) -> ThreadTurn {
+        ThreadTurn(seq: seq, messageID: "m\(seq)", you: you, checkpoint: 3, startedAt: date)
+    }
+
+    private func activity(_ events: [ActivityEvent]) -> SeatActivity {
+        var a = SeatActivity(agent: .codex, startedAt: date)
+        a.recent = events
+        return a
+    }
+
+    /// The step list rides the turn the agent is working on, not the messages queued behind it,
+    /// and only while the thread answers.
+    func testTheRunningTurnCarriesTheLiveStepsAndAQueuedOneDoesNot() throws {
+        let t = ThreadID()
+        let events = [ActivityEvent(kind: .read, object: "PLAN.md", at: date, verb: "Reading"),
+                      ActivityEvent(kind: .search, object: "\"drawer\"", at: date, verb: "Searching")]
+        let reader = FakeThreadReader(records: [record(t, status: .answering)],
+                                      turnsByThread: [t: [turn(1, reply: "Done."), running(2, you: "more"), running(3, you: "and")]],
+                                      live: [t: activity(events)])
+        let page = try XCTUnwrap(IntakeThreadProjection.page(reader: reader, thread: t, since: nil, blocks: PlanBlocks.split(markdown)))
+        XCTAssertNil(page.turns[0].steps)
+        XCTAssertEqual(page.turns[1].steps, [WireThreadStep(label: "Read PLAN.md", done: true),
+                                             WireThreadStep(label: "Searching for “drawer”", done: false)])
+        XCTAssertNil(page.turns[2].steps, "queued behind the running turn: it has not started")
+
+        var resting = reader
+        resting.records = [record(t, status: .open)]
+        let quiet = try XCTUnwrap(IntakeThreadProjection.page(reader: resting, thread: t, since: nil, blocks: PlanBlocks.split(markdown)))
+        XCTAssertTrue(quiet.turns.allSatisfy { $0.steps == nil }, "no steps once the thread is not answering")
+    }
+
+    /// An agent that has done nothing yet, or a Mac with no activity file, sends no steps: the
+    /// phone shows nothing below its pill rather than something made up.
+    func testNoActivityMeansNoStepsField() throws {
+        let t = ThreadID()
+        let reader = FakeThreadReader(records: [record(t, status: .answering)], turnsByThread: [t: [running(1, you: "why?")]])
+        let page = try XCTUnwrap(IntakeThreadProjection.page(reader: reader, thread: t, since: nil, blocks: PlanBlocks.split(markdown)))
+        XCTAssertNil(page.turns[0].steps)
+    }
+
+    func testAStoppedTurnIsMarkedStoppedOnTheWire() throws {
+        let t = ThreadID()
+        var stopped = turn(1)
+        stopped.stopped = true
+        let reader = FakeThreadReader(records: [record(t, status: .open)], turnsByThread: [t: [stopped, turn(2, reply: "ok")]])
+        let page = try XCTUnwrap(IntakeThreadProjection.page(reader: reader, thread: t, since: nil, blocks: PlanBlocks.split(markdown)))
+        XCTAssertEqual(page.turns.map(\.stopped), [true, nil])
     }
 
     func testNeedingYouCountsOnlyNeedsYouThreads() {

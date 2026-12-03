@@ -21,6 +21,18 @@ final class ThreadModelCodingTests: XCTestCase {
 
     // MARK: - Model
 
+    /// `stopped` marks a turn the human stopped; absent on every other turn and on turns written
+    /// before it, which decode with nil.
+    func testATurnsStoppedMarkIsOptionalOnDisk() throws {
+        var turn = ThreadTurn(seq: 2, messageID: "m2", you: "And?", checkpoint: 4,
+                              startedAt: Date(timeIntervalSince1970: 1_800_000_000), endedAt: Date(timeIntervalSince1970: 1_800_000_012))
+        XCTAssertNil(try object(turn)["stopped"])
+        turn.stopped = true
+        try roundTrip(turn)
+        let old = ##"{"seq":1,"messageID":"m","checkpoint":1,"startedAt":"2027-01-15T08:00:00.000Z"}"##
+        XCTAssertNil(try IntakeJSON.decoder.decode(ThreadTurn.self, from: Data(old.utf8)).stopped)
+    }
+
     /// A bare UUID string, so a thread id reads the same in a file name, a JSON line and a wire
     /// field — never `{"raw": …}`.
     func testThreadIDEncodesAsABareUUID() throws {
@@ -293,6 +305,7 @@ final class ThreadModelCodingTests: XCTestCase {
             (.setAgent(thread, .gemini, model: "gemini-3", effort: "medium"), "setAgent"),
             (.resolve(thread), "resolve"),
             (.reopen(thread), "reopen"),
+            (.stopTurn(thread), "stopTurn"),
             (.repropose(thread, diff: diff), "repropose"),
             (.decideDiff(thread, diff: diff, accept: false), "decideDiff"),
         ]
