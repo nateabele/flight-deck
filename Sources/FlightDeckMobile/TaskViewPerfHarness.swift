@@ -20,7 +20,10 @@ struct TaskViewPerfHarness: View {
             guard model == nil else { return }
             let review = fleet.flightControl.reviewModel(for: TaskViewPerfFixture.id)
             review.load(TaskViewPerfFixture.review)
-            if UserDefaults.standard.string(forKey: "TaskView") == "List" { review.taskView = .list }
+            // A released plan opens on Now; the perf tests time the map and the list.
+            let list = UserDefaults.standard.string(forKey: "TaskView") == "List"
+            if list { review.taskView = .list }
+            review.releasedTab = list ? .list : .map
             let detail = IntakeDetailModel(id: TaskViewPerfFixture.id, fetcher: stub)
             detail.refresh()
             model = detail

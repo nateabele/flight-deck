@@ -1901,6 +1901,10 @@ final class FleetService: ObservableObject {
             if let code = store.intakeService.phoneThreadResolve(id, token: token, threadID: threadID) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeThreadStop(let id, let token, let threadID):
+            if let code = store.intakeService.phoneThreadStop(id, token: token, threadID: threadID) {
+                return .err(cid: cid, code: code)
+            }
         case .intakeDiffDecide(let id, let token, let threadID, let diffID, let accept):
             if let code = store.intakeService.phoneDiffDecide(id, token: token, threadID: threadID, diffID: diffID,
                                                                accept: accept) {

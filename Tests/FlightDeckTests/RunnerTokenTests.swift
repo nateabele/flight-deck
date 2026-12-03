@@ -51,6 +51,7 @@ final class RunnerTokenTests: XCTestCase {
             .intakeTape(id: id, token: UUID(), command: "pause", stage: nil),
             .intakeThreadSend(id: id, token: UUID(), threadID: nil, anchor: nil, text: "x"),
             .intakeThreadResolve(id: id, token: UUID(), threadID: thread),
+            .intakeThreadStop(id: id, token: UUID(), threadID: thread),
             .intakeDiffDecide(id: id, token: UUID(), threadID: thread, diffID: UUID(), accept: true),
         ] }
         let requests: [FleetRequest] = [x, y].flatMap { id -> [FleetRequest] in [

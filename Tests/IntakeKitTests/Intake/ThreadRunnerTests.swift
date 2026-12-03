@@ -855,6 +855,79 @@ final class ThreadRunnerTests: XCTestCase {
         try store.save(turns: [ThreadTurn(seq: 1, messageID: "m", you: "x", checkpoint: 1, startedAt: created)], of: id)
         XCTAssertEqual(store.activity(id), "running rg queue")
     }
+
+    // MARK: - Stop one thread's turn
+
+    /// The human's Stop on one thread cancels that thread's agent and ends its turn, stopped. The
+    /// other thread's turn, running beside it, is untouched; the stopped turn is not run again by
+    /// the next runner; and a message sent after the stop starts a normal new turn.
+    func testStopTurnEndsOnlyThatThreadsTurnAndItIsNotRequeued() async throws {
+        let agent = ScriptedAgent()
+        let stopped = try open(), other = try open()
+        try send(stopped, "GATED first")
+        try send(other, "GATED beside it")
+        let run = Task { await runner(agent).run() }
+        try await until("both turns to start") { agent.gate.entered == 2 }
+
+        try commands.append(.stopTurn(stopped))
+        try await until("the stopped turn to end") { store.turns(stopped).first?.endedAt != nil }
+        let turn = try XCTUnwrap(store.turns(stopped).first)
+        XCTAssertEqual(turn.stopped, true)
+        XCTAssertNil(turn.reply, "a stopped turn has no answer")
+        XCTAssertEqual(store.thread(stopped)?.status, .open, "the thread rests, ready for a follow-up")
+        XCTAssertNil(store.turns(other).first?.endedAt, "the other thread's turn is still running")
+        XCTAssertEqual(store.thread(other)?.status, .answering)
+
+        agent.gate.open()
+        _ = await run.value
+        XCTAssertEqual(store.turns(other).first?.reply, "Hello from the fake agent.")
+        XCTAssertNil(store.turns(other).first?.stopped)
+        XCTAssertEqual(agent.requests.count, 2, "the stopped turn did not run again")
+
+        // The next runner finds nothing queued for the stopped thread; a new message is a new turn.
+        try send(stopped, "Now carry on")
+        await runner(agent).run()
+        XCTAssertEqual(agent.requests.count, 3)
+        let turns = store.turns(stopped)
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns[0].stopped, true)
+        XCTAssertEqual(turns[1].reply, "Hello from the fake agent.")
+        XCTAssertNil(turns[1].stopped)
+    }
+
+    /// A Stop that reaches a thread with nothing running (the answer landed first) is spent: the
+    /// next message the person sends runs, and is not stopped by it.
+    func testStopTurnOnAnIdleThreadIsSpent() async throws {
+        let agent = ScriptedAgent()
+        let id = try open()
+        try send(id, "First")
+        await runner(agent).run()
+        try commands.append(.stopTurn(id))
+        try send(id, "Second")
+        await runner(agent).run()
+
+        let turns = store.turns(id)
+        XCTAssertEqual(turns.map(\.reply), ["Hello from the fake agent.", "Hello from the fake agent."])
+        XCTAssertEqual(turns.map { $0.stopped }, [nil, nil])
+    }
+
+    /// A message sent while a turn runs is queued behind it, not run beside it: a thread runs one
+    /// turn at a time, so the phone says it is "sent after this answer finishes".
+    func testAMessageSentMidTurnWaitsForTheRunningTurn() async throws {
+        let agent = ScriptedAgent()
+        let id = try open()
+        try send(id, "GATED first")
+        let run = Task { await runner(agent).run() }
+        try await until("the first turn to start") { agent.gate.entered == 1 }
+        try send(id, "And one more thing")
+        try await until("the second message to be queued") { store.turns(id).count == 2 }
+        XCTAssertEqual(agent.requests.count, 1, "nothing runs beside the running turn")
+        XCTAssertNil(store.turns(id)[1].endedAt)
+        agent.gate.open()
+        _ = await run.value
+        XCTAssertEqual(agent.requests.count, 2)
+        XCTAssertEqual(store.turns(id).map(\.reply), ["Hello from the fake agent.", "Hello from the fake agent."])
+    }
 }
 
 /// Counts up from 1 on each `next()`.

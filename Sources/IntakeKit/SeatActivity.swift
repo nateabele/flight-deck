@@ -66,8 +66,12 @@ public struct ActivityEvent: Codable, Equatable, Sendable {
     public var object: String?
     public var at: Date
     public var duration: TimeInterval?
-    public init(kind: ActivityKind, object: String? = nil, at: Date, duration: TimeInterval? = nil) {
-        self.kind = kind; self.object = object; self.at = at; self.duration = duration
+    /// The row's verb for it ("Reading", "Searching the web"), which `kind` alone cannot say:
+    /// the phone's step list words each action from it (`ThreadSteps`). Nil on an event from before
+    /// it was kept, and on a thinking tick.
+    public var verb: String?
+    public init(kind: ActivityKind, object: String? = nil, at: Date, duration: TimeInterval? = nil, verb: String? = nil) {
+        self.kind = kind; self.object = object; self.at = at; self.duration = duration; self.verb = verb
     }
 }
 
@@ -768,15 +772,15 @@ public struct ActivityParser: Sendable {
         case "Running": kind = .run
         default: kind = .other
         }
-        record(kind, object)
+        record(kind, object, verb: verb)
     }
 
     /// Appends to the ring of recent actions; the one before it ends here, which is its duration.
-    private mutating func record(_ kind: ActivityKind, _ object: String?) {
+    private mutating func record(_ kind: ActivityKind, _ object: String?, verb: String? = nil) {
         var recent = activity.recent ?? []
         let at = now()
         if let last = recent.indices.last { recent[last].duration = at.timeIntervalSince(recent[last].at) }
-        recent.append(ActivityEvent(kind: kind, object: object, at: at))
+        recent.append(ActivityEvent(kind: kind, object: object, at: at, verb: verb))
         if recent.count > Self.recentLimit { recent.removeFirst(recent.count - Self.recentLimit) }
         activity.recent = recent
         activity.actionCount = (activity.actionCount ?? 0) + 1

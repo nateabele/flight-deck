@@ -45,17 +45,34 @@ public struct WireThreadSummary: Codable, Equatable, Sendable, Identifiable {
     public var counts: WireThreadCounts
     public var excerpt: String?
     public var readsFilesOnly: Bool?
+    /// The thread's agent as the Mac names it ("Claude"), for the thread's answer card header; nil
+    /// from a Mac that predates it, and the phone says "Agent".
+    public var agentName: String?
 
     public init(id: UUID, title: String, anchor: WireThreadAnchor? = nil, status: String,
-                counts: WireThreadCounts = WireThreadCounts(), excerpt: String? = nil, readsFilesOnly: Bool? = nil) {
+                counts: WireThreadCounts = WireThreadCounts(), excerpt: String? = nil, readsFilesOnly: Bool? = nil,
+                agentName: String? = nil) {
         self.id = id; self.title = title; self.anchor = anchor; self.status = status
-        self.counts = counts; self.excerpt = excerpt; self.readsFilesOnly = readsFilesOnly
+        self.counts = counts; self.excerpt = excerpt; self.readsFilesOnly = readsFilesOnly; self.agentName = agentName
     }
+}
+
+/// One line of a running turn's live step list ("Read PLAN.md", "Searched for “drawer”"): the
+/// Mac's own activity words, so the phone draws what the agent really did and invents nothing.
+/// Every step but the last is `done`; the last is the one in progress, worded as it is happening.
+public struct WireThreadStep: Codable, Equatable, Sendable {
+    public var label: String
+    public var done: Bool
+
+    public init(label: String, done: Bool) { self.label = label; self.done = done }
 }
 
 /// One turn of a thread's conversation, fetched on demand (`intake.thread.get`), never pushed.
 /// `questions` are the turn's `askQuestion` actions, `diffs` the ids of the diffs it proposed
 /// (in full on `WireThreadPage.diffs`). `reply`, `decision` and `endedAt` are nil while it runs.
+/// `steps` are what the running turn has done so far, nil on every other turn and from a Mac that
+/// predates them; `stopped` is true on a turn the person stopped (`intake.thread.stop`), nil
+/// otherwise. Both are optional, so an older phone or Mac decodes the turn unchanged.
 public struct WireThreadTurn: Codable, Equatable, Sendable {
     public var seq: Int
     public var messageID: String
@@ -69,17 +86,22 @@ public struct WireThreadTurn: Codable, Equatable, Sendable {
     public var checkpoint: Int
     public var startedAt: Date
     public var endedAt: Date?
+    public var steps: [WireThreadStep]?
+    public var stopped: Bool?
 
     public init(seq: Int, messageID: String, you: String? = nil, answers: [WireStructuredAnswer]? = nil,
                 reply: String? = nil, decision: String? = nil, questions: [WireStructuredQuestion]? = nil,
-                diffs: [UUID]? = nil, errors: [String] = [], checkpoint: Int, startedAt: Date, endedAt: Date? = nil) {
+                diffs: [UUID]? = nil, errors: [String] = [], checkpoint: Int, startedAt: Date, endedAt: Date? = nil,
+                steps: [WireThreadStep]? = nil, stopped: Bool? = nil) {
         self.seq = seq; self.messageID = messageID; self.you = you; self.answers = answers
         self.reply = reply; self.decision = decision; self.questions = questions; self.diffs = diffs
         self.errors = errors; self.checkpoint = checkpoint; self.startedAt = startedAt; self.endedAt = endedAt
+        self.steps = steps; self.stopped = stopped
     }
 
     private enum CodingKeys: String, CodingKey {
         case seq, messageID, you, answers, reply, decision, questions, diffs, errors, checkpoint, startedAt, endedAt
+        case steps, stopped
     }
 
     /// `errors` and `checkpoint` decode as optional, like every other field here (C-7): a later
@@ -98,6 +120,8 @@ public struct WireThreadTurn: Codable, Equatable, Sendable {
         checkpoint = try c.decodeIfPresent(Int.self, forKey: .checkpoint) ?? 0
         startedAt = try c.decode(Date.self, forKey: .startedAt)
         endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        steps = try c.decodeIfPresent([WireThreadStep].self, forKey: .steps)
+        stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped)
     }
 }
 

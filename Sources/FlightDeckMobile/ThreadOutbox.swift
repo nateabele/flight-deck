@@ -200,6 +200,15 @@ extension FlightControlModel {
         }, onAck: onAck)
     }
 
+    /// Stops the thread's running turn `turn`. `onFailure` is told when the Mac did not take it, so
+    /// the screen's "Stopping…" can go back to a button.
+    func stopThread(_ thread: UUID, turn: Int, intake: UUID, onAck: @escaping () -> Void = {},
+                    onFailure: @escaping (FleetRequestError?) -> Void = { _ in }) {
+        commands(for: intake).send(.threadStop(thread, turn: turn), command: {
+            .intakeThreadStop(id: intake, token: $0, threadID: thread)
+        }, onAck: onAck, onFailure: onFailure)
+    }
+
     func answerThread(_ thread: UUID, answers: [WireStructuredAnswer], turn: Int, intake: UUID, onAck: @escaping () -> Void = {}) {
         commands(for: intake).send(.threadAnswer(thread, turn: turn), command: {
             .intakeThreadAnswer(id: intake, token: $0, threadID: thread, answers: answers, turn: turn)

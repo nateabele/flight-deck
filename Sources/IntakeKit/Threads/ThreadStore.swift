@@ -121,17 +121,23 @@ public struct ThreadStore: ThreadStoreReading, Sendable {
         return h.finalize()
     }
 
-    /// R2's live line while a turn runs: the agent's current action ("running rg …", "reading
-    /// s3.md"), else its headline, else "thinking". nil when no turn of this thread is running —
-    /// checked against the turns, not the file alone, so a runner that died mid-turn leaves no
-    /// activity showing forever.
-    public func activity(_ id: ThreadID) -> String? {
+    /// The running turn's activity, as the executor published it. nil when no turn of this thread
+    /// is running — checked against the turns, not the file alone, so a runner that died mid-turn
+    /// leaves no activity showing forever.
+    public func liveActivity(_ id: ThreadID) -> SeatActivity? {
         let url = activityURL(id)
         guard turns(id).contains(where: { $0.endedAt == nil && !$0.isDivider }),
               let activity = cache.cached(url, as: SeatActivity?.self, {
                   (try? Data(contentsOf: url)).flatMap { try? Self.decoder.decode(SeatActivity.self, from: $0) }
               }) ?? nil, !activity.finished
         else { return nil }
+        return activity
+    }
+
+    /// R2's live line while a turn runs: the agent's current action ("running rg …", "reading
+    /// s3.md"), else its headline, else "thinking". nil when no turn of this thread is running.
+    public func activity(_ id: ThreadID) -> String? {
+        guard let activity = liveActivity(id) else { return nil }
         if let action = activity.action {
             return [action.verb, action.object].compactMap { $0 }.joined(separator: " ")
         }

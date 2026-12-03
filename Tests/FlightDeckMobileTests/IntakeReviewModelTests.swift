@@ -309,9 +309,9 @@ final class IntakeReviewModelTests: XCTestCase {
         XCTAssertEqual(ReviewLayout.facts(held), "task · P2 · held by PinkPelican")
         let review = Self.review([held, Self.live(2, status: "ready", blocker: Self.blocker()),
                                   Self.live(3, status: "inProgress", blocker: Self.blocker("k3"))], state: "released")
-        XCTAssertEqual(ReviewLayout.blockedLine(review), "2 tasks blocked, waiting on you")
+        XCTAssertEqual(ReviewLayout.blockedLine(review), "2 tasks blocked, waiting on you: PinkPelican on “T2” and 1 more")
         XCTAssertEqual(ReviewLayout.blockedLine(Self.review([held], state: "released")), nil)
-        XCTAssertEqual(ReviewLayout.blockedLine(Self.review([review.tasks[1]], state: "released")), "1 task blocked, waiting on you")
+        XCTAssertEqual(ReviewLayout.blockedLine(Self.review([review.tasks[1]], state: "released")), "PinkPelican is waiting on you: “T2”")
         XCTAssertEqual(BlockedTaskSection.byline(Self.blocker(fields: nil), now: Date(timeIntervalSince1970: 1_800_000_000 + 2 * 86_400)),
                        "PinkPelican · 2 days ago")
         XCTAssertEqual(BlockedTaskSection.noteTitle([]), "Reply")

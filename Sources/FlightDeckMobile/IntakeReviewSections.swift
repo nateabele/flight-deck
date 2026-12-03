@@ -15,14 +15,21 @@ struct IntakeReviewSections: View {
     let live: Bool
     /// Reads the detail and the review again, after a command's ack.
     let refresh: () -> Void
+    /// Pushes a task's screen (the Now view's "Open task" and the banner).
+    let open: (String) -> Void
 
     var body: some View {
         if let review = model.review, review.state == detail.summary.state {
             if review.state == "review" {
                 reviewSections(review)
             } else {
-                statusSection(review)
-                taskSections(review, rows: ReviewLayout(review).tasks)
+                // A plain release says nothing here: the summary card is its status.
+                if review.state != "released" || !(review.result?.warnings.isEmpty ?? true) { statusSection(review) }
+                if review.state == "releasing" {
+                    taskSections(review, rows: ReviewLayout(review).tasks)
+                } else {
+                    releasedSections(review, rows: ReviewLayout(review).tasks)
+                }
             }
         } else if let failure = model.failure {
             Section {
@@ -75,20 +82,15 @@ struct IntakeReviewSections: View {
         }
     }
 
-    /// The tasks as a map or a list. The map holds every task, a drifted one too, so its lines
-    /// have both ends; the list keeps `rows`, the ones the sections above have not already shown.
-    /// Read-only once released.
+    /// The tasks of a plan in review as a map or a list. The map holds every task, a drifted one
+    /// too, so its lines have both ends; the list keeps `rows`, the ones the sections above have
+    /// not already shown.
     @ViewBuilder private func taskSections(_ review: WireReleaseReview, rows: [WireReviewTask]) -> some View {
         let map = ReviewWaveMap(review)
         if let map, model.taskView == .map {
             Section {
-                blockedHint(review)
                 taskViewPicker
-                ReviewWaveMapView(map: map, review: review, intake: intake, model: model, commands: commands, live: live,
-                                  drop: requestDrop, undo: undo)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                mapRow(map, review)
             } header: {
                 Text("Tasks · \(review.tasks.count)")
             } footer: {
@@ -97,7 +99,6 @@ struct IntakeReviewSections: View {
         } else if !rows.isEmpty || map != nil {
             // With a map the section stays even with no rows left for it, so the picker back is.
             Section {
-                blockedHint(review)
                 if map != nil { taskViewPicker }
                 ForEach(rows) { taskRow($0, in: review) }
             } header: {
@@ -108,14 +109,12 @@ struct IntakeReviewSections: View {
         }
     }
 
-    /// One line over a released plan's tasks while any agent waits on you; each blocked task says
-    /// Blocked in red, and its screen holds the agent's questions.
-    @ViewBuilder private func blockedHint(_ review: WireReleaseReview) -> some View {
-        if let line = ReviewLayout.blockedLine(review) {
-            Label(line, systemImage: "exclamationmark.octagon.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.red)
-        }
+    private func mapRow(_ map: ReviewWaveMap, _ review: WireReleaseReview) -> some View {
+        ReviewWaveMapView(map: map, review: review, intake: intake, model: model, commands: commands, live: live,
+                          drop: requestDrop, undo: undo)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
     }
 
     /// Map | List, offered only where the Mac sent what the map needs.
@@ -127,6 +126,88 @@ struct IntakeReviewSections: View {
         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+    }
+
+    // MARK: - Released tabs
+
+    /// A released plan: one summary card and the Now | Map | List picker in the same place on every
+    /// tab, then the tab. Now is where it opens; with no map from the Mac the picker is Now | List.
+    @ViewBuilder private func releasedSections(_ review: WireReleaseReview, rows: [WireReviewTask]) -> some View {
+        let map = ReviewWaveMap(review)
+        let now = ReleasedNowModel(review: review, execution: detail.summary.execution, waitingOn: detail.summary.waitingOn)
+        let chosen = model.releasedTab ?? ReleasedNowModel.defaultTab(state: review.state)
+        let tab = chosen == .map && map == nil ? ReleasedTab.list : chosen
+        let canReply = detail.blockerReply == true
+        Section {
+            ReleasedSummaryCard(now: now, review: review).releasedRow()
+            releasedPicker(tab, hasMap: map != nil).releasedRow()
+            if tab != .now, let line = ReviewLayout.blockedLine(review), let blocked = now.needsYou.first(where: { $0.task?.blocker != nil }) {
+                blockedBanner(line) { canReply ? model.replying = blocked.id : open(blocked.id) }.releasedRow()
+            }
+        }
+        switch tab {
+        case .now:
+            ReleasedNowSections(now: now, intake: intake, model: model, canReply: canReply, live: live, open: open)
+        case .map:
+            if let map {
+                Section {
+                    mapRow(map, review)
+                } header: {
+                    Text("Tasks · \(now.progress)")
+                } footer: {
+                    tasksFooter(review)
+                }
+            }
+        case .list:
+            Section {
+                // An external gate is often not in the plan, so no row below is it.
+                ForEach(now.gates.filter { $0.task == nil }) { gate in
+                    NavigationLink(value: IntakeRoute.reviewTask(intake: intake, task: gate.id)) {
+                        ReleasedTaskRow(entry: gate, index: now.index)
+                    }
+                    .listRowBackground(Color.orange.opacity(0.14))
+                }
+                ForEach(rows) { task in
+                    if let entry = now.index.entry(task.id) {
+                        NavigationLink(value: IntakeRoute.reviewTask(intake: intake, task: task.id)) {
+                            ReleasedTaskRow(entry: entry, index: now.index)
+                        }
+                        .listRowBackground(entry.state == .gate ? Color.orange.opacity(0.14) : nil)
+                    } else {
+                        taskRow(task, in: review)
+                    }
+                }
+            } header: {
+                Text("Tasks · \(now.progress)")
+            } footer: {
+                tasksFooter(review)
+            }
+        }
+    }
+
+    private func releasedPicker(_ tab: ReleasedTab, hasMap: Bool) -> some View {
+        Picker("Show tasks as", selection: Binding(get: { tab }, set: { model.releasedTab = $0 })) {
+            ForEach(ReleasedTab.allCases.filter { hasMap || $0 != .map }) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    /// Over Map and List while an agent waits on you: names the agent and the task, and opens the reply.
+    private func blockedBanner(_ line: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.octagon.fill")
+                Text(line).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.weight(.bold))
+            }
+            .foregroundStyle(.red)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the reply")
     }
 
     private func tasksFooter(_ review: WireReleaseReview) -> some View {
@@ -245,34 +326,11 @@ struct IntakeReviewSections: View {
             case "partiallyReleased":
                 Text(Self.releasedLine(review.result, partial: true)).font(.subheadline.weight(.semibold))
                 if let error = review.result?.error { Text(error).font(.subheadline).foregroundStyle(.red) }
-                // What was released runs like any released plan's tasks.
-                releasedProgress(review)
             default:
                 Text(Self.releasedLine(review.result, partial: false)).font(.subheadline.weight(.semibold))
-                releasedProgress(review)
             }
-            // Release only finished planning; this is where its tasks stand.
-            if let word = WireIntakeSummary.executionWord(review.execution) {
-                Text(word).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(review.execution == "blocked" ? .orange : review.execution == "completed" ? .green : .secondary)
-                    .accessibilityIdentifier("review-execution")
-            }
-            if let progress = review.progress { Text(progress).font(.caption).foregroundStyle(.secondary) }
             ForEach(review.result?.warnings ?? [], id: \.self) { warning in
                 Text(warning).font(.caption).foregroundStyle(.orange)
-            }
-        }
-    }
-
-    /// How long the released plan has left, counting down from the Mac's `etaAt` each minute with
-    /// no traffic, and the wave in progress.
-    @ViewBuilder private func releasedProgress(_ review: WireReleaseReview) -> some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            if let progress = ReleasedProgressModel(review: review, now: context.date) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(progress.line).font(.subheadline)
-                    if let wave = progress.waveLine { Text(wave).font(.caption).foregroundStyle(.secondary) }
-                }
             }
         }
     }
@@ -379,6 +437,7 @@ struct ReviewReleaseBar: View {
 struct ReviewPresentations: ViewModifier {
     let model: IntakeReviewModel
     let commands: IntakeCommandModel
+    let canReply: Bool
     let refresh: () -> Void
 
     func body(content: Content) -> some View {
@@ -403,12 +462,18 @@ struct ReviewPresentations: ViewModifier {
             .sheet(isPresented: bound.showingSendBack) {
                 SendBackSheet(model: model, commands: commands, refresh: refresh)
             }
+            .sheet(isPresented: Binding(get: { model.replying != nil }, set: { if !$0 { model.replying = nil } })) {
+                if let task = model.replying {
+                    ReleasedReplySheet(taskID: task, model: model, commands: commands, canReply: canReply, refresh: refresh)
+                }
+            }
     }
 }
 
 extension View {
-    func reviewPresentations(model: IntakeReviewModel, commands: IntakeCommandModel, refresh: @escaping () -> Void) -> some View {
-        modifier(ReviewPresentations(model: model, commands: commands, refresh: refresh))
+    func reviewPresentations(model: IntakeReviewModel, commands: IntakeCommandModel, canReply: Bool,
+                             refresh: @escaping () -> Void) -> some View {
+        modifier(ReviewPresentations(model: model, commands: commands, canReply: canReply, refresh: refresh))
     }
 }
 

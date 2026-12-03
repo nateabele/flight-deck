@@ -24,6 +24,7 @@ final class IntakeThreadServiceTests: XCTestCase {
                                  answers: [WireStructuredAnswer(questionID: "q1", selected: ["a"], other: "and b")]),
              "intake.thread.answer"),
             (.intakeThreadResolve(id: intake, token: token, threadID: thread), "intake.thread.resolve"),
+            (.intakeThreadStop(id: intake, token: token, threadID: thread), "intake.thread.stop"),
             (.intakeDiffDecide(id: intake, token: token, threadID: thread, diffID: UUID(), accept: true), "intake.diff.decide"),
         ]
     }

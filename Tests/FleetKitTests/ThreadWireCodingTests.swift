@@ -25,6 +25,7 @@ final class ThreadWireCodingTests: XCTestCase {
                                  answers: [WireStructuredAnswer(questionID: "q1", selected: ["a"], other: "and b")]),
              "intake.thread.answer"),
             (.intakeThreadResolve(id: intake, token: token, threadID: thread), "intake.thread.resolve"),
+            (.intakeThreadStop(id: intake, token: token, threadID: thread), "intake.thread.stop"),
             (.intakeDiffDecide(id: intake, token: token, threadID: thread, diffID: UUID(), accept: true), "intake.diff.decide"),
         ]
     }
@@ -173,6 +174,39 @@ final class ThreadWireCodingTests: XCTestCase {
         XCTAssertEqual(turn.errors, [])
         XCTAssertEqual(turn.checkpoint, 0)
         XCTAssertEqual(turn.seq, 3)
+    }
+
+    /// The step list and the stopped mark ride the turn, and a turn from a Mac that predates them
+    /// decodes with neither; a turn without them writes neither key, so an old phone's bytes are unchanged.
+    func testAThreadTurnsStepsAndStoppedAreOptional() throws {
+        var turn = WireThreadTurn(seq: 2, messageID: "m2", you: "And then?", checkpoint: 3,
+                                  startedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let bare = try object(turn)
+        XCTAssertNil(bare["steps"])
+        XCTAssertNil(bare["stopped"])
+        turn.steps = [WireThreadStep(label: "Read PLAN.md", done: true),
+                      WireThreadStep(label: "Searching for “drawer”", done: false)]
+        turn.stopped = true
+        XCTAssertEqual(try JSONDecoder().decode(WireThreadTurn.self, from: JSONEncoder().encode(turn)), turn)
+        let steps = try XCTUnwrap(try object(turn)["steps"] as? [[String: Any]])
+        XCTAssertEqual(Set(steps[0].keys), ["label", "done"])
+        let old = #"{"seq":3,"messageID":"m","errors":[],"checkpoint":1,"startedAt":1}"#
+        let decoded = try JSONDecoder().decode(WireThreadTurn.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.steps)
+        XCTAssertNil(decoded.stopped)
+    }
+
+    /// `threadStop` is the phone's licence to show Stop: absent from an older Mac's detail.
+    func testTheThreadStopFlagIsAbsentFromAnOlderMacsDetail() throws {
+        var detail = WireIntakeDetail(
+            etag: "e", project: UUID(),
+            summary: WireIntakeSummary(id: UUID(), title: "T", state: "shaping", needsAttention: false,
+                                       createdAt: Date(timeIntervalSince1970: 1)),
+            intent: "i", servedAt: Date(timeIntervalSince1970: 2))
+        XCTAssertNil(try object(detail)["threadStop"])
+        detail.threadStop = true
+        let decoded = try JSONDecoder().decode(WireIntakeDetail.self, from: JSONEncoder().encode(detail))
+        XCTAssertEqual(decoded.threadStop, true)
     }
 
     /// C-I1: the answer op carries its turn when given, and omits it otherwise (an older phone).

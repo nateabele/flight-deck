@@ -2,8 +2,8 @@ import FleetKit
 import XCTest
 @testable import FlightDeckMobile
 
-/// The wave map's decisions: which page each task is on, which edge lines each page draws and
-/// which are lit, where a swipe or a chip lands, and that an older Mac's review has no map.
+/// The wave map's decisions: which page each task is on, what each task waits on and unblocks,
+/// where a swipe or a hop lands, and that an older Mac's review has no map.
 @MainActor
 final class ReviewWaveMapTests: XCTestCase {
     private typealias F = WaveMapFixture
@@ -21,10 +21,9 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(map.item(F.settings)).isContext)
         XCTAssertFalse(try XCTUnwrap(map.item(F.migrate)).isContext)
         XCTAssertEqual(map.title(page: 1), "Wave 2 of 3")
-        XCTAssertEqual(map.neighbour(of: 1, by: -1), "Wave 1")
-        XCTAssertEqual(map.neighbour(of: 1, by: 1), "Wave 3")
-        XCTAssertNil(map.neighbour(of: 2, by: 1))
-        XCTAssertNil(map.neighbour(of: 0, by: -1))
+        XCTAssertEqual(map.waveLabel(page: 1), "Wave 2 of 3")
+        XCTAssertEqual(map.waveNumber(page: 2), 3)
+        XCTAssertNil(map.waveNumber(page: 3))
     }
 
     func testTheTitleCarriesTheWaveSpan() throws {
@@ -44,8 +43,9 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertEqual(map.pageCount, 2)
         XCTAssertEqual(map.title(page: 1), "Wave 4 of 4 · ~40m")
         XCTAssertEqual(map.title(page: 0), "Wave 1 of 4 · ~15m")
-        XCTAssertEqual(map.neighbour(of: 0, by: 1), "Wave 4")
-        XCTAssertEqual(map.neighbour(of: 1, by: -1), "Wave 1")
+        XCTAssertEqual(map.waveNumber(page: 1), 4, "the planned wave, not the page")
+        XCTAssertEqual(map.span(page: 1), "~40m")
+        XCTAssertNil(map.span(page: 5))
         review.projectETA = WireProjectETA(minutes: 60, floorMinutes: 55, cap: 3, unestimated: 0, waitingOutside: 0, waveCount: 5)
         XCTAssertEqual(try self.map(review).title(page: 1), "Wave 4 of 5 · ~40m", "the Mac's wave count wins")
     }
@@ -93,32 +93,23 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertNil(ReviewWaveMap(empty))
     }
 
-    // MARK: lines
+    // MARK: edges
 
-    func testThePageDrawsEachEdgeCrossingLineAndLightsOnlyTheOpenTasks() throws {
+    func testAnItemKnowsEveryTaskItWaitsOnAndUnblocksOnAnyPage() throws {
         let map = try map()
-        let lines = map.lines(page: 1, selected: F.store)
-        XCTAssertEqual(lines.left, [
-            .init(task: F.surface, other: F.migrate, lit: false),
-            .init(task: F.store, other: F.migrate, lit: true),
-            .init(task: F.store, other: F.settings, lit: true),
-            .init(task: F.menu, other: F.settings, lit: false),
-            .init(task: F.reset, other: F.migrate, lit: false),
-        ])
-        XCTAssertEqual(lines.right, [
-            .init(task: F.surface, other: F.apply, lit: false),
-            .init(task: F.store, other: F.apply, lit: true),
-            .init(task: F.store, other: F.document, lit: true),
-            .init(task: F.menu, other: F.document, lit: false),
-        ])
-        // Menu items tapped: Store's lines dim, Menu's light.
-        let swapped = map.lines(page: 1, selected: F.menu)
-        XCTAssertEqual(swapped.left.filter(\.lit).map(\.other), [F.settings])
-        XCTAssertEqual(swapped.right.filter(\.lit).map(\.other), [F.document])
-        XCTAssertFalse(swapped.left.contains { $0.task == F.store && $0.lit })
-        // The last wave has nothing leaving on the right; the first nothing coming in.
-        XCTAssertEqual(map.lines(page: 2, selected: F.document).right, [])
-        XCTAssertEqual(map.lines(page: 0, selected: F.migrate).left, [])
+        XCTAssertEqual(map.item(F.store)?.waitsOn, [F.migrate, F.settings])
+        XCTAssertEqual(map.item(F.store)?.unblocks, [F.apply, F.document])
+        XCTAssertEqual(map.item(F.migrate)?.waitsOn, [])
+        XCTAssertEqual(map.item(F.settings)?.unblocks, [F.store, F.menu])
+        // Same-wave and unknown edges: the swipe rule's lists skip them, the card's keep the known.
+        var review = F.review
+        review.tasks = [F.task(0, "new:a", "A", wave: 0, status: "ready", dependsOn: ["fd-gone"], neededBy: ["new:b"]),
+                        F.task(1, "new:b", "B", wave: 0, status: "ready", dependsOn: ["new:a"])]
+        review.contextTasks = nil
+        let same = try self.map(review)
+        XCTAssertEqual(same.item("new:a")?.unblocks, ["new:b"])
+        XCTAssertEqual(same.item("new:a")?.neededBy, [])
+        XCTAssertEqual(same.item("new:a")?.waitsOn, [], "a task the map does not hold is not a row to hop to")
     }
 
     // MARK: selection
@@ -211,15 +202,12 @@ final class ReviewWaveMapTests: XCTestCase {
 
     // MARK: words
 
-    func testTheCardsWords() throws {
+    func testTheCardsOriginAndStatusWords() throws {
         let map = try map()
-        XCTAssertEqual(ReviewWaveMap.facts(try XCTUnwrap(map.item(F.store))), "P1 · task · blocked")
-        XCTAssertEqual(ReviewWaveMap.facts(try XCTUnwrap(map.item(F.settings))), "in progress")
-        XCTAssertEqual(ReviewWaveMap.originBadge(try XCTUnwrap(map.item(F.store))), "New")
-        XCTAssertEqual(ReviewWaveMap.originBadge(try XCTUnwrap(map.item(F.surface))), "Edit")
-        XCTAssertEqual(ReviewWaveMap.originBadge(try XCTUnwrap(map.item(F.settings))), "Existing")
-        XCTAssertEqual(map.chipLabel(F.settings), "Settings window · fd-12")
-        XCTAssertEqual(map.chipLabel(F.store), "Store font size per project")
+        XCTAssertEqual(ReviewWaveMap.originChip(try XCTUnwrap(map.item(F.store))), "New in this plan")
+        XCTAssertEqual(ReviewWaveMap.originChip(try XCTUnwrap(map.item(F.surface))), "Edited by this plan")
+        XCTAssertEqual(ReviewWaveMap.originChip(try XCTUnwrap(map.item(F.settings))), "Existing task")
+        XCTAssertEqual(ReviewWaveMap.statusWord("inProgress"), "in progress")
         XCTAssertEqual(ReviewWaveMap.statusWord("somethingNewer"), "somethingNewer")
     }
 }

@@ -51,6 +51,7 @@ enum RawHelp {
         Entry(op: "intake.thread.send", fields: "id token text [threadID anchor]", verb: "intake thread send"),
         Entry(op: "intake.thread.answer", fields: "id token threadID answers [turn]", verb: "intake thread answer"),
         Entry(op: "intake.thread.resolve", fields: "id token threadID", verb: "intake thread resolve"),
+        Entry(op: "intake.thread.stop", fields: "id token threadID", verb: "intake thread stop"),
         Entry(op: "intake.diff.decide", fields: "id token threadID diffID accept", verb: "intake diff"),
         Entry(op: "intake.reviewOp", fields: "id token index action", verb: "intake drop|restore|confirm"),
         Entry(op: "intake.reviewEdit", fields: "id token action [task fields other]", verb: "intake edit|link|unlink|undo|redo"),

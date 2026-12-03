@@ -111,6 +111,9 @@ public struct ThreadTurn: Codable, Equatable, Sendable {
     public var confinement: AgentConfinement?
     /// Why it ran sandboxed when a container was wanted (no runtime, the image building).
     public var confinementNote: String?
+    /// True when the human stopped this turn (`ThreadCommand.stopTurn`): it ended with no reply, by
+    /// choice, and is not queued to run again. Nil on every other turn, and on turns written before it.
+    public var stopped: Bool?
 
     public init(seq: Int, messageID: String, you: String? = nil, answers: [StructuredAnswer]? = nil,
                 reply: String? = nil, decision: String? = nil, actions: [ThreadAction] = [], errors: [String] = [],
@@ -130,7 +133,7 @@ public struct ThreadTurn: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case seq, messageID, you, answers, reply, decision, actions, errors, checkpoint, startedAt, endedAt
-        case confinement, confinementNote
+        case confinement, confinementNote, stopped
     }
 
     /// Synthesized but for `actions`, decoded one by one: a turn a later build wrote may hold an
@@ -151,6 +154,7 @@ public struct ThreadTurn: Codable, Equatable, Sendable {
         endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
         confinement = try? c.decodeIfPresent(AgentConfinement.self, forKey: .confinement)
         confinementNote = try c.decodeIfPresent(String.self, forKey: .confinementNote)
+        stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped)
     }
 }
 
@@ -200,6 +204,13 @@ public protocol ThreadStoreReading {
     /// What the thread's agent is doing while a turn runs — "reading §3", "running rg …",
     /// "thinking" (R2: the reply itself lands only when the turn ends). nil when no turn runs.
     func activity(_ id: ThreadID) -> String?
+    /// The running turn's whole live activity, for the phone's step list; nil when no turn runs,
+    /// as `activity` is. A default of nil, so a fake that never shows steps need not implement it.
+    func liveActivity(_ id: ThreadID) -> SeatActivity?
+}
+
+public extension ThreadStoreReading {
+    func liveActivity(_ id: ThreadID) -> SeatActivity? { nil }
 }
 
 /// A reader with no threads: what the Mac UI and the phone projection read until ThreadRunner's

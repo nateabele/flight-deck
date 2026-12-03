@@ -895,11 +895,12 @@ public enum CLIHelp {
                     usage: ["flightdeck intake thread ls I", "flightdeck intake thread show I THREAD",
                             "flightdeck intake thread send I TEXT [--thread THREAD | --checkpoint N [--block N] [--quote Q]]",
                             "flightdeck intake thread answer I THREAD --answer QUESTION=VALUE... | --recommended",
-                            "flightdeck intake thread resolve I THREAD"],
+                            "flightdeck intake thread resolve I THREAD", "flightdeck intake thread stop I THREAD"],
                     about: """
                     Conversations with an agent about the plan. send opens a new thread, and prints
                     its id, or replies to THREAD. answer answers the questions its newest turn asked
-                    (as intake answer does). resolve closes it.
+                    (as intake answer does). resolve closes it. stop cancels the answer being
+                    written now; the thread stays open for a follow-up.
                     """,
                     arguments: [intakeArg, ("THREAD", "a thread: its full id, 4+ leading characters of its id, or its exact title")]
                 ),
