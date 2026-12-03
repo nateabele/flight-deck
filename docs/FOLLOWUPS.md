@@ -5,6 +5,34 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone slash commands: what is left (2026-12-03)
+
+a705a97bf: a command is one row ("/rename Phone"), short output folded in, and the composer
+completes names from a new `session.commands` request. Left:
+
+- **Not yet tried on the phone against the live Mac.** Tests and offscreen renders only. The
+  phone build was installed on Mobile3 but not relaunched (the phone was locked).
+- **An older phone leaves a command with arguments queued.** The folded row's text is the
+  whole line, and a phone from before a705a97bf compares the whole text to `/rename`. Update the
+  phone with the Mac.
+- **Skills come from the transcript's `skill_listing`.** A tab with no transcript yet gets
+  built-ins only, and a skill claude may not invoke itself is not listed. Built-ins that open a
+  terminal picker or dialog (`/resume`, `/mcp`, `/config`, `/memory`, `/status`) are left out
+  on purpose. OpenCode, Grok and Gemini tabs get no suggestions.
+- **`hostd-v0.3.4` is due.** FleetKit changed. `test-hostd-install.sh` ended `INSTALL PASS`
+  and both architectures are built. Publishing is the maintainer's step (HANDOFF.md,
+  "Releasing the Linux host").
+- **Tests failing on master `8c04ee992` without this change:**
+  - `IntakeThreadServiceTests.testInReviewASuggestedJobStartsTheThreadRunner` and
+    `…testInReviewAFailedJobWithRunsLeftStartsTheThreadRunner`: the runner is started twice for
+    one intake (`started` holds the id twice). Run alone in a master worktree on the UI-test Mac.
+  - All 7 `AgentContainerIntegrationTests` fail on this Mac, alone too, not only under load:
+    the agent's container never reaches the turn's proxy ("refused at the proxy", "the turn's
+    login proxy didn't start"). Docker is OrbStack 29.8.2. IntakeKit does not import FleetKit,
+    so this branch did not change that binary.
+  - `PortForwarderTests.testHeldPortFailsBeforeSyncAndReleasesAll` failed once in the sharded
+    run on TIME_WAIT and passed alone.
+
 ## Flight Control release, pools, cap, status and ETAs: what is left (2026-11-27)
 
 719d23eef (a release starts or widens a swarm), bc6629381/ce36989a4 (routing honors the
