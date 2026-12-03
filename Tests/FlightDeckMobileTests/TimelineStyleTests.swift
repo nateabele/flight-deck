@@ -330,4 +330,28 @@ final class TimelineStyleTests: XCTestCase {
         XCTAssertTrue(spoken.contains("Failed"), spoken)
         XCTAssertTrue(spoken.contains("./scripts/test-ios.sh"), spoken)
     }
+
+    // MARK: Slash commands
+
+    private func notice(_ tool: String, _ text: String) -> TimelineItem {
+        TimelineItem(id: "1#0", kind: .systemNotice, status: .complete, body: .init(text: text, tool: tool))
+    }
+
+    /// A command is the reader's, drawn whole, with nothing to open: not "Command name".
+    func testACommandIsTheReadersAndOpensNothing() {
+        let command = notice("command-name", "/rename Phone Commands")
+        XCTAssertEqual(TimelineStyle.heading(for: command), "You")
+        XCTAssertNil(TimelineStyle.proseLineLimit(for: command))
+        XCTAssertFalse(TimelineStyle.opensDetail(command))
+        XCTAssertEqual(TimelineStyle.rowCopyText(for: command), "/rename Phone Commands")
+        XCTAssertEqual(TimelineStyle.heading(for: notice("local-command-stdout", "x")), "Command output")
+    }
+
+    func testACommandLineSplitsAtItsFirstSpace() {
+        let parts = TimelineStyle.commandParts("/rename  Phone Commands")
+        XCTAssertEqual(parts.name, "/rename")
+        XCTAssertEqual(parts.arguments, "Phone Commands")
+        XCTAssertEqual(TimelineStyle.commandParts("/compact").arguments, "")
+        XCTAssertEqual(String(TimelineStyle.commandLine("/model opus").characters), "/model opus")
+    }
 }

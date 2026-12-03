@@ -154,13 +154,25 @@ enum ClaudeTimelineMapper {
     /// can label it without re-parsing; anything left outside them stays a `.userTurn`. Order
     /// is document order, so a real message that arrived alongside a reminder still reads in
     /// the position it was written. A paste and the prose around it are one `.userTurn`.
+    ///
+    /// **A slash command is the exception: its wrappers become ONE row.** Claude echoes
+    /// `/rename Phone` as `<command-name>/rename</command-name>`, `<command-message>rename
+    /// </command-message>` and `<command-args>Phone</command-args>` (a skill's command puts the
+    /// message first), and three rows saying one thing in three halves is what the phone drew.
+    /// The row keeps the `command-name` tag and reads as the line that was typed — see
+    /// `foldCommands`. `local-command-caveat` is dropped: it is the harness telling the model
+    /// not to answer command output, and a reader has nothing to do with it.
     static func normalized(_ text: String, offset: Int, at: String?) -> [TimelineItem] {
         var items: [TimelineItem] = []
         var rest = Substring(text)
         var userText = ""
 
         func emit(_ tag: String?, _ body: Substring, sender: String? = nil, address: String? = nil) {
-            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard tag != "local-command-caveat" else { return }
+            var trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A command's own output may carry terminal colour codes, which a phone draws as
+            // `[1m` litter.
+            if tag == "local-command-stdout" { trimmed = Self.strippingANSI(trimmed) }
             // An empty wrapper — `<bash-stderr></bash-stderr>` is the common one — is a row
             // that would say nothing, so it is dropped rather than drawn blank.
             guard !trimmed.isEmpty else { return }
@@ -214,7 +226,60 @@ enum ClaudeTimelineMapper {
         }
         userText += rest
         flushUserText()
-        return items
+        return foldCommands(items, offset: offset)
+    }
+
+    /// The three wrappers claude echoes a slash command as.
+    static let commandWrappers: Set<String> = ["command-name", "command-message", "command-args"]
+
+    /// Each run of adjacent command wrappers, as one `command-name` notice whose text is the
+    /// command as typed: `/rename Phone`. A run ends where a wrapper repeats, so two commands
+    /// in one record stay two rows. Ids are renumbered in order, so they stay a pure function
+    /// of the record.
+    ///
+    /// The name comes from `command-name`; a run without one (none seen, but the wrappers are
+    /// not promised together) rebuilds it from `command-message`, which is the bare name.
+    /// `PromptOutbox` retires a sent command against this row by its first word.
+    static func foldCommands(_ items: [TimelineItem], offset: Int) -> [TimelineItem] {
+        guard items.contains(where: { $0.kind == .systemNotice && commandWrappers.contains($0.body.tool ?? "") })
+        else { return items }
+        var out: [TimelineItem] = []
+        var run: [String: String] = [:]
+        var runAt: String?
+
+        func flush() {
+            guard !run.isEmpty else { return }
+            let name = run["command-name"] ?? run["command-message"].map { "/" + $0 } ?? ""
+            let line = [name, run["command-args"] ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+            out.append(TimelineItem(id: "", kind: .systemNotice, status: .complete,
+                                    body: TimelineItem.Body(text: line, tool: "command-name"), at: runAt))
+            run = [:]
+        }
+
+        for item in items {
+            if item.kind == .systemNotice, let tag = item.body.tool, commandWrappers.contains(tag) {
+                if run[tag] != nil { flush() }
+                run[tag] = item.body.text
+                runAt = item.at
+            } else {
+                flush()
+                out.append(item)
+            }
+        }
+        flush()
+        return out.enumerated().map { index, item in
+            TimelineItem(id: TimelineItem.identifier(offset: offset, index: index), kind: item.kind,
+                         status: item.status, body: item.body, at: item.at)
+        }
+    }
+
+    /// `text` without ANSI escape sequences (CSI `ESC [ … letter` and OSC `ESC ] … BEL`).
+    static func strippingANSI(_ text: String) -> String {
+        guard text.contains("\u{1B}") else { return text }
+        return text.replacingOccurrences(
+            of: "\u{1B}(\\[[0-9;?]*[ -/]*[@-~]|\\][^\u{07}\u{1B}]*(\u{07}|\u{1B}\\\\)|[@-Z\\\\-_])",
+            with: "", options: .regularExpression
+        )
     }
 
     private struct Wrapper {

@@ -186,4 +186,20 @@ final class PromptOutboxTests: XCTestCase {
         outbox.reconcile(with: [command("10#0", "/compact")])
         XCTAssertEqual(outbox.entries.map(\.id), [token])
     }
+
+    /// A Mac that folds the command's wrappers sends the line as typed, arguments and all.
+    /// The name is still what matches, so `/rename Phone` retires on `/rename Phone` and a
+    /// different command with the same arguments does not retire it.
+    func testASlashCommandIsRetiredByTheFoldedLineWithArguments() {
+        var outbox = PromptOutbox()
+        let token = UUID()
+        outbox.add(id: token, text: "/rename Phone Commands", alreadyShowing: [])
+        outbox.deliver(token)
+
+        outbox.reconcile(with: [command("10#0", "/model Phone Commands")])
+        XCTAssertEqual(outbox.entries.map(\.id), [token])
+
+        outbox.reconcile(with: [command("20#0", "/rename Phone Commands")])
+        XCTAssertTrue(outbox.entries.isEmpty)
+    }
 }

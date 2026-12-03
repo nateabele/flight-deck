@@ -240,9 +240,34 @@ struct TimelineRow: View {
             // `entries(from:)` on `callID` — unchanged, because the RESULT is still a
             // `.toolResult`.
             HistoricalPromptBody(item: item)
+        case .systemNotice where TimelineStyle.isCommand(item):
+            commandBody
         default:
             prose
         }
+    }
+
+    /// A slash command, as the line that was typed, in the panel a user's own turn gets: the
+    /// reader ran it, and a column of `/rename` and `/compact` rows is the same kind of
+    /// landmark their messages are. Monospaced because a command is machine text (see
+    /// `TimelineRow`'s rule). Its output, when `TimelineRender` folded one in, sits under it in
+    /// the panel, secondary: what the command answered, not something anyone said.
+    private var commandBody: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(TimelineStyle.commandLine(item.body.text))
+            if let result, !result.body.text.isEmpty {
+                Text(linkedText(for: result))
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.accentColor.opacity(0.10))
+        )
     }
 
     /// Prose, in the system font, at the size its kind deserves.
@@ -363,6 +388,10 @@ struct TimelineRow: View {
         switch item.kind {
         case .thinking: return .callout
         case .unknown: return .system(.footnote, design: .monospaced)
+        // A command's output standing alone — too long to fold under its command — is still
+        // terminal text, columns and all.
+        case .systemNotice where TimelineRender.isCommandOutput(item):
+            return .system(.footnote, design: .monospaced)
         default: return .body
         }
     }

@@ -298,6 +298,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// Answered with `WireSwarmOptions`; reads only. **A request rather than snapshot state**, for
     /// the reason `newSessionOptions` records. Only the local CLI asks.
     case swarmOptions(project: UUID, intake: UUID?)
+    /// The slash commands tab `session`'s agent takes, for the phone composer's completion
+    /// list: the agent's built-ins plus, for claude, the skills its transcript last listed.
+    /// Answered with `ServerFrame.slashCommands`; reads only. A request rather than snapshot
+    /// state for `newSessionOptions`'s reason: the list comes from a file, not fleet events.
+    case slashCommands(session: UUID)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -336,6 +341,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case sessionMove = "session.move"
         case fileRead = "file.read"
         case swarmOptions = "swarm.options"
+        case slashCommands = "session.commands"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -438,6 +444,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.swarmOptions, forKey: .op)
             try c.encode(project, forKey: .project)
             try c.encodeIfPresent(intake, forKey: .intake)
+        case .slashCommands(let session):
+            try c.encode(Op.slashCommands, forKey: .op)
+            try c.encode(session, forKey: .session)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -549,6 +558,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .swarmOptions:
             self = .swarmOptions(project: try c.decode(UUID.self, forKey: .project),
                                  intake: try c.decodeIfPresent(UUID.self, forKey: .intake))
+        case .slashCommands:
+            self = .slashCommands(session: try c.decode(UUID.self, forKey: .session))
         }
     }
 }

@@ -235,7 +235,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .slashCommands:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -283,8 +283,8 @@ enum ControlScope {
             // Reads too: `host.info` crosses to the host, but asks it only for facts and
             // changes nothing there or here. An agent in any tab may need the toolchain.
             return true
-        case .accountList:
-            // Reads the choices the asking tab's agent has; changes nothing.
+        case .accountList, .slashCommands:
+            // Reads the choices (or the commands) the asking tab's agent has; changes nothing.
             return true
         case .accountSwitch(let session, _), .accountPick(let session), .sessionMove(let session, _):
             // Moves one tab's conversation (or opens the picker that does), so it is a write to that tab: `.full` and a human

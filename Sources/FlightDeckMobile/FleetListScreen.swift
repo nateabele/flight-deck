@@ -157,7 +157,8 @@ struct FleetListScreen: View {
                         .first { $0.id == id },
                     model: model.timelineModel(for: id),
                     onAbortBlocked: { await model.abortBlockedPrompt(session: $0) },
-                    loadAccounts: { await model.accountChoices(session: $0) }
+                    loadAccounts: { await model.accountChoices(session: $0) },
+                    loadCommands: { await model.slashCommands(session: $0) }
                 )
             }
             .navigationDestination(for: CloudRoute.self) { route in

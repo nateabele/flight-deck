@@ -59,3 +59,55 @@ final class TimelineRenderTests: XCTestCase {
                        "the call folds its first result; the second stands alone")
     }
 }
+
+/// A slash command and the output claude prints for it are one row, the way a tool call and
+/// its result are.
+final class TimelineRenderCommandTests: XCTestCase {
+    private func notice(_ id: String, _ tool: String, _ text: String) -> TimelineItem {
+        TimelineItem(id: id, kind: .systemNotice, status: .complete, body: .init(text: text, tool: tool))
+    }
+
+    func testACommandTakesTheOutputRightAfterIt() {
+        let entries = TimelineRender.entries(from: [
+            notice("0#0", "command-name", "/rename Phone"),
+            notice("10#0", "local-command-stdout", "Session renamed to: Phone"),
+            TimelineItem(id: "20#0", kind: .userTurn, status: .complete, body: .init(text: "hi")),
+        ])
+        XCTAssertEqual(entries.map(\.id), ["0#0", "20#0"])
+        XCTAssertEqual(entries[0].result?.id, "10#0")
+    }
+
+    /// Output that is not right after a command is not that command's, and stays a row.
+    func testOutputAfterSomethingElseStaysItsOwnRow() {
+        let entries = TimelineRender.entries(from: [
+            notice("0#0", "command-name", "/compact"),
+            TimelineItem(id: "5#0", kind: .assistantText, status: .complete, body: .init(text: "ok")),
+            notice("10#0", "local-command-stdout", "Compacted"),
+        ])
+        XCTAssertEqual(entries.map(\.id), ["0#0", "5#0", "10#0"])
+        XCTAssertNil(entries[0].result)
+    }
+
+    /// Long output (a `/context` table) keeps its own row, which clamps and opens a screen;
+    /// a command row never has to.
+    func testLongOutputIsNotFolded() {
+        let table = Array(repeating: "row", count: TimelineRender.commandOutputMaxLines + 1).joined(separator: "\n")
+        let entries = TimelineRender.entries(from: [
+            notice("0#0", "command-name", "/context"),
+            notice("10#0", "local-command-stdout", table),
+        ])
+        XCTAssertEqual(entries.map(\.id), ["0#0", "10#0"])
+        XCTAssertNil(entries[0].result)
+    }
+
+    /// One output, one command: a second command right after takes nothing from the first.
+    func testOneOutputFoldsIntoOneCommand() {
+        let entries = TimelineRender.entries(from: [
+            notice("0#0", "command-name", "/a"),
+            notice("10#0", "local-command-stdout", "A"),
+            notice("20#0", "local-command-stdout", "B"),
+        ])
+        XCTAssertEqual(entries.map(\.id), ["0#0", "20#0"])
+        XCTAssertEqual(entries[0].result?.id, "10#0")
+    }
+}

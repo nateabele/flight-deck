@@ -1032,6 +1032,31 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         }
     }
 
+    /// The slash commands tab `session`'s agent takes, for the composer's completion list.
+    ///
+    /// Kept per tab for a minute, so opening the list again while typing costs nothing, and
+    /// a skill added on the Mac shows up the next time the reader starts a command. A failed
+    /// ask answers what was kept, or nothing: a list that cannot load is a composer without
+    /// completions, never an error in front of someone typing.
+    func slashCommands(session: UUID) async -> [WireSlashCommand] {
+        if let kept = slashCommandCache[session], Date().timeIntervalSince(kept.at) < 60 {
+            return kept.commands
+        }
+        guard let connector else { return slashCommandCache[session]?.commands ?? [] }
+        let result = await withCheckedContinuation { continuation in
+            connector.requestSlashCommands(session: session) { continuation.resume(returning: $0) }
+        }
+        switch result {
+        case .success(let commands):
+            slashCommandCache[session] = (Date(), commands)
+            return commands
+        case .failure:
+            return slashCommandCache[session]?.commands ?? []
+        }
+    }
+
+    @ObservationIgnored private var slashCommandCache: [UUID: (at: Date, commands: [WireSlashCommand])] = [:]
+
     /// An `infra.*` request (`extend`, `down`) and its stream, for the cloud pane. Answers
     /// exactly once, `.disconnected` when there is no Mac to ask.
     func infra(_ request: InfraRequest, progress: @escaping (String) -> Void) async -> Result<InfraOutcome, InfraRequestError> {

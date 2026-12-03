@@ -37,11 +37,34 @@ struct PromptComposer: View {
     /// The `draft` parameter is gone with the `@State` it seeded; the offscreen render harness
     /// sets `model.draft` before building the composer, which is one fewer way for the two to
     /// disagree about what is in the box.
-    init(session: WireSession?, model: SessionTimelineModel, onOpenAccounts: (() -> Void)? = nil) {
+    /// `commands` seeds the list before the first load, for the render harness, which draws
+    /// before a `.task` can run.
+    init(session: WireSession?, model: SessionTimelineModel, onOpenAccounts: (() -> Void)? = nil,
+         loadCommands: (() async -> [WireSlashCommand])? = nil, commands: [WireSlashCommand] = []) {
         self.session = session
         self.model = model
         self.onOpenAccounts = onOpenAccounts
+        self.loadCommands = loadCommands
+        _commands = State(initialValue: commands)
     }
+
+    /// Fetches the tab's slash commands from the Mac. Nil where there is no Mac to ask (the
+    /// render harnesses), which leaves the composer without completions.
+    let loadCommands: (() async -> [WireSlashCommand])?
+
+    /// The tab's slash commands, as last loaded. Loaded when the screen opens and again each
+    /// time the reader starts a command, so a list from before a skill was added does not
+    /// stay; `FleetModel` keeps it a minute, so that is rarely a round trip.
+    @State private var commands: [WireSlashCommand] = []
+
+    /// The rows the completion list shows for the draft as it is now.
+    private var completions: [WireSlashCommand] {
+        SlashCommandCompletion.matches(for: model.draft, in: commands)
+    }
+
+    /// The draft is a command still being named, the one time autocorrect has nothing to
+    /// offer: it would "fix" `/reload-skills` into words.
+    private var isNamingCommand: Bool { SlashCommandCompletion.query(in: model.draft) != nil }
 
     /// Opens the session's account sheet. A bare `/switch-account` calls this in place of a
     /// send (`SessionInfoStyle.opensAccountSheet`). Nil where there is no sheet to open.
@@ -139,6 +162,7 @@ struct PromptComposer: View {
                 if let reason = unavailableReason {
                     unavailableNote(reason)
                 } else {
+                    if !completions.isEmpty { completionList }
                     field
                 }
             }
@@ -148,6 +172,78 @@ struct PromptComposer: View {
             .padding(.vertical, 10)
         }
         .background(Color(.systemBackground))
+        .task(id: session?.agent) { await reloadCommands() }
+        .onChange(of: isNamingCommand) { _, naming in
+            if naming { Task { await reloadCommands() } }
+        }
+    }
+
+    private func reloadCommands() async {
+        guard let loadCommands else { return }
+        commands = await loadCommands()
+    }
+
+    // MARK: Completions
+
+    /// The commands that match what is typed, above the field, best first.
+    ///
+    /// **Above the field and not over the conversation**, inside the composer's own bar, so it
+    /// rises with the keyboard and never hides the message being answered behind a floating
+    /// panel. Capped at `SlashCommandCompletion.maxRows`: a longer prefix narrows it faster
+    /// than scrolling a list a thumb is already covering.
+    private var completionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(completions.enumerated()), id: \.element.id) { index, command in
+                if index > 0 { Divider().padding(.leading, 12) }
+                completionRow(command)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Commands")
+        .accessibilityIdentifier("composer-completions")
+    }
+
+    /// One command: its name as it will be typed, and the one line that says what it does.
+    /// The whole row is the target, at least 44 points tall.
+    private func completionRow(_ command: WireSlashCommand) -> some View {
+        Button {
+            choose(command)
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("/" + command.name)
+                    .font(.system(.callout, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                if !command.summary.isEmpty {
+                    Text(command.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(command.summary.isEmpty ? "/\(command.name)" : "/\(command.name), \(command.summary)")
+        .accessibilityHint("Puts this command in the message.")
+        .accessibilityIdentifier("completion-\(command.name)")
+    }
+
+    /// The command into the draft, with a space after it for its arguments, and the field
+    /// keeps focus. Set twice for the reason Send clears twice: a `TextField(axis: .vertical)`
+    /// changed in the same update as a tap can go on painting its old text.
+    private func choose(_ command: WireSlashCommand) {
+        let line = SlashCommandCompletion.completing(command)
+        model.draft = line
+        isFocused = true
+        DispatchQueue.main.async { model.draft = line }
     }
 
     // MARK: The field
@@ -173,7 +269,9 @@ struct PromptComposer: View {
                 // message is left alone, and a lowercase start was the thing that made every
                 // message look wrong. Someone who does want a literal lowercase start can undo
                 // the capital the same way they would in Messages.
-                .textInputAutocapitalization(.sentences)
+                .textInputAutocapitalization(isNamingCommand ? .never : .sentences)
+                // Off only while a command is being named; see `isNamingCommand`.
+                .autocorrectionDisabled(isNamingCommand)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(

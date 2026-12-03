@@ -171,6 +171,9 @@ public final class FleetConnector: @unchecked Sendable {
     /// A tab's account choices, usage and context (`account.list`), for the session sheet.
     /// Same reasoning as the tables above.
     private var pendingAccounts: [Int: (Result<WireAccountChoices, FleetRequestError>) -> Void] = [:]
+    /// A tab's slash commands (`session.commands`), for the composer's completion list. Same
+    /// reasoning as the tables above.
+    private var pendingCommands: [Int: (Result<[WireSlashCommand], FleetRequestError>) -> Void] = [:]
     /// Outstanding `infra.*` requests, by correlation id: the stream's progress sink and its
     /// terminal completion. Same exactly-once rule and shared `cid` space as the tables above;
     /// unlike them an entry survives its `infraProgress` frames and leaves at the terminal one.
@@ -520,6 +523,19 @@ public final class FleetConnector: @unchecked Sendable {
         pendingAccounts[cid] = completion
     }
 
+    /// Ask for the slash commands tab `session`'s agent takes. Same contract as
+    /// `request(_:then:)`. A Mac built before the phone could ask answers `unsupported`.
+    public func requestSlashCommands(
+        session: UUID,
+        then completion: @escaping (Result<[WireSlashCommand], FleetRequestError>) -> Void
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let winner else { return completion(.failure(.disconnected)) }
+        let cid = winner.send(FleetRequest.slashCommands(session: session))
+        guard cid != 0 else { return completion(.failure(.disconnected)) }
+        pendingCommands[cid] = completion
+    }
+
     /// Send an `infra.*` request (the phone sends `down`, `extend` and `list`). `progress` hears
     /// each `infraProgress` line as it streams; `then` hears the terminal frame — exactly once,
     /// `.disconnected` synchronously when there is nothing to ask. A Mac built before the phone
@@ -659,6 +675,14 @@ public final class FleetConnector: @unchecked Sendable {
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let completion = pendingAccounts.removeValue(forKey: cid) else { return }
+        completion(result)
+    }
+
+    private func resolveCommands(
+        _ cid: Int, with result: Result<[WireSlashCommand], FleetRequestError>
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let completion = pendingCommands.removeValue(forKey: cid) else { return }
         completion(result)
     }
 
@@ -876,6 +900,10 @@ public final class FleetConnector: @unchecked Sendable {
             // Unsequenced, same reason as `newSessionOptions`.
             resolveAccounts(cid, with: .success(choices))
             return
+        case .slashCommands(let cid, let commands):
+            // Unsequenced, same reason as `newSessionOptions`.
+            resolveCommands(cid, with: .success(commands))
+            return
         case .recentlyClosed(let cid, let closed):
             // Unsequenced, exactly like `page` and `newSessionOptions` and for the same
             // reason — a reopen list is not fleet state and must not move the resume point.
@@ -960,6 +988,10 @@ public final class FleetConnector: @unchecked Sendable {
             }
             if pendingAccounts[cid] != nil {
                 resolveAccounts(cid, with: .failure(.server(code: code)))
+                return
+            }
+            if pendingCommands[cid] != nil {
+                resolveCommands(cid, with: .failure(.server(code: code)))
                 return
             }
             resolve(cid, with: .failure(.server(code: code)))
@@ -1260,6 +1292,9 @@ public final class FleetConnector: @unchecked Sendable {
         let outstandingAccounts = pendingAccounts
         pendingAccounts.removeAll()
         for completion in outstandingAccounts.values { completion(.failure(.disconnected)) }
+        let outstandingCommands = pendingCommands
+        pendingCommands.removeAll()
+        for completion in outstandingCommands.values { completion(.failure(.disconnected)) }
         let outstandingInfra = pendingInfra
         pendingInfra.removeAll()
         for entry in outstandingInfra.values { entry.completion(.failure(.disconnected)) }

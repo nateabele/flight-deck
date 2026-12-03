@@ -64,6 +64,10 @@ final class TimelineService {
             )
         }
 
+    /// Shared across requests so a transcript's skill listing is scanned once and then only
+    /// from where the last scan stopped. Thread-safe; read off the main actor.
+    let slashCommandCatalog = SlashCommandCatalog()
+
     init(store: SessionStore) {
         self.store = store
     }
@@ -120,5 +124,28 @@ final class TimelineService {
             // yet": both render as "no history" and neither lies. See `TimelineReadFailure`.
             return .failure("unreadable")
         }
+    }
+
+    /// The slash commands tab `session`'s agent takes: its built-ins, and for claude the
+    /// skills its transcript last listed. A tab with no transcript yet still gets its
+    /// built-ins; only a tab that is gone is refused.
+    func slashCommands(session: UUID) async -> Result<[WireSlashCommand], TimelineErrorCode> {
+        let agent: AgentID
+        var url: URL?
+        switch store.timelineSource(of: session) {
+        case .file(let resolvedAgent, let resolvedURL):
+            agent = resolvedAgent
+            url = resolvedURL
+        case .noTranscript:
+            guard let resolved = store.agent(of: session) else { return .failure("unknown_session") }
+            agent = resolved
+        case .unknownSession:
+            return .failure("unknown_session")
+        }
+        let catalog = slashCommandCatalog
+        let fileURL = url
+        return .success(await Task.detached(priority: .utility) {
+            catalog.commands(for: agent, transcript: fileURL)
+        }.value)
     }
 }

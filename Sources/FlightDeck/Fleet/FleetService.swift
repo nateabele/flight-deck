@@ -1194,6 +1194,15 @@ final class FleetService: ObservableObject {
                 }
                 reply(.accountChoices(cid: cid, choices))
             }
+        case .slashCommands(let session):
+            // A read, for the phone composer's completion list. A `Task`: a claude tab's
+            // skills are read from its transcript, which is file I/O kept off this actor.
+            Task { @MainActor in
+                switch await self.timeline.slashCommands(session: session) {
+                case .success(let commands): reply(.slashCommands(cid: cid, commands))
+                case .failure(let code): reply(.err(cid: cid, code: code.code))
+                }
+            }
         case .accountSwitch(let session, let target):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Answered synchronously, and the move starts only after this reply (the store

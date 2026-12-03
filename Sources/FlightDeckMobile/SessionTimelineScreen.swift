@@ -37,6 +37,9 @@ struct SessionTimelineScreen: View {
     /// The session sheet's data — `FleetModel.accountChoices(session:)`, handed in for the
     /// reason `onAbortBlocked` is. Unwired, the sheet says it is not connected.
     var loadAccounts: (UUID) async -> Result<WireAccountChoices, FleetRequestError> = { _ in .failure(.disconnected) }
+    /// The composer's slash commands — `FleetModel.slashCommands(session:)`, handed in for
+    /// the reason `onAbortBlocked` is. Unwired, the composer offers no completions.
+    var loadCommands: (UUID) async -> [WireSlashCommand] = { _ in [] }
 
     /// The session sheet (context, account, usage, account switcher) is up.
     @State private var showsInfo = false
@@ -206,7 +209,8 @@ struct SessionTimelineScreen: View {
                 // `PromptCard.hidesComposer(for:minimized:)`. Gated on a card being up as well,
                 // so a card that leaves without reporting cannot strand the composer gone.
                 if !(promptHidesComposer && model.blockedPrompt != nil) {
-                    PromptComposer(session: session, model: model, onOpenAccounts: { showsInfo = true })
+                    PromptComposer(session: session, model: model, onOpenAccounts: { showsInfo = true },
+                                   loadCommands: { await loadCommands(model.sessionID) })
                 }
             }
         }

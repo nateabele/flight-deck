@@ -264,7 +264,10 @@ public struct PromptOutbox: Equatable, Sendable {
             guard let index = unclaimed.firstIndex(where: { item in
                 guard !seen.contains(item.id) else { return false }
                 if item.kind == .userTurn { return Self.comparable(item.body.text) == text }
-                return command != nil && Self.comparable(item.body.text) == command
+                // The notice reads as the line typed (`/rename Phone`) from a Mac that folds
+                // the wrappers, and as the bare name from one that does not: the name alone
+                // is what both say.
+                return command != nil && Self.commandName(Self.comparable(item.body.text)) == command
             }) else { continue }
             unclaimed.remove(at: index)
             retired.insert(entry.id)

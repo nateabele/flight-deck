@@ -58,6 +58,11 @@ enum TimelineStyle {
             // a column of them reads as one conversation.
             let party = named ?? "another session"
             return isSentPeerMessage(item) ? "To \(party)" : "From \(party)"
+        case .systemNotice where isCommand(item):
+            // The reader typed it, at the phone or the Mac: it is theirs, like a turn.
+            return "You"
+        case .systemNotice where TimelineRender.isCommandOutput(item):
+            return "Command output"
         case .systemNotice:
             // The wrapper's own name, humanised — "Task notification", "System reminder".
             // Named rather than lumped under one word because the reader's first question
@@ -100,6 +105,8 @@ enum TimelineStyle {
         // are the same shape pointing opposite ways.
         case .systemNotice where isSentPeerMessage(item): return "arrow.up.right.circle.fill"
         case .systemNotice where isPeerMessage(item): return "arrow.down.left.circle.fill"
+        case .systemNotice where isCommand(item): return "chevron.forward.circle.fill"
+        case .systemNotice where TimelineRender.isCommandOutput(item): return "text.alignleft"
         case .systemNotice: return "gearshape.fill"
         case .unknown: return "circle.dotted"
         }
@@ -133,6 +140,7 @@ enum TimelineStyle {
         case .toolCall, .toolResult: return .green
         case .prompt: return .orange
         case .systemNotice where isPeerMessage(item): return .indigo
+        case .systemNotice where isCommand(item): return .accentColor
         case .systemNotice: return .secondary
         case .unknown: return .secondary
         }
@@ -148,6 +156,31 @@ enum TimelineStyle {
     static func isPeerMessage(_ item: TimelineItem) -> Bool {
         item.kind == .systemNotice
             && (item.body.tool == TimelinePeerSend.receivedTool || item.body.tool == TimelinePeerSend.tool)
+    }
+
+    /// A slash command, drawn as the line that was typed rather than as a harness notice.
+    /// See `ClaudeTimelineMapper.foldCommands` for how its wrappers became one row.
+    static func isCommand(_ item: TimelineItem) -> Bool { TimelineRender.isCommand(item) }
+
+    /// A command line split at its first whitespace: `/rename` and `Phone Commands`. The
+    /// arguments are as typed, inner spacing and all; an older Mac that sent only the name
+    /// gives empty arguments.
+    static func commandParts(_ text: String) -> (name: Substring, arguments: Substring) {
+        let line = text.drop { $0.isWhitespace }
+        guard let space = line.firstIndex(where: \.isWhitespace) else { return (line, "") }
+        return (line[..<space], line[space...].drop { $0.isWhitespace })
+    }
+
+    /// The command line as drawn: the name in the accent, semibold, then its arguments.
+    static func commandLine(_ text: String) -> AttributedString {
+        let parts = commandParts(text)
+        var name = AttributedString(String(parts.name))
+        name.foregroundColor = .accentColor
+        name.font = .system(.callout, design: .monospaced).weight(.semibold)
+        guard !parts.arguments.isEmpty else { return name }
+        var arguments = AttributedString(" " + parts.arguments)
+        arguments.font = .system(.callout, design: .monospaced)
+        return name + arguments
     }
 
     static func isSentPeerMessage(_ item: TimelineItem) -> Bool {
@@ -522,6 +555,9 @@ enum TimelineStyle {
         case .systemNotice where isPeerMessage(item):
             guard !expanded else { return nil }
             return exceeds(peerCollapsedLines, item.body.text) ? peerCollapsedLines : nil
+        case .systemNotice where isCommand(item):
+            // One line a person typed: drawn whole, and nothing to open.
+            return nil
         case .thinking:
             return 6
         case .prompt, .unknown, .toolCall, .toolResult, .systemNotice:
@@ -686,6 +722,10 @@ enum TimelineStyle {
         case .assistantText, .userTurn:
             return false
         case .systemNotice where isPeerMessage(item):
+            return false
+        case .systemNotice where isCommand(item):
+            // The line and its folded output are the whole row: `TimelineRender` folds only
+            // output short enough to show in full, and longer output keeps a row of its own.
             return false
         case .thinking, .prompt, .unknown, .systemNotice:
             return proseLineLimit(for: item) != nil

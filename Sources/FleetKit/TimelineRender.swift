@@ -43,7 +43,62 @@ public enum TimelineRender {
     /// **Only the first result for a call folds.** A second result for the same call is not the
     /// pair the call is missing — it is duplicate content — so it stays its own row rather than
     /// vanishing silently.
+    ///
+    /// **A slash command takes the output that follows it**, `local-command-stdout`, the same
+    /// way: `/rename Phone` and "Session renamed to: Phone" are one row. This one IS paired on
+    /// position, because there is no id to pair on and nothing interleaves: claude writes the
+    /// command and its output back to back, before the agent says anything.
     public static func entries(from items: [TimelineItem]) -> [TimelineEntry] {
+        commandFolded(callFolded(items))
+    }
+
+    /// The `command-name` notice a slash command becomes (see `ClaudeTimelineMapper.foldCommands`).
+    public static let commandTool = "command-name"
+    /// The output a local slash command prints.
+    public static let commandOutputTool = "local-command-stdout"
+
+    public static func isCommand(_ item: TimelineItem) -> Bool {
+        item.kind == .systemNotice && item.body.tool == commandTool
+    }
+
+    public static func isCommandOutput(_ item: TimelineItem) -> Bool {
+        item.kind == .systemNotice && item.body.tool == commandOutputTool
+    }
+
+    private static func commandFolded(_ entries: [TimelineEntry]) -> [TimelineEntry] {
+        guard entries.contains(where: { isCommand($0.item) }) else { return entries }
+        var out: [TimelineEntry] = []
+        out.reserveCapacity(entries.count)
+        var index = entries.startIndex
+        while index < entries.endIndex {
+            let entry = entries[index]
+            let next = entries.index(after: index)
+            // Not across a spilled body: a placeholder row draws a skeleton, never a fold.
+            if isCommand(entry.item), entry.result == nil, !entry.item.body.isPlaceholder,
+               next < entries.endIndex, isCommandOutput(entries[next].item),
+               !entries[next].item.body.isPlaceholder, foldsWhole(entries[next].item.body.text) {
+                out.append(TimelineEntry(item: entry.item, result: entries[next].item))
+                index = entries.index(after: next)
+            } else {
+                out.append(entry)
+                index = next
+            }
+        }
+        return out
+    }
+
+    /// The most output a command row carries. Longer output (a `/context` table) keeps a row
+    /// of its own, which clamps and opens a screen with the rest, so the command row never
+    /// has to.
+    public static let commandOutputMaxLines = 12
+    public static let commandOutputMaxCharacters = 1_200
+
+    static func foldsWhole(_ text: String) -> Bool {
+        text.count <= commandOutputMaxCharacters
+            && text.reduce(into: 1) { if $1 == "\n" { $0 += 1 } } <= commandOutputMaxLines
+    }
+
+    private static func callFolded(_ items: [TimelineItem]) -> [TimelineEntry] {
         var resultsByCall: [String: TimelineItem] = [:]
         var callsPresent: Set<String> = []
         for item in items {
