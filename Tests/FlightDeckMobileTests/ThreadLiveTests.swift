@@ -187,6 +187,15 @@ final class ThreadLiveTests: XCTestCase {
         XCTAssertNil(ThreadComposerCopy.caption(answering: false))
     }
 
+    /// Found driving the screen: the bubble's label was just "You: text", so VoiceOver (and a UI
+    /// test) never heard that a message was still queued.
+    func testAQueuedBubbleIsSpokenAsQueued() {
+        XCTAssertEqual(ThreadBubble.spoken(text: "More?", queued: true, time: nil), "You: More?, Queued")
+        XCTAssertEqual(ThreadBubble.spoken(text: "More?", queued: false, time: nil), "You: More?")
+        XCTAssertEqual(ThreadBubble.caption(queued: true, time: t0), "Queued · \(ThreadClock.timeOfDay(t0))")
+        XCTAssertNil(ThreadBubble.caption(queued: false, time: nil))
+    }
+
     func testTheStopCommandIsKeyedOnItsTurn() {
         let thread = UUID()
         XCTAssertNotEqual(IntakeAction.threadStop(thread, turn: 1), .threadStop(thread, turn: 2))
