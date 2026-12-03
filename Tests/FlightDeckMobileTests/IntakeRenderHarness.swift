@@ -780,6 +780,37 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// The redesigned map on the 66-task, 19-wave plan: the whole released screen, wave 1 on its
+    /// own (nothing open), cards open on a done, a waiting and the blocked task and on the gate,
+    /// the largest Dynamic Type, and the plan in review with a card open and a dropped row.
+    func testDrawWaveMapRedesign() throws {
+        try begin()
+        typealias R = WaveMapReleasedFixture
+        var detail = Fixture.reviewing("released")
+        detail.blockerReply = true
+        let released = R.review
+        let shots: [(String, WireReleaseReview, String?, String?, DynamicTypeSize?)] = [
+            ("wave1", released, nil, nil, nil),
+            ("wave1-ax", released, nil, nil, .accessibility5),
+            ("card-done", released, R.finished[0], R.finished[0], nil),
+            ("card-blocked", released, R.running, R.running, nil),
+            ("card-gate", released, R.gate, R.gate, nil),
+            ("card-waiting", released, "lib-105", "lib-105", nil),
+            ("card-waiting-ax", released, "lib-105", "lib-105", .accessibility5),
+            ("wave4", released, nil, "lib-113", nil),
+            ("review", WaveMapFixture.reviewWithETA, nil, nil, nil),
+            ("review-card", WaveMapFixture.reviewWithETA, WaveMapFixture.store, WaveMapFixture.store, nil),
+            ("review-dropped", WaveMapFixture.withDrop, nil, WaveMapFixture.reset, nil),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let name = Self.styleName(style)
+            try drawReview(detail, released, style: style, to: "screen-released-\(name).png", height: 1500)
+            for (shot, review, open, focus, size) in shots {
+                try drawMap(review, style: style, open: open, focus: focus, size: size, to: "\(shot)-\(name).png")
+            }
+        }
+    }
+
     // MARK: - Drawing
 
     private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,
@@ -796,6 +827,30 @@ final class IntakeRenderHarness: XCTestCase {
         prepare(reviewModel)
         let view = NavigationStack { IntakeScreen(id: detail.summary.id, model: model, fleet: fleet) }
         try write(screenImage(of: view, style: style, size: size, height: height, scrolledBy: offset), to: name)
+    }
+
+    /// The map alone, as the intake screen's list row, so a card can be open from the start.
+    private func drawMap(_ review: WireReleaseReview, style: UIUserInterfaceStyle, open: String?, focus: String?,
+                         size: DynamicTypeSize?, to name: String) throws {
+        let fleet = FleetModel(store: InMemoryPairedMacStore())
+        let id = UUID()
+        let model = fleet.flightControl.reviewModel(for: id)
+        model.load(review)
+        let map = try XCTUnwrap(ReviewWaveMap(review))
+        if let focus { model.hop(to: focus, in: map) }
+        let view = NavigationStack {
+            List {
+                Section {
+                    ReviewWaveMapView(map: map, review: review, intake: id, model: model,
+                                      commands: fleet.flightControl.commands(for: id), live: true,
+                                      drop: { _ in }, undo: { _ in }, startsOpen: open)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } header: { Text("Tasks · \(review.tasks.count)") }
+            }
+        }
+        try write(screenImage(of: view, style: style, size: size, height: size == nil ? 900 : 1500), to: name)
     }
 
     private func draw(intake detail: WireIntakeDetail, style: UIUserInterfaceStyle, size: DynamicTypeSize?,

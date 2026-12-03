@@ -2,9 +2,9 @@ import FleetKit
 import Foundation
 
 /// The review's tasks as the phone's wave map draws them: one page per wave (wave 1 can start
-/// now), one task open on each page, and the lines that cross each page's edges — dependencies
-/// coming in from the waves before on the left, the tasks that need it going out to the waves
-/// after on the right. Decided here so a test can run it; the view only lays it out.
+/// now), and for each task the tasks it waits on and the ones it unblocks. What each page shows
+/// (`WaveMapRows`), the wave strip (`WaveMapStrip`) and the open card (`WaveMapCard`) are decided
+/// beside this, so a test can run them; the view only lays it out.
 ///
 /// The waves and edges are the Mac's (`WireReviewTask.wave`, `dependsOnIDs`, `neededByIDs`, and
 /// `contextTasks` for the existing tasks only an edge names). A review from a Mac that sends none
@@ -20,10 +20,15 @@ struct ReviewWaveMap: Equatable {
         let macWave: Int
         let status: String?
         /// Ids on earlier pages, in the Mac's order; an edge to a task the map does not hold, or
-        /// one that does not run backwards (a cycle validation refuses), draws no line.
+        /// one that does not run backwards (a cycle validation refuses), is not here. A swipe
+        /// follows these (`landing`).
         let dependsOn: [String]
         /// Ids on later pages, in the Mac's order.
         let neededBy: [String]
+        /// Every task the map holds that this one waits on, and every one that waits on it, on any
+        /// page: the open card's two lists.
+        let waitsOn: [String]
+        let unblocks: [String]
         /// The plan's row; nil for an existing task the plan only names (context).
         let task: WireReviewTask?
 
@@ -33,15 +38,7 @@ struct ReviewWaveMap: Equatable {
         var selectable: Bool { !isDropped }
     }
 
-    /// One line crossing a page edge. `task` is the end on this page, `other` the one off it.
-    struct Line: Equatable, Hashable {
-        let task: String
-        let other: String
-        /// It belongs to the open task: bright, and run into that task's chip.
-        let lit: Bool
-    }
-
-    /// Where a chip goes: the page its task is on, and the task to open there.
+    /// Where a dependency row goes: the page its task is on, and the task to open there.
     struct Hop: Equatable {
         let page: Int
         let task: String
@@ -77,7 +74,9 @@ struct ReviewWaveMap: Equatable {
             let w = waveOf[r.id]!
             let item = Item(id: r.id, title: r.title, shownID: r.shownID, wave: w, macWave: r.wave, status: r.status,
                             dependsOn: r.dependsOn.filter { waveOf[$0].map { $0 < w } ?? false },
-                            neededBy: r.neededBy.filter { waveOf[$0].map { $0 > w } ?? false }, task: r.task)
+                            neededBy: r.neededBy.filter { waveOf[$0].map { $0 > w } ?? false },
+                            waitsOn: r.dependsOn.filter { waveOf[$0] != nil && $0 != r.id },
+                            unblocks: r.neededBy.filter { waveOf[$0] != nil && $0 != r.id }, task: r.task)
             pages[w].append(item)
             byID[r.id] = item
         }
@@ -102,9 +101,21 @@ struct ReviewWaveMap: Equatable {
         return ETAFormat.waveLabel(wave + 1, of: waveCount, span: spans[wave].map(Double.init))
     }
 
-    /// The neighbour's name for the header's side buttons; nil past either end.
-    func neighbour(of page: Int, by step: Int) -> String? {
-        pages.indices.contains(page + step) ? pages[page + step].first.map { "Wave \($0.macWave + 1)" } : nil
+    /// "Wave 2 of 3" with no span: the released header line puts its counts between the two.
+    func waveLabel(page: Int) -> String {
+        guard let wave = pages.indices.contains(page) ? pages[page].first?.macWave : nil else { return "" }
+        return ETAFormat.waveLabel(wave + 1, of: waveCount, span: nil)
+    }
+
+    /// "~40m": the wave's span, when the Mac sent one.
+    func span(page: Int) -> String? {
+        guard let wave = pages.indices.contains(page) ? pages[page].first?.macWave : nil else { return nil }
+        return spans[wave].map { ETAFormat.duration(Double($0)) }
+    }
+
+    /// The planned wave a page holds, 1-based as a person counts: what a chip says.
+    func waveNumber(page: Int) -> Int? {
+        pages.indices.contains(page) ? pages[page].first.map { $0.macWave + 1 } : nil
     }
 
     // MARK: - Selection
@@ -134,27 +145,7 @@ struct ReviewWaveMap: Equatable {
     /// A chip's task, and the page to swipe to for it.
     func hop(to id: String) -> Hop? { item(id).map { Hop(page: $0.wave, task: $0.id) } }
 
-    // MARK: - Lines
-
-    /// The lines crossing `page`'s left edge (each task's dependencies, one per edge, in page
-    /// order then the Mac's order) and right edge (what needs each task). Only the open task's
-    /// are lit; a line passing a page by, with no end on it, is not drawn.
-    func lines(page: Int, selected: String?) -> (left: [Line], right: [Line]) {
-        guard pages.indices.contains(page) else { return ([], []) }
-        let items = pages[page]
-        return (items.flatMap { item in item.dependsOn.map { Line(task: item.id, other: $0, lit: item.id == selected) } },
-                items.flatMap { item in item.neededBy.map { Line(task: item.id, other: $0, lit: item.id == selected) } })
-    }
-
     // MARK: - Words
-
-    /// "P1 · task · in progress · held by PinkPelican", the open card's facts line. A task whose
-    /// agent waits on you is "blocked" here, as on the Mac's cards.
-    static func facts(_ item: Item) -> String {
-        let status = item.task?.blocker != nil ? "blocked" : statusWord(item.status)
-        return [item.task?.priority.map { "P\($0)" }, item.task?.type, status, item.task?.holder.map { "held by \($0)" }]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
 
     /// `TaskSet.Status` in words; an unknown (newer) value reads as itself.
     static func statusWord(_ status: String?) -> String? {
@@ -166,21 +157,15 @@ struct ReviewWaveMap: Equatable {
         }
     }
 
-    /// What the plan does to the task, as the card's first badge.
-    static func originBadge(_ item: Item) -> String {
+    /// What the plan does to the task, as the open card's origin chip.
+    static func originChip(_ item: Item) -> String {
         switch item.task?.origin {
-        case nil, "existing": "Existing"
-        case "followUp": "Follow-up"
-        case "edit": "Edit"
-        case "reopen": "Reopen"
-        default: "New"
+        case nil, "existing": "Existing task"
+        case "followUp": "Follow-up in this plan"
+        case "edit": "Edited by this plan"
+        case "reopen": "Reopened by this plan"
+        default: "New in this plan"
         }
-    }
-
-    /// A chip's words: the title, with the id a person knows the task by when it has one.
-    func chipLabel(_ id: String) -> String {
-        guard let item = item(id) else { return id }
-        return item.shownID.map { "\(item.title) · \($0)" } ?? item.title
     }
 }
 
