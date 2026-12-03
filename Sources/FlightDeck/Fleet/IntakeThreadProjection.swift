@@ -48,7 +48,8 @@ enum IntakeThreadProjection {
             counts: WireThreadCounts(turns: turns.count, pendingDiffs: reader.diffs(record.id).filter(isLive).count,
                                      openQuestions: openQuestions(turns).count),
             excerpt: excerpt(turns),
-            readsFilesOnly: HeadlessCommand.threadReadsFilesOnly(record.agent) ? true : nil)
+            readsFilesOnly: HeadlessCommand.threadReadsFilesOnly(record.agent) ? true : nil,
+            agentName: record.agent.displayName)
     }
 
     static func threads(reader: any ThreadStoreReading, blocks: PlanBlocks) -> [WireThreadSummary] {
@@ -69,7 +70,21 @@ enum IntakeThreadProjection {
         reader.threads().filter { $0.status == .needsYou }.count
     }
 
-    static func wireTurn(_ t: ThreadTurn, diffs: [ThreadDiff]) -> WireThreadTurn {
+    /// The turn the agent is working on now: the oldest one not ended, while the thread answers. The
+    /// ones queued behind it (messages sent mid-turn) have not started, so they get no steps.
+    static func runningTurn(_ turns: [ThreadTurn], status: ThreadStatus) -> Int? {
+        guard status == .answering else { return nil }
+        return turns.sorted { $0.seq < $1.seq }.first { $0.endedAt == nil && !$0.isDivider }?.seq
+    }
+
+    /// What the running turn has done so far, as the wire's step list. nil with none: an older
+    /// activity file, or a turn that has not acted yet, shows no list rather than an invented one.
+    static func wireSteps(_ activity: SeatActivity?) -> [WireThreadStep]? {
+        let steps = ThreadSteps.project(activity)
+        return steps.isEmpty ? nil : steps.map { WireThreadStep(label: $0.label, done: $0.done) }
+    }
+
+    static func wireTurn(_ t: ThreadTurn, diffs: [ThreadDiff], steps: [WireThreadStep]? = nil) -> WireThreadTurn {
         let questions = t.actions.compactMap { if case .askQuestion(let q) = $0 { IntakeDetailProjection.wireQuestion(q) } else { nil } }
         let linked = diffs.filter { $0.turn == t.seq }.map(\.id)
         return WireThreadTurn(
@@ -77,7 +92,7 @@ enum IntakeThreadProjection {
             answers: t.answers.map { $0.map { WireStructuredAnswer(questionID: $0.questionID, selected: $0.selected, other: $0.other) } },
             reply: t.reply, decision: t.decision, questions: questions.isEmpty ? nil : questions,
             diffs: linked.isEmpty ? nil : linked, errors: t.errors, checkpoint: t.checkpoint,
-            startedAt: t.startedAt, endedAt: t.endedAt)
+            startedAt: t.startedAt, endedAt: t.endedAt, steps: steps, stopped: t.stopped == true ? true : nil)
     }
 
     /// One thread's turns after `since` (all of them when nil), with every diff it proposed
@@ -85,9 +100,12 @@ enum IntakeThreadProjection {
     static func page(reader: any ThreadStoreReading, thread: ThreadID, since: Int?, blocks: PlanBlocks) -> WireThreadPage? {
         guard let record = reader.threads().first(where: { $0.id == thread }) else { return nil }
         let diffs = reader.diffs(thread)
-        let turns = reader.turns(thread).filter { $0.seq > (since ?? 0) }.sorted { $0.seq < $1.seq }
+        let all = reader.turns(thread)
+        let turns = all.filter { $0.seq > (since ?? 0) }.sorted { $0.seq < $1.seq }
+        let running = runningTurn(all, status: record.status)
+        let steps = running == nil ? nil : wireSteps(reader.liveActivity(thread))
         return WireThreadPage(thread: summary(record, reader: reader, blocks: blocks),
-                              turns: turns.map { wireTurn($0, diffs: diffs) },
+                              turns: turns.map { wireTurn($0, diffs: diffs, steps: $0.seq == running ? steps : nil) },
                               diffs: diffs.map { pendingDiff($0, blocks: blocks) })
     }
 

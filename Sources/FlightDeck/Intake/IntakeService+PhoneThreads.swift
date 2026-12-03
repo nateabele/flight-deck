@@ -35,6 +35,10 @@ extension IntakeService {
         return applyPhoneThreadResolve(id, token: token, threadID: threadID, reader: liveReader(id))
     }
 
+    func phoneThreadStop(_ id: UUID, token: UUID, threadID: UUID) -> String? {
+        return applyPhoneThreadStop(id, token: token, threadID: threadID, reader: liveReader(id))
+    }
+
     /// Refused with `diff_stale` when the diff could not be rebased.
     func phoneDiffDecide(_ id: UUID, token: UUID, threadID: UUID, diffID: UUID, accept: Bool) -> String? {
         return applyPhoneDiffDecide(id, token: token, threadID: threadID, diffID: diffID, accept: accept, reader: liveReader(id))
@@ -146,6 +150,21 @@ extension IntakeService {
             kickThreads(id)
         }
         accept(token, for: id)
+        return nil
+    }
+
+    /// Stops the thread's running turn. A thread with nothing running is an ack, not a refusal: the
+    /// answer landed before the Stop did, and the phone's next poll shows it. Idempotent on the
+    /// token like the other thread ops.
+    func applyPhoneThreadStop(_ id: UUID, token: UUID, threadID: UUID, reader: any ThreadStoreReading) -> String? {
+        if alreadyAccepted(token, for: id) { return nil }
+        if let refusal = notShaping(id) { return refusal }
+        let thread = ThreadID(raw: threadID)
+        guard reader.threads().contains(where: { $0.id == thread }) else { return refuse("unknown_thread", id) }
+        do { try ThreadCommandStore(intakeDirectory: tapeStore(id).intakeDirectory).append(.stopTurn(thread)) }
+        catch { return refuse("write_failed", id) }
+        accept(token, for: id)
+        kickThreads(id)
         return nil
     }
 

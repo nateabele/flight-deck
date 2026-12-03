@@ -66,6 +66,7 @@ public struct IntakeCommand: Equatable {
         case threadSend(intake: String, thread: String?, text: String, anchor: WireThreadAnchor?)
         case threadAnswer(intake: String, thread: String, answers: [String], recommended: Bool)
         case threadResolve(intake: String, thread: String)
+        case threadStop(intake: String, thread: String)
         case diffDecide(intake: String, thread: String, diff: String?, accept: Bool)
         /// `fields` are `FIELD=VALUE` as typed.
         case reply(intake: String, task: String, fields: [String], note: String)
@@ -392,11 +393,15 @@ enum IntakeArguments {
             let id = try c.requirePositional("intake thread ls: missing intake")
             try flags { _, _ in false }
             return .threadList(intake: id)
-        case "show", "resolve":
+        case "show", "resolve", "stop":
             let id = try c.requirePositional("intake \(verb): missing intake")
             let thread = try c.requirePositional("intake \(verb): missing thread")
             try flags { _, _ in false }
-            return sub == "show" ? .threadShow(intake: id, thread: thread) : .threadResolve(intake: id, thread: thread)
+            switch sub {
+            case "show": return .threadShow(intake: id, thread: thread)
+            case "stop": return .threadStop(intake: id, thread: thread)
+            default: return .threadResolve(intake: id, thread: thread)
+            }
         case "send":
             let id = try c.requirePositional("intake thread send: missing intake")
             let text = try c.requirePositional("intake thread send: missing the message")

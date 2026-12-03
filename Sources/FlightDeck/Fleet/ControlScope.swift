@@ -130,7 +130,7 @@ enum ControlScope {
              .intakeNote(let id, _, _, _, _, _, _, _), .intakeRemoveNote(let id, _, _), .intakeSetNoteKind(let id, _, _, _),
              .intakeChoose(let id, _, _), .intakeAnswer(let id, _, _, _, _), .intakeStart(let id, _, _, _, _),
              .intakeRounds(let id, _, _, _), .intakeThreadSend(let id, _, _, _, _), .intakeThreadAnswer(let id, _, _, _, _),
-             .intakeThreadResolve(let id, _, _), .intakeDiffDecide(let id, _, _, _, _), .intakeReviewOp(let id, _, _, _),
+             .intakeThreadResolve(let id, _, _), .intakeThreadStop(let id, _, _), .intakeDiffDecide(let id, _, _, _, _), .intakeReviewOp(let id, _, _, _),
              .intakeReviewEdit(let id, _, _, _, _, _), .intakeDiscard(let id, _), .intakeArchive(let id, _, _), .intakeUnarchive(let id, _),
              .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
             return .intake(id)
@@ -208,7 +208,7 @@ enum ControlScope {
         case .viewing:
             return true
         case .intakeTape, .intakeRetry, .intakeDefaultPlay, .intakeNote, .intakeRemoveNote, .intakeSetNoteKind, .intakeChoose,
-             .intakeAnswer, .intakeStart, .intakeRounds, .intakeThreadSend, .intakeThreadAnswer, .intakeThreadResolve, .intakeDiffDecide,
+             .intakeAnswer, .intakeStart, .intakeRounds, .intakeThreadSend, .intakeThreadAnswer, .intakeThreadResolve, .intakeThreadStop, .intakeDiffDecide,
              .intakeCreate, .intakeReviewOp, .intakeReviewEdit, .intakeRelease, .intakeSendBack, .intakeBlockerReply,
              .intakeDiscard, .intakeArchive, .intakeUnarchive, .setFlightControl:
             // An intake is a project's, not the asking session's: no session id names it. Its

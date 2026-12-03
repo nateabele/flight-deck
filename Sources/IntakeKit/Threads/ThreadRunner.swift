@@ -217,6 +217,21 @@ actor ThreadKeeper {
     /// A `stop` was folded (Trash, Discard).
     private(set) var stopRequested = false
 
+    /// The task of each running turn, so a `stopTurn` cancels that thread's agent and no other.
+    private var turnTasks: [ThreadID: Task<Void, Never>] = [:]
+    /// Threads whose running turn the human stopped: how the turn tells the human's Stop (ends,
+    /// stopped) from the runner shutting down (stays queued) — both arrive as a cancellation.
+    private var stoppedTurns = Set<ThreadID>()
+
+    /// Registers the running turn's task. A Stop folded before the task existed (the claim and the
+    /// task's start are two steps) cancels it at once.
+    func track(_ id: ThreadID, _ task: Task<Void, Never>) {
+        turnTasks[id] = task
+        if stoppedTurns.contains(id) { task.cancel() }
+    }
+
+    func turnWasStopped(_ id: ThreadID) -> Bool { stoppedTurns.contains(id) }
+
     /// Stop, or the intake's folder is gone (Trash moved it): checked every loop (A-I1).
     var mustExit: Bool {
         stopRequested || (try? IntakeDirectory.require(tapeStore.intakeDirectory)) == nil
@@ -266,6 +281,12 @@ actor ThreadKeeper {
         }
         switch envelope.command {
         case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: return
+        case .stopTurn:
+            // Only a turn running now: a Stop that reaches an idle thread (the answer landed first)
+            // is spent, not held for the next turn the person sends.
+            guard running.contains(id) else { return }
+            stoppedTurns.insert(id)
+            turnTasks[id]?.cancel()
         case .pins(_, let visualID, let revision, let pins):
             // The revision folder's one file that changes after it is final: never listed in its manifest (P2b).
             try CanvasCompRevision.writePins(pins, intakeDirectory: tapeStore.intakeDirectory, visualID: visualID, revision: revision)
@@ -387,6 +408,8 @@ actor ThreadKeeper {
 
     func turnEnded(_ id: ThreadID) {
         running.remove(id)
+        turnTasks[id] = nil
+        stoppedTurns.remove(id)
         // A resolve that waited on this thread's turns lands once the last of them has ended.
         if store.thread(id)?.resolveAfterTurn == true, !store.turns(id).contains(where: { $0.endedAt == nil && !$0.isDivider }) {
             update(id) { record in
@@ -523,7 +546,11 @@ struct TurnContext: Sendable {
     }
 
     func run(_ claimed: (thread: ThreadID, seq: Int), _ keeper: ThreadKeeper) async {
-        await runTurn(claimed.thread, seq: claimed.seq, keeper)
+        // The turn is its own task so the keeper can cancel it alone (`stopTurn`); the runner
+        // shutting down still reaches it through this handler.
+        let turn = Task { await runTurn(claimed.thread, seq: claimed.seq, keeper) }
+        await keeper.track(claimed.thread, turn)
+        await withTaskCancellationHandler { await turn.value } onCancel: { turn.cancel() }
         await keeper.store.clearActivity(claimed.thread)
         // The visuals this turn asked for are made now, while the thread is still claimed: the
         // job resumes the thread's session, which no other turn may use meanwhile.
@@ -610,7 +637,12 @@ struct TurnContext: Sendable {
                                             namedFolders: named.folders)
             let outcome: ThreadTurnOutcome
             do { outcome = try await executor.run(request) }
-            catch is CancellationError { return } // Shut down: the turn stays queued for the next runner.
+            catch is CancellationError {
+                // Shut down: the turn stays queued for the next runner. The human's Stop is the
+                // other way in: that turn ends here, stopped, and no runner runs it again.
+                if await keeper.turnWasStopped(id) { await end(id, seq: seq, keeper) { $0.stopped = true } }
+                return
+            }
             catch {
                 // Anything else (a run directory it couldn't make, a stream it couldn't open)
                 // ends the turn. Left queued, the scheduler would claim it again at once and

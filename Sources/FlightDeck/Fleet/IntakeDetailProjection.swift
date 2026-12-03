@@ -184,7 +184,9 @@ enum IntakeDetailProjection {
             // Architecture blocks (plan architecture view §4): drawn from the plan's own text, no fetch.
             arch: true,
             // Answering a released task's blocked agent (`intake.blockerReply`).
-            blockerReply: true)
+            blockerReply: true,
+            // Stopping one thread's running turn (`intake.thread.stop`).
+            threadStop: true)
         detail.etag = etag(detail)
         return detail
     }

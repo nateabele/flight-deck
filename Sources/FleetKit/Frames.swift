@@ -379,6 +379,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// The phone resolving a thread (`intake.thread.resolve`); it takes no more turns until it
     /// is reopened.
     case intakeThreadResolve(id: UUID, token: UUID, threadID: UUID)
+    /// The phone's Stop on one thread's running turn (`intake.thread.stop`): that turn's agent is
+    /// cancelled and the turn ends, marked stopped. **Sent only when the detail says
+    /// `threadStop == true`** — an older Mac drops the socket on this unknown op.
+    case intakeThreadStop(id: UUID, token: UUID, threadID: UUID)
     /// The phone's ✓ or ✗ on a thread's diff (`intake.diff.decide`). Refused with `diff_stale`
     /// when a newer round left the diff unrebasable: accepting it would apply a guess.
     case intakeDiffDecide(id: UUID, token: UUID, threadID: UUID, diffID: UUID, accept: Bool)
@@ -525,6 +529,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intakeThreadSend = "intake.thread.send"
         case intakeThreadAnswer = "intake.thread.answer"
         case intakeThreadResolve = "intake.thread.resolve"
+        case intakeThreadStop = "intake.thread.stop"
         case intakeDiffDecide = "intake.diff.decide"
         case intakeCreate = "intake.create"
         case intakeReviewOp = "intake.reviewOp"
@@ -698,6 +703,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encodeIfPresent(turn, forKey: .turn)
         case .intakeThreadResolve(let id, let token, let threadID):
             try c.encode(Op.intakeThreadResolve, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .token)
+            try c.encode(threadID, forKey: .threadID)
+        case .intakeThreadStop(let id, let token, let threadID):
+            try c.encode(Op.intakeThreadStop, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(threadID, forKey: .threadID)
@@ -970,6 +980,12 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             )
         case .intakeThreadResolve:
             self = .intakeThreadResolve(
+                id: try c.decode(UUID.self, forKey: .id),
+                token: try c.decode(UUID.self, forKey: .token),
+                threadID: try c.decode(UUID.self, forKey: .threadID)
+            )
+        case .intakeThreadStop:
+            self = .intakeThreadStop(
                 id: try c.decode(UUID.self, forKey: .id),
                 token: try c.decode(UUID.self, forKey: .token),
                 threadID: try c.decode(UUID.self, forKey: .threadID)

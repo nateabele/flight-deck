@@ -42,6 +42,7 @@ final class ThreadRetryKeyTests: XCTestCase {
         switch command {
         case .intakeDiffDecide(_, let token, _, _, _), .intakeThreadSend(_, let token, _, _, _): token
         case .intakeThreadAnswer(_, let token, _, _, _): token
+        case .intakeThreadStop(_, let token, _): token
         default: nil
         }
     }
@@ -75,6 +76,24 @@ final class ThreadRetryKeyTests: XCTestCase {
         XCTAssertNotEqual(token(commander.commands[0]), token(commander.commands[1]))
         guard case .intakeThreadAnswer(_, _, _, _, let turn) = commander.commands[1] else { return XCTFail() }
         XCTAssertEqual(turn, 2)
+    }
+
+    /// Stop on turn 1 timed out but landed; a Stop on turn 2 is its own press under its own token,
+    /// not acked as the first's duplicate while turn 2 runs on. A refusal tells the screen, which
+    /// puts the button back.
+    func testAStopOnALaterTurnCarriesItsOwnTokenAndAFailureIsReported() {
+        let thread = UUID()
+        model.stopThread(thread, turn: 1, intake: intake)
+        commander.answer(.failure(.disconnected))
+        var failure: FleetRequestError??
+        model.stopThread(thread, turn: 2, intake: intake, onFailure: { failure = .some($0) })
+        XCTAssertEqual(commander.commands.count, 2)
+        XCTAssertNotEqual(token(commander.commands[0]), token(commander.commands[1]))
+        guard case .intakeThreadStop(let id, _, let sent) = commander.commands[1] else { return XCTFail("not a stop") }
+        XCTAssertEqual(id, intake)
+        XCTAssertEqual(sent, thread)
+        commander.answer(.failure(.server(code: "not_allowed")))
+        XCTAssertEqual(failure, .some(.server(code: "not_allowed")))
     }
 
     /// C-6: once a draft that opens a thread has been sent, every Retry of it carries the same
