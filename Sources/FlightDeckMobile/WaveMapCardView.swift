@@ -128,7 +128,7 @@ struct WaveMapCardView: View {
                     model.sendBack.chosen.insert(task.id)
                     model.showingSendBack = true
                 } label: {
-                    Text("Send Back…").font(.subheadline).frame(maxWidth: .infinity)
+                    Text("Send Back…").font(.subheadline).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
                 }
                 .disabled(!live)
             }

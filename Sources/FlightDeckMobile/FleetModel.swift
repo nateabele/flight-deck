@@ -772,11 +772,17 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         connector.request(request, then: completion)
     }
 
+    /// A stand-in Mac for intake reads and commands, answering where the connector would. nil
+    /// (always, outside the UI-test harnesses) means the connector. A seam so `ReleasedRedesignHarness`
+    /// can drive the real intake screens, replies included, with no Mac to pair to.
+    @ObservationIgnored var intakeSeam: (any IntakeFetching & ReviewFetching & IntakeCommanding)?
+
     /// Forwarded exactly as `timelinePage` is; `.disconnected` synchronously with no connector.
     func intakeDetail(
         _ id: UUID, ifNot: String?,
         then completion: @escaping (Result<WireIntakeDetail?, FleetRequestError>) -> Void
     ) {
+        if let intakeSeam { return intakeSeam.intakeDetail(id, ifNot: ifNot, then: completion) }
         guard let connector else { return completion(.failure(.disconnected)) }
         connector.requestIntakeDetail(id: id, ifNot: ifNot, then: completion)
     }
@@ -793,6 +799,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         _ id: UUID,
         then completion: @escaping (Result<WireReleaseReview, FleetRequestError>) -> Void
     ) {
+        if let intakeSeam { return intakeSeam.intakeReview(id, then: completion) }
         guard let connector else { return completion(.failure(.disconnected)) }
         connector.requestIntakeReview(id: id, then: completion)
     }
@@ -867,6 +874,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         _ command: FleetCommand,
         then completion: @escaping (Result<Void, FleetRequestError>) -> Void
     ) {
+        if let intakeSeam { return intakeSeam.sendIntake(command, then: completion) }
         guard let connector else { return completion(.failure(.disconnected)) }
         connector.send(command, then: completion)
     }

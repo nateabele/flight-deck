@@ -228,7 +228,10 @@ final class IntakeReviewModel {
     func task(_ id: String) -> WireReviewTask? {
         if let task = review?.tasks.first(where: { $0.id == id }) { return task }
         guard let c = review?.contextTasks?.first(where: { $0.id == id }) else { return nil }
-        return WireReviewTask(op: -1, id: c.id, title: c.title, origin: "existing", shownID: c.shownID, wave: c.wave,
+        // The task screen lists what it waits on and what waits on it by title.
+        let title = { (id: String) in self.review?.tasks.first { $0.id == id }?.title ?? self.review?.contextTasks?.first { $0.id == id }?.title ?? id }
+        return WireReviewTask(op: -1, id: c.id, title: c.title, origin: "existing", dependsOn: c.dependsOnIDs.map(title),
+                              neededBy: c.neededByIDs.map(title), shownID: c.shownID, wave: c.wave,
                               dependsOnIDs: c.dependsOnIDs, neededByIDs: c.neededByIDs, status: c.status)
     }
 

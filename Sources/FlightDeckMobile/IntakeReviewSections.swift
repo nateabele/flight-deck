@@ -140,9 +140,13 @@ struct IntakeReviewSections: View {
         let canReply = detail.blockerReply == true
         Section {
             ReleasedSummaryCard(now: now, review: review).releasedRow()
-            releasedPicker(tab, hasMap: map != nil).releasedRow()
-            if tab != .now, let line = ReviewLayout.blockedLine(review), let blocked = now.needsYou.first(where: { $0.task?.blocker != nil }) {
-                blockedBanner(line) { canReply ? model.replying = blocked.id : open(blocked.id) }.releasedRow()
+            let banner = tab == .now ? nil : ReviewLayout.blockedLine(review).flatMap { line in
+                now.needsYou.first(where: { $0.task?.blocker != nil }).map { (line, $0) }
+            }
+            // The section's last row sits deeper than the list's rounded corners, or they cut its own.
+            releasedPicker(tab, hasMap: map != nil).releasedRow(bottom: banner == nil ? 10 : 4)
+            if let (line, blocked) = banner {
+                blockedBanner(line) { canReply ? model.replying = blocked.id : open(blocked.id) }.releasedRow(bottom: 10)
             }
         }
         switch tab {
@@ -197,7 +201,9 @@ struct IntakeReviewSections: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.octagon.fill")
+                // Its full height: a wrapped line in a list row was measured short, and the box cut off under it.
                 Text(line).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption.weight(.bold))
             }
@@ -574,8 +580,21 @@ struct ReviewTaskScreen: View {
                     }
                 }
                 // The holder is in the facts above; the status is a released task's news.
-                if let state = review.review?.state, state != "review", let status = TaskStatusStyle.make(task) {
-                    Section("Status") { TaskStatusText(style: status) }
+                if let released = review.review, released.state != "review" {
+                    // The words the Now, Map and List tabs use, so a gate reads Gate and says what it holds.
+                    let index = ReleasedTaskIndex(released)
+                    if let entry = index.entry(task.id) {
+                        Section("Status") {
+                            Label(entry.state.word, systemImage: entry.state.symbol)
+                                .font(entry.state == .blocked ? .caption.weight(.bold) : .caption)
+                                .foregroundStyle(entry.state.tint)
+                            if entry.state == .gate {
+                                Text(WaveMapCard.gateNote(holds: index.holds(entry.id))).font(.subheadline)
+                            }
+                        }
+                    } else if let status = TaskStatusStyle.make(task) {
+                        Section("Status") { TaskStatusText(style: status) }
+                    }
                 }
                 if let blocker = task.blocker {
                     BlockedTaskSection(task: task.id, blocker: blocker, review: review,
