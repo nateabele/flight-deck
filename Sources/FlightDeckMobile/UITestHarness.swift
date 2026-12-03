@@ -29,6 +29,8 @@ enum UITestHarness {
     static let planDiagram = "planDiagram"
     /// The real intake screen on a 101-task released plan, for `TaskViewScrollPerfTests`.
     static let taskViewPerf = "taskViewPerf"
+    /// The real `ThreadScreen` over a stub Mac with a running turn, for `AskThreadUITests`.
+    static let askThread = "askThread"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -53,6 +55,8 @@ enum UITestHarness {
             PlanDiagramHarness()
         case taskViewPerf:
             TaskViewPerfHarness()
+        case askThread:
+            AskThreadHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")
