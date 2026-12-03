@@ -108,7 +108,7 @@ struct IntakeScreen: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ReviewReleaseBar(model: review, commands: commands, live: frozenAt == nil)
         }
-        .reviewPresentations(model: review, commands: commands, refresh: refreshReview)
+        .reviewPresentations(model: review, commands: commands, canReply: d.blockerReply == true, refresh: refreshReview)
         .confirmationDialog(
             confirmingFidelity.map { FidelityChooser.confirmation(for: $0).title } ?? "", isPresented: fidelityConfirmation,
             titleVisibility: .visible, presenting: confirmingFidelity
@@ -254,7 +254,8 @@ struct IntakeScreen: View {
         }
         if d.review == true, IntakeReviewModel.states.contains(d.summary.state) {
             IntakeReviewSections(intake: id, detail: d, model: review, commands: commands, live: frozenAt == nil,
-                                 refresh: refreshReview)
+                                 refresh: refreshReview,
+                                 open: { fleet.path.append(IntakeRoute.reviewTask(intake: id, task: $0)) })
         } else if d.summary.state == "review" {
             Section { Text("Review and release on your Mac for now.").font(.subheadline) }
         }

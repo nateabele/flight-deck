@@ -51,10 +51,13 @@ struct ReviewLayout: Equatable {
         return review.canSendBack ? [.drop, .sendBack] : [.drop]
     }
 
-    /// "2 tasks blocked, waiting on you" over a released plan's tasks; nil while no agent waits.
+    /// The line over a released plan's Map and List while any agent waits on you, naming the agent and
+    /// the task ("QuietChapel is waiting on you: “Wire the cache”"); nil while none does.
     static func blockedLine(_ review: WireReleaseReview) -> String? {
-        let n = review.tasks.filter { $0.blocker != nil }.count
-        return n == 0 ? nil : "\(n) \(n == 1 ? "task" : "tasks") blocked, waiting on you"
+        let blocked = review.tasks.compactMap { task in task.blocker.map { (task, $0) } }
+        guard let (task, blocker) = blocked.first else { return nil }
+        if blocked.count == 1 { return "\(blocker.agentName) is waiting on you: “\(task.title)”" }
+        return "\(blocked.count) tasks blocked, waiting on you: \(blocker.agentName) on “\(task.title)” and \(blocked.count - 1) more"
     }
 
     /// The small badges under a row's title, in reading order.
@@ -190,6 +193,12 @@ final class IntakeReviewModel {
     var confirmingDrop: WireReviewTask?
     /// Map or List, kept per intake so going into a task and back leaves the choice alone.
     var taskView: ReviewTaskView = .map
+    /// Now, Map or List over a released plan; nil until chosen, which is `ReleasedNowModel.defaultTab`.
+    var releasedTab: ReleasedTab?
+    /// The Now view's collapsed sections the person opened ("waiting", "done").
+    var nowExpanded: Set<String> = []
+    /// The task whose blocked agent the Reply sheet is answering (node id).
+    var replying: String?
     /// The wave page the map shows; nil before the first swipe (the first page).
     private(set) var mapPage: Int?
     /// The task last opened on the map. A page it is not on opens `ReviewWaveMap.selection`.
@@ -215,7 +224,13 @@ final class IntakeReviewModel {
         failure = nil
     }
 
-    func task(_ id: String) -> WireReviewTask? { review?.tasks.first { $0.id == id } }
+    /// The plan's task, or an existing one only an edge names (an external gate), shown read-only.
+    func task(_ id: String) -> WireReviewTask? {
+        if let task = review?.tasks.first(where: { $0.id == id }) { return task }
+        guard let c = review?.contextTasks?.first(where: { $0.id == id }) else { return nil }
+        return WireReviewTask(op: -1, id: c.id, title: c.title, origin: "existing", shownID: c.shownID, wave: c.wave,
+                              dependsOnIDs: c.dependsOnIDs, neededByIDs: c.neededByIDs, status: c.status)
+    }
 
     // MARK: - Blocked agents
 
@@ -314,6 +329,9 @@ final class IntakeReviewModel {
         confirmingRelease = false
         confirmingDrop = nil
         taskView = .map
+        releasedTab = nil
+        nowExpanded = []
+        replying = nil
         mapPage = nil
         mapFocus = nil
         blockerDrafts = [:]

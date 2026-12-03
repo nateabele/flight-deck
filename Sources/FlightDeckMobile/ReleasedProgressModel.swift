@@ -10,6 +10,8 @@ struct ReleasedProgressModel: Equatable {
     let line: String
     /// "wave 2 of 4"; nil while the Mac has not said which wave is in progress.
     let waveLine: String?
+    /// "ETA ~1h 15m": the short form, for the summary card.
+    let eta: String
 
     /// nil unless the plan is released (whole or partway) and the Mac sent its live ETA (from a Mac
     /// that predates task ETAs, or before the swarm has one, the section says only that it is
@@ -24,6 +26,7 @@ struct ReleasedProgressModel: Equatable {
                                       reestimatedAfterWave: eta.reestimatedAfterWave,
                                       reestimating: eta.reestimating ?? false, waitingOutside: eta.waitingOutside)
         waveLine = eta.currentWave.flatMap { wave in eta.waveCount.map { "wave \(wave) of \($0)" } }
+        self.eta = paused ? "ETA paused" : "ETA " + (eta.waitingOutside > 0 ? "≥ " : "") + ETAFormat.duration(remaining)
     }
 
     /// The task's badge: "~25m" queued, "18m / ~25m" running, "32m (est ~25m)" done; nil with
