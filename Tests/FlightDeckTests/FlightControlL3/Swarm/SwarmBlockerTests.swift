@@ -84,6 +84,27 @@ final class SwarmBlockerTests: XCTestCase {
         XCTAssertEqual(s.blockers(project: project), [:])
     }
 
+    /// The phone's and the inspector's Send reach the swarm through an optional. A sent reply
+    /// answers nil, so `swarm?.sendBlockerReply(…) ?? why` read every reply that got through as
+    /// "No swarm is running on this Mac."
+    func testASentReplyThroughAnOptionalSwarmIsNotReportedAsAMissingSwarm() async {
+        let rig = SwarmRig()
+        let agent = rig.agent("BlueLake", task: "fx-1")
+        let s = service(rig, agents: [agent])
+        var refusal: String?
+        s.sendText = { _, _ in refusal }
+        s.recordSignals([.blocked("x")], session: agent.session)
+        await s.settle()
+
+        refusal = "The agent's tab isn't running."
+        XCTAssertEqual(SwarmService.sendBlockerReply("answers", to: agent.session, via: s, missing: "none"),
+                       "The agent's tab isn't running.")
+        refusal = nil
+        XCTAssertNil(SwarmService.sendBlockerReply("answers", to: agent.session, via: s, missing: "none"))
+        XCTAssertEqual(s.blockers(project: project), [:])
+        XCTAssertEqual(SwarmService.sendBlockerReply("answers", to: agent.session, via: nil, missing: "none"), "none")
+    }
+
     private func transcript(_ texts: [String]) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("blocker-\(UUID().uuidString).jsonl")
         let lines = try texts.map { text -> String in

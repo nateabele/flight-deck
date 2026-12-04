@@ -3138,7 +3138,7 @@ final class SessionStore: ObservableObject {
             return record.banner.map(SwarmPause.unasked) ?? .byHand
         }
         service.phoneSendBlockerReply = { [weak self] text, session in
-            self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
+            SwarmService.sendBlockerReply(text, to: session, via: self?.swarmServiceIfBuilt, missing: "No swarm is running on this Mac.")
         }
         service.accountResolver = accounts
         // Each swarm's log lives in the swarm store, decoded again only once its file moves.

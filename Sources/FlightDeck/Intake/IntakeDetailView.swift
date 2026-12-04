@@ -1420,7 +1420,7 @@ struct IntakeDetailView: View {
     private var blockedSection: BlockedTaskContext? {
         guard let swarm, !blockers.isEmpty else { return nil }
         return BlockedTaskContext(blocker: { [blockers] node in node.isAgentBlocked ? blockers[node.taskID] : nil },
-                                  send: { [weak swarm] text, session in swarm?.sendBlockerReply(text, to: session) ?? "The swarm is gone." },
+                                  send: { [weak swarm] text, session in SwarmService.sendBlockerReply(text, to: session, via: swarm, missing: "The swarm is gone.") },
                                   open: { [weak swarm] session in swarm?.openSession(session) })
     }
 

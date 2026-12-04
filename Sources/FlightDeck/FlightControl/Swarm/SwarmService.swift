@@ -481,6 +481,14 @@ extension SwarmService {
         return nil
     }
 
+    /// `sendBlockerReply` on a swarm that may not exist, answering `missing` when it does not.
+    /// Not `swarm?.sendBlockerReply(…) ?? missing`: a sent reply is nil too, so that reads every
+    /// reply that got through as a missing swarm.
+    static func sendBlockerReply(_ text: String, to session: UUID, via swarm: SwarmService?, missing: String) -> String? {
+        guard let swarm else { return missing }
+        return swarm.sendBlockerReply(text, to: session)
+    }
+
     /// Reads the end of the tab's transcript once, off the main actor.
     private func seedBlock(_ session: UUID) {
         // Marked read only once there is a file: an identity or a rollout path that lands
