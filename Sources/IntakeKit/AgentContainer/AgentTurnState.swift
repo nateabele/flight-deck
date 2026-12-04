@@ -279,10 +279,10 @@ enum SafeFiles {
 }
 
 /// The runner's heartbeat (review F-5, re-review F-5): a counter Flight Deck rewrites every 5 s
-/// while the turn runs (`rename` over the file, so a reader sees one value or the next, never
-/// half). Each container's `fd-watchdog` kills everything in it once the counter has not changed
-/// for 45 s, so a crashed or force-quit Flight Deck leaves no agent or proxy running. A counter,
-/// not a time: the Mac's and the VM's clocks need not agree.
+/// while the turn runs (`beat`: in place, one fixed-width line). Each container's `fd-watchdog`
+/// kills everything in it once the counter has not changed for 45 s, so a crashed or force-quit
+/// Flight Deck leaves no agent or proxy running. A counter, not a time: the Mac's and the VM's
+/// clocks need not agree.
 final class AgentHeartbeat: @unchecked Sendable {
     let folder: URL
     var file: URL { folder.appendingPathComponent("beat") }
@@ -298,12 +298,26 @@ final class AgentHeartbeat: @unchecked Sendable {
         timer.resume()
     }
 
-    /// Writes `n` to `beat` through a temporary file and a rename, following no link.
+    /// Writes `n` over `beat` in place, as one line of fixed width (`line`), following no link.
+    /// Not through a temporary file and a rename: over OrbStack's file sharing a container reads
+    /// a file renamed into place as empty, or cut to the length of the file it replaced, for
+    /// about half a second, and `fd-watchdog` stops the turn on the first read that fails.
+    /// Measured 2026-12-03, polling every 20 ms: renames gave a failed read on 4 of 8 beats;
+    /// this gave none in 1,687 reads. Every planning turn in a container died on the 9-to-10
+    /// beat once container start-up took about 30 s. The same file and length every beat leave
+    /// nothing stale to read.
     static func beat(_ n: Int, in folder: URL) -> Bool {
-        let temporary = folder.appendingPathComponent(".beat-\(n)").path
-        unlink(temporary)
-        guard SafeFiles.write(Data("\(n)\n".utf8), to: temporary) else { return false }
-        return rename(temporary, folder.appendingPathComponent("beat").path) == 0
+        let bytes = Array(line(n).utf8)
+        let fd = open(folder.appendingPathComponent("beat").path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return bytes.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) } == bytes.count
+    }
+
+    /// `n` zero-padded to 19 digits (any `Int` that is not negative) and a newline.
+    static func line(_ n: Int) -> String {
+        let digits = String(max(n, 0))
+        return String(repeating: "0", count: max(0, 19 - digits.count)) + digits + "\n"
     }
 
     final class Counter: @unchecked Sendable {

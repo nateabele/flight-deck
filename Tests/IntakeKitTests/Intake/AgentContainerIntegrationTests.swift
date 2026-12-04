@@ -448,6 +448,18 @@ final class AgentContainerIntegrationTests: XCTestCase {
 
     final class Box: @unchecked Sendable { var data = Data() }
 
+    /// A hand-made heartbeat's beat, written as Flight Deck's is (`AgentHeartbeat.beat`): in
+    /// place, at one width. A file renamed into place reads empty for a moment through OrbStack's
+    /// file sharing, and the proxy's `fd-watchdog` stops on that one read.
+    static func beat(_ n: Int, in folder: URL) {
+        let digits = String(n)
+        let line = String(repeating: "0", count: max(0, 19 - digits.count)) + digits + "\n"
+        let fd = open(folder.appendingPathComponent("beat").path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        _ = Array(line.utf8).withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) }
+    }
+
     /// What a `docker` command did: its exit status (nil when it was killed at the timeout), stdout
     /// and stderr, so a test can tell "the probe didn't run" from what the probe saw.
     struct Ran { var status: Int32?; var stdout: String; var stderr: String }
@@ -661,8 +673,11 @@ final class AgentContainerIntegrationTests: XCTestCase {
             try await Task.sleep(nanoseconds: 1_000_000_000)
         }
         XCTAssertGreaterThanOrEqual(Self.pidsUsed(name, docker), 2000, "the agent holds the container's pids")
-        // The heartbeat stops changing: its folder can no longer be written.
+        // The heartbeat stops changing: its file (written in place, `AgentHeartbeat.beat`) and
+        // its folder can no longer be written.
         let folder = AgentContainer.TurnFolders(scratch: try XCTUnwrap(launch.scratch)).heartbeat
+        let beatFile = folder.appendingPathComponent("beat").path
+        chmod(beatFile, 0o400)
         chmod(folder.path, 0o500)
         let started = Date()
         for _ in 0..<120 where Self.containerExists(name, runtime) || Self.containerExists(name + "-proxy", runtime) {
@@ -670,6 +685,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
         }
         let took = Date().timeIntervalSince(started)
         chmod(folder.path, 0o700)
+        chmod(beatFile, 0o600)
         XCTAssertFalse(Self.containerExists(name, runtime), "the agent stopped itself")
         XCTAssertFalse(Self.containerExists(name + "-proxy", runtime), "so did its proxy")
         XCTAssertLessThan(took, 70, "within 45 s of the last beat, plus the watchdog's 5 s tick and Docker's removal")
@@ -761,7 +777,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
             var n = 0
             while !Task.isCancelled {
                 n += 1
-                try? Data("\(n)\n".utf8).write(to: beat.appendingPathComponent("beat"), options: .atomic)
+                Self.beat(n, in: beat)
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
@@ -770,7 +786,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
             _ = Self.ran(docker, ["rm", "-f", proxy], timeout: 60)
             _ = Self.ran(docker, ["network", "rm", net, egress], timeout: 60)
         }
-        try Data("0\n".utf8).write(to: beat.appendingPathComponent("beat"))
+        Self.beat(0, in: beat)
         let labels = ["--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1"]
         XCTAssertEqual(Self.ran(docker, ["network", "create", "--internal"] + labels + [net], timeout: 60).status, 0)
         XCTAssertEqual(Self.ran(docker, ["network", "create", "-o", "com.docker.network.bridge.enable_icc=false"] + labels + [egress],
@@ -829,7 +845,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
             var n = 0
             while !Task.isCancelled {
                 n += 1
-                try? Data("\(n)\n".utf8).write(to: beat.appendingPathComponent("beat"), options: .atomic)
+                Self.beat(n, in: beat)
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
@@ -838,7 +854,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
             _ = Self.ran(docker, ["rm", "-f", proxy], timeout: 60)
             _ = Self.ran(docker, ["network", "rm", net, egress], timeout: 60)
         }
-        try Data("0\n".utf8).write(to: beat.appendingPathComponent("beat"))
+        Self.beat(0, in: beat)
         let labels = ["--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1"]
         XCTAssertEqual(Self.ran(docker, ["network", "create", "--internal"] + labels + [net], timeout: 60).status, 0)
         XCTAssertEqual(Self.ran(docker, ["network", "create", "-o", "com.docker.network.bridge.enable_icc=false"] + labels + [egress],
