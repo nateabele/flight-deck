@@ -766,7 +766,9 @@ targets:
         SWIFT_VERSION: "6.0"
         PRODUCT_MODULE_NAME: FlightDeckMobile
         PRODUCT_BUNDLE_IDENTIFIER: io.radify.flightdeck.FlightDeckMobile
-        TARGETED_DEVICE_FAMILY: "1,2"
+        # iPhone only for the first App Store release: "1,2" would need iPad screenshots and
+        # an iPad pass through App Review. An iPad still runs it, in iPhone compatibility mode.
+        TARGETED_DEVICE_FAMILY: "1"
         # The source art is a full-bleed square with no alpha, deliberately. iOS applies its
         # own superellipse mask at roughly 22% of the icon's width, which is far deeper than
         # the ~5.5% rounding the supplied artwork had baked in — so shipping that as-is would
@@ -809,6 +811,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # Only standard TLS (exempt), so App Store Connect asks no export-compliance question
+        # per build.
+        ITSAppUsesNonExemptEncryption: false
         # Landscape is listed so the system allows it; the app answers portrait everywhere but
         # Flight Control's plan view (`OrientationGate`).
         UISupportedInterfaceOrientations:
