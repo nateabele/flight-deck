@@ -5146,3 +5146,22 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   until a hostd release is published from these bytes (docs/HANDOFF.md, "Releasing the Linux host").
 - **The first x86_64 hostd build after starting OrbStack crashed** (`swiftc -version` signalled 11 under
   emulation); the retry passed. If it repeats, `build-hostd-linux.sh` could retry that step once.
+
+## Heartbeat in place, blocker replies and the Flight Control reliability audit (2026-12-04)
+
+- **The heartbeat-stop integration test misses its 70 s bound under load.** `testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp`
+  took 93.6 s in the full gate and 71.5 s alone, at load average 65–90. Both containers still stopped
+  themselves. It passed alone earlier the same day at lower load. The time goes to Docker removing a
+  container that holds about 5,000 pids. Measure the split (watchdog fire vs removal) before you widen the bound.
+- **The `fd-watchdog: the heartbeat is unreadable` stops (2026-11-27 entry above) were the rename race.**
+  OrbStack's bind mount shows a file renamed into place as empty for about 0.5 s. The beat is now written in place.
+  The same rename pattern remains in agy's mid-turn token renewal (`AgentTokenRenewal.place`). Fix it the same way.
+- **A schema-repair turn starts before the failed turn's teardown**, so it never finds its conversation
+  (3 of 3 container repairs). Run cleanup first (`RoundExecutor.swift` `attempt`).
+- **Released work is staffed only at release.** A swarm that stops with "nothing left to do" while tasks wait
+  on a gate is never restarted. A later release then takes the project's one swarm slot, filtered to that
+  release only. The intake reads "Executing" with nothing running. Interim fix: in the execution refresh, call
+  the idempotent `staffRelease` when no live swarm admits a ready task. Show that state as unstaffed.
+- **The full audit** (five reports, census, root causes and a five-pillar plan: a reconciler, leases,
+  a typed retry policy, honest states, a journal) is outside the repo, in the sibling folder
+  `flight-deck-audits/2026-12-04-flight-control-reliability/`. It names private projects, so it stays out of git.
