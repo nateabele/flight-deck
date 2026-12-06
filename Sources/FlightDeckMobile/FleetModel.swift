@@ -1057,6 +1057,15 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
 
     @ObservationIgnored private var slashCommandCache: [UUID: (at: Date, commands: [WireSlashCommand])] = [:]
 
+    /// Sends an image the composer pasted or picked to the Mac, which writes it where tab
+    /// `session`'s agent can read it and answers the path. See `PromptImages`.
+    func uploadImage(session: UUID, image: PromptImages.Encoded) async -> Result<String, FleetRequestError> {
+        guard let connector else { return .failure(.disconnected) }
+        return await withCheckedContinuation { continuation in
+            connector.requestImageUpload(session: session, image: image) { continuation.resume(returning: $0) }
+        }
+    }
+
     /// An `infra.*` request (`extend`, `down`) and its stream, for the cloud pane. Answers
     /// exactly once, `.disconnected` when there is no Mac to ask.
     func infra(_ request: InfraRequest, progress: @escaping (String) -> Void) async -> Result<InfraOutcome, InfraRequestError> {

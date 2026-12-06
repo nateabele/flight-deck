@@ -303,6 +303,14 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// Answered with `ServerFrame.slashCommands`; reads only. A request rather than snapshot
     /// state for `newSessionOptions`'s reason: the list comes from a file, not fleet events.
     case slashCommands(session: UUID)
+    /// An image the phone's composer pasted or picked, for tab `session`: the Mac writes it
+    /// where the tab's agent can read it and answers `ServerFrame.imageSaved` with the path,
+    /// which the phone then puts in the message text. A write into the tab's own directory,
+    /// scoped like `prompt`. `data` is already encoded and bounded by the phone
+    /// (`PromptImages.encode`); the Mac refuses anything that is not an image or is larger
+    /// than `PromptImageLimits.maxBytes`. `format` is the extension the phone encoded as
+    /// (`png`, `jpeg`), a hint only: the Mac names the file from the bytes it was sent.
+    case imageUpload(session: UUID, data: Data, format: String)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -311,6 +319,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case path, offset, maxPixel
         case threadID, since, fresh
         case visualID, revision, part
+        case data, format
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -342,6 +351,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case fileRead = "file.read"
         case swarmOptions = "swarm.options"
         case slashCommands = "session.commands"
+        case imageUpload = "session.image"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -447,6 +457,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .slashCommands(let session):
             try c.encode(Op.slashCommands, forKey: .op)
             try c.encode(session, forKey: .session)
+        case .imageUpload(let session, let data, let format):
+            try c.encode(Op.imageUpload, forKey: .op)
+            try c.encode(session, forKey: .session)
+            try c.encode(data, forKey: .data)
+            try c.encode(format, forKey: .format)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -560,6 +575,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                                  intake: try c.decodeIfPresent(UUID.self, forKey: .intake))
         case .slashCommands:
             self = .slashCommands(session: try c.decode(UUID.self, forKey: .session))
+        case .imageUpload:
+            self = .imageUpload(session: try c.decode(UUID.self, forKey: .session),
+                                data: try c.decode(Data.self, forKey: .data),
+                                format: try c.decodeIfPresent(String.self, forKey: .format) ?? "")
         }
     }
 }

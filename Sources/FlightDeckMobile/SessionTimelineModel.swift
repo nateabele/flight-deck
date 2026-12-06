@@ -209,6 +209,9 @@ final class SessionTimelineModel {
     /// Where `draft` is kept between launches; `nil` keeps nothing. See `DraftStore`.
     @ObservationIgnored private let drafts: DraftStore?
 
+    /// The images going with the next message. See `ComposerImages`.
+    let images = ComposerImages()
+
     /// Bumped every time a quotation is appended, so the composer can take focus.
     ///
     /// A counter rather than a `Bool` anyone has to reset: the second Reply in a row must be
@@ -290,7 +293,7 @@ final class SessionTimelineModel {
     /// flight, or a dialog they may still answer. Only a truly idle model is eligible to be
     /// dropped and rebuilt on reopen.
     var hasOutstandingWork: Bool {
-        !outbox.entries.isEmpty || blockedPrompt != nil || answerState.call != nil
+        !outbox.entries.isEmpty || blockedPrompt != nil || answerState.call != nil || !images.isEmpty
     }
 
     @ObservationIgnored private let fleet:

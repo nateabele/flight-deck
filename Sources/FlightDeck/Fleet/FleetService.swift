@@ -85,6 +85,7 @@ final class FleetService: ObservableObject {
     /// so nothing about it is per-connection.
     private let timeline: TimelineService
     private let files: FileReadService
+    private let images: PromptImageService
     /// Receives a phone's `client.lostMessage` reports. A `var` so a test can substitute the
     /// seams that open a tab and write a file; nothing in the app reassigns it.
     var lostMessages: LostMessageService
@@ -218,6 +219,7 @@ final class FleetService: ObservableObject {
         self.socketLog = SocketLog(replicator.log)
         self.timeline = TimelineService(store: store)
         self.files = FileReadService(store: store)
+        self.images = PromptImageService(store: store)
         self.lostMessages = LostMessageService.live(store: store)
         let prompts = PromptService(store: store)
         self.prompts = prompts
@@ -1201,6 +1203,19 @@ final class FleetService: ObservableObject {
                 switch await self.timeline.slashCommands(session: session) {
                 case .success(let commands): reply(.slashCommands(cid: cid, commands))
                 case .failure(let code): reply(.err(cid: cid, code: code.code))
+                }
+            }
+        case .imageUpload(let session, let data, _):
+            // The image a phone message carries, written where the tab's agent can read it.
+            // The path goes back to the phone, which puts it in the message it then sends as
+            // an ordinary `prompt`. A `Task` for `fileRead`'s reason: the decode check and the
+            // write are off this actor.
+            Task { @MainActor in
+                switch await self.images.save(data, for: session) {
+                case .success(let path): reply(.imageSaved(cid: cid, path: path))
+                case .failure(let code):
+                    Self.logger.info("check=image_upload code=\(code.code, privacy: .public)")
+                    reply(.err(cid: cid, code: code.code))
                 }
             }
         case .accountSwitch(let session, let target):

@@ -174,6 +174,9 @@ public final class FleetConnector: @unchecked Sendable {
     /// A tab's slash commands (`session.commands`), for the composer's completion list. Same
     /// reasoning as the tables above.
     private var pendingCommands: [Int: (Result<[WireSlashCommand], FleetRequestError>) -> Void] = [:]
+    /// Images the composer is sending (`session.image`), answered with the path the Mac wrote.
+    /// Same reasoning as the tables above.
+    private var pendingImages: [Int: (Result<String, FleetRequestError>) -> Void] = [:]
     /// Outstanding `infra.*` requests, by correlation id: the stream's progress sink and its
     /// terminal completion. Same exactly-once rule and shared `cid` space as the tables above;
     /// unlike them an entry survives its `infraProgress` frames and leaves at the terminal one.
@@ -536,6 +539,20 @@ public final class FleetConnector: @unchecked Sendable {
         pendingCommands[cid] = completion
     }
 
+    /// Send an image for tab `session`, encoded by `PromptImages.encode`. Answers the absolute
+    /// path the Mac wrote it to. Same contract as `request(_:then:)`. A Mac built before the
+    /// phone could send images answers `unsupported`.
+    public func requestImageUpload(
+        session: UUID, image: PromptImages.Encoded,
+        then completion: @escaping (Result<String, FleetRequestError>) -> Void
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let winner else { return completion(.failure(.disconnected)) }
+        let cid = winner.send(FleetRequest.imageUpload(session: session, data: image.data, format: image.format))
+        guard cid != 0 else { return completion(.failure(.disconnected)) }
+        pendingImages[cid] = completion
+    }
+
     /// Send an `infra.*` request (the phone sends `down`, `extend` and `list`). `progress` hears
     /// each `infraProgress` line as it streams; `then` hears the terminal frame — exactly once,
     /// `.disconnected` synchronously when there is nothing to ask. A Mac built before the phone
@@ -683,6 +700,12 @@ public final class FleetConnector: @unchecked Sendable {
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let completion = pendingCommands.removeValue(forKey: cid) else { return }
+        completion(result)
+    }
+
+    private func resolveImage(_ cid: Int, with result: Result<String, FleetRequestError>) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let completion = pendingImages.removeValue(forKey: cid) else { return }
         completion(result)
     }
 
@@ -904,6 +927,10 @@ public final class FleetConnector: @unchecked Sendable {
             // Unsequenced, same reason as `newSessionOptions`.
             resolveCommands(cid, with: .success(commands))
             return
+        case .imageSaved(let cid, let path):
+            // Unsequenced, same reason as `newSessionOptions`.
+            resolveImage(cid, with: .success(path))
+            return
         case .recentlyClosed(let cid, let closed):
             // Unsequenced, exactly like `page` and `newSessionOptions` and for the same
             // reason — a reopen list is not fleet state and must not move the resume point.
@@ -992,6 +1019,10 @@ public final class FleetConnector: @unchecked Sendable {
             }
             if pendingCommands[cid] != nil {
                 resolveCommands(cid, with: .failure(.server(code: code)))
+                return
+            }
+            if pendingImages[cid] != nil {
+                resolveImage(cid, with: .failure(.server(code: code)))
                 return
             }
             resolve(cid, with: .failure(.server(code: code)))
@@ -1295,6 +1326,9 @@ public final class FleetConnector: @unchecked Sendable {
         let outstandingCommands = pendingCommands
         pendingCommands.removeAll()
         for completion in outstandingCommands.values { completion(.failure(.disconnected)) }
+        let outstandingImages = pendingImages
+        pendingImages.removeAll()
+        for completion in outstandingImages.values { completion(.failure(.disconnected)) }
         let outstandingInfra = pendingInfra
         pendingInfra.removeAll()
         for entry in outstandingInfra.values { entry.completion(.failure(.disconnected)) }

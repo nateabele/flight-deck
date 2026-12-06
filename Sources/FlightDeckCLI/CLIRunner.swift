@@ -826,6 +826,7 @@ final class CLIRunner {
                 return self.fail(code, repo == nil ? message : nil)
             case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
+            case .imageSaved(_, let path): self.out(path)
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))

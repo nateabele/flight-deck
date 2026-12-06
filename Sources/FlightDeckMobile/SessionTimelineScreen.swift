@@ -40,6 +40,9 @@ struct SessionTimelineScreen: View {
     /// The composer's slash commands — `FleetModel.slashCommands(session:)`, handed in for
     /// the reason `onAbortBlocked` is. Unwired, the composer offers no completions.
     var loadCommands: (UUID) async -> [WireSlashCommand] = { _ in [] }
+    /// The composer's image send — `FleetModel.uploadImage(session:image:)`, handed in for the
+    /// reason `onAbortBlocked` is. Unwired, the composer offers no image controls.
+    var uploadImage: ((UUID, PromptImages.Encoded) async -> Result<String, FleetRequestError>)?
 
     /// The session sheet (context, account, usage, account switcher) is up.
     @State private var showsInfo = false
@@ -210,7 +213,10 @@ struct SessionTimelineScreen: View {
                 // so a card that leaves without reporting cannot strand the composer gone.
                 if !(promptHidesComposer && model.blockedPrompt != nil) {
                     PromptComposer(session: session, model: model, onOpenAccounts: { showsInfo = true },
-                                   loadCommands: { await loadCommands(model.sessionID) })
+                                   loadCommands: { await loadCommands(model.sessionID) },
+                                   uploadImage: uploadImage.map { upload in
+                                       { await upload(model.sessionID, $0) }
+                                   })
                 }
             }
         }

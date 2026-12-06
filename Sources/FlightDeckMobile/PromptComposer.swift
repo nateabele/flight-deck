@@ -1,4 +1,5 @@
 import FleetKit
+import PhotosUI
 import SwiftUI
 
 /// The field at the foot of a session screen, and the outbox above it.
@@ -29,10 +30,11 @@ struct PromptComposer: View {
         Binding { model.draft } set: { model.draft = $0 }
     }
 
-    /// Taken when a quotation arrives, so the reader is typing into the space it just made
-    /// rather than hunting for the field. Never taken on an ordinary draft change: focusing a
-    /// composer on every keystroke is how a keyboard fights the person using it.
-    @FocusState private var isFocused: Bool
+    /// Bumped when a quotation arrives or a command is chosen, which puts the keyboard up, so
+    /// the reader is typing into the space it just made rather than hunting for the field.
+    /// Never bumped on an ordinary draft change: focusing a composer on every keystroke is how
+    /// a keyboard fights the person using it.
+    @State private var focusTicks = 0
 
     /// The `draft` parameter is gone with the `@State` it seeded; the offscreen render harness
     /// sets `model.draft` before building the composer, which is one fewer way for the two to
@@ -40,13 +42,23 @@ struct PromptComposer: View {
     /// `commands` seeds the list before the first load, for the render harness, which draws
     /// before a `.task` can run.
     init(session: WireSession?, model: SessionTimelineModel, onOpenAccounts: (() -> Void)? = nil,
-         loadCommands: (() async -> [WireSlashCommand])? = nil, commands: [WireSlashCommand] = []) {
+         loadCommands: (() async -> [WireSlashCommand])? = nil, commands: [WireSlashCommand] = [],
+         uploadImage: ComposerImages.Upload? = nil) {
         self.session = session
         self.model = model
         self.onOpenAccounts = onOpenAccounts
         self.loadCommands = loadCommands
+        self.uploadImage = uploadImage
         _commands = State(initialValue: commands)
     }
+
+    /// Sends an image to the Mac and answers its path there (`FleetModel.uploadImage`). Nil
+    /// where there is no Mac to send to (the render harnesses), which leaves the composer
+    /// without image controls.
+    let uploadImage: ComposerImages.Upload?
+
+    /// What the photo picker last chose; emptied as soon as it is read.
+    @State private var pickedPhotos: [PhotosPickerItem] = []
 
     /// Fetches the tab's slash commands from the Mac. Nil where there is no Mac to ask (the
     /// render harnesses), which leaves the composer without completions.
@@ -134,9 +146,14 @@ struct PromptComposer: View {
     private var unavailableReason: String? { Self.unavailable(for: session) }
 
     private var sendable: Bool {
-        Self.canSend(
-            draft: model.draft, unavailable: unavailableReason, isSending: model.outbox.isSending
+        model.images.isSettled && Self.canSend(
+            draft: message, unavailable: unavailableReason, isSending: model.outbox.isSending
         )
+    }
+
+    /// What Send types: the draft, then a line per image the Mac has saved.
+    private var message: String {
+        PromptImages.message(model.draft, paths: model.images.paths)
     }
 
     /// **A hairline and an opaque colour, not a `Material`, and the render is what settled
@@ -163,6 +180,7 @@ struct PromptComposer: View {
                     unavailableNote(reason)
                 } else {
                     if !completions.isEmpty { completionList }
+                    if !model.images.isEmpty { imageStrip }
                     field
                 }
             }
@@ -173,9 +191,23 @@ struct PromptComposer: View {
         }
         .background(Color(.systemBackground))
         .task(id: session?.agent) { await reloadCommands() }
+        .onChange(of: pickedPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            pickedPhotos = []
+            Task { @MainActor in
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self) { attach(data) }
+                }
+            }
+        }
         .onChange(of: isNamingCommand) { _, naming in
             if naming { Task { await reloadCommands() } }
         }
+    }
+
+    private func attach(_ data: Data) {
+        guard let uploadImage else { return }
+        model.images.add(data, upload: uploadImage)
     }
 
     private func reloadCommands() async {
@@ -237,12 +269,11 @@ struct PromptComposer: View {
     }
 
     /// The command into the draft, with a space after it for its arguments, and the field
-    /// keeps focus. Set twice for the reason Send clears twice: a `TextField(axis: .vertical)`
-    /// changed in the same update as a tap can go on painting its old text.
+    /// keeps focus. Set twice for the reason Send clears twice.
     private func choose(_ command: WireSlashCommand) {
         let line = SlashCommandCompletion.completing(command)
         model.draft = line
-        isFocused = true
+        focusTicks += 1
         DispatchQueue.main.async { model.draft = line }
     }
 
@@ -250,28 +281,27 @@ struct PromptComposer: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            // `axis: .vertical` so a pasted paragraph grows the field instead of scrolling a
-            // single line the writer cannot see the start of. `lineLimit` caps the growth so
-            // a long message does not push the conversation off screen entirely.
-            TextField("Message", text: draft, axis: .vertical)
-                .focused($isFocused)
-                .accessibilityIdentifier("composer-field")
-                .lineLimit(1...6)
-                .textFieldStyle(.plain)
-                .font(.body)
-                // Autocorrect and sentence capitalisation both ON, like every other iOS text
-                // field, because what gets typed here is prose to an agent, not a shell word.
-                //
-                // Both used to be off, on the reasoning that this text goes into a terminal
-                // and a capital can turn a flag like `-rf` into `-Rf`, a different command.
-                // Autocorrect came back first, and capitalisation followed: `.sentences`
-                // capitalises only the first letter of a sentence, so a flag in the middle of a
-                // message is left alone, and a lowercase start was the thing that made every
-                // message look wrong. Someone who does want a literal lowercase start can undo
-                // the capital the same way they would in Messages.
-                .textInputAutocapitalization(isNamingCommand ? .never : .sentences)
-                // Off only while a command is being named; see `isNamingCommand`.
-                .autocorrectionDisabled(isNamingCommand)
+            if uploadImage != nil { imageControls }
+            // Grows with a pasted paragraph instead of scrolling a single line the writer
+            // cannot see the start of, up to six lines, so a long message does not push the
+            // conversation off screen. Its Paste takes an image too: see `ComposerTextView`.
+            ComposerTextView(text: draft, focusTicks: focusTicks, isNamingCommand: isNamingCommand,
+                             onPasteImages: canTakeImage ? { images in images.forEach(attach) } : nil)
+                // Autocorrect and sentence capitalisation are both on, like every other iOS
+                // text field, because what gets typed here is prose to an agent, not a shell
+                // word; both are off only while a command is being named (`isNamingCommand`).
+                // `.sentences` capitalises only the first letter of a sentence, so a flag like
+                // `-rf` in the middle of a message is left alone.
+                .overlay(alignment: .topLeading) {
+                    if model.draft.isEmpty {
+                        Text("Message")
+                            .font(.body)
+                            .foregroundStyle(Color(.placeholderText))
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(
@@ -286,7 +316,7 @@ struct PromptComposer: View {
         // A quotation has just been appended. Take focus so the keyboard is up under the space
         // the quote made — `quoteTicks` and not `model.draft`, so this fires for a Reply and
         // never for typing.
-        .onChange(of: model.quoteTicks) { isFocused = true }
+        .onChange(of: model.quoteTicks) { focusTicks += 1 }
     }
 
     /// The glyph, not a worded button. This is the one control on the screen with an
@@ -298,14 +328,16 @@ struct PromptComposer: View {
             if let onOpenAccounts, SessionInfoStyle.opensAccountSheet(model.draft, agent: session?.agent) {
                 onOpenAccounts()
             } else {
-                model.send(model.draft)
+                model.send(message)
+                model.images.clear()
             }
             model.draft = ""
             // And again on the next turn of the run loop, which is not redundant.
             //
-            // `TextField(axis: .vertical)` is UITextView-backed, and clearing its binding in
-            // the same update cycle as the tap — while the field still holds focus — leaves
-            // the view painting the OLD text over the new, empty state. The state itself is
+            // When the field was a `TextField(axis: .vertical)` (UITextView-backed), clearing
+            // its binding in the same update cycle as the tap — while the field still held
+            // focus — left the view painting the OLD text over the new, empty state. The
+            // second clear is kept for `ComposerTextView`, which costs nothing. The state itself is
             // correct; only the pixels are wrong, which is a genuinely confusing bug to look
             // at because the message did send.
             //
@@ -349,7 +381,8 @@ struct PromptComposer: View {
 
     private var sendHint: String {
         if model.outbox.isSending { return "Waiting for your Mac to confirm the last message" }
-        return model.draft.isEmpty ? "Type a message first" : "Sends this message to the agent"
+        if !model.images.isSettled { return "Waiting for the images to reach your Mac" }
+        return message.isEmpty ? "Type a message first" : "Sends this message to the agent"
     }
 
     /// Why there is no field. A sentence rather than a disabled field, because a field that
@@ -365,6 +398,98 @@ struct PromptComposer: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Images
+
+    /// Whether a pasted image would be taken: there is a Mac to send it to and room for it.
+    /// When not, the field's Paste is text only.
+    private var canTakeImage: Bool { uploadImage != nil && model.images.remaining > 0 }
+
+    /// The photo picker. Pasting needs no control of its own: the field's own Paste takes an
+    /// image (`ComposerTextView`).
+    private var imageControls: some View {
+        PhotosPicker(selection: $pickedPhotos, maxSelectionCount: max(1, model.images.remaining),
+                     matching: .images) {
+            Image(systemName: "photo.on.rectangle")
+                .font(.title3)
+                .frame(width: 36, height: 40)
+                .contentShape(Rectangle())
+        }
+        .disabled(model.images.remaining == 0)
+        .accessibilityLabel("Add photo")
+        .accessibilityIdentifier("composer-photo")
+    }
+
+    /// The images going with the message, each with its state and a way to take it out.
+    private var imageStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(model.images.items) { item in imageTile(item) }
+                }
+                .padding(.top, 6)
+                .padding(.trailing, 6)
+            }
+            // The first reason only: the tiles that failed carry the retry, and one sentence
+            // says what went wrong without a list of the same sentence.
+            if let reason = model.images.items.lazy.compactMap({ item -> String? in
+                if case .failed(let reason) = item.state { reason } else { nil }
+            }).first {
+                Label(reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityIdentifier("composer-images")
+    }
+
+    private func imageTile(_ item: ComposerImages.Item) -> some View {
+        let failure: String? = if case .failed(let reason) = item.state { reason } else { nil }
+        return ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+            if let thumbnail = item.thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(item.state == .uploading ? 0.5 : 1)
+            }
+            if item.state == .uploading {
+                ProgressView()
+            } else if failure != nil {
+                Button {
+                    if let uploadImage { model.images.retry(item.id, upload: uploadImage) }
+                } label: {
+                    Image(systemName: "exclamationmark.arrow.circlepath")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white, .orange)
+                        .frame(width: 56, height: 56)
+                        .background(Color.black.opacity(0.35))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Retry image")
+                .accessibilityHint(failure ?? "")
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            Button {
+                model.images.remove(item.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color(.darkGray))
+                    .font(.body)
+            }
+            .buttonStyle(.plain)
+            .offset(x: 6, y: -6)
+            .accessibilityLabel("Remove image")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(failure.map { "Image, not sent: \($0)" } ?? (item.state == .uploading ? "Image, sending" : "Image"))
     }
 
     // MARK: The outbox
