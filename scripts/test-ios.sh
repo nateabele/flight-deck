@@ -28,9 +28,11 @@ cd "$(dirname "$0")/.."
 #
 # Newest iPhone type available, with no runtime pinned so simctl picks the newest one that
 # supports it. The tests are model- and OS-independent — nothing here reads a screen size.
+# `awk 'NR == 1'` and not `head -1`: head exits after one line, and under `pipefail` the
+# SIGPIPE that sed then gets writing the rest of the list ends the script with 141, silently.
 DEVICE_TYPE=$(xcrun simctl list devicetypes \
   | sed -n 's/^iPhone .*(\(com\.apple\.CoreSimulator\.SimDeviceType\.[^)]*\))$/\1/p' \
-  | head -1)
+  | awk 'NR == 1')
 [ -n "$DEVICE_TYPE" ] || {
   echo "error: no iPhone simulator device type found. Install an iOS platform:" >&2
   echo "       xcodebuild -downloadPlatform iOS" >&2
