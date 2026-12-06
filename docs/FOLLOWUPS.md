@@ -5165,3 +5165,24 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 - **The full audit** (five reports, census, root causes and a five-pillar plan: a reconciler, leases,
   a typed retry policy, honest states, a journal) is outside the repo, in the sibling folder
   `flight-deck-audits/2026-12-04-flight-control-reliability/`. It names private projects, so it stays out of git.
+
+## Phone image paste and the GitX pipe leak (2026-12-05)
+
+- **The slash-command list lifts the composer about 135 pt above the keyboard** (user screenshot
+  `.flightdeck/phone-images/20261205-193639-bcd2fd.jpg`). Suspect: `ComposerTextView.updateUIView`
+  turns autocorrection off while a command is named and calls `reloadInputViews()`. That removes the
+  QuickType bar, but SwiftUI's keyboard safe area keeps the taller frame. The 'Phone Commands' tab is
+  reproducing it with a UI-test harness case and owns the fix.
+- **Paste on a real device is not covered by an automated test.** The unit tests drive
+  `ImagePastingTextView.paste(_:)` with a named pasteboard, and the UI tests type into the field.
+  The long-press menu, ⌘V from a hardware keyboard and live growth to six lines were checked only by hand.
+- **The full iOS suite was not run** for this change. Only `ComposerImagesTests`, `PromptComposerTests`,
+  `PromptArrivalUITests` and `PromptKeyboardUITests` were run.
+- **`ThreadRunnerTests.testStopTurnEndsOnlyThatThreadsTurnAndItIsNotRequeued` is flaky under load.**
+  It failed once in the full logic lane (2,672 passed): the thread was still `.answering` just after the
+  stopped turn's `endedAt` was set. It then passed 3 of 3 runs alone. The test waits on `endedAt` but asserts
+  the thread status, which is written after it. Wait on both, or write them in one transaction.
+- **GitX leaked about 2,900 pipes** and used up the kernel's pipe memory (new pipes got 512 bytes).
+  That stalled every `xcodebuild` at CreateBuildDescription until GitX quit. A 'Pipe Leak' tab is fixing
+  it in `~/Projects/OpenSource/gitx` on a branch and writes `docs/pipe-leak-analysis.md` there.
+  Nothing goes upstream unless asked. Read its result. Until it is fixed, do not leave GitX open for days.
