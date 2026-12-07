@@ -91,7 +91,10 @@ public struct LockTable: Equatable, Sendable {
             var entry: LockEntry
             if let i = idx {
                 entry = entries[i]
-                entry.mode = mode; entry.holder = holder; entry.touchedAt = at; entry.sawDirty = false; entry.byHand = byHand
+                // A hand lock stays a hand lock, and a retake never weakens its mode.
+                if !(entry.byHand && entry.mode == .exclusive) { entry.mode = mode }
+                entry.holder = holder; entry.touchedAt = at; entry.sawDirty = false
+                entry.byHand = entry.byHand || byHand
                 entries[i] = entry
             } else {
                 entry = LockEntry(resource: r, mode: mode, holder: holder, since: at, touchedAt: at, sawDirty: false, byHand: byHand)
@@ -110,20 +113,33 @@ public struct LockTable: Equatable, Sendable {
         remove { $0.holder.task == task }
     }
 
+    /// Moves every entry of `old` to `holder`. Where `holder` already holds the same resource the two
+    /// merge into one: stronger mode, byHand if either, earlier `since`, later `touchedAt`, sawDirty if
+    /// either. Returns how many entries moved or merged; carrying to the same session moves none.
     public mutating func carry(from old: UUID, to holder: LockHolder) -> Int {
-        var moved = 0
-        var result: [LockEntry] = []
-        for var e in entries {
-            if e.holder.session == old {
-                moved += 1
-                if result.contains(where: { $0.resource == e.resource && $0.holder.session == holder.session })
-                    || entries.contains(where: { $0.resource == e.resource && $0.holder.session == holder.session }) { continue }
-                e.holder = holder
+        guard old != holder.session else { return 0 }
+        let incoming = entries.filter { $0.holder.session == old }
+        var result = entries.filter { $0.holder.session != old }
+        for var e in incoming {
+            e.holder = holder
+            if let i = result.firstIndex(where: { $0.resource == e.resource && $0.holder.session == holder.session }) {
+                result[i] = Self.merged(result[i], e)
+            } else {
+                result.append(e)
             }
-            result.append(e)
         }
         entries = result
-        return moved
+        return incoming.count
+    }
+
+    private static func merged(_ x: LockEntry, _ y: LockEntry) -> LockEntry {
+        var m = x
+        if y.mode == .exclusive { m.mode = .exclusive }
+        m.byHand = x.byHand || y.byHand
+        m.since = min(x.since, y.since)
+        m.touchedAt = max(x.touchedAt, y.touchedAt)
+        m.sawDirty = x.sawDirty || y.sawDirty
+        return m
     }
 
     /// Marks dirty paths seen; drops clean ones by the 120 s rule. Skips byHand entries, globs and tokens.

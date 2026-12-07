@@ -41,4 +41,24 @@ final class LockWaitsTests: XCTestCase {
         w.clear(b.session)
         XCTAssertNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0))
     }
+
+    func testWaitingOnANonWaitingThirdAgentIsSafe() {
+        var t = LockTable()
+        _ = t.take(["a"], mode: .exclusive, by: a, byHand: false, at: t0)
+        _ = t.take(["b"], mode: .exclusive, by: b, byHand: false, at: t0)
+        _ = t.take(["c"], mode: .exclusive, by: c, byHand: false, at: t0)
+        var w = LockWaits()
+        w.wait(b.session, on: ["c"], until: t0.addingTimeInterval(90))
+        XCTAssertNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0))
+    }
+
+    func testAMultiPathWaitWhereOnePathIsTheCallersIsRefused() {
+        var t = LockTable()
+        _ = t.take(["a"], mode: .exclusive, by: a, byHand: false, at: t0)
+        _ = t.take(["b"], mode: .exclusive, by: b, byHand: false, at: t0)
+        _ = t.take(["c"], mode: .exclusive, by: c, byHand: false, at: t0)
+        var w = LockWaits()
+        w.wait(b.session, on: ["c", "a"], until: t0.addingTimeInterval(90))
+        XCTAssertEqual(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
+    }
 }

@@ -118,4 +118,54 @@ final class LockTableTests: XCTestCase {
         XCTAssertFalse(t.entries.contains { $0.holder.session == a.session })
         XCTAssertEqual(t.entries.filter { $0.holder.session == c.session }.count, 2)
     }
+
+    func testARetakeKeepsAHandLockAHandLockAndItsMode() {
+        var t = LockTable()
+        _ = t.take(["a.swift"], mode: .exclusive, by: a, byHand: true, at: t0)
+        _ = t.take(["a.swift"], mode: .shared, by: a, byHand: false, at: t0.addingTimeInterval(1))
+        XCTAssertTrue(t.entries[0].byHand)
+        XCTAssertEqual(t.entries[0].mode, .exclusive)
+        XCTAssertTrue(t.settle(dirty: [], at: t0.addingTimeInterval(10_000)).isEmpty)
+    }
+
+    func testASameTaskTakeoverKeepsAHandLock() {
+        var t = LockTable()
+        let c = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")
+        _ = t.take(["a.swift"], mode: .exclusive, by: a, byHand: true, at: t0)
+        _ = t.take(["a.swift"], mode: .shared, by: c, byHand: false, at: t0.addingTimeInterval(1))
+        XCTAssertEqual(t.entries.count, 1)
+        XCTAssertEqual(t.entries[0].holder.session, c.session)
+        XCTAssertTrue(t.entries[0].byHand)
+        XCTAssertEqual(t.entries[0].mode, .exclusive)
+    }
+
+    func testCarryMergesWhenTheNewHolderAlreadyHoldsIt() {
+        let c = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")
+        var u = LockTable([
+            LockEntry(resource: "a.swift", mode: .shared, holder: a, since: t0.addingTimeInterval(10), touchedAt: t0.addingTimeInterval(30), sawDirty: true, byHand: true),
+            LockEntry(resource: "a.swift", mode: .exclusive, holder: c, since: t0.addingTimeInterval(20), touchedAt: t0.addingTimeInterval(25), sawDirty: false, byHand: false),
+            LockEntry(resource: "b.swift", mode: .exclusive, holder: a, since: t0, touchedAt: t0, sawDirty: false, byHand: false)])
+        XCTAssertEqual(u.carry(from: a.session, to: c), 2)
+        XCTAssertEqual(u.entries.count, 2)
+        let m = u.entries.first { $0.resource == "a.swift" }!
+        XCTAssertEqual(m.holder.session, c.session)
+        XCTAssertEqual(m.mode, .exclusive)
+        XCTAssertTrue(m.byHand)
+        XCTAssertTrue(m.sawDirty)
+        XCTAssertEqual(m.since, t0.addingTimeInterval(10))
+        XCTAssertEqual(m.touchedAt, t0.addingTimeInterval(30))
+        XCTAssertEqual(u.carry(from: c.session, to: c), 0)
+    }
+
+    func testAMixedTakeWithAThirdPartyBlockerChangesNothing() {
+        let third = LockHolder(session: UUID(), agentName: "RedFox", task: "t3", lane: "main")
+        var t = LockTable()
+        let c = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")
+        _ = t.take(["moved.swift"], mode: .exclusive, by: a, byHand: false, at: t0)
+        _ = t.take(["theirs.swift"], mode: .exclusive, by: third, byHand: false, at: t0)
+        let before = t
+        guard case .held(let held) = t.take(["moved.swift", "free.swift", "theirs.swift"], mode: .exclusive, by: c, byHand: false, at: t0.addingTimeInterval(5)) else { return XCTFail("expected held") }
+        XCTAssertEqual(held.map(\.resource), ["theirs.swift"])
+        XCTAssertEqual(t, before)
+    }
 }
