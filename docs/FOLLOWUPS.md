@@ -5189,3 +5189,25 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   That stalled every `xcodebuild` at CreateBuildDescription until GitX quit. A 'Pipe Leak' tab is fixing
   it in `~/Projects/OpenSource/gitx` on a branch and writes `docs/pipe-leak-analysis.md` there.
   Nothing goes upstream unless asked. Read its result. Until it is fixed, do not leave GitX open for days.
+
+## Flight Control parallel intakes, phase 1 (2026-12-07)
+
+Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the integrator, the coordinator) are in
+`docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`. Each needs its own plan.
+
+- **Turning a project on while its Turn Off still runs** leaves it on but unwatched until the app relaunches
+  (`FlightControlDisable.run` flips the setting first and calls `stopObserving` last). Keep a per-project
+  "turning off" mark that Turn On waits for, or re-check the setting before `stopObserving`.
+- **A swarm paused by hand before Turn Off comes back running** after Turn On.
+- **`swarm.start` and the launch sheet do not re-check Flight Control at launch.** Only the reconciler does.
+- **A full cap or pool reads "Starting" with no time limit.** It is a stated reason, so it is never Unstaffed.
+- **The reconciler's cost is not measured.** Every controller tick (5 s a live swarm) triggers a pass, and a pass
+  resolves membership about three times. Measure it live with several intakes and a large graph.
+- **Claims can be lost if the app quits during a relaunch's adoption.** `SwarmService.launch` persists without the
+  stopped record before `adopt(from:)` ends. The intake then reads Stalled after 10 minutes; nothing reclaims.
+- **Stopped swarm records are never pruned**, one for each intake ever run, and each tick rewrites `swarms.json`.
+- **An adopted agent can lease a different account in its pool** than the one its tab runs on.
+- **An archived intake's swarm is titled "Ready tasks" on the phone**; the Mac does not send archived titles.
+- **The Mac header no longer shows a stopped swarm's banner.** It lists live swarms only.
+- **The Flight Control UI test could not run.** The UI-test Mac had a Dropbox sign-in window and a Tailscale
+  password prompt over the launch sheet, and master failed the same way. Its new restart assertion is only built.
