@@ -182,7 +182,7 @@ final class SwarmStartRunnerTests: XCTestCase {
         code = nil
         let s = FakeTransport()
         run("swarm", "stop", "app", transport: s)
-        guard case .cmd(let stopCid, .swarmStop(project)) = s.sent.last else { return XCTFail("\(s.sent)") }
+        guard case .cmd(let stopCid, .swarmStop(project, nil)) = s.sent.last else { return XCTFail("\(s.sent)") }
         s.push(.ack(cid: stopCid))
         XCTAssertEqual(code, 0)
     }

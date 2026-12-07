@@ -37,7 +37,8 @@ enum FleetProjection {
                 // The cache, never `IntakeService`: see `SessionStore.intakeSummaries` for why
                 // the oracle must read exactly what the store last recorded.
                 intakes: store.intakeSummaries[$0.id] ?? nil,
-                swarm: store.swarmSummaries[$0.id] ?? nil,
+                swarm: store.legacySwarm($0.id),
+                swarms: store.swarmSummaries[$0.id] ?? [],
                 subagentTrees: store.subagentTrees,
                 openPromptAgents: store.openPromptAgents,
                 openPromptOffers: store.openPromptOffers,
@@ -55,6 +56,9 @@ enum FleetProjection {
         planGates: PlanGateService? = nil, allowsBlockedAbort: Bool = false,
         intakes: [WireIntakeSummary]? = nil,
         swarm: WireSwarm? = nil,
+        // `[]`, not nil, for a project with no swarms: a `projectAdded` must match the snapshot,
+        // which reads an absent cache entry as no swarms.
+        swarms: [WireSwarm] = [],
         subagentTrees: [UUID: SubagentTree] = [:],
         openPromptAgents: [UUID: String] = [:],
         openPromptOffers: [UUID: OpenPrompt] = [:],
@@ -83,6 +87,7 @@ enum FleetProjection {
             },
             intakes: intakes,
             swarm: swarm,
+            swarms: swarms,
             canCreateIntake: true
         )
     }

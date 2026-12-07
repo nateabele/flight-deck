@@ -727,6 +727,7 @@ final class FleetService: ObservableObject {
     nonisolated static func requiredCapability(for event: FleetEvent) -> String? {
         if case .projectIntakes = event { return FleetCapability.flightControl }
         if case .projectSwarm = event { return FleetCapability.swarm }
+        if case .projectSwarms = event { return FleetCapability.swarms }
         if case .sessionCloudChanged = event { return FleetCapability.cloud }
         if case .sessionMovingChanged = event { return FleetCapability.moving }
         if case .hostChanged = event { return FleetCapability.hosts }
@@ -1795,6 +1796,22 @@ final class FleetService: ObservableObject {
         }
     }
 
+    /// `swarm.pause/resume/stop`: with a swarm id, that one swarm, refused as `no_swarm` unless it
+    /// is one of `project`'s; without one, every live swarm in the project (an older phone's form).
+    /// The refusal code, or nil once it is done.
+    private func swarmControl(
+        _ project: UUID, _ swarm: UUID?,
+        one: (SwarmService, UUID) -> Bool, all: (SwarmService, String) -> Bool
+    ) -> String? {
+        guard let path = store.projectPath(project) else { return "unknown_project" }
+        guard let service = store.swarmServiceIfBuilt else { return "no_swarm" }
+        guard let swarm else { return all(service, path) ? nil : "no_swarm" }
+        guard service.records(forProject: path).contains(where: { $0.id == swarm }), one(service, swarm) else {
+            return "no_swarm"
+        }
+        return nil
+    }
+
     private func apply(
         _ command: FleetCommand, from client: FleetAttachment, cid: Int
     ) -> ServerFrame {
@@ -1971,19 +1988,22 @@ final class FleetService: ObservableObject {
             // Routed to `handleCommand`'s own arm before `apply` is ever reached.
             assertionFailure("project.flightControl is answered by handleCommand")
             return .err(cid: cid, code: "unhandled")
-        case .swarmPause(let project):
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.swarmServiceIfBuilt?.pause(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
-        case .swarmResume(let project):
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.swarmServiceIfBuilt?.resume(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
+        case .swarmPause(let project, let swarm):
+            if let code = swarmControl(project, swarm, one: { $0.pause(swarm: $1) }, all: { $0.pause(project: $1) }) {
+                return .err(cid: cid, code: code)
+            }
+        case .swarmResume(let project, let swarm):
+            if let code = swarmControl(project, swarm, one: { $0.resume(swarm: $1) }, all: { $0.resume(project: $1) }) {
+                return .err(cid: cid, code: code)
+            }
         case .swarmStart:
             // Routed to `handleCommand`'s own arm before `apply` is ever reached.
             assertionFailure("swarm.start is answered by handleCommand")
             return .err(cid: cid, code: "unhandled")
-        case .swarmStop(let project):
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.swarmServiceIfBuilt?.stop(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
+        case .swarmStop(let project, let swarm):
+            if let code = swarmControl(project, swarm, one: { $0.stop(swarm: $1) }, all: { $0.stop(project: $1) }) {
+                return .err(cid: cid, code: code)
+            }
         case .handoffConfirm(let id):
             guard store.swarmServiceIfBuilt?.confirmHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
         case .handoffDecline(let id):

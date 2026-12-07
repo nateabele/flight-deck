@@ -449,9 +449,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
 
     /// Pause or resume project `project`'s swarm (L3-S §8). Idempotent by state, so no token.
     /// Sent only for a project whose snapshot carries `swarm`, which an older Mac never sends —
-    /// an unknown `op` would end the socket.
-    case swarmPause(project: UUID)
-    case swarmResume(project: UUID)
+    /// an unknown `op` would end the socket. `swarm` names one of the project's swarms (a
+    /// `WireSwarm.id`, `no_swarm` when it is not in that project); nil, and absent on the wire,
+    /// means every live swarm in the project, which is all an older phone can send.
+    case swarmPause(project: UUID, swarm: UUID? = nil)
+    case swarmResume(project: UUID, swarm: UUID? = nil)
     /// Starts project `project`'s swarm as the launch sheet's Launch button does (`swarm.start`):
     /// `intake` limits it to that released intake's tasks (nil: every ready task), `cap` and
     /// `poolCaps` are the sheet's steppers, each defaulting to what the sheet opens with when
@@ -462,7 +464,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     case swarmStart(project: UUID, token: UUID, intake: UUID?, cap: Int?, poolCaps: [String: Int]?)
     /// Stops project `project`'s swarm, as the launch sheet's and the menu's Stop Swarm do
     /// (`swarm.stop`). Idempotent by state, so no token; `no_swarm` when the project never had one.
-    case swarmStop(project: UUID)
+    /// `swarm` as `swarmPause`'s.
+    case swarmStop(project: UUID, swarm: UUID? = nil)
     /// Confirm or decline a pending hand-off on session `id` (L3-U's driver decides; L3-S routes).
     case handoffConfirm(id: UUID)
     case handoffDecline(id: UUID)
@@ -494,7 +497,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case fields, other
         case model, effort, worktree
         case voice
-        case intake, cap, poolCaps
+        case intake, cap, poolCaps, swarm
         case enabled, stop
     }
 
@@ -768,10 +771,12 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.setFlightControl, forKey: .op)
             try c.encode(project, forKey: .project)
             try c.encode(enabled, forKey: .enabled)
-        case .swarmPause(let project):
+        case .swarmPause(let project, let swarm):
             try c.encode(Op.swarmPause, forKey: .op); try c.encode(project, forKey: .project)
-        case .swarmResume(let project):
+            try c.encodeIfPresent(swarm, forKey: .swarm)
+        case .swarmResume(let project, let swarm):
             try c.encode(Op.swarmResume, forKey: .op); try c.encode(project, forKey: .project)
+            try c.encodeIfPresent(swarm, forKey: .swarm)
         case .swarmStart(let project, let token, let intake, let cap, let poolCaps):
             try c.encode(Op.swarmStart, forKey: .op)
             try c.encode(project, forKey: .project)
@@ -780,8 +785,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encodeIfPresent(intake, forKey: .intake)
             try c.encodeIfPresent(cap, forKey: .cap)
             try c.encodeIfPresent(poolCaps, forKey: .poolCaps)
-        case .swarmStop(let project):
+        case .swarmStop(let project, let swarm):
             try c.encode(Op.swarmStop, forKey: .op); try c.encode(project, forKey: .project)
+            try c.encodeIfPresent(swarm, forKey: .swarm)
         case .handoffConfirm(let id):
             try c.encode(Op.handoffConfirm, forKey: .op); try c.encode(id, forKey: .id)
         case .handoffDecline(let id):
@@ -1053,8 +1059,12 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case .setFlightControl:
             self = .setFlightControl(project: try c.decode(UUID.self, forKey: .project),
                                      enabled: try c.decode(Bool.self, forKey: .enabled))
-        case .swarmPause: self = .swarmPause(project: try c.decode(UUID.self, forKey: .project))
-        case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))
+        case .swarmPause:
+            self = .swarmPause(project: try c.decode(UUID.self, forKey: .project),
+                               swarm: try c.decodeIfPresent(UUID.self, forKey: .swarm))
+        case .swarmResume:
+            self = .swarmResume(project: try c.decode(UUID.self, forKey: .project),
+                                swarm: try c.decodeIfPresent(UUID.self, forKey: .swarm))
         case .swarmStart:
             self = .swarmStart(
                 project: try c.decode(UUID.self, forKey: .project),
@@ -1063,7 +1073,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 cap: try c.decodeIfPresent(Int.self, forKey: .cap),
                 poolCaps: try c.decodeIfPresent([String: Int].self, forKey: .poolCaps)
             )
-        case .swarmStop: self = .swarmStop(project: try c.decode(UUID.self, forKey: .project))
+        case .swarmStop:
+            self = .swarmStop(project: try c.decode(UUID.self, forKey: .project),
+                              swarm: try c.decodeIfPresent(UUID.self, forKey: .swarm))
         case .handoffConfirm: self = .handoffConfirm(id: try c.decode(UUID.self, forKey: .id))
         case .handoffDecline: self = .handoffDecline(id: try c.decode(UUID.self, forKey: .id))
         case .reportLostMessage:

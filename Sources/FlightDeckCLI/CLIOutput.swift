@@ -178,7 +178,7 @@ enum CLIOutput {
              .sessionMovingChanged(let id, _):
             return id
         case .projectAdded, .projectRemoved, .projectCollapsed, .projectsReordered,
-             .sessionsReordered, .projectIntakes, .projectSwarm, .hostChanged:
+             .sessionsReordered, .projectIntakes, .projectSwarm, .projectSwarms, .hostChanged:
             return nil
         }
     }

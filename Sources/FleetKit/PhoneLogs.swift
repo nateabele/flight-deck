@@ -195,6 +195,11 @@ public enum FleetCapability {
     /// This peer decodes the `project.swarm` event (L3-S). Withheld from peers without it.
     public static let swarm = "swarm"
 
+    /// This peer decodes the `project.swarms` event, a project's every swarm as a list, and may
+    /// name a swarm on `swarm.pause/resume/stop`. Withheld from peers without it; they keep
+    /// getting `project.swarm`, the list summed into one.
+    public static let swarms = "swarms"
+
     /// This peer decodes `ServerFrame.caughtUp`, the frame that ends a resume's replay. A
     /// claim about decoding, like `flightControl`: the Mac sends it to no peer without this.
     public static let caughtUp = "caughtUp"
@@ -222,5 +227,5 @@ public enum FleetCapability {
     /// what is actually being advertised: a phone whose app forgot to install a log provider
     /// still answers, with `unhandled`, which is a refusal the Mac can print rather than a
     /// request that never comes back.
-    public static let supported = [logs, flightControl, swarm, caughtUp, cloud, hosts, namedPaths, moving]
+    public static let supported = [logs, flightControl, swarm, swarms, caughtUp, cloud, hosts, namedPaths, moving]
 }

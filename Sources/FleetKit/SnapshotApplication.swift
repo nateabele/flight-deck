@@ -32,6 +32,10 @@ extension FleetSnapshot {
             guard let p = projects.firstIndex(where: { $0.id == id }) else { return }
             projects[p].swarm = swarm
 
+        case .projectSwarms(let id, let swarms):
+            guard let p = projects.firstIndex(where: { $0.id == id }) else { return }
+            projects[p].swarms = swarms
+
         case .sessionAdded(let session, let project, let at):
             guard let p = projects.firstIndex(where: { $0.id == project }) else { return }
             guard !projects[p].sessions.contains(where: { $0.id == session.id }) else { return }

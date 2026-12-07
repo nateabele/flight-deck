@@ -1494,6 +1494,80 @@ extension FleetServiceTests {
     }
 }
 
+// MARK: - Swarm ids on swarm.pause / resume / stop
+
+extension FleetServiceTests {
+    /// A project with two idle intake swarms (restored from disk, so no launch runs), served over
+    /// the local socket. Returns the rig, the project id and the two swarm ids, oldest first.
+    private func standUpTwoSwarms() async throws -> (SwarmRig, SwarmService, UUID, UUID, UUID, String) {
+        let rig = SwarmRig()
+        let first = rig.record(cap: 2, filter: .intake(id: UUID(), tasks: []), state: .idle)
+        var second = rig.record(cap: 3, filter: .intake(id: UUID(), tasks: []), state: .idle)
+        second.createdAt = first.createdAt.addingTimeInterval(1)
+        rig.store.save([first, second])
+        let store = SessionStore(provider: nil, persistence: nil)
+        let session = store.newSession(in: rig.projectURL)
+        let repo = store.repos.first { $0.sessions.contains { $0.id == session.id } }!.id
+        let swarms = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil,
+                                  host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
+        swarms.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
+                                                allocator: rig.allocator, capacity: rig.capacity)
+        store.useSwarmService(swarms)
+        await swarms.settle()
+        let harness = FleetTestHarness(store: store)
+        self.harness = harness
+        self.service = harness.service
+        let path = "/tmp/fdsw-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: path))
+        return (rig, swarms, repo, first.id, second.id, path)
+    }
+
+    /// Sends one command over a fresh local client and returns its reply.
+    private func reply(to command: FleetCommand, at path: String) async -> ServerFrame? {
+        let client = FleetClient(localCaller: nil)
+        self.client = client
+        var answer: ServerFrame?
+        let ready = expectation(description: "snapshot"), replied = expectation(description: "reply")
+        client.onFrame = { frame in
+            if case .snapshot = frame { ready.fulfill() }
+            if frame.correlationID != nil { answer = frame; replied.fulfill() }
+        }
+        client.connect(toLocal: path, lastSeq: 0)
+        await fulfillment(of: [ready], timeout: 5)
+        let cid = client.send(command)
+        await fulfillment(of: [replied], timeout: 5)
+        XCTAssertEqual(answer?.correlationID, cid)
+        return answer
+    }
+
+    func testASwarmPauseWithAnIdPausesOnlyThatSwarm() async throws {
+        let (_, swarms, repo, first, second, path) = try await standUpTwoSwarms()
+        let answer = await reply(to: .swarmPause(project: repo, swarm: second), at: path)
+        guard case .ack = answer else { return XCTFail("expected an ack, got \(String(describing: answer))") }
+        XCTAssertEqual(swarms.record(id: second)?.state, .paused)
+        XCTAssertEqual(swarms.record(id: first)?.state, .idle, "the other swarm is left alone")
+    }
+
+    func testASwarmPauseWithoutAnIdPausesEverySwarm() async throws {
+        let (_, swarms, repo, first, second, path) = try await standUpTwoSwarms()
+        let answer = await reply(to: .swarmPause(project: repo), at: path)
+        guard case .ack = answer else { return XCTFail("expected an ack, got \(String(describing: answer))") }
+        XCTAssertEqual(swarms.record(id: first)?.state, .paused)
+        XCTAssertEqual(swarms.record(id: second)?.state, .paused)
+    }
+
+    func testASwarmIdFromAnotherProjectIsRefused() async throws {
+        let (_, swarms, _, first, _, path) = try await standUpTwoSwarms()
+        let store = try XCTUnwrap(harness?.store)
+        let other = store.newSession(in: URL(fileURLWithPath: "/w/elsewhere", isDirectory: true))
+        let otherRepo = try XCTUnwrap(store.repos.first { $0.sessions.contains { $0.id == other.id } }?.id)
+        let answer = await reply(to: .swarmPause(project: otherRepo, swarm: first), at: path)
+        guard case .err(_, let code, _) = answer else { return XCTFail("expected a refusal, got \(String(describing: answer))") }
+        XCTAssertEqual(code, "no_swarm")
+        XCTAssertEqual(swarms.record(id: first)?.state, .idle)
+    }
+}
+
 /// Written from the teleport worktree seam, which runs off the main actor.
 private final class Counter: @unchecked Sendable { var value = 0 }
 

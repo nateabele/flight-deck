@@ -3341,22 +3341,46 @@ final class SessionStore: ObservableObject {
 
     /// The swarm summaries last RECORDED on the fleet wire, per project — the `intakeSummaries`
     /// rule: `FleetProjection` reads this cache, never the service, so a swarm change that reached
-    /// the projection without an event cannot exist.
-    private(set) var swarmSummaries: [Repo.ID: WireSwarm?] = [:]
+    /// the projection without an event cannot exist. Each project's live swarms, oldest first.
+    private(set) var swarmSummaries: [Repo.ID: [WireSwarm]] = [:]
+    /// The project line (`SwarmAnnotations.projectSummary`) last recorded with each list: the summary
+    /// `SwarmWireProjection.legacy` puts on an older phone's `project.swarm`.
+    private(set) var swarmProjectSummaries: [Repo.ID: String] = [:]
     private var swarmSummariesStarted = false
     private var swarmRefreshScheduled = false
 
+    /// An older phone's `project.swarm`, as recorded: the list summed under its recorded line.
+    func legacySwarm(_ repo: Repo.ID) -> WireSwarm? {
+        SwarmWireProjection.legacy(swarmSummaries[repo] ?? [], summary: swarmProjectSummaries[repo] ?? "")
+    }
+
     func refreshSwarmSummaries() {
-        var next: [Repo.ID: WireSwarm?] = [:]
+        var next: [Repo.ID: [WireSwarm]] = [:]
+        var lines: [Repo.ID: String] = [:]
         for repo in repos {
-            next[repo.id] = swarmServiceStorage.flatMap { service in
-                service.record(forProject: repo.url.path).flatMap {
-                    SwarmWireProjection.wire($0, service: service, eta: { self.etaCoordinator.snapshots[$0] })
-                }
+            guard let service = swarmServiceStorage else { next[repo.id] = []; continue }
+            var wired: [WireSwarm] = []
+            var headers: [(record: SwarmRecord, header: SwarmHeaderSummary)] = []
+            for record in service.liveRecords(forProject: repo.url.path) {
+                guard let wire = SwarmWireProjection.wire(record, service: service, eta: { self.etaCoordinator.snapshots[$0] }),
+                      let header = service.summary(swarm: record.id) else { continue }
+                wired.append(wire)
+                headers.append((record, header))
             }
+            next[repo.id] = wired
+            lines[repo.id] = SwarmAnnotations.projectSummary(headers)
         }
-        let events = SwarmWireProjection.changes(from: swarmSummaries, to: next)
+        var legacy: [Repo.ID: WireSwarm?] = [:]
+        for (id, list) in next { legacy[id] = SwarmWireProjection.legacy(list, summary: lines[id] ?? "") }
+        var events = SwarmWireProjection.changes(from: swarmSummaries, to: next, legacy: legacy)
+        // Several swarms whose caps moved and nothing else: the list is unchanged, but the summed
+        // line an older phone shows is not.
+        for id in next.keys.sorted(by: { $0.uuidString < $1.uuidString }) where next[id] == (swarmSummaries[id] ?? []) {
+            let after = legacy[id] ?? nil
+            if after != legacySwarm(id) { events.append(.projectSwarm(project: id, swarm: after)) }
+        }
         swarmSummaries = next
+        swarmProjectSummaries = lines
         emit(events)
     }
 

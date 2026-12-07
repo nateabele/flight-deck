@@ -86,6 +86,15 @@ enum SwarmAnnotations {
         return SwarmHeaderSummary(text: parts.joined(separator: " · "), banner: record.banner, state: record.state,
                                   needsSegment: needsSegment)
     }
+
+    /// The project's line for all its swarms: one swarm's own header text, or "2 swarms · 7/12 agents"
+    /// (active agents over the summed caps) for several. Empty for none.
+    static func projectSummary(_ headers: [(record: SwarmRecord, header: SwarmHeaderSummary)]) -> String {
+        guard headers.count > 1 else { return headers.first?.header.text ?? "" }
+        let active = headers.reduce(0) { $0 + $1.record.activeCount }
+        let cap = headers.reduce(0) { $0 + $1.record.cap }
+        return "\(headers.count) swarms · \(active)/\(cap) agents"
+    }
 }
 
 extension SwarmService {
@@ -277,7 +286,12 @@ extension SwarmService {
 
     /// One row per account in every pool the swarm's agents lease from.
     func meters(forProject path: String) -> [SwarmMeterRow] {
-        guard let record = record(forProject: path), let capacity = dependencies?.capacity else { return [] }
+        record(forProject: path).map { meters(for: $0) } ?? []
+    }
+
+    /// `meters(forProject:)` for one swarm.
+    func meters(for record: SwarmRecord) -> [SwarmMeterRow] {
+        guard let capacity = dependencies?.capacity else { return [] }
         let pools = Set(record.agents.compactMap { $0.lease?.pool }).sorted { $0.rawValue < $1.rawValue }
         return pools.flatMap { pool in
             capacity.headroom(pool: pool).map {
