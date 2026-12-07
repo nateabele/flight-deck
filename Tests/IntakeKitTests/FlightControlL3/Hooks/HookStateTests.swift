@@ -207,6 +207,74 @@ final class HookStateTests: XCTestCase {
         assertRefused(other)
     }
 
+    // MARK: I1, a plan that is out of date
+
+    func testAHookEditedAfterThePlanIsKept() throws {
+        let edit = HookRig.log("edited")
+        for (shape, name) in [(HookRig.Shape.c, "pre-commit"), (.c, "pre-push"), (.c, "pre-push.orig"), (.a, "pre-commit"), (.a, "pre-push"), (.a, "pre-commit.orig")] {
+            let r = try rig(shape)
+            let file = (shape == .a ? r.treeHooks : r.gitHooks).appendingPathComponent(name)
+            let plan = try r.plan(.cutover)
+            try r.script(file, edit)
+            XCTAssertThrowsError(try r.hooks().apply(plan, backup: r.backup), "\(shape) \(name)")
+            XCTAssertEqual(r.text(file), edit, "\(shape) \(name)")
+        }
+    }
+
+    func testAHookAddedAfterThePlanIsKept() throws {
+        let r = try rig()
+        let plan = try r.plan(.install)
+        let hook = r.gitHooks.appendingPathComponent("pre-commit")
+        try r.script(hook, HookRig.log("mine"))
+        XCTAssertThrowsError(try r.hooks().apply(plan, backup: r.backup))
+        XCTAssertEqual(r.text(hook), HookRig.log("mine"))
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.log, ["mine"])
+    }
+
+    func testAModeChangedAfterThePlanStopsIt() throws {
+        let r = try rig(.c)
+        let plan = try r.plan(.cutover)
+        let orig = r.gitHooks.appendingPathComponent("pre-push.orig")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: orig.path)
+        XCTAssertThrowsError(try r.hooks().apply(plan, backup: r.backup))
+        XCTAssertTrue(r.exists(orig))
+    }
+
+    func testAHooksPathSetAfterThePlanIsKept() throws {
+        let r = try rig(.a)
+        let plan = try r.plan(.cutover)
+        let other = r.root.appendingPathComponent("other hooks")
+        try r.script(other.appendingPathComponent("pre-commit"), HookRig.log("other"))
+        try r.git("config", "core.hooksPath", other.path)
+        XCTAssertThrowsError(try r.hooks().apply(plan, backup: r.backup))
+        XCTAssertEqual(try localHooksPaths(r), [other.path])
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.log, ["other"])
+
+        // And at Remove.
+        let a = try rig(.a)
+        try a.apply(.cutover)
+        let remove = try a.plan(.remove)
+        try a.git("config", "core.hooksPath", other.path)
+        XCTAssertThrowsError(try a.hooks().apply(remove, backup: a.backup))
+        XCTAssertEqual(try localHooksPaths(a), [other.path])
+    }
+
+    /// git's copy changed: what the plan would restore is not what it checked.
+    func testATrackedHookStagedAfterThePlanIsNotRestored() throws {
+        let r = try rig(.a)
+        let plan = try r.plan(.cutover)
+        let hook = r.treeHooks.appendingPathComponent("pre-commit"), runner = try XCTUnwrap(r.text(hook))
+        try r.git("add", ".githooks/pre-commit")
+        XCTAssertThrowsError(try r.hooks().apply(plan, backup: r.backup))
+        XCTAssertEqual(r.text(hook), runner)
+        XCTAssertTrue(r.exists(r.treeHooks.appendingPathComponent("pre-commit.orig")))
+        r.clearLog()
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.logged("gitleaks"), 1)
+    }
+
     // MARK: I2, another tool's hook in Flight Deck's folder
 
     func testAHookAnotherToolInstalledIsKeptAndStillRuns() throws {
@@ -283,6 +351,45 @@ final class HookStateTests: XCTestCase {
             assertCommits(try r.commit(env: inATab))
             XCTAssertEqual(r.log, ["gitleaks [git] [--pre-commit] [--staged] [.]"], "\(bad ?? "missing")")
         }
+    }
+
+    // MARK: I4, backups
+
+    /// A nearly full APFS disk, where a copy that fails leaves an empty file with the right name and mode.
+    func testABackupThatFailsChangesNothingAndLeavesNoCopy() throws {
+        let r = try rig()
+        let hook = r.gitHooks.appendingPathComponent("pre-commit")
+        let body = HookRig.runner("pre-commit", dir: r.gitHooks, passArguments: false) + "# " + String(repeating: "x", count: 600_000) + "\n"
+        try r.script(hook, body)
+        let image = r.root.appendingPathComponent("small.dmg"), mount = r.root.appendingPathComponent("small")
+        guard try r.run("/usr/bin/hdiutil", ["create", "-quiet", "-size", "20m", "-fs", "APFS", "-volname", "small", image.path], cwd: r.root).status == 0,
+              try r.run("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-mountpoint", mount.path, image.path], cwd: r.root).status == 0 else {
+            throw XCTSkip("no disk image here")
+        }
+        defer { _ = try? r.run("/usr/bin/hdiutil", ["detach", "-quiet", "-force", mount.path], cwd: r.root) }
+        // Full but for room to start a copy, with the folders already there.
+        let backup = mount.appendingPathComponent("backup")
+        try FileManager.default.createDirectory(atPath: backup.path + r.gitHooks.path, withIntermediateDirectories: true)
+        _ = try r.run("/bin/dd", ["if=/dev/zero", "of=\(mount.path)/room", "bs=1k", "count=100"], cwd: r.root)
+        _ = try r.run("/bin/dd", ["if=/dev/zero", "of=\(mount.path)/filler", "bs=1k", "count=30000"], cwd: r.root)
+        _ = try r.run("/bin/dd", ["if=/dev/zero", "of=\(mount.path)/filler 2", "bs=512", "count=3000"], cwd: r.root)
+        try FileManager.default.removeItem(at: mount.appendingPathComponent("room"))
+
+        let known: Set = [AgentMailHooks.digest(Data(body.utf8), hooksDir: r.gitHooks)]
+        let plan = HookPlan.make(try r.hooks().facts(), mode: .cutover, knownRunners: known)
+        XCTAssertThrowsError(try r.hooks().apply(plan, backup: backup))
+        XCTAssertEqual(r.text(hook), body)
+        let left = r.tree(backup).filter { $0.value != "dir" }
+        XCTAssertEqual(left.keys.sorted(), [], "no partial copy")
+    }
+
+    func testABackupFolderThatCannotBeMadeChangesNothing() throws {
+        let r = try rig(.a)
+        try "a file".write(to: r.backup, atomically: true, encoding: .utf8)
+        let before = r.tree(r.treeHooks), config = try localHooksPaths(r)
+        XCTAssertThrowsError(try r.apply(.cutover))
+        XCTAssertEqual(r.tree(r.treeHooks), before)
+        XCTAssertEqual(try localHooksPaths(r), config)
     }
 
     // MARK: I5, a runner whose `.orig` goes while it runs
@@ -377,6 +484,34 @@ final class HookStateTests: XCTestCase {
         try r.apply(.remove)
         XCTAssertFalse(r.exists(r.gitHooks.appendingPathComponent(HookScripts.guardPath)))
         XCTAssertTrue(try r.plan(.remove).changesNothing)
+    }
+
+    func testRemoveTakesOutOnlyFlightDecksValue() throws {
+        let r = try rig()
+        let shared = r.root.appendingPathComponent("shared")
+        try r.script(shared.appendingPathComponent("pre-commit"), HookRig.log("shared"))
+        try r.git("config", "--global", "core.hooksPath", shared.path)
+        try r.apply(.install)
+        // The user's own value ahead of ours; ours still wins.
+        try r.git("config", "core.hooksPath", shared.path)
+        try r.git("config", "--add", "core.hooksPath", r.dispatcher.path)
+        try r.apply(.remove)
+        XCTAssertEqual(try localHooksPaths(r), [shared.path])
+        assertCommits(try r.commit(env: inATab))
+        XCTAssertEqual(r.log, ["shared"])
+    }
+
+    func testAnIncludedConfigThatOverridesOursIsUndone() throws {
+        let r = try rig()
+        let theirs = r.root.appendingPathComponent("theirs")
+        try r.script(theirs.appendingPathComponent("pre-commit"), HookRig.log("theirs"))
+        try "[core]\n\thooksPath = \"\(theirs.path)\"\n".write(to: r.root.appendingPathComponent("extra"), atomically: true, encoding: .utf8)
+        try r.git("config", "include.path", r.root.appendingPathComponent("extra").path)
+        let config = r.text(r.repo.appendingPathComponent(".git/config"))
+        XCTAssertThrowsError(try r.apply(.install))
+        XCTAssertEqual(r.text(r.repo.appendingPathComponent(".git/config")), config)
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.log, ["theirs"])
     }
 
     func testStatusIsFalseWhenTheGuardCannotRun() throws {

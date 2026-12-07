@@ -241,22 +241,33 @@ public struct RepoHooks: Sendable {
 
     /// Runs the steps in order and returns a line for each. A file that a step changes is first
     /// copied to its own full path under `backup`; a copy from an earlier run is kept. Throws at the
-    /// first step that fails, which leaves every hook running: plan again and apply that.
-    /// `stopAfter` is the test seam.
+    /// first step that fails, or whose file is no longer what the plan was made from. That leaves
+    /// every hook running: plan again and apply that. `stopAfter` is the test seam.
     public func apply(_ plan: HookPlan, backup: URL, stopAfter: Int? = nil) throws -> [String] {
         if let refusal = plan.refusal { throw refusal }
         var lines: [String] = []
         var deadline: Date?
+        var expected = plan.facts?.seen ?? [:]
+        func check(_ url: URL) throws {
+            guard try look(url) == expected[url.path] else { throw HookError.changed(url.path) }
+        }
         for step in plan.steps.prefix(stopAfter ?? .max) {
             switch step {
             case .leave: break
             case .write(let url, let data, let mode, _):
+                try check(url)
                 try keep(url, in: backup)
                 try put(data, mode: mode, at: url)
+                expected[url.path] = try look(url)
             case .restoreTracked(let url, _):
-                guard let copy = try stagedCopy(url) else { throw HookError.failed("git has no copy of \(url.path) to restore.") }
+                // Still exactly the runner, and git's copy still the one that was checked.
+                try check(url)
+                guard let copy = try stagedCopy(url), copy == plan.facts?.staged[url.lastPathComponent] else {
+                    throw HookError.changed("git's copy of \(url.path)")
+                }
                 try keep(url, in: backup)
                 try put(copy.data, mode: copy.mode, at: url)
+                expected[url.path] = try look(url)
             case .delete(let url, _):
                 if let hook = Self.hook(using: url) {
                     deadline = deadline ?? Date().addingTimeInterval(drain)
@@ -266,35 +277,49 @@ public struct RepoHooks: Sendable {
                         continue
                     }
                 }
+                try check(url)
                 try keep(url, in: backup)
-                if unlink(url.path) != 0, errno != ENOENT { throw Self.failure("delete", url) }
+                if unlink(url.path) != 0 { throw Self.failure("delete", url) }
+                expected[url.path] = nil
                 Self.removeEmptyFolders(above: url)
             case .setHooksPath(let path):
-                try setHooksPath(path, backup: backup)
+                try changeHooksPath(to: path, plan, backup: backup)
             case .unsetHooksPath:
-                try keep(try config(), in: backup)
-                let r = try git(["config", "--local", "--unset", "core.hooksPath"], at: project)
-                // 5: it was not set.
-                guard r.status == 0 || r.status == 5 else { throw HookError.failed("git config: \(r.err)") }
+                try changeHooksPath(to: nil, plan, backup: backup)
             }
             lines.append(step.line)
         }
         return lines
     }
 
-    private func setHooksPath(_ path: String, backup: URL) throws {
-        try keep(try config(), in: backup)
-        let r = try git(["config", "--local", "core.hooksPath", path], at: project)
-        guard r.status == 0 else { throw HookError.failed("git config: \(r.err)") }
-        // An included file can override what was just set.
-        guard try hooksPaths(at: project).last?.value == path else {
+    /// Changes Flight Deck's own value, or the one the plan was made from, and no other.
+    private func changeHooksPath(to path: String?, _ plan: HookPlan, backup: URL) throws {
+        guard let common = try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project) else { throw HookError.notARepository }
+        let commonDir = URL(fileURLWithPath: Self.resolved(common))
+        guard try hooksPaths(at: project).map({ "\($0.scope) \($0.value)" }) == plan.facts?.configured else { throw HookError.changed("core.hooksPath") }
+        let local = try localHooksPaths(commonDir)
+        guard local == plan.facts?.local else { throw HookError.changed("core.hooksPath") }
+        try keep(commonDir.appendingPathComponent("config"), in: backup)
+
+        func set(_ new: String?, inPlaceOf old: String?) throws {
+            let arguments: [String]
+            switch (new, old) {
+            case (let new?, let old?): arguments = ["--replace-all", "--fixed-value", "core.hooksPath", new, old]
+            case (let new?, nil): arguments = ["core.hooksPath", new]
+            case (nil, let old?): arguments = ["--unset-all", "--fixed-value", "core.hooksPath", old]
+            case (nil, nil): return
+            }
+            let r = try git(["config", "--local"] + arguments, at: project)
+            guard r.status == 0 else { throw HookError.failed("git config: \(r.err)") }
+        }
+        let installing = path.map(HookFacts.isOurs) ?? false
+        let old = local.last(where: HookFacts.isOurs) ?? (installing ? local.last : nil)
+        try set(path, inPlaceOf: old)
+        // A file that the config includes can override what was just set.
+        if installing, try hooksPaths(at: project).last?.value != path {
+            try set(old, inPlaceOf: path)
             throw HookError.failed("Another git config file overrides core.hooksPath in this repository.")
         }
-    }
-
-    private func config() throws -> URL {
-        guard let common = try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project) else { throw HookError.notARepository }
-        return URL(fileURLWithPath: Self.resolved(common)).appendingPathComponent("config")
     }
 
     /// The hook whose runner reads `url` while it runs.
@@ -313,22 +338,29 @@ public struct RepoHooks: Sendable {
         if rmdir(folder.path) == 0 { rmdir(parent.path) }
     }
 
-    /// Copies a file, with its mode, or a link as a link. An earlier copy is never replaced: it is
-    /// the one from before anything changed.
+    /// Copies a file, with its mode, or a link as a link. The copy gets its name only once it is
+    /// known to be whole. An earlier copy is never replaced: it is the one from before anything changed.
     private func keep(_ url: URL, in backup: URL) throws {
         var st = stat()
         guard lstat(url.path, &st) == 0 else { return }
-        var to = URL(fileURLWithPath: backup.path + url.path)
+        var to = backup.path + url.path
         var n = 1
-        while lstat(to.path, &st) == 0 {
+        while lstat(to, &st) == 0 {
             n += 1
-            to = URL(fileURLWithPath: "\(backup.path)\(url.path).\(n)")
+            to = "\(backup.path)\(url.path).\(n)"
         }
+        let folder = URL(fileURLWithPath: to).deletingLastPathComponent()
+        let temp = folder.appendingPathComponent(".partial-\(UUID().uuidString)")
         do {
-            try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: url, to: to)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: temp)
+            let was = try look(url), copy = try look(temp)
+            // A relative link names something else from here; that it is the same link is enough.
+            guard was?.link == copy?.link, was?.link != nil || was == copy else { throw HookError.failed("the copy is not the same.") }
+            guard rename(temp.path, to) == 0 else { throw Self.failure("rename", temp) }
         } catch {
-            throw HookError.failed("\(url.path) could not be backed up: \(error.localizedDescription)")
+            unlink(temp.path)
+            throw HookError.failed("\(url.path) could not be backed up, so it was not changed: \(error.localizedDescription)")
         }
     }
 
