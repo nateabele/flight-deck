@@ -218,13 +218,13 @@ private final class HandoffClaimSpawner: SwarmSpawner {
         // since. A stopped swarm let its agents go (their claims stay with them): spawning a
         // replacement and retiring the old agent then hands the task to an agent no swarm
         // records. A paused or draining swarm still hands off: its agents keep working.
-        guard Self.isLive(swarm, project) else { return .failure(.launchFailed(Self.stopped)) }
-        let holder = swarm.record(forProject: project)?.agents
+        guard Self.isLive(swarm, project, task: task.id) else { return .failure(.launchFailed(Self.stopped)) }
+        let holder = swarm.record(holdingTask: task.id, project: project)?.agents
             .first { $0.task == task.id && ($0.state == .working || $0.state == .idle) }?.agentName
         swarm.beginHandoff(project: project, task: task.id)
         _ = await swarm.returnClaimToOpen(project: project, task: task.id)
         // ...or during that await: the claim goes back to the agent that held it, as stop() left it.
-        guard Self.isLive(swarm, project) else {
+        guard Self.isLive(swarm, project, task: task.id) else {
             if let holder { _ = await swarm.backend.claim(task.id, actor: holder, project: task.project) }
             swarm.endHandoff(project: project, task: task.id)
             return .failure(.launchFailed(Self.stopped))
@@ -246,8 +246,11 @@ private final class HandoffClaimSpawner: SwarmSpawner {
 
     private static let stopped = "the swarm was stopped before the new agent started"
 
-    private static func isLive(_ swarm: SwarmService, _ project: String) -> Bool {
-        guard let state = swarm.record(forProject: project)?.state else { return false }
-        return state != .stopped
+    /// Whether the swarm that holds the task is not stopped. A task no swarm holds any more (a
+    /// sweep let it go) asks whether any swarm in the project is live, so the hand-off goes on
+    /// with no holder to give the task back to.
+    private static func isLive(_ swarm: SwarmService, _ project: String, task: String) -> Bool {
+        if let holding = swarm.record(holdingTask: task, project: project) { return holding.state != .stopped }
+        return !swarm.liveRecords(forProject: project).isEmpty
     }
 }

@@ -123,7 +123,7 @@ final class FlightControlDisableTests: XCTestCase {
         rig.store.save([rig.record(state: .running, agents: [a])])
         let service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil,
                                    host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
-        XCTAssertNil(service.controller(forProject: SwarmFixtures.project))
+        XCTAssertNil(service.record(forProject: SwarmFixtures.project).flatMap { service.controller(id: $0.id) })
         let reopened = await service.turnOff(project: SwarmFixtures.project)
         XCTAssertEqual(reopened, ["fx-1"])
         XCTAssertEqual(service.record(forProject: SwarmFixtures.project)?.state, .stopped)

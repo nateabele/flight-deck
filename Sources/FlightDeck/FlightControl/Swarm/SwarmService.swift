@@ -37,8 +37,10 @@ protocol HandoffDecisionSink: AnyObject {
     func declineHandoff(session: UUID) -> Bool
 }
 
-/// Owns every project's swarm: the records (`swarms.json`), one controller per live swarm, the
-/// clock subscription, and the API every view, the wire and L3-U's hand-off driver use.
+/// Owns every project's swarms: the records (`swarms.json`), one controller per live swarm, the
+/// clock subscription, and the API every view, the wire and L3-U's hand-off driver use. Swarms are
+/// keyed by id. At most one is live (not stopped) per `SwarmKey`: one per (project, intake), and one
+/// with no intake per project.
 @MainActor
 final class SwarmService: ObservableObject {
     /// A tick reads three br commands; the clock beats twice a second. Five seconds is quick
@@ -95,7 +97,7 @@ final class SwarmService: ObservableObject {
     private let now: () -> Date
     private weak var clock: WatchClock?
 
-    private(set) var records: [String: SwarmRecord] = [:]
+    private(set) var records: [UUID: SwarmRecord] = [:]
     /// Project key → the unmet need beads that block something: need id to the ids of its open
     /// dependents, as of the last refresh. Read by the header and the intake rows, which must not
     /// read br themselves; refreshed in `applyProjections` (every projected project) and once at
@@ -104,8 +106,8 @@ final class SwarmService: ObservableObject {
     private var cachedNeedBlockers: [String: [String: Set<String>]] = [:]
     /// Project key → its open need beads, from the same read: the header's Needs popover lists them.
     private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
-    private var controllers: [String: SwarmController] = [:]
-    private var needsReconcile: Set<String> = []
+    private var controllers: [UUID: SwarmController] = [:]
+    private var needsReconcile: Set<UUID> = []
     private var lastClockTick = Date.distantPast
     /// Keyed so each task can drop itself when it finishes: one starts per throttled tick and per
     /// projection change, and a list only `settle()` pruned grew without bound in a long-running app.
@@ -119,33 +121,73 @@ final class SwarmService: ObservableObject {
          host: SwarmHost, registry: RoutingCapabilityRegistry, clock: WatchClock?, now: @escaping () -> Date = Date.init) {
         self.store = store; self.backend = backend; self.launcher = launcher; self.spawner = spawner
         self.host = host; self.registry = registry; self.clock = clock; self.now = now
-        for record in store.restore() {
-            let key = Self.key(record.project)
-            records[key] = record
-            if record.state != .stopped { needsReconcile.insert(key) }
-        }
+        for record in store.restore() { records[record.id] = record }
+        let stoppedDuplicates = stopOlderDuplicates()
+        for record in records.values where record.state != .stopped { needsReconcile.insert(record.id) }
+        if stoppedDuplicates { persist() }
         isContested = { [weak self] in self?.contest(for: $0) != nil }
         clock?.add(self) { [weak self] in self?.clockTick() }
     }
 
     static func key(_ path: String) -> String { FlywheelObserveService.key(path) }
 
-    func record(forProject path: String) -> SwarmRecord? { records[Self.key(path)] }
-    func controller(forProject path: String) -> SwarmController? { controllers[Self.key(path)] }
-    var currentTime: Date { now() }
-    var allRecords: [SwarmRecord] { records.values.sorted { $0.createdAt < $1.createdAt } }
+    /// A record's key with its project standardized, so two spellings of one project are one key.
+    static func swarmKey(_ record: SwarmRecord) -> SwarmKey { SwarmKey(project: key(record.project), intake: record.intake) }
 
-    /// At most one swarm per project (spec §2): a stopped one is replaced, a live one refuses.
+    func record(id: UUID) -> SwarmRecord? { records[id] }
+    func controller(id: UUID) -> SwarmController? { controllers[id] }
+
+    /// Every swarm in the project, stopped ones included, oldest first.
+    func records(forProject path: String) -> [SwarmRecord] {
+        let key = Self.key(path)
+        return allRecords.filter { Self.key($0.project) == key }
+    }
+
+    func liveRecords(forProject path: String) -> [SwarmRecord] { records(forProject: path).filter { $0.state != .stopped } }
+
+    /// The newest swarm for that key; `intake` nil is the project's swarm with no intake.
+    func record(project path: String, intake: UUID?) -> SwarmRecord? {
+        records(forProject: path).last { $0.intake == intake }
+    }
+
+    /// The key's swarm unless it is stopped: the one that makes a second launch for it refuse.
+    func liveRecord(project path: String, intake: UUID?) -> SwarmRecord? {
+        liveRecords(forProject: path).last { $0.intake == intake }
+    }
+
+    /// The swarm one of whose agents holds `task`: the newest live one, else the newest stopped one
+    /// (a stopped swarm's agents keep their claims).
+    func record(holdingTask task: String, project path: String) -> SwarmRecord? {
+        let all = records(forProject: path).reversed()
+        let holds = { (record: SwarmRecord) in record.agents.contains { $0.task == task } }
+        return all.first { $0.state != .stopped && holds($0) } ?? all.first(where: holds)
+    }
+
+    /// Transitional, removed in Task 14: the newest live record in the project, else the newest record.
+    func record(forProject path: String) -> SwarmRecord? {
+        liveRecords(forProject: path).last ?? records(forProject: path).last
+    }
+
+    var currentTime: Date { now() }
+    var allRecords: [SwarmRecord] {
+        records.values.sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id.uuidString < $1.id.uuidString }
+    }
+
+    /// At most one live swarm per key (spec §2): a stopped one is replaced, a live one refuses.
     @discardableResult
     func launch(project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter, autoCap: Bool = false) -> SwarmRecord? {
         guard dependencies != nil else { return nil }
         let key = Self.key(project)
-        if let existing = records[key], existing.state != .stopped { return nil }
+        guard liveRecord(project: key, intake: filter.intakeID) == nil else { return nil }
         let record = SwarmRecord(id: UUID(), project: key, cap: max(1, cap), poolCaps: poolCaps, filter: filter,
                                  state: .running, agents: [], createdAt: now(), autoCap: autoCap)
         guard let controller = makeController(record) else { return nil }
-        records[key] = record
-        controllers[key] = controller
+        for stopped in records.values where Self.swarmKey(stopped) == record.key {
+            records[stopped.id] = nil
+            controllers[stopped.id] = nil
+        }
+        records[record.id] = record
+        controllers[record.id] = controller
         store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)" + (autoCap ? " (auto)" : "")), swarm: record.id)
         persist(); publish()
         track { [weak self] in
@@ -206,27 +248,37 @@ final class SwarmService: ObservableObject {
         publish()
     }
 
-    @discardableResult func pause(project: String) -> Bool {
-        guard let c = controller(forProject: project) else { return false }
+    @discardableResult func pause(swarm: UUID) -> Bool {
+        guard let c = controllers[swarm] else { return false }
         c.pause(); return true
     }
-    @discardableResult func resume(project: String) -> Bool {
-        guard let c = controller(forProject: project) else { return false }
+    @discardableResult func resume(swarm: UUID) -> Bool {
+        guard let c = controllers[swarm] else { return false }
         track { await c.resume() }; return true
     }
-    @discardableResult func drain(project: String) -> Bool {
-        guard let c = controller(forProject: project) else { return false }
+    @discardableResult func drain(swarm: UUID) -> Bool {
+        guard let c = controllers[swarm] else { return false }
         c.drain(); return true
     }
-    @discardableResult func stop(project: String) -> Bool {
-        guard let c = controller(forProject: project) else { return false }
+    @discardableResult func stop(swarm: UUID) -> Bool {
+        guard let c = controllers[swarm] else { return false }
         c.stop(reason: "stopped from the menu"); return true
     }
-    /// Lets the project's swarm claim `tasks` too, and ticks it so free slots take them at once.
-    /// False when it has no controller or its filter already admitted them. `autoCap`: the widest
-    /// wave of the admitted work, which an auto swarm's cap rises to (`SwarmRecord.raiseAutoCap`).
-    @discardableResult func admit(project: String, tasks: [String], autoCap: Int? = nil) -> Bool {
-        guard let c = controller(forProject: project), c.admit(tasks, autoCap: autoCap) else { return false }
+
+    /// The "all swarms" forms: every live swarm in the project. True when any had a controller.
+    @discardableResult func pause(project: String) -> Bool { liveIDs(project).map { pause(swarm: $0) }.contains(true) }
+    @discardableResult func resume(project: String) -> Bool { liveIDs(project).map { resume(swarm: $0) }.contains(true) }
+    @discardableResult func drain(project: String) -> Bool { liveIDs(project).map { drain(swarm: $0) }.contains(true) }
+    @discardableResult func stop(project: String) -> Bool { liveIDs(project).map { stop(swarm: $0) }.contains(true) }
+
+    private func liveIDs(_ project: String) -> [UUID] { liveRecords(forProject: project).map(\.id) }
+
+    /// Replaces the intake swarm's task list and what it waits on, and ticks it so free slots take
+    /// new tasks at once. False when it has no controller, runs no intake, or nothing changed.
+    /// `autoCap`: the widest wave of its work, which an auto swarm's cap rises to
+    /// (`SwarmRecord.raiseAutoCap`).
+    @discardableResult func setMembers(swarm: UUID, tasks: [String], waitingOn: [String], autoCap: Int?) -> Bool {
+        guard let c = controllers[swarm], c.setMembers(tasks, waitingOn: waitingOn, autoCap: autoCap) else { return false }
         track { await c.tick() }; return true
     }
 
@@ -242,8 +294,9 @@ final class SwarmService: ObservableObject {
             // Every projected project, swarm or not: an intake row counts its needs before any swarm launches.
             await refreshNeedBlockers(project: key, edges: projection.lanesUnavailable.contains("depEdges") ? nil : projection.depEdges,
                                       inProgress: inProgress)
-            guard let controller = controllers[key] else { continue }
-            await controller.taskSetChanged(inProgress: inProgress)
+            for controller in controllers.values where Self.key(controller.record.project) == key {
+                await controller.taskSetChanged(inProgress: inProgress)
+            }
         }
     }
 
@@ -258,8 +311,13 @@ final class SwarmService: ObservableObject {
 
     // MARK: Hand-off (consumed by L3-U's HandoffDriver)
 
-    func agentSnapshots(project: String) -> [SwarmAgentSnapshot] {
-        guard let record = record(forProject: project) else { return [] }
+    /// Every swarm in the project's working agents.
+    func agentSnapshots(project: String) -> [SwarmAgentSnapshot] { records(forProject: project).flatMap(Self.snapshots) }
+
+    /// Every swarm's working agents, each once.
+    func allAgentSnapshots() -> [SwarmAgentSnapshot] { allRecords.flatMap(Self.snapshots) }
+
+    private static func snapshots(_ record: SwarmRecord) -> [SwarmAgentSnapshot] {
         let url = URL(fileURLWithPath: record.project, isDirectory: true)
         return record.agents.filter { $0.state == .working }.map { agent in
             SwarmAgentSnapshot(session: SessionRef(id: agent.session, agentName: agent.agentName), agentName: agent.agentName,
@@ -268,9 +326,12 @@ final class SwarmService: ObservableObject {
         }
     }
 
+    /// Recorded by the swarm in the project whose agent `old` is.
     @discardableResult
     func recordHandoff(project: String, from old: UUID, to new: SessionRef, block: ExecutionBlock, lease: AccountLease?) -> Bool {
-        controller(forProject: project)?.recordHandoff(from: old, to: new, block: block, lease: lease) ?? false
+        guard let holder = records(forProject: project).last(where: { $0.agent(old) != nil }),
+              let controller = controllers[holder.id] else { return false }
+        return controller.recordHandoff(from: old, to: new, block: block, lease: lease)
     }
 
     /// A hand-off driver returns the old agent's claim before `spawner.spawn` claims for the new one.
@@ -306,7 +367,7 @@ final class SwarmService: ObservableObject {
             track { await controller.tick() }
         }
         guard let onTick, !handoffPassRunning else { return }
-        let agents = records.keys.sorted().flatMap { agentSnapshots(project: $0) }
+        let agents = allAgentSnapshots()
         handoffPassRunning = true
         track { [weak self] in
             await onTick(agents)
@@ -320,10 +381,10 @@ final class SwarmService: ObservableObject {
     private func rebuildControllers() {
         controllers = [:]
         guard dependencies != nil else { return }
-        for (key, record) in records where record.state != .stopped {
+        for (id, record) in records where record.state != .stopped {
             guard let controller = makeController(record) else { continue }
-            controllers[key] = controller
-            if needsReconcile.remove(key) != nil {
+            controllers[id] = controller
+            if needsReconcile.remove(id) != nil {
                 track {
                     await controller.reconcileAfterRestart()
                     await controller.resumeAfterRestart()
@@ -346,8 +407,8 @@ final class SwarmService: ObservableObject {
         // A rebuild orphans the old controller, which may still have launches in flight; only
         // the controller the service currently owns may write the record.
         controller.onChange = { [weak self, weak controller] updated in
-            guard let self, let controller, self.controllers[Self.key(updated.project)] === controller else { return }
-            self.records[Self.key(updated.project)] = updated
+            guard let self, let controller, self.controllers[updated.id] === controller else { return }
+            self.records[updated.id] = updated
             self.persist()
             self.publish()
         }
@@ -362,6 +423,27 @@ final class SwarmService: ObservableObject {
             await body()
             self?.work[id] = nil
         }
+    }
+
+    /// Two live records with one key cannot normally happen (launch refuses the second). If a
+    /// restored file has them anyway, every one but the newest is stopped, with its agents let go
+    /// as `turnOff` lets them go without a controller. True when any was stopped.
+    private func stopOlderDuplicates() -> Bool {
+        var newest: [SwarmKey: SwarmRecord] = [:]
+        var older: [SwarmRecord] = []
+        for record in allRecords.reversed() where record.state != .stopped {
+            if newest[Self.swarmKey(record)] == nil { newest[Self.swarmKey(record)] = record } else { older.append(record) }
+        }
+        for record in older {
+            var stopped = record
+            stopped.state = .stopped
+            for agent in stopped.agents where agent.state != .done && agent.state != .handedOff {
+                stopped.update(agent.session) { $0.state = .done; $0.stateSince = now() }
+            }
+            records[record.id] = stopped
+            store.append(SwarmLogEntry(at: now(), kind: .stop, detail: "a newer swarm runs this intake"), swarm: record.id)
+        }
+        return !older.isEmpty
     }
 
     private func persist() { store.save(allRecords) }
@@ -437,7 +519,7 @@ extension SwarmService {
     /// whose create or link failed keeps it, so its card still shows.
     private func releaseForNeed(_ session: UUID) {
         guard let need = signals[session]?.need, let summary = signals[session]?.blocked,
-              let (record, _) = agentRecord(session), let controller = controller(forProject: record.project) else { return }
+              let (record, _) = agentRecord(session), let controller = controllers[record.id] else { return }
         signals[session]?.need = nil
         track { [weak self] in
             guard await controller.releaseForNeed(session: session, signal: need, summary: summary),
@@ -455,13 +537,12 @@ extension SwarmService {
         publish()
     }
 
-    /// Task id → its blocked agent, for every task in the project's swarm whose agent said
+    /// Task id → its blocked agent, for every task in the project's swarms whose agent said
     /// BLOCKED: and sits idle in an open tab since. Starts the one-time transcript read for any
-    /// agent not read yet; its result lands as a publish.
+    /// agent not read yet; its result lands as a publish. A newer swarm's agent wins a task.
     func blockers(project: String) -> [String: TaskBlocker] {
-        guard let record = record(forProject: project) else { return [:] }
         var out: [String: TaskBlocker] = [:]
-        for agent in record.agents {
+        for agent in records(forProject: project).flatMap(\.agents) {
             guard let task = agent.task, host?.sessionExists(agent.session) == true else { continue }
             // A busy agent is working: the transcript's last block, if any, is behind it.
             if host?.isAgentIdle(agent.session) == true { seedBlock(agent.session) }
@@ -553,42 +634,50 @@ extension SwarmService {
 }
 
 extension SwarmService {
-    /// Spec §9 steps 1–2: drain then stop the project's swarm, then return to open every task it
-    /// claimed that is not closed. Returns those ids. Agents keep running in their tabs.
+    /// Spec §9 steps 1–2: drain then stop every swarm in the project, then return to open every
+    /// task they claimed that is not closed. Returns those ids. Agents keep running in their tabs.
     ///
     /// A status that cannot be read is not "not closed": it is left alone, as is a task whose
     /// return-to-open failed (it is not reported as reopened), so a br hiccup never reopens work
     /// that finished and never claims a reopen that did not happen.
     ///
-    /// The claims are read from the record, not a controller: after a relaunch with no routing
-    /// dependencies there is no controller, and Turn Off must still give back what the swarm
-    /// took. Without one, the record is stopped directly so a later launch does not restore it;
+    /// The claims are read from the records, not the controllers: after a relaunch with no routing
+    /// dependencies there is no controller, and Turn Off must still give back what the swarms
+    /// took. Without one, a record is stopped directly so a later launch does not restore it;
     /// its leases belong to an allocator this run never had.
     func turnOff(project: String) async -> [String] {
         let key = Self.key(project)
-        guard let record = records[key] else { return [] }
+        let swarms = records(forProject: key)
+        guard !swarms.isEmpty else { return [] }
         let url = URL(fileURLWithPath: key, isDirectory: true)
-        let held = Set(record.agents.flatMap { [$0.task, $0.pendingClaim].compactMap { $0 } })
-        if let controller = controllers[key] {
-            controller.drain()
-            controller.stop(reason: "Flight Control turned off")
-        } else if record.state != .stopped {
-            var stopped = record
-            stopped.state = .stopped
-            for agent in stopped.agents where agent.state != .done && agent.state != .handedOff {
-                stopped.update(agent.session) { $0.state = .done; $0.stateSince = now() }
+        var heldBy: [UUID: Set<String>] = [:]
+        for record in swarms {
+            heldBy[record.id] = Set(record.agents.flatMap { [$0.task, $0.pendingClaim].compactMap { $0 } })
+            if let controller = controllers[record.id] {
+                controller.drain()
+                controller.stop(reason: "Flight Control turned off", cause: .turnedOff)
+            } else if record.state != .stopped {
+                var stopped = record
+                stopped.state = .stopped
+                stopped.stopCause = .turnedOff
+                for agent in stopped.agents where agent.state != .done && agent.state != .handedOff {
+                    stopped.update(agent.session) { $0.state = .done; $0.stateSince = now() }
+                }
+                records[record.id] = stopped
+                store.append(SwarmLogEntry(at: now(), kind: .stop, detail: "Flight Control turned off"), swarm: record.id)
+                persist(); publish()
             }
-            records[key] = stopped
-            store.append(SwarmLogEntry(at: now(), kind: .stop, detail: "Flight Control turned off"), swarm: record.id)
-            persist(); publish()
         }
         var reopened: [String] = []
-        for task in held.sorted() {
+        for task in heldBy.values.reduce(into: Set<String>(), { $0.formUnion($1) }).sorted() {
             guard let reading = await backend.status(task, project: url), reading.status != "closed" else { continue }
             if await backend.returnToOpen(task, project: url) { reopened.append(task) }
         }
-        store.append(SwarmLogEntry(at: now(), kind: .released, detail: "returned to open: \(reopened.joined(separator: ", "))"),
-                     swarm: record.id)
+        for record in swarms {
+            let mine = reopened.filter { heldBy[record.id]?.contains($0) == true }
+            store.append(SwarmLogEntry(at: now(), kind: .released, detail: "returned to open: \(mine.joined(separator: ", "))"),
+                         swarm: record.id)
+        }
         return reopened
     }
 }

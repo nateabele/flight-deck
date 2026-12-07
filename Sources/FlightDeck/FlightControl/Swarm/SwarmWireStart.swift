@@ -62,7 +62,7 @@ final class SwarmWireStarter {
         guard let deps = service.dependencies else { return "not_ready" }
         let known = Set(deps.pools.pools().map(\.id.rawValue))
         guard poolCaps.keys.allSatisfy(known.contains) else { return "bad_option" }
-        guard service.liveRecord(forProject: project) == nil else { return "already_running" }
+        guard service.liveRecord(project: project, intake: intakeID) == nil else { return "already_running" }
 
         let model = sheet(project: project, filter: filter)
         await model.load()
@@ -83,39 +83,37 @@ final class SwarmWireStarter {
 
     /// What `staffRelease` did for a released intake's tasks.
     enum ReleaseStaffing: Equatable {
-        /// No swarm was live, so one now runs this intake's tasks with the sheet's defaults.
+        /// The intake had no live swarm, so one now runs its tasks with the sheet's defaults.
         case started
-        /// The live swarm ran only another intake; it now claims these tasks too.
-        case admitted
-        /// The live swarm, running, claims these tasks already.
+        /// The intake's own swarm, or the project's swarm with no intake, runs and claims these tasks.
         case alreadyCovered
-        /// The live swarm is paused or draining. A person stopped it, so it is left alone.
+        /// That swarm is paused, idle or draining. A person stopped it, so it is left alone.
         case held(SwarmState)
         /// A start was refused, with the refusal code `start` gives.
         case refused(String)
     }
 
     /// Makes sure a just-released intake has agents to claim its tasks: released work must never
-    /// wait for a person to open Run Tasks. A project with no live swarm gets one, launched as the
-    /// sheet launches it; a running swarm that does not admit these tasks is widened to admit them.
+    /// wait for a person to open Run Tasks. Each intake gets its own swarm, launched as the sheet
+    /// launches it, unless the intake's swarm or the project's swarm with no intake is live already.
+    /// The intake's own swarm, from a release that has grown since, takes the new tasks too.
     func staffRelease(_ intakeID: UUID) async -> ReleaseStaffing {
         guard let found = intake(intakeID), let release = found.release else { return .refused("not_released") }
         let tasks = release.idMap.values.sorted()
         guard !tasks.isEmpty else { return .refused("no_tasks") }
         let project = found.projectPath
-        guard let live = service.liveRecord(forProject: project) else {
+        guard let live = service.liveRecord(project: project, intake: intakeID)
+                ?? service.liveRecord(project: project, intake: nil) else {
             let refusal = await start(project: project, token: UUID(), intake: intakeID, cap: nil, poolCaps: nil,
                                       requireReady: false)
             return refusal.map(ReleaseStaffing.refused) ?? .started
         }
         guard live.state == .running else { return .held(live.state) }
         if tasks.allSatisfy(live.filter.admits) { return .alreadyCovered }
-        // An auto swarm now has this release's waves to run too: its cap rises to the wider one.
-        guard service.admit(project: project, tasks: tasks, autoCap: waveWidth(intakeID, Set(tasks))) else {
-            return .refused("not_ready")
-        }
-        onLaunched(intakeID, live)
-        return .admitted
+        let members = Set(live.filter.intakeTasks ?? []).union(tasks).sorted()
+        guard service.setMembers(swarm: live.id, tasks: members, waitingOn: live.waitingOn,
+                                 autoCap: waveWidth(intakeID, Set(members))) else { return .refused("not_ready") }
+        return .alreadyCovered
     }
 
     /// What the sheet offers, with its defaults. Never refuses: a project that cannot launch says why
@@ -160,12 +158,5 @@ final class SwarmWireStarter {
         return LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: filter,
                                                             title: URL(fileURLWithPath: project).lastPathComponent),
                                 backend: service.backend, service: service, registry: service.registry, autoWidth: autoWidth)
-    }
-}
-
-extension SwarmService {
-    /// The project's swarm unless it is stopped: the one that makes a second launch refuse.
-    func liveRecord(forProject path: String) -> SwarmRecord? {
-        record(forProject: path).flatMap { $0.state == .stopped ? nil : $0 }
     }
 }

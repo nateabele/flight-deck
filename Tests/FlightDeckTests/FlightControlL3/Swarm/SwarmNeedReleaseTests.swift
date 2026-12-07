@@ -103,7 +103,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
     func testAReentrantReleaseReturnsAtOnce() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
-        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         var second: Bool?
         rig.backend.onCreateNeed = { [unowned controller] in
             rig.backend.onCreateNeed = nil
@@ -132,7 +132,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
     func testAStopMidReleaseLogsNoNeed() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
-        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         rig.backend.onCreateNeed = { [unowned controller] in controller.stop(reason: "test") }
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.backend.deps.map(\.dependent), ["fx-1"])
@@ -238,7 +238,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.backend.returned, [])
         rig.backend.returnToOpenFails = []
-        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         await controller.tick()
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
         await controller.tick()
@@ -253,7 +253,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         rig.backend.returnToOpenFails = []
         rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "GreenHill")
-        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         await controller.tick()
         XCTAssertEqual(rig.backend.returned, [])
     }
@@ -286,7 +286,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
     func testAStopDuringTheReservationReleaseRetiresOnce() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
-        let controller = try XCTUnwrap(s.controller(forProject: SwarmFixtures.project))
+        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         rig.backend.onReleaseReservations = { [unowned controller] in controller.stop(reason: "test") }
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.allocator.released.map(\.account.label), ["Held"], "released once")

@@ -206,19 +206,21 @@ final class SwarmController {
         await tick()
     }
 
-    /// Widens an intake-filtered swarm to also claim `tasks`: another intake released into a
-    /// project whose swarm runs only an earlier one. False when nothing changed, because the filter
-    /// admits every ready task already or names each of these. An auto swarm's cap rises to
-    /// `autoCap` (the widest wave of what was admitted), so the wider work is not squeezed through
-    /// the narrower one's slots; a cap set by hand stays.
+    /// Replaces an intake swarm's task list and what it waits on; the intake id stays. False when
+    /// the swarm runs no intake, or nothing changed. An auto swarm's cap rises to `autoCap` (the
+    /// widest wave of its work), so wider work is not squeezed through narrower slots; a cap set
+    /// by hand stays.
     @discardableResult
-    func admit(_ tasks: [String], autoCap: Int? = nil) -> Bool {
+    func setMembers(_ tasks: [String], waitingOn: [String], autoCap: Int?) -> Bool {
         guard case .intake(let id, let current) = record.filter else { return false }
-        let added = tasks.filter { !current.contains($0) }
-        guard !added.isEmpty else { return false }
-        record.filter = .intake(id: id, tasks: current + added)
-        log(.launch, detail: "admitted \(added.count) released task\(added.count == 1 ? "" : "s")")
-        if let autoCap, record.raiseAutoCap(to: autoCap) { log(.launch, detail: "cap \(record.cap) (auto)") }
+        let raised = autoCap.map { record.raiseAutoCap(to: $0) } ?? false
+        guard current != tasks || record.waitingOn != waitingOn || raised else { return false }
+        if current != tasks {
+            record.filter = .intake(id: id, tasks: tasks)
+            log(.launch, detail: "now runs \(tasks.count) task\(tasks.count == 1 ? "" : "s")")
+        }
+        record.waitingOn = waitingOn
+        if raised { log(.launch, detail: "cap \(record.cap) (auto)") }
         changed()
         return true
     }
@@ -236,9 +238,11 @@ final class SwarmController {
     /// open, and their claims stay with them — turning Flight Control off is what returns claims.
     /// An agent already `.done` (its tab was closed) had its lease released then; the record keeps
     /// the lease for history, so releasing it again here would double-free the account.
-    func stop(reason: String) {
+    /// `cause`, when given, is recorded as the record's `stopCause`.
+    func stop(reason: String, cause: SwarmStopCause? = nil) {
         guard record.state != .stopped else { return }
         record.state = .stopped
+        if let cause { record.stopCause = cause }
         for agent in record.agents where agent.state != .done && agent.state != .handedOff {
             retire(agent)
         }

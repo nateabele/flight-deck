@@ -287,38 +287,6 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertTrue(record.autoCap)
     }
 
-    func testWideningAnAutoSwarmRaisesItsCapAndNeverLowersIt() async throws {
-        let r = try rig()
-        let first = released(["a": "fx-pinned"], now: r.rig.now)
-        waveWidths[first.id] = 3
-        _ = await r.starter.staffRelease(first.id)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 3)
-
-        let wider = released(["b": "fx-valid"], now: r.rig.now)
-        waveWidths[wider.id] = 7
-        let admitted = await r.starter.staffRelease(wider.id)
-        XCTAssertEqual(admitted, .admitted)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 7, "the biggest wave of the two intakes")
-        XCTAssertEqual(r.service.record(forProject: project)?.autoCap, true)
-
-        let narrower = released(["c": "fx-none"], now: r.rig.now)
-        waveWidths[narrower.id] = 2
-        _ = await r.starter.staffRelease(narrower.id)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 7, "agents may be working above it")
-        XCTAssertEqual(r.service.controller(forProject: project)?.record.cap, 7, "the controller reads the same record")
-    }
-
-    func testWideningAManualSwarmLeavesItsCap() async throws {
-        let r = try rig()
-        let first = released(["a": "fx-pinned"], now: r.rig.now)
-        _ = await r.starter.start(project: project, token: UUID(), intake: first.id, cap: 2, poolCaps: nil)
-        let wider = released(["b": "fx-valid"], now: r.rig.now)
-        waveWidths[wider.id] = 9
-        let outcome = await r.starter.staffRelease(wider.id)
-        XCTAssertEqual(outcome, .admitted)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 2, "a cap set by hand stays")
-    }
-
     func testAReleaseWithNothingReadyYetStillStartsASwarm() async throws {
         let r = try rig()
         r.rig.backend.ready = []
@@ -328,21 +296,24 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertEqual(r.service.record(forProject: project)?.filter, .intake(id: intake.id, tasks: ["later-1"]))
     }
 
-    func testAReleaseIntoAnotherIntakesSwarmWidensIt() async throws {
+    /// One live swarm per intake: a release into a project whose swarm runs another intake gets
+    /// a swarm of its own, not a wider one.
+    func testASecondIntakeGetsItsOwnSwarm() async throws {
         let r = try rig()
         let first = released(["a": "fx-pinned"], now: r.rig.now)
         let staffed1 = await r.starter.staffRelease(first.id)
         XCTAssertEqual(staffed1, .started)
-        let swarm = try XCTUnwrap(r.service.record(forProject: project)).id
+        r.rig.now += 1
         let second = released(["b": "fx-valid"], now: r.rig.now)
         let outcome = await r.starter.staffRelease(second.id)
-        XCTAssertEqual(outcome, .admitted)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
-        XCTAssertEqual(record.id, swarm, "the same swarm, not a second one")
-        XCTAssertEqual(record.filter, .intake(id: first.id, tasks: ["fx-pinned", "fx-valid"]))
-        XCTAssertEqual(launched.map(\.0), [first.id, second.id], "both intakes' ETAs follow it")
-        let staffed2 = await r.starter.staffRelease(second.id)
-        XCTAssertEqual(staffed2, .alreadyCovered, "a second call changes nothing")
+        XCTAssertEqual(outcome, .started)
+        let live = r.service.liveRecords(forProject: project)
+        XCTAssertEqual(live.map(\.intake), [first.id, second.id])
+        XCTAssertEqual(live.map(\.filter), [.intake(id: first.id, tasks: ["fx-pinned"]), .intake(id: second.id, tasks: ["fx-valid"])])
+        XCTAssertEqual(launched.map(\.0), [first.id, second.id], "both intakes' ETAs follow their own swarm")
+        let again = await r.starter.staffRelease(second.id)
+        XCTAssertEqual(again, .alreadyCovered, "a second call changes nothing")
+        XCTAssertEqual(r.service.records(forProject: project).count, 2)
     }
 
     func testAReleaseIntoAnAllReadySwarmIsCovered() async throws {

@@ -100,14 +100,19 @@ extension SwarmService {
     }
 
     /// `eta` looks up an intake's snapshot; only an intake swarm asks it.
-    func summary(forProject path: String, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
-        guard let record = record(forProject: path) else { return nil }
+    func summary(swarm: UUID, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
+        guard let record = record(id: swarm) else { return nil }
         var snapshot: ETASnapshot?
         if case .intake(let id, _) = record.filter { snapshot = eta(id) }
         let contested = record.agents.filter { $0.state == .working || $0.state == .idle }
             .filter { isContested($0.session) }.count
         return SwarmAnnotations.header(record, contested: contested, eta: snapshot,
-                                       needsWaiting: needsWaiting(forProject: path))
+                                       needsWaiting: needsWaiting(forProject: record.project))
+    }
+
+    /// Transitional, removed in Task 14: `summary(swarm:)` of that same record.
+    func summary(forProject path: String, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
+        record(forProject: path).flatMap { summary(swarm: $0.id, eta: eta) }
     }
 }
 

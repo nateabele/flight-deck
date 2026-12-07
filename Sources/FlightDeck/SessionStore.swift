@@ -2918,7 +2918,7 @@ final class SessionStore: ObservableObject {
 
     var swarmServiceIfBuilt: SwarmService? { swarmServiceStorage }
 
-    /// Starts or widens a swarm for each release (`IntakeService.onReleased`), the way Run Tasks
+    /// Starts a swarm for each released intake (`IntakeService.onReleased`), the way Run Tasks
     /// would with its defaults. Built on the first release, which builds the swarm service too.
     private lazy var releaseStaffer = swarmWireStarter()
 
@@ -2948,7 +2948,7 @@ final class SessionStore: ObservableObject {
 
     nonisolated static func releaseStaffingWarning(_ outcome: SwarmWireStarter.ReleaseStaffing) -> String? {
         switch outcome {
-        case .started, .admitted, .alreadyCovered: nil
+        case .started, .alreadyCovered: nil
         case .held(let state): "The project's swarm is \(state.rawValue), so no agent claims these tasks until it is resumed."
         case .refused("not_ready"): "No swarm started: Flight Control's routing is not ready on this Mac. Use Run Tasks."
         case .refused(let code): "No swarm started for these tasks (\(code)). Use Run Tasks."
@@ -3124,7 +3124,7 @@ final class SessionStore: ObservableObject {
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
-        // Released tasks get agents at once: no live swarm starts one, a narrower one is widened.
+        // Released tasks get agents at once: an intake with no live swarm gets one of its own.
         service.onReleased = { [weak self] id in
             Task { @MainActor in await self?.staffRelease(id) }
         }
