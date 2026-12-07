@@ -70,10 +70,10 @@ final class IntakeExecutionStatusTests: XCTestCase {
         return i.id
     }
 
-    private func service(_ br: GraphRunner) -> IntakeService {
+    private func service(_ br: GraphRunner, now: @escaping () -> Date = Date.init) -> IntakeService {
         IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
                       triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"), clock: nil,
-                      inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+                      inject: { _, _, _, _ in true }, hasSession: { _, _ in false }, now: now)
     }
 
     /// One beat: the project watcher reads (it has no clock here), then the service folds the read in.
@@ -182,35 +182,65 @@ final class IntakeExecutionStatusTests: XCTestCase {
         XCTAssertEqual(execution(svc, id), .executing)
     }
 
-    /// A swarm that paused itself (a restart, failing launches) leaves the tasks waiting on a Resume
-    /// nobody chose: the intake reads Paused and needs the human. A pause made by hand reads Paused
-    /// but is the human's own choice, so it does not; and a Resume puts it back to Executing.
-    func testASwarmThatPausedItselfPausesTheIntakeAndNeedsYou() async throws {
+    /// Two intakes in one project each read their own swarm: one paused by hand does not pause the
+    /// other, whose agent is working.
+    func testAnIntakeReadsItsOwnSwarmNotTheProjects() async throws {
+        let a = try released(tasks: ["n1": "fd-1"])
+        let b = try released(tasks: ["n1": "fd-2"])
+        let svc = service(GraphRunner(Self.list("open", "in_progress")))
+        svc.swarmView = { id in
+            id == a ? IntakeSwarmView(pause: .byHand) : id == b ? IntakeSwarmView(active: ["fd-2"]) : nil
+        }
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, a), .paused)
+        XCTAssertEqual(execution(svc, b), .executing)
+        XCTAssertFalse(svc.needsAttention(svc.intake(a)!), "a pause the human made is their own choice")
+        XCTAssertFalse(svc.needsAttention(svc.intake(b)!))
+    }
+
+    /// A swarm that paused itself (a restart, failing launches) needs the human only once it has
+    /// stayed paused for 30 minutes.
+    func testASystemPauseNeedsYouAfter30Minutes() async throws {
         let id = try released()
-        let svc = service(GraphRunner(Self.list("closed", "open")))
-        var pause: SwarmPause? = .unasked("Swarm paused after restart · Resume")
-        svc.swarmPause = { _ in pause }
+        let since = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = since
+        let svc = service(GraphRunner(Self.list("closed", "open")), now: { now })
+        svc.swarmView = { _ in IntakeSwarmView(pause: .system(banner: "Swarm paused after restart · Resume", since: since)) }
         try await beat(svc)
         XCTAssertEqual(execution(svc, id), .paused)
+        now = since + 1_799
+        XCTAssertFalse(svc.needsAttention(svc.intake(id)!))
+        now = since + 1_800
         XCTAssertTrue(svc.needsAttention(svc.intake(id)!))
         XCTAssertEqual(svc.attentionCount(forProject: project.path), 1)
+    }
 
-        pause = .byHand
+    func testUnstaffedNeedsYou() async throws {
+        let id = try released()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let svc = service(GraphRunner(Self.list("closed", "open")), now: { now })
+        svc.swarmView = { _ in IntakeSwarmView(runnable: true, unstaffedSince: now - 300) }
         try await beat(svc)
-        XCTAssertEqual(execution(svc, id), .paused)
-        XCTAssertFalse(svc.needsAttention(svc.intake(id)!), "a pause the human made is their own choice")
+        XCTAssertEqual(execution(svc, id), .unstaffed)
+        XCTAssertTrue(svc.needsAttention(svc.intake(id)!))
+    }
 
-        pause = nil
+    /// An open task an unmet need blocks waits on the human.
+    func testANeedOnAnOpenTaskIsWaitingOnYou() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("closed", "open")))
+        svc.swarmView = { _ in IntakeSwarmView(runnable: true) }
+        svc.needTasks = { _ in ["fd-2"] }
         try await beat(svc)
-        XCTAssertEqual(execution(svc, id), .executing)
-        XCTAssertFalse(svc.needsAttention(svc.intake(id)!))
+        XCTAssertEqual(execution(svc, id), .waitingOnYou)
+        XCTAssertTrue(svc.needsAttention(svc.intake(id)!))
     }
 
     /// A finished intake needs nothing, however its swarm stopped.
     func testACompletedIntakeIgnoresAPausedSwarm() async throws {
         let id = try released()
         let svc = service(GraphRunner(Self.list("closed", "closed")))
-        svc.swarmPause = { _ in .unasked("Swarm paused after restart · Resume") }
+        svc.swarmView = { _ in IntakeSwarmView(pause: .system(banner: "Swarm paused after restart · Resume", since: .distantPast)) }
         try await beat(svc)
         XCTAssertEqual(execution(svc, id), .completed)
         XCTAssertFalse(svc.needsAttention(svc.intake(id)!))

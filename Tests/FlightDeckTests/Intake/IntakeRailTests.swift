@@ -86,6 +86,24 @@ final class IntakeRailTests: XCTestCase {
         XCTAssertNotEqual(blocked.symbol, "checkmark")
     }
 
+    /// Every state that needs the human is a solid disc, not only Blocked.
+    func testEveryHonestStateThatNeedsYouIsASolidDisc() {
+        let now = Date()
+        let live = ["bd-1": "open", "bd-2": "open"]
+        let views: [(IntakeSwarmView, Set<String>)] = [
+            (IntakeSwarmView(runnable: true), ["bd-1"]),                                  // waiting on you
+            (IntakeSwarmView(stalled: ["bd-1"], runnable: true), []),                     // stalled
+            (IntakeSwarmView(runnable: true, unstaffedSince: now - 300), []),             // unstaffed
+            (IntakeSwarmView(pause: .system(banner: "x", since: now - 1_800), runnable: true), []),
+        ]
+        for (view, needs) in views {
+            let status = IntakeDisplayStatus.derive(released(), taskStatuses: live, needTasks: needs, swarm: view, now: now)
+            XCTAssertTrue(IntakeRailMark.mark(for: status, now: now).filled, "\(String(describing: status.execution))")
+        }
+        let quiet = IntakeDisplayStatus.derive(released(), taskStatuses: live, swarm: IntakeSwarmView(active: ["bd-1"]), now: now)
+        XCTAssertFalse(IntakeRailMark.mark(for: quiet, now: now).filled)
+    }
+
     func testWaitingIsAQuietHourglassNotADisc() {
         let waiting = IntakeRailMark.mark(for: IntakeDisplayStatus.derive(
             released(), taskStatuses: ["bd-1": "closed", "bd-2": "open"], waitingTasks: ["bd-2"]))

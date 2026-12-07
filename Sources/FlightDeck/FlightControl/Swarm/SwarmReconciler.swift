@@ -122,6 +122,8 @@ final class SwarmReconciler {
     /// Project key → the last pass's plan.
     private(set) var plans: [String: ReconcilePlan] = [:]
     private(set) var timers: ReconcilerTimers
+    /// Intake → what its swarm is doing, built in each pass that planned its project over a graph.
+    private(set) var views: [UUID: IntakeSwarmView] = [:]
     var onChange: (() -> Void)?
 
     /// Intake → the code its last launch was refused with; cleared by a launch that lands.
@@ -182,6 +184,10 @@ final class SwarmReconciler {
         plans[SwarmService.key(project)]?.why[task] ?? .notAdmitted
     }
 
+    /// What the intake's own swarm is doing, as the last pass saw it; nil before the first pass that
+    /// planned its project over a graph read.
+    func view(intake: UUID) -> IntakeSwarmView? { views[intake] }
+
     private func start() {
         inFlight = Task { [weak self] in
             await self?.pass()
@@ -196,6 +202,7 @@ final class SwarmReconciler {
         let all = inputs.intakes()
         let byProject = Dictionary(grouping: all) { SwarmService.key($0.project) }
         var nextPlans: [String: ReconcilePlan] = [:]
+        var nextViews: [UUID: IntakeSwarmView] = [:]
         var next = timers
         let at = now()
         var unread = false
@@ -204,6 +211,7 @@ final class SwarmReconciler {
                 unread = true
                 // No read yet: keep what the last plan said rather than forgetting it.
                 if let previous = plans[project] { nextPlans[project] = previous }
+                for intake in intakes { nextViews[intake.id] = views[intake.id] }
                 continue
             }
             if backfilled.insert(project).inserted { await inputs.backfill(project, graph) }
@@ -220,16 +228,24 @@ final class SwarmReconciler {
                 let live = swarms.last { $0.intake == intake.id && $0.state != .stopped }
                 Self.track(&next.systemPausedSince, intake.id, on: live?.state == .paused && live?.banner != nil, at: at)
             }
+            let holders = Self.holders(plan: plan, graph: graph, swarms: swarms, host: service?.host, project: project)
+            Self.trackOrphans(&next.orphanSince, project: project, orphans: holders.orphans, at: at)
+            for intake in intakes {
+                nextViews[intake.id] = Self.view(intake: intake.id, project: project, plan: plan, holders: holders,
+                                                 service: service, timers: next, at: at)
+            }
         }
         // An intake no longer handed in (archived, Flight Control turned off) times nothing.
         let ids = Set(all.map(\.id))
         next.unstaffedSince = next.unstaffedSince.filter { ids.contains($0.key) }
         next.waitingSince = next.waitingSince.filter { ids.contains($0.key) }
         next.systemPausedSince = next.systemPausedSince.filter { ids.contains($0.key) }
+        next.orphanSince = next.orphanSince.filter { byProject[String($0.key.prefix { $0 != "|" })] != nil }
         refusals = refusals.filter { ids.contains($0.key) }
 
-        let changed = nextPlans != plans || next != timers
+        let changed = nextPlans != plans || next != timers || nextViews != views
         plans = nextPlans
+        views = nextViews
         if next != timers {
             timers = next
             store.save(timers)
@@ -259,6 +275,73 @@ final class SwarmReconciler {
                 service?.wake(swarm: swarm)
             }
         }
+    }
+
+    /// The project's in-progress member tasks no swarm agent holds: `claimed` by a live tab in the
+    /// project (its assignee), or `orphans` whose assignee has no live tab.
+    private struct Holders {
+        var claimed: Set<String> = []
+        var orphans: Set<String> = []
+    }
+
+    private static func holders(plan: ReconcilePlan, graph: GraphSnapshot, swarms: [ReconcileSwarm],
+                                host: SwarmHost?, project: String) -> Holders {
+        var holders = Holders()
+        let held = swarms.reduce(into: Set<String>()) { $0.formUnion($1.working.keys); $0.formUnion($1.starting) }
+        // Without a host nothing is known about the tabs, so no claim is called live or orphaned.
+        guard let host else { return holders }
+        let liveTabs = Set(host.flywheelAgents(inProject: project).map(\.agentName))
+        for task in plan.members.values.reduce(into: Set<String>(), { $0.formUnion($1) })
+        where !held.contains(task) && graph.beads[task]?.status == "in_progress" {
+            if let assignee = graph.beads[task]?.assignee, liveTabs.contains(assignee) {
+                holders.claimed.insert(task)
+            } else {
+                holders.orphans.insert(task)
+            }
+        }
+        return holders
+    }
+
+    /// `"<project>|<task>"` → when an orphan claim was first seen; the project's other keys are cleared.
+    private static func trackOrphans(_ since: inout [String: Date], project: String, orphans: Set<String>, at: Date) {
+        let prefix = project + "|"
+        since = since.filter { !$0.key.hasPrefix(prefix) || orphans.contains(String($0.key.dropFirst(prefix.count))) }
+        for task in orphans where since[prefix + task] == nil { since[prefix + task] = at }
+    }
+
+    /// The intake's swarm as its status reads it (`IntakeDisplayStatus.derive`).
+    private static func view(intake: UUID, project: String, plan: ReconcilePlan, holders: Holders,
+                             service: SwarmService?, timers: ReconcilerTimers, at: Date) -> IntakeSwarmView {
+        let members = plan.members[intake] ?? []
+        let live = service?.liveRecord(project: project, intake: intake)
+        let pause: IntakeSwarmView.Pause
+        if live?.state == .paused {
+            pause = live?.banner.map { .system(banner: $0, since: timers.systemPausedSince[intake] ?? at) } ?? .byHand
+        } else if live == nil, let newest = service?.record(project: project, intake: intake),
+                  newest.state == .stopped, newest.stopCause == .byHand {
+            pause = .byHand
+        } else {
+            pause = .none
+        }
+        let handingOff = { (task: String) in service?.isHandingOff(project: project, task: task) ?? false }
+        var active = Set<String>(), stalled = Set<String>()
+        let host = service?.host
+        for agent in live?.agents ?? [] where agent.state == .working {
+            guard let task = agent.task else { continue }
+            let health = HolderHealth.classify(tabExists: host?.sessionExists(agent.session) ?? true,
+                                               idle: host?.isAgentIdle(agent.session) ?? false,
+                                               lastActive: host?.lastActiveAt(for: agent.session), now: at)
+            if health == .live { active.insert(task) } else if !handingOff(task) { stalled.insert(task) }
+        }
+        active.formUnion(holders.claimed.intersection(members))
+        for task in holders.orphans.intersection(members) where !handingOff(task) {
+            if let since = timers.orphanSince[project + "|" + task],
+               at.timeIntervalSince(since) >= HonestStateTiming.idleHolderAfter { stalled.insert(task) }
+        }
+        let starting = Set(members.filter { plan.why[$0] == .starting })
+        return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled,
+                               runnable: plan.waitingOn[intake] == nil, unstaffedSince: timers.unstaffedSince[intake],
+                               waitingSince: timers.waitingSince[intake])
     }
 
     /// Sets `since[key]` when the condition starts, keeps it while it holds, clears it when it ends.

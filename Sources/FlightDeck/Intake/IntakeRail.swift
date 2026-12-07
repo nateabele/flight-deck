@@ -17,10 +17,11 @@ struct IntakeRailMark: Equatable {
     }
 
     /// A released intake's mark follows its tasks: a checkmark only once every one is closed, so
-    /// the glyph that used to say "released" no longer reads as "done" while they still run. A
-    /// blocked one is a solid disc, as the other states that want a person. Every other state is
+    /// the glyph that used to say "released" no longer reads as "done" while they still run. One that
+    /// needs you at `now` (`IntakeDisplayStatus.needsAttention`) is a solid disc, as the other states
+    /// that want a person. Every other state is
     /// `mark(for: state)`.
-    static func mark(for status: IntakeDisplayStatus) -> IntakeRailMark {
+    static func mark(for status: IntakeDisplayStatus, now: Date = Date()) -> IntakeRailMark {
         guard let execution = status.execution else { return mark(for: status.state) }
         let symbol = switch execution {
         case .executing: status.isPartial ? "circle.lefthalf.filled" : "bolt.fill"
@@ -31,7 +32,7 @@ struct IntakeRailMark: Equatable {
         case .completed: "checkmark"
         }
         return IntakeRailMark(symbol: symbol, tint: IntakeStatePill.tint(for: status),
-                              filled: status.state.needsAttention || execution == .blocked)
+                              filled: status.state.needsAttention || status.needsAttention(now: now))
     }
 
     private static func symbol(for state: IntakeState) -> String {

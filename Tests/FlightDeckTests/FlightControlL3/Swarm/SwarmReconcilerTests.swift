@@ -344,6 +344,115 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "nothing changed, nothing written")
     }
 
+    // MARK: Views (what each intake's status reads)
+
+    func testAViewIsNilBeforeAPassSawTheGraph() async {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        r.graphRead = false
+        await r.pass()
+        XCTAssertNil(r.reconciler.view(intake: a.id))
+        r.graphRead = true
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertNotNil(r.reconciler.view(intake: a.id))
+    }
+
+    func testAViewMarksAStalledHolder() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let live = try XCTUnwrap(r.live(a))
+        XCTAssertEqual(live.agents.filter { $0.state == .working }.compactMap(\.task), ["a1"])
+        // The launch's agent starts working after the pass that launched it; the next pass sees it.
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"], "its tab is there and was just active")
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+
+        r.rig.host.existing = []
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
+    }
+
+    /// A task in progress for a tab that does not exist, which no swarm holds, stalls once it has
+    /// been seen that way for ten minutes.
+    func testAnOrphanClaimStallsAfterTenMinutes() async throws {
+        let r = ReconcilerRig()
+        let t0 = r.rig.now
+        r.graph.beads["a1"] = BeadSnapshot(id: "a1", title: "Task a1", status: "in_progress", assignee: "GhostTab")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+        r.rig.now = t0 + 599
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+        r.rig.now = t0 + 600
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+    }
+
+    func testAClaimByALiveTabIsActiveNotOrphaned() async throws {
+        let r = ReconcilerRig()
+        r.rig.host.agentsByProject[r.project] = [(UUID(), "BlueLake")]
+        r.graph.beads["a1"] = BeadSnapshot(id: "a1", title: "Task a1", status: "in_progress", assignee: "BlueLake")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        r.rig.now += 3_600
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+        XCTAssertTrue(r.reconciler.timers.orphanSince.isEmpty)
+    }
+
+    func testAViewSaysHowTheSwarmIsPaused() async throws {
+        let r = ReconcilerRig()
+        let t0 = r.rig.now
+        r.bead("a1"); r.bead("a2"); r.ready(["a1"])
+        let a = r.release(["n1": "a1", "n2": "a2"])
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.pause, IntakeSwarmView.Pause.none)
+        let live = try XCTUnwrap(r.live(a))
+        XCTAssertTrue(r.service.pause(swarm: live.id))
+        r.rig.now = t0 + ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.pause, .byHand)
+        XCTAssertTrue(r.service.stop(swarm: live.id))
+        r.rig.now = t0 + 2 * ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.pause, .byHand, "stopped by hand")
+    }
+
+    func testAViewOfARestoredSwarmIsASystemPauseSinceThePassSawIt() async throws {
+        let intake = UUID()
+        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
+                                createdAt: SwarmFixtures.at)
+        let r = ReconcilerRig(restored: [saved])
+        let t0 = r.rig.now
+        r.bead("a1"); r.ready(["a1"])
+        r.release(["n1": "a1"], id: intake)
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: intake)?.pause, .system(banner: SwarmStore.restartBanner, since: t0))
+    }
+
+    func testAViewIsRunnableUnlessAGateHoldsEverything() async {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.bead("g1", labels: ["need"]); r.edge("a1", "g1")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.runnable, false)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.waitingSince, r.reconciler.timers.waitingSince[a.id])
+        r.bead("g1", "closed", labels: ["need"]); r.ready(["a1"])
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.runnable, true)
+    }
+
     // MARK: Snapshots (carry-over: the planner's inputs)
 
     /// The planner reads the LAST stopped swarm as the newest, and an agent of a swarm that holds a

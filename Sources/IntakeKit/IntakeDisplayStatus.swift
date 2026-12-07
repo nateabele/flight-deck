@@ -140,7 +140,7 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         } else if let swarm {
             if !open.isDisjoint(with: needTasks) {
                 execution = .waitingOnYou
-            } else if !swarm.stalled.isEmpty {
+            } else if !open.isDisjoint(with: swarm.stalled) {
                 execution = .stalled
             } else if let since = swarm.unstaffedSince, now.timeIntervalSince(since) >= HonestStateTiming.unstaffedAfter {
                 execution = .unstaffed

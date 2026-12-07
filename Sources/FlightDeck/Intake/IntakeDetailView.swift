@@ -1707,7 +1707,7 @@ private struct DetailHeader: View, Equatable {
                     .accessibilityIdentifier("intake-title")
                 Text(IntakeStatePill.stateName(status))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(status.execution == .blocked || state.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(status.needsAttention(now: Date()) || state.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Capsule().fill(.quaternary))
                     .accessibilityLabel("State: \(IntakeStatePill.stateName(status))")

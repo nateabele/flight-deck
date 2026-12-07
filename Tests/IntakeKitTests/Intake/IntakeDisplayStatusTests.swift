@@ -225,6 +225,13 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertTrue(s.needsAttention(now: now))
     }
 
+    /// A stalled id the view still carries for a task that has since closed stalls nothing.
+    func testAStalledIdForAClosedTaskIsNotStalled() {
+        let s = honest(statuses("closed", "open", "open"), swarm: IntakeSwarmView(active: ["bd-2"], stalled: ["bd-1"], runnable: true))
+        XCTAssertEqual(s.execution, .executing)
+        XCTAssertFalse(s.needsAttention(now: now))
+    }
+
     func testAnOpenNeedIsWaitingOnYou() {
         let s = honest(swarm: IntakeSwarmView(active: ["bd-2"], runnable: true), needs: ["bd-1"])
         XCTAssertEqual(s.execution, .waitingOnYou)
