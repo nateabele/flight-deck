@@ -541,6 +541,7 @@ private final class WeakSwarmHost: SwarmHost {
     init(_ host: SwarmHost?) { self.host = host }
     func sessionExists(_ id: UUID) -> Bool { host?.sessionExists(id) ?? false }
     func isAgentIdle(_ id: UUID) -> Bool { host?.isAgentIdle(id) ?? false }
+    func isAgentWorking(_ id: UUID) -> Bool { host?.isAgentWorking(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {

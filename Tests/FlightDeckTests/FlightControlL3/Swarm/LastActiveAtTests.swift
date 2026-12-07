@@ -25,6 +25,19 @@ final class LastActiveAtTests: XCTestCase {
         XCTAssertEqual(store.lastActiveAt(for: s.id), clock)
     }
 
+    /// What Flight Control reads instead of the stamp while a turn runs.
+    func testATurnOrItsSubagentsCountAsWorking() {
+        let store = SessionStore(provider: nil, persistence: nil)
+        let s = store.newSession(in: URL(fileURLWithPath: "/tmp/p", isDirectory: true))
+        XCTAssertFalse(store.isAgentWorking(s.id))
+        store.applyRegistryForTesting([s.id: SessionStatus(activity: .busy)])
+        XCTAssertTrue(store.isAgentWorking(s.id))
+        store.applyRegistryForTesting([s.id: SessionStatus(activity: .idle, waitingFor: nil, subagentCount: 1)])
+        XCTAssertTrue(store.isAgentWorking(s.id))
+        store.applyRegistryForTesting([s.id: SessionStatus(activity: .idle)])
+        XCTAssertFalse(store.isAgentWorking(s.id))
+    }
+
     func testClosingTheTabForgetsIt() {
         let store = SessionStore(provider: nil, persistence: nil)
         let s = store.newSession(in: URL(fileURLWithPath: "/tmp/p", isDirectory: true))

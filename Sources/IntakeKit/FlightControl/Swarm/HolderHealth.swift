@@ -6,11 +6,13 @@ public enum HolderHealth: Equatable, Sendable {
     /// The reason, in words for the person reading it.
     case stalled(String)
 
-    /// No tab is stalled at once. An idle holder is stalled after `idleHolderAfter`; any holder with
-    /// no activity change for `silentHolderAfter` is stalled whatever it reports.
-    public static func classify(tabExists: Bool, idle: Bool, lastActive: Date?, now: Date) -> HolderHealth {
+    /// No tab is stalled at once. An agent that is `working` (mid-turn, or with subagents or background
+    /// work running) is live: `lastActive` moves only when a turn starts or ends, so a long turn has an
+    /// old one. Otherwise an idle holder is stalled after `idleHolderAfter`, and one that is neither
+    /// (at a dialog) after `silentHolderAfter`.
+    public static func classify(tabExists: Bool, idle: Bool, working: Bool, lastActive: Date?, now: Date) -> HolderHealth {
         guard tabExists else { return .stalled("its tab is gone") }
-        guard let lastActive else { return .live }
+        guard !working, let lastActive else { return .live }
         let quiet = now.timeIntervalSince(lastActive)
         if idle, quiet >= HonestStateTiming.idleHolderAfter { return .stalled("idle for 10 minutes holding a task") }
         if quiet >= HonestStateTiming.silentHolderAfter { return .stalled("silent for 30 minutes") }

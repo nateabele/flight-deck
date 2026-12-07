@@ -514,6 +514,26 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
     }
 
+    /// The activity stamp moves only when a turn starts or ends: an hour-long turn is not a stall.
+    func testALongTurnIsNotAStall() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let session = try XCTUnwrap(r.live(a)?.agents.first { $0.task == "a1" }?.session)
+        r.rig.host.busy = [session]
+        r.rig.host.activity[session] = r.rig.now
+        r.rig.now += 3_600
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+
+        r.rig.host.busy = []
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"], "idle, and quiet for over ten minutes")
+    }
+
     /// A task in progress for a tab that does not exist, which no swarm holds, stalls once it has
     /// been seen that way for ten minutes.
     func testAnOrphanClaimStallsAfterTenMinutes() async throws {

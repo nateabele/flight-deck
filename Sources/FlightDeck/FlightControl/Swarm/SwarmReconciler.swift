@@ -335,6 +335,7 @@ final class SwarmReconciler {
             guard let task = agent.task else { continue }
             let health = HolderHealth.classify(tabExists: host?.sessionExists(agent.session) ?? true,
                                                idle: host?.isAgentIdle(agent.session) ?? false,
+                                               working: host?.isAgentWorking(agent.session) ?? false,
                                                lastActive: host?.lastActiveAt(for: agent.session), now: at)
             if health == .live { active.insert(task) } else if !handingOff(task) { stalled.insert(task) }
         }
