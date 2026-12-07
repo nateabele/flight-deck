@@ -68,6 +68,14 @@ final class ReconcilePlannerTests: XCTestCase {
         XCTAssertEqual(p.unstaffed[a], [])
     }
 
+    /// Turn Off stops every swarm before the setting flips; a pass in between must not relaunch.
+    func testASwarmStoppedByTurnOffIsNotRelaunched() {
+        let p = plan(graph([bead("a1")]), [swarm(.stopped, cause: .turnedOff)])
+        XCTAssertEqual(p.actions, [])
+        XCTAssertEqual(p.why["a1"], .noSwarm("Flight Control turned off"))
+        XCTAssertEqual(p.unstaffed[a], [])
+    }
+
     func testAFinishedSwarmIsRelaunchedWhenATaskReopens() {
         let p = plan(graph([bead("a1")]), [swarm(.stopped, cause: .finished)])
         XCTAssertEqual(p.actions, [.launch(intake: a, members: ["a1"])])

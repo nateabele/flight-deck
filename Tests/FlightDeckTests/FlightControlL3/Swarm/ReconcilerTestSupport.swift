@@ -19,6 +19,10 @@ final class ReconcilerRig {
     var graphRead = true
     /// What `IntakeService.reconcileIntakes` hands the reconciler: released, not archived, Flight Control on.
     var intakes: [ReleasedIntakeRef] = []
+    /// The project's Flight Control setting: off, `reconcileIntakes` hands in none of its intakes.
+    var flightControlOn = true
+    /// Runs inside the first pass's backfill, after the pass read its intakes and before it acts.
+    var onBackfill: (() -> Void)?
     /// The intakes the starter resolves, by id.
     private(set) var intakeRecords: [UUID: Intake] = [:]
     private(set) var backfills: [String] = []
@@ -55,7 +59,7 @@ final class ReconcilerRig {
     func makeReconciler() -> SwarmReconciler {
         SwarmReconciler(
             inputs: .init(
-                intakes: { [unowned self] in self.intakes },
+                intakes: { [unowned self] in self.flightControlOn ? self.intakes : [] },
                 graph: { [unowned self] key in
                     self.graphRead && SwarmService.key(key) == SwarmService.key(self.project) ? self.graph : nil
                 },
@@ -63,10 +67,11 @@ final class ReconcilerRig {
                 launch: { [unowned self] intake, members in
                     self.launches.append((intake.id, members))
                     return await self.starter.start(project: intake.project, token: UUID(), intake: intake.id, cap: nil,
-                                                    poolCaps: nil, requireReady: false, members: members)
+                                                    poolCaps: nil, requireReady: false, members: members,
+                                                    mayLaunch: { [unowned self] in self.flightControlOn })
                 },
                 waveWidth: { _, _ in nil },
-                backfill: { [unowned self] project, _ in self.backfills.append(project) },
+                backfill: { [unowned self] project, _ in self.backfills.append(project); self.onBackfill?() },
                 serviceIfBuilt: { [unowned self] in self.service }),
             store: ReconcilerStateStore(root: stateRoot), clock: nil, now: { [rig] in rig.now })
     }

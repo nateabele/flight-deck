@@ -236,6 +236,65 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project).line, "no swarm: stopped by hand")
     }
 
+    /// Turn Off stops the swarms, then reads and reopens each claim. A pass that runs in that
+    /// window (each stop is an event) must not relaunch a swarm that takes the work back.
+    func testAPassDuringTurnOffLaunchesNothing() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertNotNil(r.live(a))
+        let launchesBefore = r.launches.count
+        var passedDuringTurnOff = false
+        r.rig.backend.onStatus = { _ in
+            guard !passedDuringTurnOff else { return }
+            passedDuringTurnOff = true
+            r.rig.now += ReconcilerTiming.period
+            await r.reconciler.pass()
+        }
+        let off = FlightControlOff(swarm: r.service, backend: r.rig.backend, agents: { _ in [] },
+                                   stopObserving: { _ in }, setEnabled: { _, on in r.flightControlOn = on })
+        _ = await off.run(project: r.project)
+        await r.settle()
+        XCTAssertTrue(passedDuringTurnOff)
+        XCTAssertEqual(r.launches.count, launchesBefore, "a pass during Turn Off launches nothing")
+        XCTAssertNil(r.live(a))
+        XCTAssertFalse(r.flightControlOn)
+    }
+
+    /// The reconciler's launch re-checks the setting: a pass planned while Flight Control was on
+    /// does not launch once it is off.
+    func testTheLaunchRechecksFlightControl() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        r.onBackfill = { r.flightControlOn = false }
+        await r.pass()
+        XCTAssertEqual(r.launches.count, 1, "the pass planned a launch while Flight Control was on")
+        XCTAssertNil(r.live(a), "and the launch, run after it went off, started nothing")
+        XCTAssertEqual(r.rig.backend.claims, [])
+    }
+
+    /// A swarm Turn Off stopped stays stopped until the project is turned on again; then the
+    /// reconciler staffs the intake as it would any other.
+    func testATurnedOffSwarmRelaunchesOnceTheProjectIsTurnedOnAgain() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        _ = await r.service.turnOff(project: r.project)
+        r.ready(["a1"])
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertNil(r.live(a), "still turned off")
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .noSwarm("Flight Control turned off"))
+
+        r.service.flightControlTurnedOn(project: r.project)
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertNotNil(r.live(a))
+    }
+
     func testTimersSurviveARestart() async {
         let r = ReconcilerRig(withDependencies: false)
         let t0 = r.rig.now

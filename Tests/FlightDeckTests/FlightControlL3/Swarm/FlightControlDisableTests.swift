@@ -81,6 +81,27 @@ final class FlightControlDisableTests: XCTestCase {
                       "turning off never edits the repo")
     }
 
+    /// Final review C1: a swarm Turn Off stopped holds the reconciler back only until the project
+    /// is turned on again.
+    func testTurningTheProjectOnAgainLiftsTheTurnOffHold() async throws {
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/hooks"), withIntermediateDirectories: true)
+        let rig = SwarmRig()
+        var record = rig.record(state: .stopped)
+        record.project = repo.standardizedFileURL.path
+        record.stopCause = .turnedOff
+        rig.store.save([record])
+        let service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil,
+                                   host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
+        let preferences = PreferencesStore(persistence: nil)
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences,
+                                 flywheelSetup: FlywheelSetup(runner: AlwaysSucceeds(), amPath: "am"))
+        store.useSwarmService(service)
+        let failure = await store.enableFlywheel(for: repo, reportingFailure: false)
+        XCTAssertNil(failure)
+        XCTAssertNil(service.record(id: record.id)?.stopCause)
+        XCTAssertEqual(service.record(id: record.id)?.state, .stopped)
+    }
+
     func testRemovalListsAndRemovesOnlyWhatFlightDeckWrote() async throws {
         let hook = FlywheelSetup.beadsSyncHookPath(in: repo)
         try FileManager.default.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -166,4 +187,9 @@ private final class BrAgentsRemoveStub: FlywheelProcessRunner, @unchecked Sendab
         try "# Mine\n".write(to: agents, atomically: true, encoding: .utf8)
         return ("", 0)
     }
+}
+
+/// Every command succeeds with no output.
+private final class AlwaysSucceeds: FlywheelProcessRunner, @unchecked Sendable {
+    func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) { ("", 0) }
 }

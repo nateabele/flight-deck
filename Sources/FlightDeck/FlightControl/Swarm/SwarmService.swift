@@ -694,6 +694,16 @@ extension SwarmService {
 }
 
 extension SwarmService {
+    /// Flight Control was turned on again for the project: its swarms that Turn Off stopped no
+    /// longer hold the reconciler back (`ReconcilePlanner` relaunches nothing while an intake's
+    /// newest swarm says `.turnedOff`). The log keeps the stop; the cause is cleared.
+    func flightControlTurnedOn(project: String) {
+        let held = records(forProject: project).filter { $0.state == .stopped && $0.stopCause == .turnedOff }
+        guard !held.isEmpty else { return }
+        for record in held { records[record.id]?.stopCause = nil }
+        persist(); publish()
+    }
+
     /// Spec §9 steps 1–2: stop every swarm in the project with cause `.turnedOff`, then return to
     /// open every task they claimed that br still shows in progress under the agent that claimed
     /// it. Returns those ids. Agents keep running in their tabs.

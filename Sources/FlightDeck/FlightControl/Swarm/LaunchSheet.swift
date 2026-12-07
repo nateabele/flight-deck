@@ -99,6 +99,9 @@ final class LaunchSheetModel: ObservableObject {
     private var serviceChanges: AnyCancellable?
     /// Called with the record once `launch()` started a swarm, so the intake it ran for can remember it.
     private let onLaunched: (SwarmRecord) -> Void
+    /// Asked right before the swarm starts, after the routing writes: false launches nothing (the
+    /// reconciler's launch, when Flight Control went off while it ran). Nil always launches.
+    var mayLaunch: (() -> Bool)?
     /// The intake's tasks simulated at a cap (`IntakeService.launchETA`); nil for every ready task.
     var eta: ((Int) -> ETAResult?)?
     /// The widest wave of the intake's tasks (`IntakeService.launchPlan`); nil for every ready task,
@@ -289,6 +292,7 @@ final class LaunchSheetModel: ObservableObject {
             return nil
         }
         let notice = existingNotice
+        if let mayLaunch, !mayLaunch() { return nil }
         guard let record = service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter,
                                           autoCap: isAuto) else {
             error = notice ?? "Flight Control could not start the swarm."

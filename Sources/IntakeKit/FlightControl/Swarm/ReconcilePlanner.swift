@@ -69,11 +69,17 @@ public enum TaskWhy: Equatable, Sendable {
         }
     }
 
-    /// Ready work nobody is doing and nothing explains. A hand stop, a pause and a cap explain it.
+    /// `noSwarm`'s reason for an intake whose newest swarm was stopped by hand.
+    public static let stoppedByHand = "stopped by hand"
+    /// `noSwarm`'s reason for an intake whose newest swarm Turn Off stopped.
+    public static let turnedOff = "Flight Control turned off"
+
+    /// Ready work nobody is doing and nothing explains. A hand stop, Turn Off, a pause and a cap
+    /// explain it.
     public var countsAsUnstaffed: Bool {
         switch self {
         case .unstaffed, .unroutable, .swarmIdle: return true
-        case .noSwarm(let reason): return reason != "stopped by hand"
+        case .noSwarm(let reason): return reason != Self.stoppedByHand && reason != Self.turnedOff
         default: return false
         }
     }
@@ -128,7 +134,12 @@ public enum ReconcilePlanner {
                 if live.state == .idle && anyReady { actions.append(.wake(swarm: live.id)) }
             } else if anyReady {
                 if newestStopped?.stopCause == .byHand {
-                    noSwarmReason = "stopped by hand"
+                    noSwarmReason = TaskWhy.stoppedByHand
+                } else if newestStopped?.stopCause == .turnedOff {
+                    // Turn Off stops every swarm before it reopens their claims; a relaunch would
+                    // take them back. It stays stopped until the project is turned on again
+                    // (`SwarmService.flightControlTurnedOn`).
+                    noSwarmReason = TaskWhy.turnedOff
                 } else {
                     actions.append(.launch(intake: intake.id, members: sortedMembers))
                     noSwarmReason = refusals[intake.id] ?? "launching"

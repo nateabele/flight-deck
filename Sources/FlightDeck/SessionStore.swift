@@ -2950,8 +2950,12 @@ final class SessionStore: ObservableObject {
                     guard let self else { return "not_ready" }
                     let start = starter ?? self.swarmWireStarter()
                     starter = start
+                    // Asked again right before the swarm starts: Turn Off may have run since the pass planned it.
                     return await start.start(project: intake.project, token: UUID(), intake: intake.id, cap: nil,
-                                             poolCaps: nil, requireReady: false, members: members)
+                                             poolCaps: nil, requireReady: false, members: members,
+                                             mayLaunch: { [weak self] in
+                                                 self?.preferences?.projectSettings(intake.project).flywheelEnabled == true
+                                             })
                 },
                 waveWidth: { [weak self] intake, tasks in self?.launchPlan(intake, only: tasks).autoCap() },
                 backfill: { [weak self] project, graph in
@@ -4674,6 +4678,7 @@ final class SessionStore: ObservableObject {
             var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
             settings.flywheelEnabled = true
             preferences?.setProjectSettings(repo.path, settings)
+            swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
             startObserving(project: repo.path)
             return nil
         } catch {
@@ -4726,6 +4731,7 @@ final class SessionStore: ObservableObject {
             var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
             settings.flywheelEnabled = true
             preferences?.setProjectSettings(repo.path, settings)
+            swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
             startObserving(project: repo.path)
             return nil
         } catch {

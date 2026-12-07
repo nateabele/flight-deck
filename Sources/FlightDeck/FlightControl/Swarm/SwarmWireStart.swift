@@ -37,14 +37,16 @@ final class SwarmWireStarter {
     /// `requireReady: false` starts a swarm even with nothing ready to claim yet, so it takes the
     /// tasks as their blockers close (the reconciler's launch); the sheet and the CLI require one.
     /// `members`, the reconciler's, are the intake's tasks to run in place of its release's id map:
-    /// its own open tasks plus the prerequisites it owns.
+    /// its own open tasks plus the prerequisites it owns. `mayLaunch`, the reconciler's, is asked
+    /// again right before the swarm starts: false refuses with `no_flight_control`.
     func start(project: String, token: UUID, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?,
-               requireReady: Bool = true, members: [String]? = nil) async -> String? {
+               requireReady: Bool = true, members: [String]? = nil, mayLaunch: (() -> Bool)? = nil) async -> String? {
         let key = Key(project: project, token: token)
         if started.contains(key) { return nil }
         if let running = inFlight[key] { return await running.value }
         let task = Task {
-            await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps, requireReady: requireReady, members: members)
+            await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps, requireReady: requireReady, members: members,
+                              mayLaunch: mayLaunch)
         }
         inFlight[key] = task
         let answer = await task.value
@@ -53,7 +55,7 @@ final class SwarmWireStarter {
     }
 
     private func launch(_ key: Key, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?,
-                        requireReady: Bool, members: [String]?) async -> String? {
+                        requireReady: Bool, members: [String]?, mayLaunch: (() -> Bool)?) async -> String? {
         let project = key.project
         let poolCaps = poolCaps ?? [:]
         guard cap.map(LaunchSheetModel.capRange.contains) ?? true,
@@ -69,6 +71,7 @@ final class SwarmWireStarter {
         guard service.liveRecord(project: project, intake: intakeID) == nil else { return "already_running" }
 
         let model = sheet(project: project, filter: filter)
+        model.mayLaunch = mayLaunch
         await model.load()
         if model.error != nil { return "tasks_unreadable" }
         guard !requireReady || model.rows.contains(where: { $0.unroutable == nil }) else { return "no_tasks" }
@@ -77,6 +80,7 @@ final class SwarmWireStarter {
         if let cap { model.cap = cap }
         for (pool, value) in poolCaps { model.poolCaps[pool] = value }
         guard let record = await model.launch() else {
+            if let mayLaunch, !mayLaunch() { return "no_flight_control" }
             return model.existing != nil ? "already_running" : "launch_failed"
         }
         started.append(key)
