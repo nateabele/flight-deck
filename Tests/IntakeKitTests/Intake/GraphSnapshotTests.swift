@@ -40,4 +40,14 @@ final class GraphSnapshotTests: XCTestCase {
         XCTAssertFalse(json.contains("hello"))
         XCTAssertFalse(json.contains("description"))
     }
+
+    func testListDecodesExternalRefAndNeverEncodesIt() throws {
+        let ref = "fd:6F1C2B9A-0000-4000-8000-000000000001:n1"
+        let list = Data(#"{"issues":[{"id":"a","title":"A","status":"open","external_ref":"\#(ref)"}]}"#.utf8)
+        let g = try GraphSnapshot.decode(list: list, graph: Data(#"{"components":[]}"#.utf8))
+        XCTAssertEqual(g.beads["a"]?.externalRef, ref)
+        let json = String(decoding: try IntakeJSON.encoder.encode(g), as: UTF8.self)
+        XCTAssertFalse(json.contains("external"))
+        XCTAssertFalse(json.contains("fd:"))
+    }
 }

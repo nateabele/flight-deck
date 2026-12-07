@@ -12,6 +12,8 @@ public struct BeadSnapshot: Codable, Equatable, Sendable {
     /// The bead's description, read from `br list`. Never encoded: `graph.json` is handed to an
     /// agent, who has no use for every description.
     public var description: String?
+    /// The task's br `external_ref`, read from `br list`. Never encoded, like `description`.
+    public var externalRef: String?
     /// The ids this task depends on in the live graph (`blocks` edges, including ones added after
     /// release). Stamped by `ReleasedTaskWatcher` on the snapshots it publishes; never encoded.
     public var blockedBy: [String] = []
@@ -20,8 +22,10 @@ public struct BeadSnapshot: Codable, Equatable, Sendable {
     }
     public init(id: String, title: String, status: String, assignee: String? = nil,
                 updatedAt: String? = nil, labels: [String] = [],
-                estimatedMinutes: Int? = nil, closeReason: String? = nil, description: String? = nil) {
+                estimatedMinutes: Int? = nil, closeReason: String? = nil, description: String? = nil,
+                externalRef: String? = nil) {
         self.description = description
+        self.externalRef = externalRef
         self.id = id; self.title = title; self.status = status
         self.assignee = assignee; self.updatedAt = updatedAt; self.labels = labels
         self.estimatedMinutes = estimatedMinutes; self.closeReason = closeReason
@@ -64,7 +68,7 @@ public struct GraphSnapshot: Codable, Equatable, Sendable {
         struct Issue: Decodable {
             let id: String; let title: String; let status: String
             let assignee: String?; let updated_at: String?; let labels: [String]?
-            let estimated_minutes: Int?; let close_reason: String?; let description: String?
+            let estimated_minutes: Int?; let close_reason: String?; let description: String?; let external_ref: String?
         }
         let issues: [Issue]
     }
@@ -91,7 +95,7 @@ public struct GraphSnapshot: Codable, Equatable, Sendable {
             beads[i.id] = BeadSnapshot(id: i.id, title: i.title, status: i.status,
                                        assignee: i.assignee, updatedAt: i.updated_at, labels: i.labels ?? [],
                                        estimatedMinutes: i.estimated_minutes, closeReason: i.close_reason,
-                                       description: i.description)
+                                       description: i.description, externalRef: i.external_ref)
         }
         return GraphSnapshot(beads: beads, edges: edges)
     }
