@@ -235,7 +235,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .slashCommands, .imageUpload:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .slashCommands, .imageUpload:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -276,8 +276,9 @@ enum ControlScope {
         case .fileRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.
             return true
-        case .swarmOptions:
-            // Reads what the launch sheet shows; the start it informs is a command and scoped as one.
+        case .swarmOptions, .swarmWhy:
+            // Reads what the launch sheet shows, or the reconciler's line for one task; the start
+            // or stop either informs is a command and scoped as one.
             return true
         case .hostList, .hostInfo:
             // Reads too: `host.info` crosses to the host, but asks it only for facts and

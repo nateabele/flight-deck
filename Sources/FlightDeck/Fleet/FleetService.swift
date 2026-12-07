@@ -1238,6 +1238,12 @@ final class FleetService: ObservableObject {
             Task { @MainActor in
                 reply(.swarmOptions(cid: cid, await self.swarmStarter.options(project: path, intake: intake)))
             }
+        case .swarmWhy(let project, let task):
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            reply(.swarmWhy(cid: cid, swarmWhy(task: task, project: path)))
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
@@ -1810,6 +1816,22 @@ final class FleetService: ObservableObject {
             return "no_swarm"
         }
         return nil
+    }
+
+    /// `swarm.why`'s answer: the reconciler's line from its last pass, the intake whose members
+    /// include the task, and that intake's live swarm. With no reconciler running, no plan names
+    /// the task, which is the reconciler's own answer for a task no plan names.
+    private func swarmWhy(task: String, project path: String) -> WireSwarmWhy {
+        guard let reconciler = store.swarmReconcilerIfStarted else {
+            return WireSwarmWhy(task: task, reason: TaskWhy.notAdmitted.line, intake: nil, swarm: nil)
+        }
+        // Membership gives a task one owner; the smallest id only makes a tie impossible to flap.
+        let intake = reconciler.plans[SwarmService.key(path)]?.members
+            .filter { $0.value.contains(task) }.keys.min { $0.uuidString < $1.uuidString }
+        let swarm = intake.flatMap { intake in
+            store.swarmServiceIfBuilt?.records(forProject: path).last { $0.intake == intake && $0.state != .stopped }?.id
+        }
+        return WireSwarmWhy(task: task, reason: reconciler.why(task: task, project: path).line, intake: intake, swarm: swarm)
     }
 
     private func apply(

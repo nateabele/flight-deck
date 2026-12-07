@@ -90,7 +90,7 @@ public enum CLICommand: Equatable {
     case delegate(DelegateCommand)
     /// `infra up|down|ls|doctor|extend`: cloud machines (`InfraCommands.swift`).
     case infra(InfraCommand)
-    /// `swarm start|stop|options` (`SwarmStartCommand.swift`).
+    /// `swarm ls|why|start|stop|options` (`SwarmStartCommand.swift`).
     case swarm(SwarmStartCommand)
     /// `intake discard|archive|unarchive` and `project flight-control` (`IntakeLifecycleCommands.swift`).
     case lifecycle(LifecycleCommand)
@@ -100,8 +100,9 @@ public enum CLICommand: Equatable {
     /// `intake ls|show|create|wait|…` over the wire ops the phone sends (`IntakeArguments.swift`).
     /// `intake run` and `intake threads` stay `intakeRun` and `intakeThreads` above.
     case intake(IntakeCommand)
-    /// `swarm pause|resume P`: `project` as typed, resolved by the runner against the fleet.
-    case swarmControl(project: String, pause: Bool)
+    /// `swarm pause|resume P [--intake I]`: `project` and `intake` as typed, resolved by the
+    /// runner against the fleet. No intake is every swarm in the project.
+    case swarmControl(project: String, intake: String?, pause: Bool)
     /// `intake edit|link|unlink|undo|redo`: a review edit (`IntakeEditCommands.swift`).
     case intakeEdit(IntakeEditCommand)
 }

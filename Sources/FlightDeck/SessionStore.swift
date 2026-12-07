@@ -2968,6 +2968,9 @@ final class SessionStore: ObservableObject {
         return reconciler
     }()
     private var swarmReconcilerStarted = false
+    /// The reconciler once `startSwarmReconciler()` has run (`swarm.why` reads its plans); nil
+    /// before, so a read never builds one, which would start it ticking on the store's clock.
+    var swarmReconcilerIfStarted: SwarmReconciler? { swarmReconcilerStarted ? swarmReconciler : nil }
 
     /// Starts the reconciler: its first pass now, then every 20 s and on events. Called once by
     /// `FlightDeckApp` after Flight Control is installed; a store a test builds never starts one.

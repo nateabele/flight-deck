@@ -237,4 +237,48 @@ final class SwarmWireEmissionTests: XCTestCase {
         XCTAssertEqual(replies[noSwarm], .err(cid: noSwarm, code: "no_swarm"))
         XCTAssertEqual(rig.backend.readyCalls, 0, "a refused start reads no tasks")
     }
+
+    /// `swarm.why` over the socket: the same refusals as `swarm.options`, then the reconciler's
+    /// one line. No reconciler runs in a test store, so the line is the no-plan answer.
+    func testWhyRefusesThenAnswersOverTheLocalSocket() async throws {
+        let preferences = PreferencesStore(persistence: nil)
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences,
+                                 flywheelObserveReads: FlywheelReadCommands(runner: MultiRunner()))
+        let session = store.newSession(in: URL(fileURLWithPath: SwarmFixtures.project, isDirectory: true))
+        let repo = try XCTUnwrap(store.repos.first { $0.sessions.contains { $0.id == session.id } }?.id)
+        let path = try XCTUnwrap(store.projectPath(repo))
+        let harness = FleetTestHarness(store: store)
+        let socket = "/tmp/fdsw-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: socket))
+        defer { harness.service.stop() }
+        let client = FleetClient(localCaller: nil)
+        defer { client.disconnect() }
+        var replies: [Int: ServerFrame] = [:]
+        var waiting: (cid: Int, done: XCTestExpectation)?
+        let ready = expectation(description: "snapshot")
+        client.onFrame = { frame in
+            if case .snapshot = frame { ready.fulfill() }
+            if let cid = frame.correlationID {
+                replies[cid] = frame
+                if waiting?.cid == cid { waiting?.done.fulfill() }
+            }
+        }
+        client.connect(toLocal: socket, lastSeq: 0)
+        await fulfillment(of: [ready], timeout: 5)
+        func ask(_ project: UUID) async -> ServerFrame? {
+            let done = expectation(description: "reply")
+            let cid = client.send(FleetRequest.swarmWhy(project: project, task: "fx-1"))
+            waiting = (cid, done)
+            if replies[cid] != nil { done.fulfill() }
+            await fulfillment(of: [done], timeout: 5)
+            return replies[cid]
+        }
+
+        guard case .err(_, "unknown_project", _)? = await ask(UUID()) else { return XCTFail("\(replies)") }
+        guard case .err(_, "no_flight_control", _)? = await ask(repo) else { return XCTFail("\(replies)") }
+        var settings = preferences.projectSettings(path); settings.flywheelEnabled = true
+        preferences.setProjectSettings(path, settings)
+        guard case .swarmWhy(_, let why)? = await ask(repo) else { return XCTFail("\(replies)") }
+        XCTAssertEqual(why, WireSwarmWhy(task: "fx-1", reason: TaskWhy.notAdmitted.line, intake: nil, swarm: nil))
+    }
 }

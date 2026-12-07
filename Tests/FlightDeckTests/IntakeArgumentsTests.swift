@@ -140,8 +140,8 @@ final class IntakeArgumentsTests: XCTestCase {
     }
 
     func testSwarmPauseAndResume() throws {
-        XCTAssertEqual(try parse("swarm", "pause", "app").command, .swarmControl(project: "app", pause: true))
-        XCTAssertEqual(try parse("swarm", "resume", ".").command, .swarmControl(project: ".", pause: false))
+        XCTAssertEqual(try parse("swarm", "pause", "app").command, .swarmControl(project: "app", intake: nil, pause: true))
+        XCTAssertEqual(try parse("swarm", "resume", ".").command, .swarmControl(project: ".", intake: nil, pause: false))
         XCTAssertThrowsError(try parse("swarm", "pause"))
         XCTAssertThrowsError(try parse("swarm", "launch", "app"))
     }
