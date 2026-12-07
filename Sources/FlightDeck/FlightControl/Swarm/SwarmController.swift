@@ -194,7 +194,13 @@ final class SwarmController {
             switch SwarmPlanner.ending(members: members, statuses: statuses) {
             case .finish:
                 stop(reason: members == nil ? "nothing left to do" : "every task is closed", cause: .finished)
-            case .park: park()
+            case .park:
+                // Ready work it cannot start right now (no routable block, or moving between
+                // agents in a hand-off) is not a gate to wait behind: a parked swarm never reads
+                // its blocks again, and the reconciler, seeing the work ready, would wake it only
+                // for it to park again. It keeps running, and each tick tries that work again.
+                let heldHere = !unroutable.isEmpty || ready.contains { record.filter.admits($0.id) && deps.inHandoff($0.id) }
+                if !heldHere { park() }
             case .keepGoing: break
             }
         }

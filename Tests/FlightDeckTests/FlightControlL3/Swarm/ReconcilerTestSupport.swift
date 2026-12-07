@@ -15,6 +15,8 @@ final class ReconcilerRig {
     var project: String { SwarmFixtures.project }
     /// The project's last full read, as the execution watcher keeps it.
     var graph = GraphSnapshot()
+    /// False until the watcher's first read lands: the reconciler is handed no graph.
+    var graphRead = true
     /// What `IntakeService.reconcileIntakes` hands the reconciler: released, not archived, Flight Control on.
     var intakes: [ReleasedIntakeRef] = []
     /// The intakes the starter resolves, by id.
@@ -54,7 +56,9 @@ final class ReconcilerRig {
         SwarmReconciler(
             inputs: .init(
                 intakes: { [unowned self] in self.intakes },
-                graph: { [unowned self] key in SwarmService.key(key) == SwarmService.key(self.project) ? self.graph : nil },
+                graph: { [unowned self] key in
+                    self.graphRead && SwarmService.key(key) == SwarmService.key(self.project) ? self.graph : nil
+                },
                 service: { [unowned self] in self.serviceAsks += 1; return self.service },
                 launch: { [unowned self] intake, members in
                     self.launches.append((intake.id, members))
@@ -65,6 +69,11 @@ final class ReconcilerRig {
                 backfill: { [unowned self] project, _ in self.backfills.append(project) },
                 serviceIfBuilt: { [unowned self] in self.service }),
             store: ReconcilerStateStore(root: stateRoot), clock: nil, now: { [rig] in rig.now })
+    }
+
+    /// Every swarm change is an event, as `SessionStore.useSwarmService` wires it.
+    func feedServiceChanges() {
+        service.onChange = { [unowned self] in self.reconciler.trigger() }
     }
 
     /// A released intake owning `idMap`'s tasks, released at `rig.now + offset`.

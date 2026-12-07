@@ -143,6 +143,30 @@ final class SwarmControllerCompletionTests: XCTestCase {
         XCTAssertFalse(kinds(rig, c).contains(.stop))
     }
 
+    /// Ready work with no routable block is not a gate: parked, the swarm would never read the
+    /// block again, and the reconciler would wake it only for it to park again.
+    func testASwarmWithReadyWorkItCannotRouteDoesNotPark() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.ready = [SwarmFixtures.task("t1", nil)]
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "open", assignee: nil)
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertEqual(c.record.unroutable.map(\.task), ["t1"])
+        XCTAssertFalse(kinds(rig, c).contains(.park))
+    }
+
+    func testASwarmWhoseOnlyReadyWorkIsInAHandoffDoesNotPark() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.ready = [SwarmFixtures.task("t1", SwarmFixtures.block())]
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "open", assignee: nil)
+        rig.inHandoff = ["t1"]
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertFalse(kinds(rig, c).contains(.park))
+    }
+
     func testParkingRetiresOnlyIdleAgents() async {
         let rig = SwarmRig()
         let lease = SwarmFixtures.lease("codex-subs", "Acct 1")

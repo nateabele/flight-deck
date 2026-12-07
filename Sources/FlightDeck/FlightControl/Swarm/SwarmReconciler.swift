@@ -82,8 +82,10 @@ final class ReconcilerStateStore {
 /// task-store change), coalesced to one per `ReconcilerTiming.coalesce` seconds.
 ///
 /// A swarm stopped by hand is left stopped: the planner launches nothing for it. Restored swarms
-/// stay paused until the first pass has run (`SwarmService.resumeRestored`), so a relaunch never
-/// claims work before the reconciler has said which intake owns it.
+/// stay paused until the first pass that planned every project with released intakes over a
+/// graph read (`SwarmService.resumeRestored`), so a relaunch never claims work before the
+/// reconciler has said which intake owns it. A graph that has not landed one period after the
+/// first pass no longer holds them: a Mac whose reads fail still resumes its swarms.
 @MainActor
 final class SwarmReconciler {
     struct Inputs {
@@ -112,7 +114,11 @@ final class SwarmReconciler {
     private weak var clock: WatchClock?
 
     private(set) var passCount = 0
+    /// The first full pass is done (every project with released intakes had a graph, or a period
+    /// went by) and restored swarms were resumed.
     private(set) var firstPassDone = false
+    /// When the first pass ran, for the one-period fallback.
+    private var firstPassAt: Date?
     /// Project key → the last pass's plan.
     private(set) var plans: [String: ReconcilePlan] = [:]
     private(set) var timers: ReconcilerTimers
@@ -127,8 +133,10 @@ final class SwarmReconciler {
     private var dirty = false
     /// A trigger is waiting out the coalescing window.
     private var eventPending = false
-    /// The pass a trigger or the clock started, so `settle()` can wait for it.
+    /// The pass a trigger or the clock started, queued or running; cleared when it ends. While it is
+    /// set, events wait for it (`dirty`) rather than starting another.
     private var inFlight: Task<Void, Never>?
+    private var isBusy: Bool { isPassing || inFlight != nil }
 
     init(inputs: Inputs, store: ReconcilerStateStore, clock: WatchClock?, now: @escaping () -> Date = Date.init) {
         self.inputs = inputs; self.store = store; self.clock = clock; self.now = now
@@ -152,24 +160,21 @@ final class SwarmReconciler {
 
     /// An event: passes now unless a pass ran within the coalescing window, else once it is up.
     func trigger() {
-        if isPassing { dirty = true; return }
+        if isBusy { dirty = true; return }
         guard let lastPass, now().timeIntervalSince(lastPass) < ReconcilerTiming.coalesce else { start(); return }
         eventPending = true
     }
 
     /// The clock's beat: a pass every `period`, and a waiting event once its window is up.
     func clockTick() {
-        guard !isPassing else { return }
+        guard !isBusy else { return }
         let since = lastPass.map { now().timeIntervalSince($0) } ?? .infinity
         if since >= ReconcilerTiming.period || (eventPending && since >= ReconcilerTiming.coalesce) { start() }
     }
 
     /// Waits for the pass a trigger or the clock started.
     func settle() async {
-        while let running = inFlight {
-            await running.value
-            if inFlight == running { inFlight = nil }
-        }
+        while let running = inFlight { await running.value }
     }
 
     /// Why `task` is not being worked on, or what works on it; `.notAdmitted` when no plan names it.
@@ -178,7 +183,10 @@ final class SwarmReconciler {
     }
 
     private func start() {
-        inFlight = Task { [weak self] in await self?.pass() }
+        inFlight = Task { [weak self] in
+            await self?.pass()
+            self?.inFlight = nil
+        }
     }
 
     private var builtService: SwarmService? { inputs.serviceIfBuilt.map { $0() } ?? inputs.service() }
@@ -190,8 +198,10 @@ final class SwarmReconciler {
         var nextPlans: [String: ReconcilePlan] = [:]
         var next = timers
         let at = now()
+        var unread = false
         for (project, intakes) in byProject.sorted(by: { $0.key < $1.key }) {
             guard let graph = inputs.graph(project) else {
+                unread = true
                 // No read yet: keep what the last plan said rather than forgetting it.
                 if let previous = plans[project] { nextPlans[project] = previous }
                 continue
@@ -225,8 +235,12 @@ final class SwarmReconciler {
             store.save(timers)
         }
         if !firstPassDone {
-            await builtService?.resumeRestored()
-            firstPassDone = true
+            let first = firstPassAt ?? at
+            firstPassAt = first
+            if !unread || at.timeIntervalSince(first) >= ReconcilerTiming.period {
+                await builtService?.resumeRestored()
+                firstPassDone = true
+            }
         }
         if changed { onChange?() }
     }

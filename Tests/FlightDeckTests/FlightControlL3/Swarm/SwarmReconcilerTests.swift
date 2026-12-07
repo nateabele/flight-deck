@@ -91,6 +91,89 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.passCount, 2, "and only once")
     }
 
+    /// A burst of events in one turn is one pass, not one per event.
+    func testABurstOfEventsIsOnePass() async {
+        let r = ReconcilerRig()
+        await r.pass()
+        r.rig.now += 2
+        r.reconciler.trigger()
+        r.reconciler.trigger()
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 2)
+    }
+
+    /// Ready work the swarm cannot route must not make the reconciler and the swarm take turns
+    /// waking and parking it, once a second, for ever.
+    func testReadyWorkWithNoBlockNeverLoopsWakeAndPark() async throws {
+        let r = ReconcilerRig()
+        r.feedServiceChanges()
+        r.bead("a1")
+        r.rig.backend.ready = [SwarmFixtures.task("a1", nil)]
+        r.rig.backend.statuses["a1"] = TaskStatusReading(status: "open", assignee: nil)
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        for _ in 0..<5 {
+            r.rig.now += 1
+            r.reconciler.clockTick()
+            await r.settle()
+        }
+        let live = try XCTUnwrap(r.live(a))
+        let kinds = r.rig.store.log(swarm: live.id).map(\.kind)
+        XCTAssertEqual(kinds.filter { $0 == .wake }.count, 0)
+        XCTAssertEqual(kinds.filter { $0 == .park }.count, 0)
+        XCTAssertEqual(live.state, .running)
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .unroutable("no execution block"))
+    }
+
+    /// The first pass usually runs before any graph has been read: restored swarms wait for the
+    /// pass that plans over one, not the first pass that runs.
+    func testRestoredSwarmsWaitForTheGraph() async throws {
+        let intake = UUID()
+        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
+                                createdAt: SwarmFixtures.at)
+        let r = ReconcilerRig(restored: [saved])
+        r.bead("a1"); r.ready(["a1"])
+        r.release(["n1": "a1"], id: intake)
+        r.graphRead = false
+        await r.pass()
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused, "no graph yet, so nothing is known to own a1")
+        XCTAssertFalse(r.reconciler.firstPassDone)
+        XCTAssertTrue(r.service.awaitingFirstPass)
+
+        r.graphRead = true
+        r.rig.now += ReconcilerTiming.coalesce
+        r.reconciler.trigger()
+        await r.settle()
+        XCTAssertTrue(r.reconciler.firstPassDone)
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
+    }
+
+    func testRestoredSwarmsResumeAfterAPeriodWhenNoGraphLands() async {
+        let intake = UUID()
+        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
+                                createdAt: SwarmFixtures.at)
+        let r = ReconcilerRig(restored: [saved])
+        r.bead("a1"); r.ready(["a1"])
+        r.release(["n1": "a1"], id: intake)
+        r.graphRead = false
+        let t0 = r.rig.now
+        await r.pass()
+        r.rig.now = t0 + ReconcilerTiming.period - 1
+        r.reconciler.trigger()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 2)
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused, "19 s on, the graph may still land")
+        r.rig.now = t0 + 2 * ReconcilerTiming.period
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 3)
+        XCTAssertTrue(r.reconciler.firstPassDone)
+        XCTAssertNotEqual(r.service.record(id: saved.id)?.state, .paused)
+    }
+
     func testRestoredSwarmsResumeOnlyAfterTheFirstPass() async throws {
         let intake = UUID()
         let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
