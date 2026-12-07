@@ -4066,6 +4066,28 @@ capability flag is needed and an older Mac simply never sees the ops.
 - *Scope.* `swarm.start` / `swarm.stop` are `ControlScope` writes of the project (`.full` or a human shell only, never a runner);
   `swarm.options` only reads.
 
+### Per-intake swarms on the wire (`project.swarms`, swarm ids, `swarm.why`, `executionStates`)
+
+Flight Control parallel intakes (phase 1) runs one swarm per released intake, plus at most one Run Ready Tasks swarm with no
+intake, so the wire names swarms one by one. Every new field is optional, and an older peer keeps what it had.
+
+- *`project.swarms`* (`FleetEvent.projectSwarms`, `WireProject.swarms`): every live swarm in the project, oldest first, as a
+  list (`[]`: none). Each `WireSwarm` carries its optional `id`, `intake` (nil for Run Ready Tasks) and `lane`. The event goes only
+  to a peer that claims the `swarms` capability. Every change is followed by the legacy `project.swarm` (gated on `swarm`), which
+  is the list summed into one swarm, for an older phone.
+- *Swarm ids on `swarm.pause` / `swarm.resume` / `swarm.stop`.* Each takes an optional `swarm` (a `WireSwarm.id`; `no_swarm` when
+  it is not in that project). With no `swarm`, absent on the wire, the op acts on every live swarm in the project, which is all an
+  older phone can send. The phone names a swarm only when its card has an id.
+- *`swarm.why`* (`FleetRequest.swarmWhy`, `{project, task}`, reply `WireSwarmWhy`): the reconciler's one line on why a task is or
+  is not being worked on (`TaskWhy.line`), the intake that owns it and that intake's live swarm, each nil when there is none.
+  Refusals: `unknown_project`, `no_flight_control`. It is a newer op: a Mac from before it drops the socket on it.
+  `flightdeck swarm why P TASK` sends it.
+- *`executionStates`.* The intake `execution` values `starting`, `unstaffed`, `stalled` and `waitingOnYou` are new; an older phone
+  draws a value it does not know as a quiet "done" checkmark. `FleetService.adapted` rewrites every frame that carries one (the
+  intake list in events, snapshots and `projectAdded`, and the intake detail, review and tasks replies) for a peer without the
+  `executionStates` capability: `blocked` for Unstaffed, Stalled and Waiting on you, `executing` for Starting. `waiting` (Waiting
+  on gate) keeps its raw value. The phone and the CLI's intake and swarm verbs claim it.
+
 ### Blocked swarm tasks (`BlockerForm`, `SwarmService.blockers(project:)`, `BlockedSection`)
 
 A swarm agent that cannot go on writes one `BLOCKED: <reason>` line and stops (`TaskPrompt`). When a person can unblock it

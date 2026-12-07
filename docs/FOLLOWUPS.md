@@ -5158,10 +5158,13 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   The same rename pattern remains in agy's mid-turn token renewal (`AgentTokenRenewal.place`). Fix it the same way.
 - **A schema-repair turn starts before the failed turn's teardown**, so it never finds its conversation
   (3 of 3 container repairs). Run cleanup first (`RoundExecutor.swift` `attempt`).
-- **Released work is staffed only at release.** A swarm that stops with "nothing left to do" while tasks wait
+- ~~**Released work is staffed only at release.**~~ **Resolved 2026-12-07 (branch `feat/fc-parallel-intakes`,
+  Flight Control parallel intakes phase 1):** the swarm reconciler (`SwarmReconciler`) launches a swarm for every
+  released intake with ready work and none running, wakes a parked one, and keeps one live swarm per intake,
+  so a later release no longer takes another's slot. Ready work with no agent and no reason reads Unstaffed
+  after 5 minutes. Kept for the finding: a swarm that stops with "nothing left to do" while tasks wait
   on a gate is never restarted. A later release then takes the project's one swarm slot, filtered to that
-  release only. The intake reads "Executing" with nothing running. Interim fix: in the execution refresh, call
-  the idempotent `staffRelease` when no live swarm admits a ready task. Show that state as unstaffed.
+  release only. The intake reads "Executing" with nothing running.
 - **The full audit** (five reports, census, root causes and a five-pillar plan: a reconciler, leases,
   a typed retry policy, honest states, a journal) is outside the repo, in the sibling folder
   `flight-deck-audits/2026-12-04-flight-control-reliability/`. It names private projects, so it stays out of git.
