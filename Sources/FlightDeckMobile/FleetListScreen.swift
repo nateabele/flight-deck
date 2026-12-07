@@ -70,9 +70,8 @@ struct FleetListScreen: View {
                     ForEach(model.fleet.projects) { project in
                         Section {
                             let cards = Self.swarmCards(project)
-                            ForEach(cards.unattached.indices, id: \.self) { index in
-                                swarmCard(cards.unattached[index], project: project,
-                                          title: project.swarms == nil ? nil : "Ready tasks")
+                            ForEach(cards.unattached) { card in
+                                swarmCard(card.swarm, project: project, title: card.title)
                             }
                             ForEach(Self.intakeRows(project)) { intake in
                                 NavigationLink(value: IntakeRoute.intake(intake.id)) {
@@ -389,14 +388,42 @@ struct FleetListScreen: View {
         }
     }
 
-    /// A project's swarms split for the list: one card under its intake's row, the rest on top.
-    /// `swarms` is nil from an older Mac, whose one summed `swarm` is then the only card.
-    static func swarmCards(_ project: WireProject) -> (unattached: [WireSwarm], byIntake: [UUID: WireSwarm]) {
-        guard let swarms = project.swarms else { return (project.swarm.map { [$0] } ?? [], [:]) }
+    /// A swarm card shown on top of a project's section, with the title it carries.
+    struct TopSwarmCard: Identifiable, Equatable {
+        /// The swarm's id; a stable stand-in for a swarm that has none (an older Mac's summed one).
+        let id: String
+        let swarm: WireSwarm
+        /// Nil for an older Mac's one summed swarm, which needs none.
+        let title: String?
+    }
+
+    /// A project's swarms split for the list: one card under its intake's row when that row is
+    /// shown, every other on top — a card whose intake has no row (the project is collapsed, the
+    /// intake is archived or not listed) must not vanish with its Pause control. A card on top is
+    /// titled with its intake's title when the phone knows it, else "Ready tasks". `swarms` is nil
+    /// from an older Mac, whose one summed `swarm` is then the only card.
+    static func swarmCards(_ project: WireProject) -> (unattached: [TopSwarmCard], byIntake: [UUID: WireSwarm]) {
+        guard let swarms = project.swarms else {
+            return (project.swarm.map { [TopSwarmCard(id: project.id.uuidString, swarm: $0, title: nil)] } ?? [], [:])
+        }
+        let rendered = Set(intakeRows(project).map(\.id))
+        let titles = Dictionary((project.intakes ?? []).map { ($0.id, $0.title) }) { first, _ in first }
         var byIntake: [UUID: WireSwarm] = [:]
-        var unattached: [WireSwarm] = []
+        var unattached: [TopSwarmCard] = []
+        var unnamed = 0
         for swarm in swarms {
-            if let intake = swarm.intake, byIntake[intake] == nil { byIntake[intake] = swarm } else { unattached.append(swarm) }
+            if let intake = swarm.intake, rendered.contains(intake), byIntake[intake] == nil {
+                byIntake[intake] = swarm
+                continue
+            }
+            let id: String
+            if let swarmID = swarm.id {
+                id = swarmID.uuidString
+            } else {
+                id = "\(project.id.uuidString)/\(swarm.intake?.uuidString ?? "ready")/\(unnamed)"
+                unnamed += 1
+            }
+            unattached.append(TopSwarmCard(id: id, swarm: swarm, title: swarm.intake.flatMap { titles[$0] } ?? "Ready tasks"))
         }
         return (unattached, byIntake)
     }
