@@ -333,6 +333,24 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
     }
 
+    /// Final review M1: two spellings of one UUID in `reconciler.json` (a hand edit, another
+    /// writer's case) must load, not trap at every launch.
+    func testTwoSpellingsOfOneIntakeLoad() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reconciler-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let id = UUID()
+        let json = """
+        {"v":1,"unstaffedSince":{"\(id.uuidString)":"2026-12-01T00:00:00Z","\(id.uuidString.lowercased())":"2026-12-02T00:00:00Z"},
+         "waitingSince":{},"systemPausedSince":{},"orphanSince":{}}
+        """
+        try Data(json.utf8).write(to: root.appendingPathComponent("reconciler.json"))
+        let timers = ReconcilerStateStore(root: root).load()
+        XCTAssertEqual(timers.unstaffedSince.count, 1)
+        XCTAssertEqual(timers.unstaffedSince[id], ISO8601DateFormatter().date(from: "2026-12-01T00:00:00Z"),
+                       "the earlier start is kept: a value is always \"since\"")
+    }
+
     func testTimersSurviveARestart() async {
         let r = ReconcilerRig(withDependencies: false)
         let t0 = r.rig.now

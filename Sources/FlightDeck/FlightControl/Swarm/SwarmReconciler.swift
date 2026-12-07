@@ -51,8 +51,10 @@ final class ReconcilerStateStore {
     func load() -> ReconcilerTimers {
         guard let data = try? Data(contentsOf: fileURL),
               let file = try? Self.decoder.decode(File.self, from: data), file.v == Self.fileVersion else { return ReconcilerTimers() }
+        // `UUID(uuidString:)` ignores case, so two spellings of one id are one key: the earlier
+        // date wins, as a value is always "since".
         func byUUID(_ raw: [String: Date]) -> [UUID: Date] {
-            Dictionary(uniqueKeysWithValues: raw.compactMap { key, date in UUID(uuidString: key).map { ($0, date) } })
+            Dictionary(raw.compactMap { key, date in UUID(uuidString: key).map { ($0, date) } }, uniquingKeysWith: min)
         }
         return ReconcilerTimers(unstaffedSince: byUUID(file.unstaffedSince), waitingSince: byUUID(file.waitingSince),
                                 systemPausedSince: byUUID(file.systemPausedSince), orphanSince: file.orphanSince)
