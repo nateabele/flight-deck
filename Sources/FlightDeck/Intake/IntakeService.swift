@@ -2914,7 +2914,7 @@ final class IntakeService: ObservableObject {
         // Routing suspends, and the guard above ran before it: a release discarded or retried
         // while the router was working would otherwise still write its tasks.
         guard !Task.isCancelled else { return }
-        let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug)
+        let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug, stampIntake: id)
             .apply(steps, project: i.projectPath, agentContexts: contexts)
 
         // What landed is recorded even when the release stopped partway. A failed history write

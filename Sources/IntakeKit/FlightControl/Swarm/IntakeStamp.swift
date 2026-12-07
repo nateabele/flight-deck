@@ -20,15 +20,21 @@ public struct IntakeStamp: Equatable, Sendable {
     }
 
     /// The (task id, ref) pairs a backfill writes: idMap entries whose task exists, is not
-    /// tombstoned and has no `external_ref`. Sorted by task id.
+    /// tombstoned and has no `external_ref` (an empty one counts as none). One pair per task:
+    /// when two temp ids map to the same task, the first temp id in sort order wins.
+    /// Sorted by task id.
     public static func backfill(intake: UUID, idMap: [String: String],
                                 graph: GraphSnapshot) -> [(id: String, ref: String)] {
-        idMap.compactMap { tempId, taskId -> (id: String, ref: String)? in
-            guard let bead = graph.beads[taskId], bead.status != "tombstone",
-                  bead.externalRef == nil else { return nil }
-            return (taskId, IntakeStamp(intake: intake, tempId: tempId).externalRef)
+        var seen = Set<String>()
+        var out: [(id: String, ref: String)] = []
+        for tempId in idMap.keys.sorted() {
+            guard let taskId = idMap[tempId], !seen.contains(taskId),
+                  let bead = graph.beads[taskId], bead.status != "tombstone",
+                  bead.externalRef?.isEmpty ?? true else { continue }
+            seen.insert(taskId)
+            out.append((taskId, IntakeStamp(intake: intake, tempId: tempId).externalRef))
         }
-        .sorted { $0.id < $1.id }
+        return out.sorted { $0.id < $1.id }
     }
 }
 

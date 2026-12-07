@@ -33,6 +33,19 @@ final class IntakeStampTests: XCTestCase {
         XCTAssertEqual(out.map(\.ref), ["fd:\(id.uuidString):a"])
     }
 
+    func testBackfillTreatsAnEmptyRefAsNone() {
+        let g = GraphSnapshot(beads: ["a1": BeadSnapshot(id: "a1", title: "A", status: "open", externalRef: "")])
+        let out = IntakeStamp.backfill(intake: id, idMap: ["a": "a1"], graph: g)
+        XCTAssertEqual(out.map(\.id), ["a1"])
+    }
+
+    func testBackfillWritesOnePairPerTaskFirstTempIdWins() {
+        let g = GraphSnapshot(beads: ["a1": BeadSnapshot(id: "a1", title: "A", status: "open")])
+        let out = IntakeStamp.backfill(intake: id, idMap: ["z": "a1", "b": "a1"], graph: g)
+        XCTAssertEqual(out.map(\.id), ["a1"])
+        XCTAssertEqual(out.map(\.ref), ["fd:\(id.uuidString):b"])
+    }
+
     func testGates() {
         XCTAssertTrue(TaskGate.isGate(BeadSnapshot(id: "g", title: "G", status: "deferred")))
         XCTAssertTrue(TaskGate.isGate(BeadSnapshot(id: "g", title: "G", status: "open", labels: ["external-dependency"])))

@@ -37,8 +37,13 @@ struct BeadWriter {
     /// there is no exported path to point at.
     let planSlug: String?
 
+    /// The intake being released. With it, every created task is stamped with
+    /// `IntakeStamp(intake:tempId:).externalRef`; without it, none is.
+    let stampIntake: UUID?
+
     init(runner: FlywheelProcessRunner = SystemFlywheelProcessRunner(), brPath: String = "br", actor: String,
-         planSlug: String? = nil) {
+         planSlug: String? = nil, stampIntake: UUID? = nil) {
+        self.stampIntake = stampIntake
         self.planSlug = planSlug
         self.runner = runner
         self.brPath = brPath
@@ -93,9 +98,16 @@ struct BeadWriter {
             catch { return .failed("\(description): \(error)") }
             if let context { args += ["--agent-context", context] }
             if let minutes = bead.estimateMinutes { args += ["-e", "\(minutes)"] }
+            let stamp = stampIntake.map { IntakeStamp(intake: $0, tempId: bead.tempId).externalRef }
+            if let stamp { args += ["--external-ref", stamp] }
             args += ["--actor", actor, "--json"]
             switch await exec(args, description: description, project: project) {
-            case .failure(let error): return .failed(error.message)
+            case .failure(let error):
+                // A retried release finds its own earlier task: reuse it rather than fail.
+                if let stamp, let owner = Self.duplicateStampOwner(error.stdout, ref: stamp) {
+                    return .created(tempId: bead.tempId, id: owner)
+                }
+                return .failed(error.message)
             case .success(let stdout):
                 struct Reply: Decodable { let id: String }
                 guard let data = stdout.data(using: .utf8),
@@ -193,7 +205,16 @@ struct BeadWriter {
     /// `String` isn't `Error`, so `exec`'s `Result` needs a wrapper — the message itself is
     /// the whole point, already formatted as `"<description>: exit <code>[: <first line of
     /// stdout>]"`.
-    private struct ExecFailure: Error { let message: String }
+    private struct ExecFailure: Error { let message: String; var stdout: String = "" }
+
+    /// The id br names when a create was refused because `ref` already exists
+    /// (`External reference '<ref>' already exists on issue <id>`); nil for any other failure.
+    static func duplicateStampOwner(_ stdout: String, ref: String) -> String? {
+        let marker = "External reference '\(ref)' already exists on issue "
+        guard let range = stdout.range(of: marker) else { return nil }
+        let id = stdout[range.upperBound...].prefix { !$0.isWhitespace && $0 != "\"" && $0 != "," }
+        return id.isEmpty ? nil : String(id)
+    }
 
     /// Runs one `br` command, folding a non-zero exit (or a runner that couldn't even
     /// start the process) into `Result.failure`. The exit code is always in the message —
@@ -208,7 +229,7 @@ struct BeadWriter {
         guard exitCode == 0 else {
             let firstLine = stdout.firstLine
             let detail = firstLine.isEmpty ? "" : ": \(firstLine)"
-            return .failure(ExecFailure(message: "\(description): exit \(exitCode)\(detail)"))
+            return .failure(ExecFailure(message: "\(description): exit \(exitCode)\(detail)", stdout: stdout))
         }
         return .success(stdout)
     }
