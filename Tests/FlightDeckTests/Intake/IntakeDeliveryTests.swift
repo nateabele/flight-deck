@@ -9,13 +9,26 @@ private final class FakeRunner: FlywheelProcessRunner, @unchecked Sendable {
     struct Broken: Error {}
     private(set) var argv: [[String]] = []
     var responses: [String: (stdout: String, exitCode: Int32)] = [:]
+    var stderr: [String: String] = [:]
     var throwing = false
+    /// `br show`: every task is in progress under BlueFalcon unless a test says otherwise.
+    var status = "in_progress", assignee = "BlueFalcon"
+    /// Runs after a reclaim's `br update`, as another agent might.
+    var afterUpdate: (FakeRunner) -> Void = { _ in }
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+        let (stdout, _, code) = try await runCapturingStderr(exe, args, cwd: cwd)
+        return (stdout, code)
+    }
+    func runCapturingStderr(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, stderr: String, exitCode: Int32) {
         argv.append([exe] + args)
         if throwing { throw Broken() }
         let key = ([exe] + args.prefix(1)).joined(separator: " ")
-        return responses[key] ?? ("", 0)
+        if let (stdout, code) = responses[key] { return (stdout, stderr[key] ?? "", code) }
+        if key == "br show" { return (#"[{"id":"\#(args[1])","status":"\#(status)","assignee":"\#(assignee)"}]"#, "", 0) }
+        if key == "br update" { status = "open"; assignee = ""; afterUpdate(self) }
+        return ("", "", 0)
     }
+    var updates: [[String]] { argv.filter { $0.prefix(2) == ["br", "update"] } }
     /// The text of every comment written, in order.
     var comments: [String] {
         argv.filter { $0.prefix(3) == ["br", "comments", "add"] }.map { $0[4] }
@@ -37,7 +50,9 @@ final class IntakeDeliveryTests: XCTestCase {
     }
 
     private func deliver(_ delivery: IntakeDelivery, _ actions: [DeliveryAction]) async -> [String] {
-        await delivery.deliver(actions, project: "/tmp/proj", intakeID: intakeID)
+        let reclaims = await delivery.reclaim(actions, project: "/tmp/proj", intakeID: intakeID)
+        let warnings = await delivery.tell(actions, after: reclaims, project: "/tmp/proj", intakeID: intakeID)
+        return reclaims.warnings + warnings
     }
 
     private static func planned(_ rating: DeliveryRating, live: Bool) -> [DeliveryAction] {
@@ -181,8 +196,145 @@ final class IntakeDeliveryTests: XCTestCase {
 
         XCTAssertEqual(warnings, [])
         XCTAssertEqual(freed, ["b1"])
-        XCTAssertEqual(runner.argv, [["br", "update", "b1", "--status", "open", "--assignee", "",
+        XCTAssertEqual(runner.argv, [["br", "show", "b1", "--json"],
+                                     ["br", "update", "b1", "--status", "open", "--assignee", "",
                                       "--actor", "flightdeck-intake:\(intakeID.uuidString)"]])
+    }
+
+    /// Two edits that each invalidate one task take it back once; after that it is anyone's.
+    func testTwoInvalidatingEditsToOneTaskReclaimItOnce() async {
+        let runner = FakeRunner()
+        // Another agent claims it the moment it is open.
+        runner.afterUpdate = { $0.status = "in_progress"; $0.assignee = "BlueFalcon" }
+        var freed: [String] = [], told: [String] = []
+        let delivery = makeDelivery(runner: runner, inject: { told.append($1); _ = ($0, $2); return true },
+                                    releaseLocks: { freed.append($0) })
+
+        let warnings = await deliver(delivery, Self.planned(.invalidating, live: true) + Self.planned(.invalidating, live: true))
+
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(runner.updates.count, 1)
+        XCTAssertEqual(freed, ["b1"])
+        XCTAssertEqual(told, [Self.stop, Self.stop])
+    }
+
+    /// No message waits between one reclaim and the next.
+    func testEveryReclaimRunsBeforeAnyMessage() async {
+        let runner = FakeRunner()
+        var order: [String] = []
+        runner.afterUpdate = { $0.status = "in_progress"; $0.assignee = "RedFox"; order.append("reclaim") }
+        let delivery = makeDelivery(runner: runner, inject: { agent, _, _ in order.append(agent); return true })
+
+        _ = await deliver(delivery, [.reclaim(bead: "b1", agent: "BlueFalcon", reason: "why"),
+                                     .inject(agent: "BlueFalcon", bead: "b1", text: "stop"),
+                                     .reclaim(bead: "b2", agent: "RedFox", reason: "why"),
+                                     .inject(agent: "RedFox", bead: "b2", text: "stop")])
+
+        XCTAssertEqual(order.prefix(2), ["reclaim", "reclaim"])
+        XCTAssertEqual(Set(order.suffix(2)), ["BlueFalcon", "RedFox"])
+    }
+
+    /// Between plan and delivery a holder can finish the task, or lose it to another agent.
+    func testATaskThatMovedOnIsLeftAloneAndItsHolderToldTheTruth() async throws {
+        for (status, assignee, says) in [("closed", "BlueFalcon", "now closed"), ("in_progress", "RedFox", "now held by RedFox"),
+                                         ("open", "", "now open")] {
+            for reach in [true, false] {
+                let runner = FakeRunner()
+                runner.status = status; runner.assignee = assignee
+                var freed: [String] = [], prompts: [String] = []
+                let delivery = makeDelivery(runner: runner, inject: { _, text, _ in prompts.append(text); return reach },
+                                            releaseLocks: { freed.append($0) })
+
+                let warnings = await deliver(delivery, Self.planned(.invalidating, live: true))
+
+                XCTAssertEqual(runner.updates, [], status)
+                XCTAssertEqual(freed, [], status)
+                XCTAssertEqual(prompts.count, 1, status)
+                XCTAssertEqual(runner.comments.count, reach ? 0 : 1, status)
+                for text in prompts + runner.comments {
+                    XCTAssertTrue(text.contains("Stop work on b1: why."), text)
+                    XCTAssertTrue(text.contains(says), text)
+                    XCTAssertFalse(text.contains("has been reclaimed"), text)
+                    XCTAssertFalse(text.contains("br update"), "it is not this holder's to reopen: \(text)")
+                }
+                XCTAssertEqual(warnings.count, 1, "the maintainer was promised it would be taken back")
+                XCTAssertTrue(warnings.first?.contains(says) == true, "\(warnings)")
+            }
+        }
+    }
+
+    func testAnUnreadableTaskIsNotReclaimed() async {
+        for reply: (String, Int32) in [("", 1), ("not json", 0), ("[]", 0), (#"[{"id":"b1"}]"#, 0)] {
+            let runner = FakeRunner()
+            runner.responses["br show"] = reply
+            var freed: [String] = [], prompts: [String] = []
+            let delivery = makeDelivery(runner: runner, inject: { _, text, _ in prompts.append(text); return true },
+                                        releaseLocks: { freed.append($0) })
+
+            let warnings = await deliver(delivery, Self.planned(.invalidating, live: true))
+
+            XCTAssertEqual(runner.updates, [], reply.0)
+            XCTAssertEqual(freed, [], reply.0)
+            XCTAssertEqual(warnings.count, 1, reply.0)
+            XCTAssertTrue(prompts.first?.contains("could not reclaim") == true, "\(prompts)")
+        }
+    }
+
+    /// Only the stop-work text stands or falls with the reclaim.
+    func testAnotherMessageAboutATaskNotReclaimedKeepsItsOwnWords() async {
+        let runner = FakeRunner()
+        runner.status = "closed"
+        var prompts: [String] = []
+        let delivery = makeDelivery(runner: runner, inject: { _, text, _ in prompts.append(text); return true })
+
+        _ = await deliver(delivery, Self.planned(.invalidating, live: true) + [.inject(agent: "BlueFalcon", bead: "b1", text: "adjust")])
+
+        XCTAssertEqual(prompts.count, 2)
+        XCTAssertEqual(prompts.last, "adjust")
+    }
+
+    // MARK: - Many holders
+
+    private static func notices(_ count: Int) -> [DeliveryAction] {
+        (0..<count).map { .notice(agent: "Agent\($0)", bead: "b\($0)", text: "x") }
+    }
+
+    /// One blocked tab costs the others nothing, and no more than eight wait at once.
+    func testHoldersAreToldEightAtATime() async {
+        var waiting = 0, most = 0, told = 0
+        let delivery = makeDelivery(runner: FakeRunner(), notice: { _, _ in
+            waiting += 1; most = max(most, waiting)
+            try? await Task.sleep(for: .milliseconds(30))
+            waiting -= 1; told += 1
+            return true
+        })
+        _ = await deliver(delivery, Self.notices(20))
+        XCTAssertEqual(told, 20)
+        XCTAssertEqual(most, 8)
+    }
+
+    /// However long the first takes, the second does not overtake it.
+    func testTwoMessagesToOneHolderKeepTheirOrder() async {
+        var log: [String] = []
+        let delivery = makeDelivery(runner: FakeRunner(), inject: { _, text, _ in
+            log.append("start \(text)")
+            if text == "first" { try? await Task.sleep(for: .milliseconds(60)) }
+            log.append("end \(text)")
+            return true
+        })
+        _ = await deliver(delivery, [.inject(agent: "BlueFalcon", bead: "b1", text: "first"),
+                                     .inject(agent: "BlueFalcon", bead: "b2", text: "second")])
+        XCTAssertEqual(log, ["start first", "end first", "start second", "end second"])
+    }
+
+    /// `br` gives its reasons on stderr.
+    func testAFailedCommentSaysWhy() async {
+        let runner = FakeRunner()
+        runner.responses["br comments"] = ("", 3)
+        runner.stderr["br comments"] = "\nError: Issue not found: b1\nHint: run br list\n"
+        let warnings = await deliver(makeDelivery(runner: runner), [.comment(agent: "BlueFalcon", bead: "b1", text: "x")])
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertTrue(warnings.first?.hasSuffix("failed (exit 3): Error: Issue not found: b1") == true, "\(warnings)")
     }
 
     func testAFailedReclaimKeepsItsLocksAndWarns() async {

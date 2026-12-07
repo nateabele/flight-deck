@@ -80,7 +80,7 @@ public enum DeliveryPlanner {
                   let rating = ratings[i] ?? delivery?.rating
             else { continue }
 
-            let reason = delivery?.reason ?? ""
+            let reason = oneLine(delivery?.reason ?? "")
             let live = hasSession(assignee)
             switch rating {
             case .clarifying:
@@ -121,8 +121,20 @@ public enum DeliveryPlanner {
     /// Stop-work for a holder whose task was not taken back, because it has no tab or the `br update`
     /// failed. It points at the command Flight Deck would have run.
     public static func notReclaimed(bead: String, reason: String) -> String {
-        "Stop work on \(bead): \(reason). Flight Deck could not reclaim it: " +
-        "set it back to open yourself (`br update \(bead) --status open --assignee \"\"`). \(whereToGo(bead))"
+        "Stop work on \(bead): \(oneLine(reason)). Flight Deck could not reclaim it: " +
+        "if you still hold it, set it back to open yourself (`br update \(bead) --status open --assignee \"\"`). \(whereToGo(bead))"
+    }
+
+    /// Stop-work for a holder whose task was closed, or changed hands, before Flight Deck could take
+    /// it back. `state` is how it was found ("now closed"). It is not this holder's to reopen.
+    public static func movedOn(bead: String, reason: String, state: String) -> String {
+        "Stop work on \(bead): \(oneLine(reason)). It is \(state), so Flight Deck did not reclaim it. \(whereToGo(bead))"
+    }
+
+    /// A planner writes the reason. On lines of its own, part of it could read as someone else
+    /// speaking: the prefix opens only the first.
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private static func whereToGo(_ bead: String) -> String {

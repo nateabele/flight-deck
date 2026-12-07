@@ -623,6 +623,8 @@ final class IntakeService: ObservableObject {
     /// token lets a finishing task clear only its OWN entry, never a newer one's; an entry
     /// here therefore means "still running", which is what `release` checks.
     private var tasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Apart from `tasks`: these outlive their release, and nothing cancels one.
+    private var deliveries: [UUID: Task<Void, Never>] = [:]
 
     init(
         store: IntakeStore,
@@ -685,6 +687,12 @@ final class IntakeService: ObservableObject {
             loaded[i].failure = was == .releasing
                 ? "Flight Deck quit during release; some tasks may already be written — check `br list` before retrying."
                 : "Flight Deck quit while triage was running."
+            try? store.save(loaded[i])
+        }
+        for i in loaded.indices {
+            guard let untold = loaded[i].release?.untold, !untold.isEmpty else { continue }
+            loaded[i].release?.warnings += untold
+            loaded[i].release?.untold = []
             try? store.save(loaded[i])
         }
         intakes = loaded
@@ -893,6 +901,8 @@ final class IntakeService: ObservableObject {
 
     /// The live task for `id`, if any — so tests (and nothing else) can await a turn.
     func task(for id: UUID) -> Task<Void, Never>? { tasks[id]?.task }
+    /// The messages to the holders of the tasks `id`'s release changed, while any are going out.
+    func delivery(for id: UUID) -> Task<Void, Never>? { deliveries[id] }
 
     /// Records `project`'s selected intake (nil clears it) and persists it, so a relaunch
     /// reopens each project on the intake the human was last looking at. `ProjectView` binds
@@ -2976,18 +2986,30 @@ final class IntakeService: ObservableObject {
                                       inject: { [inject] agent, text, token in await inject(project, agent, text, token) },
                                       notice: { [notice] agent, text in await notice(project, agent, text) },
                                       releaseLocks: { [releaseTaskLocks] task in releaseTaskLocks(project, task) })
-        warnings += await delivery.deliver(actions, project: project, intakeID: id)
+        let reclaims = await delivery.reclaim(actions, project: project, intakeID: id)
+        warnings += reclaims.warnings
 
         // Deliberately NOT gated on cancellation: beads are already written, and a record of
         // exactly what landed is the one thing a release must never lose. (Nothing cancels a
         // release today — `discard` refuses and every other starter is state-gated.)
         guard var done = intake(id) else { return }
         done.release = ReleaseRecord(releasedAt: now(), appliedSteps: outcome.applied, idMap: outcome.idMap,
-                                     error: outcome.error, warnings: warnings)
+                                     error: outcome.error, warnings: warnings, untold: IntakeDelivery.untold(actions))
         done.state = outcome.error == nil ? .released : .partiallyReleased
         save(done)
         // Released tasks need agents to claim them; the store starts or widens the swarm.
         if !outcome.idMap.isEmpty { onReleased(id) }
+
+        // Last, and not waited for: a holder's tab can take seconds to reach, and everything the
+        // release itself had to do is done.
+        guard !actions.isEmpty else { return }
+        deliveries[id] = Task {
+            for warning in await delivery.tell(actions, after: reclaims, project: project, intakeID: id) {
+                appendReleaseWarning(id, warning)
+            }
+            mutate(id) { $0.release?.untold = [] }
+            deliveries[id] = nil
+        }
     }
 
     /// Adds a warning to a released intake's record, for what happened after its tasks landed

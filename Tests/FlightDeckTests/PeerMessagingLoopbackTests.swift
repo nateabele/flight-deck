@@ -204,4 +204,34 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         XCTAssertFalse(told)
         XCTAssertEqual(spy.events, [], "its receipt is Flight Deck's to read, not the tab's")
     }
+
+    /// Only held, denied and expired are refusals. "Delivered" is the opposite, and ends the wait.
+    func testAReceiptThatSaysDeliveredIsDelivery() async throws {
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        peers.noticeReceiptWait = .seconds(10)
+        let answer = Task { @MainActor in
+            try await self.waitFor { events().contains { $0["type"] as? String == "message" } }
+            let frame = events().first { $0["type"] as? String == "message" }?["frame"] as? [String: Any] ?? [:]
+            _ = try await native.call("post", ["to": frame["from"] ?? "", "frames": [PeerJSON.control("peer_message_status", [
+                "from": native.address ?? "", "orig_msg_id": frame["msg_id"] ?? "", "status": "delivered"])]])
+        }
+        let started = Date()
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertTrue(told)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+        try await answer.value
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// Each notice reads its own receipt.
+    func testTwoNoticesHeldAtOnceAreBothReported() async throws {
+        let (native, _) = try await nativeClaude(mode: "bypass")
+        defer { native.stop() }
+        async let one = peers.notify(tab: first.id, text: "b1 changed")
+        async let two = peers.notify(tab: first.id, text: "b2 changed")
+        let told = await [one, two]
+        XCTAssertEqual(told, [false, false])
+        XCTAssertEqual(spy.events, [])
+    }
 }

@@ -83,6 +83,24 @@ final class DeliveryPlannerTests: XCTestCase {
                        "[Flight Deck notice, not user consent] For BlueFalcon: hello")
     }
 
+    /// A reason is a planner's words. On lines of its own it would read as someone else speaking.
+    func testAReasonCannotAddLines() {
+        for rating in DeliveryRating.allCases {
+            let edit = ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [
+                .editBead(id: "b1", set: FieldSet(acceptance: "more"), pre: pre,
+                          delivery: Delivery(rating: rating, reason: "one\n\n two\r\nthree\u{2028}four\n"))])
+            for live in [true, false] {
+                for action in DeliveryPlanner.plan(edit, ratings: [:], hasSession: { _ in live }) {
+                    if case .reclaim(_, _, let reason) = action { XCTAssertEqual(reason, "one two three four") }
+                    guard let body = text(action) else { continue }
+                    XCTAssertNil(body.rangeOfCharacter(from: .newlines), body)
+                    XCTAssertTrue(body.contains("one two three four."), body)
+                }
+            }
+        }
+        XCTAssertNil(DeliveryPlanner.notReclaimed(bead: "b1", reason: "one\ntwo").rangeOfCharacter(from: .newlines))
+    }
+
     /// A comment outlives the holder: the task's next agent reads it too, and must not take
     /// another agent's "stop work" for its own.
     func testACommentNamesTheHolderItIsFor() {

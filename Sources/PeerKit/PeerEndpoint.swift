@@ -185,7 +185,7 @@ final class PeerEndpoint {
             guard !text.isEmpty || params["notify_when_idle"] as? Bool == true else { throw PeerFailure.invalid("provide a message or idle subscription") }
             var frames: [[String: Any]] = [], result: [String: Any] = ["status": "sent", "to": to]
             if !text.isEmpty {
-                let id = UUID().uuidString.lowercased()
+                let id = params["msg_id"] as? String ?? UUID().uuidString.lowercased()
                 var frame: [String: Any] = ["msgV": 1, "msg_id": id, "type": "user", "from": address, "priority": "next",
                     "message": ["role": "user", "content": PeerJSON.envelope(from: address, name: name, mode: mode, text: text)]]
                 if let target = params["session_id"] { frame["session_id"] = target }

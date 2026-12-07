@@ -989,6 +989,7 @@ final class IntakeServiceTests: XCTestCase {
         ]) { $1 }
         svc.confirmDrift(id, op: 0)
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
         // The recheck used the refreshed precondition, and the new holder was told on the task.
         XCTAssertTrue(br.calls.contains { $0.prefix(2) == ["br", "update"] })
@@ -1014,6 +1015,7 @@ final class IntakeServiceTests: XCTestCase {
         var told: [(String, String, String)] = []
         svc.notice = { told.append(($0, $1, $2)); return true }
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
         XCTAssertEqual(told.map(\.0), ["/p"])
         XCTAssertEqual(told.map(\.1), ["BlueFalcon"])
@@ -1022,10 +1024,55 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertEqual(intake(svc, id).release?.warnings, [])
     }
 
+    /// Holds a notice until the test opens it.
+    private final class Gate {
+        private(set) var waiting = false
+        var open = false
+        @MainActor func wait() async {
+            waiting = true
+            for _ in 0..<5000 where !open { try? await Task.sleep(nanoseconds: 1_000_000) }
+        }
+    }
+
+    /// Reaching the holders can take as long as their tabs do. The tasks are already written.
+    func testAReleaseIsRecordedAndItsSwarmStartsWhileANoticeWaits() async throws {
+        let br = MutableRunner(Self.brReplies(Self.heldGraph))
+        let ops = Self.createOp + "," + Self.inProgressEdit("b1", holder: "BlueFalcon", rating: "clarifying")
+        let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(ops))]), br: br, hasSession: { _, _ in true })
+        let id = await capture(svc)
+        br.replies.merge(["br show": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
+                          "br create": (#"{"id":"b9"}"#, 0), "br update": ("", 0), "br sync": ("", 0),
+                          "br comments": ("database is locked", 1)]) { $1 }
+        let gate = Gate()
+        var released: [UUID] = []
+        svc.onReleased = { released.append($0) }
+        svc.notice = { _, _, _ in await gate.wait(); return false }
+        let release = Task { await svc.release(id) }
+        try await until { gate.waiting }
+
+        XCTAssertEqual(intake(svc, id).state, .released)
+        XCTAssertEqual(try IntakeStore(root: root).load(id: id).state, .released, "saved, so a quit now interrupts nothing")
+        XCTAssertEqual(released, [id])
+        XCTAssertEqual(intake(svc, id).release?.warnings, [])
+        // A quit now loses the notice, so the next launch must own up to it.
+        let relaunched = makeService(headless: FakeHeadlessRunner([]), br: MutableRunner([:]))
+        XCTAssertEqual(intake(relaunched, id).release?.warnings.filter { $0.contains("BlueFalcon") && $0.contains("b1") }.count, 1)
+
+        gate.open = true
+        await release.value
+        await svc.delivery(for: id)?.value
+        let saved = try IntakeStore(root: root).load(id: id).release
+        XCTAssertEqual(saved?.warnings.count, 1, "\(saved?.warnings ?? [])")
+        XCTAssertTrue(saved?.warnings.first?.contains("database is locked") == true, "\(saved?.warnings ?? [])")
+        let after = makeService(headless: FakeHeadlessRunner([]), br: MutableRunner([:]))
+        XCTAssertEqual(intake(after, id).release?.warnings.count, 1, "a finished delivery leaves nothing to own up to")
+    }
+
     /// With nothing wired to carry a notice (no peer service), the task carries it.
     func testAnUnwiredNoticeBecomesAComment() async {
         let (svc, br, id) = await clarifyingRelease()
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertTrue(br.calls.contains { $0.prefix(4) == ["br", "comments", "add", "b1"] }, "\(br.calls)")
         XCTAssertEqual(intake(svc, id).release?.warnings, [])
     }
@@ -1033,6 +1080,7 @@ final class IntakeServiceTests: XCTestCase {
     func testANoticeNothingCouldCarryIsAReleaseWarning() async {
         let (svc, _, id) = await clarifyingRelease(("database is locked", 1))
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertEqual(intake(svc, id).state, .released)
         let warnings = intake(svc, id).release?.warnings ?? []
         XCTAssertTrue(warnings.contains { $0.contains("BlueFalcon") && $0.contains("b1") }, "\(warnings)")
@@ -1062,6 +1110,7 @@ final class IntakeServiceTests: XCTestCase {
         br.replies.merge(["br show": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
                           "br update": ("", 0), "br sync": ("", 0)]) { $1 }
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
         XCTAssertEqual(injected.map(\.0), ["/p"])
         XCTAssertEqual(injected.map(\.1), ["BlueFalcon"])
@@ -1084,6 +1133,7 @@ final class IntakeServiceTests: XCTestCase {
         var freed: [(String, String)] = []
         svc.releaseTaskLocks = { freed.append(($0, $1)) }
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         let i = intake(svc, id)
         XCTAssertEqual(i.state, .partiallyReleased)
         // b1's edit landed before b2's failed: its holder is reclaimed and injected.
@@ -1091,7 +1141,7 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertTrue(br.calls.contains { $0.prefix(5) == ["br", "update", "b1", "--status", "open"] }, "\(br.calls)")
         XCTAssertEqual(freed.map(\.0), ["/p"])
         XCTAssertEqual(freed.map(\.1), ["b1"])
-        XCTAssertFalse(br.calls.contains { $0.contains("RedFox") }, "\(br.calls)")
+        XCTAssertFalse(br.calls.contains { $0.contains { $0.contains("RedFox") } }, "\(br.calls)")
         // b2's never landed: named in the warnings, not notified.
         XCTAssertEqual(i.release?.warnings.filter { $0.contains("b2") && $0.contains("RedFox was not notified") }.count, 1,
                        "\(i.release?.warnings ?? [])")
@@ -1184,6 +1234,7 @@ final class IntakeServiceTests: XCTestCase {
         svc.confirmDrift(id, op: 0)
         svc.setRating(id, op: 0, .invalidating)
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
         XCTAssertTrue(br.calls.contains { $0.prefix(5) == ["br", "update", "b1", "--status", "open"] }, "\(br.calls)")
         XCTAssertEqual(injected.count, 1)

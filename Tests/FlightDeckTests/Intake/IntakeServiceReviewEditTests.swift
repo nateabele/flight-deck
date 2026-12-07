@@ -242,6 +242,7 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         svc.confirmDrift(id, op: 1)
         svc.setRating(id, op: 1, .invalidating)
         await svc.release(id)
+        await svc.delivery(for: id)?.value
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? intake(svc, id).failure ?? "")
         // The write's precondition is the live one: BeadWriter's own recheck would refuse the stale `open`.
         XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["br", "update", "b1"] && $0.contains("Edited") }, "\(br.calls)")
