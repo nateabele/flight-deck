@@ -167,6 +167,36 @@ final class SwarmControllerCompletionTests: XCTestCase {
         XCTAssertFalse(kinds(rig, c).contains(.park))
     }
 
+    /// Held running by work it cannot route, the swarm still lets its idle agents go as a park
+    /// does: a lease kept for work nobody can start would starve another swarm in the pool.
+    func testAHeldSwarmFreesItsIdleAgentsLeases() async {
+        let rig = SwarmRig()
+        let lease = SwarmFixtures.lease("codex-subs", "Acct 1")
+        let idle = rig.agent("BlueLake", lease: lease, state: .idle)
+        let c = intakeSwarm(rig, agents: [idle])
+        rig.backend.ready = [SwarmFixtures.task("t2", nil)]
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertEqual(rig.allocator.released, [lease])
+        XCTAssertEqual(c.record.agent(idle.session)?.state, .done)
+        XCTAssertEqual(c.record.agent(idle.session)?.marker, "nothing it can start")
+        XCTAssertFalse(kinds(rig, c).contains(.park))
+        XCTAssertFalse(kinds(rig, c).contains(.wake))
+        await rig.run(c)
+        XCTAssertEqual(rig.allocator.released, [lease], "released once")
+    }
+
+    /// The held work is open, so the swarm cannot be finished: no `br list --all` per tick.
+    func testAHeldSwarmSkipsTheStatusRead() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.ready = [SwarmFixtures.task("t1", nil)]
+        rig.backend.statusListFails = true
+        for _ in 0..<3 { await rig.run(c) }
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertEqual(rig.backend.statusListCalls, 0)
+    }
+
     func testParkingRetiresOnlyIdleAgents() async {
         let rig = SwarmRig()
         let lease = SwarmFixtures.lease("codex-subs", "Acct 1")

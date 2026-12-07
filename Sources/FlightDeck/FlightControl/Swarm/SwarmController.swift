@@ -188,19 +188,24 @@ final class SwarmController {
                                                               active: record.activeCount,
                                                               launching: launches.count + pendingSpawnCount) {
             let members = record.filter.intakeTasks
+            // Ready work an intake swarm cannot start right now (no routable block, or moving
+            // between agents in a hand-off) is not a gate to wait behind: a parked swarm never
+            // reads its blocks again, and the reconciler, seeing the work ready, would wake it
+            // only for it to park again. It keeps running and tries that work each tick, but its
+            // idle agents leave as a park lets them, so their leases go back to the pool. That
+            // work is open, so the swarm is not finished either: no status read is needed.
+            if members != nil,
+               !unroutable.isEmpty || ready.contains(where: { record.filter.admits($0.id) && deps.inHandoff($0.id) }) {
+                retireIdleAgents(marker: "nothing it can start")
+                return
+            }
             let statuses = members == nil ? nil : await deps.backend.taskStatuses(project: project)
             // stop() or a pause may have landed during the read.
             guard record.state == .running else { return }
             switch SwarmPlanner.ending(members: members, statuses: statuses) {
             case .finish:
                 stop(reason: members == nil ? "nothing left to do" : "every task is closed", cause: .finished)
-            case .park:
-                // Ready work it cannot start right now (no routable block, or moving between
-                // agents in a hand-off) is not a gate to wait behind: a parked swarm never reads
-                // its blocks again, and the reconciler, seeing the work ready, would wake it only
-                // for it to park again. It keeps running, and each tick tries that work again.
-                let heldHere = !unroutable.isEmpty || ready.contains { record.filter.admits($0.id) && deps.inHandoff($0.id) }
-                if !heldHere { park() }
+            case .park: park()
             case .keepGoing: break
             }
         }
@@ -211,12 +216,17 @@ final class SwarmController {
     func park() {
         guard record.state == .running else { return }
         record.state = .idle
-        for agent in record.agents where agent.state == .idle {
-            if let lease = agent.lease { deps.allocator.release(lease.lease) }
-            record.update(agent.session) { $0.state = .done; $0.marker = "swarm idle"; $0.stateSince = now() }
-        }
+        retireIdleAgents(marker: "swarm idle")
         log(.park)
         changed()
+    }
+
+    /// Idle agents leave the swarm: their leases go back and they are done; their tabs stay.
+    private func retireIdleAgents(marker: String) {
+        for agent in record.agents where agent.state == .idle {
+            if let lease = agent.lease { deps.allocator.release(lease.lease) }
+            record.update(agent.session) { $0.state = .done; $0.marker = marker; $0.stateSince = now() }
+        }
     }
 
     /// A parked swarm has work again.
