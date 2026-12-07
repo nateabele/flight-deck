@@ -16,7 +16,7 @@ final class ReleaseSummaryTests: XCTestCase {
         let drift: [OpDrift] = [.holds, .holds, .holds]
         let text = ReleaseSummary.text(ops, drift: drift, dropped: [],
                                        ratings: [:], hasSession: { _ in true })
-        XCTAssertEqual(text, "1 new task · 1 edit · 1 dependency · 2 notices (1 session message, 1 mail)")
+        XCTAssertEqual(text, "1 new task · 1 edit · 1 dependency · 1 notice (1 session message)")
     }
 
     func testEntirelyDroppedIsNothingToRelease() {
@@ -39,10 +39,9 @@ final class ReleaseSummaryTests: XCTestCase {
         let drift: [OpDrift] = [.holds, .holds, .holds, .holds, .holds]
         let text = ReleaseSummary.text(ops, drift: drift, dropped: [],
                                        ratings: [:], hasSession: { _ in true })
-        // Invalidating with a session plans reclaim+inject+mail (`DeliveryPlanner.plan`),
-        // but a reclaim is a graph write, not a notice sent to the holder — spec §8.4's
-        // format counts only inject/mail, so this is 2 notices, not 3.
-        XCTAssertEqual(text, "2 new tasks · 1 edit · 2 dependencies · 2 notices (1 session message, 1 mail)")
+        // Invalidating with a session plans reclaim+inject (`DeliveryPlanner.plan`), but a
+        // reclaim is a graph write, not a notice sent to the holder, so this is 1 notice, not 2.
+        XCTAssertEqual(text, "2 new tasks · 1 edit · 2 dependencies · 1 notice (1 session message)")
     }
 
     func testImpossibleOpIsExcludedLikeADrop() {
@@ -66,7 +65,7 @@ final class ReleaseSummaryTests: XCTestCase {
         ]
         let text = ReleaseSummary.text(ops, drift: [.holds], dropped: [],
                                        ratings: [:], hasSession: { _ in true })
-        XCTAssertEqual(text, "1 edit · 1 notice (1 mail)")
+        XCTAssertEqual(text, "1 edit · 1 notice (1 notice)")
     }
 
     func testRatingOverrideChangesTheNoticeBreakdown() {
@@ -77,7 +76,7 @@ final class ReleaseSummaryTests: XCTestCase {
         ]
         let text = ReleaseSummary.text(ops, drift: [.holds], dropped: [],
                                        ratings: [0: .clarifying], hasSession: { _ in true })
-        XCTAssertEqual(text, "1 edit · 1 notice (1 mail)")
+        XCTAssertEqual(text, "1 edit · 1 notice (1 notice)")
     }
 
     /// A follow-up is a new task, the same as the sheet's New tasks section lists it — the
@@ -94,14 +93,15 @@ final class ReleaseSummaryTests: XCTestCase {
         XCTAssertEqual(text, "2 new tasks · 1 edit")
     }
 
-    /// Two notices of one kind read as a plural — except mail, a mass noun.
+    /// Two notices of one kind read as a plural.
     func testNoticeBreakdownPlurals() {
-        let edit = { (id: String) in
-            ChangeOp.editBead(id: id, set: FieldSet(title: "x"), pre: Precondition(status: "in_progress", assignee: "BlueFalcon"),
+        let edit = { (id: String, holder: String) in
+            ChangeOp.editBead(id: id, set: FieldSet(title: "x"), pre: Precondition(status: "in_progress", assignee: holder),
                               delivery: Delivery(rating: .scopeChange, reason: "why"))
         }
-        let text = ReleaseSummary.text([edit("b1"), edit("b2")], drift: [.holds, .holds], dropped: [],
-                                       ratings: [:], hasSession: { _ in true })
-        XCTAssertEqual(text, "2 edits · 4 notices (2 session messages, 2 mail)")
+        let ops = [edit("b1", "BlueFalcon"), edit("b2", "BlueFalcon"), edit("b3", "RedFox"), edit("b4", "RedFox")]
+        let text = ReleaseSummary.text(ops, drift: [.holds, .holds, .holds, .holds], dropped: [],
+                                       ratings: [:], hasSession: { $0 == "BlueFalcon" })
+        XCTAssertEqual(text, "4 edits · 4 notices (2 session messages, 2 task comments)")
     }
 }

@@ -91,12 +91,20 @@ final class AgentVocabularyGuardTests: XCTestCase {
     func testValidatorFeedbackAndDeliveryTextToAgentsSayTask() {
         for e in errors { XCTAssertFalse(e.message.lowercased().contains(old), e.message) }
         for rating in DeliveryRating.allCases {
-            XCTAssertFalse(DeliveryPlanner.subject(for: rating, bead: "fd-1").lowercased().contains(old))
-            for outcome in [DeliveryOutcome.notAttempted, .succeeded, .failed] {
-                let body = DeliveryPlanner.mailBody(for: rating, bead: "fd-1", reason: "r", outcome: outcome)
-                XCTAssertFalse(body.lowercased().contains(old), body)
+            let edit = ChangeSet(graphObservedAt: observedAt, ops: [
+                .editBead(id: "fd-1", set: FieldSet(title: "x"), pre: Precondition(status: "in_progress", assignee: "BlueFalcon"),
+                          delivery: Delivery(rating: rating, reason: "r"))])
+            for live in [true, false] {
+                for action in DeliveryPlanner.plan(edit, ratings: [:], hasSession: { _ in live }) {
+                    switch action {
+                    case .inject(_, _, let text), .notice(_, _, let text), .comment(_, _, let text):
+                        XCTAssertFalse(text.lowercased().contains(old), text)
+                    case .reclaim: break
+                    }
+                }
             }
         }
+        XCTAssertFalse(DeliveryPlanner.notReclaimed(bead: "fd-1", reason: "r").lowercased().contains(old))
     }
 
     func testGraphSnapshotAgentsReadIsKeyedByTasksAndOldFileStillDecodes() throws {

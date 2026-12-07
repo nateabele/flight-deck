@@ -393,13 +393,14 @@ final class IntakeService: ObservableObject {
     let headless: HeadlessRunner
     let processRunner: FlywheelProcessRunner
     let brPath: String
-    private let bvPath: String, amPath: String
+    private let bvPath: String
     /// The shared beat the released tasks' watcher registers on.
     private let watchClock: WatchClock?
     /// nil until first needed: detection spawns a login shell, which must not run on the
     /// main actor, and must not run at all in a session that never triages.
     private var triageSettings: TriageSettings?
-    private let inject: (_ project: String, _ agent: String, _ text: String, _ token: UUID) -> Bool
+    /// Types a prompt into the holder's tab; false when the agent does not have it yet.
+    private let inject: (_ project: String, _ agent: String, _ text: String, _ token: UUID) async -> Bool
     private let hasSession: (_ project: String, _ agent: String) -> Bool
     let now: () -> Date
     private let defaults: UserDefaults
@@ -609,6 +610,11 @@ final class IntakeService: ObservableObject {
     /// Called with an intake whose release created tasks, once its record is saved. `SessionStore`
     /// has the reconciler pass at once (`SwarmReconciler.trigger`), which gives them a swarm.
     var onReleased: (UUID) -> Void = { _ in }
+    /// Tells a holder's tab about a clarifying edit without interrupting it; false when nothing
+    /// carried it, and release then comments on the task instead.
+    var notice: (_ project: String, _ agent: String, _ text: String) async -> Bool = { _, _, _ in false }
+    /// Frees the file locks of a task release took back from its holder.
+    var releaseTaskLocks: (_ project: String, _ task: String) -> Void = { _, _ in }
     /// The deferred launch recovery, so tests (and nothing else) can await it.
     private(set) var launchRecovery: Task<Void, Never>?
 
@@ -622,13 +628,13 @@ final class IntakeService: ObservableObject {
         store: IntakeStore,
         headless: HeadlessRunner = SystemHeadlessRunner(),
         processRunner: FlywheelProcessRunner = SystemFlywheelProcessRunner(),
-        brPath: String = "br", bvPath: String = "bv", amPath: String = "am",
+        brPath: String = "br", bvPath: String = "bv",
         triageSettings: TriageSettings? = nil,
         availableModels: AvailableModels? = nil,
         clock: WatchClock? = nil,
         runner: IntakeRunnerControlling? = nil,
         threadRunner: IntakeRunnerControlling? = nil,
-        inject: @escaping (String, String, String, UUID) -> Bool,
+        inject: @escaping (String, String, String, UUID) async -> Bool,
         hasSession: @escaping (String, String) -> Bool,
         now: @escaping () -> Date = Date.init,
         defaults: UserDefaults = .standard,
@@ -644,7 +650,7 @@ final class IntakeService: ObservableObject {
         self.store = store
         self.headless = headless
         self.processRunner = processRunner
-        self.brPath = brPath; self.bvPath = bvPath; self.amPath = amPath
+        self.brPath = brPath; self.bvPath = bvPath
         self.watchClock = clock
         self.triageSettings = triageSettings
         self.availableModelsCache = availableModels
@@ -773,7 +779,7 @@ final class IntakeService: ObservableObject {
     /// `SessionStore` keys flywheel identities (`flywheelStandardizedKey`,
     /// `flywheelIdentity(forNewTabIn:)`). Without it `/p/` and `/p` are two projects, and a
     /// holder's session keyed by the standardized path is never found, so an invalidating
-    /// change silently degrades to mail-only.
+    /// change silently degrades to a comment on the task.
     static func projectKey(_ path: String) -> String {
         URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
     }
@@ -2962,18 +2968,14 @@ final class IntakeService: ObservableObject {
         var warnings: [String] = validated.warnings + exportWarnings + [historyWarning].compactMap { $0 }
         var unnotified = Set<String>()
         for action in planned {
-            guard case .mail(let to, let bead, _, _) = action, !landed.contains(bead) else { continue }
-            if unnotified.insert(bead).inserted {
-                warnings.append("\(bead) (held by \(to)) was not changed because the release stopped partway, so \(to) was not notified.")
-            }
+            guard !landed.contains(action.bead), unnotified.insert(action.bead).inserted else { continue }
+            warnings.append("\(action.bead) (held by \(action.agent)) was not changed because the release stopped partway, so \(action.agent) was not notified.")
         }
-        let actions = planned.filter { action in
-            switch action {
-            case .mail(_, let bead, _, _), .inject(_, let bead, _), .reclaim(let bead, _, _): landed.contains(bead)
-            }
-        }
-        let delivery = IntakeDelivery(runner: processRunner, amPath: amPath, brPath: brPath, store: store,
-                                      inject: { [inject] agent, text, token in inject(project, agent, text, token) })
+        let actions = planned.filter { landed.contains($0.bead) }
+        let delivery = IntakeDelivery(runner: processRunner, brPath: brPath,
+                                      inject: { [inject] agent, text, token in await inject(project, agent, text, token) },
+                                      notice: { [notice] agent, text in await notice(project, agent, text) },
+                                      releaseLocks: { [releaseTaskLocks] task in releaseTaskLocks(project, task) })
         warnings += await delivery.deliver(actions, project: project, intakeID: id)
 
         // Deliberately NOT gated on cancellation: beads are already written, and a record of

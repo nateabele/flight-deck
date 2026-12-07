@@ -1,8 +1,7 @@
 import Foundation
 
-/// How `FlywheelCoordinator` invokes external commands (`am`, chiefly). A protocol so
-/// tests can substitute a fake that records argv and returns canned output instead of
-/// actually spawning `am`.
+/// How Flight Control runs external commands (`br`, chiefly). A protocol so tests can substitute
+/// a fake that records argv and returns canned output instead of actually spawning one.
 protocol FlywheelProcessRunner: Sendable {
     func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32)
 

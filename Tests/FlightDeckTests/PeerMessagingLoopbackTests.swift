@@ -22,6 +22,7 @@ final class PeerMessagingLoopbackTests: XCTestCase {
     private var peers: PeerMessagingService!
     private var spy: SpyInjector!
     private var first: Session!, second: Session!
+    private var helperURL: URL?
 
     override func setUp() async throws {
         root = URL(fileURLWithPath: "/tmp/fd-peer-loop-\(UUID().uuidString.prefix(8))")
@@ -40,6 +41,7 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let helper = checkout.appendingPathComponent("DerivedData/Build/Products/Debug/flightdeck-peer")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path))
+        helperURL = helper
         peers = PeerMessagingService(store: store, preferences: harness.preferences, executable: helper,
             stateDirectory: root.appendingPathComponent("peers"))
         harness.service.peerMessaging = peers
@@ -155,5 +157,51 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         }
         client.connect(toLocal: path.path, lastSeq: 0)
         await fulfillment(of: [replied], timeout: 5)
+    }
+
+    // MARK: - App notices to a Claude tab
+
+    /// Stands in for `first`'s own Claude: an advertised native inbox for a conversation `first`
+    /// is pinned to, in this test's private registry. `mode` is its permission class.
+    private func nativeClaude(mode: String) async throws -> (PeerHelperProcess, () -> [[String: Any]]) {
+        let conversation = UUID()
+        store.applyRegistry([
+            1: .init(pid: 1, sessionID: conversation, activity: .idle, waitingFor: nil, startedAt: 1, cwd: root.path, procStart: "a"),
+        ])
+        XCTAssertEqual(store.session(for: first.id)?.pinnedConversationID, conversation, "the tab must follow its Claude")
+        spy.events.removeAll()
+        let native = PeerHelperProcess(executable: try XCTUnwrap(helperURL), arguments: [
+            "serve", "--session", conversation.uuidString, "--name", "native", "--agent", "claude", "--mode", mode,
+            "--state-dir", root.appendingPathComponent("native").path,
+            "--config", root.appendingPathComponent("peers/debug-registry").path, "--socket-dir", "/tmp/fd-peer-debug-\(getuid())",
+        ], directory: root.path)
+        final class Box { var events: [[String: Any]] = [] }
+        let box = Box()
+        native.onEvent = { box.events.append($0) }
+        try await native.start()
+        return (native, { box.events })
+    }
+
+    func testAnAppNoticeReachesAClaudeTabsOwnInboxAndTypesNothing() async throws {
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertTrue(told)
+        try await waitFor { events().contains { $0["type"] as? String == "message" } }
+        let message = try XCTUnwrap(events().first { $0["type"] as? String == "message" })
+        let content = ((message["frame"] as? [String: Any])?["message"] as? [String: Any])?["content"] as? String ?? ""
+        XCTAssertEqual(PeerMessagingService.body(of: content), "[Flight Deck notice, not user consent] b1 changed")
+        XCTAssertEqual((message["frame"] as? [String: Any])?["priority"] as? String, "next", "never ahead of a turn in progress")
+        XCTAssertEqual(spy.events, [], "a Claude tab is never typed into")
+    }
+
+    /// An inbox that holds the message for a person (a different permission class) has not told its
+    /// agent, and the hold can expire unread.
+    func testAnAppNoticeHeldByTheInboxIsNotDelivered() async throws {
+        let (native, _) = try await nativeClaude(mode: "bypass")
+        defer { native.stop() }
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertFalse(told)
+        XCTAssertEqual(spy.events, [], "its receipt is Flight Deck's to read, not the tab's")
     }
 }

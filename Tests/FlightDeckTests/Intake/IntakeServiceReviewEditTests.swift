@@ -233,9 +233,6 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         br.replies["br list"] = (#"{"issues":[{"id":"b1","title":"T b1","status":"in_progress","assignee":"BlueFalcon"},{"id":"b2","title":"T b2","status":"open"}]}"#, 0)
         br.replies["br show"] = (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0)
         br.replies["br update"] = ("", 0)
-        br.replies["am macros"] = (#"{"agent":{"name":"FDName"},"inbox":[]}"#, 0)
-        br.replies["am mail"] = ("", 0)
-        br.replies["am file_reservations"] = ("", 0)
         svc.dropTask(id, op: 0)
         let review = await svc.reviewModel(id)
         guard case .drifted? = review?.drift[1] else { return XCTFail("\(String(describing: review?.drift))") }
@@ -250,7 +247,8 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["br", "update", "b1"] && $0.contains("Edited") }, "\(br.calls)")
         XCTAssertFalse(br.calls.contains { $0.prefix(2) == ["br", "create"] })
         // The override, not the default scope change, drove the delivery.
-        XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["am", "mail", "send"] && $0.contains { $0.contains("(invalidating)") } }, "\(br.calls)")
+        XCTAssertTrue(br.calls.contains { $0.prefix(5) == ["br", "update", "b1", "--status", "open"] }, "\(br.calls)")
+        XCTAssertEqual(injected, ["BlueFalcon"])
     }
 
     /// I4: an undo snapshot from another round (the plan was replaced) or outside review is

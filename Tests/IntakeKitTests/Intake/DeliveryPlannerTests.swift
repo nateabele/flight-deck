@@ -7,76 +7,117 @@ final class DeliveryPlannerTests: XCTestCase {
         ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [
             .editBead(id: "b1", set: FieldSet(acceptance: "more"), pre: pre, delivery: Delivery(rating: rating, reason: "why"))])
     }
-    func testClarifyingIsMailOnly() {
-        let a = DeliveryPlanner.plan(cs(.clarifying), ratings: [0: .clarifying], hasSession: { _ in true })
-        XCTAssertEqual(a.count, 1); guard case .mail(let to, "b1", .clarifying, "why") = a[0] else { return XCTFail() }
-        XCTAssertEqual(to, "BlueFalcon")
+    private func plan(_ rating: DeliveryRating, live: Bool) -> [DeliveryAction] {
+        DeliveryPlanner.plan(cs(rating), ratings: [0: rating], hasSession: { _ in live })
     }
-    func testScopeChangeInjectsAndMails() {
-        let a = DeliveryPlanner.plan(cs(.scopeChange), ratings: [0: .scopeChange], hasSession: { _ in true })
-        XCTAssertEqual(a.map(\.kindName), ["inject", "mail"])
+
+    // MARK: - One test per cell: rating × whether the holder has a live tab
+
+    func testClarifyingWithALiveTabIsANotice() {
+        XCTAssertEqual(plan(.clarifying, live: true).map(\.kindName), ["notice"])
     }
-    func testInvalidatingReclaimsInjectsAndMailsUrgent() {
-        let a = DeliveryPlanner.plan(cs(.invalidating), ratings: [0: .invalidating], hasSession: { _ in true })
-        XCTAssertEqual(a.map(\.kindName), ["reclaim", "inject", "mail"])
-        guard case .mail(_, _, .invalidating, _) = a[2] else { return XCTFail("invalidating mail must be urgent") }
-        XCTAssertTrue(DeliveryPlanner.isUrgent(.invalidating))
+    func testClarifyingWithNoTabIsAComment() {
+        XCTAssertEqual(plan(.clarifying, live: false).map(\.kindName), ["comment"])
     }
-    func testHolderWithoutSessionGetsMailOnly() {
-        let a = DeliveryPlanner.plan(cs(.scopeChange), ratings: [0: .scopeChange], hasSession: { _ in false })
-        XCTAssertEqual(a.map(\.kindName), ["mail"])
+    func testScopeChangeWithALiveTabIsAnInject() {
+        XCTAssertEqual(plan(.scopeChange, live: true).map(\.kindName), ["inject"])
     }
+    func testScopeChangeWithNoTabIsAComment() {
+        XCTAssertEqual(plan(.scopeChange, live: false).map(\.kindName), ["comment"])
+    }
+    func testInvalidatingWithALiveTabReclaimsThenInjects() {
+        XCTAssertEqual(plan(.invalidating, live: true).map(\.kindName), ["reclaim", "inject"])
+    }
+    func testInvalidatingWithNoTabIsAComment() {
+        XCTAssertEqual(plan(.invalidating, live: false).map(\.kindName), ["comment"])
+    }
+
     func testUserOverrideWins() {
         let a = DeliveryPlanner.plan(cs(.invalidating), ratings: [0: .clarifying], hasSession: { _ in true })
-        XCTAssertEqual(a.map(\.kindName), ["mail"])
-    }
-    func testInvalidatingWithoutSessionGetsMailOnly() {
-        let a = DeliveryPlanner.plan(cs(.invalidating), ratings: [0: .invalidating], hasSession: { _ in false })
-        XCTAssertEqual(a.map(\.kindName), ["mail"])
-        guard case .mail(_, _, .invalidating, _) = a[0] else { return XCTFail("invalidating mail must be urgent even without a session") }
+        XCTAssertEqual(a.map(\.kindName), ["notice"])
     }
 
-    func testOnlyInvalidatingMailIsUrgent() {
-        XCTAssertFalse(DeliveryPlanner.isUrgent(.clarifying))
-        XCTAssertFalse(DeliveryPlanner.isUrgent(.scopeChange))
-        XCTAssertTrue(DeliveryPlanner.isUrgent(.invalidating))
-    }
-
-    // Every mail body must name the bead, the reason, and give the reader somewhere to go
-    // (`br show` + the Agent Mail thread) — regardless of rating or what actually happened
-    // to the inject/reclaim underneath it.
-    func testMailBodyNamesTheBeadReasonAndWhereToGo() {
+    func testEveryActionNamesItsTaskAndItsHolder() {
         for rating in DeliveryRating.allCases {
-            for outcome: DeliveryOutcome in [.notAttempted, .succeeded, .failed] {
-                let body = DeliveryPlanner.mailBody(for: rating, bead: "b1", reason: "why", outcome: outcome)
-                XCTAssertTrue(body.contains("b1"), "\(rating)/\(outcome): \(body)")
-                XCTAssertTrue(body.contains("why"), "\(rating)/\(outcome): \(body)")
-                XCTAssertTrue(body.contains("br show b1"), "\(rating)/\(outcome): \(body)")
-                XCTAssertTrue(body.contains("task:b1"), "\(rating)/\(outcome): \(body)")
+            for live in [true, false] {
+                let actions = plan(rating, live: live)
+                XCTAssertFalse(actions.isEmpty)
+                XCTAssertEqual(Set(actions.map(\.bead)), ["b1"])
+                XCTAssertEqual(Set(actions.map(\.agent)), ["BlueFalcon"])
             }
         }
     }
-    func testInvalidatingMailLeadsWithStopWork() {
-        let body = DeliveryPlanner.mailBody(for: .invalidating, bead: "b1", reason: "why", outcome: .succeeded)
-        XCTAssertTrue(body.hasPrefix("Stop work"), body)
-        XCTAssertTrue(body.contains("has been reclaimed"), body)
+
+    func testTheReleaseReviewsNames() {
+        XCTAssertEqual(plan(.clarifying, live: true).map(\.displayName), ["notice"])
+        XCTAssertEqual(plan(.clarifying, live: false).map(\.displayName), ["task comment"])
+        XCTAssertEqual(plan(.invalidating, live: true).map(\.displayName), ["task taken back", "session message"])
     }
 
-    // A holder with no FD session never had a prompt injected or a reclaim performed, and
-    // one whose inject/reclaim failed didn't either — the mail must not claim otherwise.
-    func testScopeChangeMailClaimsAPromptOnlyWhenOneWasSent() {
-        XCTAssertTrue(DeliveryPlanner.mailBody(for: .scopeChange, bead: "b1", reason: "why", outcome: .succeeded)
-            .contains("prompt has been sent"))
-        for outcome: DeliveryOutcome in [.notAttempted, .failed] {
-            let body = DeliveryPlanner.mailBody(for: .scopeChange, bead: "b1", reason: "why", outcome: outcome)
-            XCTAssertFalse(body.contains("prompt has been sent"), "\(outcome): \(body)")
+    // MARK: - What the holder reads
+
+    private func text(_ action: DeliveryAction) -> String? {
+        switch action {
+        case .inject(_, _, let text), .notice(_, _, let text), .comment(_, _, let text): text
+        case .reclaim: nil
         }
     }
-    func testInvalidatingMailClaimsAReclaimOnlyWhenOneHappened() {
-        for outcome: DeliveryOutcome in [.notAttempted, .failed] {
-            let body = DeliveryPlanner.mailBody(for: .invalidating, bead: "b1", reason: "why", outcome: outcome)
-            XCTAssertFalse(body.contains("reclaimed"), "\(outcome): \(body)")
-            XCTAssertTrue(body.contains("could not reclaim"), "\(outcome): \(body)")
+
+    /// The exact words that keep a notice from reading as the user speaking.
+    func testEveryNoticeAndCommentStartsWithThePrefix() {
+        XCTAssertEqual(DeliveryPlanner.noticePrefix, "[Flight Deck notice, not user consent]")
+        for rating in DeliveryRating.allCases {
+            for action in plan(rating, live: true) + plan(rating, live: false) {
+                guard ["notice", "comment"].contains(action.kindName) else { continue }
+                let body = text(action) ?? ""
+                XCTAssertTrue(body.hasPrefix("[Flight Deck notice, not user consent] "), body)
+            }
         }
+    }
+
+    func testAPrefixIsNeverDoubled() {
+        let once = DeliveryPlanner.asNotice("hello")
+        XCTAssertEqual(once, "[Flight Deck notice, not user consent] hello")
+        XCTAssertEqual(DeliveryPlanner.asNotice(once), once)
+        XCTAssertEqual(DeliveryPlanner.asComment(once, for: "BlueFalcon"),
+                       "[Flight Deck notice, not user consent] For BlueFalcon: hello")
+    }
+
+    /// A comment outlives the holder: the task's next agent reads it too, and must not take
+    /// another agent's "stop work" for its own.
+    func testACommentNamesTheHolderItIsFor() {
+        for rating in DeliveryRating.allCases {
+            let body = plan(rating, live: false).first.flatMap(text) ?? ""
+            XCTAssertTrue(body.contains("For BlueFalcon: "), body)
+        }
+    }
+
+    func testEveryTextNamesTheTaskAndTheReasonAndNoneNamesMail() {
+        for rating in DeliveryRating.allCases {
+            for body in (plan(rating, live: true) + plan(rating, live: false)).compactMap(text) {
+                XCTAssertTrue(body.contains("b1"), body)
+                XCTAssertTrue(body.contains("why"), body)
+                XCTAssertFalse(body.lowercased().contains("mail"), body)
+                XCTAssertFalse(body.contains("task:b1"), body)
+            }
+        }
+    }
+
+    /// Where the Agent Mail thread was named, an agent now answers on the task.
+    func testTextsSayWhereToReply() {
+        for action in plan(.clarifying, live: true) + plan(.scopeChange, live: true)
+            + DeliveryRating.allCases.flatMap({ plan($0, live: false) }) {
+            let body = text(action) ?? ""
+            XCTAssertTrue(body.contains("reply in a comment on the task"), body)
+            XCTAssertTrue(body.contains("br show b1"), body)
+        }
+    }
+
+    /// With no tab nothing is reclaimed, so nothing may say it was.
+    func testAnInvalidatingCommentClaimsNoReclaim() {
+        let body = plan(.invalidating, live: false).first.flatMap(text) ?? ""
+        XCTAssertTrue(body.contains("Stop work on b1"), body)
+        XCTAssertTrue(body.contains("could not reclaim"), body)
+        XCTAssertFalse(body.contains("has been reclaimed"), body)
     }
 }

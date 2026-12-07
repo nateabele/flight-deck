@@ -77,7 +77,7 @@ public struct ReleaseRecord: Codable, Equatable, Sendable {
     public var appliedSteps: Int
     public var idMap: [String: String]
     public var error: String?
-    /// Delivery failures (mail/inject/reclaim) from `IntakeDelivery.deliver`. Kept apart from
+    /// Delivery failures (a reclaim, or a comment on the task) from `IntakeDelivery.deliver`. Kept apart from
     /// `error` because they never make a release partial — the beads were written either way,
     /// and only the notice to a holder went missing.
     public var warnings: [String]

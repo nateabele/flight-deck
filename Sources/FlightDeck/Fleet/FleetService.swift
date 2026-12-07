@@ -1404,6 +1404,9 @@ final class FleetService: ObservableObject {
             peerMessaging = PeerMessagingService(store: store, preferences: preferences,
                 executable: executable, stateDirectory: url.deletingLastPathComponent().appendingPathComponent("peers"))
             peerMessaging?.synchronize()
+            store.appNotice = { [weak self] tab, text in
+                await self?.peerMessaging?.notify(tab: tab, text: text) ?? false
+            }
         }
     }
 

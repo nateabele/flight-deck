@@ -213,10 +213,10 @@ struct ReviewBarModel {
     }
 
     /// What release will do about an in-progress task's holder, in words. No Flight Deck session
-    /// means no way to message or take the task back — mail is the only channel, whatever the
-    /// rating; the same gate `DeliveryPlanner.plan` applies.
+    /// means no way to message or take the task back — a comment on it is the only channel, whatever
+    /// the rating; the same gate `DeliveryPlanner.plan` applies.
     static func plannedDelivery(assignee: String, rating: DeliveryRating, reason: String, hasSession: Bool) -> String {
-        guard hasSession else { return "\(assignee) has no Flight Deck session — mail only" }
+        guard hasSession else { return "\(assignee) has no Flight Deck session — task comment only" }
         let op = ChangeOp.editBead(id: "", set: FieldSet(), pre: Precondition(status: "in_progress", assignee: assignee),
                                    delivery: Delivery(rating: rating, reason: reason))
         let actions = DeliveryPlanner.plan(ChangeSet(graphObservedAt: .distantPast, ops: [op]),

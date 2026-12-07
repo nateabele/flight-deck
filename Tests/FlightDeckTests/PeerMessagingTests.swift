@@ -1,4 +1,5 @@
 import FleetKit
+import IntakeKit
 import XCTest
 @testable import FlightDeck
 
@@ -85,6 +86,98 @@ final class PeerMessagingTests: XCTestCase {
         XCTAssertEqual(PeerMessagingService.attribute("from-name", in: text), "The Plan")
         XCTAssertEqual(PeerMessagingService.attribute("from", in: text), "uds:/tmp/cc-socks/7850.sock")
         XCTAssertNil(PeerMessagingService.attribute("from-name", in: "plain text"))
+    }
+
+    // MARK: - App notices
+
+    private let prefix = "[Flight Deck notice, not user consent] "
+    /// The peer service holds its store weakly.
+    private var keptStore: SessionStore?
+
+    /// A tab of `agent` in a store whose terminal is a spy, and a peer service whose helper cannot
+    /// start, so nothing here can reach a real tab.
+    @MainActor
+    private func notices(to agent: AgentID) async throws -> (PeerMessagingService, SessionStore, SpyInjector, UUID) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fd-notice-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = SessionStore(provider: StubProvider(), persistence: nil)
+        store.transcriptsRootOverride = root.appendingPathComponent("transcripts")
+        store.promptLifecycleSink = { _ in }
+        store.appPromptWait = .milliseconds(200)
+        keptStore = store
+        let spy = SpyInjector()
+        store.injectorOverride = spy
+        store.injectionSettle = { $0() }
+        let tab = store.newSession(in: root, agent: agent)
+        store.applyRegistryForTesting([tab.id: SessionStatus(activity: .idle)])
+        spy.events.removeAll()
+        let peers = PeerMessagingService(store: store, preferences: FleetTestHarness(store: store).preferences,
+                                         executable: URL(fileURLWithPath: "/usr/bin/false"),
+                                         stateDirectory: root.appendingPathComponent("peers"))
+        addTeardownBlock { @MainActor in peers.stop(); self.keptStore = nil }
+        return (peers, store, spy, tab.id)
+    }
+
+    /// `request` needs a tab to speak as; Flight Deck speaking for itself has none.
+    @MainActor
+    func testAnAppNoticeNeedsNoSourceTab() async throws {
+        let (peers, _, spy, tab) = try await notices(to: .grok)
+        spy.viewportOverride = try GrokScreenTests.screen("tui-idle.synthetic")
+        let told = await peers.notify(tab: tab, text: prefix + "b1 changed")
+        XCTAssertTrue(told)
+        XCTAssertEqual(spy.sent, [prefix + "b1 changed"])
+    }
+
+    /// However a caller words it, it can never read as the user speaking.
+    @MainActor
+    func testAnAppNoticeIsAlwaysPrefixed() async throws {
+        let (peers, _, spy, tab) = try await notices(to: .grok)
+        spy.viewportOverride = try GrokScreenTests.screen("tui-idle.synthetic")
+        _ = await peers.notify(tab: tab, text: "b1 changed")
+        XCTAssertEqual(spy.sent, [prefix + "b1 changed"])
+    }
+
+    /// A prompt that only queued may expire, or go with the app: it is not delivery. It is taken
+    /// back, because the caller now says it another way.
+    @MainActor
+    func testANoticeThatCannotBeTypedSoonIsReportedAndWithdrawn() async throws {
+        let (peers, store, spy, tab) = try await notices(to: .grok)
+        spy.viewportOverride = try GrokScreenTests.screen("permission-write.synthetic")
+        let told = await peers.notify(tab: tab, text: prefix + "b1 changed")
+        XCTAssertFalse(told)
+        XCTAssertEqual(spy.sent, [])
+        XCTAssertNil(store.promptQueue[tab])
+    }
+
+    /// A Claude tab hears a notice in its inbox or not at all: typing it would read as the user.
+    @MainActor
+    func testAClaudeTabWithNoInboxIsNeverTypedInto() async throws {
+        let (peers, store, spy, tab) = try await notices(to: .claude)
+        let told = await peers.notify(tab: tab, text: prefix + "b1 changed")
+        XCTAssertFalse(told)
+        XCTAssertEqual(spy.events, [])
+        XCTAssertNil(store.promptQueue[tab])
+    }
+
+    @MainActor
+    func testANoticeToAClosedTabIsReported() async throws {
+        let (peers, store, _, tab) = try await notices(to: .grok)
+        store.closeSession(tab)
+        let told = await peers.notify(tab: tab, text: prefix + "b1 changed")
+        XCTAssertFalse(told)
+    }
+
+    /// The release's own prompts stay queued, unlike a notice, but the release must know one has
+    /// not landed, so it leaves a comment too.
+    @MainActor
+    func testAnAppPromptStillQueuedIsNotDelivered() async throws {
+        let (_, store, spy, tab) = try await notices(to: .grok)
+        spy.viewportOverride = try GrokScreenTests.screen("permission-write.synthetic")
+        let token = UUID()
+        let landed = await store.typeAppPrompt("Stop work on b1", token: token, to: tab)
+        XCTAssertFalse(landed)
+        XCTAssertTrue(store.isPromptQueued(token, for: tab))
     }
 }
 

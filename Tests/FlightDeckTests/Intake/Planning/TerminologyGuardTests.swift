@@ -55,7 +55,7 @@ enum TerminologyScan {
     ]
 
     /// IntakeKit files whose literals are `br` argv/paths (spec §2 keeps the word there). Prompts,
-    /// schemas and mail to agents are scanned like everything else: no agent reads the word either
+    /// schemas and notices to agents are scanned like everything else: no agent reads the word either
     /// (`AgentVocabularyGuardTests` builds them). Every other IntakeKit file is scanned — its
     /// strings reach the human as a failure, a diagnosis or a summary.
     static let agentFacingIntakeKitFiles: Set<String> = ["ShadowGraph.swift"]

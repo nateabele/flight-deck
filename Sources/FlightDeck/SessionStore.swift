@@ -3107,6 +3107,11 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// Tells a tab something from Flight Deck itself (`PeerMessagingService.notify`), and says
+    /// whether the agent has it. Set by `FleetService` when it makes the peer service; nil before
+    /// then, and in a build with no peer helper.
+    var appNotice: ((UUID, String) async -> Bool)?
+
     /// Owns every project's intakes (triage, review, release). Lazy for the same reason as
     /// `observeService`, and one more: its init reads and writes its root, so a host that
     /// never touches intakes never creates that directory. The root is `resolvedIntakesRoot`.
@@ -3152,11 +3157,16 @@ final class SessionStore: ObservableObject {
             threadRunner: threadRunner,
             inject: { [weak self] project, agent, text, token in
                 guard let self, let session = self.session(project: project, agentName: agent) else { return false }
-                return self.submitPrompt(text, token: token, to: session.id).errorCode == nil
+                return await self.typeAppPrompt(text, token: token, to: session.id)
             },
             hasSession: { [weak self] project, agent in
                 self?.session(project: project, agentName: agent) != nil
             })
+        service.notice = { [weak self] project, agent, text in
+            guard let self, let appNotice = self.appNotice,
+                  let session = self.session(project: project, agentName: agent) else { return false }
+            return await appNotice(session.id, text)
+        }
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
@@ -8830,6 +8840,23 @@ final class SessionStore: ObservableObject {
     /// prompt waits on this rather than on an event, because "typed" is the queue letting go.
     func isPromptQueued(_ token: UUID, for id: UUID) -> Bool {
         promptQueue[id]?.contains { $0.token == token } == true
+    }
+
+    /// How long `typeAppPrompt` waits for a prompt to be typed.
+    var appPromptWait: Duration = .seconds(5)
+
+    /// `submitPrompt` for something Flight Deck itself must tell an agent: whether the agent has
+    /// it. **Queued is not told.** A queued prompt can expire unread or go with the app, and no
+    /// phone is holding its token to notice, so a caller that hears `false` says it another way.
+    /// The prompt stays queued; a caller that does not want it said twice withdraws it.
+    func typeAppPrompt(_ text: String, token: UUID, to id: UUID) async -> Bool {
+        guard submitPrompt(text, token: token, to: id).errorCode == nil else { return false }
+        // Even a prompt that can be typed now is still queued here: `inject` settles first.
+        let deadline = ContinuousClock.now + appPromptWait
+        while isPromptQueued(token, for: id), ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return !isPromptQueued(token, for: id)
     }
 
     /// Takes back a queued prompt nobody should receive any more — a swarm agent that never

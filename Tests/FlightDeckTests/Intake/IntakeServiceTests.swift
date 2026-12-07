@@ -151,7 +151,7 @@ final class IntakeServiceTests: XCTestCase {
 
     private func makeService(headless: FakeHeadlessRunner, br: MutableRunner,
                              hasSession: @escaping (String, String) -> Bool = { _, _ in false },
-                             inject: @escaping (String, String, String, UUID) -> Bool = { _, _, _, _ in true }) -> IntakeService {
+                             inject: @escaping (String, String, String, UUID) async -> Bool = { _, _, _, _ in true }) -> IntakeService {
         IntakeService(store: IntakeStore(root: root), headless: headless, processRunner: br,
                       triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
                       inject: inject, hasSession: hasSession)
@@ -171,8 +171,6 @@ final class IntakeServiceTests: XCTestCase {
     }
     private static let heldGraph: [(id: String, status: String, assignee: String?)] =
         [("b1", "in_progress", "BlueFalcon"), ("b2", "in_progress", "RedFox")]
-    private static let amReplies: [String: (String, Int32)] = [
-        "am macros": (#"{"agent":{"name":"FDName"},"inbox":[]}"#, 0), "am mail": ("", 0), "am file_reservations": ("", 0)]
 
     /// Spins the main actor until `condition` holds, so a test can act mid-flight.
     private func until(_ condition: () -> Bool) async throws {
@@ -987,16 +985,57 @@ final class IntakeServiceTests: XCTestCase {
         let id = await capture(svc)
         br.replies = Self.brReplies([("b1", "in_progress", "BlueFalcon"), ("b2", "open", nil)]).merging([
             "br show": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
-            "br update": ("", 0), "br sync": ("", 0),
-            "am macros": (#"{"agent":{"name":"FDName"},"inbox":[]}"#, 0), "am mail": ("", 0),
+            "br update": ("", 0), "br sync": ("", 0), "br comments": ("", 0),
         ]) { $1 }
         svc.confirmDrift(id, op: 0)
         await svc.release(id)
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
-        // The recheck used the refreshed precondition, and the new holder was mailed.
+        // The recheck used the refreshed precondition, and the new holder was told on the task.
         XCTAssertTrue(br.calls.contains { $0.prefix(2) == ["br", "update"] })
-        let mail = br.calls.first { $0.prefix(3) == ["am", "mail", "send"] }
-        XCTAssertEqual(mail.map { $0[$0.firstIndex(of: "--to")! + 1] }, "BlueFalcon")
+        let comment = br.calls.first { $0.prefix(4) == ["br", "comments", "add", "b1"] }
+        XCTAssertTrue(comment?[4].contains("For BlueFalcon: ") == true, "\(br.calls)")
+        XCTAssertEqual(intake(svc, id).release?.warnings, [])
+    }
+
+    /// A release whose one edit clarifies b1, which BlueFalcon holds in a live tab.
+    private func clarifyingRelease(_ comments: (String, Int32) = ("", 0)) async -> (IntakeService, MutableRunner, UUID) {
+        let br = MutableRunner(Self.brReplies(Self.heldGraph))
+        let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(Self.inProgressEdit("b1", holder: "BlueFalcon", rating: "clarifying")))]),
+                              br: br, hasSession: { _, _ in true },
+                              inject: { _, _, _, _ in XCTFail("a clarifying edit never interrupts"); return true })
+        let id = await capture(svc)
+        br.replies.merge(["br show": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
+                          "br update": ("", 0), "br sync": ("", 0), "br comments": comments]) { $1 }
+        return (svc, br, id)
+    }
+
+    func testAClarifyingEditTellsTheHoldersTab() async {
+        let (svc, br, id) = await clarifyingRelease()
+        var told: [(String, String, String)] = []
+        svc.notice = { told.append(($0, $1, $2)); return true }
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
+        XCTAssertEqual(told.map(\.0), ["/p"])
+        XCTAssertEqual(told.map(\.1), ["BlueFalcon"])
+        XCTAssertTrue(told.first?.2.hasPrefix("[Flight Deck notice, not user consent] ") == true, "\(told)")
+        XCTAssertFalse(br.calls.contains { $0.prefix(2) == ["br", "comments"] }, "\(br.calls)")
+        XCTAssertEqual(intake(svc, id).release?.warnings, [])
+    }
+
+    /// With nothing wired to carry a notice (no peer service), the task carries it.
+    func testAnUnwiredNoticeBecomesAComment() async {
+        let (svc, br, id) = await clarifyingRelease()
+        await svc.release(id)
+        XCTAssertTrue(br.calls.contains { $0.prefix(4) == ["br", "comments", "add", "b1"] }, "\(br.calls)")
+        XCTAssertEqual(intake(svc, id).release?.warnings, [])
+    }
+
+    func testANoticeNothingCouldCarryIsAReleaseWarning() async {
+        let (svc, _, id) = await clarifyingRelease(("database is locked", 1))
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released)
+        let warnings = intake(svc, id).release?.warnings ?? []
+        XCTAssertTrue(warnings.contains { $0.contains("BlueFalcon") && $0.contains("b1") }, "\(warnings)")
     }
 
     func testInterruptedOnRelaunch() async throws {
@@ -1021,7 +1060,7 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertEqual(svc.intakes(forProject: "/p").map(\.id), [id])
         XCTAssertEqual(svc.attentionCount(forProject: "/p"), 1)
         br.replies.merge(["br show": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
-                          "br update": ("", 0), "br sync": ("", 0)].merging(Self.amReplies) { $1 }) { $1 }
+                          "br update": ("", 0), "br sync": ("", 0)]) { $1 }
         await svc.release(id)
         XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? "")
         XCTAssertEqual(injected.map(\.0), ["/p"])
@@ -1041,17 +1080,21 @@ final class IntakeServiceTests: XCTestCase {
             "br show b1": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
             "br show b2": (#"[{"id":"b2","status":"in_progress","assignee":"RedFox"}]"#, 0),
             "br update b1": ("", 0), "br update b2": ("database is locked", 1),
-        ].merging(Self.amReplies) { $1 }) { $1 }
+        ]) { $1 }
+        var freed: [(String, String)] = []
+        svc.releaseTaskLocks = { freed.append(($0, $1)) }
         await svc.release(id)
         let i = intake(svc, id)
         XCTAssertEqual(i.state, .partiallyReleased)
-        // b1's edit landed before b2's failed: its holder is reclaimed, injected and mailed.
+        // b1's edit landed before b2's failed: its holder is reclaimed and injected.
         XCTAssertEqual(injected, ["BlueFalcon"])
-        XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["am", "mail", "send"] && $0.contains("BlueFalcon") })
+        XCTAssertTrue(br.calls.contains { $0.prefix(5) == ["br", "update", "b1", "--status", "open"] }, "\(br.calls)")
+        XCTAssertEqual(freed.map(\.0), ["/p"])
+        XCTAssertEqual(freed.map(\.1), ["b1"])
         XCTAssertFalse(br.calls.contains { $0.contains("RedFox") }, "\(br.calls)")
         // b2's never landed: named in the warnings, not notified.
-        XCTAssertTrue(i.release?.warnings.contains { $0.contains("b2") && $0.contains("RedFox") } == true,
-                      "\(i.release?.warnings ?? [])")
+        XCTAssertEqual(i.release?.warnings.filter { $0.contains("b2") && $0.contains("RedFox was not notified") }.count, 1,
+                       "\(i.release?.warnings ?? [])")
     }
 
     func testDiscardMidTriageStaysDiscarded() async throws {
@@ -1137,7 +1180,7 @@ final class IntakeServiceTests: XCTestCase {
         br.replies = Self.brReplies([("b1", "in_progress", "BlueFalcon"), ("b2", "open", nil)]).merging([
             "br show": (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0),
             "br update": ("", 0), "br sync": ("", 0),
-        ].merging(Self.amReplies) { $1 }) { $1 }
+        ]) { $1 }
         svc.confirmDrift(id, op: 0)
         svc.setRating(id, op: 0, .invalidating)
         await svc.release(id)
