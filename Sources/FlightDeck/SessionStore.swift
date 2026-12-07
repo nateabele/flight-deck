@@ -3150,7 +3150,10 @@ final class SessionStore: ObservableObject {
         // The model menus' lists, read from each CLI and kept in the state directory. Only the app
         // names a state directory, so a store a test builds spawns no CLI to list models.
         if intakesRoot != nil, let preferences {
-            service.modelRefresher = ModelListRefresher(store: ModelListStore(directory: root.appendingPathComponent("model-lists", isDirectory: true)))
+            let lists = ModelListStore.forIntakes(root: root)
+            service.modelRefresher = ModelListRefresher(store: lists)
+            // The app's own turns on a seat's choice (re-estimates) resolve Auto from the same lists.
+            AutoModel.use(lists)
             service.modelListTargets = { [weak preferences] in preferences.map(ModelListTargets.init) ?? ModelListTargets() }
             service.loadCachedModelLists()
         }

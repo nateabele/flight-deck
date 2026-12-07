@@ -41,11 +41,12 @@ public struct GeminiProfile: AgentProfile {
                             defaultPlanningEffort: "", effortValues: [])
     }
 
-    /// The strongest Gemini `agy models` offers. On 2026-10-07 that was `gemini-3.1-pro-high`;
-    /// by 2026-10-13 3.8 Flash had superseded 3.1 Pro and agy (1.3.4) listed no Pro model at all,
-    /// refusing `--model gemini-3.1-pro-high` as unknown — so a tab launched on the old default
-    /// failed. The id carries its effort (`-high`).
-    public static let defaultPlanningModel = "gemini-3.8-flash-high"
+    /// The model a Gemini TAB starts on, and what a planning seat on Auto falls back to before any
+    /// `agy models` list has been read. A FALLBACK, and it goes stale: `gemini-3.1-pro-high` was
+    /// retired by 2026-10-13 and `gemini-3.8-flash-high` by 2026-12-04, and each time every seat
+    /// that named it halted. Planning seats are on Auto (`AutoModel`), which reads agy's own list.
+    /// This is what agy listed first on 2026-12-05. The id carries its effort (`-high`).
+    public static let defaultPlanningModel = "gemini-4-neon-high"
 
     /// Only these ids belong to this harness. `agy` also serves Claude and GPT-OSS models
     /// (probed 2026-10-07: `claude-opus-5-5-high`, `gpt-oss-120b-medium`), but the harness's
@@ -57,17 +58,13 @@ public struct GeminiProfile: AgentProfile {
 
     /// `agy models` prints `<id>\t<display name>` per line on stdout ("Fetching available
     /// models..." goes to stderr) — probed on agy 1.2.3/1.3.1, 2026-10-07. Only Gemini ids
-    /// are kept (see `isGeminiModel`). Detection seeds a new seat with the list's FIRST model
-    /// (the account's own default, for a CLI that marks one, as `grok models` does). agy marks
-    /// none and lists Flash first, so a seat would default to a Flash model; the planning
-    /// default leads instead whenever the account lists it.
+    /// are kept (see `isGeminiModel`), in agy's own order: Auto (`AutoModel.pick`) takes agy's
+    /// first plain model as its top one, so nothing here may reorder the list.
     public func parseModelList(_ stdout: String) -> [String] {
-        var models = stdout.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+        stdout.split(whereSeparator: \.isNewline).compactMap { line -> String? in
             let id = line.split(separator: "\t", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
             return Self.isGeminiModel(id) && !id.contains(" ") ? id : nil
         }
-        if let i = models.firstIndex(of: Self.defaultPlanningModel) { models.insert(models.remove(at: i), at: 0) }
-        return models
     }
 
     /// `agy --json-schema` constrains the final answer and returns it as `structured_output`

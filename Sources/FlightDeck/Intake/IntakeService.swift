@@ -71,11 +71,13 @@ struct TriageSettings: Equatable, Sendable {
                     }
                 }
                 let offered = listed.isEmpty ? catalog.aliases : listed
-                // A listed model wins over the profile's hard-coded default: `parseModelList`
-                // puts the CLI's own default first, and the hard-coded one goes stale (grok's
-                // default moved from grok-4.6 to grok-4.7 on the day it was first probed).
-                let model = listed.first ?? catalog.defaultPlanningModel
-                choices[agent] = ModelChoice(agent: agent, model: model, effort: catalog.defaultPlanningEffort)
+                // A fresh seat is on Auto, which runs the agent's top model as each round starts
+                // (`AutoModel`): a fixed id goes stale (agy retired `gemini-3.8-flash-high` and
+                // every seat that named it halted). opencode has no ranking, so it keeps the CLI's
+                // own default first.
+                choices[agent] = AutoModel.supports(agent) ? profile.autoPlanningChoice
+                    : ModelChoice(agent: agent, model: listed.first ?? catalog.defaultPlanningModel,
+                                  effort: catalog.defaultPlanningEffort)
                 if !offered.isEmpty { models[agent] = offered }
             case .signedOut(let hint):
                 unavailable[agent] = hint

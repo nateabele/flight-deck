@@ -89,6 +89,10 @@ public struct RoundExecutor: Sendable {
     /// The visual kinds the providers offer for a project (spec §11, wave 2): `ProviderHost.kinds`
     /// in the `flightdeck` process, which links ProviderKit; none by default.
     private let visualKinds: @Sendable (URL) -> [VisualKindOffer]
+    /// Each agent's model list for an account (an Accounts-list UUID, nil: the default list), which
+    /// a seat on Auto picks its model from and a retired model is caught by (`AutoModel.resolve`).
+    /// The app's stored lists by default; a test passes its own.
+    private let modelLists: @Sendable (AgentID, String?) -> [ModelOption]
 
     /// `userHome` is where `ClaudeUserEnv` looks for `.claude/settings.json` and
     /// `CodexUserConfig` for `.codex/config.toml` — injectable so a test never depends on (or
@@ -101,7 +105,9 @@ public struct RoundExecutor: Sendable {
     public init(runner: CommandRunner, graphReader: GraphReader,
                 userHome: URL = FileManager.default.homeDirectoryForCurrentUser, bvPath: String = "bv",
                 sandbox: AgentSandbox = .system,
-                visualKinds: @escaping @Sendable (URL) -> [VisualKindOffer] = { _ in [] }) {
+                visualKinds: @escaping @Sendable (URL) -> [VisualKindOffer] = { _ in [] },
+                modelLists: @escaping @Sendable (AgentID, String?) -> [ModelOption] = AutoModel.options) {
+        self.modelLists = modelLists
         self.runner = runner
         self.graphReader = graphReader
         self.userHome = userHome
@@ -112,10 +118,14 @@ public struct RoundExecutor: Sendable {
 
     /// Throws only `CancellationError` (⏹); every other failure — a harness that died, prose
     /// where JSON belonged, a disk error — comes back as `.paused` so the human sees why.
-    public func run(_ planned: PlannedRound, _ inputs: RoundInputs) async throws -> RoundResult {
+    public func run(_ planned: PlannedRound, _ given: RoundInputs) async throws -> RoundResult {
         // Every stage's prompt carries the pending notes (see `context`), so every stage
         // consumes them, and the runner can clear exactly what the checkpoint records.
-        var record = RoundRecord(annotations: inputs.tape.pendingNotes)
+        var record = RoundRecord(annotations: given.tape.pendingNotes)
+        // Each seat's real model, picked as the round starts: Auto becomes its agent's top model
+        // and a retired model becomes Auto's pick, so every seat below (and its `SlotOutcome`)
+        // names the model that actually ran. Why a seat changed goes on the round's note.
+        let (inputs, modelNotes) = resolvingModels(given)
         let files: [String: Data]
         do {
             try FileManager.default.createDirectory(at: inputs.store.workDirectory(), withIntermediateDirectories: true)
@@ -129,17 +139,35 @@ public struct RoundExecutor: Sendable {
             case .revise: files = try await revise(planned, inputs, &record)
             }
         } catch let pause as Pause {
+            note(modelNotes, &record)
             return .paused(pause.diagnosis, partialRecord: record)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            note(modelNotes, &record)
             return .paused(Diagnosis(category: .harnessError, detail: "\(error)", action: "Retry the round."),
                            partialRecord: record)
         }
+        note(modelNotes, &record)
         let head = inputs.tape.head
         let cp = Checkpoint(id: (head?.id ?? 0) + 1, parent: head?.id, stage: planned.stage, round: planned.round,
                             major: planned.major, createdAt: inputs.now(), record: record)
         return .checkpoint(cp, files: files)
+    }
+
+    /// `inputs` with every seat of its config on the model it will really run
+    /// (`AutoModel.resolve`, against the list for the account that seat bills), and the notes for
+    /// the seats that changed, each once.
+    private func resolvingModels(_ inputs: RoundInputs) -> (RoundInputs, [String]) {
+        var notes: [String] = []
+        var resolved = inputs
+        resolved.config = inputs.config.mappingChoices { choice in
+            let account = inputs.accounts?.entry(for: choice)?.accountID?.uuidString
+            let (real, note) = AutoModel.resolve(choice, options: modelLists(choice.agent, account))
+            if let note, !notes.contains(note) { notes.append(note) }
+            return real
+        }
+        return (resolved, notes)
     }
 
     // MARK: - Stages

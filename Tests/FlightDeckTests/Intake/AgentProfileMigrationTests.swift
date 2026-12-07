@@ -65,9 +65,10 @@ final class AgentProfileMigrationTests: XCTestCase {
 
     // MARK: - Models and defaults (regression)
 
+    /// A new seat starts on Auto at the profile's planning effort; triage keeps a fixed model.
     func testPlanningAndTriageDefaultsAreUnchanged() {
-        XCTAssertEqual(AvailableModels.defaults.codex, ModelChoice(agent: .codex, model: "gpt-6-astra", effort: "high"))
-        XCTAssertEqual(AvailableModels.defaults.claude, ModelChoice(agent: .claude, model: "opus", effort: "high"))
+        XCTAssertEqual(AvailableModels.defaults.codex, ModelChoice(agent: .codex, model: AutoModel.id, effort: "high"))
+        XCTAssertEqual(AvailableModels.defaults.claude, ModelChoice(agent: .claude, model: AutoModel.id, effort: "high"))
         XCTAssertEqual(TriageSettings.codexDefault, TriageSettings(agent: .codex, model: "gpt-6-astra", effort: "high"))
         XCTAssertEqual(TriageSettings.claudeDefault, TriageSettings(agent: .claude, model: "opus", effort: "high"))
     }

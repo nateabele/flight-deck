@@ -354,6 +354,25 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertEqual(try IntakeJSON.decoder.decode(SeatActivity.self, from: data).error, "exited 1: " + reason)
     }
 
+    /// A seat on Auto runs its agent's top model from the list for the account it bills, and the
+    /// record names that model; a seat on a retired model runs Auto's pick, and the note says so.
+    func testAutoSeatsRunTheTopModelAndRetiredModelsAreReplaced() async throws {
+        let runner = ScriptedHarnessRunner { call in ok(call, "s-\(call.model!)", json(DraftOutput(plan: "# From \(call.model!)"))) }
+        let lists: @Sendable (AgentID, String?) -> [ModelOption] = { agent, _ in
+            agent == .codex ? [ModelOption(id: "gpt-top", name: "Top"), ModelOption(id: "gpt-next", name: "Next")] : []
+        }
+        let auto = ModelChoice(agent: .codex, model: "auto", effort: "high")
+        let retired = ModelChoice(agent: .codex, model: "gpt-gone", effort: "high")
+        let cfg = config(drafters: [Slot(auto, persona: .arbiter), Slot(retired, persona: .realist)])
+        let executor = RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]), userHome: home,
+                                     sandbox: .disabled, modelLists: lists)
+        let (cp, _) = try checkpoint(try await executor.run(PlannedRound(stage: .draft, round: 0, major: true), inputs(cfg)))
+        XCTAssertEqual(runner.calls("drafter").map(\.model), ["gpt-top", "gpt-top"])
+        XCTAssertEqual(cp.record.slots.map(\.used.model), ["gpt-top", "gpt-top"])
+        XCTAssertEqual(cp.record.note?.split(separator: "\n").first, "Codex no longer offers gpt-gone, so Auto ran gpt-top in its place.",
+                       "the fixture's other seats name a model \"A\" the list lacks, and get their own line")
+    }
+
     func testDrafterFallsBackOnce() async throws {
         let runner = ScriptedHarnessRunner { call in
             call.model == "A" ? failed("Error: 401 Unauthorized") : ok(call, "fb", json(DraftOutput(plan: "# Fallback")))

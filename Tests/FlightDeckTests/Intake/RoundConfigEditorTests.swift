@@ -256,7 +256,8 @@ final class RoundConfigEditorTests: XCTestCase {
 
         let updated = RoundConfigEditor.selecting(config, at: .init(keyPath: .drafter(0)), agent: .claude, model: "opus", available: available)
 
-        XCTAssertEqual(updated.drafters[0].choice, available.claude)
+        XCTAssertEqual(updated.drafters[0].choice, ModelChoice(agent: .claude, model: "opus", effort: "high"),
+                       "the model picked, at the new harness's planning effort")
         XCTAssertTrue(updated.customized)
         // Everything else in the seat (persona, fallback) is untouched by a harness switch.
         XCTAssertEqual(updated.drafters[0].persona, config.drafters[0].persona)
@@ -266,7 +267,7 @@ final class RoundConfigEditorTests: XCTestCase {
     func testSwitchingHarnessOnIntegratorSeat() throws {
         let config = try fullPlan()
         let updated = RoundConfigEditor.selecting(config, at: .init(keyPath: .integrator), agent: .codex, model: "gpt-6-astra", available: available)
-        XCTAssertEqual(updated.integrator, available.codex)
+        XCTAssertEqual(updated.integrator, ModelChoice(agent: .codex, model: "gpt-6-astra", effort: "high"))
     }
 
     // MARK: - agents(in:)

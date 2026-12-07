@@ -252,9 +252,10 @@ final class ModelOptionsTests: XCTestCase {
     func testWithNoListYetTheMenuIsTheProfilesAliasesNamedByDerivation() {
         let a = available()
         let claude = a.menuOptions(for: .claude)
-        XCTAssertEqual(claude.map(\.id), ["fable", "opus", "sonnet", "haiku"])
-        XCTAssertEqual(claude.map(\.name), ["Fable (latest)", "Opus (latest)", "Sonnet (latest)", "Haiku (latest)"])
-        XCTAssertEqual(a.menuOptions(for: .codex).map(\.name), ["GPT 6 Astra"], "the profile's default, named by derivation")
+        XCTAssertEqual(claude.map(\.id), ["auto", "fable", "opus", "sonnet", "haiku"])
+        XCTAssertEqual(claude.map(\.name), ["Auto (Opus (latest))", "Fable (latest)", "Opus (latest)", "Sonnet (latest)", "Haiku (latest)"],
+                       "Auto leads, named for the alias it would run")
+        XCTAssertEqual(a.menuOptions(for: .codex).map(\.name), ["Auto (GPT 6 Astra)", "GPT 6 Astra"], "the profile's default, named by derivation")
         XCTAssertEqual(a.modelLabel(agent: .claude, model: "opus"), "Claude > Opus (latest)", "a saved alias still reads sensibly")
     }
 
@@ -309,10 +310,10 @@ final class ModelOptionsTests: XCTestCase {
         let work = AccountChoice.account(UUID()), team = AccountChoice.pool("team")
         a.optionsByAccount[work.key] = [ModelOption(id: "w", name: "Only Work")]
         a.optionsByAccount[team.key] = [ModelOption(id: "w", name: "Only Work"), ModelOption(id: "s", name: "Only Spare")]
-        XCTAssertEqual(a.menuOptions(for: .claude).map(\.id), ["project"], "nothing chosen: the project default's account")
-        XCTAssertEqual(a.menuOptions(for: .claude, account: work).map(\.id), ["w"])
-        XCTAssertEqual(a.menuOptions(for: .claude, account: team).map(\.id), ["w", "s"])
-        XCTAssertEqual(a.menuOptions(for: .claude, account: .account(UUID())).map(\.id), ["project"], "an account never listed falls back")
+        XCTAssertEqual(a.menuOptions(for: .claude).map(\.id), ["auto", "project"], "nothing chosen: the project default's account")
+        XCTAssertEqual(a.menuOptions(for: .claude, account: work).map(\.id), ["auto", "w"])
+        XCTAssertEqual(a.menuOptions(for: .claude, account: team).map(\.id), ["auto", "w", "s"])
+        XCTAssertEqual(a.menuOptions(for: .claude, account: .account(UUID())).map(\.id), ["auto", "project"], "an account never listed falls back")
     }
 
     // MARK: - Codable

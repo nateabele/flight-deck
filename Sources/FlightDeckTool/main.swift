@@ -121,6 +121,8 @@ if case .providerCheck(let dir, let runSamples, let sample) = invocation.command
 // launching this process (Task 10's job, not this one's).
 if case .intakeRun(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
+    // Seats on Auto pick from the model lists the app keeps under the intakes root.
+    AutoModel.use(.forIntakes(root: URL(fileURLWithPath: root)))
     // Rounds read the visual kinds the providers offer (wave 2), to ask for visuals.
     let providers = ProviderHost.live()
     let runner = IntakeRunner(
@@ -171,6 +173,8 @@ if case .intakeRun(let id, let root) = invocation.command {
 // task, which cancels the running turns: they stay queued for the next runner.
 if case .intakeThreads(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
+    // A thread or visual on an Auto seat's choice picks from the app's stored model lists.
+    AutoModel.use(.forIntakes(root: URL(fileURLWithPath: root)))
     // The visual providers (wave 2): this process links ProviderKit, so ThreadRunner gets the
     // registry, the trust store and the sandbox through `ProviderHost`. Comps (P2b) are made by
     // the app's canvas, reached through this same binary's `canvas` verbs over the control socket,

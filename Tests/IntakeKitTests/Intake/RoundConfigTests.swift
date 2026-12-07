@@ -103,7 +103,9 @@ final class RoundConfigTests: XCTestCase {
     // MARK: - Full plan
 
     func testFullPlanPersonasAndFallbacks() throws {
-        let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))
+        let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: AvailableModels(choices: [.codex: choice(.codex, "gpt-6-astra"),
+                                                                                           .claude: choice(.claude, "opus")])),
+                       "an extra OpenCode changes no seat")
         XCTAssertEqual(cfg.drafters.map(\.persona), [.arbiter, .realist, .coverage, .stressTest])
         XCTAssertEqual(cfg.drafters.map(\.choice.agent), [.codex, .claude, .codex, .claude])
         XCTAssertEqual(cfg.drafters[0].fallback?.agent, .claude)
@@ -214,7 +216,9 @@ final class RoundConfigTests: XCTestCase {
             }
         }
         XCTAssertEqual(PresetExpansion.config(for: .fullPlan, available: onlyOpenCodeExtra),
-                       PresetExpansion.config(for: .fullPlan, available: .defaults))
+                       PresetExpansion.config(for: .fullPlan, available: AvailableModels(choices: [.codex: choice(.codex, "gpt-6-astra"),
+                                                                                           .claude: choice(.claude, "opus")])),
+                       "an extra OpenCode changes no seat")
     }
 
     /// Without Gemini, Grok cross-checks; it still never reviews.
@@ -344,7 +348,9 @@ final class RoundConfigTests: XCTestCase {
 
     /// An empty rotation reads as none.
     func testAnEmptyRotationIsTheSingleAgent() throws {
-        var cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))
+        var cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: AvailableModels(choices: [.codex: choice(.codex, "gpt-6-astra"),
+                                                                                           .claude: choice(.claude, "opus")])),
+                       "an extra OpenCode changes no seat")
         cfg.reviewers = []; cfg.integrators = []; cfg.polishers = []
         XCTAssertEqual(cfg.reviewer(rotation: 3), cfg.reviewer)
         XCTAssertEqual(cfg.integrator(rotation: 3), cfg.integrator)
@@ -367,7 +373,9 @@ final class RoundConfigTests: XCTestCase {
     // MARK: - Round-trip
 
     func testRoundConfigJSONRoundTrips() throws {
-        let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))
+        let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: AvailableModels(choices: [.codex: choice(.codex, "gpt-6-astra"),
+                                                                                           .claude: choice(.claude, "opus")])),
+                       "an extra OpenCode changes no seat")
         let encoded = try IntakeJSON.encoder.encode(cfg)
         let decoded = try IntakeJSON.decoder.decode(RoundConfig.self, from: encoded)
         XCTAssertEqual(decoded, cfg)
@@ -377,7 +385,9 @@ final class RoundConfigTests: XCTestCase {
         var intake = Intake(projectPath: "/p", intent: "test")
         intake.state = .shaping
         intake.chosenPreset = .fullPlan
-        intake.roundConfig = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))
+        intake.roundConfig = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: AvailableModels(choices: [.codex: choice(.codex, "gpt-6-astra"),
+                                                                                           .claude: choice(.claude, "opus")])),
+                       "an extra OpenCode changes no seat")
         let encoded = try IntakeJSON.encoder.encode(intake)
         let decoded = try IntakeJSON.decoder.decode(Intake.self, from: encoded)
         XCTAssertEqual(decoded, intake)

@@ -171,7 +171,8 @@ final class GrokProfileTests: XCTestCase {
         }
         XCTAssertEqual(probed, [["models"]], "the list and the sign-in check are one spawn")
         XCTAssertEqual(available.agents, [.claude, .grok])
-        XCTAssertEqual(available.choice(for: .grok), ModelChoice(agent: .grok, model: "grok-4.6", effort: "medium"))
+        XCTAssertEqual(available.choice(for: .grok), ModelChoice(agent: .grok, model: AutoModel.id, effort: "medium"),
+                       "a detected agent starts on Auto")
         XCTAssertEqual(available.models[.grok], ["grok-4.6", "grok-4.5"])
         XCTAssertNil(available.unavailable[.grok])
         XCTAssertEqual(available.choice(for: .claude), AvailableModels.defaults.claude, "claude is unchanged")
@@ -204,13 +205,16 @@ final class GrokProfileTests: XCTestCase {
         XCTAssertEqual(available.unavailable[.grok], "Grok: run `grok login`")
     }
 
-    /// An account whose list lacks the profile default is seeded with what it does list.
+    /// An account whose list lacks the profile default: its seat is Auto, which runs what it does list.
     func testDefaultFallsBackToTheListedModel() throws {
         let dir = try bin(["grok"])
         defer { try? FileManager.default.removeItem(at: dir) }
         let list = "Default model: grok-9\n\nAvailable models:\n  * grok-9 (default)\n"
         let available = TriageSettings.available(path: dir.path) { _, _ in SignInCheckOutput(stdout: list, stderr: "", exitCode: 0) }
-        XCTAssertEqual(available.choice(for: .grok)?.model, "grok-9")
+        let choice = try XCTUnwrap(available.choice(for: .grok))
+        XCTAssertEqual(choice.model, AutoModel.id)
+        let listed = (available.models[.grok] ?? []).map { ModelOption(id: $0, name: $0) }
+        XCTAssertEqual(AutoModel.resolve(choice, options: listed).choice.model, "grok-9")
     }
 
     // MARK: Editor

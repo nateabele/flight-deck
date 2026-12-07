@@ -201,7 +201,8 @@ public enum ModelListSources {
 
     /// `<CODEX_HOME>/models_cache.json`, codex's own copy of `model/list`: `models[]` with `slug`,
     /// `display_name`, `visibility` (`list` is what codex shows; `hide` is internal) and
-    /// `supported_reasoning_levels[].effort`. The default model leads when the file names none.
+    /// `supported_reasoning_levels[].effort`, ordered by codex's own `priority` (1 is its top
+    /// model, which Auto runs); a model with no priority keeps its place after the ranked ones.
     public static func codexCache(home: URL) -> [ModelOption]? {
         guard let data = try? Data(contentsOf: home.appendingPathComponent("models_cache.json")) else { return nil }
         return codexCache(data)
@@ -209,7 +210,11 @@ public enum ModelListSources {
 
     public static func codexCache(_ data: Data) -> [ModelOption]? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let models = root["models"] as? [[String: Any]] else { return nil }
+              let listed = root["models"] as? [[String: Any]] else { return nil }
+        let models = listed.enumerated().sorted { a, b in
+            let pa = (a.element["priority"] as? Int) ?? Int.max, pb = (b.element["priority"] as? Int) ?? Int.max
+            return pa != pb ? pa < pb : a.offset < b.offset
+        }.map(\.element)
         let options = models.compactMap { m -> ModelOption? in
             guard let id = m["slug"] as? String, !id.isEmpty, m["visibility"] as? String == "list" else { return nil }
             // codex spells its names with hyphens ("GPT-6-Sol"); they are read as "GPT 6 Sol".
@@ -222,15 +227,13 @@ public enum ModelListSources {
     }
 
     /// `agy models`: `<id>\t<display name>` per line, Gemini ids only (`GeminiProfile.isGeminiModel`),
-    /// the planning default first.
+    /// in agy's own order, which is the ranking Auto picks from.
     public static func agyList(_ stdout: String) -> [ModelOption] {
-        var options = stdout.split(whereSeparator: \.isNewline).compactMap { line -> ModelOption? in
+        stdout.split(whereSeparator: \.isNewline).compactMap { line -> ModelOption? in
             let parts = line.split(separator: "\t", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard let id = parts.first, GeminiProfile.isGeminiModel(id), !id.contains(" ") else { return nil }
             return ModelOption(id: id, name: parts.count > 1 && !parts[1].isEmpty ? parts[1] : ModelNaming.derive(id))
         }
-        if let i = options.firstIndex(where: { $0.id == GeminiProfile.defaultPlanningModel }) { options.insert(options.remove(at: i), at: 0) }
-        return options
     }
 
     /// `opencode models --verbose`: each `provider/model` line is followed by that model's JSON
@@ -402,5 +405,162 @@ public extension ModelChoice {
     /// storage, on the wire and on command lines.
     var displayLabel: String {
         model.isEmpty ? agent.displayName : ModelNaming.label(agent: agent, name: ModelNaming.name(agent: agent, model: model))
+    }
+}
+
+// MARK: - Auto
+
+/// "Auto": a seat that names no fixed model and runs its agent's top model, picked from the CLI's
+/// own list (`ModelListStore`) when each round starts. A provider retires models (agy dropped
+/// `gemini-3.8-flash-high` and every intake that named it halted); a seat on Auto moves to the
+/// new top model by itself. "Top" is the provider's own ranking, never a judgement made here:
+///   - claude: the account's model catalog, in the order Anthropic lists it (aliases skipped:
+///     they resolve to the latest of one family, not to the top model);
+///   - codex: `models_cache.json` in codex's `priority` order;
+///   - gemini: `agy models` in its own order, skipping the "Orchestrator" entries, which are not
+///     plain models;
+///   - grok: the highest version, a plain id before its `-fast`/`-mini` variants.
+/// opencode has no ranking (its list is whatever providers are configured), so it is never Auto;
+/// its empty model already means "the CLI's own default".
+///
+/// The model id `auto` is stored as is in `intake.json`, on the wire and in the CLI; it is
+/// replaced by a real id before any command line is built (`RoundExecutor.run` for a round's
+/// seats, `HeadlessCommand.build` for everything else that runs a seat's choice).
+public enum AutoModel {
+    public static let id = "auto"
+
+    public static func supports(_ agent: AgentID) -> Bool { agent != .opencode }
+
+    /// The models whose absence from a fresh list means the model is gone. claude's catalog is
+    /// left out: its CLI takes full model names the catalog may not list yet.
+    static let authoritative: Set<AgentID> = [.codex, .gemini, .grok]
+
+    /// The top model in `options` for `agent`, nil when there is nothing to pick from.
+    public static func pick(agent: AgentID, from options: [ModelOption]) -> ModelOption? {
+        let real = options.filter { $0.id != id && !$0.id.isEmpty }
+        switch agent {
+        case .claude:
+            let aliases = Set(ClaudeProfile.catalog.aliases)
+            return real.first { !aliases.contains($0.id) }
+                ?? real.first { $0.id == ClaudeProfile.catalog.defaultPlanningModel } ?? real.first
+        case .gemini:
+            return real.first { !$0.id.contains("orchestrator") } ?? real.first
+        case .grok:
+            return real.enumerated().max { a, b in grokRank(a.element.id, a.offset) < grokRank(b.element.id, b.offset) }?.element
+        case .codex:
+            return real.first
+        case .opencode:
+            return nil
+        }
+    }
+
+    /// `grok-4.7` outranks `grok-4.7-build-fast`, which outranks `grok-4.6`; equal ids keep list order.
+    private static func grokRank(_ id: String, _ offset: Int) -> GrokRank {
+        let tokens = id.split(separator: "-").map(String.init)
+        let version = tokens.dropFirst().first?.split(separator: ".").compactMap { Int($0) } ?? []
+        return GrokRank(version: version, plain: tokens.count <= 2 ? 1 : 0, order: -offset)
+    }
+
+    private struct GrokRank: Comparable {
+        var version: [Int]
+        var plain: Int
+        var order: Int
+        static func < (a: GrokRank, b: GrokRank) -> Bool {
+            if a.version != b.version { return a.version.lexicographicallyPrecedes(b.version) }
+            if a.plain != b.plain { return a.plain < b.plain }
+            return a.order < b.order
+        }
+    }
+
+    /// The effort to run `option` at: `wanted` when the model takes it, else the profile's planning
+    /// effort (or the nearest the model has); empty when the model or the agent takes none.
+    public static func effort(_ wanted: String, agent: AgentID, option: ModelOption?) -> String {
+        let catalog = AgentProfiles.profile(for: agent).modelCatalog
+        guard !catalog.effortValues.isEmpty else { return "" }
+        let levels = option?.efforts ?? catalog.effortValues
+        guard !levels.isEmpty else { return "" }
+        if levels.contains(wanted) { return wanted }
+        let planning = catalog.defaultPlanningEffort
+        return levels.contains(planning) ? planning : (levels.contains("high") ? "high" : levels[levels.count / 2])
+    }
+
+    /// The real choice `choice` runs as, given its agent's model list for the account it bills, and
+    /// why it differs from what the seat names when that needs saying:
+    ///   - Auto runs the top model (`pick`); with no list read yet, the profile's built-in default.
+    ///   - A fixed model an authoritative list no longer holds has been retired: the seat runs
+    ///     Auto's pick instead of failing the round, and the note says so.
+    ///   - Anything else runs as named.
+    public static func resolve(_ choice: ModelChoice, options: [ModelOption]) -> (choice: ModelChoice, note: String?) {
+        var resolved = choice
+        if choice.model == id {
+            if let top = pick(agent: choice.agent, from: options) {
+                resolved.model = top.id
+                resolved.effort = effort(choice.effort, agent: choice.agent, option: top)
+                return (resolved, nil)
+            }
+            let fallback = AgentProfiles.profile(for: choice.agent).modelCatalog.defaultPlanningModel
+            resolved.model = fallback
+            resolved.effort = effort(choice.effort, agent: choice.agent, option: nil)
+            let note = fallback.isEmpty ? nil
+                : "No \(choice.agent.displayName) model list has been read yet, so Auto ran \(fallback)."
+            return (resolved, note)
+        }
+        guard authoritative.contains(choice.agent), !choice.model.isEmpty, !options.isEmpty,
+              !options.contains(where: { $0.id == choice.model }),
+              let top = pick(agent: choice.agent, from: options) else { return (choice, nil) }
+        resolved.model = top.id
+        resolved.effort = effort(choice.effort, agent: choice.agent, option: top)
+        return (resolved, "\(choice.agent.displayName) no longer offers \(choice.model), so Auto ran \(top.id) in its place.")
+    }
+
+    // MARK: Where the lists are read from
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var store: ModelListStore?
+
+    /// Points `options` at the app's stored lists. The app and both runners call it with the
+    /// intakes root; until then (a test, a tool) Auto falls back to each profile's default.
+    public static func use(_ lists: ModelListStore?) {
+        lock.lock(); defer { lock.unlock() }
+        store = lists
+    }
+
+    /// `agent`'s stored list for the account `accountID` names (an Accounts-list UUID), else the
+    /// agent's default list; empty when none has been stored.
+    @Sendable public static func options(agent: AgentID, accountID: String?) -> [ModelOption] {
+        lock.lock(); let store = store; lock.unlock()
+        guard let store else { return [] }
+        if let accountID, let uuid = UUID(uuidString: accountID),
+           let list = store.load(agent: agent, key: AccountChoice.account(uuid).key), !list.options.isEmpty {
+            return list.options
+        }
+        return store.load(agent: agent, key: ModelListStore.defaultKey)?.options ?? []
+    }
+
+    /// `request` with an Auto model replaced by the top model of the list for the account it bills.
+    public static func resolvingAuto(_ request: HeadlessRequest) -> HeadlessRequest {
+        guard request.model == id else { return request }
+        let choice = ModelChoice(agent: request.agent, model: request.model, effort: request.effort)
+        let resolved = resolve(choice, options: options(agent: request.agent, accountID: request.account?.id)).choice
+        var out = request
+        out.model = resolved.model
+        out.effort = resolved.effort
+        return out
+    }
+}
+
+public extension ModelListStore {
+    /// The lists' folder under the intakes root, where the app keeps them and the runners read them.
+    static func forIntakes(root: URL) -> ModelListStore {
+        ModelListStore(directory: root.appendingPathComponent("model-lists", isDirectory: true))
+    }
+}
+
+public extension AgentProfile {
+    /// What a fresh planning seat on this agent starts at: Auto at the planning effort where the
+    /// agent supports it, else the profile's default (`defaultPlanningChoice`).
+    var autoPlanningChoice: ModelChoice {
+        AutoModel.supports(id) ? ModelChoice(agent: id, model: AutoModel.id, effort: modelCatalog.defaultPlanningEffort)
+            : defaultPlanningChoice
     }
 }

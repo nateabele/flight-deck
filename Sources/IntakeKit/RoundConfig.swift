@@ -180,6 +180,24 @@ public struct RoundConfig: Codable, Equatable, Sendable {
     public var integratorRotation: [ModelChoice] { Self.nonEmpty(integrators) ?? [integrator] }
     public var polisherRotation: [ModelChoice] { polisher == nil ? [] : Self.nonEmpty(polishers) ?? polisher.map { [$0] } ?? [] }
 
+    /// This config with `transform` applied to every model choice it holds: each seat, each
+    /// fallback, each rotation entry.
+    public func mappingChoices(_ transform: (ModelChoice) -> ModelChoice) -> RoundConfig {
+        func slot(_ s: Slot) -> Slot { Slot(transform(s.choice), persona: s.persona, fallback: s.fallback.map(transform)) }
+        var out = self
+        out.drafters = drafters.map(slot)
+        out.synthesizer = synthesizer.map(slot)
+        out.reviewer = reviewer.map(slot)
+        out.integrator = transform(integrator)
+        out.encoder = transform(encoder)
+        out.polisher = polisher.map(transform)
+        out.crossReviewer = crossReviewer.map(slot)
+        out.reviewers = reviewers?.map(slot)
+        out.integrators = integrators?.map(transform)
+        out.polishers = polishers?.map(transform)
+        return out
+    }
+
     private static func nonEmpty<T>(_ list: [T]?) -> [T]? { list?.isEmpty == false ? list : nil }
 
     private static func entry<T>(_ list: [T]?, _ i: Int) -> T? {
@@ -234,7 +252,16 @@ public struct AvailableModels: Sendable, Equatable {
     /// assignment): that account's list when one was read, else the project default's, else — on
     /// a machine nothing has listed yet — the detected ids, else the profile's aliases and
     /// default, named by `ModelNaming`. Never empty for an agent with a catalog.
+    ///
+    /// Auto leads the menu for every agent that has it (`AutoModel`), named for what it runs now
+    /// ("Auto (Gemini 4 Neon (High))") and taking that model's efforts.
     public func menuOptions(for agent: AgentID, account: AccountChoice? = nil) -> [ModelOption] {
+        let listed = listedOptions(for: agent, account: account)
+        guard AutoModel.supports(agent), let top = AutoModel.pick(agent: agent, from: listed) else { return listed }
+        return [ModelOption(id: AutoModel.id, name: "Auto (\(top.name))", efforts: top.efforts)] + listed
+    }
+
+    private func listedOptions(for agent: AgentID, account: AccountChoice?) -> [ModelOption] {
         if let listed = account.flatMap({ optionsByAccount[$0.key] }), !listed.isEmpty { return listed }
         if let listed = options[agent], !listed.isEmpty { return listed }
         let catalog = AgentProfiles.profile(for: agent).modelCatalog
@@ -304,11 +331,11 @@ public struct AvailableModels: Sendable, Equatable {
         set { choices[.claude] = newValue }
     }
 
-    /// Each profile's planning default — codex gpt-6-astra/high and claude opus/high — when
-    /// both are present.
+    /// A fresh seat for codex and claude: Auto at each profile's planning effort (high), so a
+    /// new intake always runs each agent's top model (`AutoModel`).
     public static let defaults = AvailableModels(
-        codex: CodexProfile().defaultPlanningChoice,
-        claude: ClaudeProfile().defaultPlanningChoice
+        codex: CodexProfile().autoPlanningChoice,
+        claude: ClaudeProfile().autoPlanningChoice
     )
 }
 

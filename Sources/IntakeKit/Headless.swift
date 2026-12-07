@@ -323,8 +323,12 @@ public enum HeadlessCommand {
     /// injectable so a test never reads the operator's own config. A bound `r.account` reads
     /// its own home's instead (`CodexProfile.serviceTierArguments`). It is also where a
     /// read-only Gemini seat's `GeminiPlanningProject` is written, the one side effect here.
-    public static func build(_ r: HeadlessRequest, home: URL = FileManager.default.homeDirectoryForCurrentUser)
+    public static func build(_ request: HeadlessRequest, home: URL = FileManager.default.homeDirectoryForCurrentUser)
         throws(HeadlessCommandError) -> (executable: String, arguments: [String], unsetEnvironment: [String]) {
+        // No CLI takes `auto`: a seat on Auto runs its agent's top model. A round resolves its
+        // seats before it gets here (`RoundExecutor.run`); this catches every other caller that
+        // runs a seat's choice (threads, visuals, re-estimates).
+        let r = AutoModel.resolvingAuto(request)
         if case .writeInWork = r.access {
             precondition(validate(r) == nil, "HeadlessCommand.build: invalid write-mode request: \(String(describing: validate(r)))")
         }
