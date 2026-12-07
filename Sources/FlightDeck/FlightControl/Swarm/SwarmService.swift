@@ -59,6 +59,9 @@ final class SwarmService: ObservableObject {
     /// Set by `FlightControlComposition`.
     var onTick: (([SwarmAgentSnapshot]) async -> Void)?
     private var handoffPassRunning = false
+    /// How the agent's lease last read it (`LeaseKeeper`); nil, and an agent with no lease, is live.
+    /// Set by `FlightControlComposition`.
+    var leaseHealth: ((UUID) -> HolderHealth)?
     /// Project key → tasks a hand-off is moving between agents right now. Between the old claim
     /// going back to open and the new one landing br reads such a task as open; the controllers
     /// must neither reset its old agent for that nor claim it for anyone else.
@@ -95,7 +98,7 @@ final class SwarmService: ObservableObject {
     private(set) weak var host: SwarmHost?
     let registry: RoutingCapabilityRegistry
     private let now: () -> Date
-    private weak var clock: WatchClock?
+    private(set) weak var clock: WatchClock?
 
     private(set) var records: [UUID: SwarmRecord] = [:]
     /// Project key → the unmet need beads that block something: need id to the ids of its open

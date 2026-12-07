@@ -330,13 +330,9 @@ final class SwarmReconciler {
         }
         let handingOff = { (task: String) in service?.isHandingOff(project: project, task: task) ?? false }
         var active = Set<String>(), stalled = Set<String>()
-        let host = service?.host
         for agent in live?.agents ?? [] where agent.state == .working {
             guard let task = agent.task else { continue }
-            let health = HolderHealth.classify(tabExists: host?.sessionExists(agent.session) ?? true,
-                                               idle: host?.isAgentIdle(agent.session) ?? false,
-                                               working: host?.isAgentWorking(agent.session) ?? false,
-                                               lastActive: host?.lastActiveAt(for: agent.session), now: at)
+            let health = service?.leaseHealth?(agent.session) ?? .live
             if health == .live { active.insert(task) } else if !handingOff(task) { stalled.insert(task) }
         }
         active.formUnion(holders.claimed.intersection(members))

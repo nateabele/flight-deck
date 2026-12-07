@@ -494,44 +494,47 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertNotNil(r.reconciler.view(intake: a.id))
     }
 
-    func testAViewMarksAStalledHolder() async throws {
-        let r = ReconcilerRig()
-        r.bead("a1"); r.ready(["a1"])
-        let a = r.release(["n1": "a1"])
-        await r.pass()
-        let live = try XCTUnwrap(r.live(a))
-        XCTAssertEqual(live.agents.filter { $0.state == .working }.compactMap(\.task), ["a1"])
-        // The launch's agent starts working after the pass that launched it; the next pass sees it.
-        r.rig.now += ReconcilerTiming.period
-        await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"], "its tab is there and was just active")
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
-
-        r.rig.host.existing = []
-        r.rig.now += ReconcilerTiming.period
-        await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
-    }
-
-    /// The activity stamp moves only when a turn starts or ends: an hour-long turn is not a stall.
-    func testALongTurnIsNotAStall() async throws {
+    /// The person is not told "Stalled" before the agent has even been nudged (15 minutes).
+    func testAHolderIdleForTenMinutesIsNotStalled() async throws {
         let r = ReconcilerRig()
         r.bead("a1"); r.ready(["a1"])
         let a = r.release(["n1": "a1"])
         await r.pass()
         let session = try XCTUnwrap(r.live(a)?.agents.first { $0.task == "a1" }?.session)
-        r.rig.host.busy = [session]
         r.rig.host.activity[session] = r.rig.now
-        r.rig.now += 3_600
+        r.rig.now += 660
         await r.pass()
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+    }
 
-        r.rig.host.busy = []
-        r.rig.now += ReconcilerTiming.period
+    /// The view shows what the lease says: live through a long turn, Stalled at 30 silent minutes.
+    func testAViewMarksAHolderWhoseLeaseStalled() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
         await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"], "idle, and quiet for over ten minutes")
+        var working = true
+        let keeper = LeaseKeeper(
+            inputs: .init(leased: { [unowned r] in LeaseKeeper.leased(in: r.service.allRecords) },
+                          reading: { _ in LeaseReading(tabExists: true, processDead: false, working: working, atDialog: false,
+                                                       exempt: false, transcriptAt: nil) },
+                          nudge: { _ in }, alert: { _, _ in }, reclaim: { _, _ in }),
+            store: LeaseStore(root: r.stateRoot), clock: nil, now: { [rig = r.rig] in rig.now })
+        r.service.leaseHealth = { keeper.health($0) }
+        func run(_ seconds: TimeInterval) async {
+            for _ in 0..<Int(seconds / LeaseKeeper.period) { r.rig.now += LeaseKeeper.period; await keeper.tick() }
+            await r.pass()
+        }
+        await keeper.tick()
+        await run(LeaseKeeper.warmUp + 2_400)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"], "a 40-minute turn is not a stall")
+        working = false
+        await run(1_780)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+        await run(20)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
     }
 
     /// A task in progress for a tab that does not exist, which no swarm holds, stalls once it has

@@ -4,7 +4,6 @@ import Foundation
 public enum HonestStateTiming {
     public static let unstaffedAfter: TimeInterval = 300
     public static let idleHolderAfter: TimeInterval = 600
-    public static let silentHolderAfter: TimeInterval = 1_800
     public static let systemPauseAlertAfter: TimeInterval = 1_800
     public static let waitingAttentionAfter: TimeInterval = 86_400
 }

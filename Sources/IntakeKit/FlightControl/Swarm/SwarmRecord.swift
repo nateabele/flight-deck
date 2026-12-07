@@ -302,6 +302,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case need
         /// A swarm parked behind other work, woken when it clears, or adopted from another swarm.
         case park, wake, adopt
+        /// A silent or ended agent's task went back to open; its tab stays.
+        case reclaim
     }
     public var at: Date
     public var kind: Kind

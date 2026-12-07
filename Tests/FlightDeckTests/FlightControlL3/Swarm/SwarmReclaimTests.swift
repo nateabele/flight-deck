@@ -1,0 +1,220 @@
+import XCTest
+import IntakeKit
+@testable import FlightDeck
+
+/// A task the lease takes back from a silent agent. Every refusal leaves the agent as it was.
+@MainActor
+final class SwarmReclaimTests: XCTestCase {
+    /// A paused swarm (so nothing else moves) whose BlueLake works on t1, as br shows it.
+    private func working(_ rig: SwarmRig) -> (SwarmController, SwarmAgentRecord, AccountLease) {
+        let lease = SwarmFixtures.lease("codex-subs", "A")
+        let agent = rig.agent("BlueLake", lease: lease, state: .working, task: "t1")
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        return (rig.controller(rig.record(state: .paused, agents: [agent])), agent, lease)
+    }
+
+    private func reclaim(_ c: SwarmController, _ agent: SwarmAgentRecord, left: [String] = [],
+                         stillDue: () -> Bool = { true }) async -> Bool {
+        await c.reclaim(session: agent.session, reason: "silent for 60 minutes", left: left, stillDue: stillDue)
+    }
+
+    private func assertUntouched(_ rig: SwarmRig, _ c: SwarmController, _ agent: SwarmAgentRecord,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(rig.backend.returned, [], file: file, line: line)
+        XCTAssertEqual(rig.backend.comments.count, 0, file: file, line: line)
+        XCTAssertEqual(rig.allocator.released, [], file: file, line: line)
+        XCTAssertEqual(c.record.agent(agent.session), agent, file: file, line: line)
+    }
+
+    func testAReclaimReturnsTheTaskAndKeepsTheTab() async {
+        let rig = SwarmRig()
+        let (c, agent, lease) = working(rig)
+        let done = await reclaim(c, agent)
+        XCTAssertTrue(done)
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+        XCTAssertEqual(rig.backend.comments.map(\.id), ["t1"])
+        XCTAssertEqual(rig.backend.comments.map(\.text),
+                       ["Returned by Flight Deck: BlueLake was silent for 60 minutes. Its tab is still open."])
+        let after = c.record.agent(agent.session)
+        XCTAssertEqual(after?.state, .done)
+        XCTAssertEqual(after?.excludedFromReuse, true)
+        XCTAssertNil(after?.task)
+        XCTAssertTrue(rig.host.sessionExists(agent.session))
+        XCTAssertEqual(rig.store.log(swarm: c.record.id).filter { $0.kind == .reclaim }.map(\.task), ["t1"])
+
+        let again = await reclaim(c, agent)
+        XCTAssertFalse(again)
+        c.stop(reason: "test")
+        await rig.run(c)
+        XCTAssertEqual(rig.allocator.released, [lease], "released once")
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+    }
+
+    func testTheCommentListsWhatMayBeUncommitted() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        _ = await reclaim(c, agent, left: (1...22).map { "Sources/F\($0).swift" })
+        let text = rig.backend.comments.first?.text ?? ""
+        XCTAssertTrue(text.contains("- Sources/F20.swift"))
+        XCTAssertFalse(text.contains("F21"))
+        XCTAssertTrue(text.contains("+2 more"))
+    }
+
+    func testTheCommentReadsForAnEndedProcess() {
+        XCTAssertEqual(SwarmController.reclaimComment(agent: "BlueLake", reason: "its process ended", tabOpen: true, left: []),
+                       "Returned by Flight Deck: BlueLake stopped (its process ended). Its tab is still open.")
+        XCTAssertEqual(SwarmController.reclaimComment(agent: "BlueLake", reason: "silent for 60 minutes", tabOpen: false, left: ["a.swift"]),
+                       "Returned by Flight Deck: BlueLake was silent for 60 minutes.\n\nThese files may hold its uncommitted work:\n- a.swift")
+    }
+
+    // MARK: Refusals
+
+    func testATaskSomeoneElseTookIsNotReturned() async {
+        for reading in [TaskStatusReading(status: "in_progress", assignee: "RedFox"), TaskStatusReading(status: "in_progress", assignee: nil),
+                        TaskStatusReading(status: "open", assignee: nil), TaskStatusReading(status: "closed", assignee: "BlueLake")] {
+            let rig = SwarmRig()
+            let (c, agent, _) = working(rig)
+            rig.backend.statuses["t1"] = reading
+            let done = await reclaim(c, agent)
+            XCTAssertFalse(done)
+            assertUntouched(rig, c, agent)
+        }
+    }
+
+    func testAnUnreadableTaskIsNotReturned() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        rig.backend.statuses["t1"] = nil
+        let done = await reclaim(c, agent)
+        XCTAssertFalse(done)
+        assertUntouched(rig, c, agent)
+    }
+
+    /// The agent started working while br answered.
+    func testAnAgentThatStartsWorkingWhileBrAnswersKeepsItsTask() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        var due = true
+        rig.backend.onStatus = { _ in due = false }
+        let done = await reclaim(c, agent, stillDue: { due })
+        XCTAssertFalse(done)
+        assertUntouched(rig, c, agent)
+    }
+
+    func testAHandOffThatBeginsWhileBrAnswersKeepsTheTask() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        rig.backend.onStatus = { [unowned rig] _ in rig.inHandoff = ["t1"] }
+        let done = await reclaim(c, agent)
+        XCTAssertFalse(done)
+        assertUntouched(rig, c, agent)
+    }
+
+    /// br refused the write: the agent keeps its task, and the next try can still work.
+    func testAReturnThatFailsLeavesTheAgentItsTask() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        rig.backend.returnToOpenFails = ["t1"]
+        let first = await reclaim(c, agent)
+        XCTAssertFalse(first)
+        assertUntouched(rig, c, agent)
+        rig.backend.returnToOpenFails = []
+        let second = await reclaim(c, agent)
+        XCTAssertTrue(second)
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+    }
+
+    /// stop() retires the agent while the task goes back: the lease it released is not released again.
+    func testAStopWhileTheTaskGoesBackReleasesTheLeaseOnce() async {
+        let rig = SwarmRig()
+        let (c, agent, lease) = working(rig)
+        rig.backend.onReturnToOpen = { _ in c.stop(reason: "test") }
+        _ = await reclaim(c, agent)
+        XCTAssertEqual(rig.allocator.released, [lease])
+        XCTAssertEqual(c.record.agent(agent.session)?.state, .done)
+        XCTAssertNil(c.record.agent(agent.session)?.task, "a relaunch must not adopt a claim that went back")
+    }
+
+    // MARK: The closed-tab sweep returns a closed tab's task, and nothing else does
+
+    func testAClosedTabIsLeftToTheSweep() async {
+        let rig = SwarmRig()
+        let (c, agent, lease) = working(rig)
+        rig.host.existing.remove(agent.session)
+        let done = await reclaim(c, agent)
+        XCTAssertFalse(done)
+        assertUntouched(rig, c, agent)
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+        XCTAssertEqual(rig.backend.comments.count, 0)
+        XCTAssertEqual(rig.allocator.released, [lease])
+        XCTAssertEqual(c.record.agent(agent.session)?.marker, "tab closed")
+    }
+
+    /// The tab closes, and a tick sweeps, while the reclaim reads br.
+    func testATabThatClosesDuringAReclaimIsReturnedOnce() async {
+        let rig = SwarmRig()
+        let (c, agent, lease) = working(rig)
+        rig.backend.onStatus = { [unowned rig] _ in
+            rig.backend.onStatus = nil
+            rig.host.existing.remove(agent.session)
+            await c.tick()
+        }
+        let done = await reclaim(c, agent)
+        XCTAssertFalse(done)
+        await rig.run(c)
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+        XCTAssertEqual(rig.backend.comments.count, 0)
+        XCTAssertEqual(rig.allocator.released, [lease])
+    }
+
+    /// The tab closes as the task goes back: the reclaim finishes, and the sweep finds nothing to do.
+    func testATabThatClosesAsTheTaskGoesBackIsReturnedOnce() async {
+        let rig = SwarmRig()
+        let (c, agent, lease) = working(rig)
+        rig.backend.onReturnToOpen = { [unowned rig] _ in rig.host.existing.remove(agent.session) }
+        let done = await reclaim(c, agent)
+        XCTAssertTrue(done)
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+        XCTAssertEqual(rig.backend.comments.map(\.text), ["Returned by Flight Deck: BlueLake was silent for 60 minutes."])
+        XCTAssertEqual(rig.allocator.released, [lease])
+    }
+
+    /// The closed tab is opened again (the same session) while the sweep reads br, and the lease
+    /// falls due in that moment.
+    func testAReclaimDuringASweepReturnsNothingMore() async {
+        let rig = SwarmRig()
+        let (c, agent, lease) = working(rig)
+        rig.host.existing.remove(agent.session)
+        var done: Bool?
+        rig.backend.onStatus = { [unowned rig, unowned self] _ in
+            rig.backend.onStatus = nil
+            rig.host.existing.insert(agent.session)
+            done = await self.reclaim(c, agent)
+        }
+        await rig.run(c)
+        XCTAssertEqual(done, false)
+        XCTAssertEqual(rig.backend.returned, ["t1"])
+        XCTAssertEqual(rig.backend.comments.count, 0)
+        XCTAssertEqual(rig.allocator.released, [lease])
+    }
+
+    /// The Observe watcher sees the task open while the reclaim is still writing it: the agent must
+    /// not become idle, where a slot would prompt it again.
+    func testTheWatcherSeeingItOpenDoesNotFreeTheAgent() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        rig.backend.onStatus = { [unowned rig] _ in
+            rig.backend.onStatus = nil
+            rig.backend.statuses["t1"] = TaskStatusReading(status: "open", assignee: nil)
+            await c.taskSetChanged(inProgress: [])
+            rig.backend.statuses["t1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        }
+        let done = await reclaim(c, agent)
+        XCTAssertTrue(done)
+        XCTAssertEqual(c.record.agent(agent.session)?.state, .done)
+        XCTAssertEqual(rig.store.log(swarm: c.record.id).filter { $0.kind == .reopen }.count, 0)
+    }
+}

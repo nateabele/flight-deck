@@ -169,6 +169,9 @@ final class FlightControlGraph {
             await driver.evaluate(agents)
             swarm?.endAllHandoffs()
         }
+        // The swarm owns its lease keeper through this closure; the keeper holds the swarm weakly.
+        let leases = LeaseKeeper.live(swarm: swarm, store: store, usage: usage, clock: swarm.clock, now: now)
+        swarm.leaseHealth = { leases.health($0) }
         self.host = host
         self.driver = driver
     }

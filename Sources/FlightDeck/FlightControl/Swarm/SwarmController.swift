@@ -52,6 +52,10 @@ final class SwarmController {
     private var unreconciled: Set<UUID> = []
     /// Agents a need release is filing for right now; a second call for one returns at once.
     private var releasing: Set<UUID> = []
+    /// Agents whose task a reclaim, or the closed-tab sweep, is returning right now. Each leaves the
+    /// other's alone, so a task goes back once.
+    private var reclaiming: Set<UUID> = []
+    private var sweeping: Set<UUID> = []
     /// Task → the released agent still holding it: a need release whose give-back failed. Every
     /// tick retries exactly these, while br still says that agent holds the task.
     private var unreturned: [String: String] = [:]
@@ -90,13 +94,15 @@ final class SwarmController {
     func taskSetChanged(inProgress: Set<String>) async {
         var freed = false
         for agent in record.agents where agent.state == .working {
-            guard let task = agent.task, !inProgress.contains(task), !deps.inHandoff(task),
+            // A task being reclaimed reads as open before its agent is retired.
+            guard let task = agent.task, !inProgress.contains(task), !deps.inHandoff(task), !reclaiming.contains(agent.session),
                   let reading = await deps.backend.status(task, project: project) else { continue }
             // The loop walks a snapshot. A sweep (closed tab) or stop() may have retired this
             // agent during the read, releasing its lease; setting it idle again would revive it
             // with that lease, and the next sweep would release it a second time.
             guard isLive(agent.session), let current = record.agent(agent.session),
-                  current.state == .working, current.task == task, !deps.inHandoff(task) else { continue }
+                  current.state == .working, current.task == task, !deps.inHandoff(task),
+                  !reclaiming.contains(agent.session) else { continue }
             if reading.status == "closed" {
                 record.update(agent.session) { $0.state = .idle; $0.lastTask = task; $0.task = nil; $0.stateSince = now() }
                 log(.close, task: task, session: agent.session, detail: agent.agentName)
@@ -119,7 +125,10 @@ final class SwarmController {
     /// already closed or someone else holds it, its lease is released, and it leaves the swarm.
     private func sweepClosedTabs() async {
         for agent in record.agents where [.starting, .working, .idle].contains(agent.state)
-            && !deps.host.sessionExists(agent.session) && !(agent.task.map(deps.inHandoff) ?? false) {
+            && !deps.host.sessionExists(agent.session) && !(agent.task.map(deps.inHandoff) ?? false)
+            && !reclaiming.contains(agent.session) {
+            sweeping.insert(agent.session)
+            defer { sweeping.remove(agent.session) }
             let settled = await giveBackHeldTasks(of: agent, detail: "\(agent.agentName)'s tab was closed") { reading in
                 reading.status != "closed" && (reading.assignee == nil || reading.assignee == agent.agentName)
             }
@@ -332,7 +341,7 @@ final class SwarmController {
     /// task, and its blocker card still shows. True when this call retired the agent.
     @discardableResult
     func releaseForNeed(session: UUID, signal: NeedSignal, summary: String) async -> Bool {
-        guard !releasing.contains(session), isLive(session), let agent = record.agent(session), let task = agent.task else { return false }
+        guard !releasing.contains(session), !reclaiming.contains(session), isLive(session), let agent = record.agent(session), let task = agent.task else { return false }
         releasing.insert(session)
         defer { releasing.remove(session) }
         let needID: String
@@ -390,12 +399,69 @@ final class SwarmController {
     /// The bead comment a released task carries: the agent's reason, then what the shared checkout
     /// holds uncommitted. Listed, never stashed or reset: the files may be another agent's.
     static func needComment(need: String, summary: String, dirty: [String]) -> String {
-        var text = "Blocked on \(need): \(summary)"
+        let text = "Blocked on \(need): \(summary)"
         guard !dirty.isEmpty else { return text }
+        return text + "\n\nUncommitted in the shared checkout (not necessarily this agent's):\n" + bullets(dirty)
+    }
+
+    private static func bullets(_ paths: [String]) -> String {
         let cap = 20
-        text += "\n\nUncommitted in the shared checkout (not necessarily this agent's):\n"
-        text += dirty.prefix(cap).map { "- \($0)" }.joined(separator: "\n")
-        if dirty.count > cap { text += "\n+\(dirty.count - cap) more" }
+        let list = paths.prefix(cap).map { "- \($0)" }.joined(separator: "\n")
+        return paths.count > cap ? list + "\n+\(paths.count - cap) more" : list
+    }
+
+    /// The agent's lease ran out: its task goes back to open, if br still shows it in progress under
+    /// this agent. The agent leaves the swarm and is never reused; its tab is kept. `left` is what it
+    /// may have left uncommitted. True when the task went back.
+    ///
+    /// Anything in doubt leaves the agent its task: br that cannot be read or written, a hand-off, a
+    /// need being filed, or `stillDue`, asked after br answers, saying the agent is working again. A
+    /// closed tab's task is the sweep's to return.
+    @discardableResult
+    func reclaim(session: UUID, reason: String, left: [String], stillDue: () -> Bool = { true }) async -> Bool {
+        guard !reclaiming.contains(session), let agent = reclaimable(session), let task = agent.task else { return false }
+        reclaiming.insert(session)
+        defer { reclaiming.remove(session) }
+        guard let reading = await deps.backend.status(task, project: project),
+              reading.status == "in_progress", reading.assignee == agent.agentName,
+              reclaimable(session)?.task == task, stillDue() else { return false }
+        // Returned before the agent is retired, so a return that fails changes nothing.
+        guard await deps.backend.returnToOpen(task, project: project) else {
+            // Not logged against the task: its agent still works on it.
+            log(.error, session: session, detail: "could not return \(task); \(agent.agentName) keeps it")
+            return false
+        }
+        // stop() may have retired the agent during the write, releasing its lease then.
+        if isLive(session), let lease = record.agent(session)?.lease { deps.allocator.release(lease.lease) }
+        if record.agent(session)?.state != .handedOff {
+            record.update(session) {
+                $0.state = .done; $0.task = nil; $0.pendingClaim = nil; $0.excludedFromReuse = true
+                $0.marker = "task returned"; $0.stateSince = now()
+            }
+        }
+        log(.reclaim, task: task, session: session, detail: "\(agent.agentName): \(reason)")
+        changed()
+        let note = Self.reclaimComment(agent: agent.agentName, reason: reason, tabOpen: deps.host.sessionExists(session), left: left)
+        if !(await deps.backend.comment(task, note, project: project)) {
+            log(.error, task: task, session: session, detail: "could not comment on \(task)")
+        }
+        return true
+    }
+
+    /// The agent, if its task may be taken from it at all.
+    private func reclaimable(_ session: UUID) -> SwarmAgentRecord? {
+        guard isLive(session), let agent = record.agent(session), agent.state == .working, let task = agent.task,
+              deps.host.sessionExists(session), !deps.inHandoff(task),
+              !releasing.contains(session), !sweeping.contains(session) else { return nil }
+        return agent
+    }
+
+    /// A lease's reason is either how the agent was ("silent for 60 minutes") or what happened to it
+    /// ("its process ended").
+    static func reclaimComment(agent: String, reason: String, tabOpen: Bool, left: [String]) -> String {
+        var text = "Returned by Flight Deck: \(agent) " + (reason.hasPrefix("its ") ? "stopped (\(reason))." : "was \(reason).")
+        if tabOpen { text += " Its tab is still open." }
+        if !left.isEmpty { text += "\n\nThese files may hold its uncommitted work:\n" + bullets(left) }
         return text
     }
 
