@@ -74,7 +74,7 @@ final class SwarmController {
         switch record.state {
         case .running: await fillSlots()
         case .draining: finishDrainIfIdle()
-        case .paused, .stopped: break
+        case .paused, .idle, .stopped: break
         }
         changed()
     }
@@ -510,7 +510,7 @@ final class SwarmController {
         switch record.state {
         case .running: break
         case .stopped: retire(agent); return
-        case .paused, .draining: becomeIdle(session); return
+        case .paused, .idle, .draining: becomeIdle(session); return
         }
         // Saved BEFORE the claim runs (Review Focus: a crash mid-claim).
         record.update(session) { $0.pendingClaim = task.id }

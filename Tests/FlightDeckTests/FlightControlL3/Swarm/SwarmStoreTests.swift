@@ -95,16 +95,30 @@ final class SwarmStoreTests: XCTestCase {
         XCTAssertEqual(store.load().count, 1)
     }
 
+    func testTheStoreWritesVersion2AndReadsVersion1() throws {
+        let store = SwarmStore(root: root)
+        let records = [record(.running)]
+        store.save(records)
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any])
+        XCTAssertEqual(file["v"] as? Int, 2)
+
+        var object = try XCTUnwrap(file["swarms"] as? [[String: Any]])
+        object = object.map { var old = $0; for k in ["lane", "waitingOn", "stopCause"] { old[k] = nil }; return old }
+        let v1 = try JSONSerialization.data(withJSONObject: ["v": 1, "swarms": object])
+        try v1.write(to: store.fileURL)
+        XCTAssertEqual(SwarmStore(root: root).load(), records)
+    }
+
     /// A newer build's file is not this build's to rewrite in the old format.
     func testANewerVersionsFileIsMovedAsideNotOverwritten() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let newer = #"{"v":2,"swarms":[]}"#
+        let newer = #"{"v":3,"swarms":[]}"#
         try Data(newer.utf8).write(to: root.appendingPathComponent("swarms.json"))
         let store = SwarmStore(root: root)
         XCTAssertEqual(store.load(), [])
         store.save([record(.running)])
         let aside = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: root.path)
-            .first { $0.hasPrefix("swarms.json.v2-") })
+            .first { $0.hasPrefix("swarms.json.v3-") })
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(aside), encoding: .utf8), newer)
     }
 }

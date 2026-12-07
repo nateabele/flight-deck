@@ -33,7 +33,7 @@ final class SwarmStore {
     }()
 
     /// The `v` this build writes and understands.
-    static let fileVersion = 1
+    static let fileVersion = 2
     private struct Version: Decodable { var v: Int }
 
     /// Empty on a missing or unreadable file. A corrupt swarms file must never stop the app from
