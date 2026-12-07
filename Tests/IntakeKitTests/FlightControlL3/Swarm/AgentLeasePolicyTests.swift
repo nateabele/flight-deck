@@ -146,4 +146,83 @@ final class AgentLeasePolicyTests: XCTestCase {
         XCTAssertEqual(restored.silent, 540)
         XCTAssertEqual(restored.transcriptAt, t0)
     }
+
+    // MARK: fix round 1
+
+    /// Steps `count` readings of 20 s and returns every verdict.
+    private func run(_ s: inout LeaseState, _ r: LeaseReading, count: Int) -> [LeaseVerdict] {
+        (0..<count).map { _ in AgentLeasePolicy.step(&s, r, elapsed: 20) }
+    }
+
+    func testTimeAtADialogNeverCountsTowardReclaim() {
+        var s = baselined()
+        _ = run(&s, quiet(dialog: true, at: t0), count: 360) // 2 h at a dialog
+        var nudgedAt: Int?
+        var reclaimedAt: Int?
+        for i in 1...200 { // then idle
+            let v = AgentLeasePolicy.step(&s, quiet(at: t0), elapsed: 20)
+            if v == .nudge, nudgedAt == nil { nudgedAt = i * 20 }
+            if case .reclaim = v, reclaimedAt == nil { reclaimedAt = i * 20 }
+        }
+        XCTAssertEqual(nudgedAt, 900)
+        XCTAssertEqual(reclaimedAt, 3_600)
+    }
+
+    func testADialogAfterIdleTimeIsLiveAtOnce() {
+        var s = baselined()
+        _ = run(&s, quiet(at: t0), count: 120) // 40 min idle
+        XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(dialog: true, at: t0), elapsed: 20), .live)
+    }
+
+    func testExemptTimeNeverCountsTowardTheNoOutputStall() {
+        var s = baselined()
+        _ = run(&s, quiet(exempt: true, at: t0), count: 900) // 5 h
+        XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(working: true, at: t0), elapsed: 20), .live)
+    }
+
+    func testDialogTimeNeverCountsTowardTheNoOutputStall() {
+        var s = baselined()
+        _ = run(&s, quiet(dialog: true, at: t0), count: 360) // 2 h
+        XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(working: true, at: t0), elapsed: 20), .live)
+    }
+
+    func testAnAgentFlappingBetweenWorkingAndIdleIsNeverJudged() {
+        var s = baselined()
+        for i in 0..<1_800 { // 10 h, one reading every 20 s
+            let v = AgentLeasePolicy.step(&s, quiet(working: i % 2 == 0, at: t0), elapsed: 20)
+            XCTAssertEqual(v, .live, "at reading \(i)")
+        }
+        XCTAssertEqual(s.nudges, 0)
+    }
+
+    func testAnExemptAgentWithNoTabOrADeadProcessStaysLive() {
+        var a = baselined()
+        XCTAssertTrue(run(&a, quiet(exempt: true, tab: false, at: t0), count: 600).allSatisfy { $0 == .live })
+        var b = baselined()
+        XCTAssertTrue(run(&b, quiet(exempt: true, dead: true, at: t0), count: 600).allSatisfy { $0 == .live })
+    }
+
+    func testWorkingForHoursThenIdleTakesAFullHourToReclaim() {
+        var s = baselined()
+        _ = run(&s, quiet(working: true, at: t0), count: 900) // 5 h
+        var reclaimedAt: Int?
+        for i in 1...200 {
+            if case .reclaim = AgentLeasePolicy.step(&s, quiet(at: t0), elapsed: 20), reclaimedAt == nil {
+                reclaimedAt = i * 20
+            }
+        }
+        XCTAssertEqual(reclaimedAt, 3_600)
+    }
+
+    func testLeaseStateKeepsDialogAcrossEncodingAndReadsOldClaims() throws {
+        var s = LeaseState(task: "t-9")
+        s.dialog = 400; s.silent = 20; s.nudges = 2; s.transcriptAt = t0
+        let back = try JSONDecoder().decode(LeaseState.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back, s)
+        let old = #"{"task":"t-9","silent":5,"noOutput":6,"gone":0,"nudges":1,"nudged":true}"#
+        let decoded = try JSONDecoder().decode(LeaseState.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.dialog, 0)
+        XCTAssertEqual(decoded.noOutput, 6)
+        XCTAssertTrue(decoded.nudged)
+    }
 }
