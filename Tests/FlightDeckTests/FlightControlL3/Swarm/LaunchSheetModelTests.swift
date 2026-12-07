@@ -393,6 +393,16 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertTrue(model.canResumeExisting)
     }
 
+    func testAParkedExistingSwarmIsNotResumableByHand() async throws {
+        let (_, service, model, _) = try rig()
+        await model.load()
+        let launched = await model.launch()
+        let id = try XCTUnwrap(launched).id
+        service.controller(id: id)?.park()
+        XCTAssertEqual(model.existing?.state, .idle)
+        XCTAssertFalse(model.canResumeExisting)
+    }
+
     func testStoppingTheExistingSwarmLetsLaunchRun() async throws {
         let (_, service, model, _) = try rig()
         await model.load()

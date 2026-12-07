@@ -141,7 +141,13 @@ final class LaunchSheetModel: ObservableObject {
         service.record(forProject: request.project).flatMap { $0.state == .stopped ? nil : $0 }
     }
 
-    var canResumeExisting: Bool { existing.map { $0.state == .paused || $0.state == .draining } ?? false }
+    var canResumeExisting: Bool {
+        switch existing?.state {
+        case .paused, .draining: true
+        case .idle: false      // parked on a gate: it wakes on its own
+        case .running, .stopped, nil: false
+        }
+    }
 
     var existingNotice: String? {
         guard let existing else { return nil }

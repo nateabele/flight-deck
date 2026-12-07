@@ -24,7 +24,13 @@ struct SwarmHeaderSummary: Equatable {
     /// click that opens the project's Needs popover.
     var needsSegment: String? = nil
     var canPause: Bool { state == .running || state == .draining }
-    var canResume: Bool { state == .paused || state == .draining }
+    var canResume: Bool {
+        switch state {
+        case .paused, .draining: true
+        case .idle: false      // parked on a gate: it wakes on its own
+        case .running, .stopped: false
+        }
+    }
     /// The header chip shows the banner when there is one — it is what needs the human.
     var chipText: String { banner ?? text }
 }

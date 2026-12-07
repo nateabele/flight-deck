@@ -230,6 +230,18 @@ final class ETACoordinatorTests: XCTestCase {
         XCTAssertEqual(world.askedLogs.last, [earlier, swarmID], "once noted, read once")
     }
 
+    func testAParkedSwarmHasNoClockETA() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world, state: .idle)])
+        try await change(world, ["a": "open", "b": "open"])
+        let parked = try XCTUnwrap(coordinator.snapshots[world.intake.id])
+        XCTAssertTrue(parked.paused)
+        XCTAssertNil(parked.etaAt)
+        coordinator.sync(records: [record(world, state: .running)])
+        XCTAssertNotEqual(try XCTUnwrap(coordinator.snapshots[world.intake.id]).tag, parked.tag, "waking moves the tag")
+    }
+
     func testAPausedSwarmHasNoClockETA() async throws {
         let world = world(["a": 20, "b": 10], chain: ["a", "b"])
         let coordinator = ETACoordinator(deps: world.deps(project: dir))

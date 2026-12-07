@@ -101,11 +101,14 @@ final class ETACoordinator: ObservableObject {
                 start(id, record)
                 continue
             }
-            let pauseFlipped = (watch.record.state == .paused) != (record.state == .paused)
+            let pauseFlipped = Self.isHeld(watch.record.state) != Self.isHeld(record.state)
             watches[id]?.record = record
             if pauseFlipped { refresh(id) } else { pump(id) }
         }
     }
+
+    /// Nothing is being worked: paused, or parked idle on a gate. Either way there is no end time.
+    private static func isHeld(_ state: SwarmState) -> Bool { state == .paused || state == .idle }
 
     private func start(_ id: UUID, _ record: SwarmRecord) {
         let intake = deps.intake(id)
@@ -179,7 +182,7 @@ final class ETACoordinator: ObservableObject {
             pending[id] = max(pending[id] ?? wave, wave)
         }
 
-        let paused = record.state == .paused
+        let paused = Self.isHeld(record.state)
         let next = ETASnapshot(
             result: result, cap: cap, computedAt: now, etaAt: paused ? nil : now.addingTimeInterval(result.makespan * 60),
             paused: paused, progress: progress, reestimatedAfterWave: intake.lastReestimatedWave,

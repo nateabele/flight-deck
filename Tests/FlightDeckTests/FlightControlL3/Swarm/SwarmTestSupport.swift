@@ -17,6 +17,8 @@ final class FakeSwarmBackend: SwarmBackend {
     let log: SwarmCallLog
     var ready: [ReadyTask] = []
     var readyFails = false
+    /// Whether the batched status read (`taskStatuses`) answers nil.
+    var statusListFails = false
     /// Tasks whose `writeBlock` fails (and records nothing).
     var writeFails: Set<String> = []
     var claimResults: [String: ClaimOutcome] = [:]
@@ -75,7 +77,7 @@ final class FakeSwarmBackend: SwarmBackend {
     /// The batched read: every scripted status, by id.
     func taskStatuses(project: URL) async -> [String: String]? {
         statusListCalls += 1
-        return statuses.mapValues(\.status)
+        return statusListFails ? nil : statuses.mapValues(\.status)
     }
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
         claims.append(ClaimCall(task: id, actor: actor)); log.add("claim \(id) \(actor)")

@@ -32,3 +32,18 @@ extension SwarmPlanner {
         claimable == 0 && waiting == 0 && active == 0 && launching == 0
     }
 }
+
+/// What a swarm with nothing left to start does next.
+public enum SwarmEnding: Equatable, Sendable { case keepGoing, park, finish }
+
+extension SwarmPlanner {
+    /// Once `isFinished` holds: a swarm that runs every ready task (`members` nil) is finished; a
+    /// status read that failed (`statuses` nil) decides nothing; a member that is not closed or a
+    /// tombstone still waits on something (a gate, a prerequisite), so the swarm parks; else it
+    /// is finished. A member the read does not list is not closed.
+    public static func ending(members: [String]?, statuses: [String: String]?) -> SwarmEnding {
+        guard let members else { return .finish }
+        guard let statuses else { return .keepGoing }
+        return members.allSatisfy { ["closed", "tombstone"].contains(statuses[$0]) } ? .finish : .park
+    }
+}

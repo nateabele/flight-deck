@@ -184,13 +184,44 @@ final class SwarmController {
         if record.state == .running, SwarmPlanner.isFinished(claimable: claimable, waiting: waiting.count,
                                                               active: record.activeCount,
                                                               launching: launches.count + pendingSpawnCount) {
-            stop(reason: "nothing left to do")
+            let members = record.filter.intakeTasks
+            let statuses = members == nil ? nil : await deps.backend.taskStatuses(project: project)
+            // stop() or a pause may have landed during the read.
+            guard record.state == .running else { return }
+            switch SwarmPlanner.ending(members: members, statuses: statuses) {
+            case .finish:
+                stop(reason: members == nil ? "nothing left to do" : "every task is closed", cause: .finished)
+            case .park: park()
+            case .keepGoing: break
+            }
         }
+    }
+
+    /// Admitted work waits on a gate: nothing to start, but the swarm is not done. Idle agents
+    /// leave (their leases go back); tabs stay. It wakes on demand (`wake`).
+    func park() {
+        guard record.state == .running else { return }
+        record.state = .idle
+        for agent in record.agents where agent.state == .idle {
+            if let lease = agent.lease { deps.allocator.release(lease.lease) }
+            record.update(agent.session) { $0.state = .done; $0.marker = "swarm idle"; $0.stateSince = now() }
+        }
+        log(.park)
+        changed()
+    }
+
+    /// A parked swarm has work again.
+    func wake() async {
+        guard record.state == .idle else { return }
+        record.state = .running
+        log(.wake)
+        changed()
+        await tick()
     }
 
     /// No new claims or spawns; running agents continue (spec §4).
     func pause() {
-        guard record.state == .running || record.state == .draining else { return }
+        guard record.state == .running || record.state == .draining || record.state == .idle else { return }
         record.state = .paused
         log(.pause)
         changed()
@@ -238,11 +269,11 @@ final class SwarmController {
     /// open, and their claims stay with them — turning Flight Control off is what returns claims.
     /// An agent already `.done` (its tab was closed) had its lease released then; the record keeps
     /// the lease for history, so releasing it again here would double-free the account.
-    /// `cause`, when given, is recorded as the record's `stopCause`.
-    func stop(reason: String, cause: SwarmStopCause? = nil) {
+    /// `cause` is recorded as the record's `stopCause`; a call that names none is by hand.
+    func stop(reason: String, cause: SwarmStopCause = .byHand) {
         guard record.state != .stopped else { return }
         record.state = .stopped
-        if let cause { record.stopCause = cause }
+        record.stopCause = cause
         for agent in record.agents where agent.state != .done && agent.state != .handedOff {
             retire(agent)
         }

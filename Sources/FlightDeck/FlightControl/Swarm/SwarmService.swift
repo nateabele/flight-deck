@@ -263,13 +263,17 @@ final class SwarmService: ObservableObject {
         guard let c = controllers[swarm] else { return false }
         track { await c.resume() }; return true
     }
+    @discardableResult func wake(swarm: UUID) -> Bool {
+        guard let c = controllers[swarm] else { return false }
+        track { await c.wake() }; return true
+    }
     @discardableResult func drain(swarm: UUID) -> Bool {
         guard let c = controllers[swarm] else { return false }
         c.drain(); return true
     }
     @discardableResult func stop(swarm: UUID) -> Bool {
         guard let c = controllers[swarm] else { return false }
-        c.stop(reason: "stopped from the menu"); return true
+        c.stop(reason: "stopped from the menu", cause: .byHand); return true
     }
 
     /// The "all swarms" forms: every live swarm in the project. True when any had a controller.
