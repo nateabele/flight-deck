@@ -108,6 +108,11 @@ final class SwarmService: ObservableObject {
     private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
     private var controllers: [UUID: SwarmController] = [:]
     private var needsReconcile: Set<UUID> = []
+    /// Restored swarms' restart reconciles still running, so `resumeRestored` resumes none early.
+    private var reconciling: [UUID: Task<Void, Never>] = [:]
+    /// True from init until `resumeRestored()` runs: restored swarms keep the restart banner until
+    /// the reconciler's first pass says what each intake owns.
+    private(set) var awaitingFirstPass = true
     private var lastClockTick = Date.distantPast
     /// Keyed so each task can drop itself when it finishes: one starts per throttled tick and per
     /// projection change, and a list only `settle()` pruned grew without bound in a long-running app.
@@ -189,7 +194,9 @@ final class SwarmService: ObservableObject {
         let record = SwarmRecord(id: UUID(), project: key, cap: max(1, cap), poolCaps: poolCaps, filter: filter,
                                  state: .running, agents: [], createdAt: now(), autoCap: autoCap)
         guard let controller = makeController(record) else { return nil }
-        for stopped in records.values where Self.swarmKey(stopped) == record.key {
+        // Kept in hand: their agents still holding claims are adopted before the first tick.
+        let replaced = allRecords.filter { Self.swarmKey($0) == record.key }
+        for stopped in replaced {
             records[stopped.id] = nil
             controllers[stopped.id] = nil
         }
@@ -198,6 +205,7 @@ final class SwarmService: ObservableObject {
         store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)" + (autoCap ? " (auto)" : "")), swarm: record.id)
         persist(); publish()
         track { [weak self] in
+            for previous in replaced { _ = await controller.adopt(from: previous) }
             if self?.cachedNeedBlockers[key] == nil { await self?.refreshNeedBlockers(project: key, edges: nil, inProgress: []) }
             await controller.tick()
         }
@@ -386,9 +394,21 @@ final class SwarmService: ObservableObject {
         }
     }
 
+    /// Resumes every swarm the restart paused (restart banner). Called by the reconciler after its
+    /// first pass. A swarm paused by hand before the restart, or by its own failing launches,
+    /// carries no restart banner and stays paused. Each waits for its restart reconcile first.
+    func resumeRestored() async {
+        awaitingFirstPass = false
+        for task in Array(reconciling.values) { await task.value }
+        for record in allRecords where record.state == .paused && record.banner == SwarmStore.restartBanner {
+            await controllers[record.id]?.resumeAfterRestart()
+        }
+    }
+
     /// Controllers are rebuilt from the records whenever the dependencies change — the records,
-    /// not the controllers, are the source of truth. A restored swarm is reconciled once, then
-    /// resumed: a restart never leaves a swarm waiting on a Resume nobody asked to give.
+    /// not the controllers, are the source of truth. A restored swarm is reconciled once and stays
+    /// paused until the reconciler's first pass (`resumeRestored`); one rebuilt after that pass
+    /// resumes as soon as its reconcile is done.
     private func rebuildControllers() {
         controllers = [:]
         guard dependencies != nil else { return }
@@ -396,10 +416,13 @@ final class SwarmService: ObservableObject {
             guard let controller = makeController(record) else { continue }
             controllers[id] = controller
             if needsReconcile.remove(id) != nil {
-                track {
+                let reconcile = Task { [weak self] in
                     await controller.reconcileAfterRestart()
-                    await controller.resumeAfterRestart()
+                    self?.reconciling[id] = nil
+                    if self?.awaitingFirstPass == false { await controller.resumeAfterRestart() }
                 }
+                reconciling[id] = reconcile
+                track { await reconcile.value }
             }
         }
     }

@@ -253,21 +253,56 @@ final class SwarmServiceTests: XCTestCase {
         XCTAssertNil(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
     }
 
-    /// A restored swarm is reconciled once, then resumes by itself: a restart never leaves it
-    /// waiting on a Resume nobody asked to give.
-    func testRestoredSwarmsAreReconciledOnceThenResumed() async {
+    /// A restored swarm is reconciled once, then stays paused under the restart banner until the
+    /// reconciler's first pass calls `resumeRestored()`. A swarm paused by hand before the
+    /// restart stays paused after it.
+    func testRestoredSwarmsStayPausedUntilResumeRestored() async throws {
         let rig = SwarmRig()
         var a = rig.agent("BlueLake", state: .starting); a.pendingClaim = "fx-1"
         rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
-        rig.store.save([rig.record(state: .running, agents: [a])])
+        let restarted = rig.record(state: .running, agents: [a])
+        let byHand = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                 filter: .intake(id: UUID(), tasks: ["t2"]), state: .paused, agents: [],
+                                 createdAt: SwarmFixtures.at.addingTimeInterval(1))
+        rig.store.save([restarted, byHand])
         let s = service(rig)
+        XCTAssertTrue(s.awaitingFirstPass)
         await s.settle()
-        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "resumed after the reconcile")
-        XCTAssertNil(s.record(forProject: SwarmFixtures.project)?.banner)
+        XCTAssertEqual(s.record(id: restarted.id)?.state, .paused)
+        XCTAssertEqual(s.record(id: restarted.id)?.banner, SwarmStore.restartBanner)
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
         let again = s.dependencies; s.dependencies = again   // a re-set must not reconcile again
         await s.settle()
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertEqual(s.record(id: restarted.id)?.state, .paused, "a rebuild does not resume either")
+
+        await s.resumeRestored()
+        await s.settle()
+        XCTAssertFalse(s.awaitingFirstPass)
+        XCTAssertNotEqual(s.record(id: restarted.id)?.state, .paused)
+        XCTAssertNil(s.record(id: restarted.id)?.banner)
+        XCTAssertEqual(s.record(id: byHand.id)?.state, .paused, "paused by hand before the restart")
+        XCTAssertNil(s.record(id: byHand.id)?.banner)
+    }
+
+    /// Routing dependencies that arrive after the first pass: the restored swarm is reconciled,
+    /// then resumed at once, since the pass it waited for is over.
+    func testARestoredSwarmBuiltAfterTheFirstPassResumesAfterItsReconcile() async {
+        let rig = SwarmRig()
+        var a = rig.agent("BlueLake", state: .starting); a.pendingClaim = "fx-1"
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        rig.store.save([rig.record(state: .running, agents: [a])])
+        let s = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher,
+                             spawner: FakeSwarmSpawner(), host: rig.host,
+                             registry: RoutingCapabilityRegistry([]), clock: nil, now: { [unowned rig] in rig.now })
+        await s.resumeRestored()
+        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "no controller yet")
+        s.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
+                                           allocator: rig.allocator, capacity: rig.capacity)
+        await s.settle()
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused)
+        XCTAssertNil(s.record(forProject: SwarmFixtures.project)?.banner)
     }
 
     func testProjectionsDriveCompletion() async throws {
@@ -386,7 +421,7 @@ final class SwarmServiceTests: XCTestCase {
 
     // MARK: final review
 
-    /// A restored swarm resumes after its reconcile even when one claim could not be read yet:
+    /// A restored swarm resumes on the first pass even when one claim could not be read yet:
     /// the clock keeps retrying that claim, and the agent, still starting, is given no new work.
     func testARestoredSwarmRetriesAnUnreadableClaimOnTheClock() async {
         let rig = SwarmRig()
@@ -396,6 +431,7 @@ final class SwarmServiceTests: XCTestCase {
         let s = service(rig, clock: clock)
         await s.settle()
         XCTAssertTrue(rig.backend.returned.isEmpty, "unreadable at restore: left for a retry")
+        await s.resumeRestored(); await s.settle()
         rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
         rig.now += SwarmService.tickInterval
         clock.fire(); await s.settle()

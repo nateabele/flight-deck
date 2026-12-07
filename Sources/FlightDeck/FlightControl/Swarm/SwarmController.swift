@@ -43,6 +43,9 @@ final class SwarmController {
     /// Spawns whose agent record does not exist yet, per pool — they hold a slot and pool load.
     private var pendingSpawns: [PoolID: Int] = [:]
     private var isTicking = false
+    /// While `adopt(from:)` runs, ticks wait: a slot filled before the adopted agents count would
+    /// put the swarm over its cap.
+    private var adopting = false
     /// Restored agents whose claim could not be read or reopened; every tick retries exactly these.
     private var unreconciled: Set<UUID> = []
     /// Agents a need release is filing for right now; a second call for one returns at once.
@@ -65,7 +68,7 @@ final class SwarmController {
     }
 
     func tick() async {
-        guard !isTicking else { return }
+        guard !isTicking, !adopting else { return }
         isTicking = true
         defer { isTicking = false }
         await retryUnreconciled()
@@ -637,6 +640,41 @@ final class SwarmController {
         record.state = .paused
         record.banner = "Paused: \(count) launches in a row failed for \(key) — \(Self.describe(error))"
         log(.pause, detail: record.banner ?? "")
+    }
+
+    /// Agents of `previous` (the stopped record this launch replaces) still holding a claim become
+    /// this swarm's working agents (marker "adopted", a lease from the allocator when one is free,
+    /// else excludedFromReuse). Returns adopted task ids.
+    ///
+    /// Stop keeps claims with their agents, and the launch drops the stopped record, so without
+    /// this a stop → relaunch left every such claim held by an agent no swarm tracks. Only a claim
+    /// br still shows under that agent's name is adopted; a closed task, or one someone else holds
+    /// now, is not. A status that cannot be read adopts: `taskSetChanged` frees the agent once br
+    /// answers otherwise. A tab that is gone is left to the next sweep, which gives the claim back.
+    func adopt(from previous: SwarmRecord) async -> [String] {
+        adopting = true
+        defer { adopting = false }
+        var adopted: [String] = []
+        for agent in previous.agents where agent.state == .done && agent.marker != "tab closed" {
+            guard let task = agent.task, record.agent(agent.session) == nil,
+                  !record.agents.contains(where: { $0.task == task }) else { continue }
+            if let reading = await deps.backend.status(task, project: project),
+               reading.status != "in_progress" || reading.assignee != agent.agentName { continue }
+            // Re-checked after the read: a stop() meanwhile still records the claim (as a stopped
+            // swarm's agent keeps it), so it is never dropped from every record.
+            guard record.agent(agent.session) == nil, !record.agents.contains(where: { $0.task == task }) else { continue }
+            let live = record.state != .stopped
+            let lease = live ? leaseIfRoom(agent.block.block.pool) : nil
+            var next = SwarmAgentRecord(session: agent.session, agentName: agent.agentName, block: agent.block.block,
+                                        lease: lease, task: task, state: live ? .working : .done, stateSince: now())
+            next.marker = "adopted"
+            next.excludedFromReuse = lease == nil
+            record.agents.append(next)
+            adopted.append(task)
+            log(.adopt, task: task, session: agent.session, detail: "\(agent.agentName) kept \(task) from the stopped swarm")
+        }
+        if !adopted.isEmpty { changed() }
+        return adopted
     }
 
     /// Run once for a swarm restored from disk (`SwarmService` calls it). A `starting` agent or one
