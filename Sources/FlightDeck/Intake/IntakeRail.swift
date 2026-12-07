@@ -18,10 +18,11 @@ struct IntakeRailMark: Equatable {
 
     /// A released intake's mark follows its tasks: a checkmark only once every one is closed, so
     /// the glyph that used to say "released" no longer reads as "done" while they still run. One that
-    /// needs you at `now` (`IntakeDisplayStatus.needsAttention`) is a solid disc, as the other states
-    /// that want a person. Every other state is
+    /// needs you (`needsYou`: `IntakeService.executionAttention`, which the service republishes when a
+    /// deadline passes, so it is never a clock read in a view's body) is a solid disc, as the other
+    /// states that want a person. Every other state is
     /// `mark(for: state)`.
-    static func mark(for status: IntakeDisplayStatus, now: Date = Date()) -> IntakeRailMark {
+    static func mark(for status: IntakeDisplayStatus, needsYou: Bool) -> IntakeRailMark {
         guard let execution = status.execution else { return mark(for: status.state) }
         let symbol = switch execution {
         case .executing: status.isPartial ? "circle.lefthalf.filled" : "bolt.fill"
@@ -32,7 +33,7 @@ struct IntakeRailMark: Equatable {
         case .completed: "checkmark"
         }
         return IntakeRailMark(symbol: symbol, tint: IntakeStatePill.tint(for: status),
-                              filled: status.state.needsAttention || status.needsAttention(now: now))
+                              filled: status.state.needsAttention || needsYou)
     }
 
     private static func symbol(for state: IntakeState) -> String {
@@ -96,6 +97,8 @@ struct IntakeRail: View {
     let tapes: [UUID: Tape]
     /// Each released intake's progress by id (`IntakeService.displayStatus`); one missing reads as its state's own mark.
     var statuses: [UUID: IntakeDisplayStatus] = [:]
+    /// The released intakes that need the human now (`IntakeService.executionAttention`).
+    var needsYou: Set<UUID> = []
     @Binding var selection: UUID?
     @Binding var intent: String
     let onTriage: () -> Void
@@ -128,7 +131,7 @@ struct IntakeRail: View {
     private func row(_ intake: Intake) -> some View {
         let selected = selection == intake.id
         let key = hoverToken + intake.id.uuidString
-        return IntakeRailGlyph(mark: statuses[intake.id].map { .mark(for: $0) } ?? .mark(for: intake.state))
+        return IntakeRailGlyph(mark: statuses[intake.id].map { .mark(for: $0, needsYou: needsYou.contains(intake.id)) } ?? .mark(for: intake.state))
             .frame(width: 38, height: 38)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)

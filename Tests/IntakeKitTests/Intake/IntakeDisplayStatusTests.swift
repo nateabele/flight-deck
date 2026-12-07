@@ -232,6 +232,15 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertFalse(s.needsAttention(now: now))
     }
 
+    /// A member the intake owns beyond its own tasks (an open prerequisite) whose holder stalled
+    /// stalls the intake, even while its own tasks only wait on it.
+    func testAStalledPrerequisiteOutsideTheIdMapStallsTheIntake() {
+        let all: Set<String> = ["bd-1", "bd-2", "bd-3"]
+        let s = honest(swarm: IntakeSwarmView(stalled: ["p9"]), waiting: all)
+        XCTAssertEqual(s.execution, .stalled)
+        XCTAssertTrue(s.needsAttention(now: now))
+    }
+
     func testAnOpenNeedIsWaitingOnYou() {
         let s = honest(swarm: IntakeSwarmView(active: ["bd-2"], runnable: true), needs: ["bd-1"])
         XCTAssertEqual(s.execution, .waitingOnYou)

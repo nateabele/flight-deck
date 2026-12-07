@@ -215,6 +215,28 @@ final class IntakeExecutionStatusTests: XCTestCase {
         XCTAssertEqual(svc.attentionCount(forProject: project.path), 1)
     }
 
+    /// The detail header and the rail are told "needs you" by the service, which publishes when only
+    /// the clock crossed a deadline: their own inputs change, so they redraw.
+    func testCrossingADeadlinePublishesTheNeedsYouSet() async throws {
+        let id = try released()
+        let since = Date(timeIntervalSince1970: 1_800_000_000)
+        var now = since
+        let svc = service(GraphRunner(Self.list("closed", "open")), now: { now })
+        svc.swarmView = { _ in IntakeSwarmView(pause: .system(banner: "Swarm paused after restart · Resume", since: since)) }
+        try await beat(svc)
+        XCTAssertFalse(svc.executionAttention.contains(id))
+        var published = 0
+        let sink = svc.objectWillChange.sink { _ in published += 1 }
+        now = since + 1_799
+        svc.syncExecution()
+        XCTAssertEqual(published, 0)
+        now = since + 1_800
+        svc.syncExecution()
+        XCTAssertTrue(svc.executionAttention.contains(id))
+        XCTAssertEqual(published, 1, "only the clock moved, and it still publishes")
+        sink.cancel()
+    }
+
     func testUnstaffedNeedsYou() async throws {
         let id = try released()
         let now = Date(timeIntervalSince1970: 1_800_000_000)

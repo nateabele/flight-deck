@@ -392,7 +392,8 @@ struct IntakeDetailView: View {
     private func headerBlock(_ sections: [DetailLayout.Section]) -> some View {
         let linked = sections.contains(.clarifications) && summary.contains { $0.label == ProgressSummary.triageLabel }
         HStack(alignment: .top, spacing: 16) {
-            DetailHeader(state: intake.state, status: service.displayStatus(intake), title: IntakeTitle(intake: intake), intent: intake.intent, namedPaths: intake.namedPaths, summary: summary,
+            DetailHeader(state: intake.state, status: service.displayStatus(intake),
+                         needsYou: service.executionAttention.contains(intake.id), title: IntakeTitle(intake: intake), intent: intake.intent, namedPaths: intake.namedPaths, summary: summary,
                          requestShown: requestExpanded, clarificationsLinked: linked,
                          clarificationsShown: clarificationsShown,
                          setRequestShown: { requestExpanded = $0 }, setClarificationsShown: { clarificationsShown = $0 })
@@ -1672,6 +1673,9 @@ private struct DetailHeader: View, Equatable {
     /// A released intake's progress (`IntakeService.displayStatus`): the eyebrow says Executing,
     /// Blocked or Completed, not that planning was released.
     let status: IntakeDisplayStatus
+    /// A released intake needs the human now (`IntakeService.executionAttention`). Compared, so a
+    /// deadline that passes with `status` unchanged still redraws the eyebrow.
+    let needsYou: Bool
     let title: IntakeTitle
     let intent: String
     /// Files outside the project the human let planning read (`Intake.namedPaths`).
@@ -1685,7 +1689,7 @@ private struct DetailHeader: View, Equatable {
     let setClarificationsShown: (Bool) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.state == b.state && a.status == b.status && a.title == b.title && a.intent == b.intent && a.namedPaths == b.namedPaths
+        a.state == b.state && a.status == b.status && a.needsYou == b.needsYou && a.title == b.title && a.intent == b.intent && a.namedPaths == b.namedPaths
             && a.summary == b.summary
             && a.requestShown == b.requestShown && a.clarificationsLinked == b.clarificationsLinked
             && a.clarificationsShown == b.clarificationsShown
@@ -1707,7 +1711,7 @@ private struct DetailHeader: View, Equatable {
                     .accessibilityIdentifier("intake-title")
                 Text(IntakeStatePill.stateName(status))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(status.needsAttention(now: Date()) || state.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(needsYou || state.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Capsule().fill(.quaternary))
                     .accessibilityLabel("State: \(IntakeStatePill.stateName(status))")

@@ -1551,8 +1551,9 @@ final class IntakeService: ObservableObject {
     var swarmView: (UUID) -> IntakeSwarmView? = { _ in nil }
     /// A project's open tasks that an unmet need blocks (`SwarmService.needBlockers`' dependents).
     var needTasks: (_ project: String) -> Set<String> = { _ in [] }
-    /// The released intakes that needed the human at the last execution beat: a deadline crossing
-    /// publishes even when no read moved (`syncExecution`).
+    /// The released intakes that need the human, as of the last execution beat. A deadline crossing
+    /// publishes even when no read moved (`syncExecution`), so the rail and the detail header read
+    /// this rather than a clock in their bodies, which an Equatable view would never re-run.
     var executionAttention: Set<UUID> = []
     /// Whether Flight Control is on for a project (`ProjectSettings.flywheelEnabled`). Handed in by
     /// `SessionStore`, which owns preferences; a service with none runs no intake's swarm.

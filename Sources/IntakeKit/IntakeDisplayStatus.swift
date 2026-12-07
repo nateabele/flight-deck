@@ -140,7 +140,9 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         } else if let swarm {
             if !open.isDisjoint(with: needTasks) {
                 execution = .waitingOnYou
-            } else if !open.isDisjoint(with: swarm.stalled) {
+            } else if !swarm.stalled.subtracting(ids.subtracting(open)).isEmpty {
+                // Any stalled member but the intake's own closed tasks: a prerequisite the intake
+                // owns beyond its idMap stalls it too.
                 execution = .stalled
             } else if let since = swarm.unstaffedSince, now.timeIntervalSince(since) >= HonestStateTiming.unstaffedAfter {
                 execution = .unstaffed
