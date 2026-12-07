@@ -156,6 +156,65 @@ final class SwarmServiceTests: XCTestCase {
         XCTAssertEqual(s.records(forProject: SwarmFixtures.project).map(\.stopCause), [.turnedOff, .turnedOff])
     }
 
+    /// F1: a drain with no agent working stops the swarm as "drained" by itself; Turn Off must
+    /// still record its own cause on a paused swarm with only idle agents, or with none.
+    func testTurnOffRecordsItsCauseOnSwarmsWithNoWorkingAgent() async {
+        let rig = SwarmRig()
+        let idle = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                               filter: .intake(id: UUID(), tasks: ["t1"]), state: .paused,
+                               agents: [rig.agent("BlueLake", state: .idle)], createdAt: SwarmFixtures.at)
+        let empty = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .allReady, state: .paused, agents: [],
+                                createdAt: SwarmFixtures.at.addingTimeInterval(1))
+        rig.store.save([idle, empty])
+        let s = service(rig)
+        await s.settle()
+        XCTAssertNotNil(s.controller(id: idle.id), "stopped through its controller")
+        _ = await s.turnOff(project: SwarmFixtures.project)
+        XCTAssertEqual(s.record(id: idle.id)?.state, .stopped)
+        XCTAssertEqual(s.record(id: idle.id)?.stopCause, .turnedOff)
+        XCTAssertEqual(s.record(id: empty.id)?.state, .stopped)
+        XCTAssertEqual(s.record(id: empty.id)?.stopCause, .turnedOff)
+    }
+
+    /// F2: a retired agent keeps `task`. The newer swarm's agent gave t1 back; the older swarm's
+    /// agent claimed it since and holds it now.
+    func testRecordHoldingTaskPrefersAnAgentStillInItsSwarm() async {
+        let rig = SwarmRig()
+        let holder = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                 filter: .intake(id: UUID(), tasks: ["t1"]), state: .paused,
+                                 agents: [rig.agent("GreenFox", state: .working, task: "t1")], createdAt: SwarmFixtures.at)
+        let gaveBack = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                   filter: .intake(id: UUID(), tasks: ["t1"]), state: .paused,
+                                   agents: [rig.agent("BlueLake", state: .done, task: "t1")],
+                                   createdAt: SwarmFixtures.at.addingTimeInterval(1))
+        rig.store.save([holder, gaveBack])
+        let s = service(rig)
+        await s.settle()
+        XCTAssertEqual(s.record(holdingTask: "t1", project: SwarmFixtures.project)?.id, holder.id)
+    }
+
+    /// F3: a stopped swarm's agent keeps the task it last held. Someone else holds it now, so
+    /// Turn Off must not reopen it.
+    func testTurnOffNeverReopensATaskSomeoneElseHoldsNow() async {
+        let rig = SwarmRig()
+        let old = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                              filter: .intake(id: UUID(), tasks: ["t1"]), state: .stopped,
+                              agents: [rig.agent("BlueLake", state: .done, task: "t1")], createdAt: SwarmFixtures.at)
+        let live = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                               filter: .intake(id: UUID(), tasks: ["t2"]), state: .paused,
+                               agents: [rig.agent("GreenFox", state: .working, task: "t2")],
+                               createdAt: SwarmFixtures.at.addingTimeInterval(1))
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "in_progress", assignee: "SomeoneElse")
+        rig.backend.statuses["t2"] = TaskStatusReading(status: "in_progress", assignee: "GreenFox")
+        rig.store.save([old, live])
+        let s = service(rig)
+        await s.settle()
+        let reopened = await s.turnOff(project: SwarmFixtures.project)
+        XCTAssertEqual(reopened, ["t2"])
+        XCTAssertEqual(rig.backend.returned, ["t2"])
+    }
+
     /// Two live records with one key cannot normally happen; if a file has them, the older stops.
     func testARestoredDuplicateKeyStopsTheOlderSwarm() async {
         let rig = SwarmRig()

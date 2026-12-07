@@ -155,12 +155,19 @@ final class SwarmService: ObservableObject {
         liveRecords(forProject: path).last { $0.intake == intake }
     }
 
-    /// The swarm one of whose agents holds `task`: the newest live one, else the newest stopped one
-    /// (a stopped swarm's agents keep their claims).
+    /// The swarm one of whose agents holds `task`. First the newest live swarm whose agent on it is
+    /// still in the swarm (starting, working or idle): a retired agent keeps `task` after it gave
+    /// the task back, and another swarm may have claimed it since. Only when none has one, the
+    /// newest live swarm with any agent on it, else the newest stopped one (a stopped swarm's
+    /// agents keep their claims).
     func record(holdingTask task: String, project path: String) -> SwarmRecord? {
         let all = records(forProject: path).reversed()
+        let active: Set<SwarmAgentState> = [.starting, .working, .idle]
+        let holdsActively = { (record: SwarmRecord) in record.agents.contains { $0.task == task && active.contains($0.state) } }
         let holds = { (record: SwarmRecord) in record.agents.contains { $0.task == task } }
-        return all.first { $0.state != .stopped && holds($0) } ?? all.first(where: holds)
+        return all.first { $0.state != .stopped && holdsActively($0) }
+            ?? all.first { $0.state != .stopped && holds($0) }
+            ?? all.first(where: holds)
     }
 
     /// Transitional, removed in Task 14: the newest live record in the project, else the newest record.
@@ -634,12 +641,18 @@ extension SwarmService {
 }
 
 extension SwarmService {
-    /// Spec §9 steps 1–2: drain then stop every swarm in the project, then return to open every
-    /// task they claimed that is not closed. Returns those ids. Agents keep running in their tabs.
+    /// Spec §9 steps 1–2: stop every swarm in the project with cause `.turnedOff`, then return to
+    /// open every task they claimed that br still shows in progress under the agent that claimed
+    /// it. Returns those ids. Agents keep running in their tabs.
     ///
-    /// A status that cannot be read is not "not closed": it is left alone, as is a task whose
-    /// return-to-open failed (it is not reported as reopened), so a br hiccup never reopens work
-    /// that finished and never claims a reopen that did not happen.
+    /// The stop is direct, not a drain first: a drain with no agent working stops the swarm itself
+    /// ("drained"), and the Turn Off cause would then never be recorded.
+    ///
+    /// A stopped swarm's agents keep the tasks they last held, possibly long ago: a task someone
+    /// else holds now, or that is no longer in progress, is never reopened. A status that cannot
+    /// be read is left alone too, as is a task whose return-to-open failed (it is not reported as
+    /// reopened), so a br hiccup never reopens work that finished and never claims a reopen that
+    /// did not happen.
     ///
     /// The claims are read from the records, not the controllers: after a relaunch with no routing
     /// dependencies there is no controller, and Turn Off must still give back what the swarms
@@ -651,10 +664,14 @@ extension SwarmService {
         guard !swarms.isEmpty else { return [] }
         let url = URL(fileURLWithPath: key, isDirectory: true)
         var heldBy: [UUID: Set<String>] = [:]
+        /// Task → the names of the agents that held it, in any swarm here.
+        var holders: [String: Set<String>] = [:]
         for record in swarms {
             heldBy[record.id] = Set(record.agents.flatMap { [$0.task, $0.pendingClaim].compactMap { $0 } })
+            for agent in record.agents {
+                for task in [agent.task, agent.pendingClaim].compactMap({ $0 }) { holders[task, default: []].insert(agent.agentName) }
+            }
             if let controller = controllers[record.id] {
-                controller.drain()
                 controller.stop(reason: "Flight Control turned off", cause: .turnedOff)
             } else if record.state != .stopped {
                 var stopped = record
@@ -669,8 +686,9 @@ extension SwarmService {
             }
         }
         var reopened: [String] = []
-        for task in heldBy.values.reduce(into: Set<String>(), { $0.formUnion($1) }).sorted() {
-            guard let reading = await backend.status(task, project: url), reading.status != "closed" else { continue }
+        for (task, names) in holders.sorted(by: { $0.key < $1.key }) {
+            guard let reading = await backend.status(task, project: url), reading.status == "in_progress",
+                  let assignee = reading.assignee, names.contains(assignee) else { continue }
             if await backend.returnToOpen(task, project: url) { reopened.append(task) }
         }
         for record in swarms {
