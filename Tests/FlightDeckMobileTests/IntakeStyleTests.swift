@@ -36,8 +36,8 @@ final class IntakeStyleTests: XCTestCase {
 
     /// Waiting is not an error: a quiet hourglass, never the checkmark, and the fact names what it waits on.
     func testWaitingIsAQuietHourglassThatNamesWhatItWaitsOn() {
-        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "waiting")), "Waiting")
-        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "waiting")), "Partly released · Waiting")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "waiting")), "Waiting on gate")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "waiting")), "Partly released · Waiting on gate")
         XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "waiting")), IntakeGlyph(symbol: "hourglass", tone: .quiet))
         XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 43, execution: "waiting", tasksDone: 29), clock: nil),
                        "29 of 43 tasks done")

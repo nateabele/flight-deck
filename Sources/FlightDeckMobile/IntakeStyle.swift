@@ -51,8 +51,8 @@ enum IntakeRowStyle {
         // Release only means planning finished: a checkmark waits for every task to be closed.
         case "released":
             switch s.execution {
-            case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
-            case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
+            case "executing", "starting": IntakeGlyph(symbol: "bolt.fill", tone: .live)
+            case "blocked", "waitingOnYou", "stalled", "unstaffed": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
             case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
             // Not an error and nothing for you to do: it waits on something else closing.
             case "waiting": IntakeGlyph(symbol: "hourglass", tone: .quiet)
@@ -112,7 +112,8 @@ enum IntakeRowStyle {
             case ("completed", _?): return count == 1 ? "1 task done" : "All \(tasks) done"
             case ("waiting", let done?):
                 return "\(done) of \(tasks) done" + (s.waitingOn.map { " · waits on \($0)" } ?? "")
-            case ("executing", let done?), ("blocked", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
+            case ("executing", let done?), ("starting", let done?), ("blocked", let done?), ("waitingOnYou", let done?),
+                 ("stalled", let done?), ("unstaffed", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
             default: return "Released \(tasks)"
             }
         case "shaping":

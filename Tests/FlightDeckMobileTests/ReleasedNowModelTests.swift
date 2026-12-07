@@ -212,7 +212,7 @@ final class ReleasedNowModelTests: XCTestCase {
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "executing", waitingOn: nil), "EXECUTING")
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "blocked", waitingOn: nil), "BLOCKED · YOUR TURN")
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "waiting", waitingOn: "Security S1"), "WAITING ON SECURITY S1")
-        XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "waiting", waitingOn: nil), "WAITING")
+        XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "waiting", waitingOn: nil), "WAITING ON GATE")
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "paused", waitingOn: nil), "PAUSED")
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "completed", waitingOn: nil), "COMPLETED")
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: nil, waitingOn: nil), "RELEASED", "an older Mac")
@@ -227,7 +227,7 @@ final class ReleasedNowModelTests: XCTestCase {
             let detail = WireIntakeDetail(etag: "e", project: UUID(), summary: summary, intent: "i", servedAt: Date(timeIntervalSince1970: 0))
             return BoardStripModel(detail: detail).nowText
         }
-        XCTAssertEqual(nowText(state: "released", execution: "waiting"), "WAITING")
+        XCTAssertEqual(nowText(state: "released", execution: "waiting"), "WAITING ON GATE")
         XCTAssertEqual(nowText(state: "released", execution: "executing"), "EXECUTING")
         XCTAssertEqual(nowText(state: "review", execution: nil), "REVIEW · READY FOR YOU")
     }

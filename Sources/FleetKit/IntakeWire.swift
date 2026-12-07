@@ -79,8 +79,12 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
     public static func executionWord(_ execution: String?) -> String? {
         switch execution {
         case "executing": "Executing"
+        case "starting": "Starting"
         case "blocked": "Blocked"
-        case "waiting": "Waiting"
+        case "waitingOnYou": "Waiting on you"
+        case "stalled": "Stalled"
+        case "unstaffed": "Unstaffed"
+        case "waiting": "Waiting on gate"
         case "paused": "Paused"
         case "completed": "Completed"
         default: nil
