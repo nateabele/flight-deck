@@ -215,6 +215,20 @@ final class FlywheelSpawnTests: XCTestCase {
         XCTAssertEqual(tab.flywheelIdentity?.agentName, free)
     }
 
+    /// A name is taken from the moment it is given out, before any tab carries it: that is what
+    /// keeps two launches under way at once apart.
+    func testANameGivenOutIsNeverGivenOutAgain() async throws {
+        let url = project()
+        let store = makeStore(flightControlOn(url))
+        _ = try await takeEveryNameButFree(0, in: url, store)
+
+        XCTAssertEqual(store.flywheelIdentity(forNewTabIn: url.path)?.agentName, free)
+        let second = try XCTUnwrap(store.flywheelIdentity(forNewTabIn: url.path)?.agentName)
+
+        XCTAssertTrue(second.last?.isNumber == true, "every pair is taken now, so \(second) needs a number")
+        XCTAssertTrue(store.repos.isEmpty, "no tab carries either name")
+    }
+
     /// A stopped swarm's agents keep their claims, so its names are as taken as a running one's.
     func testANameASwarmRecordHoldsIsNeverReused() async throws {
         let url = project()
@@ -235,8 +249,8 @@ final class FlywheelSpawnTests: XCTestCase {
         XCTAssertEqual(tab.flywheelIdentity?.agentName, free)
     }
 
-    /// A project with no released intake has no graph, but Observe still reads who holds its
-    /// in-progress tasks.
+    /// A project with no released intake has no graph, but Observe, where it is watching, reads
+    /// who holds the in-progress tasks.
     func testAnObservedTasksAssigneeIsNeverReused() async throws {
         let url = project()
         let reads = MultiRunner()

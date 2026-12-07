@@ -4555,9 +4555,10 @@ final class SessionStore: ObservableObject {
         // service at launch when there are any, so an unbuilt one has none.
         taken.formUnion((swarmServiceStorage?.allRecords ?? []).flatMap(\.agents).map(\.agentName))
         // Whoever holds one of the project's tasks, its tab long gone or not. The graph is every
-        // task, but only a project with a released intake has one; Observe reads the in-progress
-        // ones of every project. The forward is set once the intake service is built, and one not
-        // built has read no graph.
+        // task, but only a project with a released intake has one. Observe reads the in-progress
+        // tasks, but only of a project that was open at launch or had Flight Control turned on
+        // this run. A project with neither read is not covered here. The forward is set once the
+        // intake service is built, and one not built has read no graph.
         if intakeChangeForward != nil, let graph = intakeService.projectGraph(project) {
             taken.formUnion(graph.beads.values.compactMap(\.assignee))
         }
