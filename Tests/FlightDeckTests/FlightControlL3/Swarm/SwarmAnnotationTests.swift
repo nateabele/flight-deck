@@ -66,6 +66,7 @@ final class SwarmAnnotationTests: XCTestCase {
         XCTAssertFalse(paused.canPause)
         record.state = .idle
         XCTAssertFalse(SwarmAnnotations.header(record, contested: 0).canResume, "a parked swarm wakes on its own")
+        XCTAssertTrue(SwarmAnnotations.header(record, contested: 0).canPause, "a parked swarm can be paused, as on the phone")
         record.state = .paused
         record.banner = SwarmStore.restartBanner
         XCTAssertEqual(SwarmAnnotations.header(record, contested: 0).chipText, "Swarm paused after restart · Resume")

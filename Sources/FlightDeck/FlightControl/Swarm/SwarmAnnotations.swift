@@ -23,7 +23,9 @@ struct SwarmHeaderSummary: Equatable {
     /// The "N needs waiting" segment of `text`, when there is one: the sidebar chip makes it the
     /// click that opens the project's Needs popover.
     var needsSegment: String? = nil
-    var canPause: Bool { state == .running || state == .draining }
+    /// A parked (idle) swarm can be paused too, as on the phone: a hand pause of it sticks, where
+    /// left idle the reconciler wakes it when its work comes back.
+    var canPause: Bool { state == .running || state == .draining || state == .idle }
     var canResume: Bool {
         switch state {
         case .paused, .draining: true

@@ -333,6 +333,26 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
     }
 
+    /// Final review M4: pausing a parked swarm by hand sticks; the reconciler wakes only an idle one.
+    func testAHandPauseOfAParkedSwarmSticks() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let parked = try XCTUnwrap(r.live(a))
+        XCTAssertEqual(parked.state, .idle)
+        XCTAssertTrue(r.service.pause(swarm: parked.id))
+        r.ready(["a1"])
+        for _ in 0..<3 {
+            r.rig.now += ReconcilerTiming.period
+            r.reconciler.clockTick()
+            await r.settle()
+        }
+        XCTAssertEqual(r.service.record(id: parked.id)?.state, .paused)
+        XCTAssertEqual(r.rig.backend.claims, [])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.pause, .byHand)
+    }
+
     /// Final review M1: two spellings of one UUID in `reconciler.json` (a hand edit, another
     /// writer's case) must load, not trap at every launch.
     func testTwoSpellingsOfOneIntakeLoad() throws {
