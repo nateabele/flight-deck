@@ -226,7 +226,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var autoCap: Bool = false
     /// Where this swarm's agents work. Phase 1 always writes `.main`.
     public var lane: SwarmLane = .main
-    /// Task ids this swarm is parked behind (empty when it waits on nothing).
+    /// The titles of the tasks or gates this swarm's intake is parked behind (the reconciler's
+    /// `ReconcilePlanner` writes titles, not ids); empty when it waits on nothing.
     public var waitingOn: [String] = []
     /// Why the swarm last stopped; nil while it has not.
     public var stopCause: SwarmStopCause? = nil
