@@ -282,13 +282,13 @@ enum ControlScope {
             // or stop either informs is a command and scoped as one.
             return true
         case .lock(let lock):
-            // `add` and `release` change who holds a path, so they follow the own-session write
-            // rule: a human shell, or a valid session unless the user chose read-only. The rest
-            // (`edit`, `check`, `wait`, `list`, `why`, and an op this build does not know, which
-            // the service answers with an error) are open to every caller, an invalid one
-            // included: the service answers an unmanaged caller `unmanaged` rather than
-            // refusing it, so a hook never fails a commit on a bad token.
-            guard lock.op == "add" || lock.op == "release" else { return true }
+            // An allowlist: `edit`, `check`, `wait`, `list` and `why` are open to every caller, an
+            // invalid one included (the service answers an unmanaged caller `unmanaged` rather
+            // than refusing it, so a hook never fails a commit on a bad token). Every other op,
+            // `add`, `release` and any this build does not know, may change who holds a path, so
+            // it follows the own-session write rule: a human shell, or a valid session unless
+            // the user chose read-only.
+            guard !WireLockRequest.Op.readOps.contains(lock.op) else { return true }
             switch caller {
             case .human: return true
             case .session: return level != .readOnly

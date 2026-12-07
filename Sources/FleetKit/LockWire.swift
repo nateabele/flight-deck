@@ -36,6 +36,16 @@ public struct WireLockRequest: Codable, Equatable, Sendable {
     public var shared: Bool?
     public var all: Bool?
 
+    /// The op names, once, for the Mac's scope check and its service to agree on.
+    public enum Op {
+        public static let edit = "edit", check = "check", wait = "wait", list = "list", why = "why"
+        public static let add = "add", release = "release"
+        /// The ops any caller may send, an invalid one included (the service answers an unmanaged
+        /// caller `unmanaged`). **Every other op, an unknown one too, is a write**: a new op is
+        /// scoped as one until it is listed here.
+        public static let readOps: Set<String> = [edit, check, wait, list, why]
+    }
+
     public init(op: String, paths: [String] = [], checkout: String? = nil, shared: Bool? = nil, all: Bool? = nil) {
         self.op = op; self.paths = paths; self.checkout = checkout; self.shared = shared; self.all = all
     }
