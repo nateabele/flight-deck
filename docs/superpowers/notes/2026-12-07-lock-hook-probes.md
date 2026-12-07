@@ -11,7 +11,7 @@ Probed 2026-12-07 for Flight Deck's file locks. Each claim is marked:
 | Harness | Edit tools | Path | Deny | Ruling |
 |---|---|---|---|---|
 | Codex 0.174.0 | `apply_patch` (VERIFIED) | Headers of the patch in `tool_input.command` (VERIFIED) | Exit 2, text on stderr (VERIFIED) | **Wire the hook.** No fallback is needed |
-| agy 1.5.25 | `write_to_file`, `replace_file_content`, `multi_replace_file_content` (DOCUMENTED) | `toolCall.args.TargetFile` (UNVERIFIED) | Exit 0, `{"decision":"deny","reason":"…"}` on stdout (DOCUMENTED) | **Wire the hook.** To pass, print `{}` until empty output is verified. Never print `allow` |
+| agy 1.5.25 | `write_file`, `edit_file` (VERIFIED) | `toolCall.args.Path` (VERIFIED) | Exit 0, `{"decision":"deny","reason":"…"}` on stdout (VERIFIED) | **Wire the hook.** To pass, print **nothing** and exit 0. **Never print `{}`: it denies the edit.** Never print `allow` |
 | Grok 1.0.30 | `search_replace` (DOCUMENTED) | `toolInput.file_path` (UNVERIFIED) | Exit 0, `{"decision":"deny","reason":"…"}` on stdout (DOCUMENTED) | **Wire the hook.** Filter in the CLI, not in the matcher |
 | Claude 2.1.339 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (DOCUMENTED) | `tool_input.file_path`, `notebook_path` for `NotebookEdit` (DOCUMENTED) | Exit 2, text on stderr (DOCUMENTED) | **Wire the hook.** Whether `/reload-plugins` loads it is UNVERIFIED: running tabs get locks after their next restart |
 
@@ -70,15 +70,36 @@ item. The model quoted the text back. Codex wraps it:
 
 ## agy
 
-From the CLI's bundled hooks guide (DOCUMENTED). The payload is camelCase:
+Live runs used `agy -p` in a scratch repository with a project `.agents/hooks.json`.
+
+**Which tools edit files?** `write_file` and `edit_file` (VERIFIED on two Gemini models and one Claude
+model). The names in the plan (`write_to_file`, `replace_file_content`,
+`multi_replace_file_content`) did not appear, even when the prompt asked for them by name. They are
+still in the binary, so match them too; their path key is UNVERIFIED (the binary suggests
+`TargetFile`).
+
+**Which key names the file?** `toolCall.args.Path` (VERIFIED), absolute in every run. One call edits
+one file; several edits to it arrive as `Edits`.
 
 ```json
-{"toolCall":{"id":"<id>","name":"run_command","args":{"CommandLine":"npm test"}},"stepIdx":19,
- "conversationId":"<id>","workspacePaths":["<repo>"],"hookEventName":"PreToolUse","cwd":"<repo>"}
+{"conversationId":"<id>","rootConversationId":"<id>","stepIdx":3,"hookEventName":"PreToolUse",
+ "cwd":"<repo>","workspacePaths":["<repo>"],"modelName":"<model>","lastUserInput":"<prompt>",
+ "transcriptPath":"<path>","artifactDirectoryPath":"<path>",
+ "toolCall":{"id":"<id>","name":"edit_file","args":{"Path":"<repo>/a.txt","Target":"one","Replacement":"1"}}}
 ```
 
-- `deny` blocks; `allow` approves the tool without a prompt; a bad or failed hook passes.
-- Empty stdout: UNVERIFIED. The guide calls `decision` required.
+`write_file` args are `Path`, `Content` and sometimes `Overwrite`. A multiple edit is `edit_file`
+with `Path` and `Edits: [{"Target","Replacement"}]`.
+
+**Does empty stdout with exit 0 pass?** Yes (VERIFIED). With no permission rule, the edit ran. With an
+`ask` rule on `write_file`, the run was refused exactly as it was with no hook, so empty output does
+not approve the tool either.
+
+**What does `{}` do?** It **denies** (VERIFIED):
+`tool call denied by pre-tool hook: `, with no reason. The plan's fallback (print `{}`) is wrong.
+
+**Does `{"decision":"deny","reason":"…"}` stop it?** Yes (VERIFIED). The file did not change, and the
+model saw `Encountered error in tool execution: tool call denied by pre-tool hook: <reason>`.
 
 ## Grok
 
