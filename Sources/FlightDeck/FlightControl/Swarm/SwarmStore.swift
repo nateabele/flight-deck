@@ -64,8 +64,9 @@ final class SwarmStore {
     }
 
     /// `load()` with spec §2's relaunch rule applied: a running swarm comes back paused with the
-    /// restart banner, only until its restart reconcile has handed back the claims a restart cut
-    /// off (`SwarmService` then resumes it, `SwarmController.resumeAfterRestart`). The agents survive
+    /// restart banner until its restart reconcile has handed back the claims a restart cut off and
+    /// the reconciler's first pass has said what each intake owns (`SwarmService.resumeRestored()`,
+    /// called after that pass, resumes it through `SwarmController.resumeAfterRestart`). The agents survive
     /// in their tabs (fd-abduco); FD does not. A draining swarm stays draining: it claims nothing
     /// new anyway, and pausing it lost the "finish, then stop" it was asked for.
     func restore() -> [SwarmRecord] {

@@ -205,11 +205,42 @@ final class SwarmService: ObservableObject {
         store.append(SwarmLogEntry(at: now(), kind: .launch, detail: "cap \(record.cap)" + (autoCap ? " (auto)" : "")), swarm: record.id)
         persist(); publish()
         track { [weak self] in
-            for previous in replaced { _ = await controller.adopt(from: previous) }
+            // Adopted on the controller the service owns when the adoption runs: a `dependencies`
+            // re-set rebuilds every controller, and claims adopted on a discarded one never reach
+            // the record. A rebuild during the adoption's reads adopts again on the new one.
+            var adoptedOn: SwarmController?
+            while let current = self?.controllers[record.id], current !== adoptedOn {
+                for previous in replaced { _ = await current.adopt(from: previous) }
+                adoptedOn = current
+            }
             if self?.cachedNeedBlockers[key] == nil { await self?.refreshNeedBlockers(project: key, edges: nil, inProgress: []) }
-            await controller.tick()
+            await self?.controllers[record.id]?.tick()
         }
         return record
+    }
+
+    /// Every swarm in the project as the planner reads it, oldest first (`ReconcilePlanner.plan`
+    /// takes the last stopped one as the newest). Every task an agent of the swarm holds counts as
+    /// the swarm's own: a working (or adopted, or idle) agent's task in `working`, a starting
+    /// agent's task, a pending claim and an in-flight launch in `starting`. An agent that left the
+    /// swarm (done, handed off) holds nothing here.
+    func reconcileSnapshots(forProject path: String) -> [ReconcileSwarm] {
+        records(forProject: path).map { record in
+            var working: [String: String] = [:]
+            var starting = controllers[record.id]?.inFlightTasks ?? []
+            for agent in record.agents where [.starting, .working, .idle].contains(agent.state) {
+                if let task = agent.task {
+                    if agent.state == .starting { starting.insert(task) } else { working[task] = agent.agentName }
+                }
+                if let pending = agent.pendingClaim { starting.insert(pending) }
+            }
+            return ReconcileSwarm(
+                id: record.id, intake: record.intake, state: record.state, stopCause: record.stopCause,
+                banner: record.banner, members: record.filter.intakeTasks ?? [], waitingOn: record.waitingOn,
+                working: working, starting: starting,
+                waiting: Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first },
+                unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first })
+        }
     }
 
     /// Need bead id to the ids of its open dependents, for the project's unmet needs that block

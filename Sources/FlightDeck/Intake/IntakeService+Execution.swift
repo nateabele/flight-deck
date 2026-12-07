@@ -93,7 +93,27 @@ extension IntakeService {
                                             waiting: waiting, waitingOn: waitingOn)
             }
         }
-        if reads != executionReads { executionReads = reads }
+        if reads != executionReads {
+            executionReads = reads
+            onExecutionChanged?()
+        }
+    }
+
+    /// The whole task graph of the project's last execution read (every task, not only released
+    /// ones); nil until a read has landed, or when no released intake there is watched.
+    func projectGraph(_ projectPath: String) -> GraphSnapshot? {
+        executionWatches[Self.projectKey(projectPath)]?.watcher.graph
+    }
+
+    /// The intakes the swarm reconciler runs: released (wholly or in part) with tasks, not
+    /// archived, in a project with Flight Control on. Projects are keyed by `projectKey`.
+    func reconcileIntakes() -> [ReleasedIntakeRef] {
+        intakes.compactMap { i in
+            guard i.state == .released || i.state == .partiallyReleased, !archived.contains(i.id),
+                  let release = i.release, !release.idMap.isEmpty, isFlightControlOn(i.projectPath) else { return nil }
+            return ReleasedIntakeRef(id: i.id, project: Self.projectKey(i.projectPath), releasedAt: release.releasedAt,
+                                     idMap: release.idMap)
+        }
     }
 
     /// The tasks among `ids` with a `blocks` dependency (a plan edge, or one added in br after

@@ -1,0 +1,296 @@
+import Foundation
+import IntakeKit
+import XCTest
+@testable import FlightDeck
+
+/// The app-owned supervisor: every released intake with work gets a swarm, a parked one wakes,
+/// a stop by hand stays stopped, and restored swarms resume only once the first pass has said
+/// what each intake owns. Every swarm runs on the fakes (`ReconcilerRig`).
+@MainActor
+final class SwarmReconcilerTests: XCTestCase {
+    func testAReleaseIsStaffedOnTheFirstPass() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let live = try XCTUnwrap(r.live(a))
+        XCTAssertEqual(live.state, .running)
+        XCTAssertEqual(r.rig.backend.claims.map(\.task), ["a1"])
+        XCTAssertEqual(r.reconciler.passCount, 1)
+        XCTAssertTrue(r.reconciler.firstPassDone)
+    }
+
+    func testAGateClosingLaunchesTheWaitingIntake() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.bead("g1", labels: ["need"]); r.edge("a1", "g1")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertNil(r.service.liveRecord(project: r.project, intake: a.id), "nothing of A can start")
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .waitingOnGate(id: "g1", title: "Task g1"))
+
+        r.bead("g1", "closed", labels: ["need"]); r.ready(["a1"])
+        r.rig.now += ReconcilerTiming.coalesce
+        r.reconciler.trigger()
+        await r.settle()
+        let live = try XCTUnwrap(r.live(a))
+        XCTAssertEqual(live.filter.intakeTasks, ["a1"])
+        XCTAssertTrue(r.rig.backend.claims.map(\.task).contains("a1"))
+    }
+
+    func testAParkedSwarmIsWokenWithinOnePass() async throws {
+        let r = ReconcilerRig()
+        // The graph says a1 is ready, but br's ready list has not caught up: the swarm finds
+        // nothing to claim and parks.
+        r.bead("a1")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let parked = try XCTUnwrap(r.live(a))
+        XCTAssertEqual(parked.state, .idle)
+
+        r.ready(["a1"])
+        r.rig.now += ReconcilerTiming.period
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 2)
+        XCTAssertEqual(r.service.record(id: parked.id)?.state, .running)
+        XCTAssertEqual(r.rig.backend.claims.map(\.task), ["a1"])
+    }
+
+    func testThePassRunsEvery20Seconds() async {
+        let r = ReconcilerRig()
+        await r.pass()
+        XCTAssertEqual(r.reconciler.passCount, 1)
+        r.rig.now += 19
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 1)
+        r.rig.now += 1
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 2)
+    }
+
+    func testEventPassesAreCoalescedToOnePerSecond() async {
+        let r = ReconcilerRig()
+        await r.pass()
+        r.reconciler.trigger()
+        r.reconciler.trigger()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 1, "within a second of the last pass an event waits")
+        r.rig.now += 0.5
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 1)
+        r.rig.now += 0.5
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 2, "the waiting event passes once a second has gone by")
+        r.rig.now += 1
+        r.reconciler.clockTick()
+        await r.settle()
+        XCTAssertEqual(r.reconciler.passCount, 2, "and only once")
+    }
+
+    func testRestoredSwarmsResumeOnlyAfterTheFirstPass() async throws {
+        let intake = UUID()
+        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
+                                createdAt: SwarmFixtures.at)
+        let r = ReconcilerRig(restored: [saved])
+        r.bead("a1"); r.ready(["a1"])
+        r.release(["n1": "a1"], id: intake)
+        await r.service.settle()
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused)
+        XCTAssertEqual(r.service.record(id: saved.id)?.banner, SwarmStore.restartBanner)
+        XCTAssertTrue(r.service.awaitingFirstPass)
+        await r.pass()
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
+        XCTAssertFalse(r.service.awaitingFirstPass)
+    }
+
+    func testARestoredSwarmResumesEvenWhenNoIntakeHasWork() async {
+        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .allReady, state: .running, agents: [], createdAt: SwarmFixtures.at)
+        let r = ReconcilerRig(restored: [saved])
+        r.intakes = []
+        await r.service.settle()
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused)
+        await r.pass()
+        XCTAssertNotEqual(r.service.record(id: saved.id)?.state, .paused)
+        XCTAssertFalse(r.service.awaitingFirstPass)
+    }
+
+    func testTwoIntakesNeverAdmitTheSameTask() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.bead("b1"); r.bead("b2"); r.bead("p1")
+        r.edge("a1", "p1"); r.edge("b1", "p1")
+        r.ready(["p1", "b2"])
+        let a = r.release(["n1": "a1"])
+        let b = r.release(["n1": "b1", "n2": "b2"], offset: 1)
+        await r.pass()
+        let tasksA = Set(try XCTUnwrap(r.live(a)?.filter.intakeTasks))
+        let tasksB = Set(try XCTUnwrap(r.live(b)?.filter.intakeTasks))
+        XCTAssertEqual(tasksA, ["a1", "p1"], "the shared prerequisite goes to the intake released first")
+        XCTAssertEqual(tasksB, ["b1", "b2"])
+        XCTAssertTrue(tasksA.isDisjoint(with: tasksB))
+        XCTAssertEqual(Set(r.rig.backend.claims.map(\.task)), ["p1", "b2"])
+    }
+
+    func testAStopFromTheMenuStaysStoppedAcrossPasses() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let live = try XCTUnwrap(r.live(a))
+        XCTAssertTrue(r.service.stop(swarm: live.id))
+        for _ in 0..<3 {
+            r.rig.now += ReconcilerTiming.period
+            r.reconciler.clockTick()
+            await r.settle()
+        }
+        XCTAssertEqual(r.reconciler.passCount, 4)
+        XCTAssertNil(r.service.liveRecord(project: r.project, intake: a.id))
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project).line, "no swarm: stopped by hand")
+    }
+
+    func testTimersSurviveARestart() async {
+        let r = ReconcilerRig(withDependencies: false)
+        let t0 = r.rig.now
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertEqual(r.launches.map(\.0), [a.id], "a launch was tried")
+        XCTAssertNil(r.live(a), "and refused: routing is not connected")
+        XCTAssertEqual(r.reconciler.timers.unstaffedSince[a.id], t0)
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .noSwarm("launching"))
+
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.timers.unstaffedSince[a.id], t0, "kept while it stays unstaffed")
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .noSwarm("not_ready"), "the refusal is the reason")
+
+        let next = r.makeReconciler()
+        XCTAssertEqual(next.timers.unstaffedSince[a.id], t0)
+    }
+
+    func testFlightControlOffLaunchesNothing() async {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        r.intakes = []
+        await r.pass()
+        XCTAssertTrue(r.service.records(forProject: r.project).isEmpty)
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .notAdmitted)
+    }
+
+    func testBackfillRunsOncePerProject() async {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        r.release(["n1": "a1"])
+        await r.pass()
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.passCount, 2)
+        XCTAssertEqual(r.backfills, [SwarmService.key(r.project)])
+    }
+
+    func testTheServiceIsNotAskedForWhileNoIntakeHasMembers() async {
+        let r = ReconcilerRig()
+        r.bead("a1", "closed")
+        r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertEqual(r.serviceAsks, 0, "the built one is read; nothing builds one")
+        r.bead("a1", "open"); r.ready(["a1"])
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.serviceAsks, 1, "an intake with members may build it")
+    }
+
+    func testTheWaitingTimerFollowsTheGate() async throws {
+        let r = ReconcilerRig()
+        let t0 = r.rig.now
+        r.bead("a1"); r.bead("g1", labels: ["need"]); r.edge("a1", "g1")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertEqual(r.reconciler.timers.waitingSince[a.id], t0)
+        XCTAssertNil(r.reconciler.timers.unstaffedSince[a.id], "waiting on a gate is a stated reason")
+
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.timers.waitingSince[a.id], t0, "kept, not restarted")
+
+        r.bead("g1", "closed", labels: ["need"]); r.ready(["a1"])
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertNil(r.reconciler.timers.waitingSince[a.id], "cleared once something can start")
+    }
+
+    /// A swarm paused with a banner paused itself (a restart, failing launches); one paused by hand has none.
+    func testTheSystemPauseTimerRunsOnlyWhileTheSwarmPausedItself() async throws {
+        let intake = UUID()
+        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
+                                createdAt: SwarmFixtures.at)
+        let r = ReconcilerRig(restored: [saved])
+        let t0 = r.rig.now
+        r.bead("a1"); r.ready(["a1"])
+        r.release(["n1": "a1"], id: intake)
+        await r.pass()
+        XCTAssertEqual(r.reconciler.timers.systemPausedSince[intake], t0, "the pass saw the restart's pause")
+
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertNil(r.reconciler.timers.systemPausedSince[intake], "resumed after the first pass")
+
+        XCTAssertTrue(r.service.pause(swarm: saved.id))
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertNil(r.reconciler.timers.systemPausedSince[intake], "a pause by hand carries no banner")
+    }
+
+    func testTimersAreSavedOnlyWhenTheyChange() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.bead("g1", labels: ["need"]); r.edge("a1", "g1")
+        r.release(["n1": "a1"])
+        await r.pass()
+        let file = r.stateRoot.appendingPathComponent("reconciler.json")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        XCTAssertEqual(json["v"] as? Int, 1)
+        try FileManager.default.removeItem(at: file)
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "nothing changed, nothing written")
+    }
+
+    // MARK: Snapshots (carry-over: the planner's inputs)
+
+    /// The planner reads the LAST stopped swarm as the newest, and an agent of a swarm that holds a
+    /// task is that swarm's claim, never "held outside".
+    func testSnapshotsAreOldestFirstAndCountEveryHeldTask() async throws {
+        let r = ReconcilerRig()
+        let intake = UUID()
+        let older = SwarmRecord(id: UUID(), project: r.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["t1"]), state: .stopped, agents: [],
+                                createdAt: SwarmFixtures.at)
+        var newer = older
+        newer.id = UUID(); newer.createdAt = SwarmFixtures.at + 60
+        var working = r.rig.agent("BlueLake", state: .working, task: "t1")
+        working.marker = "adopted"
+        let starting = r.rig.agent("GreenFox", state: .starting, task: "t2")
+        var pending = r.rig.agent("RedOak", state: .idle)
+        pending.pendingClaim = "t3"
+        let live = SwarmRecord(id: UUID(), project: r.project, cap: 3, poolCaps: [:],
+                               filter: .intake(id: UUID(), tasks: ["t1", "t2", "t3"]), state: .paused,
+                               agents: [working, starting, pending], createdAt: SwarmFixtures.at + 120)
+        // Saved in reverse, so dictionary order cannot pass for createdAt order.
+        r.rig.store.save([live, newer, older])
+        let s = SwarmService(store: r.rig.store, backend: r.rig.backend, launcher: r.rig.launcher, spawner: nil,
+                             host: r.rig.host, registry: RoutingCapabilityRegistry([]), clock: nil,
+                             now: { [rig = r.rig] in rig.now })
+        let snapshots = s.reconcileSnapshots(forProject: r.project)
+        XCTAssertEqual(snapshots.map(\.id), [older.id, newer.id, live.id])
+        let last = try XCTUnwrap(snapshots.last)
+        XCTAssertEqual(last.working, ["t1": "BlueLake"])
+        XCTAssertEqual(last.starting, ["t2", "t3"])
+        XCTAssertEqual(last.members, ["t1", "t2", "t3"])
+    }
+}

@@ -2918,12 +2918,8 @@ final class SessionStore: ObservableObject {
 
     var swarmServiceIfBuilt: SwarmService? { swarmServiceStorage }
 
-    /// Starts a swarm for each released intake (`IntakeService.onReleased`), the way Run Tasks
-    /// would with its defaults. Built on the first release, which builds the swarm service too.
-    private lazy var releaseStaffer = swarmWireStarter()
-
-    /// The starter every wire-driven launch uses (`swarm.start`, `swarm.options`, a release's
-    /// staffing): the launch sheet without a window, auto sized by the intake's task set.
+    /// The starter every wire-driven launch uses (`swarm.start`, `swarm.options`, the reconciler's
+    /// launches): the launch sheet without a window, auto sized by the intake's task set.
     func swarmWireStarter() -> SwarmWireStarter {
         SwarmWireStarter(
             service: swarmService,
@@ -2938,21 +2934,54 @@ final class SessionStore: ObservableObject {
         intakeService.launchPlan(intake, only: only, known: { [weak self] in self?.etaCoordinator.snapshots[intake]?.set })
     }
 
-    /// Makes sure a released intake's tasks have agents. When none can be found, the release
-    /// says so in its warnings, so the tasks never sit unclaimed in silence.
-    func staffRelease(_ id: UUID) async {
-        let outcome = await releaseStaffer.staffRelease(id)
-        guard let warning = Self.releaseStaffingWarning(outcome) else { return }
-        intakeService.appendReleaseWarning(id, warning)
+    /// The app-owned swarm supervisor: every released intake with ready work gets a swarm, live
+    /// ones follow what their intake owns, parked ones wake (`SwarmReconciler`). Built and started
+    /// by `startSwarmReconciler()`; until then events reach nothing. Its timers live in
+    /// `reconciler.json` beside `swarms.json`.
+    private(set) lazy var swarmReconciler: SwarmReconciler = {
+        // The launches' starter, built on the first launch (which builds the swarm service too).
+        var starter: SwarmWireStarter?
+        let reconciler = SwarmReconciler(
+            inputs: .init(
+                intakes: { [weak self] in self?.intakeService.reconcileIntakes() ?? [] },
+                graph: { [weak self] project in self?.intakeService.projectGraph(project) },
+                service: { [weak self] in self?.swarmService },
+                launch: { [weak self] intake, members in
+                    guard let self else { return "not_ready" }
+                    let start = starter ?? self.swarmWireStarter()
+                    starter = start
+                    return await start.start(project: intake.project, token: UUID(), intake: intake.id, cap: nil,
+                                             poolCaps: nil, requireReady: false, members: members)
+                },
+                waveWidth: { [weak self] intake, tasks in self?.launchPlan(intake, only: tasks).autoCap() },
+                backfill: { [weak self] project, graph in
+                    guard let self else { return }
+                    let service = self.intakeService
+                    let mine = service.intakes.filter {
+                        IntakeService.projectKey($0.projectPath) == IntakeService.projectKey(project) && $0.release != nil
+                    }
+                    _ = await IntakeStampWriter(runner: service.processRunner, brPath: service.brPath)
+                        .backfill(mine, graph: graph, project: project)
+                },
+                serviceIfBuilt: { [weak self] in self?.swarmServiceIfBuilt }),
+            store: ReconcilerStateStore(root: resolvedSwarmsRoot), clock: clock, now: { [weak self] in self?.now() ?? Date() })
+        return reconciler
+    }()
+    private var swarmReconcilerStarted = false
+
+    /// Starts the reconciler: its first pass now, then every 20 s and on events. Called once by
+    /// `FlightDeckApp` after Flight Control is installed; a store a test builds never starts one.
+    func startSwarmReconciler() {
+        guard !swarmReconcilerStarted else { return }
+        swarmReconcilerStarted = true
+        let reconciler = swarmReconciler
+        Task { await reconciler.pass() }
     }
 
-    nonisolated static func releaseStaffingWarning(_ outcome: SwarmWireStarter.ReleaseStaffing) -> String? {
-        switch outcome {
-        case .started, .alreadyCovered: nil
-        case .held(let state): "The project's swarm is \(state.rawValue), so no agent claims these tasks until it is resumed."
-        case .refused("not_ready"): "No swarm started: Flight Control's routing is not ready on this Mac. Use Run Tasks."
-        case .refused(let code): "No swarm started for these tasks (\(code)). Use Run Tasks."
-        }
+    /// An event the reconciler passes on (coalesced); nothing before it is started.
+    private func triggerSwarmReconciler() {
+        guard swarmReconcilerStarted else { return }
+        swarmReconciler.trigger()
     }
 
     /// The real Level 3 graph (`FlightControlComposition.install`). Held here, strongly, because
@@ -2976,6 +3005,7 @@ final class SessionStore: ObservableObject {
         service.onChange = { [weak self] in
             self?.scheduleSwarmRefresh()
             self?.syncETAs()
+            self?.triggerSwarmReconciler()
         }
         service.sendText = { [weak self] text, session in
             guard let self else { return "Flight Deck is shutting down." }
@@ -3124,10 +3154,10 @@ final class SessionStore: ObservableObject {
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
-        // Released tasks get agents at once: an intake with no live swarm gets one of its own.
-        service.onReleased = { [weak self] id in
-            Task { @MainActor in await self?.staffRelease(id) }
-        }
+        // Released tasks get agents at once: the reconciler passes now and gives the intake a swarm.
+        service.onReleased = { [weak self] _ in self?.triggerSwarmReconciler() }
+        service.onExecutionChanged = { [weak self] in self?.triggerSwarmReconciler() }
+        service.isFlightControlOn = { [weak self] path in self?.preferences?.projectSettings(path).flywheelEnabled == true }
         // The phone's live released tasks read the swarm's blocks and answer them (`phoneBlockerReply`).
         // Resolved at each call, like `encodeRouting`: the swarm is lazy too, and wiring these from
         // `useSwarmService` instead would build this service on every Mac that runs a swarm.

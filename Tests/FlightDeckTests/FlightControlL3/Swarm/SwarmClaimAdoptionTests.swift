@@ -101,6 +101,28 @@ final class SwarmClaimAdoptionTests: XCTestCase {
         XCTAssertTrue(rig.backend.returned.isEmpty)
     }
 
+    /// Routing re-set while the adoption reads br rebuilds every controller: the adopted claims
+    /// land on the controller the service owns, not on the one the launch started with.
+    func testAdoptionSurvivesADependenciesResetMidway() async throws {
+        let rig = SwarmRig()
+        let a = UUID()
+        let blueLake = stoppedSwarm(rig, intake: a)
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        let s = service(rig)
+        var reset = false
+        rig.backend.onStatus = { [weak s] _ in
+            guard !reset, let s else { return }
+            reset = true
+            s.dependencies = s.dependencies
+        }
+        let launched = try relaunch(s, intake: a)
+        await s.settle()
+        XCTAssertTrue(reset)
+        let adopted = try XCTUnwrap(s.record(id: launched.id)?.agent(blueLake.session))
+        XCTAssertEqual(adopted.task, "t1")
+        XCTAssertEqual(adopted.state, .working)
+    }
+
     /// An unreadable status adopts: `taskSetChanged` corrects it once br answers.
     func testAnUnreadableStatusStillAdopts() async throws {
         let rig = SwarmRig()

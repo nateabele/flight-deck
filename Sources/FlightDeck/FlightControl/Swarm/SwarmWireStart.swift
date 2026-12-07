@@ -35,13 +35,17 @@ final class SwarmWireStarter {
 
     /// The refusal code, or nil once the swarm is running (or `token` already started one).
     /// `requireReady: false` starts a swarm even with nothing ready to claim yet, so it takes the
-    /// tasks as their blockers close (a release staffing itself); the sheet and the CLI require one.
+    /// tasks as their blockers close (the reconciler's launch); the sheet and the CLI require one.
+    /// `members`, the reconciler's, are the intake's tasks to run in place of its release's id map:
+    /// its own open tasks plus the prerequisites it owns.
     func start(project: String, token: UUID, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?,
-               requireReady: Bool = true) async -> String? {
+               requireReady: Bool = true, members: [String]? = nil) async -> String? {
         let key = Key(project: project, token: token)
         if started.contains(key) { return nil }
         if let running = inFlight[key] { return await running.value }
-        let task = Task { await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps, requireReady: requireReady) }
+        let task = Task {
+            await self.launch(key, intake: intakeID, cap: cap, poolCaps: poolCaps, requireReady: requireReady, members: members)
+        }
         inFlight[key] = task
         let answer = await task.value
         inFlight[key] = nil
@@ -49,13 +53,13 @@ final class SwarmWireStarter {
     }
 
     private func launch(_ key: Key, intake intakeID: UUID?, cap: Int?, poolCaps: [String: Int]?,
-                        requireReady: Bool) async -> String? {
+                        requireReady: Bool, members: [String]?) async -> String? {
         let project = key.project
         let poolCaps = poolCaps ?? [:]
         guard cap.map(LaunchSheetModel.capRange.contains) ?? true,
               poolCaps.values.allSatisfy(LaunchSheetModel.capRange.contains) else { return "bad_option" }
         let filter: SwarmFilter
-        switch resolveFilter(project: project, intake: intakeID) {
+        switch resolveFilter(project: project, intake: intakeID, members: members) {
         case .failure(let refusal): return refusal.code
         case .success(let resolved): filter = resolved
         }
@@ -79,41 +83,6 @@ final class SwarmWireStarter {
         if started.count > Self.maxRememberedTokens { started.removeFirst(started.count - Self.maxRememberedTokens) }
         if let intakeID { onLaunched(intakeID, record) }
         return nil
-    }
-
-    /// What `staffRelease` did for a released intake's tasks.
-    enum ReleaseStaffing: Equatable {
-        /// The intake had no live swarm, so one now runs its tasks with the sheet's defaults.
-        case started
-        /// The intake's own swarm, or the project's swarm with no intake, runs and claims these tasks.
-        case alreadyCovered
-        /// That swarm is paused, idle or draining. A person stopped it, so it is left alone.
-        case held(SwarmState)
-        /// A start was refused, with the refusal code `start` gives.
-        case refused(String)
-    }
-
-    /// Makes sure a just-released intake has agents to claim its tasks: released work must never
-    /// wait for a person to open Run Tasks. Each intake gets its own swarm, launched as the sheet
-    /// launches it, unless the intake's swarm or the project's swarm with no intake is live already.
-    /// The intake's own swarm, from a release that has grown since, takes the new tasks too.
-    func staffRelease(_ intakeID: UUID) async -> ReleaseStaffing {
-        guard let found = intake(intakeID), let release = found.release else { return .refused("not_released") }
-        let tasks = release.idMap.values.sorted()
-        guard !tasks.isEmpty else { return .refused("no_tasks") }
-        let project = found.projectPath
-        guard let live = service.liveRecord(project: project, intake: intakeID)
-                ?? service.liveRecord(project: project, intake: nil) else {
-            let refusal = await start(project: project, token: UUID(), intake: intakeID, cap: nil, poolCaps: nil,
-                                      requireReady: false)
-            return refusal.map(ReleaseStaffing.refused) ?? .started
-        }
-        guard live.state == .running else { return .held(live.state) }
-        if tasks.allSatisfy(live.filter.admits) { return .alreadyCovered }
-        let members = Set(live.filter.intakeTasks ?? []).union(tasks).sorted()
-        guard service.setMembers(swarm: live.id, tasks: members, waitingOn: live.waitingOn,
-                                 autoCap: waveWidth(intakeID, Set(members))) else { return .refused("not_ready") }
-        return .alreadyCovered
     }
 
     /// What the sheet offers, with its defaults. Never refuses: a project that cannot launch says why
@@ -143,13 +112,15 @@ final class SwarmWireStarter {
 
     struct Refusal: Error { let code: String }
 
-    /// An intake's launch runs its released tasks (the sheet's "Run Tasks…"); none runs every ready task.
-    private func resolveFilter(project: String, intake intakeID: UUID?) -> Result<SwarmFilter, Refusal> {
+    /// An intake's launch runs its released tasks (the sheet's "Run Tasks…"), or `members` when
+    /// given; none runs every ready task.
+    private func resolveFilter(project: String, intake intakeID: UUID?,
+                               members: [String]? = nil) -> Result<SwarmFilter, Refusal> {
         guard let intakeID else { return .success(.allReady) }
         guard let found = intake(intakeID),
               SwarmService.key(found.projectPath) == SwarmService.key(project) else { return .failure(Refusal(code: "unknown_intake")) }
         guard let release = found.release else { return .failure(Refusal(code: "not_released")) }
-        return .success(.intake(id: intakeID, tasks: release.idMap.values.sorted()))
+        return .success(.intake(id: intakeID, tasks: (members ?? Array(release.idMap.values)).sorted()))
     }
 
     private func sheet(project: String, filter: SwarmFilter) -> LaunchSheetModel {

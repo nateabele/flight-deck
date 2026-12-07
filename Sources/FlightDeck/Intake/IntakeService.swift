@@ -607,7 +607,7 @@ final class IntakeService: ObservableObject {
     /// re-route (L3-S) routes them then.
     var encodeRouting: () -> (any EncodeRoutingProviding)? = { nil }
     /// Called with an intake whose release created tasks, once its record is saved. `SessionStore`
-    /// makes sure a swarm will claim them (`SwarmWireStarter.staffRelease`).
+    /// has the reconciler pass at once (`SwarmReconciler.trigger`), which gives them a swarm.
     var onReleased: (UUID) -> Void = { _ in }
     /// The deferred launch recovery, so tests (and nothing else) can await it.
     private(set) var launchRecovery: Task<Void, Never>?
@@ -1545,6 +1545,12 @@ final class IntakeService: ObservableObject {
     /// Whether a project's swarm is paused, and why (`SwarmPause`); nil when it has none or it is not
     /// paused. Handed in by `SessionStore`, which owns the swarm; a service with no swarm knows of no pause.
     var swarmPause: (_ project: String) -> SwarmPause? = { _ in nil }
+    /// Whether Flight Control is on for a project (`ProjectSettings.flywheelEnabled`). Handed in by
+    /// `SessionStore`, which owns preferences; a service with none runs no intake's swarm.
+    var isFlightControlOn: (_ project: String) -> Bool = { _ in false }
+    /// Called after `executionReads` changed: a task closed, blocked or started somewhere, which is
+    /// the reconciler's cue to pass (`SwarmReconciler.trigger`).
+    var onExecutionChanged: (() -> Void)?
     /// The ETA coordinator's snapshot for a released intake (`ETACoordinator.snapshots`), handed in by
     /// `SessionStore`, which owns the coordinator; a service with none knows of no ETA.
     var etaSnapshot: (UUID) -> ETASnapshot? = { _ in nil }

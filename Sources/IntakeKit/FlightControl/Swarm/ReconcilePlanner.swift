@@ -96,6 +96,7 @@ public enum ReconcilePlanner {
         return openDependencies(of: id, in: graph).isEmpty
     }
 
+    /// `swarms` must be oldest first (createdAt order): the last stopped swarm of an intake is read as its newest.
     public static func plan(intakes: [ReleasedIntakeRef], graph: GraphSnapshot, swarms: [ReconcileSwarm],
                             refusals: [UUID: String]) -> ReconcilePlan {
         let resolved = SwarmMembership.resolve(intakes, graph: graph)
