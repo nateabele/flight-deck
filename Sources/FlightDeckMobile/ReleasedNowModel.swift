@@ -156,7 +156,8 @@ struct ReleasedNowModel: Equatable {
         }
         switch execution {
         case "waiting": return waitingOn.map { "WAITING ON \($0.uppercased())" } ?? word
-        case "blocked", "waitingOnYou", "stalled", "unstaffed": return "\(word) · YOUR TURN"
+        // Only "blocked" lacks a word that already says whose move it is.
+        case "blocked": return "\(word) · YOUR TURN"
         default: return word
         }
     }

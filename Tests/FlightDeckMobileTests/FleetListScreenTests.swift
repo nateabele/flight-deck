@@ -318,6 +318,27 @@ final class FleetListScreenTests: XCTestCase {
         )
     ])
 
+    private static func swarm(_ id: UUID?, intake: UUID?) -> WireSwarm {
+        WireSwarm(state: "running", summary: "s", banner: nil, agents: [], meters: [], waiting: 0, id: id, intake: intake)
+    }
+
+    func testSwarmCardsAttachToTheirIntakes() {
+        let a = UUID(), intakeA = UUID()
+        let aSwarm = Self.swarm(a, intake: intakeA), r = Self.swarm(UUID(), intake: nil)
+        let project = WireProject(id: UUID(), name: "p", path: "/p", swarms: [aSwarm, r])
+        let cards = FleetListScreen.swarmCards(project)
+        XCTAssertEqual(cards.byIntake[intakeA]?.id, a)
+        XCTAssertEqual(cards.unattached.map(\.id), [r.id])
+    }
+
+    func testAnOlderMacsSingleSwarmIsUnattached() {
+        let only = Self.swarm(nil, intake: nil)
+        let cards = FleetListScreen.swarmCards(WireProject(id: UUID(), name: "p", path: "/p", swarm: only))
+        XCTAssertEqual(cards.unattached, [only])
+        XCTAssertTrue(cards.byIntake.isEmpty)
+        XCTAssertTrue(FleetListScreen.swarmCards(WireProject(id: UUID(), name: "p", path: "/p")).unattached.isEmpty)
+    }
+
     private static let closed = [
         WireClosedSession(id: UUID(), title: "fix the pager",
                           agent: "claude", projectPath: "/Users/me")

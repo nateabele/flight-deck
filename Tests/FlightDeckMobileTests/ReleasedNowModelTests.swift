@@ -208,6 +208,21 @@ final class ReleasedNowModelTests: XCTestCase {
         XCTAssertEqual(ReleasedNowModel.defaultTab(state: "review"), .map)
     }
 
+    func testTheNewExecutionStatesPickTheirPill() {
+        let index = ReleasedTaskIndex(F.review([F.task("a", "open")]))
+        for (execution, pill) in [("starting", ReleasedNowModel.Pill.running), ("unstaffed", .blocked),
+                                  ("stalled", .blocked), ("waitingOnYou", .blocked)] {
+            XCTAssertEqual(ReleasedNowModel.pill(execution: execution, index: index), pill, execution)
+        }
+    }
+
+    func testTheLCDReadsNaturallyForTheNewExecutionStates() {
+        for (execution, word) in [("starting", "STARTING"), ("unstaffed", "UNSTAFFED"), ("stalled", "STALLED"),
+                                  ("waitingOnYou", "WAITING ON YOU")] {
+            XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: execution, waitingOn: nil), word)
+        }
+    }
+
     func testTheLCDSaysWhatReleasedTasksDoAndNotTheTapesLastWord() {
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "executing", waitingOn: nil), "EXECUTING")
         XCTAssertEqual(ReleasedNowModel.lcdWord(state: "released", execution: "blocked", waitingOn: nil), "BLOCKED · YOUR TURN")

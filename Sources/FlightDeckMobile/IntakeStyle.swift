@@ -51,8 +51,12 @@ enum IntakeRowStyle {
         // Release only means planning finished: a checkmark waits for every task to be closed.
         case "released":
             switch s.execution {
-            case "executing", "starting": IntakeGlyph(symbol: "bolt.fill", tone: .live)
-            case "blocked", "waitingOnYou", "stalled", "unstaffed": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
+            case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
+            case "starting": IntakeGlyph(symbol: "airplane", tone: .live)
+            case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
+            case "unstaffed": IntakeGlyph(symbol: "exclamationmark", tone: .attention)
+            case "stalled": IntakeGlyph(symbol: "exclamationmark.triangle.fill", tone: .attention)
+            case "waitingOnYou": IntakeGlyph(symbol: "person.fill.questionmark", tone: .attention)
             case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
             // Not an error and nothing for you to do: it waits on something else closing.
             case "waiting": IntakeGlyph(symbol: "hourglass", tone: .quiet)
