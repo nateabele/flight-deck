@@ -579,8 +579,8 @@ final class FleetService: ObservableObject {
                 socketLog.log.apply(batch)
                 for entry in batch {
                     let needed = Self.requiredCapability(for: entry.event)
-                    server.broadcast(.event(seq: entry.seq, entry.event), requiring: needed)
-                    localServer.broadcast(.event(seq: entry.seq, entry.event), requiring: needed)
+                    server.broadcast(.event(seq: entry.seq, entry.event), requiring: needed, adapt: Self.adapted)
+                    localServer.broadcast(.event(seq: entry.seq, entry.event), requiring: needed, adapt: Self.adapted)
                 }
             }
             // Recorded here, in step with the store, once the sends are queued: the sends are
@@ -638,7 +638,9 @@ final class FleetService: ObservableObject {
                 }
             }
             server.onRequest = { [weak self] client, cid, request, reply in
-                let reply = Self.onSocketQueue(reply)
+                // Each reply as this peer can read it (`adapted`).
+                let send = Self.onSocketQueue(reply), caps = client.caps
+                let reply: (ServerFrame) -> Void = { send(Self.adapted($0, caps: caps)) }
                 // Taken here, synchronously inside `onRequest`, the only place it is valid.
                 let cancellation = Self.onMainQueue(server.replyCancellation(for: client, cid: cid))
                 DispatchQueue.main.async {
@@ -734,13 +736,59 @@ final class FleetService: ObservableObject {
         return nil
     }
 
+    /// `frame` as a peer with `caps` can read it. A peer without `FleetCapability.executionStates`
+    /// draws an intake `execution` value it does not know as a quiet "done" checkmark, so it gets
+    /// `blocked` for Unstaffed, Stalled and Waiting on you (each needs attention) and `executing`
+    /// for Starting, in every frame that carries one: the intake list (event, snapshot, a project
+    /// added) and the intake detail, review and tasks replies.
+    nonisolated static func adapted(_ frame: ServerFrame, caps: Set<String>) -> ServerFrame {
+        guard !caps.contains(FleetCapability.executionStates) else { return frame }
+        func summary(_ s: WireIntakeSummary) -> WireIntakeSummary {
+            var s = s; s.execution = legacyExecution(s.execution); return s
+        }
+        func project(_ p: WireProject) -> WireProject {
+            var p = p; p.intakes = p.intakes?.map(summary); return p
+        }
+        switch frame {
+        case .event(let seq, .projectIntakes(let id, let intakes)):
+            return .event(seq: seq, .projectIntakes(project: id, intakes: intakes?.map(summary)))
+        case .event(let seq, .projectAdded(let p, let at)):
+            return .event(seq: seq, .projectAdded(project(p), at: at))
+        case .snapshot(let seq, var fleet, let reason, let epoch):
+            fleet.projects = fleet.projects.map(project)
+            return .snapshot(seq: seq, fleet: fleet, reason: reason, epoch: epoch)
+        case .intakeDetail(let cid, var detail?):
+            detail.summary = summary(detail.summary)
+            return .intakeDetail(cid: cid, detail)
+        case .intakeReview(let cid, var review):
+            review.execution = legacyExecution(review.execution)
+            return .intakeReview(cid: cid, review)
+        case .intakeTasks(let cid, var tasks):
+            tasks.review.execution = legacyExecution(tasks.review.execution)
+            return .intakeTasks(cid: cid, tasks)
+        default:
+            return frame
+        }
+    }
+
+    /// The `execution` value a peer without `executionStates` knows (`adapted`).
+    nonisolated static func legacyExecution(_ raw: String?) -> String? {
+        switch raw {
+        case IntakeDisplayStatus.Execution.starting.rawValue: IntakeDisplayStatus.Execution.executing.rawValue
+        case IntakeDisplayStatus.Execution.unstaffed.rawValue, IntakeDisplayStatus.Execution.stalled.rawValue,
+             IntakeDisplayStatus.Execution.waitingOnYou.rawValue:
+            IntakeDisplayStatus.Execution.blocked.rawValue
+        default: raw
+        }
+    }
+
     /// `hello` replies with the capability filter applied — a resume replay must not hand an
     /// older phone the event `broadcast(_:requiring:)` withholds live.
     nonisolated static func deliverable(_ frames: [ServerFrame], caps: Set<String>) -> [ServerFrame] {
         frames.filter { frame in
             guard case .event(_, let event) = frame, let needed = requiredCapability(for: event) else { return true }
             return caps.contains(needed)
-        }
+        }.map { adapted($0, caps: caps) }
     }
 
     /// Who a local client is, from its `hello`'s caller. A command a codex thread ran is

@@ -249,6 +249,38 @@ final class FleetBroadcastCapabilityTests: XCTestCase {
         XCTAssertFalse(oldDropped, "the old phone's socket must stay up")
         XCTAssertEqual(server.attachedCount, 2)
     }
+
+    /// Final review I2, live: one broadcast, each peer gets the execution values it knows.
+    func testABroadcastIsAdaptedToEachPeer() async throws {
+        let attached = expectation(description: "both attached")
+        attached.expectedFulfillmentCount = 2
+        server.onHello = { _, _ in attached.fulfill(); return [] }
+        let port = try await server.start(keys: [key], port: nil)
+        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
+
+        var oldEvents: [FleetEvent] = [], newEvents: [FleetEvent] = []
+        let heard = expectation(description: "both heard it")
+        heard.expectedFulfillmentCount = 2
+        let old = FleetClient(key: key, deviceName: "old", caps: [FleetCapability.flightControl])
+        old.onFrame = { if case .event(_, let e) = $0 { oldEvents.append(e); heard.fulfill() } }
+        let new = FleetClient(key: key, deviceName: "new", caps: [FleetCapability.flightControl, FleetCapability.executionStates])
+        new.onFrame = { if case .event(_, let e) = $0 { newEvents.append(e); heard.fulfill() } }
+        clients = [old, new]
+        old.connect(to: endpoint, lastSeq: 0)
+        new.connect(to: endpoint, lastSeq: 0)
+        await fulfillment(of: [attached], timeout: 10)
+
+        let project = UUID(), id = UUID(), at = Date(timeIntervalSince1970: 0)
+        func intakes(_ execution: String) -> [WireIntakeSummary] {
+            [WireIntakeSummary(id: id, title: "t", state: "released", needsAttention: false, createdAt: at, execution: execution)]
+        }
+        let event = FleetEvent.projectIntakes(project: project, intakes: intakes("unstaffed"))
+        server.broadcast(.event(seq: 1, event), requiring: FleetCapability.flightControl, adapt: FleetService.adapted)
+        await fulfillment(of: [heard], timeout: 10)
+
+        XCTAssertEqual(newEvents, [event])
+        XCTAssertEqual(oldEvents, [.projectIntakes(project: project, intakes: intakes("blocked"))])
+    }
 }
 
 /// Every daemon answers and nothing is ever signalled — so a store's real intake runner
@@ -264,4 +296,66 @@ private final class LiveDaemonControl: DaemonControlling {
     func terminate(pid: pid_t, socketPath: String) {}
     func stop(_ id: UUID) {}
     func cont(_ id: UUID) {}
+}
+
+/// Final review I2: an older phone sends an `execution` value it does not know to a quiet "done"
+/// glyph. A peer without `FleetCapability.executionStates` gets `blocked` for Unstaffed, Stalled
+/// and Waiting on you, and `executing` for Starting; a peer with it gets the real value.
+final class IntakeExecutionCompatTests: XCTestCase {
+    private let old: Set<String> = [FleetCapability.flightControl, FleetCapability.swarm]
+    private let new: Set<String> = [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.executionStates]
+    private let project = UUID()
+
+    private func summary(_ execution: String?) -> WireIntakeSummary {
+        WireIntakeSummary(id: UUID(), title: "t", state: "released", needsAttention: false, createdAt: Date(timeIntervalSince1970: 0),
+                          execution: execution)
+    }
+
+    private func executions(_ frame: ServerFrame) -> [String?] {
+        switch frame {
+        case .event(_, .projectIntakes(_, let intakes)): return intakes?.map(\.execution) ?? []
+        case .event(_, .projectAdded(let p, _)): return p.intakes?.map(\.execution) ?? []
+        case .snapshot(_, let fleet, _, _): return fleet.projects.flatMap { $0.intakes?.map(\.execution) ?? [] }
+        case .intakeDetail(_, let detail?): return [detail.summary.execution]
+        case .intakeReview(_, let review): return [review.execution]
+        case .intakeTasks(_, let tasks): return [tasks.review.execution]
+        default: return []
+        }
+    }
+
+    private let values: [String?] = ["starting", "unstaffed", "stalled", "waitingOnYou", "waiting", "executing", "paused", nil]
+    private let mapped: [String?] = ["executing", "blocked", "blocked", "blocked", "waiting", "executing", "paused", nil]
+
+    func testAnOldPeerGetsTheMappedValuesInTheEvent() {
+        let frame = ServerFrame.event(seq: 3, .projectIntakes(project: project, intakes: values.map(summary)))
+        XCTAssertEqual(executions(FleetService.adapted(frame, caps: old)), mapped)
+        XCTAssertEqual(executions(FleetService.adapted(frame, caps: new)), values)
+        XCTAssertEqual(FleetService.adapted(frame, caps: new), frame)
+    }
+
+    func testTheReplayAndTheSnapshotAreMappedForAnOldPeer() {
+        let wire = WireProject(id: project, name: "p", path: "/p", intakes: values.map(summary))
+        let frames: [ServerFrame] = [
+            .snapshot(seq: 1, fleet: FleetSnapshot(projects: [wire]), reason: .initial),
+            .event(seq: 2, .projectAdded(wire, at: 0)),
+            .event(seq: 3, .projectIntakes(project: project, intakes: values.map(summary))),
+        ]
+        for frame in FleetService.deliverable(frames, caps: old) { XCTAssertEqual(executions(frame), mapped) }
+        for frame in FleetService.deliverable(frames, caps: new) { XCTAssertEqual(executions(frame), values) }
+    }
+
+    func testRepliesAreMappedForAnOldPeer() {
+        let review = WireReleaseReview(state: "released", summary: "s", canRelease: false, releaseButton: "b",
+                                       confirmation: "c", execution: "unstaffed")
+        let detail = WireIntakeDetail(etag: "e", project: project, summary: summary("starting"), intent: "i",
+                                      servedAt: Date(timeIntervalSince1970: 0))
+        let replies: [ServerFrame] = [.intakeReview(cid: 1, review), .intakeTasks(cid: 2, WireIntakeTasks(review: review)),
+                                      .intakeDetail(cid: 3, detail)]
+        XCTAssertEqual(replies.map { executions(FleetService.adapted($0, caps: old)) }, [["blocked"], ["blocked"], ["executing"]])
+        XCTAssertEqual(replies.map { FleetService.adapted($0, caps: new) }, replies)
+    }
+
+    func testThisBuildClaimsTheCapability() {
+        XCTAssertTrue(FleetCapability.supported.contains(FleetCapability.executionStates))
+    }
 }

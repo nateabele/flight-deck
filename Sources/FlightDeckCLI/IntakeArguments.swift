@@ -461,10 +461,12 @@ extension CLICommand {
     /// What this command claims in its `hello`. The Mac withholds `project.intakes` and
     /// `project.swarm` events from a peer that has not, and `intake wait` is driven by them; every
     /// other command claims nothing, so `tail` and the rest see the stream they always did.
+    /// `executionStates`: this build prints every intake `execution` value, so it gets them as they are.
     var advertisedCaps: [String] {
         switch self {
-        case .intake: [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths]
-        case .swarmControl, .swarm, .intakeTasks, .intakeEdit, .lifecycle: [FleetCapability.flightControl, FleetCapability.swarm]
+        case .intake: [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths, FleetCapability.executionStates]
+        case .swarmControl, .swarm, .intakeTasks, .intakeEdit, .lifecycle:
+            [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.executionStates]
         default: []
         }
     }

@@ -200,6 +200,12 @@ public enum FleetCapability {
     /// getting `project.swarm`, the list summed into one.
     public static let swarms = "swarms"
 
+    /// This peer knows the intake `execution` values Flight Control parallel intakes added:
+    /// `starting`, `unstaffed`, `stalled` and `waitingOnYou`. A peer without it is sent `blocked`
+    /// for the last three and `executing` for `starting` (`FleetService.adapted`): an older phone
+    /// draws a value it does not know as a quiet "done" checkmark.
+    public static let executionStates = "executionStates"
+
     /// This peer decodes `ServerFrame.caughtUp`, the frame that ends a resume's replay. A
     /// claim about decoding, like `flightControl`: the Mac sends it to no peer without this.
     public static let caughtUp = "caughtUp"
@@ -227,5 +233,5 @@ public enum FleetCapability {
     /// what is actually being advertised: a phone whose app forgot to install a log provider
     /// still answers, with `unhandled`, which is a refusal the Mac can print rather than a
     /// request that never comes back.
-    public static let supported = [logs, flightControl, swarm, swarms, caughtUp, cloud, hosts, namedPaths, moving]
+    public static let supported = [logs, flightControl, swarm, swarms, caughtUp, cloud, hosts, namedPaths, moving, executionStates]
 }
