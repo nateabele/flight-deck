@@ -771,7 +771,7 @@ final class IntakeService: ObservableObject {
 
     /// The one spelling of a project path this service stores and compares — exactly how
     /// `SessionStore` keys flywheel identities (`flywheelStandardizedKey`,
-    /// `bootFlywheelIdentityIfNeeded`). Without it `/p/` and `/p` are two projects, and a
+    /// `flywheelIdentity(forNewTabIn:)`). Without it `/p/` and `/p` are two projects, and a
     /// holder's session keyed by the standardized path is never found, so an invalidating
     /// change silently degrades to mail-only.
     static func projectKey(_ path: String) -> String {

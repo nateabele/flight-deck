@@ -45,7 +45,7 @@ struct Session: Identifiable, Equatable {
     /// follows the live cwd. Codex hands back a full path that does not move when the cwd
     /// changes, so there is nothing to derive and nothing to retarget.
     var transcriptPath: String?
-    /// The flywheel Agent-Mail identity this tab was booted with, or nil for a non-flywheel
+    /// The agent name this tab runs under in a Flight Control project, or nil for a non-flywheel
     /// session. In-memory; persisted via `SessionSnapshot.Entry.flywheelAgentName` (name only —
     /// `project` re-derives from `workingDirectory` on restore).
     var flywheelIdentity: FlywheelIdentity?

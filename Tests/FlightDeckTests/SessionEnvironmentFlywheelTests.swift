@@ -7,12 +7,12 @@ final class SessionEnvironmentFlywheelTests: XCTestCase {
         PreferencesStore(persistence: nil)
     }
 
-    func testIdentityAddsAgentNameVars() {
-        let env = makeStore().sessionEnvironment(
-            for: nil, flywheel: FlywheelIdentity(agentName: "BlueFalcon", project: "/tmp/p"))
+    func testOnlyAgentNameIsSet() {
+        let identity = FlywheelIdentity(agentName: "BlueFalcon", project: "/tmp/p")
+        XCTAssertEqual(identity.environment, ["AGENT_NAME": "BlueFalcon"])
+        let env = makeStore().sessionEnvironment(for: nil, flywheel: identity, inherited: [:])
         XCTAssertEqual(env["AGENT_NAME"], "BlueFalcon")
-        XCTAssertEqual(env["AGENT_MAIL_AGENT"], "BlueFalcon")
-        XCTAssertEqual(env["AGENT_MAIL_PROJECT"], "/tmp/p")
+        XCTAssertEqual(env.keys.filter { $0.hasPrefix("AGENT_MAIL") }, [])
     }
 
     func testNoIdentityLeavesEnvUnchanged() {

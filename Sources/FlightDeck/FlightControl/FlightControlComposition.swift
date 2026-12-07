@@ -17,7 +17,7 @@ enum FlightControlComposition {
         install(on: store, preferences: preferences, usage: usage,
                 // The store's tool paths, not PATH's: under the Debug fixture backend `br`/`am`
                 // are its stubs, and a hand-off must not reach the real ones.
-                commands: BrAmHandoffCommands(brPath: store.flywheelTools.br, amPath: store.flywheelTools.am),
+                commands: BrAmHandoffCommands(tools: store.flywheelTools),
                 logURL: StoreHandoffHost.defaultLogURL, allocator: usage.ledger, now: Date.init)
     }
 

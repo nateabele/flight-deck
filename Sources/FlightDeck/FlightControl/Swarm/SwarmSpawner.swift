@@ -124,7 +124,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     }
 
     /// `createAgent`, plus the tab it opened whether or not that tab is usable — the contract
-    /// spawn must close a tab it opened and cannot use (no Agent Mail identity).
+    /// spawn must close a tab it opened and cannot use (no agent name).
     private func createReportingTab(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async
         -> (result: Result<SessionRef, SpawnError>, tab: UUID?) {
         // A block can name any `AgentID`, but a spawn opens a TAB: an agent whose adapter cannot
@@ -140,7 +140,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             // that draft's id back as a success; the tab has to actually exist.
             guard exists(id) else { return (.failure(.launchFailed("the tab was refused")), nil) }
             guard let name = identity(id)?.agentName else {
-                return (.failure(.launchFailed("no Agent Mail identity — is Flight Control on for this project?")), id)
+                return (.failure(.launchFailed("the tab has no agent name. Is Flight Control on for this project?")), id)
             }
             rename(id, name)
             return (.success(SessionRef(id: id, agentName: name)), id)

@@ -511,7 +511,7 @@ final class PreferencesStore: ObservableObject {
     /// variable's name, so this is the same expression that default evaluates.
     ///
     /// `flywheel`, if present, is applied last, after everything above — a session running
-    /// under a flywheel identity must see its own `AGENT_NAME`/`AGENT_MAIL_*` regardless of
+    /// under a flywheel identity must see its own `AGENT_NAME` regardless of
     /// what the account or shell prefs set.
     ///
     /// **This is not the whole launch environment, and nothing agent-specific belongs here.**

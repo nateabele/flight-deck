@@ -21,6 +21,8 @@ struct FlywheelReadCommands {
         self.brPath = brPath
     }
 
+    init(tools: FlywheelToolPaths) { self.init(amPath: tools.am, brPath: tools.br) }
+
     struct RawAgent: Decodable, Equatable { let name: String }
     struct RawBead: Decodable, Equatable {
         let id: String; let title: String; let status: String; let assignee: String?

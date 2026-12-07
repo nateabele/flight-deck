@@ -2799,19 +2799,18 @@ final class SessionStore: ObservableObject {
     /// that instance.
     private let daemonControl: DaemonControlling
 
-    /// Boots the Agent-Mail identity a flywheel-enabled project's spawned agent runs as. Real
-    /// by default; a test injects `FlywheelCoordinator(runner: <fake>)` the same way `reaper`
-    /// and `daemon` above are overridden. See `bootFlywheelIdentityIfNeeded`.
-    private let flywheelCoordinator: FlywheelCoordinator
+    /// Every agent name given out this run, and every one the last run saved: a name is never
+    /// reused, even once its tab has closed. See `flywheelIdentity(forNewTabIn:)`.
+    private var agentNamesThisRun: Set<String> = []
 
     /// Runs the one-time per-repo flywheel setup (guard + beads-sync hook) that
     /// `enableFlywheel(for:)` performs before flipping `ProjectSettings.flywheelEnabled`.
-    /// Injected the same defaulted way `flywheelCoordinator` above is, so a test can hand it
+    /// Injected the same defaulted way `daemon` above is, so a test can hand it
     /// `FlywheelSetup(runner: <fake>)`.
     private let flywheelSetup: FlywheelSetup
 
     /// The `am`/`br` reader `observeService` shells out through. Injected the same defaulted
-    /// way `flywheelCoordinator`/`flywheelSetup` above are, so a `SessionStore`-level test can
+    /// way `flywheelSetup` above is, so a `SessionStore`-level test can
     /// hand it `FlywheelReadCommands(runner: <fake>)` and assert on argv without spawning real
     /// `am`/`br` — see `ObserveServiceWiringTests`.
     private let flywheelObserveReads: FlywheelReadCommands
@@ -2819,7 +2818,7 @@ final class SessionStore: ObservableObject {
     /// Detection results from `FlywheelProjectProbe`, cached at the moment a project is first
     /// added (`insertSession`'s new-repo branch) and consulted by `flywheelSuggestion(for:)` to
     /// drive the opt-in menu item — never recomputed on the spawn hot path. Keyed by the same
-    /// standardized path `PreferencesStore.key(_:)`/`bootFlywheelIdentityIfNeeded` use, so a
+    /// standardized path `PreferencesStore.key(_:)`/`flywheelIdentity(forNewTabIn:)` use, so a
     /// lookup by `repo.url` always agrees with how the entry was stored.
     private var flywheelSuggestions: [String: FlywheelStatus] = [:]
 
@@ -2910,7 +2909,7 @@ final class SessionStore: ObservableObject {
         let spawner = StoreSwarmSpawner.live(store: self)
         let service = SwarmService(
             store: SwarmStore(root: resolvedSwarmsRoot),
-            backend: BrSwarmBackend(runner: SystemFlywheelProcessRunner(), brPath: flywheelTools.br, amPath: flywheelTools.am),
+            backend: BrSwarmBackend(tools: flywheelTools),
             launcher: spawner, spawner: spawner, host: self, registry: routingCapabilities, clock: clock)
         useSwarmService(service)
         return service
@@ -3667,20 +3666,6 @@ final class SessionStore: ObservableObject {
         guard let surface = processRegistry.record(for: id, around: { provider?.makeSurface(config) })
         else { return nil }
         surfaces[id] = surface
-        // Best-effort lease/inbox refresh on wake, AFTER the surface exists: `am macros
-        // start-session -n <storedName>` is idempotent (Task 7a's boot already runs it once
-        // to mint the name), so re-running it here just renews the reservation a sleeping Mac
-        // let lapse. `try?` and an unawaited `Task` so a slow or failing `am` can never delay
-        // — or break — the tab actually appearing; `session.flywheelIdentity` is read from the
-        // stack-local capture rather than re-fetched, so a rename racing this has no effect on
-        // which name gets renewed.
-        if let flywheelIdentity = session.flywheelIdentity {
-            Task { [agent = session.agent, workingDirectory = session.workingDirectory] in
-                _ = try? await self.bootFlywheelIdentityIfNeeded(
-                    agent: agent, project: workingDirectory, name: flywheelIdentity.agentName
-                )
-            }
-        }
         // TEMPORARY DIAGNOSTIC INSTRUMENTATION — see `selectedSessionID`'s `didSet` above.
         // `SurfaceView.id` is the view's own identity, not the session it displays, so this is
         // the only way to join `SurfaceView`'s mouse-down logging back to a session.
@@ -4033,7 +4018,6 @@ final class SessionStore: ObservableObject {
         ),
         daemon: SessionDaemon = SessionDaemon(),
         daemonControl: DaemonControlling? = nil,
-        flywheelCoordinator: FlywheelCoordinator = FlywheelCoordinator(),
         flywheelSetup: FlywheelSetup = FlywheelSetup(),
         flywheelObserveReads: FlywheelReadCommands = FlywheelReadCommands(),
         intakesRoot: URL? = nil,
@@ -4049,7 +4033,6 @@ final class SessionStore: ObservableObject {
         self.reaper = reaper
         self.daemon = daemon
         self.daemonControl = daemonControl ?? PosixDaemonControl(daemon: daemon)
-        self.flywheelCoordinator = flywheelCoordinator
         self.flywheelSetup = flywheelSetup
         self.flywheelObserveReads = flywheelObserveReads
         // `PreferencesStore` publishes independently of this store, but `ProjectView` only
@@ -4142,9 +4125,8 @@ final class SessionStore: ObservableObject {
             persistence: persistence,
             preferences: preferences,
             daemon: daemon,
-            flywheelCoordinator: FlywheelCoordinator(amPath: flywheelTools.am),
-            flywheelSetup: FlywheelSetup(amPath: flywheelTools.am, brPath: flywheelTools.br),
-            flywheelObserveReads: FlywheelReadCommands(amPath: flywheelTools.am, brPath: flywheelTools.br),
+            flywheelSetup: FlywheelSetup(tools: flywheelTools),
+            flywheelObserveReads: FlywheelReadCommands(tools: flywheelTools),
             intakesRoot: intakesRoot,
             flywheelTools: flywheelTools,
             swarmsRoot: swarmsRoot
@@ -4297,11 +4279,9 @@ final class SessionStore: ObservableObject {
     ///   `select(_:selecting:)`.
     /// - Parameter transcriptDirectory: where the agent runs when that is not the project, a
     ///   worktree made for this tab. The tab stays filed under `url`; see `Session.transcriptDirectory`.
-    /// - Parameter flywheelIdentity: the Agent-Mail identity this tab was already booted under,
-    ///   or nil for every non-flywheel caller (the default, and ~140 existing call sites).
-    ///   `createSession`'s claude branch is the only caller that ever passes non-nil — see
-    ///   `bootFlywheelIdentityIfNeeded`, which must run and succeed BEFORE this is called, since
-    ///   `newSession` itself has no `async` to boot one with.
+    /// - Parameter flywheelIdentity: the agent name this tab runs under, or nil for every
+    ///   non-flywheel caller (the default, and ~140 existing call sites). `createSession`'s claude
+    ///   branch is the only caller that ever passes non-nil: see `flywheelIdentity(forNewTabIn:)`.
     @discardableResult
     func newSession(
         in url: URL, at index: Int? = nil, account explicit: UUID? = nil,
@@ -4430,26 +4410,12 @@ final class SessionStore: ObservableObject {
         }
         // An agent that mints its own conversation id has nothing to negotiate, so it takes
         // the synchronous path and never touches anything this method builds below.
-        //
-        // Flywheel identity is booted here, before `newSession`, rather than inside it: booting
-        // is `async` and fallible, and `newSession` must stay neither — see its own doc comment.
-        // A non-flywheel project (the common case) sees `bootFlywheelIdentityIfNeeded` return
-        // nil immediately, so this branch's behaviour — and its await point — is unchanged from
-        // before Task 7a for every project that has not opted in.
         guard agent.negotiatesIdentity else {
             // `prepare` is never called on this path, so an agent whose skills and orientation
             // are files in its home gets them here, before its tab launches. Bounded, never fails.
             await AgentOrientation.installForLaunch(
                 agent: agent, home: resolution.account?.home ?? agent.builtInHome)
-            let identity: FlywheelIdentity?
-            do {
-                identity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
-            } catch {
-                let failure = launchError(from: error, agent: agent)
-                launchFailureReporter.report(failure)
-                return .failure(failure)
-            }
-            // The boot above can take seconds, and the display can sleep while it runs. Woken
+            // The install above is awaited, and the display can sleep while it runs. Woken
             // here, awaited, because `newSession` can only wake it by blocking this actor, and
             // a blocked actor does not see the wake (`DisplayWaker`). A wake that fails is
             // `newSession`'s to report.
@@ -4459,7 +4425,8 @@ final class SessionStore: ObservableObject {
             leaseHandedOff = true
             let created = newSession(
                 in: url, at: index, account: explicit, selecting: selecting,
-                flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution,
+                flywheelIdentity: flywheelIdentity(forNewTabIn: directory), overrides: overrides,
+                agent: agent, resolved: resolution,
                 transcriptDirectory: transcriptDirectory
             )
             // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
@@ -4528,19 +4495,6 @@ final class SessionStore: ObservableObject {
             return .failure(failure)
         }
 
-        // Booted after `prepare` succeeds rather than before: a codex thread that never got
-        // named is already refused above, and booting an Agent-Mail identity for a creation
-        // that was about to fail anyway would mint an identity nobody ever uses. `CodexAdapter`
-        // itself stays unaware of flywheel entirely — see the module doc comment.
-        let fwIdentity: FlywheelIdentity?
-        do {
-            fwIdentity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
-        } catch {
-            let failure = launchError(from: error, agent: agent)
-            launchFailureReporter.report(failure)
-            return .failure(failure)
-        }
-
         // Rebuilt rather than mutated so the tab is pinned to what codex actually named,
         // including the rollout path it reported. `id` is carried over so the title minted
         // above still belongs to this tab.
@@ -4555,7 +4509,7 @@ final class SessionStore: ObservableObject {
             // app-server was started for, or its next lookup keys a different instance.
             accountID: draft.accountID,
             transcriptPath: binding.transcriptURL?.path,
-            flywheelIdentity: fwIdentity
+            flywheelIdentity: flywheelIdentity(forNewTabIn: directory)
         )
         session.launchOverrides = Self.kept(overrides)
         // One of the three places a codex pin is first established — see
@@ -4564,7 +4518,7 @@ final class SessionStore: ObservableObject {
         // neighbours even after the tab is closed.
         if agent == .codex { codexThreadsEverPinned.insert(binding.conversationID) }
         let adapter = adapter(for: instance)
-        // `prepare` and the boot above can take seconds, and the display can sleep while they run.
+        // `prepare` above can take seconds, and the display can sleep while it runs.
         _ = await awaitTerminalCreatable()
         addSession(
             session,
@@ -4578,75 +4532,39 @@ final class SessionStore: ObservableObject {
         return .success(session.id)
     }
 
-    /// How long `bootFlywheelIdentityIfNeeded` waits for `am macros start-session` before
-    /// giving up, not counting its wait for a turn in `AgentMailBootQueue`. A generous budget — `am` shells out to its own store on first run.
+    /// The name a new tab's agent runs under in a Flight Control project; nil when it is off.
     ///
-    /// This is a real wall-clock bound, including against a truly hung `am`: the race below
-    /// cancels the boot child task on timeout, and `SystemFlywheelProcessRunner.run` is
-    /// cancellation-aware (`withTaskCancellationHandler` calls `process.terminate()`), so a
-    /// blocked `readDataToEndOfFile()`/`waitUntilExit()` pair is interrupted promptly instead of
-    /// waiting the child out. The spawn also runs off the main actor (`group.addTask`'s child
-    /// tasks are unstructured, not main-actor-isolated), so neither a slow nor a hung `am`
-    /// freezes the UI, and flywheel is opt-in per project, so this is scoped to projects that
-    /// turned it on.
-    static let flywheelBootTimeout: TimeInterval = 20
-
-    /// Thrown by `bootFlywheelIdentityIfNeeded` once `am` finishes after `flywheelBootTimeout`
-    /// has already elapsed (see that property's doc comment for why this is a failure
-    /// classification, not an early return). Surfaces through `launchError(from:)`'s default
-    /// branch exactly like any other boot failure — this file never special-cases it.
-    private struct FlywheelBootTimedOut: LocalizedError {
-        var errorDescription: String? {
-            "Agent-Mail's `am` did not respond within \(Int(SessionStore.flywheelBootTimeout))s."
-        }
+    /// Synchronous, and recorded before it returns, so tabs started together get different names
+    /// without waiting for each other.
+    func flywheelIdentity(forNewTabIn project: String) -> FlywheelIdentity? {
+        guard preferences?.projectSettings(project).flywheelEnabled == true else { return nil }
+        // The project as `PreferencesStore.key(_:)` spells it, which every lookup by project uses.
+        let key = Self.flywheelStandardizedKey(project)
+        var rng = SystemRandomNumberGenerator()
+        let name = AgentNames.pick(taken: takenAgentNames(project: key), using: &rng)
+        agentNamesThisRun.insert(name)
+        return FlywheelIdentity(agentName: name, project: key)
     }
 
-    /// Boots an Agent-Mail identity for a flywheel project, else returns nil (non-flywheel).
-    /// Throws surface to the caller, which reports via `launchFailureReporter` and refuses the
-    /// tab — see both `createSession` branches above.
-    ///
-    /// Raced against `flywheelBootTimeout` with a `withThrowingTaskGroup`, the same shape
-    /// `CodexAdapter.read` uses for its own app-server round trip — see that property's doc
-    /// comment for how `group.cancelAll()` on timeout reaches all the way into a hung `am` via
-    /// `SystemFlywheelProcessRunner.run`'s cancellation handling.
-    func bootFlywheelIdentityIfNeeded(
-        agent: AgentID, project: String, name: String? = nil
-    ) async throws -> FlywheelIdentity? {
-        guard preferences?.projectSettings(project).flywheelEnabled == true else { return nil }
-        // Matches `PreferencesStore.key(_:)`'s standardization, so the project string `am`
-        // records agrees with the one every project-settings lookup keys on.
-        let key = URL(fileURLWithPath: project, isDirectory: true).standardizedFileURL.path
-        // `am` only records this string; it does not validate it against either agent's real
-        // model catalog, so a non-empty placeholder for "no model configured" is fine — the
-        // canonical claude flag when set, else `"claude"`; codex's typed option when set, else
-        // `"codex"`.
-        let model: String
-        switch options(for: agent, project: project) {
-        case .claude(let flags):
-            if case .value(let value)? = flags.values["--model"] { model = value } else { model = "claude" }
-        case .codex(let codexOptions):
-            model = codexOptions.model ?? "codex"
-        case .grok(let grokOptions): model = grokOptions.model ?? "grok"
-        case .gemini(let geminiOptions): model = GeminiAdapter.model(for: geminiOptions)
-        case .opencode(let openCodeOptions): model = openCodeOptions.model ?? "opencode"
+    /// Every agent name something still goes by. A name in here given to a second agent would make
+    /// a dead agent's in-progress task look live.
+    private func takenAgentNames(project: String) -> Set<String> {
+        let tabs = repos.flatMap(\.sessions) + recentlyClosedSessions.map(\.session)
+        var taken = agentNamesThisRun.union(tabs.compactMap(\.flywheelIdentity?.agentName))
+        // Stopped swarms' too: their agents keep their claims. `restoreSwarmsIfPresent` builds the
+        // service at launch when there are any, so an unbuilt one has none.
+        taken.formUnion((swarmServiceStorage?.allRecords ?? []).flatMap(\.agents).map(\.agentName))
+        // Whoever holds one of the project's tasks, its tab long gone or not. The graph is every
+        // task, but only a project with a released intake has one; Observe reads the in-progress
+        // ones of every project. The forward is set once the intake service is built, and one not
+        // built has read no graph.
+        if intakeChangeForward != nil, let graph = intakeService.projectGraph(project) {
+            taken.formUnion(graph.beads.values.compactMap(\.assignee))
         }
-        let coordinator = flywheelCoordinator
-        let program = FlywheelProgram.rawValue(for: agent)
-        let seconds = Self.flywheelBootTimeout
-        return try await AgentMailBootQueue.shared.inTurn {
-            try await withThrowingTaskGroup(of: FlywheelIdentity.self) { group in
-                group.addTask {
-                    try await coordinator.boot(project: key, program: program, model: model, name: name)
-                }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                    throw FlywheelBootTimedOut()
-                }
-                defer { group.cancelAll() }
-                guard let first = try await group.next() else { throw FlywheelBootTimedOut() }
-                return first
-            }
+        if let observed = observeService.projection(forProject: project) {
+            taken.formUnion(observed.beadsByID.values.compactMap(\.assignee))
         }
+        return taken
     }
 
     /// Matches `PreferencesStore.key(_:)`'s standardization exactly (not
@@ -4697,7 +4615,7 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func turnOffFlightControl(project path: String) async -> FlightControlOff.Report {
         let backend: SwarmBackend = swarmServiceStorage?.backend
-            ?? BrSwarmBackend(runner: SystemFlywheelProcessRunner(), brPath: flywheelTools.br, amPath: flywheelTools.am)
+            ?? BrSwarmBackend(tools: flywheelTools)
         let off = FlightControlOff(
             swarm: swarmServiceStorage, backend: backend,
             agents: { [weak self] in self?.flywheelAgents(inProject: $0) ?? [] },
@@ -4713,8 +4631,7 @@ final class SessionStore: ObservableObject {
 
     /// Spec §9 "Remove from repo…": undoes the guard, hook and AGENTS.md section; never `.beads`.
     func removeFlightControl(from repo: URL) async -> [String] {
-        await FlightControlRepoRemoval(runner: SystemFlywheelProcessRunner(), amPath: flywheelTools.am,
-                                       brPath: flywheelTools.br).remove(repo: repo)
+        await FlightControlRepoRemoval(tools: flywheelTools).remove(repo: repo)
     }
 
     /// The "Set Up Flight Control…" menu action's target — `enableFlywheel`'s sibling for a project
@@ -5240,8 +5157,7 @@ final class SessionStore: ObservableObject {
     /// they already boot an identity and need no change here.
     ///
     /// A flywheel-enabled project (`ProjectSettings.flywheelEnabled == true`) is rerouted to
-    /// `createSession(agent: .claude, ...)` — the same boot-then-stamp path `createSession`'s
-    /// own claude branch already gives every OTHER claude tab (Task 7a) — so a synchronously
+    /// `createSession(agent: .claude, ...)`, which names the tab's agent, so a synchronously
     /// created tab gets `AGENT_NAME` too, instead of being the one claude tab a flywheel
     /// project's pre-commit guard cannot identify. Every other project takes the exact
     /// existing synchronous `newSession(in:)` call, unchanged.
@@ -5250,7 +5166,7 @@ final class SessionStore: ObservableObject {
     /// stays synchronous — matching every caller above, none of which can afford to await
     /// (`newSessionBelowActive`'s own ⌘N heritage cannot suddenly block; `addProject` backs a
     /// `dropDestination` closure that must answer immediately) — so the `Task` below files the
-    /// tab once `bootFlywheelIdentityIfNeeded` returns, and this returns before that happens.
+    /// tab once `createSession` gets to it, and this returns before that happens.
     /// The `Session` handed back for that branch is the same un-inserted draft convention
     /// `newSession(in:)` itself uses on a refusal (see its own doc comment): nothing is in
     /// `repos` yet, so a caller that only checks non-nil (`acceptDroppedURLs`'s
@@ -5577,6 +5493,8 @@ final class SessionStore: ObservableObject {
         // Before anything reconciles: the restore's own pin pass must already know every thread
         // a tab held last run, closed tabs' included.
         codexThreadsEverPinned.formUnion(snapshot.codexThreadsEverPinned ?? [])
+        // Every saved tab's, one whose folder has gone included: its agent may still hold a task.
+        agentNamesThisRun.formUnion(snapshot.sessions.compactMap(\.flywheelAgentName))
 
         // Above the emptiness guard on purpose. That guard returns early when the last run ended
         // with every session closed, and `SessionStore.init` answers a false return by calling
@@ -8142,7 +8060,7 @@ final class SessionStore: ObservableObject {
     /// whatever is on screen. See `select(_:selecting:)`.
     ///
     /// Waits for the launch and returns its real result: the new tab's id, or why it failed.
-    /// `newClaudeTab` cannot be used here. In an Agent Mail project it starts the launch in a
+    /// `newClaudeTab` cannot be used here. In a Flight Control project it starts the launch in a
     /// background task and returns a placeholder at once, so a caller that checks the
     /// placeholder reports `launch_failed` for every launch there, including the ones that
     /// open a tab a moment later. A refusal that gives no reason has a nil `error`.

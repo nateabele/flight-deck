@@ -115,3 +115,8 @@ struct FlightControlRepoRemoval {
         return start.lowerBound..<afterNewline
     }
 }
+
+// In an extension, so the struct keeps its memberwise init.
+extension FlightControlRepoRemoval {
+    init(tools: FlywheelToolPaths) { self.init(runner: SystemFlywheelProcessRunner(), amPath: tools.am, brPath: tools.br) }
+}

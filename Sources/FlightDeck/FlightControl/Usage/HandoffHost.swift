@@ -92,6 +92,11 @@ struct BrAmHandoffCommands {
     }
 }
 
+// In an extension, so the struct keeps its memberwise init.
+extension BrAmHandoffCommands {
+    init(tools: FlywheelToolPaths) { self.init(brPath: tools.br, amPath: tools.am) }
+}
+
 /// The production host. The parts only the swarm knows — a task's
 /// kind for spill, the catalogs, an agent's reservations, marking the old tab "handed off →",
 /// where the swarm log lives — are hooks `FlightControlGraph.attach` sets; their defaults are the

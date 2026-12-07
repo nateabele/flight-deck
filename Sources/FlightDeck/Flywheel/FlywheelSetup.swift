@@ -21,6 +21,8 @@ struct FlywheelSetup {
         self.brPath = brPath
     }
 
+    init(tools: FlywheelToolPaths) { self.init(amPath: tools.am, brPath: tools.br) }
+
     /// Runs only the missing steps (idempotent via `FlywheelProjectProbe`). Returns the
     /// human-readable list of steps actually performed (for the confirm UI / logging).
     @discardableResult

@@ -60,7 +60,7 @@ struct SessionSnapshot: Codable, Equatable {
         var accountID: UUID?
         /// An absolute transcript path reported by the agent, mirroring `Session.transcriptPath`.
         var transcriptPath: String?
-        /// The flywheel Agent-Mail agent name this tab was booted with, mirroring
+        /// The agent name this tab runs under in a Flight Control project, mirroring
         /// `Session.flywheelIdentity?.agentName`. Absent means non-flywheel. Optional for the same
         /// load-bearing reason as the fields above: synthesized `Codable` decodes an optional with
         /// `decodeIfPresent`, so every existing `sessions.json` still decodes.

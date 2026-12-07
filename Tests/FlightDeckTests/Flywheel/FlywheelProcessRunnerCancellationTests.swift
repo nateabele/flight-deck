@@ -3,7 +3,7 @@ import XCTest
 
 /// Proves `SystemFlywheelProcessRunner.run` is cancellation-aware: a genuinely hung child
 /// process (`sleep 30`) must not wedge the caller past the enclosing `Task`'s cancellation,
-/// the way `SessionStore.bootFlywheelIdentityIfNeeded`'s timeout race cancels its boot child.
+/// the way a timeout race cancels its child.
 /// Without `withTaskCancellationHandler` terminating the process, this test would block for
 /// the full 30s (or hang the suite, since nothing else reaps the child).
 final class FlywheelProcessRunnerCancellationTests: XCTestCase {

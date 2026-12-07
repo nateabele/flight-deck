@@ -34,14 +34,6 @@ final class FlywheelCoordinatorTests: XCTestCase {
         XCTAssertEqual(argv.suffix(3), ["-n", "BlueFalcon", "--json"])
     }
 
-    func testEnvironmentDelta() {
-        let env = FlywheelIdentity(agentName: "RedOtter", project: "/tmp/p").environment
-        XCTAssertEqual(env["AGENT_NAME"], "RedOtter")
-        XCTAssertEqual(env["AGENT_MAIL_AGENT"], "RedOtter")
-        XCTAssertEqual(env["AGENT_MAIL_PROJECT"], "/tmp/p")
-        XCTAssertEqual(env.count, 3)
-    }
-
     func testProgramMapping() {
         XCTAssertEqual(FlywheelProgram.rawValue(for: .claude), "claude-code")
         XCTAssertEqual(FlywheelProgram.rawValue(for: .codex), "codex-cli")

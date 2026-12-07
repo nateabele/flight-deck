@@ -45,6 +45,10 @@ final class BrSwarmBackend: SwarmBackend {
         self.runner = runner; self.brPath = brPath; self.amPath = amPath; self.gitPath = gitPath
     }
 
+    convenience init(tools: FlywheelToolPaths) {
+        self.init(runner: SystemFlywheelProcessRunner(), brPath: tools.br, amPath: tools.am)
+    }
+
     private func run(_ exe: String, _ args: [String], _ project: URL) async -> (stdout: String, exitCode: Int32)? {
         try? await runner.run(exe, args, cwd: project.path)
     }
