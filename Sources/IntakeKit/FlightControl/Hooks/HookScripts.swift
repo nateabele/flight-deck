@@ -20,18 +20,25 @@ public enum HookScripts {
 
     static let guardPath = "hooks.d/pre-commit/50-flight-deck-guard"
     private static let runnerMark = "# Flight Deck's hook runner."
+    private static let dispatcherMark = "# Flight Deck's hook dispatcher"
 
-    /// A runner of any version: it is replaced, never kept as the user's own hook.
-    static func isRunner(_ data: Data) -> Bool {
-        data.starts(with: Data("#!/bin/sh\n\(runnerMark)".utf8))
+    /// Exactly the runner. A hook that only starts like it is the user's: calling that ours would
+    /// replace it. If this text ever changes, accept the old text here too.
+    static func isRunner(_ data: Data) -> Bool { data == runner }
+
+    /// A dispatcher of any version, by its first comment. Anything else in Flight Deck's folder was put
+    /// there by another tool that asked git where hooks go.
+    static func isDispatcher(_ data: Data) -> Bool {
+        data.starts(with: Data("#!/bin/sh\n\(dispatcherMark)".utf8))
     }
 
     /// The same text for every hook; it takes the hook's name from its own.
     ///
     /// - `names` is listed in C order, in a subshell, so no script sees a changed locale.
     /// - Remove can take this runner out while it waits on a script. It puts the hook that was
-    ///   `.orig` where this runner was, so a vanished `.orig` is found at `$0`. Skipping it instead
-    ///   would let a commit through unchecked.
+    ///   `.orig` where this runner was, then deletes `.orig`. So at the end, if this file is no longer
+    ///   the runner, it is the hook, and it has not run. An `.orig` that went any other way fails:
+    ///   skipping it would let a commit through unchecked.
     public static let runner = Data("""
     #!/bin/sh
     \(runnerMark) It runs each script in hooks.d/<hook>, in name order,
@@ -44,6 +51,15 @@ public enum HookScripts {
     orig=$dir/$hook.orig
 
     can_run() { [ -f "$1" ] && [ -x "$1" ]; }
+    still_here() {
+      { IFS= read -r line && IFS= read -r line; } 2>/dev/null <"$0" || return 1
+      case $line in
+      "\(runnerMark)"*) return 0 ;;
+      esac
+      return 1
+    }
+    had=
+    if can_run "$orig"; then had=1; fi
 
     input=
     case $hook in
@@ -61,8 +77,6 @@ public enum HookScripts {
       if [ -n "$input" ]; then "$@" <"$input"; else "$@"; fi
     }
 
-    had=
-    if can_run "$orig"; then had=1; fi
     names=$(
       LC_ALL=C
       export LC_ALL
@@ -80,9 +94,16 @@ public enum HookScripts {
     done
 
     if can_run "$orig"; then
-      run "$orig" "$@" || exit $?
-    elif [ -n "$had" ]; then
-      run "$0" "$@" || exit $?
+      run "$orig" "$@"
+      exit $?
+    fi
+    if ! still_here && can_run "$0"; then
+      run "$0" "$@"
+      exit $?
+    fi
+    if [ -n "$had" ]; then
+      echo "Flight Deck: the git hooks changed while they were running. Try again." >&2
+      exit 1
     fi
     exit 0
 
@@ -109,24 +130,36 @@ public enum HookScripts {
 
     /// Runs `<original>/<hook>` just as git would have, and for pre-commit the guard first.
     /// `original` is written into the script, not read when it runs: Remove may come in between.
+    ///
+    /// A relative `original` is relative to the checkout the hook runs in, with one exception. When
+    /// `git worktree add` runs post-checkout, the hook starts in the new worktree, but git takes it
+    /// from the checkout that the command ran in. That one is not known here, so it is the main
+    /// checkout's. Only `worktree add` gives an all-zero first argument with no `GIT_DIR`.
     public static func dispatcher(_ hook: String, original: String) -> Data {
-        let guardLines = hook != "pre-commit" ? "" : """
-        guard=${0%/*}/\(guardPath)
-        if [ -f "$guard" ] && [ -x "$guard" ]; then
-          "$guard" || exit $?
-        fi
-
-        """
-        return Data("""
-        #!/bin/sh
-        # Flight Deck's hook dispatcher: passes \(hook) to the repository's own hooks folder.
-        \(guardLines)hook=\(quoted(original))/\(hook)
-        if [ -f "$hook" ] && [ -x "$hook" ]; then
-          exec "$hook" "$@"
-        fi
-        exit 0
-
-        """.utf8)
+        var lines = ["#!/bin/sh", "\(dispatcherMark): passes \(hook) to the repository's own hooks folder."]
+        if hook == "pre-commit" {
+            lines += [
+                "guard=${0%/*}/\(guardPath)",
+                #"if [ -f "$guard" ] && [ -x "$guard" ]; then"#,
+                #"  "$guard" || exit $?"#,
+                "fi",
+            ]
+        }
+        lines.append("hook=\(quoted(original))/\(hook)")
+        if hook == "post-checkout", !original.hasPrefix("/") {
+            lines += [
+                #"case "${GIT_DIR:-}${1:-x}" in"#,
+                "*[!0]*) ;;",
+                "*)",
+                "  main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)",
+                #"  main=${main%/.git}/$hook"#,
+                #"  if [ -f "$main" ] && [ -x "$main" ]; then hook=$main; fi"#,
+                "  ;;",
+                "esac",
+            ]
+        }
+        lines += [#"if [ -f "$hook" ] && [ -x "$hook" ]; then"#, #"  exec "$hook" "$@""#, "fi", "exit 0", ""]
+        return Data(lines.joined(separator: "\n").utf8)
     }
 
     /// `s` as one sh word.
