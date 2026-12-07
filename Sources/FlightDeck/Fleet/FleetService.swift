@@ -1292,6 +1292,11 @@ final class FleetService: ObservableObject {
                 return reply(.err(cid: cid, code: "no_flight_control"))
             }
             reply(.swarmWhy(cid: cid, swarmWhy(task: task, project: path)))
+        case .lock:
+            // Local only: a phone has no hooks and no locks to ask for. The locks themselves come
+            // with the lock table; until then the question is answered, and refused.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            reply(.err(cid: cid, code: "not_implemented"))
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.

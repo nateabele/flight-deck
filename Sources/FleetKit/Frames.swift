@@ -1379,6 +1379,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.swarmWhy`. Unsequenced, like `swarmOptions`, and sent only to
     /// the local CLI that asked.
     case swarmWhy(cid: Int, WireSwarmWhy)
+    /// The reply to `FleetRequest.lock`. Unsequenced, like `swarmWhy`, and sent only to the local
+    /// caller that asked.
+    case lock(cid: Int, WireLockReply)
     /// The reply to `FleetRequest.slashCommands`: the commands tab's agent takes, for the
     /// phone composer's completion list. Unsequenced, like `page`.
     case slashCommands(cid: Int, [WireSlashCommand])
@@ -1392,7 +1395,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, tasks, moved, worktree, swarmOptions, archived, commands
-        case path, swarmWhy
+        case path, swarmWhy, lock
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1407,6 +1410,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case sessionWorktree
         case swarmOptions
         case swarmWhy
+        case lock
         case slashCommands
         case imageSaved
     }
@@ -1598,6 +1602,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.swarmWhy, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(why, forKey: .swarmWhy)
+        case .lock(let cid, let reply):
+            try c.encode(Tag.lock, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(reply, forKey: .lock)
         case .slashCommands(let cid, let commands):
             try c.encode(Tag.slashCommands, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1779,6 +1787,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .swarmWhy:
                 self = .swarmWhy(cid: try c.decode(Int.self, forKey: .cid),
                                  try c.decode(WireSwarmWhy.self, forKey: .swarmWhy))
+            case .lock:
+                self = .lock(cid: try c.decode(Int.self, forKey: .cid),
+                             try c.decode(WireLockReply.self, forKey: .lock))
             case .slashCommands:
                 self = .slashCommands(cid: try c.decode(Int.self, forKey: .cid),
                                       try c.decode([WireSlashCommand].self, forKey: .commands))
@@ -1821,7 +1832,7 @@ public extension ServerFrame {
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
-             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _):
+             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _):
             return cid
         }
     }
