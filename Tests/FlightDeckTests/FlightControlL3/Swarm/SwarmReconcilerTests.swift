@@ -295,6 +295,44 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertNotNil(r.live(a))
     }
 
+    /// Final review I1: a Run Ready Tasks swarm (no intake) runs beside intake swarms and must not
+    /// claim what a live released intake owns, even while that intake's own swarm cannot take it.
+    func testARunReadyTasksSwarmLeavesIntakeWorkToTheIntake() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1")
+        let a = r.release(["n1": "a1"])
+        // br's ready list has not caught up with the graph: A's swarm launches and parks.
+        await r.pass()
+        let parked = try XCTUnwrap(r.live(a))
+        XCTAssertTrue(r.service.pause(swarm: parked.id))
+        XCTAssertTrue(r.service.isOwnedByIntake(project: r.project, task: "a1"))
+        XCTAssertFalse(r.service.isOwnedByIntake(project: r.project, task: "x9"))
+
+        r.ready(["a1", "x9"])
+        let all = try XCTUnwrap(r.service.launch(project: r.project, cap: 3, poolCaps: [:], filter: .allReady))
+        await r.settle()
+        XCTAssertEqual(r.rig.backend.claims.map(\.task), ["x9"])
+        XCTAssertEqual(r.service.record(id: all.id)?.agents.compactMap(\.task), ["x9"])
+    }
+
+    /// Final review I1: a member another swarm holds (a Run Ready Tasks swarm claimed it before the
+    /// intake was released) is being worked on; the intake does not read Starting for ever.
+    func testAMemberAnotherSwarmWorksCountsAsActive() async throws {
+        let r = ReconcilerRig()
+        r.ready(["a1"])
+        _ = try XCTUnwrap(r.service.launch(project: r.project, cap: 3, poolCaps: [:], filter: .allReady))
+        await r.settle()
+        XCTAssertEqual(r.rig.backend.claims.map(\.task), ["a1"])
+        r.bead("a1", "in_progress")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        XCTAssertNil(r.live(a))
+        guard case .running = r.reconciler.why(task: "a1", project: r.project) else {
+            return XCTFail("a1 reads \(r.reconciler.why(task: "a1", project: r.project))")
+        }
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
+    }
+
     func testTimersSurviveARestart() async {
         let r = ReconcilerRig(withDependencies: false)
         let t0 = r.rig.now

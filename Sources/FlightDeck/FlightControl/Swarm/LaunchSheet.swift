@@ -209,7 +209,11 @@ final class LaunchSheetModel: ObservableObject {
         let kinds = (try? deps.kinds.kinds(project: projectURL)) ?? []
         let catalogs = await (deps.catalogs ?? { await self.registry.catalogs(enabled: Set(self.registry.agents)) })()
         agents = catalogs.order.filter { catalogs.byAgent[$0]?.enabled == true }
-        rows = tasks.filter { request.filter.admits($0.id) }
+        // Run Ready Tasks lists what its swarm would claim: work a live intake owns is the intake's.
+        rows = tasks.filter {
+            request.filter.admits($0.id)
+                && (request.filter.intakeID != nil || !service.isOwnedByIntake(project: request.project, task: $0.id))
+        }
             .map { route($0, router: router, kinds: kinds, catalogs: catalogs) }
         // Spec §3: a local pool (every slot has no account) defaults to its own slot count.
         for pool in pools where poolCaps[pool] == nil {

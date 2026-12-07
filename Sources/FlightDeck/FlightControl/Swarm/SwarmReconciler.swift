@@ -243,6 +243,9 @@ final class SwarmReconciler {
         next.orphanSince = next.orphanSince.filter { byProject[String($0.key.prefix { $0 != "|" })] != nil }
         refusals = refusals.filter { ids.contains($0.key) }
 
+        // What Run Ready Tasks must leave alone; a project not read this pass keeps its last plan's.
+        builtService?.setIntakeOwned(nextPlans.mapValues { $0.members.values.reduce(into: Set<String>()) { $0.formUnion($1) } })
+
         let changed = nextPlans != plans || next != timers || nextViews != views
         plans = nextPlans
         views = nextViews
@@ -334,6 +337,9 @@ final class SwarmReconciler {
             if health == .live { active.insert(task) } else if !handingOff(task) { stalled.insert(task) }
         }
         active.formUnion(holders.claimed.intersection(members))
+        // A member another swarm's agent works on (a Run Ready Tasks swarm that claimed it before
+        // the intake was released) is being worked on too.
+        active.formUnion(members.filter { if case .running = plan.why[$0] { true } else { false } })
         for task in holders.orphans.intersection(members) where !handingOff(task) {
             if let since = timers.orphanSince[project + "|" + task],
                at.timeIntervalSince(since) >= HonestStateTiming.idleHolderAfter { stalled.insert(task) }

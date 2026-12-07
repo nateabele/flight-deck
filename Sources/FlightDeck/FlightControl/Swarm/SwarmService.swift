@@ -107,6 +107,8 @@ final class SwarmService: ObservableObject {
     /// Project key → its open need beads, from the same read: the header's Needs popover lists them.
     private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
     private var controllers: [UUID: SwarmController] = [:]
+    /// Project key → the tasks its live released intakes own, as of the reconciler's last pass.
+    private var intakeOwned: [String: Set<String>] = [:]
     private var needsReconcile: Set<UUID> = []
     /// Restored swarms' restart reconciles still running, so `resumeRestored` resumes none early.
     private var reconciling: [UUID: Task<Void, Never>] = [:]
@@ -146,6 +148,21 @@ final class SwarmService: ObservableObject {
     func records(forProject path: String) -> [SwarmRecord] {
         let key = Self.key(path)
         return allRecords.filter { Self.key($0.project) == key }
+    }
+
+    /// Whether a live released intake owns `task` (its swarm's members, or what the reconciler's
+    /// last pass said the project's intakes own). A swarm with no intake leaves such a task to the
+    /// intake: Run Ready Tasks runs beside intake swarms and must not do their work.
+    func isOwnedByIntake(project path: String, task: String) -> Bool {
+        let key = Self.key(path)
+        if intakeOwned[key]?.contains(task) == true { return true }
+        return liveRecords(forProject: key).contains { $0.filter.intakeTasks?.contains(task) == true }
+    }
+
+    /// The reconciler's pass: project key → every task its live released intakes own
+    /// (`SwarmMembership`). Replaces the last pass's; a project not named owns nothing.
+    func setIntakeOwned(_ owned: [String: Set<String>]) {
+        intakeOwned = owned.filter { !$0.value.isEmpty }
     }
 
     func liveRecords(forProject path: String) -> [SwarmRecord] { records(forProject: path).filter { $0.state != .stopped } }
@@ -462,7 +479,8 @@ final class SwarmService: ObservableObject {
             deps: .init(backend: backend, launcher: launcher, host: WeakSwarmHost(host), makeRouter: deps.makeRouter, kinds: deps.kinds,
                         allocator: deps.allocator, capacity: deps.capacity,
                         catalogs: deps.catalogs ?? { await registry.catalogs(enabled: Set(registry.agents)) }, pools: deps.pools,
-                        inHandoff: { [weak self] task in self?.handoffTasks[key]?.contains(task) ?? false }),
+                        inHandoff: { [weak self] task in self?.handoffTasks[key]?.contains(task) ?? false },
+                        ownedByIntake: { [weak self] task in self?.isOwnedByIntake(project: key, task: task) ?? false }),
             now: now)
         // A rebuild orphans the old controller, which may still have launches in flight; only
         // the controller the service currently owns may write the record.

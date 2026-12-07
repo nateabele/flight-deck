@@ -23,6 +23,8 @@ final class SwarmController {
         /// open in br for a moment; it is not "back to open", not claimable, and its old agent's
         /// tab closing does not give it back.
         var inHandoff: (String) -> Bool = { _ in false }
+        /// Whether a live released intake owns this task. A swarm with no intake never claims one.
+        var ownedByIntake: (String) -> Bool = { _ in false }
     }
 
     enum LaunchPlan: Equatable {
@@ -158,7 +160,7 @@ final class SwarmController {
             .union(record.agents.compactMap(\.pendingClaim))
             .union(inFlightTasks)
         let candidates = SwarmPlanner.candidates(ready, filter: record.filter, excluding: taken)
-            .filter { !deps.inHandoff($0.id) }
+            .filter { !deps.inHandoff($0.id) && (record.filter.intakeID != nil || !deps.ownedByIntake($0.id)) }
         var waiting: [WaitingTask] = []
         var unroutable: [WaitingTask] = []
         for task in candidates {
