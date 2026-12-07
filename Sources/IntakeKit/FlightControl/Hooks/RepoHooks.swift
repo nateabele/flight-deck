@@ -3,17 +3,17 @@ import Foundation
 
 public enum HookError: Error, LocalizedError, Equatable {
     case notARepository
-    /// The hook's name: it and its `.orig` both exist, and the runner can keep only one.
-    case twoExistingHooks(String)
     case worktreeHooksPath
+    /// Something changed after the plan was made, so the rest of it was not done.
+    case changed(String)
     /// git or a file operation failed.
     case failed(String)
 
     public var errorDescription: String? {
         switch self {
         case .notARepository: "This folder is not in a git repository."
-        case .twoExistingHooks(let hook): "The git hooks folder has both \(hook) and \(hook).orig. Merge them into \(hook), then try again."
         case .worktreeHooksPath: "This worktree sets its own core.hooksPath. Unset it there, then try again."
+        case .changed(let what): "\(what) changed while Flight Deck was updating the git hooks. The rest was left for the next time."
         case .failed(let why): why
         }
     }
@@ -48,15 +48,9 @@ public struct RepoHooks: Sendable {
 
     // MARK: Reading
 
-    /// Throws when the hooks are in a state that Flight Deck must not change.
+    /// What is there. When it must not be changed, `problem` says why, the plan for it is a refusal, and
+    /// Remove can still take out what is Flight Deck's.
     public func facts() throws -> HookFacts {
-        let f = try read()
-        if f.hooksPathScope == "worktree" { throw HookError.worktreeHooksPath }
-        if let hook = f.hookWithNoRoom { throw HookError.twoExistingHooks(hook) }
-        return f
-    }
-
-    func read() throws -> HookFacts {
         guard let topPath = try line(["rev-parse", "--show-toplevel"], at: project),
               let common = try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project) else {
             throw HookError.notARepository
@@ -64,31 +58,58 @@ public struct RepoHooks: Sendable {
         let top = URL(fileURLWithPath: Self.resolved(topPath)), commonDir = URL(fileURLWithPath: Self.resolved(common))
         var f = HookFacts(commonDir: commonDir, hooksDir: commonDir.appendingPathComponent("hooks"), hooksPath: nil, hooksPathScope: nil,
                           tracked: [], files: [:], topLevel: top)
-        f.dispatcher = try readDispatcher(f.dispatcherDir)
+        let dir = f.dispatcherDir
+        for name in HookScripts.clientHooks + HookScripts.rareHooks + [HookScripts.guardPath, "original"] {
+            f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen)
+        }
 
-        // What git looks at now; and, if that is Flight Deck's folder, what it looked at before.
         let configured = try hooksPaths(at: top)
+        f.configured = configured.map { "\($0.scope) \($0.value)" }
         f.hooksPath = configured.last?.value
         f.hooksPathScope = configured.last?.scope
+        f.local = try localHooksPaths(commonDir)
+        if f.hooksPathScope == "worktree" { f.problem = .worktreeHooksPath }
+        if f.local.count > 1 { f.problem = .failed("core.hooksPath has several values in this repository's git config. Leave one, then try again.") }
+        if Self.resolved(dir.path) != dir.path { f.problem = .failed("\(dir.path) is a link. Delete it, then try again.") }
+
+        // The folder git looks at now; or, if that is Flight Deck's, the one it looked at before.
         var value = f.hooksPath
-        if let set = value, Self.resolved(try folder(set, top: top)) == f.dispatcherDir.path {
-            f.hooksPath = f.dispatcherDir.path
-            guard let original = f.dispatcher["original"] else {
-                throw HookError.failed("\(f.dispatcherDir.path)/original is missing, so the hooks folder it passes through to is not known.")
+        if f.ours {
+            f.previous = Planner.previous(f.dispatcher["original"]?.data)
+            if case .path(let path) = f.previous, try !isUsable(folder(path, top: top), top) { f.previous = nil }
+            if f.previous == nil {
+                f.problem = .failed("\(dir.path)/original does not name a hooks folder, so where the hooks were is not known. Set core.hooksPath to that folder, then try again.")
             }
-            value = original.isEmpty ? configured.last { $0.scope == "global" || $0.scope == "system" }?.value
-                                     : String(decoding: original, as: UTF8.self)
+        }
+        if let set = value, HookFacts.isOurs(set) {
+            if Self.resolved(set) == dir.path { f.hooksPath = dir.path }
+            switch f.previous {
+            case .path(let path): value = path
+            case .unset: value = configured.last { !HookFacts.isOurs($0.value) }?.value
+            case nil: value = nil
+            }
+            if !f.ours { f.problem = .failed("core.hooksPath names Flight Deck's folder, but not in this repository's own git config.") }
         }
         if let value {
-            if value.isEmpty { throw HookError.failed("core.hooksPath is set but empty.") }
-            let path = try folder(value, top: top)
-            let relative = !path.hasPrefix("/")
-            f.hooksDir = URL(fileURLWithPath: Self.resolved(relative ? "\(top.path)/\(path)" : path))
+            let path = value.isEmpty ? "" : try folder(value, top: top)
+            if !isUsable(path, top) {
+                f.problem = f.problem ?? .failed("core.hooksPath is \"\(value)\", which is not a hooks folder. Change or unset it, then try again.")
+            }
+            f.hooksDir = URL(fileURLWithPath: Self.resolved(path.hasPrefix("/") ? path : "\(top.path)/\(path)"))
             f.passThrough = path
         } else {
             f.passThrough = f.hooksDir.path
+            // Missing is fine for a runner, which goes in a new one, but not for a dispatcher.
+            let missing = access(f.passThrough, F_OK) != 0 && !Self.isLink(f.passThrough)
+            if missing ? f.ours : !Self.isFolder(f.passThrough) {
+                f.problem = f.problem ?? .failed("\(f.passThrough) is not a folder.")
+            }
             f.hooksDir = URL(fileURLWithPath: Self.resolved(f.hooksDir.path))
         }
+        // core.hooksPath may have been set since the guard went in there.
+        let unused = commonDir.appendingPathComponent("hooks").appendingPathComponent(HookScripts.guardPath)
+        if !unused.isIn(f.hooksDir), Self.resolved(unused.path) == unused.path, try look(unused, &f.seen) != nil { f.unusedGuard = unused }
+        f.outside = try isOutside(f)
         f.tracked = try tracked(f)
         try readFiles(&f)
         for name in f.tracked {
@@ -96,6 +117,31 @@ public struct RepoHooks: Sendable {
             f.staged[name] = try stagedCopy(f.hooksDir.appendingPathComponent(name))
         }
         return f
+    }
+
+    private static func isLink(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && st.st_mode & S_IFMT == S_IFLNK
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// Hooks can be passed to it: it is there, and it is not a folder that passes them on again.
+    private func isUsable(_ path: String, _ top: URL) -> Bool {
+        guard !path.isEmpty else { return false }
+        let full = Self.resolved(path.hasPrefix("/") ? path : "\(top.path)/\(path)")
+        return Self.isFolder(full) && !HookFacts.isOurs(full)
+    }
+
+    /// Another checkout of this repository is inside it; a repository nested in this one is not.
+    private func isOutside(_ f: HookFacts) throws -> Bool {
+        if f.hooksDir.isIn(f.commonDir) { return false }
+        guard Self.isFolder(f.hooksDir.path) else { return !f.hooksDir.isIn(f.topLevel) }
+        guard let common = try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: f.hooksDir) else { return true }
+        return Self.resolved(common) != f.commonDir.path
     }
 
     /// Each `core.hooksPath` that applies here; the last one wins.
@@ -108,6 +154,13 @@ public struct RepoHooks: Sendable {
         return stride(from: 0, to: fields.count - 1, by: 2).map { (fields[$0], fields[$0 + 1]) }
     }
 
+    /// The values in the repository's own config file, and not in a file it includes.
+    private func localHooksPaths(_ commonDir: URL) throws -> [String] {
+        let r = try git(["config", "--file", commonDir.appendingPathComponent("config").path, "-z", "--get-all", "core.hooksPath"], at: commonDir)
+        guard r.status == 0 || r.status == 1 else { throw HookError.failed("git config: \(r.err)") }
+        return Self.nul(r.out)
+    }
+
     /// The folder `core.hooksPath=value` means, with git's own rules for `~`. A relative one is
     /// relative to the top of whichever checkout the hook runs in.
     private func folder(_ value: String, top: URL) throws -> String {
@@ -117,12 +170,10 @@ public struct RepoHooks: Sendable {
     }
 
     private func tracked(_ f: HookFacts) throws -> Set<String> {
-        if f.hooksDir.path.hasPrefix(f.commonDir.path + "/") { return [] }
-        let inside = f.hooksDir.path == f.topLevel.path || f.hooksDir.path.hasPrefix(f.topLevel.path + "/")
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: f.hooksDir.path, isDirectory: &isDir), isDir.boolValue else {
+        if f.hooksDir.isIn(f.commonDir) { return [] }
+        guard Self.isFolder(f.hooksDir.path) else {
             // Not on disk, but a sparse checkout can still track it.
-            guard inside else { return [] }
+            if f.outside { return [] }
             let prefix = String(f.hooksDir.path.dropFirst(f.topLevel.path.count + 1)) + "/"
             let r = try git(["ls-files", "-z", "--", ":(literal)\(prefix)"], at: f.topLevel)
             guard r.status == 0 else { throw HookError.failed("git ls-files: \(r.err)") }
@@ -130,55 +181,60 @@ public struct RepoHooks: Sendable {
         }
         let r = try git(["ls-files", "-z"], at: f.hooksDir)
         // Guessing "nothing is tracked" would put Flight Deck's files over the user's.
-        guard r.status == 0 || !inside else { throw HookError.failed("git ls-files: \(r.err)") }
+        guard r.status == 0 || f.outside else { throw HookError.failed("git ls-files: \(r.err)") }
         return r.status == 0 ? Set(Self.nul(r.out)) : []
     }
 
     /// Only the names that matter: a hooks folder can be any folder at all.
     private func readFiles(_ f: inout HookFacts) throws {
+        func isLink(_ name: String) -> Bool { Self.isLink(f.hooksDir.appendingPathComponent(name).path) }
         var names: [String] = []
+        if isLink("hooks.d") { f.linkedFolders.insert("hooks.d") }
         for hook in HookScripts.clientHooks + HookScripts.rareHooks {
             names += [hook, hook + ".orig"]
+            if isLink("hooks.d/\(hook)") { f.linkedFolders.insert("hooks.d/\(hook)") }
             let scripts = f.hooksDir.appendingPathComponent("hooks.d/\(hook)").path
             names += ((try? FileManager.default.contentsOfDirectory(atPath: scripts)) ?? []).sorted().map { "hooks.d/\(hook)/\($0)" }
         }
         for name in names {
-            let path = f.hooksDir.appendingPathComponent(name).path
-            var st = stat()
-            guard lstat(path, &st) == 0 else { continue }
-            if st.st_mode & S_IFMT == S_IFLNK {
-                f.links[name] = try? FileManager.default.destinationOfSymbolicLink(atPath: path)
-                guard stat(path, &st) == 0 else { f.modes[name] = 0; continue }
-            }
-            guard st.st_mode & S_IFMT == S_IFREG else { continue }
-            guard let data = FileManager.default.contents(atPath: path) else { throw HookError.failed("\(path) cannot be read.") }
-            f.files[name] = data
-            f.modes[name] = Int(st.st_mode & 0o7777)
+            guard let file = try look(f.hooksDir.appendingPathComponent(name), &f.seen) else { continue }
+            f.links[name] = file.link
+            f.modes[name] = file.mode
+            // A link to nothing has no contents.
+            if file.link == nil || access(f.hooksDir.appendingPathComponent(name).path, F_OK) == 0 { f.files[name] = file.data }
         }
     }
 
-    /// The scripts git could run, and `original`. One that has lost its mode reads as missing, so it
-    /// is written again.
-    private func readDispatcher(_ dir: URL) throws -> [String: Data] {
-        var out: [String: Data] = [:]
-        for name in HookScripts.clientHooks + HookScripts.rareHooks + [HookScripts.guardPath, "original"] {
-            let path = dir.appendingPathComponent(name).path
-            guard name == "original" || access(path, X_OK) == 0 else { continue }
-            out[name] = FileManager.default.contents(atPath: path)
+    /// The file at `url`, also put in `seen`; nil when there is none, or it is a folder.
+    private func look(_ url: URL, _ seen: inout [String: HookFacts.File]) throws -> HookFacts.File? {
+        let file = try look(url)
+        seen[url.path] = file
+        return file
+    }
+
+    private func look(_ url: URL) throws -> HookFacts.File? {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return nil }
+        var link: String?
+        if st.st_mode & S_IFMT == S_IFLNK {
+            link = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)
+            guard stat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return HookFacts.File(data: Data(), link: link ?? "", mode: 0) }
         }
-        return out
+        guard st.st_mode & S_IFMT == S_IFREG else { return nil }
+        guard let data = FileManager.default.contents(atPath: url.path) else { throw HookError.failed("\(url.path) cannot be read.") }
+        return HookFacts.File(data: data, link: link, mode: Int(st.st_mode & 0o7777))
     }
 
     /// The index's copy of a tracked file, as a checkout would write it. nil when it has none, or is
     /// in conflict, or is a link.
-    private func stagedCopy(_ url: URL) throws -> HookFacts.Copy? {
+    private func stagedCopy(_ url: URL) throws -> HookFacts.File? {
         let dir = url.deletingLastPathComponent(), name = url.lastPathComponent
         let r = try git(["ls-files", "-s", "-z", "--", ":(literal)\(name)"], at: dir)
         let entries = Self.nul(r.out).map { $0.prefix { $0 != "\t" }.split(separator: " ") }
         guard r.status == 0, entries.count == 1, entries[0].count == 3, entries[0][2] == "0",
               entries[0][0] == "100755" || entries[0][0] == "100644" else { return nil }
         let blob = try git(["cat-file", "--filters", ":./\(name)"], at: dir)
-        return blob.status == 0 ? HookFacts.Copy(data: blob.out, mode: entries[0][0] == "100755" ? 0o755 : 0o644) : nil
+        return blob.status == 0 ? HookFacts.File(data: blob.out, mode: entries[0][0] == "100755" ? 0o755 : 0o644) : nil
     }
 
     // MARK: Changing
@@ -188,6 +244,7 @@ public struct RepoHooks: Sendable {
     /// first step that fails, which leaves every hook running: plan again and apply that.
     /// `stopAfter` is the test seam.
     public func apply(_ plan: HookPlan, backup: URL, stopAfter: Int? = nil) throws -> [String] {
+        if let refusal = plan.refusal { throw refusal }
         var lines: [String] = []
         var deadline: Date?
         for step in plan.steps.prefix(stopAfter ?? .max) {
@@ -244,7 +301,8 @@ public struct RepoHooks: Sendable {
     private static func hook(using url: URL) -> URL? {
         if url.pathExtension == "orig" { return url.deletingPathExtension() }
         let folder = url.deletingLastPathComponent(), parent = folder.deletingLastPathComponent()
-        guard parent.lastPathComponent == "hooks.d" else { return nil }
+        // The retired runner was never in Flight Deck's own folder.
+        guard parent.lastPathComponent == "hooks.d", parent.deletingLastPathComponent().lastPathComponent != HookFacts.dispatcherName else { return nil }
         return parent.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent)
     }
 

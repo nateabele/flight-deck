@@ -40,6 +40,251 @@ final class HookStateTests: XCTestCase {
     private let inATab = ["FLIGHT_DECK_SESSION_ID": "x"]
     private let guardRan = "flightdeck [lock] [check] [--staged]"
 
+    // MARK: R1, the layout
+
+    func testAHookThatReadsItsOwnNameStillRuns() throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), "#!/bin/sh\necho \"i am ${0##*/}\" >>\"$HOOK_LOG\"\n")
+        let before = r.tree(r.gitHooks)
+        try r.apply(.install)
+        XCTAssertEqual(r.tree(r.gitHooks), before, "the user's folder is untouched")
+        assertCommits(try r.commit(env: inATab))
+        XCTAssertEqual(r.log, [guardRan, "i am pre-commit"])
+    }
+
+    func testAHookThatChainsToOrigDoesNotCallItself() throws {
+        let r = try rig()
+        // The depth limit only keeps a failing test from running forever.
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine") + """
+        DEPTH=${DEPTH:-0}; [ "$DEPTH" -gt 4 ] && exit 9; DEPTH=$((DEPTH + 1)); export DEPTH
+        next=${0%/*}/pre-commit.orig
+        if [ -x "$next" ]; then exec "$next"; fi
+
+        """)
+        try r.apply(.install)
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.log, ["mine"])
+    }
+
+    /// Husky 9: core.hooksPath is an ignored folder whose one-line scripts find the real hook by name.
+    func testHuskyStillRuns() throws {
+        let r = try rig()
+        let husky = r.repo.appendingPathComponent(".husky")
+        try r.script(husky.appendingPathComponent("_/h"), """
+        #!/usr/bin/env sh
+        n=$(basename "$0")
+        s=$(dirname "$(dirname "$0")")/$n
+        [ ! -f "$s" ] && exit 0
+        sh -e "$s" "$@"
+        exit $?
+
+        """, mode: 0o644)
+        for hook in ["pre-commit", "commit-msg"] { try r.script(husky.appendingPathComponent("_/\(hook)"), "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"\n") }
+        try r.script(husky.appendingPathComponent("_/.gitignore"), "*\n", mode: 0o644)
+        try r.script(husky.appendingPathComponent("pre-commit"), "echo husky-pre-commit >>\"$HOOK_LOG\"\n", mode: 0o644)
+        try r.git("add", ".husky")
+        try r.git("commit", "-q", "-m", "husky")
+        try r.git("config", "core.hooksPath", ".husky/_")
+        try r.apply(.install)
+        assertCommits(try r.commit(env: inATab))
+        XCTAssertEqual(r.log, [guardRan, "husky-pre-commit"])
+        try r.apply(.remove)
+        XCTAssertEqual(try localHooksPaths(r), [".husky/_"])
+    }
+
+    func testTwoHooksOfTheUsersAreBothLeftAsTheyWere() throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit.orig"), HookRig.log("older"))
+        let before = r.tree(r.gitHooks)
+        try r.apply(.install)
+        assertCommits(try r.commit(env: inATab))
+        XCTAssertEqual(r.log, [guardRan, "mine"], ".orig did not run before, so it does not now")
+        try r.apply(.remove)
+        XCTAssertEqual(r.tree(r.gitHooks), before)
+    }
+
+    /// Someone turned the hook off by renaming it.
+    func testAnOrigWithNoHookStaysOff() throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit.orig"), HookRig.log("off"))
+        try r.apply(.install)
+        assertCommits(try r.commit(env: inATab))
+        XCTAssertEqual(r.log, [guardRan])
+    }
+
+    // MARK: C1, the executable bit
+
+    func testAnIdenticalOrigThatIsNotExecutableDoesNotStopTheHook() throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.scan)
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit.orig"), HookRig.scan, mode: 0o644)
+        try r.apply(.install)
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.logged("gitleaks"), 1)
+        XCTAssertNotEqual(try r.commit(env: ["SCAN_STATUS": "1"]).status, 0)
+    }
+
+    /// The old runner fails on an `.orig` it cannot run, so the push or commit is refused. It must not
+    /// become one that goes through unchecked.
+    func testAnOrigTheOldRunnerCannotRunIsNotSilentlyDropped() throws {
+        let c = try rig(.c)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: c.gitHooks.appendingPathComponent("pre-push.orig").path)
+        XCTAssertNotEqual(try c.push().out.status, 0, "as it is today")
+        try c.apply(.cutover)
+        XCTAssertNotEqual(try c.push().out.status, 0)
+
+        let e = try rig(.e)
+        try e.script(e.gitHooks.appendingPathComponent("pre-commit.orig"), HookRig.scan, mode: 0o644)
+        XCTAssertNotEqual(try e.commit().status, 0, "as it is today")
+        try e.apply(.cutover)
+        XCTAssertNotEqual(try e.commit().status, 0)
+    }
+
+    // MARK: C3, a repository that moved
+
+    func testAMovedRepositoryIsRepaired() throws {
+        let r = try relativeRig()
+        try r.apply(.install)
+        let moved = r.root.appendingPathComponent("moved here")
+        try FileManager.default.moveItem(at: r.repo, to: moved)
+        XCTAssertFalse(r.hooks(at: moved).status().guardInstalled)
+        try r.apply(.install, at: moved)
+        XCTAssertEqual(try localHooksPaths(r, at: moved), [moved.path + "/.git/flight-deck-hooks"])
+        assertCommits(try r.commit(at: moved, env: inATab))
+        XCTAssertEqual(r.log, [guardRan, "mine"])
+        XCTAssertTrue(r.hooks(at: moved).status().guardInstalled)
+        XCTAssertTrue(try r.plan(.install, at: moved).changesNothing)
+        try r.apply(.remove, at: moved)
+        XCTAssertEqual(try localHooksPaths(r, at: moved), [".githooks"], "what the user had, not the dead path")
+    }
+
+    /// The copy must not run the first one's hooks, and the first must be untouched.
+    func testACopiedRepositoryIsRepaired() throws {
+        let r = try relativeRig()
+        try r.apply(.install)
+        let copy = r.root.appendingPathComponent("a copy")
+        try FileManager.default.copyItem(at: r.repo, to: copy)
+        let first = r.tree(r.repo)
+        try r.apply(.install, at: copy)
+        XCTAssertEqual(try localHooksPaths(r, at: copy), [copy.path + "/.git/flight-deck-hooks"])
+        assertCommits(try r.commit(at: copy, env: inATab))
+        XCTAssertEqual(r.log, [guardRan, "mine"], "each once")
+        XCTAssertEqual(r.tree(r.repo), first)
+        try r.apply(.remove, at: copy)
+        XCTAssertEqual(try localHooksPaths(r, at: copy), [".githooks"])
+    }
+
+    /// Project A's path is absolute. Its folder is not where it was, so there is nowhere to pass to.
+    func testAMovedRepositoryWhoseFolderIsGoneIsRefused() throws {
+        let r = try rig(.a)
+        try r.apply(.cutover)
+        let moved = r.root.appendingPathComponent("moved here")
+        try FileManager.default.moveItem(at: r.repo, to: moved)
+        assertRefused(r, .install, at: moved)
+        assertRefused(r, .cutover, at: moved)
+    }
+
+    func testAMissingHooksFolderIsRefused() throws {
+        for path in [".nowhere", "/no/such/folder", "/dev/null"] {
+            let r = try rig()
+            try r.git("config", "core.hooksPath", path)
+            assertRefused(r, .install, path)
+        }
+    }
+
+    func testADispatcherIsNeverPointedAtItself() throws {
+        let r = try rig(.a)
+        try r.apply(.cutover)
+        try r.script(r.dispatcher.appendingPathComponent("original"), r.dispatcher.path + "\n", mode: 0o644)
+        assertRefused(r)
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.logged("gitleaks"), 1)
+
+        // Another repository's, named for every repository.
+        let other = try rig()
+        try other.git("config", "--global", "core.hooksPath", r.dispatcher.path)
+        assertRefused(other)
+    }
+
+    // MARK: I2, another tool's hook in Flight Deck's folder
+
+    func testAHookAnotherToolInstalledIsKeptAndStillRuns() throws {
+        let r = try rig(.a)
+        try r.apply(.cutover)
+        let hook = r.dispatcher.appendingPathComponent("pre-push")
+        try r.script(hook, HookRig.log("tool"))
+        let plan = try r.plan(.cutover)
+        XCTAssertTrue(plan.steps.contains { if case .leave(hook, _) = $0 { true } else { false } }, "\(plan.lines)")
+        XCTAssertTrue(plan.changesNothing)
+        try r.apply(.cutover)
+        XCTAssertEqual(r.text(hook), HookRig.log("tool"))
+        XCTAssertEqual(try r.push().out.status, 0)
+        XCTAssertEqual(r.logged("tool"), 1)
+        // Remove must not turn it off either.
+        try r.apply(.remove)
+        r.clearLog()
+        XCTAssertEqual(try r.push().out.status, 0)
+        XCTAssertEqual(r.logged("tool"), 1)
+        assertCommits(try r.commit(env: inATab))
+        XCTAssertEqual(r.logged("gitleaks"), 1)
+        XCTAssertEqual(r.logged("flightdeck"), 0, "but the guard is out")
+    }
+
+    /// Left over from before: pointing git at it would turn the repository's own hook off.
+    func testAnotherToolsHookStopsAnInstallThatWouldTurnItOn() throws {
+        let r = try rig(.a)
+        try r.script(r.dispatcher.appendingPathComponent("pre-commit"), HookRig.log("tool"))
+        assertRefused(r, .cutover)
+        r.clearLog()
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.logged("gitleaks"), 1)
+    }
+
+    // MARK: I3, `original`
+
+    func testOriginalSaysUnsetInWords() throws {
+        let r = try rig()
+        let shared = r.root.appendingPathComponent("shared")
+        try r.script(shared.appendingPathComponent("pre-commit"), HookRig.log("shared"))
+        try r.git("config", "--global", "core.hooksPath", shared.path)
+        try r.apply(.install)
+        XCTAssertNotEqual(r.text(r.dispatcher.appendingPathComponent("original"))?.trimmingCharacters(in: .whitespacesAndNewlines), "")
+        try r.apply(.remove)
+        XCTAssertEqual(try localHooksPaths(r), [])
+    }
+
+    func testATrailingNewlineInOriginalIsNotPartOfThePath() throws {
+        for end in ["", "\n"] {
+            let r = try rig(.a)
+            try r.apply(.cutover)
+            try r.script(r.dispatcher.appendingPathComponent("original"), r.treeHooks.path + end, mode: 0o644)
+            XCTAssertTrue(try r.plan(.cutover).changesNothing)
+            assertCommits(try r.commit())
+            XCTAssertEqual(r.logged("gitleaks"), 1)
+            try r.apply(.remove)
+            XCTAssertEqual(try localHooksPaths(r), [r.treeHooks.path])
+            assertCommits(try r.commit())
+            XCTAssertEqual(r.logged("gitleaks"), 2)
+        }
+    }
+
+    /// Install is refused; Remove takes the guard out and leaves the scripts passing hooks through.
+    func testAnOriginalThatCannotBeUsedIsRefused() throws {
+        for bad in [nil, "", "\n", "/no/such/folder\n"] as [String?] {
+            let r = try rig(.a)
+            try r.apply(.cutover)
+            let original = r.dispatcher.appendingPathComponent("original")
+            if let bad { try r.script(original, bad, mode: 0o644) } else { try FileManager.default.removeItem(at: original) }
+            assertRefused(r, .install, "\(bad ?? "missing")")
+            assertRefused(r, .cutover, "\(bad ?? "missing")")
+            try r.apply(.remove)
+            XCTAssertEqual(try localHooksPaths(r), [r.dispatcher.path], "\(bad ?? "missing")")
+            assertCommits(try r.commit(env: inATab))
+            XCTAssertEqual(r.log, ["gitleaks [git] [--pre-commit] [--staged] [.]"], "\(bad ?? "missing")")
+        }
+    }
+
     // MARK: I5, a runner whose `.orig` goes while it runs
 
     private func runner(_ r: HookRig, orig: Bool, during: String) throws -> (dir: URL, out: HookRig.Out) {
@@ -104,5 +349,111 @@ final class HookStateTests: XCTestCase {
             XCTAssertEqual(try add("with"), without, branch)
             XCTAssertTrue(without.first?.hasPrefix("main [000000") == true, "\(without)")
         }
+    }
+
+    // MARK: The rest
+
+    /// Not being able to tell is not the same as nothing running.
+    func testARunnerThatCannotBeRuledOutCountsAsRunning() {
+        let hook = URL(fileURLWithPath: "/r/.git/hooks/pre-commit")
+        func done(_ processes: [AgentMailHooks.Candidate]?) -> Bool { AgentMailHooks.waitForRunner(at: hook, until: Date(), processes: { processes }) }
+        XCTAssertTrue(done([]))
+        XCTAssertFalse(done(nil), "the list could not be read")
+        // Process 1 is another user's, so its arguments cannot be read.
+        XCTAssertFalse(done([.init(pid: 1, name: "Python")]))
+        XCTAssertFalse(done([.init(pid: 1, name: "env")]))
+        XCTAssertTrue(done([.init(pid: 1, name: "launchd")]), "it could not be the runner")
+        XCTAssertTrue(done([.init(pid: 1 << 30, name: "python3")]), "it has gone")
+        XCTAssertTrue(AgentMailHooks.processes()?.contains { $0.pid == getpid() } == true)
+    }
+
+    /// The guard went in place; then the user set core.hooksPath.
+    func testRemoveFindsAGuardThatGitNoLongerLooksAt() throws {
+        let r = try rig(.e)
+        try r.apply(.cutover)
+        try r.script(r.treeHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try r.git("config", "core.hooksPath", ".githooks")
+        XCTAssertFalse(r.hooks().status().guardInstalled)
+        try r.apply(.remove)
+        XCTAssertFalse(r.exists(r.gitHooks.appendingPathComponent(HookScripts.guardPath)))
+        XCTAssertTrue(try r.plan(.remove).changesNothing)
+    }
+
+    func testStatusIsFalseWhenTheGuardCannotRun() throws {
+        func broken(_ shape: HookRig.Shape, _ change: (HookRig) throws -> Void) throws -> Bool {
+            let r = try rig(shape)
+            try r.apply(.cutover)
+            XCTAssertTrue(r.hooks().status().guardInstalled)
+            try change(r)
+            return r.hooks().status().guardInstalled
+        }
+        XCTAssertFalse(try broken(.a) { try $0.script($0.dispatcher.appendingPathComponent("pre-commit"), HookRig.log("tool")) })
+        XCTAssertFalse(try broken(.a) { try $0.script($0.dispatcher.appendingPathComponent(HookScripts.guardPath), "#!/bin/sh\nexit 0\n") })
+        XCTAssertFalse(try broken(.e) { try $0.script($0.gitHooks.appendingPathComponent(HookScripts.guardPath), "#!/bin/sh\nexit 0\n") })
+        XCTAssertFalse(try broken(.e) { try $0.script($0.gitHooks.appendingPathComponent("pre-commit"), "#!/bin/sh\n# Not the mcp-agent-mail chain-runner.\n") })
+        let mentions = String(decoding: HookScripts.runner, as: UTF8.self).split(separator: "\n").prefix(2).joined(separator: "\n") + "\nexit 0\n"
+        XCTAssertFalse(try broken(.e) { try $0.script($0.gitHooks.appendingPathComponent("pre-commit"), mentions) })
+    }
+
+    /// A user's hook that starts like the runner is still the user's.
+    func testAHookThatStartsLikeTheRunnerIsNotReplaced() throws {
+        let r = try rig()
+        let mine = String(decoding: HookScripts.runner, as: UTF8.self).split(separator: "\n").prefix(2).joined(separator: "\n")
+            + "\necho mine >>\"$HOOK_LOG\"\n"
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), mine)
+        try r.apply(.install)
+        XCTAssertEqual(r.text(r.gitHooks.appendingPathComponent("pre-commit")), mine)
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.log, ["mine"])
+    }
+
+    func testRemoveIsNeverBlocked() throws {
+        // A worktree's own path, set after the install.
+        let a = try rig(.a)
+        try a.apply(.cutover)
+        try a.git("config", "extensions.worktreeConfig", "true")
+        try a.git("config", "--worktree", "core.hooksPath", a.treeHooks.path)
+        assertRefused(a)
+        try a.apply(.remove)
+        XCTAssertEqual(try localHooksPaths(a), [a.treeHooks.path])
+        XCTAssertFalse(a.exists(a.dispatcher.appendingPathComponent(HookScripts.guardPath)))
+
+        // Two hooks of the user's, where the runner was.
+        let e = try rig(.e)
+        try e.apply(.cutover)
+        let hook = e.gitHooks.appendingPathComponent("pre-commit"), orig = e.gitHooks.appendingPathComponent("pre-commit.orig")
+        try e.script(hook, HookRig.log("mine"))
+        try e.script(orig, HookRig.log("older"))
+        try e.apply(.remove)
+        XCTAssertEqual(e.text(hook), HookRig.log("mine"))
+        XCTAssertEqual(e.text(orig), HookRig.log("older"))
+        XCTAssertFalse(e.exists(e.gitHooks.appendingPathComponent(HookScripts.guardPath)))
+    }
+
+    func testAHooksFolderOutsideTheRepositoryIsNeverWritten() throws {
+        let r = try rig()
+        let shared = r.root.appendingPathComponent("shared")
+        try r.installRunner(shared)
+        try r.script(shared.appendingPathComponent("pre-push.orig"), HookRig.lfs)
+        try r.git("config", "--global", "core.hooksPath", shared.path)
+        let before = r.tree(shared)
+        let plan = try r.plan(.cutover)
+        XCTAssertTrue(plan.lines.contains { $0.hasPrefix("leave \(shared.path):") }, "\(plan.lines)")
+        try r.apply(.cutover)
+        XCTAssertEqual(r.tree(shared), before)
+        XCTAssertTrue(try r.plan(.cutover).changesNothing)
+        try r.apply(.remove)
+        XCTAssertEqual(r.tree(shared), before)
+
+        // Inside, but with its scripts folder linked to somewhere else.
+        let l = try rig()
+        let linked = l.root.appendingPathComponent("linked")
+        try l.script(linked.appendingPathComponent("pre-commit/50-agent-mail.py"), HookRig.log("theirs"))
+        try FileManager.default.createSymbolicLink(atPath: l.gitHooks.appendingPathComponent("hooks.d").path, withDestinationPath: linked.path)
+        let was = l.tree(linked)
+        try l.apply(.cutover)
+        XCTAssertEqual(l.tree(linked), was)
+        assertCommits(try l.commit(env: inATab))
+        XCTAssertEqual(l.log, [guardRan])
     }
 }

@@ -132,16 +132,26 @@ final class HookPlanTests: XCTestCase {
         XCTAssertTrue(written(a).isSuperset(of: rare))
     }
 
-    func testAnOutsideFolderIsDispatchedAndATopLevelOneIsNot() {
-        func sets(_ dir: String) -> Bool {
-            let f = HookFacts(commonDir: git, hooksDir: URL(fileURLWithPath: dir), hooksPath: dir, hooksPathScope: "global",
-                              tracked: [], files: [:], topLevel: repo)
-            return HookPlan.make(f, mode: .install).steps.contains(.setHooksPath("/r/.git/flight-deck-hooks"))
+    /// In place only with no core.hooksPath, and nothing of the user's in the way.
+    func testTheLayout() {
+        func dispatches(_ dir: String, set: Bool = true, _ files: [String: Data] = [:], links: [String: String] = [:], tracked: Set<String> = []) -> Bool {
+            let url = URL(fileURLWithPath: dir)
+            let f = HookFacts(commonDir: git, hooksDir: url, hooksPath: set ? dir : nil, hooksPathScope: set ? "global" : nil,
+                              tracked: tracked, files: files, links: links, topLevel: repo)
+            return HookPlan.make(f, mode: .install, knownRunners: known(url)).steps.contains(.setHooksPath("/r/.git/flight-deck-hooks"))
         }
-        XCTAssertTrue(sets("/elsewhere"))
-        XCTAssertTrue(sets("/r-other/hooks"), "a name that only starts the same is outside")
-        XCTAssertFalse(sets("/r/hooks"))
-        XCTAssertFalse(sets("/r/.git/hooks"))
+        for dir in ["/elsewhere", "/r-other/hooks", "/r/hooks", "/r/.git/hooks"] { XCTAssertTrue(dispatches(dir), "set to \(dir)") }
+        let dir = "/r/.git/hooks", theirs = runner("pre-commit", URL(fileURLWithPath: dir)), mine = Data("#!/bin/sh\n".utf8)
+        XCTAssertFalse(dispatches(dir, set: false))
+        XCTAssertFalse(dispatches(dir, set: false, ["pre-commit": HookScripts.runner]))
+        XCTAssertFalse(dispatches(dir, set: false, ["pre-commit": theirs, "pre-commit.orig": mine]))
+        XCTAssertTrue(dispatches(dir, set: false, ["pre-commit": mine]))
+        XCTAssertTrue(dispatches(dir, set: false, ["pre-commit.orig": mine]))
+        XCTAssertTrue(dispatches(dir, set: false, links: ["pre-commit": "nowhere"]))
+        XCTAssertTrue(dispatches(dir, set: false, ["pre-commit": theirs + Data("# changed\n".utf8)]))
+        // `.git/hooks` linked to somewhere else.
+        XCTAssertTrue(dispatches("/r/.githooks", set: false, tracked: ["commit-msg"]))
+        XCTAssertTrue(dispatches("/elsewhere", set: false))
     }
 
     func testTheKnownRunnersAreDigests() {

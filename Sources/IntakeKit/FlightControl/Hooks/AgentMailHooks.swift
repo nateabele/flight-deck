@@ -24,9 +24,9 @@ public enum AgentMailHooks {
         return SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Its runner in any version, by what the runner calls itself.
+    /// Its runner in any version, by its first comment. A hook that only mentions it is the user's.
     static func looksLikeRunner(_ data: Data) -> Bool {
-        data.range(of: Data("mcp-agent-mail chain-runner".utf8)) != nil
+        data.split(separator: 0x0A, maxSplits: 2).dropFirst().first?.starts(with: Data("# mcp-agent-mail chain-runner".utf8)) ?? false
     }
 
     // What the dry run says.
@@ -36,6 +36,8 @@ public enum AgentMailHooks {
     static let whyCheckDeleted = "Agent Mail's check"
     static let whyUnknown = "Agent Mail's runner, in a version Flight Deck does not know"
     static let whyNotRestored = "Agent Mail's runner, but git's copy would not run everything it runs"
+    static let whyOutside = "Agent Mail's hooks, in a folder outside this repository"
+    static func whyOrigOff(_ hook: String) -> String { "Agent Mail's runner; \(hook).orig, which it runs, is not executable" }
     static func whyOrigRestored(_ hook: String) -> String { "the hook in \(hook).orig, in place of Agent Mail's runner" }
 
     // MARK: Runners still running
@@ -45,33 +47,58 @@ public enum AgentMailHooks {
     ///
     /// The runner looks for `<hook>.orig` only after its other scripts, and treats a missing one as
     /// nothing to run. Deleting `.orig` under it would let a commit through unscanned.
-    static func waitForRunner(at hook: URL, until deadline: Date) -> Bool {
-        while isRunning(hook) {
+    static func waitForRunner(at hook: URL, until deadline: Date, processes: () -> [Candidate]? = AgentMailHooks.processes) -> Bool {
+        while isRunning(hook, processes()) {
             if Date() >= deadline { return false }
             usleep(50_000)
         }
         return true
     }
 
-    /// Its runner is Python, so a process with a `python` argument and this file as another.
-    private static func isRunning(_ hook: URL) -> Bool {
-        let capacity = proc_listallpids(nil, 0)
-        guard capacity > 0 else { return false }
-        var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
-        let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+    struct Candidate { var pid: pid_t; var name: String }
+
+    /// Its runner is Python, so a process with a `python` argument and this file as another. Whatever
+    /// cannot be told counts as running.
+    private static func isRunning(_ hook: URL, _ processes: [Candidate]?) -> Bool {
+        guard let processes else { return true }
         let name = hook.lastPathComponent, path = RepoHooks.resolved(hook.path)
-        return pids.prefix(max(0, Int(count))).contains { pid in
-            guard pid > 0, let args = arguments(of: pid),
-                  args.contains(where: { ($0 as NSString).lastPathComponent.lowercased().hasPrefix("python") }) else { return false }
+        return processes.contains { process in
+            guard let args = arguments(of: process.pid), !args.isEmpty else {
+                // A process that has forked and not yet started its program cannot be read, and there are
+                // always some. Only one named like the runner could be it.
+                let mayBe = process.name.lowercased().hasPrefix("python") || process.name == "env"
+                return mayBe && (kill(process.pid, 0) == 0 || errno != ESRCH)
+            }
+            guard args.contains(where: { ($0 as NSString).lastPathComponent.lowercased().hasPrefix("python") }) else { return false }
             return args.contains { arg in
                 guard (arg as NSString).lastPathComponent == name else { return false }
                 // git runs `.git/hooks/pre-commit` from the top of the checkout.
                 guard !arg.hasPrefix("/") else { return RepoHooks.resolved(arg) == path }
-                // A directory that cannot be read might be this one.
-                guard let cwd = directory(of: pid) else { return true }
+                guard let cwd = directory(of: process.pid) else { return true }
                 return RepoHooks.resolved(cwd + "/" + arg) == path
             }
         }
+    }
+
+    /// This user's processes, or nil when they cannot be listed.
+    static func processes() -> [Candidate]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: geteuid())]
+        let stride = MemoryLayout<kinfo_proc>.stride
+        for _ in 0..<5 {
+            var size = 0
+            guard sysctl(&mib, 4, nil, &size, nil, 0) == 0 else { return nil }
+            var list = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 64)
+            size = list.count * stride
+            if sysctl(&mib, 4, &list, &size, nil, 0) == 0 {
+                return list.prefix(size / stride).filter { Int32($0.kp_proc.p_stat) != SZOMB }.map { info in
+                    var name = info.kp_proc.p_comm
+                    return Candidate(pid: info.kp_proc.p_pid, name: withUnsafeBytes(of: &name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) })
+                }
+            }
+            // ENOMEM: more started than there was room for.
+            guard errno == ENOMEM else { return nil }
+        }
+        return nil
     }
 
     private static func directory(of pid: pid_t) -> String? {
@@ -122,16 +149,20 @@ public struct HookStatus: Equatable, Sendable {
 extension RepoHooks {
     /// What runs in this repository now. All false when it cannot be read.
     public func status() -> HookStatus {
-        guard let f = try? read() else {
+        guard let f = try? facts() else {
             return HookStatus(guardInstalled: false, beadsSyncInstalled: false, agentMailInstalled: false)
         }
-        // A runner of theirs that was left in place runs `hooks.d` too, the guard included.
-        let runsScripts = f.files["pre-commit"].map { HookScripts.isRunner($0) || AgentMailHooks.looksLikeRunner($0) } ?? false
+        func installed(_ file: HookFacts.File?, _ data: Data) -> Bool { file.map { $0.link == nil && $0.canRun && $0.data == data } ?? false }
+        func here(_ name: String) -> HookFacts.File? { f.seen[f.hooksDir.appendingPathComponent(name).path] }
+        let runner = installed(here("pre-commit"), HookScripts.runner)
         return HookStatus(
             guardInstalled: f.dispatching
-                ? f.dispatcher[HookScripts.guardPath] != nil && f.dispatcher["pre-commit"] != nil
-                : runsScripts && f.canRun("pre-commit") && f.canRun(HookScripts.guardPath),
-            beadsSyncInstalled: f.files.contains { $0.key.hasPrefix("hooks.d/pre-commit/") && $0.value.range(of: Data("br sync".utf8)) != nil },
+                ? installed(f.dispatcher[HookScripts.guardPath], HookScripts.commitGuard)
+                    && installed(f.dispatcher["pre-commit"], HookScripts.dispatcher("pre-commit", original: f.passThrough))
+                : f.hooksPath == nil && runner && installed(here(HookScripts.guardPath), HookScripts.commitGuard),
+            // Only a runner runs it.
+            beadsSyncInstalled: (runner || f.files["pre-commit"].map(AgentMailHooks.looksLikeRunner) == true)
+                && f.files.contains { $0.key.hasPrefix("hooks.d/pre-commit/") && f.canRun($0.key) && $0.value.range(of: Data("br sync".utf8)) != nil },
             agentMailInstalled: AgentMailHooks.hooks.contains {
                 f.files[AgentMailHooks.check($0)] != nil || f.files[$0].map(AgentMailHooks.looksLikeRunner) == true
             })

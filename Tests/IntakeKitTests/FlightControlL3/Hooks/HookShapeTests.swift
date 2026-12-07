@@ -270,13 +270,15 @@ final class HookShapeTests: XCTestCase {
 
     /// Flight Deck's own runner, taken out while it runs, still runs the hook it was holding.
     func testAHookInFlightSurvivesRemove() throws {
-        let r = try rig()
-        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        let r = try rig(.e)
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit.orig"), HookRig.log("mine"))
+        try FileManager.default.removeItem(at: r.gitHooks.appendingPathComponent("hooks.d/pre-commit/60-beads-sync.sh"))
+        try r.apply(.cutover)
         try r.script(r.bin.appendingPathComponent("flightdeck"), HookRig.log("flightdeck") + "sleep 1\n")
-        try r.apply(.install)
         let commit = try r.startCommit(env: ["FLIGHT_DECK_SESSION_ID": "x"])
         r.waitFor("flightdeck")
         try r.apply(.remove)
+        XCTAssertFalse(r.exists(r.gitHooks.appendingPathComponent("pre-commit.orig")))
         XCTAssertEqual(r.logged("mine"), 0, "removed before the hook's turn came")
         assertCommits(commit.wait())
         XCTAssertEqual(r.logged("mine"), 1)
@@ -378,18 +380,11 @@ final class HookShapeTests: XCTestCase {
         let r = try rig()
         try r.git("config", "extensions.worktreeConfig", "true")
         try r.git("config", "--worktree", "core.hooksPath", r.treeHooks.path)
-        XCTAssertThrowsError(try r.hooks().facts()) { XCTAssertEqual($0 as? HookError, .worktreeHooksPath) }
+        for mode in [HookMode.install, .cutover] {
+            XCTAssertThrowsError(try r.apply(mode)) { XCTAssertEqual($0 as? HookError, .worktreeHooksPath) }
+        }
+        XCTAssertEqual(try r.plan(.install).lines, [HookError.worktreeHooksPath.localizedDescription], "the dry run says why")
         XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: false, beadsSyncInstalled: false, agentMailInstalled: false))
-    }
-
-    /// Without `original` nothing says which folder the hooks pass through to, so nothing is changed.
-    func testALostOriginalIsRefused() throws {
-        let r = try rig(.a)
-        try r.apply(.cutover)
-        try FileManager.default.removeItem(at: r.dispatcher.appendingPathComponent("original"))
-        XCTAssertThrowsError(try r.hooks().facts())
-        assertCommits(try r.commit())
-        XCTAssertEqual(r.logged("gitleaks"), 1)
     }
 
     func testAFolderThatIsNotARepositoryIsRefused() throws {
@@ -400,28 +395,33 @@ final class HookShapeTests: XCTestCase {
 
     // MARK: A hook of the user's own
 
-    func testTheUsersOwnHookStillRunsAndRemovePutsItBack() throws {
+    func testTheUsersOwnHookStillRunsAndIsNeverTouched() throws {
         let r = try rig()
-        let hook = r.gitHooks.appendingPathComponent("pre-commit")
-        try r.script(hook, HookRig.log("mine"), mode: 0o700)
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"), mode: 0o700)
         let before = r.tree(r.gitHooks)
         try r.apply(.install)
-        let orig = r.gitHooks.appendingPathComponent("pre-commit.orig")
-        XCTAssertEqual(r.text(orig), HookRig.log("mine"))
-        XCTAssertEqual(r.mode(orig), 0o700)
+        XCTAssertEqual(r.tree(r.gitHooks), before)
         XCTAssertTrue(r.hooks().status().guardInstalled)
         assertCommits(try r.commit(env: ["FLIGHT_DECK_SESSION_ID": "x"]))
         XCTAssertEqual(r.log, ["flightdeck [lock] [check] [--staged]", "mine"])
-        XCTAssertTrue(try r.plan(.install).changesNothing)
+        XCTAssertEqual(try changes(r, .install), [])
 
         try r.apply(.remove)
         XCTAssertEqual(r.tree(r.gitHooks), before)
+        XCTAssertEqual(try r.run("/usr/bin/git", ["config", "--local", "--get", "core.hooksPath"]).status, 1)
+        r.clearLog()
+        assertCommits(try r.commit(env: ["FLIGHT_DECK_SESSION_ID": "x"]))
+        XCTAssertEqual(r.log, ["mine"])
     }
 
     func testStoppingAnInstallAfterAnyStepStillRunsTheUsersHook() throws {
-        for n in 0...3 {
+        func made() throws -> HookRig {
             let r = try rig()
             try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+            return r
+        }
+        for n in 0...(try made().plan(.install).steps.count) {
+            let r = try made()
             let before = r.tree(r.gitHooks)
             try r.apply(.install, stopAfter: n)
             assertCommits(try r.commit())
@@ -430,19 +430,35 @@ final class HookShapeTests: XCTestCase {
             XCTAssertEqual(r.log, ["mine", "mine"], "stopped after \(n)")
             try r.apply(.remove)
             XCTAssertEqual(r.tree(r.gitHooks), before)
+            r.cleanUp()
         }
     }
 
-    func testTwoExistingHooksAreRefused() throws {
+    /// With nothing of the user's in the way, Remove leaves the folder as it was.
+    func testAnEmptyFolderGetsTheRunnerAndRemoveTakesItOut() throws {
         let r = try rig()
-        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
-        try r.script(r.gitHooks.appendingPathComponent("pre-commit.orig"), HookRig.log("older"))
-        XCTAssertThrowsError(try r.hooks().facts()) { XCTAssertEqual($0 as? HookError, .twoExistingHooks("pre-commit")) }
+        let before = r.tree(r.gitHooks)
+        try r.apply(.install)
+        XCTAssertEqual(r.text(r.gitHooks.appendingPathComponent("pre-commit")), String(decoding: HookScripts.runner, as: UTF8.self))
+        XCTAssertEqual(try r.run("/usr/bin/git", ["config", "--get", "core.hooksPath"]).status, 1)
+        XCTAssertEqual(try changes(r, .install), [])
+        try r.apply(.remove)
+        XCTAssertEqual(r.tree(r.gitHooks), before)
+    }
 
-        // A link to nothing is the user's too, and has nowhere to go either.
-        try FileManager.default.removeItem(at: r.gitHooks.appendingPathComponent("pre-commit"))
-        try FileManager.default.createSymbolicLink(atPath: r.gitHooks.appendingPathComponent("pre-commit").path, withDestinationPath: "not there")
-        XCTAssertThrowsError(try r.hooks().facts()) { XCTAssertEqual($0 as? HookError, .twoExistingHooks("pre-commit")) }
+    /// What the old runner kept as `.orig` still runs, and Remove puts it back.
+    func testAHookTheOldRunnerKeptIsPutBackByRemove() throws {
+        let r = try rig(.e)
+        let hook = r.gitHooks.appendingPathComponent("pre-commit"), orig = r.gitHooks.appendingPathComponent("pre-commit.orig")
+        try r.script(orig, HookRig.log("mine"), mode: 0o700)
+        try r.apply(.cutover)
+        assertCommits(try r.commit())
+        XCTAssertEqual(r.log, ["br [sync] [--flush-only]", "mine"])
+        try FileManager.default.removeItem(at: r.gitHooks.appendingPathComponent("hooks.d/pre-commit/60-beads-sync.sh"))
+        try r.apply(.remove)
+        XCTAssertEqual(r.text(hook), HookRig.log("mine"))
+        XCTAssertEqual(r.mode(hook), 0o700)
+        XCTAssertFalse(r.exists(orig))
     }
 
     func testASymlinkedHookStaysALink() throws {
@@ -452,10 +468,7 @@ final class HookShapeTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: hook.path, withDestinationPath: "../../my scripts/check.sh")
         let before = r.tree(r.gitHooks)
         try r.apply(.install)
-        XCTAssertEqual(r.link(r.gitHooks.appendingPathComponent("pre-commit.orig")), "../../my scripts/check.sh")
-        XCTAssertNil(r.link(hook), "the runner replaced the link, not the file it named")
-        XCTAssertEqual(r.text(r.repo.appendingPathComponent("my scripts/check.sh")), HookRig.log("mine"))
-        XCTAssertEqual(r.link(r.backedUp(hook)), "../../my scripts/check.sh")
+        XCTAssertEqual(r.tree(r.gitHooks), before)
 
         // It is a link, so an edit to the script is what runs.
         try r.script(r.repo.appendingPathComponent("my scripts/check.sh"), HookRig.log("edited"))
@@ -463,23 +476,42 @@ final class HookShapeTests: XCTestCase {
         XCTAssertEqual(r.log, ["edited"])
         try r.apply(.remove)
         XCTAssertEqual(r.tree(r.gitHooks), before)
+
+        // A link to nothing is the user's too.
+        try FileManager.default.removeItem(at: hook)
+        try FileManager.default.createSymbolicLink(atPath: hook.path, withDestinationPath: "not there")
+        try r.apply(.install)
+        XCTAssertEqual(r.link(hook), "not there")
+        XCTAssertFalse(r.exists(r.gitHooks.appendingPathComponent("pre-commit.orig")))
+    }
+
+    /// The push hook that was kept as a link comes back as one, and is backed up as one.
+    func testASymlinkedOrigStaysALink() throws {
+        let r = try rig(.c)
+        let orig = r.gitHooks.appendingPathComponent("pre-push.orig")
+        try FileManager.default.removeItem(at: orig)
+        try r.script(r.repo.appendingPathComponent("my scripts/push.sh"), HookRig.lfs)
+        try FileManager.default.createSymbolicLink(atPath: orig.path, withDestinationPath: "../../my scripts/push.sh")
+        try r.apply(.cutover)
+        XCTAssertEqual(r.link(r.gitHooks.appendingPathComponent("pre-push")), "../../my scripts/push.sh")
+        XCTAssertEqual(r.link(r.backedUp(orig)), "../../my scripts/push.sh")
+        XCTAssertFalse(r.exists(orig))
+        XCTAssertEqual(try r.push().out.status, 0)
+        XCTAssertEqual(r.logged("git-lfs"), 1)
     }
 
     /// git ignores a hook that is not executable, so Flight Deck must not turn it on.
     func testAHookThatIsNotExecutableStaysOff() throws {
         let r = try rig()
-        let hook = r.gitHooks.appendingPathComponent("pre-commit")
-        try r.script(hook, HookRig.log("off"), mode: 0o644)
-        try r.script(r.gitHooks.appendingPathComponent("hooks.d/pre-commit/20-off"), HookRig.log("off"), mode: 0o644)
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("off"), mode: 0o644)
         let before = r.tree(r.gitHooks)
         try r.apply(.install)
-        XCTAssertEqual(r.mode(r.gitHooks.appendingPathComponent("pre-commit.orig")), 0o644)
         assertCommits(try r.commit())
         XCTAssertEqual(r.log, [])
         try r.apply(.remove)
         XCTAssertEqual(r.tree(r.gitHooks), before)
 
-        // The same through the dispatcher.
+        // The same for a tracked folder, and for a script beside the runner.
         let a = try rig()
         try a.script(a.treeHooks.appendingPathComponent("pre-commit"), HookRig.log("off"), mode: 0o644)
         try a.script(a.treeHooks.appendingPathComponent("commit-msg"), HookRig.log("off"), mode: 0o644)
@@ -488,6 +520,11 @@ final class HookShapeTests: XCTestCase {
         try a.apply(.install)
         assertCommits(try a.commit())
         XCTAssertEqual(a.log, [])
+        let e = try rig(.e)
+        try e.script(e.gitHooks.appendingPathComponent("hooks.d/pre-commit/20-off"), HookRig.log("off"), mode: 0o644)
+        try e.apply(.cutover)
+        assertCommits(try e.commit())
+        XCTAssertEqual(e.logged("off"), 0)
     }
 
     /// `commit --no-verify` skips pre-commit and commit-msg, and still runs the others.
@@ -553,16 +590,16 @@ final class HookShapeTests: XCTestCase {
 
     /// A run that resumes must not replace the true original in the backup.
     func testASecondBackupKeepsTheFirst() throws {
-        let r = try rig()
-        let hook = r.gitHooks.appendingPathComponent("pre-commit")
-        try r.script(hook, HookRig.log("first"))
-        try r.apply(.install)
-        try r.apply(.remove)
-        try r.script(hook, HookRig.log("second"))
-        try r.apply(.install)
-        XCTAssertEqual(r.text(r.backedUp(hook)), HookRig.log("first"))
-        let names = try FileManager.default.contentsOfDirectory(atPath: r.backedUp(r.gitHooks).path).filter { $0.hasPrefix("pre-commit.") }
-        XCTAssertTrue(names.contains { r.text(r.backedUp(r.gitHooks).appendingPathComponent($0)) == HookRig.log("second") }, "\(names)")
+        let r = try rig(.c)
+        let hook = r.gitHooks.appendingPathComponent("pre-push"), folder = r.backedUp(r.gitHooks)
+        let first = r.text(hook)
+        try r.apply(.cutover)
+        try r.installRunner(r.gitHooks, passArguments: false)
+        let second = r.text(hook)
+        XCTAssertNotEqual(first, second)
+        try r.apply(.cutover)
+        XCTAssertEqual(r.text(r.backedUp(hook)), first)
+        XCTAssertEqual(r.text(folder.appendingPathComponent("pre-push.2")), second)
     }
 
     func testNothingTemporaryIsLeftBehind() throws {
