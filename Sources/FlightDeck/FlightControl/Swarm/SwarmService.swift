@@ -175,11 +175,6 @@ final class SwarmService: ObservableObject {
             ?? all.first(where: holds)
     }
 
-    /// Transitional, removed in Task 14: the newest live record in the project, else the newest record.
-    func record(forProject path: String) -> SwarmRecord? {
-        liveRecords(forProject: path).last ?? records(forProject: path).last
-    }
-
     var currentTime: Date { now() }
     var allRecords: [SwarmRecord] {
         records.values.sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id.uuidString < $1.id.uuidString }

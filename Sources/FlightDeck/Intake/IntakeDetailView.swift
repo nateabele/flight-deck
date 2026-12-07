@@ -398,7 +398,7 @@ struct IntakeDetailView: View {
                          setRequestShown: { requestExpanded = $0 }, setClarificationsShown: { clarificationsShown = $0 })
                 .equatable()
             if intake.state == .released || intake.state == .partiallyReleased {
-                IntakeSwarmSlot(swarm: swarm, project: intake.projectPath,
+                IntakeSwarmSlot(swarm: swarm, project: intake.projectPath, intake: intake.id,
                                 tasks: intake.release?.idMap.values.sorted() ?? [], onRunTasks: onRunTasks)
             }
         }

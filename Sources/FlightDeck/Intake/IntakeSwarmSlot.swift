@@ -1,21 +1,22 @@
 import IntakeKit
 import SwiftUI
 
-/// The swarm side of a released intake's header. Before a swarm runs: **Run Tasks…**. While
-/// one runs for the project (any state but stopped): its summary and the controls the project
-/// menu has (Pause, Resume, Drain, Stop, Details), and no Run Tasks…, since the service runs one
-/// swarm per project and a second launch would be refused. Its banner, what went wrong, shows
-/// under them in orange.
+/// The swarm side of a released intake's header. Before a swarm runs for this intake: **Run Tasks…**.
+/// While this intake's own swarm runs (any state but stopped): its summary and the controls the
+/// project menu has (Pause, Resume, Drain, Stop, Details), all acting on that swarm's id, and no
+/// Run Tasks…, since a second launch for the intake would be refused. Another intake's swarm in
+/// the project does not show here. Its banner, what went wrong, shows under them in orange.
 struct IntakeSwarmSlot: View {
     let swarm: SwarmService?
     let project: String
+    let intake: UUID
     /// The task ids the release created.
     let tasks: [String]
     let onRunTasks: (([String]) -> Void)?
 
     var body: some View {
         if let swarm {
-            IntakeSwarmControls(swarm: swarm, project: project, tasks: tasks, onRunTasks: onRunTasks)
+            IntakeSwarmControls(swarm: swarm, project: project, intake: intake, tasks: tasks, onRunTasks: onRunTasks)
         } else {
             IntakeSwarmControls.runTasks(tasks: tasks, onRunTasks: onRunTasks)
         }
@@ -25,6 +26,7 @@ struct IntakeSwarmSlot: View {
 private struct IntakeSwarmControls: View {
     @ObservedObject var swarm: SwarmService
     let project: String
+    let intake: UUID
     let tasks: [String]
     let onRunTasks: (([String]) -> Void)?
     @State private var showsDetails = false
@@ -40,8 +42,9 @@ private struct IntakeSwarmControls: View {
 
     var body: some View {
         let _ = swarm.revision
-        let summary = swarm.summary(forProject: project)
-        if let summary, summary.state != .stopped {
+        if let record = swarm.liveRecord(project: project, intake: intake),
+           let summary = swarm.summary(swarm: record.id) {
+            let id = record.id
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 8) {
                     Label(summary.text, systemImage: summary.banner == nil ? "airplane.departure" : "exclamationmark.triangle.fill")
@@ -49,19 +52,19 @@ private struct IntakeSwarmControls: View {
                         .lineLimit(1)
                         .accessibilityIdentifier("intake-swarm-summary")
                     if summary.canPause {
-                        Button("Pause") { swarm.pause(project: project) }
+                        Button("Pause") { swarm.pause(swarm: id) }
                             .accessibilityIdentifier("intake-swarm-pause")
                     }
                     if summary.canResume {
-                        Button("Resume") { swarm.resume(project: project) }
+                        Button("Resume") { swarm.resume(swarm: id) }
                             .accessibilityIdentifier("intake-swarm-resume")
                     }
                     if summary.state == .running || summary.state == .paused {
-                        Button("Drain") { swarm.drain(project: project) }
+                        Button("Drain") { swarm.drain(swarm: id) }
                             .help("Finish the tasks in progress, then stop")
                             .accessibilityIdentifier("intake-swarm-drain")
                     }
-                    Button("Stop") { swarm.stop(project: project) }
+                    Button("Stop") { swarm.stop(swarm: id) }
                         .accessibilityIdentifier("intake-swarm-stop")
                     Button { showsDetails = true } label: { Image(systemName: "info.circle") }
                         .buttonStyle(.borderless)
@@ -69,13 +72,11 @@ private struct IntakeSwarmControls: View {
                         .accessibilityLabel("Swarm details")
                         .accessibilityIdentifier("intake-swarm-details")
                         .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-                            if let record = swarm.record(forProject: project) {
-                                SwarmPopover(record: record,
-                                             pools: { ledger, now in swarm.meterPools(forProject: record.project, ledger: ledger, now: now) },
-                                             summary: summary,
-                                             onPause: { swarm.pause(project: project) },
-                                             onResume: { swarm.resume(project: project) })
-                            }
+                            SwarmPopover(record: record,
+                                         pools: { ledger, now in swarm.meterPools(swarm: id, ledger: ledger, now: now) },
+                                         summary: summary,
+                                         onPause: { swarm.pause(swarm: id) },
+                                         onResume: { swarm.resume(swarm: id) })
                         }
                 }
                 .controlSize(.small)

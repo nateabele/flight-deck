@@ -53,6 +53,21 @@ final class SwarmWireStartTests: XCTestCase {
         return Rig(rig: rig, service: service, starter: starter, sheet: sheet)
     }
 
+    // MARK: The sheet checks its own intake
+
+    func testTheSheetForIntakeBIsNotBlockedByIntakeAsSwarm() async throws {
+        let r = try rig()
+        let a = UUID(), b = UUID()
+        let running = try XCTUnwrap(r.service.launch(project: project, cap: 1, poolCaps: [:], filter: .intake(id: a, tasks: ["fx-1"])))
+        let sheet = { (id: UUID) in
+            LaunchSheetModel(request: SwarmLaunchRequest(project: self.project, filter: .intake(id: id, tasks: ["fx-1"]), title: "p"),
+                             backend: r.rig.backend, service: r.service, registry: RoutingCapabilityRegistry([]), now: { r.rig.now })
+        }
+        XCTAssertNil(sheet(b).existing)
+        XCTAssertEqual(sheet(a).existing?.id, running.id)
+        await r.service.settle()
+    }
+
     // MARK: Defaults match the sheet
 
     func testADefaultedStartLaunchesWhatTheSheetWouldHaveOpenedWith() async throws {
@@ -61,7 +76,7 @@ final class SwarmWireStartTests: XCTestCase {
         await sheet.load()
         let refusal = await r.starter.start(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil)
         XCTAssertNil(refusal)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
+        let record = try XCTUnwrap(r.service.newestRecord(project: project))
         XCTAssertEqual(record.cap, 2, "auto: the two routable ready tasks the sheet lists")
         XCTAssertTrue(record.autoCap)
         XCTAssertEqual(record.cap, sheet.cap)
@@ -90,14 +105,14 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertEqual(options.tasks.first { $0.id == "fx-none" }?.unroutable, "no execution block")
         XCTAssertNil(options.existing)
         XCTAssertNil(options.error)
-        XCTAssertNil(r.service.record(forProject: project), "reading the options starts nothing")
+        XCTAssertNil(r.service.newestRecord(project: project), "reading the options starts nothing")
     }
 
     func testGivenOptionsReplaceTheDefaults() async throws {
         let r = try rig()
         let refusal = await r.starter.start(project: project, token: UUID(), intake: nil, cap: 7, poolCaps: ["codex-subs": 2])
         XCTAssertNil(refusal)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
+        let record = try XCTUnwrap(r.service.newestRecord(project: project))
         XCTAssertEqual(record.cap, 7)
         XCTAssertFalse(record.autoCap, "a number given is a number kept")
         XCTAssertEqual(record.poolCaps, ["codex-subs": 2])
@@ -125,7 +140,7 @@ final class SwarmWireStartTests: XCTestCase {
             let refusal = await r.starter.start(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: caps)
             XCTAssertEqual(refusal, "bad_option", "\(caps)")
         }
-        XCTAssertNil(r.service.record(forProject: project))
+        XCTAssertNil(r.service.newestRecord(project: project))
         let edge = await r.starter.start(project: project, token: UUID(), intake: nil, cap: 16, poolCaps: nil)
         XCTAssertNil(edge, "16 is the sheet's top stepper position")
     }
@@ -151,7 +166,7 @@ final class SwarmWireStartTests: XCTestCase {
         r.rig.backend.ready = []
         let refusal = await r.starter.start(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil)
         XCTAssertEqual(refusal, "no_tasks")
-        XCTAssertNil(r.service.record(forProject: project))
+        XCTAssertNil(r.service.newestRecord(project: project))
     }
 
     func testUnreadableTasksAreNamed() async throws {
@@ -187,7 +202,7 @@ final class SwarmWireStartTests: XCTestCase {
         intakes[unreleased.id] = unreleased
         let notYet = await r.starter.start(project: project, token: UUID(), intake: unreleased.id, cap: nil, poolCaps: nil)
         XCTAssertEqual(notYet, "not_released")
-        XCTAssertNil(r.service.record(forProject: project))
+        XCTAssertNil(r.service.newestRecord(project: project))
     }
 
     // MARK: Intake swarms
@@ -199,7 +214,7 @@ final class SwarmWireStartTests: XCTestCase {
         intakes[intake.id] = intake
         let refusal = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
         XCTAssertNil(refusal)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
+        let record = try XCTUnwrap(r.service.newestRecord(project: project))
         XCTAssertEqual(record.filter, .intake(id: intake.id, tasks: ["fx-pinned", "fx-valid"]))
         XCTAssertEqual(launched.map(\.0), [intake.id])
         XCTAssertEqual(launched.map(\.1.id), [record.id])
@@ -218,7 +233,7 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertTrue(options.autoCap)
         let refusal = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
         XCTAssertNil(refusal)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
+        let record = try XCTUnwrap(r.service.newestRecord(project: project))
         XCTAssertEqual(record.cap, 9, "more than the two rows listed: later waves are wider")
         XCTAssertTrue(record.autoCap)
     }
@@ -229,7 +244,7 @@ final class SwarmWireStartTests: XCTestCase {
         intake.release = ReleaseRecord(releasedAt: r.rig.now, appliedSteps: 2, idMap: ["b": "fx-valid", "a": "fx-pinned"])
         intakes[intake.id] = intake
         _ = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 2)
+        XCTAssertEqual(r.service.newestRecord(project: project)?.cap, 2)
     }
 
     func testAWidthPastTheSteppersTopIsClamped() async throws {
@@ -239,7 +254,7 @@ final class SwarmWireStartTests: XCTestCase {
         intakes[intake.id] = intake
         waveWidths[intake.id] = 40
         _ = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 16)
+        XCTAssertEqual(r.service.newestRecord(project: project)?.cap, 16)
     }
 
     func testACapGivenForAnIntakeIsManual() async throws {
@@ -249,7 +264,7 @@ final class SwarmWireStartTests: XCTestCase {
         intakes[intake.id] = intake
         waveWidths[intake.id] = 9
         _ = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: 4, poolCaps: nil)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
+        let record = try XCTUnwrap(r.service.newestRecord(project: project))
         XCTAssertEqual(record.cap, 4)
         XCTAssertFalse(record.autoCap)
     }
@@ -265,7 +280,7 @@ final class SwarmWireStartTests: XCTestCase {
         let refusal = await r.starter.start(project: project, token: UUID(), intake: intake.id, cap: nil, poolCaps: nil,
                                             requireReady: false, members: ["prereq-1", "fx-valid"])
         XCTAssertNil(refusal)
-        let record = try XCTUnwrap(r.service.record(forProject: project))
+        let record = try XCTUnwrap(r.service.newestRecord(project: project))
         XCTAssertEqual(record.filter, .intake(id: intake.id, tasks: ["fx-valid", "prereq-1"]))
         XCTAssertEqual(launched.map(\.0), [intake.id])
     }
@@ -277,15 +292,15 @@ final class SwarmWireStartTests: XCTestCase {
         let token = UUID()
         let first = await r.starter.start(project: project, token: token, intake: nil, cap: 2, poolCaps: nil)
         XCTAssertNil(first)
-        let id = try XCTUnwrap(r.service.record(forProject: project)).id
+        let id = try XCTUnwrap(r.service.newestRecord(project: project)).id
         let resent = await r.starter.start(project: project, token: token, intake: nil, cap: 2, poolCaps: nil)
         XCTAssertNil(resent, "acked, not refused as already running")
-        XCTAssertEqual(r.service.record(forProject: project)?.id, id)
+        XCTAssertEqual(r.service.newestRecord(project: project)?.id, id)
         // Even once the first has stopped: the resend is the same start, not a new one.
         r.service.stop(project: project)
         let late = await r.starter.start(project: project, token: token, intake: nil, cap: 2, poolCaps: nil)
         XCTAssertNil(late)
-        XCTAssertEqual(r.service.record(forProject: project)?.state, .stopped)
+        XCTAssertEqual(r.service.newestRecord(project: project)?.state, .stopped)
     }
 
     /// A retry that arrives while the first start is still loading gets that start's answer, not `already_running`.
@@ -307,7 +322,7 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertNil(first)
         let other = await r.starter.start(project: project + "-other", token: token, intake: nil, cap: 2, poolCaps: nil)
         XCTAssertNil(other)
-        XCTAssertNotNil(r.service.record(forProject: project + "-other"), "a start of its own, not an ack of the first project's")
+        XCTAssertNotNil(r.service.newestRecord(project: project + "-other"), "a start of its own, not an ack of the first project's")
     }
 
     func testARefusalDoesNotBurnItsToken() async throws {
@@ -317,7 +332,7 @@ final class SwarmWireStartTests: XCTestCase {
         XCTAssertEqual(bad, "bad_option")
         let corrected = await r.starter.start(project: project, token: token, intake: nil, cap: 4, poolCaps: nil)
         XCTAssertNil(corrected)
-        XCTAssertEqual(r.service.record(forProject: project)?.cap, 4)
+        XCTAssertEqual(r.service.newestRecord(project: project)?.cap, 4)
     }
 
     // MARK: Scope

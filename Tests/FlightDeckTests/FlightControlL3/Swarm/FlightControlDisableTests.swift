@@ -36,7 +36,7 @@ final class FlightControlDisableTests: XCTestCase {
         let reopened = await service.turnOff(project: SwarmFixtures.project)
         XCTAssertEqual(reopened, ["fx-1"])
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
-        XCTAssertEqual(service.record(forProject: SwarmFixtures.project)?.state, .stopped)
+        XCTAssertEqual(service.newestRecord(project: SwarmFixtures.project)?.state, .stopped)
     }
 
     /// An unreadable status is not "not closed": it must never reopen, and a failed reopen is not done.
@@ -123,10 +123,10 @@ final class FlightControlDisableTests: XCTestCase {
         rig.store.save([rig.record(state: .running, agents: [a])])
         let service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil,
                                    host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
-        XCTAssertNil(service.record(forProject: SwarmFixtures.project).flatMap { service.controller(id: $0.id) })
+        XCTAssertNil(service.newestRecord(project: SwarmFixtures.project).flatMap { service.controller(id: $0.id) })
         let reopened = await service.turnOff(project: SwarmFixtures.project)
         XCTAssertEqual(reopened, ["fx-1"])
-        XCTAssertEqual(service.record(forProject: SwarmFixtures.project)?.state, .stopped)
+        XCTAssertEqual(service.newestRecord(project: SwarmFixtures.project)?.state, .stopped)
         XCTAssertEqual(rig.store.load().first?.state, .stopped, "and a later relaunch does not bring it back")
     }
 

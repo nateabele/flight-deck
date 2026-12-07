@@ -52,7 +52,8 @@ final class MeterMountTests: XCTestCase {
         rig.feed(account: "Work", utilization: 0.30)
         try await rig.launch(cap: 1)
         await rig.tick()
-        let pools = rig.swarm.meterPools(forProject: rig.project, ledger: rig.usage.ledger, now: rig.now)
+        let record = try XCTUnwrap(rig.swarm.newestRecord(project: rig.project))
+        let pools = rig.swarm.meterPools(swarm: record.id, ledger: rig.usage.ledger, now: rig.now)
         XCTAssertEqual(pools.map(\.id), ["codex-default"], "a pool no agent leases from is not this swarm's business")
         XCTAssertFalse(pools.first?.accounts.isEmpty ?? true)
     }
@@ -63,7 +64,7 @@ final class MeterMountTests: XCTestCase {
         try await rig.launch(cap: 1)
         await rig.tick()
         rig.feed(account: "Work", utilization: 0.85)
-        let record = try XCTUnwrap(rig.swarm.record(forProject: rig.project))
+        let record = try XCTUnwrap(rig.swarm.newestRecord(project: rig.project))
         let wire = try XCTUnwrap(SwarmWireProjection.wire(record, service: rig.swarm, now: rig.now))
         let work = try XCTUnwrap(wire.meters.first { $0.accountName == "Work" })
         XCTAssertEqual(try XCTUnwrap(work.utilization), 0.85, accuracy: 0.001)
@@ -179,11 +180,11 @@ final class MeterMountTests: XCTestCase {
         rig.feed(account: "Work", utilization: 0.30)
         try await rig.launch(cap: 1)
         await rig.tick()
-        let record = try XCTUnwrap(rig.swarm.record(forProject: rig.project))
-        let summary = try XCTUnwrap(rig.swarm.summary(forProject: rig.project))
+        let record = try XCTUnwrap(rig.swarm.newestRecord(project: rig.project))
+        let summary = try XCTUnwrap(rig.swarm.headerSummary(project: rig.project))
         var seen: [Double?] = []
         let view = SwarmPopover(record: record, pools: { ledger, now in
-            let pools = rig.swarm.meterPools(forProject: rig.project, ledger: ledger, now: now)
+            let pools = rig.swarm.meterPools(swarm: record.id, ledger: ledger, now: now)
             seen.append(pools.first?.accounts.first { $0.label == "Work" }?.fraction)
             return pools
         }, usage: rig.usage, summary: summary, onPause: {}, onResume: {})

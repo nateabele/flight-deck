@@ -135,10 +135,11 @@ final class LaunchSheetModel: ObservableObject {
         etaLine = etaByCap[effective] ?? nil
     }
 
-    /// The project's swarm that is not stopped. The service runs one swarm per project, so while
-    /// it exists Launch cannot start another: the sheet says so instead of doing nothing.
+    /// This request's own swarm, the live one for its intake (or the project's no-intake swarm).
+    /// The service runs one per key, so while it exists Launch cannot start another: the sheet
+    /// says so instead of doing nothing. Another intake's swarm does not block this sheet.
     var existing: SwarmRecord? {
-        service.record(forProject: request.project).flatMap { $0.state == .stopped ? nil : $0 }
+        service.liveRecord(project: request.project, intake: request.filter.intakeID)
     }
 
     var canResumeExisting: Bool {
@@ -156,8 +157,8 @@ final class LaunchSheetModel: ObservableObject {
             : "\(request.title) already has a \(existing.state.rawValue) swarm. Stop it to launch a new one."
     }
 
-    func resumeExisting() { service.resume(project: request.project) }
-    func stopExisting() { service.stop(project: request.project) }
+    func resumeExisting() { if let id = existing?.id { service.resume(swarm: id) } }
+    func stopExisting() { if let id = existing?.id { service.stop(swarm: id) } }
 
     /// The pools the Override picker offers for `harness`; empty means the sheet falls back to free text.
     func poolOptions(for agent: AgentID) -> [PoolSummary] { directory?.pools().filter { $0.agent == agent } ?? [] }

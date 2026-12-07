@@ -158,7 +158,7 @@ final class LaunchSheetModelTests: XCTestCase {
         let record = await model.launch()
         XCTAssertEqual(record?.cap, 5)
         XCTAssertEqual(record?.autoCap, false)
-        XCTAssertEqual(service.record(forProject: project)?.autoCap, false)
+        XCTAssertEqual(service.newestRecord(project: project)?.autoCap, false)
     }
 
     func testAnAutoLaunchIsRecordedAsAuto() async throws {
@@ -235,7 +235,7 @@ final class LaunchSheetModelTests: XCTestCase {
         let record = await model.launch()
         XCTAssertEqual(record?.cap, 2)
         XCTAssertEqual(rig.backend.written.map(\.task), ["fx-valid"], "only the re-routed block is written")
-        XCTAssertNotNil(service.record(forProject: project))
+        XCTAssertNotNil(service.newestRecord(project: project))
     }
 
     func testLaunchReportsTheRecordOnlyWhenASwarmStarted() async throws {
@@ -366,7 +366,7 @@ final class LaunchSheetModelTests: XCTestCase {
         let record = await model.launch()
         XCTAssertNil(record)
         XCTAssertEqual(model.error, "Could not save the routing for fx-valid")
-        XCTAssertNil(service.record(forProject: project), "the swarm never runs a block the sheet did not save")
+        XCTAssertNil(service.newestRecord(project: project), "the swarm never runs a block the sheet did not save")
     }
 
     func testASecondLaunchWhileOneIsRunningDoesNothing() async throws {
@@ -413,7 +413,7 @@ final class LaunchSheetModelTests: XCTestCase {
         let second = await model.launch()
         XCTAssertNotNil(second)
         XCTAssertNotEqual(second?.id, first?.id)
-        XCTAssertEqual(service.record(forProject: project)?.state, .running)
+        XCTAssertEqual(service.newestRecord(project: project)?.state, .running)
     }
 
     func testResumingTheExistingSwarmRunsIt() async throws {
@@ -423,7 +423,7 @@ final class LaunchSheetModelTests: XCTestCase {
         service.pause(project: project)
         model.resumeExisting()
         await service.settle()
-        XCTAssertEqual(service.record(forProject: project)?.state, .running)
+        XCTAssertEqual(service.newestRecord(project: project)?.state, .running)
     }
 
     /// A launch the service refuses says so instead of leaving the sheet open and silent.

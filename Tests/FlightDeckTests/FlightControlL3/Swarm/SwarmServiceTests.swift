@@ -241,7 +241,7 @@ final class SwarmServiceTests: XCTestCase {
         let s = service(rig)
         let first = try XCTUnwrap(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
         await s.settle()
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.state, .stopped, "nothing ready: it stopped itself")
+        XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.state, .stopped, "nothing ready: it stopped itself")
         let second = try XCTUnwrap(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
         XCTAssertNotEqual(first.id, second.id)
         await s.settle()
@@ -296,13 +296,13 @@ final class SwarmServiceTests: XCTestCase {
                              spawner: FakeSwarmSpawner(), host: rig.host,
                              registry: RoutingCapabilityRegistry([]), clock: nil, now: { [unowned rig] in rig.now })
         await s.resumeRestored()
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "no controller yet")
+        XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.state, .paused, "no controller yet")
         s.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
                                            allocator: rig.allocator, capacity: rig.capacity)
         await s.settle()
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
-        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused)
-        XCTAssertNil(s.record(forProject: SwarmFixtures.project)?.banner)
+        XCTAssertNotEqual(s.newestRecord(project: SwarmFixtures.project)?.state, .paused)
+        XCTAssertNil(s.newestRecord(project: SwarmFixtures.project)?.banner)
     }
 
     func testProjectionsDriveCompletion() async throws {
@@ -316,7 +316,7 @@ final class SwarmServiceTests: XCTestCase {
             FlywheelSnapshot(agents: [], beads: [], reservations: nil, depEdges: nil, events: nil),
             now: rig.now, stallThreshold: 600, previous: nil)
         await s.applyProjections([FlywheelObserveService.key(SwarmFixtures.project): projection])
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.agents.first?.lastTask, "fx-1")
+        XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.agents.first?.lastTask, "fx-1")
     }
 
     func testClockTicksAreThrottled() async {
@@ -345,7 +345,7 @@ final class SwarmServiceTests: XCTestCase {
         let new = SessionRef(id: UUID(), agentName: "GreenFox")
         XCTAssertTrue(s.recordHandoff(project: SwarmFixtures.project, from: a.session, to: new,
                                       block: SwarmFixtures.block(), lease: nil))
-        let record = try XCTUnwrap(s.record(forProject: SwarmFixtures.project))
+        let record = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project))
         XCTAssertEqual(record.agent(a.session)?.state, .handedOff)
         XCTAssertEqual(record.agent(a.session)?.handedOffTo, new.id)
         XCTAssertEqual(record.agent(new.id)?.task, "fx-1")
@@ -389,7 +389,7 @@ final class SwarmServiceTests: XCTestCase {
         rig.store.save([rig.record(state: .paused)])
         let s = service(rig)
         await s.settle()
-        let id = try XCTUnwrap(s.record(forProject: SwarmFixtures.project)).id
+        let id = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project)).id
         let old = try XCTUnwrap(s.controller(id: id))
         s.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
                                            allocator: rig.allocator, capacity: rig.capacity)
@@ -397,10 +397,10 @@ final class SwarmServiceTests: XCTestCase {
         XCTAssertFalse(old === new)
         var stale = old.record; stale.cap = 99
         old.onChange(stale)
-        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.cap, 99)
+        XCTAssertNotEqual(s.newestRecord(project: SwarmFixtures.project)?.cap, 99)
         var fresh = new.record; fresh.cap = 7
         new.onChange(fresh)
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.cap, 7)
+        XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.cap, 7)
     }
 
     /// The store owns the service; the service must not own the store back.
@@ -436,7 +436,7 @@ final class SwarmServiceTests: XCTestCase {
         rig.now += SwarmService.tickInterval
         clock.fire(); await s.settle()
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
-        XCTAssertNotEqual(s.record(forProject: SwarmFixtures.project)?.state, .paused, "resumed after the reconcile")
+        XCTAssertNotEqual(s.newestRecord(project: SwarmFixtures.project)?.state, .paused, "resumed after the reconcile")
         XCTAssertTrue(rig.backend.claims.isEmpty, "nothing is ready, and the starting agent took no new work")
     }
 
@@ -469,8 +469,8 @@ final class SwarmServiceTests: XCTestCase {
         await s.settle()
         XCTAssertFalse(s.recordHandoff(project: SwarmFixtures.project, from: a.session,
                                        to: SessionRef(id: UUID(), agentName: nil), block: SwarmFixtures.block(), lease: nil))
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.agent(a.session)?.state, .working)
-        XCTAssertEqual(s.record(forProject: SwarmFixtures.project)?.agents.count, 1)
+        XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.agent(a.session)?.state, .working)
+        XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.agents.count, 1)
     }
 
     /// Integration ruling 7 (fix round 1): the hand-off driver runs on the swarm's clock ONCE

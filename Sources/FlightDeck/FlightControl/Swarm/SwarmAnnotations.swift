@@ -97,6 +97,36 @@ enum SwarmAnnotations {
     }
 }
 
+/// What the project header shows for every live swarm in the project: one swarm's own header, or
+/// the sum of several (`SwarmAnnotations.projectSummary`).
+struct ProjectSwarmHeader {
+    let headers: [(record: SwarmRecord, header: SwarmHeaderSummary)]
+    /// The chip and menu summary. With one swarm this is that swarm's header unchanged.
+    let summary: SwarmHeaderSummary
+
+    init?(_ headers: [(record: SwarmRecord, header: SwarmHeaderSummary)]) {
+        guard let first = headers.first else { return nil }
+        self.headers = headers
+        if headers.count == 1 {
+            summary = first.header
+        } else {
+            let needs = headers.lazy.compactMap(\.header.needsSegment).first
+            let states = headers.map(\.header.state)
+            let state = [SwarmState.running, .draining, .paused, .idle].first { states.contains($0) } ?? first.header.state
+            summary = SwarmHeaderSummary(
+                text: SwarmAnnotations.projectSummary(headers) + (needs.map { " · \($0)" } ?? ""),
+                banner: headers.lazy.compactMap(\.header.banner).first, state: state, needsSegment: needs)
+        }
+    }
+
+    var count: Int { headers.count }
+    /// Several swarms: the menu says "All Swarms" and acts on the project.
+    var isSeveral: Bool { headers.count > 1 }
+    var canPause: Bool { headers.contains { $0.header.canPause } }
+    var canResume: Bool { headers.contains { $0.header.canResume } }
+    var canDrain: Bool { headers.contains { $0.header.state == .running || $0.header.state == .paused } }
+}
+
 extension SwarmService {
     func agentRecord(_ session: UUID) -> (SwarmRecord, SwarmAgentRecord)? {
         for record in allRecords {
@@ -125,9 +155,12 @@ extension SwarmService {
                                        needsWaiting: needsWaiting(forProject: record.project))
     }
 
-    /// Transitional, removed in Task 14: `summary(swarm:)` of that same record.
-    func summary(forProject path: String, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
-        record(forProject: path).flatMap { summary(swarm: $0.id, eta: eta) }
+    /// The project header's view of its live swarms; nil when none is live.
+    func projectHeader(project path: String, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> ProjectSwarmHeader? {
+        let headers = liveRecords(forProject: path).compactMap { record in
+            summary(swarm: record.id, eta: eta).map { (record: record, header: $0) }
+        }
+        return ProjectSwarmHeader(headers)
     }
 }
 
@@ -277,19 +310,19 @@ struct SwarmMeterRow: Hashable {
 
 extension SwarmService {
     /// The meter models for the pools this swarm's agents lease from, not every pool in the
-    /// ledger: a project's popover answering for pools it never touches would bury its own.
-    func meterPools(forProject path: String, ledger: CapacityLedger, now: Date) -> [PoolMeterModel] {
-        guard let record = record(forProject: path) else { return [] }
+    /// ledger: a popover answering for pools its swarm never touches would bury its own.
+    func meterPools(swarm: UUID, ledger: CapacityLedger, now: Date) -> [PoolMeterModel] {
+        guard let record = record(id: swarm) else { return [] }
         let used = Set(record.agents.compactMap { $0.lease?.pool })
         return MeterFormatter.pools(ledger, now: now).filter { used.contains($0.id) }
     }
 
     /// One row per account in every pool the swarm's agents lease from.
-    func meters(forProject path: String) -> [SwarmMeterRow] {
-        record(forProject: path).map { meters(for: $0) } ?? []
+    func meters(swarm: UUID) -> [SwarmMeterRow] {
+        record(id: swarm).map { meters(for: $0) } ?? []
     }
 
-    /// `meters(forProject:)` for one swarm.
+    /// `meters(swarm:)` for a record in hand.
     func meters(for record: SwarmRecord) -> [SwarmMeterRow] {
         guard let capacity = dependencies?.capacity else { return [] }
         let pools = Set(record.agents.compactMap { $0.lease?.pool }).sorted { $0.rawValue < $1.rawValue }

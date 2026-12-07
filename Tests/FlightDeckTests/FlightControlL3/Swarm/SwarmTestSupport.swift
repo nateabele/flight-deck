@@ -291,3 +291,15 @@ final class SwarmRig {
         await controller.settle()
     }
 }
+
+extension SwarmService {
+    /// The project's newest live swarm, else its newest record: the one swarm a single-swarm test runs.
+    func newestRecord(project: String) -> SwarmRecord? {
+        liveRecords(forProject: project).last ?? records(forProject: project).last
+    }
+
+    /// `summary(swarm:)` of `newestRecord(project:)`.
+    func headerSummary(project: String, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
+        newestRecord(project: project).flatMap { summary(swarm: $0.id, eta: eta) }
+    }
+}

@@ -91,7 +91,7 @@ final class SwarmAnnotationTests: XCTestCase {
                                    host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
         let snapshot = TaskGaugeTests.snapshot(paused: false)
         var asked: [UUID] = []
-        let summary = service.summary(forProject: SwarmFixtures.project, eta: { asked.append($0); return snapshot })
+        let summary = service.headerSummary(project: SwarmFixtures.project, eta: { asked.append($0); return snapshot })
         XCTAssertEqual(asked, [intake])
         XCTAssertTrue(summary?.text.hasSuffix("· ~1h 45m left · wave 2 of 4") == true, summary?.text ?? "nil")
     }
@@ -108,6 +108,6 @@ final class SwarmAnnotationTests: XCTestCase {
         XCTAssertNil(service.annotation(for: UUID(), now: rig.now))
         service.isContested = { $0 == a.session }
         XCTAssertEqual(service.annotation(for: a.session, now: rig.now)?.contested, true)
-        XCTAssertEqual(service.summary(forProject: SwarmFixtures.project)?.text, "swarm paused · 1/3 · 1 contested")
+        XCTAssertEqual(service.headerSummary(project: SwarmFixtures.project)?.text, "swarm paused · 1/3 · 1 contested")
     }
 }

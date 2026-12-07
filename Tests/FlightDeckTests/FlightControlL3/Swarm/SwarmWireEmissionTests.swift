@@ -128,7 +128,7 @@ final class SwarmWireEmissionTests: XCTestCase {
         let handoff = client.send(FleetCommand.handoffConfirm(id: UUID()))
         await fulfillment(of: [three], timeout: 5)
         XCTAssertEqual(replies[pause], .ack(cid: pause))
-        XCTAssertEqual(service.record(forProject: SwarmFixtures.project)?.state, .paused)
+        XCTAssertEqual(service.newestRecord(project: SwarmFixtures.project)?.state, .paused)
         XCTAssertEqual(replies[unknown], .err(cid: unknown, code: "unknown_project"))
         XCTAssertEqual(replies[handoff], .err(cid: handoff, code: "no_handoff"))
     }

@@ -218,7 +218,7 @@ final class SwarmEndToEndTests: XCTestCase {
         let claims = rig.runner.argv.dropFirst(before).filter { $0.starts(with: ["br", "update", "fx-valid", "--claim"]) }
         XCTAssertEqual(claims.count, 1, "only the hand-off's own claim: \(claims)")
         XCTAssertTrue(rig.isHandedOff(first.session))
-        let successor = rig.swarm.record(forProject: rig.project)?.agents.first { $0.handedOffFrom == first.session.id }
+        let successor = rig.swarm.newestRecord(project: rig.project)?.agents.first { $0.handedOffFrom == first.session.id }
         XCTAssertEqual(successor?.task, "fx-valid", "the new agent carries the task forward")
     }
 

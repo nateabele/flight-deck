@@ -3167,7 +3167,7 @@ final class SessionStore: ObservableObject {
         service.phoneBlockers = { [weak self] project in self?.swarmServiceIfBuilt?.blockers(project: project) ?? [:] }
         service.etaSnapshot = { [weak self] id in self?.etaCoordinator.snapshots[id] }
         service.swarmPause = { [weak self] project in
-            guard let record = self?.swarmServiceIfBuilt?.record(forProject: project), record.state == .paused else { return nil }
+            guard let record = self?.swarmServiceIfBuilt?.liveRecords(forProject: project).first(where: { $0.state == .paused }) else { return nil }
             return record.banner.map(SwarmPause.unasked) ?? .byHand
         }
         service.phoneSendBlockerReply = { [weak self] text, session in

@@ -34,7 +34,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
     }
 
     private func agent(_ s: SwarmService, _ session: UUID) -> SwarmAgentRecord? {
-        s.record(forProject: project)?.agent(session)
+        s.newestRecord(project: project)?.agent(session)
     }
 
     func testNeedAtTurnEndFreesSlotAndClaimsNext() async throws {
@@ -43,7 +43,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         rig.backend.dirty = (1...22).map { "Sources/F\($0).swift" }
         rig.host.agentsByProject[project] = [(a.session, "BlueLake")]
         var stateAtReturn: SwarmAgentState?
-        rig.backend.onReturnToOpen = { [unowned s] _ in stateAtReturn = s.record(forProject: self.project)?.agent(a.session)?.state }
+        rig.backend.onReturnToOpen = { [unowned s] _ in stateAtReturn = s.newestRecord(project: self.project)?.agent(a.session)?.state }
         s.recordSignals([.blocked("need credential: OpenAI test API key"), .need(key)], session: a.session)
         XCTAssertEqual(s.declaredBlocked(project: project), ["BlueLake"])
         s.agentActivityChanged(a.session, busy: false)
@@ -79,7 +79,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         XCTAssertEqual(rig.allocator.released.map(\.account.label), ["Held"], "the lease goes back")
         XCTAssertEqual(rig.backend.claims.map(\.task), ["fx-9"], "the freed slot claims the next ready task")
         XCTAssertNil(s.signals[a.session]?.need, "filed once")
-        XCTAssertEqual(rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id).filter { $0.kind == .need }.count, 1)
+        XCTAssertEqual(rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id).filter { $0.kind == .need }.count, 1)
         XCTAssertEqual(s.blockers(project: project), [:], "no card: the agent holds no task")
         XCTAssertEqual(s.declaredBlocked(project: project), [], "the release ends the block: no notification either")
         XCTAssertNil(s.signals[a.session]?.blocked)
@@ -95,7 +95,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         XCTAssertEqual(rig.backend.deps.map(\.dependent), ["fx-1"])
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
         XCTAssertEqual(agent(s, a.session)?.state, .done)
-        let log = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id)
+        let log = rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id)
         XCTAssertEqual(log.filter { $0.kind == .error }.count, 1)
         XCTAssertEqual(log.filter { $0.kind == .need }.count, 1)
     }
@@ -104,7 +104,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
     func testAReentrantReleaseReturnsAtOnce() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
-        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
+        let controller = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         var second: Bool?
         rig.backend.onCreateNeed = { [unowned controller] in
             rig.backend.onCreateNeed = nil
@@ -133,13 +133,13 @@ final class SwarmNeedReleaseTests: XCTestCase {
     func testAStopMidReleaseLogsNoNeed() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
-        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
+        let controller = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         rig.backend.onCreateNeed = { [unowned controller] in controller.stop(reason: "test") }
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.backend.deps.map(\.dependent), ["fx-1"])
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
         XCTAssertEqual(agent(s, a.session)?.marker, nil, "stop's retirement, not a need release")
-        let log = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id)
+        let log = rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id)
         XCTAssertEqual(log.filter { $0.kind == .need }.count, 0)
         XCTAssertNotNil(s.signals[a.session]?.blocked)
     }
@@ -205,7 +205,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         XCTAssertEqual(rig.backend.claims, [])
         XCTAssertEqual(s.blockers(project: project)["fx-1"]?.summary, "need credential: OpenAI test API key",
                        "the blocker card still shows")
-        let errors = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id).filter { $0.kind == .error }
+        let errors = rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id).filter { $0.kind == .error }
         XCTAssertEqual(errors.count, 1)
     }
 
@@ -226,7 +226,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         rig.backend.returnToOpenFails = ["fx-1"]
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(agent(s, a.session)?.state, .done)
-        let errors = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id).filter { $0.kind == .error }
+        let errors = rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id).filter { $0.kind == .error }
         XCTAssertTrue(errors.contains { $0.detail.contains("still claimed") }, "\(errors.map(\.detail))")
     }
 
@@ -239,7 +239,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.backend.returned, [])
         rig.backend.returnToOpenFails = []
-        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
+        let controller = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         await controller.tick()
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
         await controller.tick()
@@ -254,7 +254,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         rig.backend.returnToOpenFails = []
         rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "GreenHill")
-        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
+        let controller = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         await controller.tick()
         XCTAssertEqual(rig.backend.returned, [])
     }
@@ -279,7 +279,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(agent(s, a.session)?.state, .done)
         XCTAssertEqual(rig.backend.returned, ["fx-1"])
-        let errors = rig.store.log(swarm: try XCTUnwrap(s.record(forProject: project)).id).filter { $0.kind == .error }
+        let errors = rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id).filter { $0.kind == .error }
         XCTAssertTrue(errors.contains { $0.detail.contains("reservations") }, "\(errors.map(\.detail))")
     }
 
@@ -287,7 +287,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
     func testAStopDuringTheReservationReleaseRetiresOnce() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
-        let controller = try XCTUnwrap(s.record(forProject: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
+        let controller = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
         rig.backend.onReleaseReservations = { [unowned controller] in controller.stop(reason: "test") }
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.allocator.released.map(\.account.label), ["Held"], "released once")
