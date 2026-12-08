@@ -16,6 +16,10 @@ public enum AgentMailHooks {
     /// The hooks it installs at.
     static let hooks = ["pre-commit", "pre-push"]
     static func check(_ hook: String) -> String { "hooks.d/\(hook)/50-agent-mail.py" }
+    /// Really its check, by its first comment, and not a script of the user's by that name.
+    static func isCheck(_ data: Data?) -> Bool {
+        data?.split(separator: 0x0A, maxSplits: 2).dropFirst().first?.starts(with: Data("# mcp-agent-mail guard ".utf8)) ?? false
+    }
 
     static func digest(_ data: Data, hooksDir: URL) -> String {
         var body = data
@@ -51,6 +55,8 @@ public enum AgentMailHooks {
     static let whyRestored = "Agent Mail's runner replaced it"
     static let whyRunnerDeleted = "Agent Mail's runner, with nothing else to run"
     static let whyCheckDeleted = "Agent Mail's check"
+    static let whyNotCheck = "it has the name of Agent Mail's check, but is another script"
+    static let inPlaceOfRunner = ", in place of Agent Mail's runner"
     static let whyUnknown = "Agent Mail's runner, in a version Flight Deck does not know"
     static let whyNotRestored = "Agent Mail's runner, but git's copy would not run everything it runs"
     static let whyOutside = "Agent Mail's hooks, in a folder outside this repository"
@@ -167,6 +173,7 @@ public struct HookStatus: Equatable, Sendable {
     }
     /// Flight Deck's guard runs here, and nothing of the retired tool is left.
     var isMoved: Bool { guardInstalled && !agentMailInstalled }
+    var hasRetired: Bool { agentMailInstalled }
 }
 
 extension RepoHooks {
@@ -190,8 +197,11 @@ extension HookStatus {
             // Only a runner runs it.
             beadsSyncInstalled: (runner || f.files["pre-commit"].map(AgentMailHooks.looksLikeRunner) == true)
                 && f.files.contains { $0.key.hasPrefix("hooks.d/pre-commit/") && f.canRun($0.key) && $0.value.range(of: Data("br sync".utf8)) != nil },
-            agentMailInstalled: AgentMailHooks.hooks.contains {
-                f.files[AgentMailHooks.check($0)] != nil || f.files[$0].map(AgentMailHooks.looksLikeRunner) == true
+            agentMailInstalled: AgentMailHooks.hooks.contains { hook in
+                // Its installer follows core.hooksPath, so it may be in Flight Deck's own folder.
+                [f.files, f.dispatching ? f.dispatcher.mapValues(\.data) : [:]].contains {
+                    AgentMailHooks.isCheck($0[AgentMailHooks.check(hook)]) || $0[hook].map(AgentMailHooks.looksLikeRunner) == true
+                }
             },
             inPlace: Planner(f, RetiredHooks.knownRunners).inPlace)
     }

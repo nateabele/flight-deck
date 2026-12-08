@@ -9,12 +9,14 @@ struct FlywheelSetup {
     let runner: FlywheelProcessRunner
     let brPath: String
     let hooks: (URL) -> RepoHooks
+    private let knownRunners: Set<String>
 
     init(runner: FlywheelProcessRunner = SystemFlywheelProcessRunner(), brPath: String = "br",
-         hooks: @escaping (URL) -> RepoHooks = RepoHooks.init(project:)) {
+         hooks: @escaping (URL) -> RepoHooks = RepoHooks.init(project:), knownRunners: Set<String> = RetiredHooks.knownRunners) {
         self.runner = runner
         self.brPath = brPath
         self.hooks = hooks
+        self.knownRunners = knownRunners
     }
 
     init(tools: FlywheelToolPaths) { self.init(brPath: tools.br) }
@@ -27,9 +29,9 @@ struct FlywheelSetup {
     /// main actor, because that can wait 10 seconds for a commit that is running.
     @discardableResult
     func enable(repo: URL) async throws -> [String] {
-        let hooks = hooks(repo)
+        let hooks = hooks(repo), known = knownRunners
         return try await offloaded {
-            let (facts, install) = try Self.install(hooks)
+            let (facts, install) = try Self.install(hooks, known)
             var plan = install
             var steps = plan.changesNothing ? [] : [Self.guardStep]
             if let taskSync = Self.missingTaskSync(facts) {
@@ -41,13 +43,13 @@ struct FlywheelSetup {
         }
     }
 
-    /// What is there and what Enable would change. Throws if nothing may be changed.
-    private static func install(_ hooks: RepoHooks) throws -> (facts: HookFacts, plan: HookPlan) {
+    /// What is there and what Enable would change. Throws if nothing may be changed. It is the same plan
+    /// as the cutover's, which leaves out a project that is off.
+    private static func install(_ hooks: RepoHooks, _ known: Set<String>) throws -> (facts: HookFacts, plan: HookPlan) {
         do {
-            let facts = try hooks.facts()
-            let plan = HookPlan.make(facts, mode: .install)
-            if let refusal = plan.refusal { throw refusal }
-            return (facts, plan)
+            let cutover = try hooks.cutover(knownRunners: known)
+            if let refusal = cutover.plan.refusal { throw refusal }
+            return (cutover.facts, cutover.plan)
         } catch {
             throw FlywheelError.hooksRefused(error.localizedDescription)
         }
@@ -78,8 +80,8 @@ struct FlywheelSetup {
     @discardableResult
     func initialize(repo: URL) async throws -> [String] {
         // Before `br` writes anything: a project whose hooks are refused is left as it was.
-        let hooks = hooks(repo)
-        try await offloaded { _ = try Self.install(hooks) }
+        let hooks = hooks(repo), known = knownRunners
+        try await offloaded { _ = try Self.install(hooks, known) }
 
         var steps: [String] = []
         do {

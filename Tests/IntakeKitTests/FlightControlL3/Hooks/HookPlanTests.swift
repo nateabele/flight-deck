@@ -7,7 +7,7 @@ final class HookPlanTests: XCTestCase {
     private var git: URL { repo.appendingPathComponent(".git") }
     private let scan = Data(HookRig.scan.utf8)
     private let lfs = Data(HookRig.lfs.utf8)
-    private let check = Data("#!/usr/bin/env python3\n".utf8)
+    private let check = Data("#!/usr/bin/env python3\n# mcp-agent-mail guard plugin (pre-commit)\n".utf8)
 
     private func runner(_ hook: String, _ dir: URL) -> Data { Data(HookRig.runner(hook, dir: dir, passArguments: false).utf8) }
     private func known(_ dir: URL) -> Set<String> {

@@ -470,20 +470,20 @@ final class LockCLITests: XCTestCase {
 
     private func dryRun(_ paths: [String], in domain: String, _ rigs: [HookRig]) -> Int32 {
         out = []; err = []
-        return CutoverDryRun.run(paths, cwd: rigs.first?.root.path ?? "/", domain: domain,
+        return CutoverDryRun.run(paths, cwd: rigs.first?.root.path ?? "/", domain: domain, record: rig.root.appendingPathComponent("am-cutover"),
                                  hooks: { project in rigs.first { project.path.hasPrefix($0.root.path) }!.hooks(at: project) },
                                  knownRunners: rigs.reduce(into: []) { $0.formUnion($1.runners) },
                                  out: { self.out.append($0) }, err: { self.err.append($0) })
     }
 
     /// The app's own preferences, in a file.
-    private func preferences(on: [String], off: [String] = []) throws -> String {
+    private func preferences(on: [String], off: [String] = [], more: [String: Any] = [:]) throws -> String {
         var preferences = Preferences()
         for path in on { preferences.projectSettings[path] = ProjectSettings(flywheelEnabled: true) }
         for path in off { preferences.projectSettings[path] = ProjectSettings(flywheelEnabled: false) }
         let file = rig.root.appendingPathComponent("prefs-\(UUID().uuidString).plist")
         let blob = try JSONEncoder().encode(preferences.storedForOlderBuilds())
-        try PropertyListSerialization.data(fromPropertyList: ["preferences.v1": blob], format: .binary, options: 0).write(to: file)
+        try PropertyListSerialization.data(fromPropertyList: more.merging(["preferences.v1": blob]) { $1 }, format: .binary, options: 0).write(to: file)
         return file.path
     }
 
@@ -539,9 +539,52 @@ final class LockCLITests: XCTestCase {
         }
     }
 
+    /// It says what the app will do, and the app may do nothing.
+    func testADryRunSaysWhatTheAppWillNotDo() throws {
+        let r = try HookRig()
+        defer { r.cleanUp() }
+        try r.make(.b)
+        let folder = rig.root.appendingPathComponent("am-cutover"), on = try preferences(on: [r.repo.path])
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let will = "When it starts, Flight Deck will change the git hooks of 1 repository.", wont = "Flight Deck will change NOTHING when it starts. "
+        XCTAssertEqual(dryRun([], in: on, [r]), 0)
+        XCTAssertEqual(out[1], will)
+
+        for off: Any in [false, "NO"] {
+            XCTAssertEqual(dryRun([], in: try preferences(on: [r.repo.path], more: ["FlightDeckHookCutover": off]), [r]), 0)
+            XCTAssertEqual(out[1], wont + "Its FlightDeckHookCutover setting is off.")
+            XCTAssertTrue(out.contains("  What changes, in this order:"), "\(out)")
+        }
+        XCTAssertEqual(dryRun([], in: try preferences(on: [r.repo.path], more: ["FlightDeckHookCutover": true]), [r]), 0)
+        XCTAssertEqual(out[1], will)
+
+        let attempts = folder.appendingPathComponent("attempts")
+        try Data("1".utf8).write(to: attempts)
+        XCTAssertEqual(dryRun([], in: on, [r]), 0)
+        XCTAssertEqual(out[1], will)
+        try Data("2".utf8).write(to: attempts)
+        XCTAssertEqual(dryRun([], in: on, [r]), 0)
+        XCTAssertEqual(out[1], wont + "Flight Deck stopped twice while it looked after git hooks, so now it leaves them alone. To let it try again, delete \(attempts.path).")
+        try FileManager.default.removeItem(at: attempts)
+
+        var record = CutoverRecord()
+        record.done = [r.repo.path + "/.git"]
+        try r.apply(.cutover)
+        let state = folder.appendingPathComponent("state.json")
+        try JSONEncoder().encode(record).write(to: state)
+        XCTAssertEqual(dryRun([], in: on, [r]), 0)
+        XCTAssertEqual(out[1], "When it starts, Flight Deck will change the git hooks of 0 repositories. 1 is done already.")
+        XCTAssertTrue(out.contains("  Done already, so it is left as it is."), "\(out)")
+        try Data("odd".utf8).write(to: state)
+        XCTAssertEqual(dryRun([], in: on, [r]), 0)
+        XCTAssertEqual(out[1], wont + "\(state.path) cannot be read.")
+    }
+
     /// The built one, with no app to reach.
     func testTheDryRunNeedsNoApp() async throws {
-        let run = try await rig.flightdeck(["lock", "cutover", "--dry-run", rig.repo.path], environment: ["FLIGHT_DECK_CONTROL_SOCKET": rig.socket])
+        // Not this Mac's own preferences and record.
+        let home = ["CFFIXED_USER_HOME": rig.root.path, "FLIGHT_DECK_CONTROL_SOCKET": rig.socket]
+        let run = try await rig.flightdeck(["lock", "cutover", "--dry-run", rig.repo.path], environment: home)
         XCTAssertEqual(run.status, 0, run.stderr)
         XCTAssertTrue(run.stdout.hasPrefix("Dry run: nothing was changed.\n"), run.stdout)
         XCTAssertTrue(run.stdout.contains("\n\(rig.repo.path)\n  Keeps running: nothing, because no other hook runs here.\n"), run.stdout)

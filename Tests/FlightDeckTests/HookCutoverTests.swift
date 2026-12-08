@@ -13,6 +13,12 @@ final class HookCutoverTests: XCTestCase {
     private var told: [UUID] = []
     private var deaf: Set<UUID> = []
     private var drain: TimeInterval = 10
+    /// What was put on screen, and whether anything can be.
+    private var shown: [(id: String, title: String, body: String)] = []
+    private var canShow = true
+    private var onAlert: () -> Void = {}
+    /// Runs when the cutover asks about a project.
+    private var asked: (URL) -> Void = { _ in }
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("fd cutover \(UUID().uuidString)/am-cutover")
@@ -37,7 +43,7 @@ final class HookCutoverTests: XCTestCase {
         let made = made, drain = drain
         return HookCutover(
             root: root, projects: { self.on },
-            hooks: { project in (made.first { project.path.hasPrefix($0.root.path) } ?? made[0]).hooks(at: project, drain: drain) },
+            hooks: { project in self.asked(project); return (made.first { project.path.hasPrefix($0.root.path) } ?? made[0]).hooks(at: project, drain: drain) },
             agents: { self.agents },
             notify: { agent, text in
                 XCTAssertEqual(text, HookCutover.notice)
@@ -45,13 +51,19 @@ final class HookCutoverTests: XCTestCase {
                 self.told.append(agent)
                 return true
             },
+            alert: { id, title, body in
+                self.onAlert()
+                guard self.canShow else { return false }
+                self.shown.append((id, title, body))
+                return true
+            },
             knownRunners: made.reduce(into: []) { $0.formUnion($1.runners) })
     }
     @discardableResult
     private func start() async -> [String] { await cutover().run() }
 
-    private var state: HookCutover.State? {
-        (try? Data(contentsOf: root.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(HookCutover.State.self, from: $0) }
+    private var state: CutoverRecord? {
+        (try? Data(contentsOf: root.appendingPathComponent("state.json"))).flatMap { try? JSONDecoder().decode(CutoverRecord.self, from: $0) }
     }
     private var report: String { (try? String(contentsOf: root.appendingPathComponent("report.txt"), encoding: .utf8)) ?? "" }
     private func gitDir(_ r: HookRig) -> String { r.repo.path + "/.git" }
@@ -125,8 +137,6 @@ final class HookCutoverTests: XCTestCase {
     func testAnotherStartDoesNothing() async throws {
         let r = try rig(.c)
         await start()
-        // Someone puts the old tool back by hand: that is theirs to do.
-        try r.installRunner(r.gitHooks, passArguments: true)
         let before = r.tree(r.repo), said = report
         let again = await start()
         XCTAssertEqual(again, [])
@@ -140,11 +150,7 @@ final class HookCutoverTests: XCTestCase {
         let all = on
         on = Array(all.prefix(2))
         await start()
-        var left = try XCTUnwrap(state)
-        XCTAssertEqual(left.done, rigs.prefix(2).map(gitDir))
-        left.projects = all
-        left.finished = false
-        try JSONEncoder().encode(left).write(to: root.appendingPathComponent("state.json"))
+        XCTAssertEqual(state?.done, rigs.prefix(2).map(gitDir))
         on = all
 
         let before = rigs.map { $0.tree($0.repo) }
@@ -162,19 +168,15 @@ final class HookCutoverTests: XCTestCase {
         let first = try rig(.b), second = try rig(.a)
         on = [first.repo.path]
         await start()
-        var left = try XCTUnwrap(state)
-        left.projects = [first.repo.path, second.repo.path]
-        left.finished = false
-        try JSONEncoder().encode(left).write(to: root.appendingPathComponent("state.json"))
-        on = left.projects!
+        on = [first.repo.path, second.repo.path]
         let hooks = second.tree(second.treeHooks)
-        chmod(root.appendingPathComponent("backup").path, 0o500)
+        asked = { if $0.path == second.repo.path { chmod(self.root.appendingPathComponent("backup").path, 0o500) } }
         let lines = await start()
         XCTAssertTrue(lines.contains { $0.hasPrefix("\(second.repo.path): NOT done. ") && $0.contains("could not be backed up") }, "\(lines)")
         XCTAssertEqual(second.tree(second.treeHooks), hooks)
         XCTAssertEqual(try second.git("config", "core.hooksPath"), second.treeHooks.path + "\n")
         XCTAssertEqual(state?.finished, false)
-        chmod(root.appendingPathComponent("backup").path, 0o700)
+        asked = { _ in }
         await start()
         try assertMoved(second)
         XCTAssertEqual(state?.finished, true)
@@ -191,7 +193,7 @@ final class HookCutoverTests: XCTestCase {
         try assertMoved(last)
         XCTAssertEqual(refused.tree(refused.repo), before)
         XCTAssertTrue(lines.contains("\(refused.repo.path): NOT done. This worktree sets its own core.hooksPath. Unset it there, then try again. Nothing was changed. Flight Deck tries again when it next starts."), "\(lines)")
-        XCTAssertTrue(lines.contains("\(gone): NOT done. This folder is not in a git repository. Flight Deck tries again when it next starts."), "\(lines)")
+        XCTAssertTrue(lines.contains("\(gone): could not be checked. This folder is not in a git repository. Flight Deck tries again when it next starts."), "\(lines)")
         XCTAssertEqual(state?.done, [gitDir(first), gitDir(last)])
         XCTAssertEqual(state?.finished, false)
 
@@ -283,28 +285,198 @@ final class HookCutoverTests: XCTestCase {
         XCTAssertEqual(state?.finished, false)
     }
 
-    func testAProjectTurnedOnLaterIsLeftToEnable() async throws {
-        let refused = try rig(.b)
+    func testAProjectThatIsOffIsDoneOnceItIsOn() async throws {
+        let r = try rig(.b), before = r.tree(r.repo)
+        on = []
+        for _ in 1...2 { let lines = await start(); XCTAssertEqual(lines, []) }
+        XCTAssertNotEqual(state?.finished, true)
+        XCTAssertEqual(r.tree(r.repo), before)
+        on = [r.repo.path]
+        await start()
+        try assertMoved(r)
+        XCTAssertEqual(state?.finished, true)
+        // The others are done, and one more comes on.
+        let later = try rig(.c)
+        await start()
+        try assertMoved(later)
+    }
+
+    func testARefusedProjectThatIsTurnedOffAndOnAgainComesRight() async throws {
+        _ = try rig(.c)
+        let refused = try rig(.b), all = on
         try refused.refuseHooks()
         await start()
         XCTAssertEqual(state?.finished, false)
-        let later = try rig(.c), before = later.tree(later.repo)
+        on.removeLast()
         await start()
-        XCTAssertEqual(later.tree(later.repo), before)
-        on.removeAll { $0 == refused.repo.path }
+        XCTAssertEqual(state?.finished, true, "it is not waited for")
+        try refused.git("config", "--worktree", "--unset", "core.hooksPath")
+        on = all
         await start()
-        XCTAssertEqual(state?.finished, true, "a project that was turned off is not waited for")
-        await start()
-        XCTAssertEqual(later.tree(later.repo), before)
+        try assertMoved(refused)
     }
 
-    func testWithNoProjectsItIsFinished() async throws {
-        let lines = await start()
-        XCTAssertEqual(lines, [])
-        XCTAssertEqual(state?.finished, true)
-        let r = try rig(.b), before = r.tree(r.repo)
+    // MARK: The old tool, back again
+
+    /// An older Flight Deck was used for a while.
+    func testTheOldToolIsTakenOutAgain() async throws {
+        let a = try rig(.a), b = try rig(.b)
         await start()
+        for (r, dir) in [(a, a.dispatcher), (b, b.gitHooks)] {
+            try FileManager.default.moveItem(at: dir.appendingPathComponent("pre-commit"), to: dir.appendingPathComponent("pre-commit.orig"))
+            try r.installRunner(dir)
+            XCTAssertTrue(r.hooks().status().agentMailInstalled)
+        }
+        let lines = await start()
+        for r in [a, b] {
+            XCTAssertTrue(lines.contains("\(r.repo.path): repaired."), "\(lines)")
+            try assertMoved(r)
+        }
+        XCTAssertEqual(try a.commit(env: tab).status, 0)
+        XCTAssertEqual(a.logged("gitleaks"), 1)
+        let again = await start()
+        XCTAssertEqual(again, [])
+    }
+
+    // MARK: On screen
+
+    func testAProjectThatIsNotGuardedIsShownOnce() async throws {
+        let r = try rig(.b)
+        try r.script(r.treeHooks.appendingPathComponent("post-commit"), HookRig.log("theirs"))
+        try r.refuseHooks()
+        await start()
+        XCTAssertEqual(shown.map(\.title), ["Git hooks in my repo"])
+        XCTAssertEqual(shown.first?.body, "Commits in my repo are not guarded: an agent can commit a file that another agent is editing. This worktree sets its own core.hooksPath. Unset it there, then try again. More is in \(root.path)/report.txt.")
+        XCTAssertTrue(report.contains("WARNING: Commits in my repo are not guarded"), report)
+        await start()
+        XCTAssertEqual(shown.count, 1)
+        // It changes.
+        try r.git("config", "--worktree", "--unset", "core.hooksPath")
+        try r.git("config", "core.hooksPath", ".gone")
+        await start()
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertTrue((shown.last?.body ?? "").hasPrefix("Git runs no hooks in my repo, so any secret scan there is off. "), "\(shown)")
+        await start()
+        XCTAssertEqual(shown.count, 2)
+        // It is put right, and then it comes back.
+        try r.git("config", "--unset", "core.hooksPath")
+        await start()
+        try assertMoved(r)
+        XCTAssertEqual(shown.count, 2)
+        try r.git("config", "core.hooksPath", ".gone")
+        await start()
+        XCTAssertEqual(shown.count, 3)
+        XCTAssertEqual(Set(shown.map(\.id)).count, 2, "one for each problem, so that a later one replaces it")
+    }
+
+    func testEachProjectIsShown() async throws {
+        let first = try rig(.b), second = try rig(.c)
+        for r in [first, second] { try r.refuseHooks() }
+        await start()
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(Set(shown.map(\.id)).count, 2)
+        on.removeFirst()
+        await start()
+        on = [first.repo.path, second.repo.path]
+        await start()
+        XCTAssertEqual(shown.count, 3, "turned off and on again, it is shown again")
+    }
+
+    func testAGuardThatIsLostIsShown() async throws {
+        let r = try rig(.b)
+        await start()
+        XCTAssertEqual(shown.count, 0)
+        try FileManager.default.removeItem(at: r.gitHooks.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard"))
+        await start()
+        XCTAssertTrue((shown.first?.body ?? "").contains("are not guarded"), "\(shown)")
+    }
+
+    func testHooksThatAreSwitchedOffOnPurposeAreNotShown() async throws {
+        let r = try rig(.b)
+        await start()
+        try r.git("config", "core.hooksPath", "/dev/null")
+        await start()
+        XCTAssertEqual(shown.count, 0)
+    }
+
+    /// Not to know is not to know that it is wrong, or that it is right.
+    func testAGitThatDoesNotFinishShowsNothing() async throws {
+        let r = try rig(.b)
+        await start()
+        try r.closeGate()
+        let lines = await start()
+        XCTAssertTrue((lines.first ?? "").hasPrefix("\(r.repo.path): could not be checked. git "), "\(lines)")
+        XCTAssertEqual(shown.count, 0)
+        r.openGate()
+        try r.git("config", "core.hooksPath", ".gone")
+        await start()
+        XCTAssertEqual(shown.count, 1)
+        try r.closeGate()
+        try? FileManager.default.removeItem(at: r.root.appendingPathComponent("gate"))
+        await start()
+        r.openGate()
+        await start()
+        XCTAssertEqual(shown.count, 1)
+    }
+
+    func testWhatCouldNotBeShownIsShownAtTheNextStart() async throws {
+        let r = try rig(.b)
+        try r.refuseHooks()
+        canShow = false
+        await start()
+        canShow = true
+        await start()
+        XCTAssertEqual(shown.count, 1)
+    }
+
+    // MARK: A crash
+
+    func testTheReportIsWrittenAsEachProjectEnds() async throws {
+        let first = try rig(.b), second = try rig(.c)
+        var then = ""
+        asked = { if $0.path == second.repo.path { then = self.report } }
+        await start()
+        XCTAssertTrue(then.contains("\(first.repo.path): done."), then)
+        XCTAssertTrue(then.contains("  delete \(first.gitHooks.path)"), then)
+        XCTAssertEqual(report.components(separatedBy: "\(first.repo.path): done.").count, 2, "once")
+    }
+
+    /// An alert can wait for hours, until Flight Deck is not in front. To quit meanwhile is no crash.
+    func testAnAlertIsNotPartOfTheAttempt() async throws {
+        let r = try rig(.b), attempts = root.appendingPathComponent("attempts").path
+        try r.refuseHooks()
+        onAlert = { XCTAssertFalse(FileManager.default.fileExists(atPath: attempts)) }
+        await start()
+        XCTAssertEqual(shown.count, 1)
+    }
+
+    func testTwoStartsThatDiedStopIt() async throws {
+        let r = try rig(.b), attempts = root.appendingPathComponent("attempts")
+        var during: Data?
+        asked = { _ in during = try? Data(contentsOf: attempts) }
+        try r.refuseHooks()
+        // What a start that died would leave.
+        for _ in 1...2 {
+            await start()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: attempts.path))
+            XCTAssertNotNil(during)
+            try during?.write(to: attempts)
+        }
+        try r.git("config", "--worktree", "--unset", "core.hooksPath")
+        shown = []
+        let before = r.tree(r.repo), said = "Flight Deck stopped twice while it looked after git hooks, so now it leaves them alone. To let it try again, delete \(attempts.path)."
+        var lines = await start()
+        XCTAssertEqual(lines, [said])
+        XCTAssertEqual(shown.map(\.body), [said])
+        XCTAssertEqual(shown.first?.title, "Git hooks are left alone")
         XCTAssertEqual(r.tree(r.repo), before)
+        XCTAssertTrue(report.contains(said))
+        lines = await start()
+        XCTAssertEqual(lines, [])
+        XCTAssertEqual(shown.count, 1)
+        try FileManager.default.removeItem(at: attempts)
+        await start()
+        try assertMoved(r)
     }
 
     /// It never overlaps an Enable or a Remove, and a project that is off when its turn comes is left alone.
@@ -364,7 +536,7 @@ final class HookCutoverTests: XCTestCase {
     func testARecordThatCannotBeReadStopsIt() async throws {
         let r = try rig(.b), before = r.tree(r.repo)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for text in ["", "{}", #"{"v":2,"done":[],"finished":false}"#] {
+        for text in ["", "{}", #"{"v":2,"done":[],"finished":false,"shown":{}}"#] {
             try Data(text.utf8).write(to: root.appendingPathComponent("state.json"))
             let lines = await start()
             XCTAssertEqual(lines, ["Stopped: \(root.path)/state.json cannot be read. No git hooks were changed."], text)
@@ -378,7 +550,7 @@ final class HookCutoverTests: XCTestCase {
         try Data().write(to: root)
         let lines = await start()
         XCTAssertEqual(lines.count, 1)
-        XCTAssertTrue((lines.first ?? "").hasPrefix("Stopped: \(root.path)/state.json could not be written"), "\(lines)")
+        XCTAssertTrue((lines.first ?? "").hasPrefix("Stopped: \(root.path)/attempts could not be written"), "\(lines)")
         XCTAssertEqual(r.tree(r.repo), before)
         XCTAssertEqual(told, [])
     }
@@ -445,7 +617,8 @@ final class HookCutoverTests: XCTestCase {
         _ = try r.commit(at: moved)
         XCTAssertEqual(r.log, [], "git runs no hooks there")
         let lines = await start()
-        XCTAssertEqual(lines.first, "\(moved.path): git did not run the hooks here. Repaired.", "\(lines)")
+        XCTAssertEqual(lines.first, "\(moved.path): done.", "\(lines)")
+        XCTAssertEqual(shown.count, 0)
         XCTAssertTrue(lines.contains("  set core.hooksPath to \(moved.path)/.git/flight-deck-hooks"), "\(lines)")
         XCTAssertEqual(try r.commit(at: moved, env: tab).status, 0)
         XCTAssertEqual(r.log, ["flightdeck [lock] [check] [--staged]", "mine"])
@@ -458,21 +631,11 @@ final class HookCutoverTests: XCTestCase {
         let r = try await dispatched { $0.treeHooks.path }, moved = try move(r), before = r.tree(moved)
         for _ in 1...2 {
             let lines = await start()
-            XCTAssertEqual(lines.count, 1)
-            XCTAssertTrue((lines.first ?? "").hasPrefix("\(moved.path): git does not run the hooks here, and Flight Deck could not repair that. "), "\(lines)")
-            XCTAssertTrue((lines.first ?? "").contains("is not there now"), "\(lines)")
+            XCTAssertTrue(lines.contains { $0.hasPrefix("\(moved.path): NOT done. ") && $0.contains("is not there now") }, "\(lines)")
             XCTAssertEqual(r.tree(moved), before)
         }
-    }
-
-    func testAProjectTurnedOnAfterTheCutoverIsRepairedToo() async throws {
-        await start()
-        let r = try rig()
-        try r.script(r.treeHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
-        try r.git("config", "core.hooksPath", ".githooks")
-        try r.apply(.install)
-        let moved = try move(r), lines = await start()
-        XCTAssertEqual(lines.first, "\(moved.path): git did not run the hooks here. Repaired.", "\(lines)")
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertTrue((shown.first?.body ?? "").hasPrefix("Git runs no hooks in moved here, so any secret scan there is off. "), "\(shown)")
     }
 
     func testAStartWithNothingWrongIsCheap() async throws {
@@ -481,7 +644,7 @@ final class HookCutoverTests: XCTestCase {
         for r in rigs { try r.script(r.bin.appendingPathComponent("git"), "#!/bin/sh\necho git >>\"$HOOK_LOG\"\nexec /usr/bin/git \"$@\"\n"); r.clearLog() }
         let before = rigs.map { $0.tree($0.repo) }, lines = await start()
         XCTAssertEqual(lines, [])
-        for r in rigs { XCTAssertLessThanOrEqual(r.log.count, 2); XCTAssertGreaterThan(r.log.count, 0) }
+        for r in rigs { XCTAssertLessThanOrEqual(r.log.count, 12); XCTAssertGreaterThan(r.log.count, 0) }
         XCTAssertEqual(rigs.map { $0.tree($0.repo) }, before)
     }
 }

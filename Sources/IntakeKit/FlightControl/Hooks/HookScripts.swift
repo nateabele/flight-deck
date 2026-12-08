@@ -18,6 +18,14 @@ public enum HookScripts {
         "push-to-checkout", "proc-receive",
     ]
 
+    /// git runs a hook of any other name when a tool asks it to, so any executable in the folder may be
+    /// one. Not `original`, which is Flight Deck's, nor a name with a dot: `pre-commit.sample`, `lib.sh`.
+    /// A disk may not tell `Pre-Commit` from `pre-commit`.
+    static func mayBeHook(_ name: String) -> Bool {
+        !name.contains(".") && !(clientHooks + rareHooks + ["original"]).contains(name.lowercased())
+            && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
+
     static let guardPath = "hooks.d/pre-commit/50-flight-deck-guard"
     private static let runnerMark = "# Flight Deck's hook runner."
     private static let dispatcherMark = "# Flight Deck's hook dispatcher"
@@ -151,7 +159,8 @@ public enum HookScripts {
                 "fi",
             ]
         }
-        lines.append("hook=\(quoted(original))/\(hook)")
+        let isPlain = hook.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || "0"..."9" ~= $0 || $0 == "-") }
+        lines.append("hook=\(quoted(original))/\(isPlain ? hook : quoted(hook))")
         if hook == "post-checkout", !original.hasPrefix("/") {
             lines += [
                 #"case "${GIT_DIR:-}${1:-x}" in"#,

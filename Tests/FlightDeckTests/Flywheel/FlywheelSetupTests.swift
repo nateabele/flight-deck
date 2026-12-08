@@ -5,7 +5,7 @@ import XCTest
 extension HookRig {
     /// Flight Control setup whose git reads only this rig's config.
     func setup(_ runner: FlywheelProcessRunner) -> FlywheelSetup {
-        FlywheelSetup(runner: runner, hooks: { self.hooks(at: $0) })
+        FlywheelSetup(runner: runner, hooks: { self.hooks(at: $0) }, knownRunners: runners)
     }
     var taskSync: URL { FlywheelSetup.taskSyncHook(in: gitHooks) }
 
@@ -68,6 +68,21 @@ final class FlywheelSetupTests: XCTestCase {
         XCTAssertEqual(try r.commit(env: agent).status, 0)
         XCTAssertEqual(r.log, [checked, "br [sync] [--flush-only]"])
         XCTAssertNotEqual(try r.commit(env: agent.merging(["GUARD_STATUS": "1"]) { $1 }).status, 0, "the guard can refuse a commit")
+    }
+
+    /// The cutover may have been and gone while the project was off.
+    func testEnableTakesOutTheOldTool() async throws {
+        for shape in HookRig.Shape.allCases {
+            let r = try rig()
+            try r.make(shape)
+            _ = try await r.setup(FakeRunner()).enable(repo: r.repo)
+            let status = r.hooks().status()
+            XCTAssertTrue(status.guardInstalled, shape.rawValue)
+            XCTAssertFalse(status.agentMailInstalled, shape.rawValue)
+            XCTAssertEqual(try r.commit(env: agent).status, 0, shape.rawValue)
+            XCTAssertEqual(r.logged("gitleaks"), shape == .a ? 1 : 0, shape.rawValue)
+            XCTAssertEqual(r.logged("am-pre-commit"), 0, shape.rawValue)
+        }
     }
 
     func testEnableAgainDoesNothing() async throws {

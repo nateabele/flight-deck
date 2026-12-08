@@ -393,12 +393,26 @@ public enum CutoverDryRun {
         return (preferences.storedProjectSettings ?? [:]).filter { $0.value.flywheelEnabled == true }.keys.sorted()
     }
 
-    /// Gives the exit status.
-    public static func run(_ paths: [String], cwd: String, out: (String) -> Void, err: (String) -> Void) -> Int32 {
-        run(paths, cwd: cwd, domain: domain, hooks: RepoHooks.init(project:), knownRunners: RetiredHooks.knownRunners, out: out, err: err)
+    /// Why the app will do nothing, and what it has done already.
+    private static func record(in folder: URL, domain: String) -> (record: CutoverRecord, stopped: String?) {
+        let setting = CFPreferencesCopyAppValue(CutoverRecord.switchKey as CFString, domain as CFString)
+        if (setting as? NSNumber)?.boolValue == false || (setting as? NSString)?.boolValue == false {
+            return (CutoverRecord(), "Its \(CutoverRecord.switchKey) setting is off.")
+        }
+        do {
+            return (try CutoverRecord.load(from: folder), CutoverRecord.whyStopped(in: folder))
+        } catch {
+            return (CutoverRecord(), error.localizedDescription)
+        }
     }
 
-    static func run(_ paths: [String], cwd: String, domain: String, hooks: (URL) -> RepoHooks, knownRunners: Set<String>,
+    /// Gives the exit status.
+    public static func run(_ paths: [String], cwd: String, out: (String) -> Void, err: (String) -> Void) -> Int32 {
+        run(paths, cwd: cwd, domain: domain, record: URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Flight Deck/" + CutoverRecord.folder),
+            hooks: RepoHooks.init(project:), knownRunners: RetiredHooks.knownRunners, out: out, err: err)
+    }
+
+    static func run(_ paths: [String], cwd: String, domain: String, record: URL, hooks: (URL) -> RepoHooks, knownRunners: Set<String>,
                     out: (String) -> Void, err: (String) -> Void) -> Int32 {
         var paths = paths.map { $0.hasPrefix("/") ? $0 : cwd + "/" + $0 }
         if paths.isEmpty {
@@ -413,7 +427,8 @@ public enum CutoverDryRun {
             return 0
         }
         let projects = paths.map { URL(fileURLWithPath: $0, isDirectory: true).standardized }
-        CutoverPlan.dryRun(projects, hooks: hooks, knownRunners: knownRunners).forEach(out)
+        let (done, stopped) = Self.record(in: record, domain: domain)
+        CutoverPlan.dryRun(projects, hooks: hooks, knownRunners: knownRunners, record: done, stopped: stopped).forEach(out)
         return 0
     }
 }

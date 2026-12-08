@@ -54,15 +54,6 @@ public struct RepoHooks: Sendable {
         try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project).map { URL(fileURLWithPath: Self.resolved($0)) }
     }
 
-    /// git looks for hooks in a folder that is not there, or that Flight Deck made in a repository this
-    /// one was moved or copied from. Cheap enough to ask at every launch: at most two git commands.
-    public func hooksPathIsStale() throws -> Bool {
-        guard Self.isFolder(project.path), let path = try hooksPaths(at: project).last?.value else { return false }
-        guard HookFacts.isOurs(path) else { return path.hasPrefix("/") && !Self.isFolder(path) }
-        guard let commonDir = try repository() else { return false }
-        return !Self.isFolder(path) || Self.resolved(path) != commonDir.appendingPathComponent(HookFacts.dispatcherName).path
-    }
-
     /// What is there. When it must not be changed, `problem` says why, the plan for it is a refusal, and
     /// Remove can still take out what is Flight Deck's.
     public func facts() throws -> HookFacts {
@@ -75,6 +66,13 @@ public struct RepoHooks: Sendable {
         let dir = f.dispatcherDir
         for name in HookScripts.clientHooks + HookScripts.rareHooks + [HookScripts.guardPath, "original"] {
             f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen)
+        }
+        // The retired tool's installer may have been here.
+        for hook in RetiredHooks.hooks {
+            let scripts = (try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("hooks.d/\(hook)").path)) ?? []
+            for name in scripts.sorted().map({ "hooks.d/\(hook)/\($0)" }) + [hook + ".orig"] {
+                f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen)
+            }
         }
 
         let configured = try hooksPaths(at: top)
@@ -112,6 +110,7 @@ public struct RepoHooks: Sendable {
         }
         if let value {
             let full = value.isEmpty ? top.path : try fullPath(value, top)
+            f.ownHooksGone = f.ours && !Self.isFolder(full)
             if value.isEmpty || !Self.isFolder(full) || HookFacts.isOurs(full) {
                 f.problem = f.problem ?? .failed(f.ours
                     ? "The repository's own hooks folder, \(value), is not there now. Put it back, or set core.hooksPath to the right folder, then try again.\(untilThen)"
@@ -123,6 +122,7 @@ public struct RepoHooks: Sendable {
             f.passThrough = f.hooksDir.path
             // Missing is fine for a runner, which goes in a new one, but not for a dispatcher.
             let missing = access(f.passThrough, F_OK) != 0 && !Self.isLink(f.passThrough)
+            f.ownHooksGone = f.ours && missing
             if missing ? f.ours : !Self.isFolder(f.passThrough) {
                 f.problem = f.problem ?? .failed("\(f.passThrough) is not a folder.")
             }
@@ -134,6 +134,7 @@ public struct RepoHooks: Sendable {
         f.outside = try isOutside(f)
         f.tracked = try tracked(f)
         try readFiles(&f)
+        for name in f.others { f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen) }
         for name in f.tracked {
             guard f.files[name].map(RetiredHooks.looksLikeRunner) == true else { continue }
             f.staged[name] = try stagedCopy(f.hooksDir.appendingPathComponent(name))
@@ -218,6 +219,10 @@ public struct RepoHooks: Sendable {
             names += ((try? FileManager.default.contentsOfDirectory(atPath: scripts)) ?? []).sorted().map { "hooks.d/\(hook)/\($0)" }
         }
         let here = (try? FileManager.default.contentsOfDirectory(atPath: f.hooksDir.path)) ?? []
+        f.executables = here.sorted().filter { name in
+            var st = stat()
+            return stat(f.hooksDir.appendingPathComponent(name).path, &st) == 0 && st.st_mode & S_IFMT == S_IFREG && st.st_mode & 0o100 != 0
+        }
         f.renamedRunners = try here.sorted().filter { name in
             guard RetiredHooks.hooks.contains(where: { name != $0 && name.hasPrefix($0) }), !name.hasSuffix(".sample") else { return false }
             return try look(f.hooksDir.appendingPathComponent(name)).map { HookScripts.looksLikeRunner($0.data) } ?? false
@@ -355,8 +360,7 @@ public struct RepoHooks: Sendable {
     private static func hook(using url: URL) -> URL? {
         if url.pathExtension == "orig" { return url.deletingPathExtension() }
         let folder = url.deletingLastPathComponent(), parent = folder.deletingLastPathComponent()
-        // The retired runner was never in Flight Deck's own folder.
-        guard parent.lastPathComponent == "hooks.d", parent.deletingLastPathComponent().lastPathComponent != HookFacts.dispatcherName else { return nil }
+        guard parent.lastPathComponent == "hooks.d" else { return nil }
         return parent.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent)
     }
 

@@ -231,12 +231,16 @@ final class HookRig {
 
         """
     }
+    /// Starts as the real one does.
+    static func check(_ hook: String) -> String {
+        log("am-\(hook)").replacingOccurrences(of: "#!/bin/sh\n", with: "#!/bin/sh\n# mcp-agent-mail guard plugin (\(hook))\n")
+    }
     func installRunner(_ dir: URL, passArguments: Bool = false, known: Bool = true) throws {
         for hook in ["pre-commit", "pre-push"] {
             let body = Self.runner(hook, dir: dir, passArguments: passArguments)
             try script(dir.appendingPathComponent(hook), body)
             if known { runners.insert(AgentMailHooks.digest(Data(body.utf8), hooksDir: dir)) }
-            try script(dir.appendingPathComponent("hooks.d/\(hook)/50-agent-mail.py"), Self.log("am-\(hook)") + """
+            try script(dir.appendingPathComponent("hooks.d/\(hook)/50-agent-mail.py"), Self.check(hook) + """
             if [ -n "${AM_SLEEP:-}" ]; then sleep "$AM_SLEEP"; fi
 
             """)

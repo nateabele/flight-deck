@@ -1,6 +1,7 @@
 import OSLog
 import IntakeKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct FlightDeckApp: App {
@@ -589,7 +590,7 @@ struct FlightDeckApp: App {
         return store
     }
 
-    /// Moves the projects' git hooks to Flight Deck, or repairs them (`HookCutover`). Launch does not
+    /// Looks after the projects' git hooks (`HookCutover`). Launch does not
     /// wait for it. It starts once the restored tabs are up, so that its notice can reach them.
     @MainActor
     private static func startHookCutover(store: SessionStore, preferences: PreferencesStore, resetState: Bool) {
@@ -597,7 +598,7 @@ struct FlightDeckApp: App {
                                     testing: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
                                     resetState: resetState, defaults: .standard) else { return }
         let cutover = HookCutover(
-            root: FileSessionPersistence.defaultDirectory().appendingPathComponent(HookCutover.folder, isDirectory: true),
+            root: FileSessionPersistence.defaultDirectory().appendingPathComponent(CutoverRecord.folder, isDirectory: true),
             projects: { [weak preferences] in
                 guard let preferences else { return [] }
                 return preferences.configuredProjectPaths.filter { preferences.projectSettings($0).flywheelEnabled == true }
@@ -607,7 +608,17 @@ struct FlightDeckApp: App {
                 (store?.swarmServiceIfBuilt?.allRecords ?? []).filter { $0.state != .stopped }
                     .flatMap(\.agents).filter { $0.task != nil }.map(\.session)
             },
-            notify: { [weak store] tab, text in await store?.appNotice?(tab, text) ?? false })
+            notify: { [weak store] tab, text in await store?.appNotice?(tab, text) ?? false },
+            alert: { id, title, body in
+                // macOS does not show them while the app is in front.
+                while NSApp.isActive {
+                    for await _ in NotificationCenter.default.notifications(named: NSApplication.didResignActiveNotification) { break }
+                }
+                let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                guard status == .authorized || status == .provisional else { return false }
+                UserNotificationInfraNotifier().notify(id: id, title: title, body: body)
+                return true
+            })
         Task {
             try? await Task.sleep(for: .seconds(30))
             _ = await cutover.run()
