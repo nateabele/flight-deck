@@ -50,16 +50,20 @@ final class LockStore {
     }
 
     /// Dates keep their full precision (no `.iso8601`, which drops fractions): the 120 s rule reads them.
-    func save(_ table: LockTable, project: String) {
-        guard isWriter else { return }
+    /// False when nothing was written.
+    @discardableResult
+    func save(_ table: LockTable, project: String) -> Bool {
+        guard isWriter else { return false }
         let digest = SHA256.hash(data: Data(project.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             try encoder.encode(File(v: Self.fileVersion, project: project, locks: table.entries))
                 .write(to: directory.appendingPathComponent("\(digest).json"), options: .atomic)
+            return true
         } catch {
             Self.logger.error("could not save locks: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 

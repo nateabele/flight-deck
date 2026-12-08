@@ -22,16 +22,23 @@ public struct LockEntry: Codable, Equatable, Sendable {
     public var touchedAt: Date
     public var sawDirty: Bool
     public var byHand: Bool
-    public init(resource: String, mode: LockMode, holder: LockHolder, since: Date, touchedAt: Date, sawDirty: Bool, byHand: Bool) {
+    /// When the path was first read clean, with no dirty reading or re-take after it.
+    public var cleanSince: Date?
+    public init(resource: String, mode: LockMode, holder: LockHolder, since: Date, touchedAt: Date, sawDirty: Bool, byHand: Bool,
+                cleanSince: Date? = nil) {
         self.resource = resource; self.mode = mode; self.holder = holder; self.since = since
-        self.touchedAt = touchedAt; self.sawDirty = sawDirty; self.byHand = byHand
+        self.touchedAt = touchedAt; self.sawDirty = sawDirty; self.byHand = byHand; self.cleanSince = cleanSince
     }
 }
 
 public enum LockOutcome: Equatable, Sendable { case granted([LockEntry]); case held([LockEntry]) }
 
 public struct LockTable: Equatable, Sendable {
+    /// How long after the last edit a file never read dirty may be freed.
     public static let cleanAfter: TimeInterval = 120
+    /// How far apart the two clean readings that free a file must be. A stash, or a hook that
+    /// stashes, makes every agent's files clean for a moment.
+    public static let cleanGap: TimeInterval = 5
 
     public private(set) var entries: [LockEntry]
     public init(_ entries: [LockEntry] = []) { self.entries = entries }
@@ -93,7 +100,7 @@ public struct LockTable: Equatable, Sendable {
                 entry = entries[i]
                 // A hand lock stays a hand lock, and a retake never weakens its mode.
                 if !(entry.byHand && entry.mode == .exclusive) { entry.mode = mode }
-                entry.holder = holder; entry.touchedAt = at; entry.sawDirty = false
+                entry.holder = holder; entry.touchedAt = at; entry.sawDirty = false; entry.cleanSince = nil
                 entry.byHand = entry.byHand || byHand
                 entries[i] = entry
             } else {
@@ -115,13 +122,14 @@ public struct LockTable: Equatable, Sendable {
 
     /// Moves every entry of `old` to `holder`. Where `holder` already holds the same resource the two
     /// merge into one: stronger mode, byHand if either, earlier `since`, later `touchedAt`, sawDirty if
-    /// either. Returns how many entries moved or merged; carrying to the same session moves none.
+    /// either. The clean readings start again, as for any new holder. Returns how many entries moved or merged; carrying to the same session moves none.
     public mutating func carry(from old: UUID, to holder: LockHolder) -> Int {
         guard old != holder.session else { return 0 }
         let incoming = entries.filter { $0.holder.session == old }
         var result = entries.filter { $0.holder.session != old }
         for var e in incoming {
             e.holder = holder
+            e.cleanSince = nil
             if let i = result.firstIndex(where: { $0.resource == e.resource && $0.holder.session == holder.session }) {
                 result[i] = Self.merged(result[i], e)
             } else {
@@ -139,17 +147,24 @@ public struct LockTable: Equatable, Sendable {
         m.since = min(x.since, y.since)
         m.touchedAt = max(x.touchedAt, y.touchedAt)
         m.sawDirty = x.sawDirty || y.sawDirty
+        m.cleanSince = nil
         return m
     }
 
-    /// Marks dirty paths seen; drops clean ones by the 120 s rule. Skips byHand entries, globs and tokens.
-    public mutating func settle(dirty: Set<String>, at: Date) -> [LockEntry] {
+    /// Applies one reading of git, asked `at` and answered by `until` (the same moment by default).
+    /// Marks dirty paths seen. Drops a path on its second clean reading, `cleanGap` after the first with
+    /// nothing dirty between, if it was seen dirty since its last edit or that edit is `cleanAfter` old.
+    /// Skips byHand entries, globs and tokens.
+    public mutating func settle(dirty: Set<String>, at: Date, until: Date? = nil) -> [LockEntry] {
         var freed: [LockEntry] = []
         var kept: [LockEntry] = []
         for var e in entries {
             if e.byHand || Self.isGlob(e.resource) || Self.isToken(e.resource) { kept.append(e); continue }
-            if dirty.contains(e.resource) { e.sawDirty = true; kept.append(e); continue }
-            if e.sawDirty || at.timeIntervalSince(e.touchedAt) >= Self.cleanAfter { freed.append(e) } else { kept.append(e) }
+            if dirty.contains(e.resource) { e.sawDirty = true; e.cleanSince = nil; kept.append(e); continue }
+            // From the first answer to the second question: readings that overlap are not two.
+            guard let first = e.cleanSince else { e.cleanSince = until ?? at; kept.append(e); continue }
+            let committed = e.sawDirty || at.timeIntervalSince(e.touchedAt) >= Self.cleanAfter
+            if committed && at.timeIntervalSince(first) >= Self.cleanGap { freed.append(e) } else { kept.append(e) }
         }
         entries = kept
         return freed

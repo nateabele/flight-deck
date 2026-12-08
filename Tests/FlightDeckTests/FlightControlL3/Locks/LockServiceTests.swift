@@ -6,13 +6,12 @@ import XCTest
 /// `git` as the lock service asks it: what is dirty, where the checkout is, which globs are exempt.
 private final class FakeGit: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()
-    private var top: String
     private var dirtyPaths: [String]? = []
     private var globs: [String] = []
     private var asked: [[String]] = []
     private var held = false
-
-    init(top: String) { self.top = top }
+    private var holdsNext = false
+    private var heldCalls: Set<Int> = []
 
     /// Nil: `git status` fails.
     var dirty: [String]? {
@@ -29,17 +28,24 @@ private final class FakeGit: CommandRunner, @unchecked Sendable {
         set { lock.withLock { held = newValue } }
     }
     var statusCount: Int { lock.withLock { asked.count } }
+    /// The next `git status` alone does not answer until `releaseHeld`.
+    func holdNext() { lock.withLock { holdsNext = true } }
+    func releaseHeld() { lock.withLock { heldCalls = [] } }
 
     func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
              processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
         func answer(_ text: String?) -> CommandResult {
             CommandResult(stdout: Data((text ?? "").utf8), stderr: "", exitCode: text == nil ? 128 : 0)
         }
-        if arguments.contains("rev-parse") { return answer(lock.withLock { top } + "\n") }
+        if arguments.contains("rev-parse") { return answer(CheckoutPath.real(cwd.path).map { $0 + "\n" }) }
         if arguments.contains("config") { return answer(exempt.map { $0 + "\0" }.joined()) }
         guard arguments.contains("status") else { return answer(nil) }
-        let now = lock.withLock { () -> [String]? in asked.append(arguments); return dirtyPaths }
-        while hangs { try await Task.sleep(nanoseconds: 2_000_000) }
+        let (now, call) = lock.withLock { () -> ([String]?, Int) in
+            asked.append(arguments)
+            if holdsNext { heldCalls.insert(asked.count); holdsNext = false }
+            return (dirtyPaths, asked.count)
+        }
+        while hangs || lock.withLock({ heldCalls.contains(call) }) { try await Task.sleep(nanoseconds: 2_000_000) }
         return answer(now.map { $0.map { " M \($0)\0" }.joined() })
     }
 }
@@ -49,7 +55,7 @@ private final class LockRig {
     let base: URL
     /// The project: a real folder, so paths resolve as they do on disk. Behind a link (/var).
     var project: String { base.appendingPathComponent("repo").path }
-    let git: FakeGit
+    let git = FakeGit()
     var now = Date(timeIntervalSince1970: 1_790_000_000)
     var managed: [UUID: LockService.Managed] = [:]
     var tabs: [UUID: (name: String, project: String)] = [:]
@@ -58,6 +64,9 @@ private final class LockRig {
     var closed: [String: Bool] = [:]
     var closedReads: [String] = []
     var onClosedRead: (() -> Void)?
+    /// Tasks whose read never comes back.
+    var hungTasks: Set<String> = []
+    var readsRunning = 0
     var denied: [(session: UUID, block: GuardBlock)] = []
     var changes: [String] = []
     var log: [String] = []
@@ -67,7 +76,6 @@ private final class LockRig {
         base = FileManager.default.temporaryDirectory.appendingPathComponent("lock-service-\(UUID().uuidString)")
         let repo = base.appendingPathComponent("repo")
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        git = FakeGit(top: try XCTUnwrap(CheckoutPath.real(repo.path)))
     }
 
     func remove() { service = nil; try? FileManager.default.removeItem(at: base) }
@@ -76,7 +84,11 @@ private final class LockRig {
     func start(ready: Bool = true, git runner: CommandRunner? = nil) async {
         service = nil
         service = make(runner)
-        guard ready else { return }
+        if ready { await prime(project) }
+    }
+
+    /// Waits until a project's checkout is known.
+    func prime(_ project: String) async {
         let probe = UUID()
         managed[probe] = .init(holder: LockHolder(session: probe, agentName: "Probe", task: nil, lane: "main"), project: project)
         _ = await service.handle(.init(op: WireLockRequest.Op.edit, paths: []), caller: .session(probe))
@@ -92,7 +104,12 @@ private final class LockRig {
             isEnabled: { [unowned self] _ in self.enabled },
             taskClosed: { [unowned self] task, _ in
                 self.closedReads.append(task)
+                self.readsRunning += 1
+                defer { self.readsRunning -= 1 }
                 self.onClosedRead?()
+                // Deaf to cancellation, until the test ends it.
+                let end = Date() + 15
+                while self.hungTasks.contains(task), Date() < end { await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { c.resume() } } }
                 return self.closed[task]
             },
             denied: { [unowned self] in self.denied.append(($0, $1)) })
@@ -104,12 +121,22 @@ private final class LockRig {
     }
 
     /// A swarm agent with a tab and a task.
-    func agent(_ name: String, task: String) -> UUID {
+    func agent(_ name: String, task: String, in other: String? = nil) -> UUID {
         let id = UUID()
-        managed[id] = .init(holder: LockHolder(session: id, agentName: name, task: task, lane: "main"), project: project)
-        tabs[id] = (name, project)
+        managed[id] = .init(holder: LockHolder(session: id, agentName: name, task: task, lane: "main"), project: other ?? project)
+        tabs[id] = (name, other ?? project)
         working.insert(id)
         return id
+    }
+
+    /// Another project, in a checkout of its own, with an agent that holds `paths`.
+    func otherProject(_ paths: String..., agent name: String = "GreenElk", task: String = "o1") async throws -> (path: String, agent: UUID) {
+        let path = base.appendingPathComponent("other").path
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        await prime(path)
+        let id = agent(name, task: task, in: path)
+        _ = await ask(WireLockRequest.Op.add, paths.map { $0.contains(":") ? $0 : path + "/" + $0 }, as: .session(id))
+        return (path, id)
     }
 
     /// A tab Flight Control does not manage.
@@ -161,7 +188,15 @@ final class LockServiceTests: XCTestCase {
         b = rig.agent("BlueLake", task: "t2")
         await rig.start()
     }
-    override func tearDown() async throws { await rig.service?.settle(); rig.remove(); rig = nil }
+    override func tearDown() async throws {
+        rig.hungTasks = []
+        rig.git.hangs = false
+        rig.git.releaseHeld()
+        await rig.waitUntil("every task read ends") { rig.readsRunning == 0 }
+        await rig.service?.settle()
+        rig.remove()
+        rig = nil
+    }
 
     // MARK: Edits
 
@@ -177,7 +212,7 @@ final class LockServiceTests: XCTestCase {
         let entry = LockEntry(resource: "a.swift", mode: .exclusive, holder: rig.managed[a]!.holder, since: rig.now,
                               touchedAt: rig.now, sawDirty: true, byHand: false)
         XCTAssertEqual(second.text, LockText.denied(entry))
-        XCTAssertTrue(second.text!.contains("CopperDuck (task t1)"))
+        XCTAssertTrue((second.text ?? "").contains("CopperDuck (task t1)"))
         XCTAssertEqual(second.locks.map(\.path), ["a.swift"])
         XCTAssertEqual(second.locks.map(\.session), [a])
         XCTAssertEqual(rig.denied.map(\.session), [b])
@@ -210,6 +245,9 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(denied.status, "held")
         rig.git.dirty = []
         rig.now += 1
+        let first = await rig.edit("a.swift", as: b)
+        XCTAssertEqual(first.status, "held", "one clean reading may be a stash")
+        rig.now += 5
         let granted = await rig.edit("a.swift", as: b)
         XCTAssertEqual(granted.status, "ok")
         XCTAssertEqual(rig.held, ["a.swift BlueLake"])
@@ -223,7 +261,7 @@ final class LockServiceTests: XCTestCase {
         rig.now += 119
         let early = await rig.edit("a.swift", as: b)
         XCTAssertEqual(early.status, "held")
-        rig.now += 1
+        rig.now += 5
         let late = await rig.edit("a.swift", as: b)
         XCTAssertEqual(late.status, "ok")
     }
@@ -234,6 +272,8 @@ final class LockServiceTests: XCTestCase {
         rig.git.dirty = ["a.swift"]
         _ = await rig.edit("a.swift", as: b)                  // marks a.swift seen dirty, says nothing of c.swift
         rig.git.dirty = []
+        await rig.service.sweep()
+        rig.now += 5
         await rig.service.sweep()
         XCTAssertEqual(rig.held, ["c.swift CopperDuck"], "a.swift was committed; c.swift's edit has not landed yet")
     }
@@ -292,6 +332,7 @@ final class LockServiceTests: XCTestCase {
         // An app swap: the old instance quits, and the new one reads what it saved.
         await rig.service.settle()
         rig.service = nil
+        rig.now += 20
         XCTAssertEqual(second.held(project: rig.project).map(\.holder), ["CopperDuck"])
     }
 
@@ -376,34 +417,79 @@ final class LockServiceTests: XCTestCase {
         return await reply.value
     }
 
-    private func heldAndSeenDirty() async {
+    /// `a` committed a.swift and one clean reading saw it: the next one frees it.
+    private func oneReadingFromFree() async {
         await rig.edit("a.swift", as: a)
         rig.git.dirty = ["a.swift"]
         await rig.service.sweep()
         rig.git.dirty = []
+        await rig.sweeps(for: 20)
+        rig.now += 5
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
+    }
+
+    func testTheNextReadingWouldHaveFreedIt() async {
+        await oneReadingFromFree()
+        let reply = await whileGitIsAsked {}
+        XCTAssertEqual(reply.status, "ok", "or the tests below prove nothing")
+    }
+
+    /// X reads clean before the write, Y reads dirty after it, and then X's answer arrives.
+    func testAnAnswerOlderThanOneAlreadyAppliedIsDropped() async { await olderAnswer(seenDirtyFirst: false) }
+
+    /// The same when Y changes nothing the table could notice: it was seen dirty already.
+    func testAnOlderAnswerIsDroppedWhenTheNewerOneChangedNothing() async { await olderAnswer(seenDirtyFirst: true) }
+
+    private func olderAnswer(seenDirtyFirst: Bool) async {
+        await rig.edit("a.swift", as: a)
+        if seenDirtyFirst {
+            rig.git.dirty = ["a.swift"]
+            await rig.service.sweep()
+            rig.git.dirty = []
+        }
+        rig.now += 1
+        rig.git.holdNext()
+        let asked = rig.git.statusCount, rig = rig!, b = b!
+        let x = Task { await rig.edit("a.swift", as: b) }
+        await rig.waitUntil("X is asked") { rig.git.statusCount > asked }
+        rig.git.dirty = ["a.swift"]
+        rig.now += 1
+        await rig.service.sweep()                             // Y
+        rig.git.releaseHeld()
+        let reply = await x.value
+        XCTAssertEqual(reply.status, "held")
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
+        // Nor was X the first of the two clean readings: these are.
+        rig.git.dirty = []
+        rig.now += 6
+        await rig.service.sweep()
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
+        rig.now += 5
+        await rig.service.sweep()
+        XCTAssertEqual(rig.held, [])
     }
 
     func testALockEditedAgainWhileGitAnsweredIsNotFreed() async {
-        await heldAndSeenDirty()
+        await oneReadingFromFree()
         let reply = await whileGitIsAsked { await rig.edit("a.swift", as: a) }
         XCTAssertEqual(reply.status, "held", "git's answer is from before the new edit")
         XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
     }
 
     func testALockTakenByAnotherWhileGitAnsweredIsNotFreed() async {
-        await heldAndSeenDirty()
+        await oneReadingFromFree()
         let c = rig.agent("RedFox", task: "t3")
         let reply = await whileGitIsAsked {
             rig.service.releaseAll(session: a, reason: "test")
             await rig.edit("a.swift", as: c)
         }
         XCTAssertEqual(reply.status, "held")
-        XCTAssertTrue(reply.text!.contains("RedFox"), "names who holds it now")
+        XCTAssertTrue((reply.text ?? "").contains("RedFox"), "names who holds it now")
         XCTAssertEqual(rig.held, ["a.swift RedFox"])
     }
 
     func testALockMovedWhileGitAnsweredIsNotFreed() async {
-        await heldAndSeenDirty()
+        await oneReadingFromFree()
         let c = rig.agent("RedFox", task: "t3")
         let reply = await whileGitIsAsked {
             rig.service.carry(from: a, to: rig.managed[c]!.holder)
@@ -431,12 +517,12 @@ final class LockServiceTests: XCTestCase {
     }
 
     func testTwoAgentsAskingForACommittedFileGetItOnce() async {
-        await heldAndSeenDirty()
+        await oneReadingFromFree()
         let c = rig.agent("RedFox", task: "t3")
         rig.git.hangs = true
-        let rig = rig!, b = b!
+        let asked = rig.git.statusCount, rig = rig!, b = b!
         let one = Task { await rig.edit("a.swift", as: b) }, two = Task { await rig.edit("a.swift", as: c) }
-        await rig.waitUntil("both ask git") { rig.git.statusCount >= 3 }
+        await rig.waitUntil("both ask git") { rig.git.statusCount >= asked + 2 }
         rig.git.hangs = false
         let statuses = await [one.value.status, two.value.status].sorted()
         XCTAssertEqual(statuses, ["held", "ok"])
@@ -444,7 +530,7 @@ final class LockServiceTests: XCTestCase {
     }
 
     func testAHungGitDeniesAfterOneSecondAndStopsNobodyElse() async {
-        await heldAndSeenDirty()
+        await oneReadingFromFree()
         rig.git.hangs = true
         let asked = rig.git.statusCount, began = Date()
         let rig = rig!, b = b!
@@ -461,12 +547,14 @@ final class LockServiceTests: XCTestCase {
 
     // MARK: Freeing
 
-    func testACommitFreesTheLockOnTheNextSweep() async {
+    func testACommitFreesTheLockOnTheSecondCleanSweep() async {
         await rig.edit("a.swift", "c.swift", as: a)
         rig.git.dirty = ["a.swift", "c.swift"]
         await rig.sweeps(for: 20)
         XCTAssertEqual(rig.held.count, 2)
         rig.git.dirty = ["c.swift"]
+        await rig.sweeps(for: 20)
+        XCTAssertEqual(rig.held.count, 2)
         await rig.sweeps(for: 20)
         XCTAssertEqual(rig.held, ["c.swift CopperDuck"])
         XCTAssertEqual(rig.changes.count, 2, "one change when taken, one when freed")
@@ -489,6 +577,7 @@ final class LockServiceTests: XCTestCase {
         await rig.start(ready: false)
         XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
         await rig.service.sweep()
+        await rig.sweeps(for: 20)
         XCTAssertEqual(rig.held, [])
     }
 
@@ -579,6 +668,83 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(rig.held, [])
     }
 
+    /// A stopped swarm, a limit, an agent that exited: the claim is over and nothing released it.
+    func testALockWhoseClaimEndedGoesAfterAnHourNotWorking() async {
+        rig.git.dirty = ["a.swift", "b.swift"]
+        await rig.edit("a.swift", as: a)
+        await rig.edit("b.swift", as: b)
+        rig.managed[a] = nil
+        rig.working = []
+        rig.closed["t1"] = false
+        await rig.service.sweep()
+        await rig.sweeps(for: 3580)
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck", "b.swift BlueLake"])
+        await rig.sweeps(for: 20)
+        XCTAssertEqual(rig.held, ["b.swift BlueLake"], "a managed agent's silence is the lease's business")
+    }
+
+    func testCallsMadeBeforeThisInstanceIsTheWriterTakeEffect() async {
+        rig.git.dirty = ["a.swift", "b.swift", "c.swift", "d.swift"]
+        let c = rig.agent("RedFox", task: "t3"), d = rig.agent("GreyOwl", task: "t4")
+        await rig.edit("a.swift", as: a)
+        await rig.edit("b.swift", as: b)
+        await rig.edit("d.swift", as: d)
+        let second = rig.make()
+        rig.now += 1
+        second.releaseAll(session: a, reason: "test")
+        second.carry(from: b, to: rig.managed[c]!.holder)
+        second.releaseAll(task: "t4", project: rig.project, reason: "test")
+        XCTAssertEqual(rig.held.count, 3, "the writer is another instance")
+        rig.now += 1
+        await rig.edit("c.swift", as: a)                      // after the release: not what it was about
+        await rig.service.settle()
+        rig.service = nil
+        rig.now += 20
+        XCTAssertEqual(second.held(project: rig.project).map { "\($0.pattern) \($0.holder)" }.sorted(),
+                       ["b.swift RedFox", "c.swift CopperDuck"])
+    }
+
+    func testAnInstanceThatIsNotTheWriterTriesOncePerSweepPeriod() async {
+        await rig.edit("a.swift", as: a)
+        let second = rig.make()
+        await rig.service.settle()
+        rig.service = nil
+        rig.now += 19
+        for _ in 0..<3 { second.clockTick() }
+        XCTAssertEqual(second.held(project: rig.project).count, 0)
+        rig.now += 1
+        second.clockTick()
+        XCTAssertEqual(second.held(project: rig.project).count, 1)
+        await second.settle()
+    }
+
+    func testAHungTaskReadStopsNoSweep() async throws {
+        let other = try await rig.otherProject()
+        rig.git.dirty = ["a.swift", "b.swift"]
+        await rig.edit("a.swift", as: a)
+        _ = await rig.ask(Op.edit, [other.path + "/b.swift"], as: .session(other.agent))
+        await rig.service.sweep()
+        rig.hungTasks = ["o1"]                                // "other" sorts before "repo"
+        rig.managed[other.agent] = nil
+        rig.git.dirty = ["b.swift"]
+        let began = Date()
+        rig.now += 20
+        rig.service.clockTick()
+        await rig.waitUntil("the read hangs") { rig.closedReads == ["o1"] }
+        rig.now += 20
+        rig.service.clockTick()
+        await rig.waitUntil("the other project is swept twice") { rig.held.isEmpty }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 4, "without waiting for the hung read")
+        // Read as "could not read" after 5 s; the hung read is not piled on.
+        await rig.service.settle()
+        XCTAssertLessThan(Date().timeIntervalSince(began), 8)
+        rig.now += 60
+        rig.service.clockTick()
+        await rig.service.settle()
+        XCTAssertEqual(rig.closedReads, ["o1"])
+        XCTAssertEqual(rig.service.held(project: other.path).count, 1)
+    }
+
     func testReleaseAndCarry() async {
         await rig.edit("a.swift", "c.swift", as: a)
         await rig.edit("b.swift", as: b)
@@ -615,6 +781,22 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(try saved(), 2, "the clock saves what an edit could not")
     }
 
+    func testASaveThatFailedIsTriedAgain() async throws {
+        let locks = rig.base.appendingPathComponent("state/locks").path
+        await rig.edit("a.swift", as: a)
+        let before = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: locks).first { $0.hasSuffix(".json") })
+        try FileManager.default.removeItem(atPath: locks + "/" + before)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locks)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locks) }
+        rig.now += 1
+        await rig.edit("b.swift", as: a)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: locks + "/" + before))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locks)
+        rig.now += 1
+        rig.service.clockTick()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: locks + "/" + before))
+    }
+
     func testTheClockSweepsEveryTwentySeconds() async {
         await rig.edit("a.swift", as: a)
         for _ in 0..<3 { rig.service.clockTick(); await rig.service.settle() }
@@ -647,8 +829,11 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(mine.status, "ok")
         let theirs = await rig.commit("b.swift", "a.swift", as: .session(b))
         XCTAssertEqual(theirs.status, "held")
-        XCTAssertTrue(theirs.text!.hasPrefix("Flight Deck refused this commit: a.swift is being edited by CopperDuck (task t1)."))
+        XCTAssertTrue((theirs.text ?? "").hasPrefix("Flight Deck refused this commit: a.swift is being edited by CopperDuck (task t1)."))
         rig.git.dirty = []
+        let once = await rig.commit("a.swift", as: .session(b))
+        XCTAssertEqual(once.status, "held")
+        rig.now += 5
         let after = await rig.commit("a.swift", as: .session(b))
         XCTAssertEqual(after.status, "ok", "the holder committed: checked before refusing")
     }
@@ -691,7 +876,7 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(first.status, "held")
         let second = await rig.ask(Op.wait, "b.swift", as: a)
         XCTAssertEqual(second.status, "deadlock")
-        XCTAssertTrue(second.text!.contains("BlueLake is waiting for a.swift"), second.text!)
+        XCTAssertTrue((second.text ?? "").contains("BlueLake is waiting for a.swift"), second.text ?? "")
         rig.now += 10                                         // b stopped polling
         let third = await rig.ask(Op.wait, "b.swift", as: a)
         XCTAssertEqual(third.status, "held")
@@ -704,8 +889,12 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(held.status, "held")
         XCTAssertTrue(rig.denied.isEmpty, "waiting is not a refused edit")
         rig.git.dirty = []
-        let taken = await rig.ask(Op.wait, "a.swift", as: b)
-        XCTAssertEqual(taken.status, "ok")
+        var polls: [String] = []
+        for _ in 0..<4 {
+            polls.append(await rig.ask(Op.wait, "a.swift", as: b).status)
+            rig.now += 2
+        }
+        XCTAssertEqual(polls, ["held", "held", "held", "ok"])
         XCTAssertEqual(rig.held, ["a.swift BlueLake"])
     }
 
@@ -756,14 +945,54 @@ final class LockServiceTests: XCTestCase {
         _ = await rig.ask(Op.release, [], as: .session(b), all: true)
         _ = await rig.ask(Op.release, ["a.swift"], as: .invalid)
         XCTAssertEqual(rig.held.count, 2)
-        let human = await rig.ask(Op.release, ["a.swift"], as: .human)
+        let human = await rig.service.handle(.init(op: Op.release, paths: [rig.project + "/a.swift"], checkout: rig.project), caller: .human)
         XCTAssertEqual(human.status, "ok")
-        XCTAssertEqual(rig.held, ["c.swift CopperDuck"])
-        // `--all` from a shell frees the checkout it names, and nothing when it names none.
-        _ = await rig.ask(Op.release, [], as: .human, all: true)
         XCTAssertEqual(rig.held, ["c.swift CopperDuck"])
         _ = await rig.service.handle(.init(op: Op.release, checkout: rig.project, all: true), caller: .human)
         XCTAssertEqual(rig.held, [])
+    }
+
+    func testARequestReachesOnlyItsOwnProject() async throws {
+        let other = try await rig.otherProject("stack:db", "a.swift")
+        _ = await rig.ask(Op.add, ["stack:db"], as: .session(a))
+        func others() -> Int { rig.service.held(project: other.path).count }
+
+        // By name or by path, from a tab of this project.
+        let theirs = await rig.ask(Op.release, ["stack:db", other.path + "/a.swift"], as: .session(b))
+        XCTAssertEqual(theirs.status, "held")
+        XCTAssertEqual(theirs.locks.map(\.agent), ["CopperDuck"], "says nothing of the other project")
+        let why = await rig.ask(Op.why, [other.path + "/a.swift"], as: .session(b))
+        XCTAssertEqual(why.locks, [])
+        XCTAssertNil(why.text)
+
+        // A shell frees the checkout it names; with none named it is told to name one.
+        for all in [true, nil] {
+            let lost = await rig.ask(Op.release, ["stack:db", rig.project + "/a.swift"], as: .human, all: all)
+            XCTAssertEqual(lost.status, "unmanaged")
+            XCTAssertEqual(lost.text, "Run this in the project whose locks you want to release.")
+        }
+        XCTAssertEqual([rig.held.count, others()], [1, 2])
+        let here = await rig.service.handle(.init(op: Op.release, paths: ["stack:db"], checkout: rig.project), caller: .human)
+        XCTAssertEqual(here.status, "ok")
+        XCTAssertEqual([rig.held.count, others()], [0, 2])
+        let there = await rig.service.handle(.init(op: Op.release, checkout: other.path, all: true), caller: .human)
+        XCTAssertEqual(there.status, "ok")
+        XCTAssertEqual(others(), 0)
+    }
+
+    func testAnOddNameIsShownOnOneLine() async {
+        await rig.edit("a\nb.swift", as: a)
+        rig.git.dirty = ["a\nb.swift"]
+        let why = await rig.ask(Op.why, ["a\nb.swift"], as: .human)
+        XCTAssertEqual(why.text, "a?b.swift is being edited by CopperDuck (task t1).")
+        let free = await rig.ask(Op.why, ["c\nd.swift"], as: .human)
+        XCTAssertEqual(free.text, "Nobody is editing c?d.swift.")
+        _ = await rig.edit("a\nb.swift", as: b)
+        XCTAssertTrue(rig.log.allSatisfy { !$0.contains("\n") }, "\(rig.log)")
+        XCTAssertTrue(rig.log.contains { $0.contains("a?b.swift") })
+        // The suggested command, resolved as the CLI does, waits for that file and takes nothing else.
+        let wait = await rig.ask(Op.wait, "a?b.swift", as: b)
+        XCTAssertEqual(wait.status, "held")
     }
 
     func testListAndWhy() async {
@@ -794,12 +1023,33 @@ final class LockServiceTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: rig.project, withDestinationPath: repo.root.path)
         await rig.start(git: SystemCommandRunner())
         let path = "sp ace/New file.swift"
+        try repo.write("x", to: "first.swift")
+        try repo.commit("first.swift")
         let first = await rig.edit(path, as: a)
         XCTAssertEqual(first.status, "ok")
         try repo.write("x", to: path)
         let denied = await rig.edit(path, as: b)
         XCTAssertEqual(denied.status, "held")
+        // A stash, as a commit hook makes one, and its pop.
+        rig.now += 1
+        try repo.git("stash", "-q", "-u")
+        let stashed = await rig.edit(path, as: b)
+        rig.now += 3
+        try repo.git("stash", "pop", "-q")
+        let popped = await rig.edit(path, as: b)
+        rig.now += 3
+        try repo.git("stash", "-q", "-u")
+        let again = await rig.edit(path, as: b)
+        try repo.git("stash", "pop", "-q")
+        XCTAssertEqual([stashed, popped, again].map(\.status), ["held", "held", "held"])
+        rig.now += 1
+        _ = await rig.edit(path, as: b)
+
         try repo.commit(path)
+        rig.now += 1
+        let once = await rig.edit(path, as: b)
+        XCTAssertEqual(once.status, "held")
+        rig.now += 5
         let granted = await rig.edit(path, as: b)
         XCTAssertEqual(granted.status, "ok")
         XCTAssertEqual(rig.held, ["\(path) BlueLake"])

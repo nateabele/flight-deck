@@ -12,12 +12,14 @@ enum LockTiming {
     static let waiter: TimeInterval = 10
     /// Counted seconds a tab may be gone before its locks go.
     static let goneTab: TimeInterval = 120
-    /// Counted seconds a hand-run tab may be not working before its locks go.
-    static let idleHand: TimeInterval = 3600
+    /// Counted seconds a tab that holds no task may be not working before its locks go.
+    static let idle: TimeInterval = 3600
     /// The most one step between two sweeps counts, so a sleeping Mac expires nobody.
     static let step: TimeInterval = 60
     /// One read of a task's state per this long.
     static let taskRead: TimeInterval = 60
+    /// How long that read may take; after it, the state could not be read.
+    static let taskPatience: TimeInterval = 5
     /// A project whose checkout could not be read is not read again for this long.
     static let checkoutRetry: TimeInterval = 20
     static let save: TimeInterval = 1
@@ -65,6 +67,9 @@ final class LockService {
     /// Project key → its table. Empty until this instance is the writer.
     private var tables: [String: LockTable] = [:]
     private var loaded = false
+    private var writerTriedAt: Date?
+    /// What the app asked for before this instance was the writer, done when it is.
+    private var pending: [(LockService) -> Void] = []
     private var waits = LockWaits()
 
     private struct Checkout { var root: String; var exempt: [String]; var ignoresCase: Bool }
@@ -73,13 +78,18 @@ final class LockService {
     private var checkoutFailedAt: [String: Date] = [:]
 
     private var lastSweep: Date?
-    private var isSweeping = false
-    private var sweepTask: Task<Void, Never>?
-    /// Session → counted seconds its tab has been gone, or its hand-run tab not working.
+    /// Project → its sweep under way. One each, so that a project whose reads hang holds up no other.
+    private var sweeps: [String: Task<Void, Never>] = [:]
+    /// How many times git has been asked, and project → path → the latest of those applied to it.
+    private var readings = 0
+    private var applied: [String: [String: Int]] = [:]
+    /// Session → counted seconds its tab has been gone, or has held no task and not been working.
     private var gone: [UUID: TimeInterval] = [:]
     private var idle: [UUID: TimeInterval] = [:]
     /// `"<project>|<task>"` → when its state was last read.
     private var taskReadAt: [String: Date] = [:]
+    /// The reads that have not come back, which may be long after they were given up on.
+    private var taskReads: Set<String> = []
 
     private var unsaved: Set<String> = []
     private var savedAt: [String: Date] = [:]
@@ -102,7 +112,7 @@ final class LockService {
         case WireLockRequest.Op.release: return release(request, caller)
         case WireLockRequest.Op.list: return list(request, caller)
         case WireLockRequest.Op.why: return why(request, caller)
-        default: return WireLockReply(status: Status.unmanaged, text: "Flight Deck does not know lock \(request.op).")
+        default: return WireLockReply(status: Status.unmanaged, text: "Flight Deck does not know lock \(LockText.shown(request.op)).")
         }
     }
 
@@ -120,7 +130,7 @@ final class LockService {
                 let first = blockers[0], text = LockText.denied(first)
                 let file = files.first { table(me.project).blocking([$0], mode: .exclusive, by: me.holder).contains(first) }
                     ?? first.resource
-                log("denied \(me.holder.agentName) an edit of \(file): held by \(first.holder.agentName)")
+                log("denied \(LockText.shownName(me.holder.agentName)) an edit of \(LockText.shown(file)): held by \(LockText.shownName(first.holder.agentName))")
                 inputs.denied(me.holder.session, GuardBlock(file: file, pattern: first.resource, holder: first.holder.agentName,
                                                             message: text.components(separatedBy: "\n")[0]))
                 return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
@@ -142,7 +152,7 @@ final class LockService {
             let blockers = table(me.project).blocking(files, mode: .exclusive, by: me.holder)
             if blockers.isEmpty { return Self.ok }
             if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
-            log("refused \(me.holder.agentName) a commit of \(Self.names(blockers))")
+            log("refused \(LockText.shownName(me.holder.agentName)) a commit of \(Self.names(blockers))")
             return WireLockReply(status: Status.held, text: LockText.refusedCommit(blockers), locks: wire(blockers, me.project))
         }
     }
@@ -154,7 +164,7 @@ final class LockService {
             let held = table(project).blocking(staged(request.paths, in: project, checkout), mode: .exclusive, by: nobody)
             guard !held.isEmpty else { continue }
             let who = Self.session(caller).flatMap { inputs.tab($0)?.name } ?? "a shell"
-            log("allowed \(who), not managed, a commit of \(Self.names(held))")
+            log("allowed \(LockText.shownName(who)), not managed, a commit of \(Self.names(held))")
         }
     }
 
@@ -207,22 +217,30 @@ final class LockService {
         }
     }
 
-    /// A tab frees its own locks; a human's shell frees anyone's. `all` from a shell frees the
-    /// checkout the request names, so leaving it out cannot free every project.
+    /// A tab frees its own locks, in its own project. A human's shell frees anyone's, in the checkout
+    /// the request names, so leaving it out cannot free every project.
     private func release(_ request: WireLockRequest, _ caller: ControlCaller) -> WireLockReply {
         let session = Self.session(caller)
-        guard session != nil || caller == .human else { return Self.unmanaged }
-        if let own = project(of: caller), checkout(of: own) == nil { return Self.unmanaged }
+        var projects: [String] = []
+        if session != nil {
+            guard let own = project(of: caller), checkout(of: own) != nil else { return Self.unmanaged }
+            projects = [own]
+        } else if caller == .human {
+            if let root = request.checkout.flatMap(CheckoutPath.real) {
+                projects = tables.keys.sorted().filter { checkout(of: $0)?.root == root }
+            }
+            guard !projects.isEmpty else {
+                return WireLockReply(status: Status.unmanaged, text: "Run this in the project whose locks you want to release.")
+            }
+        } else {
+            return Self.unmanaged
+        }
         var freed: [WireLock] = [], refused: [LockEntry] = [], refusedWire: [WireLock] = []
-        let root = request.checkout.flatMap(CheckoutPath.real)
-        for project in tables.keys.sorted() {
-            let entries = table(project).entries
-            let named: [LockEntry]
-            if request.all == true {
-                named = entries.filter { session != nil ? $0.holder.session == session : checkouts[project]?.root == root && root != nil }
-            } else {
-                let wanted = checkout(of: project).map { resources(request.paths, in: project, $0, tokens: true) } ?? []
-                named = entries.filter { wanted.contains($0.resource) }
+        for project in projects {
+            guard let checkout = checkout(of: project) else { continue }
+            let wanted = resources(request.paths, in: project, checkout, tokens: true)
+            let named = table(project).entries.filter {
+                request.all == true ? session == nil || $0.holder.session == session : wanted.contains($0.resource)
             }
             let mine = named.filter { session == nil || $0.holder.session == session }
             let theirs = named.filter { e in !mine.contains { $0.resource == e.resource } }
@@ -256,21 +274,21 @@ final class LockService {
         return WireLockReply(status: Status.ok, locks: projects.flatMap { wire(table($0).entries, $0) })
     }
 
-    /// Every lock on the named paths, the caller's own included. `held` when there is one.
+    /// Every lock on the named paths, the caller's own included. `held` when there is one. A tab asks
+    /// about its own project; a shell about the project a path is in, or the checkout it names.
     private func why(_ request: WireLockRequest, _ caller: ControlCaller) -> WireLockReply {
         let own = project(of: caller)
         if let own, checkout(of: own) == nil { return Self.unmanaged }
+        let root = request.checkout.flatMap(CheckoutPath.real)
+        let projects = own.map { [$0] } ?? checkouts.keys.sorted().filter { root == nil || checkouts[$0]?.root == root }
         var lines: [String] = [], locks: [WireLock] = []
         for path in request.paths {
-            // The caller's own project first; a path is in one checkout.
-            for project in checkouts.keys.sorted(by: { ($0 == own ? 0 : 1, $0) < ($1 == own ? 0 : 1, $1) }) {
-                guard let checkout = checkouts[project] else { continue }
-                guard let resource = resource(path, in: project, checkout, tokens: true) else { continue }
-                if isExempt(resource, checkout) { lines.append("\(resource) is never locked."); break }
+            for project in projects {
+                guard let checkout = checkouts[project],
+                      let resource = resource(path, in: project, checkout, tokens: own != nil || root != nil) else { continue }
+                if isExempt(resource, checkout) { lines.append("\(LockText.shown(resource)) is never locked."); break }
                 let held = table(project).blocking([resource], mode: .exclusive, by: Self.nobody(UUID()))
-                lines += held.isEmpty ? ["Nobody is editing \(resource)."] : held.map {
-                    "\($0.resource) is being edited by \($0.holder.agentName)\($0.holder.task.map { " (task \($0))" } ?? "")."
-                }
+                lines += held.isEmpty ? ["Nobody is editing \(LockText.shown(resource))."] : held.map { LockText.editing($0) + "." }
                 locks += wire(held, project)
                 break
             }
@@ -290,61 +308,80 @@ final class LockService {
 
     /// The files `session` holds, tokens such as `stack:db` left out.
     func paths(heldBy session: UUID) -> [String] {
-        tables.values.flatMap(\.entries).filter { $0.holder.session == session && !Self.isToken($0.resource) }
+        guard isWriter() else { return [] }
+        return tables.values.flatMap(\.entries).filter { $0.holder.session == session && !Self.isToken($0.resource) }
             .map(\.resource).sorted()
     }
 
     func releaseAll(session: UUID, reason: String) {
         waits.clear(session)
-        free(reason) { _, entry in entry.holder.session == session }
+        asWriter { $0.free(reason, before: $1) { _, entry in entry.holder.session == session } }
     }
 
     func releaseAll(task: String, project: String, reason: String) {
         let key = Self.key(project)
-        free(reason) { project, entry in project == key && entry.holder.task == task }
+        asWriter { $0.free(reason, before: $1) { project, entry in project == key && entry.holder.task == task } }
     }
 
     @discardableResult
     func releaseAll(project: String) -> Int {
         let key = Self.key(project)
-        return free("Flight Control was turned off") { project, _ in project == key }
+        return asWriter { $0.free("Flight Control was turned off", before: $1) { project, _ in project == key } }
     }
 
     func carry(from old: UUID, to holder: LockHolder) {
         waits.clear(old)
-        for project in tables.keys { change(project) { _ = $0.carry(from: old, to: holder) } }
+        asWriter { service, _ in
+            for project in service.tables.keys.sorted() { _ = service.change(project) { $0.carry(from: old, to: holder) } }
+            return 0
+        }
+    }
+
+    /// Does it now, or, before this instance is the writer, once it is: then only to the locks as old as
+    /// the call (the date handed over), because the writer before it went on granting them.
+    @discardableResult
+    private func asWriter(_ act: @escaping (LockService, Date) -> Int) -> Int {
+        if isWriter() { return act(self, .distantFuture) }
+        let at = now()
+        pending.append { _ = act($0, at) }
+        return 0
     }
 
     // MARK: Sweep
 
     func clockTick() {
         saveDue()
-        guard sweepTask == nil, lastSweep.map({ abs(now().timeIntervalSince($0)) >= LockTiming.sweep }) ?? true else { return }
-        sweepTask = Task { [weak self] in
-            await self?.sweep()
-            self?.sweepTask = nil
-        }
+        if lastSweep.map({ abs(now().timeIntervalSince($0)) >= LockTiming.sweep }) ?? true { startSweep() }
     }
 
-    /// Frees what has ended: committed files, closed tabs, closed tasks, a hand-run tab left alone.
+    /// Frees what has ended: committed files, closed tabs, closed tasks, a tab left alone.
     func sweep() async {
-        guard isWriter(), !isSweeping else { return }
-        isSweeping = true
-        defer { isSweeping = false }
+        startSweep()
+        for running in sweeps.values { await running.value }
+    }
+
+    private func startSweep() {
+        guard isWriter() else { return }
         let at = now()
         let step = min(LockTiming.step, max(0, at.timeIntervalSince(lastSweep ?? at)))
         lastSweep = at
         sweepTabs(step)
-        for project in tables.keys.sorted() where !table(project).entries.isEmpty {
-            await sweepCommits(project)
-            await sweepClosedTasks(project)
-        }
         taskReadAt = taskReadAt.filter { at.timeIntervalSince($0.value) < LockTiming.taskRead }
+        for project in tables.keys.sorted() {
+            let held = Set(table(project).entries.map(\.resource))
+            applied[project] = applied[project]?.filter { held.contains($0.key) }
+            guard !held.isEmpty, sweeps[project] == nil else { continue }
+            sweeps[project] = Task { [weak self] in
+                await self?.sweepCommits(project)
+                await self?.sweepClosedTasks(project)
+                self?.sweeps[project] = nil
+            }
+        }
     }
 
-    /// Waits for the sweep the clock started and for every checkout being read, then saves.
+    /// Waits for the sweeps the clock started and for every checkout being read, then saves.
     func settle() async {
-        while let running = sweepTask ?? checkoutReads.values.first { await running.value }
+        while let running = sweeps.values.first ?? checkoutReads.values.first { await running.value }
         saveDue(force: true)
     }
 
@@ -357,10 +394,8 @@ final class LockService {
             gone[session] = isGone ? gone[session].map { $0 + step } ?? 0 : nil
             idle[session] = isIdle ? idle[session].map { $0 + step } ?? 0 : nil
             if gone[session] ?? 0 >= LockTiming.goneTab { releaseAll(session: session, reason: "its tab closed") }
-            if idle[session] ?? 0 >= LockTiming.idleHand {
-                // With a task it is a stopped swarm's agent, which keeps its locks, not a hand-run tab.
-                free("its tab was left alone") { _, entry in entry.holder.session == session && entry.holder.task == nil }
-            }
+            // A hand-run tab, or an agent whose claim ended (a stopped swarm, a limit) and nothing released.
+            if idle[session] ?? 0 >= LockTiming.idle { releaseAll(session: session, reason: "its tab was left alone") }
         }
         gone = gone.filter { sessions.contains($0.key) }
         idle = idle.filter { sessions.contains($0.key) }
@@ -376,13 +411,33 @@ final class LockService {
         for task in Set(table(project).entries.compactMap(\.holder.task)).sorted() {
             let read = "\(project)|\(task)"
             if let last = taskReadAt[read], abs(now().timeIntervalSince(last)) < LockTiming.taskRead { continue }
-            guard !isLive(task, in: project) else { continue }
+            guard !isLive(task, in: project), !taskReads.contains(read) else { continue }
             taskReadAt[read] = now()
             let asked = table(project).entries.filter { $0.holder.task == task }
-            guard await inputs.taskClosed(task, project) == true, !isLive(task, in: project) else { continue }
+            // Unreadable: leave the other tasks to the next sweep rather than wait on each in turn.
+            guard let closed = await isClosed(task, in: project, as: read) else { return }
+            guard closed, !isLive(task, in: project) else { continue }
             let freed = drop(asked, from: project)
             if !freed.isEmpty { log("freed \(Self.names(freed)): task \(task) is closed") }
         }
+    }
+
+    /// Nil when it cannot be read in time. The read itself may still be running then.
+    private func isClosed(_ task: String, in project: String, as key: String) async -> Bool? {
+        let (answers, answer) = AsyncStream.makeStream(of: Bool?.self)
+        taskReads.insert(key)
+        let read = Task { [weak self, inputs] in
+            answer.yield(await inputs.taskClosed(task, project))
+            self?.taskReads.remove(key)
+        }
+        let timer = Task {
+            guard (try? await Task.sleep(nanoseconds: UInt64(LockTiming.taskPatience * 1_000_000_000))) != nil else { return }
+            read.cancel()
+            answer.yield(nil)
+        }
+        defer { timer.cancel() }
+        for await first in answers { return first }
+        return nil
     }
 
     /// Whether a session that holds locks here still has the task in a live swarm.
@@ -411,23 +466,45 @@ final class LockService {
         return true
     }
 
-    /// Asks git about `entries` and applies the answer to those that are still the same lock. When git
-    /// cannot be read nothing changes.
+    /// Asks git about `entries` and applies the answer to those that are still the same lock. Each is
+    /// judged as it was when asked about. An answer that comes after a later one was applied to its path
+    /// is dropped. When git cannot be read nothing changes.
     private func settle(_ entries: [LockEntry], in project: String, _ checkout: Checkout, within seconds: TimeInterval) async {
         let entries = entries.filter { !$0.byHand }
         guard !entries.isEmpty else { return }
-        let at = now()
-        guard let dirty = await git.dirty(Set(entries.map(\.resource)).sorted(), in: checkout.root, within: seconds) else {
-            log("could not read git status in \(checkout.root)")
+        let at = now(), paths = Set(entries.map(\.resource))
+        readings += 1
+        let reading = readings
+        guard let dirty = await git.dirty(paths.sorted(), in: checkout.root, within: seconds) else {
+            log("could not read git status in \(LockText.shown(checkout.root))")
             return
         }
-        let asked = Set(entries.map(Stamp.init))
+        let current = paths.filter { applied[project]?[$0] ?? 0 < reading }
+        for path in current { applied[project, default: [:]][path] = reading }
+
+        // `settle` reads every path it is not told is dirty as clean, so it sees only those asked about.
+        var judged = LockTable(entries)
+        _ = judged.settle(dirty: dirty, at: at, until: now())
+        func byStamp(_ entries: [LockEntry]) -> [Stamp: LockEntry] {
+            Dictionary(entries.map { (Stamp($0), $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let before = byStamp(entries), after = byStamp(judged.entries)
         let freed = change(project) { table -> [LockEntry] in
-            // `settle` reads every path it is not told is dirty as clean, so it sees only those asked about.
-            var part = LockTable(table.entries.filter { asked.contains(Stamp($0)) })
-            let freed = part.settle(dirty: dirty, at: at)
-            let kept = Dictionary(part.entries.map { (Stamp($0), $0) }, uniquingKeysWith: { first, _ in first })
-            table = LockTable(table.entries.compactMap { asked.contains(Stamp($0)) ? kept[Stamp($0)] : $0 })
+            var freed: [LockEntry] = []
+            table = LockTable(table.entries.compactMap { entry in
+                guard current.contains(entry.resource), let was = before[Stamp(entry)] else { return entry }
+                if entry == was {
+                    if let kept = after[Stamp(entry)] { return kept }
+                    freed.append(entry)
+                    return nil
+                }
+                // Another answer changed it meanwhile. That the file was dirty still counts; that it was clean does not.
+                guard dirty.contains(entry.resource) else { return entry }
+                var entry = entry
+                entry.sawDirty = true
+                entry.cleanSince = nil
+                return entry
+            })
             return freed
         }
         if !freed.isEmpty { log("freed \(Self.names(freed)): committed") }
@@ -533,7 +610,7 @@ final class LockService {
     }
 
     private static func names(_ entries: [LockEntry]) -> String {
-        entries.map { "\($0.resource) (\($0.holder.agentName))" }.joined(separator: ", ")
+        entries.map { "\(LockText.shown($0.resource)) (\(LockText.shownName($0.holder.agentName)))" }.joined(separator: ", ")
     }
 
     private func wire(_ entries: [LockEntry], _ project: String) -> [WireLock] {
@@ -561,14 +638,20 @@ final class LockService {
 
     private func table(_ project: String) -> LockTable { tables[project] ?? LockTable() }
 
-    /// Whether this instance writes the tables. The first time it does, it reads what was saved.
+    /// Whether this instance writes the tables: once it does, it always does. Until then it tries once
+    /// a sweep period. The first time, it reads what was saved and does what was asked of it meanwhile.
     private func isWriter() -> Bool {
+        if loaded { return true }
+        let at = now()
+        if let tried = writerTriedAt, abs(at.timeIntervalSince(tried)) < LockTiming.sweep { return false }
+        writerTriedAt = at
         guard store.isWriter else { return false }
-        if !loaded {
-            loaded = true
-            tables = store.load()
-            for (project, table) in tables where !table.entries.isEmpty { _ = checkout(of: project) }
-        }
+        loaded = true
+        tables = store.load()
+        for (project, table) in tables where !table.entries.isEmpty { _ = checkout(of: project) }
+        let waiting = pending
+        pending = []
+        for act in waiting { act(self) }
         return true
     }
 
@@ -600,10 +683,10 @@ final class LockService {
     }
 
     @discardableResult
-    private func free(_ reason: String, _ match: (String, LockEntry) -> Bool) -> Int {
+    private func free(_ reason: String, before: Date, _ match: (String, LockEntry) -> Bool) -> Int {
         var count = 0
         for project in tables.keys.sorted() {
-            let freed = drop(table(project).entries.filter { match(project, $0) }, from: project)
+            let freed = drop(table(project).entries.filter { $0.touchedAt <= before && match(project, $0) }, from: project)
             if !freed.isEmpty { log("freed \(Self.names(freed)): \(reason)") }
             count += freed.count
         }
@@ -614,9 +697,8 @@ final class LockService {
     private func saveDue(force: Bool = false) {
         for project in unsaved {
             if !force, let last = savedAt[project], abs(now().timeIntervalSince(last)) < LockTiming.save { continue }
-            store.save(table(project), project: project)
             savedAt[project] = now()
-            unsaved.remove(project)
+            if store.save(table(project), project: project) { unsaved.remove(project) }
         }
     }
 }
