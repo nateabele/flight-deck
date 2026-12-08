@@ -50,6 +50,7 @@ final class HookPlanTests: XCTestCase {
             "write /r/.git/flight-deck-hooks/post-rewrite: runs /r/.githooks/post-rewrite",
             "write /r/.git/flight-deck-hooks/sendemail-validate: runs /r/.githooks/sendemail-validate",
             "set core.hooksPath to /r/.git/flight-deck-hooks",
+            "write /r/.git/flight-deck-installed: so that Flight Deck leaves alone what you change later",
             "restore /r/.githooks/pre-commit from git: Agent Mail's runner replaced it",
             "delete /r/.githooks/pre-push: Agent Mail's runner, with nothing else to run",
             "delete /r/.githooks/hooks.d/pre-commit/50-agent-mail.py: Agent Mail's check",
@@ -60,6 +61,7 @@ final class HookPlanTests: XCTestCase {
         XCTAssertEqual(HookPlan.make(c, mode: .cutover, knownRunners: known(c.hooksDir)).lines, [
             "write /r/.git/hooks/hooks.d/pre-commit/50-flight-deck-guard: the commit guard",
             "write /r/.git/hooks/pre-commit: Flight Deck's runner, in place of Agent Mail's",
+            "write /r/.git/flight-deck-installed: so that Flight Deck leaves alone what you change later",
             "write /r/.git/hooks/pre-push: the hook in pre-push.orig, in place of Agent Mail's runner",
             "delete /r/.git/hooks/hooks.d/pre-commit/50-agent-mail.py: Agent Mail's check",
             "delete /r/.git/hooks/hooks.d/pre-push/50-agent-mail.py: Agent Mail's check",
@@ -72,6 +74,7 @@ final class HookPlanTests: XCTestCase {
         XCTAssertEqual(HookPlan.make(c, mode: .install, knownRunners: known(c.hooksDir)).lines, [
             "write /r/.git/hooks/hooks.d/pre-commit/50-flight-deck-guard: the commit guard",
             "write /r/.git/hooks/pre-commit: Flight Deck's runner, in place of Agent Mail's",
+            "write /r/.git/flight-deck-installed: so that Flight Deck leaves alone what you change later",
         ])
     }
 

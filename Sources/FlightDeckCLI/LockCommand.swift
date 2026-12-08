@@ -393,17 +393,14 @@ public enum CutoverDryRun {
         return (preferences.storedProjectSettings ?? [:]).filter { $0.value.flywheelEnabled == true }.keys.sorted()
     }
 
-    /// Why the app will do nothing, and what it has done already.
-    private static func record(in folder: URL, domain: String) -> (record: CutoverRecord, stopped: String?) {
+    /// Why the app will do nothing; nil when it will.
+    private static func whyStopped(_ folder: URL, domain: String) -> String? {
         let setting = CFPreferencesCopyAppValue(CutoverRecord.switchKey as CFString, domain as CFString)
         if (setting as? NSNumber)?.boolValue == false || (setting as? NSString)?.boolValue == false {
-            return (CutoverRecord(), "Its \(CutoverRecord.switchKey) setting is off.")
+            return "Its \(CutoverRecord.switchKey) setting is off."
         }
-        do {
-            return (try CutoverRecord.load(from: folder), CutoverRecord.whyStopped(in: folder))
-        } catch {
-            return (CutoverRecord(), error.localizedDescription)
-        }
+        do { _ = try CutoverRecord.load(from: folder) } catch { return error.localizedDescription }
+        return CutoverRecord.whyStopped(in: folder)
     }
 
     /// Gives the exit status.
@@ -427,8 +424,7 @@ public enum CutoverDryRun {
             return 0
         }
         let projects = paths.map { URL(fileURLWithPath: $0, isDirectory: true).standardized }
-        let (done, stopped) = Self.record(in: record, domain: domain)
-        CutoverPlan.dryRun(projects, hooks: hooks, knownRunners: knownRunners, record: done, stopped: stopped).forEach(out)
+        CutoverPlan.dryRun(projects, hooks: hooks, knownRunners: knownRunners, stopped: whyStopped(record, domain: domain)).forEach(out)
         return 0
     }
 }

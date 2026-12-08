@@ -75,6 +75,8 @@ public struct RepoHooks: Sendable {
             }
         }
 
+        f.installed = try look(f.mark, &f.seen) != nil
+
         let configured = try hooksPaths(at: top)
         f.configured = configured.map { "\($0.scope) \($0.value)" }
         f.hooksPath = configured.last?.value
@@ -112,7 +114,8 @@ public struct RepoHooks: Sendable {
             let full = value.isEmpty ? top.path : try fullPath(value, top)
             f.ownHooksGone = f.ours && !Self.isFolder(full)
             if value.isEmpty || !Self.isFolder(full) || HookFacts.isOurs(full) {
-                f.problem = f.problem ?? .failed(f.ours
+                f.problem = f.problem ?? .failed(f.dispatching
+                    ? "The repository's own hooks folder, \(value), is not there now. \(f.putBack), then try again." : f.ours
                     ? "The repository's own hooks folder, \(value), is not there now. Put it back, or set core.hooksPath to the right folder, then try again.\(untilThen)"
                     : "core.hooksPath is \"\(value)\", which is not a hooks folder. Change or unset it, then try again.")
             }
@@ -122,7 +125,6 @@ public struct RepoHooks: Sendable {
             f.passThrough = f.hooksDir.path
             // Missing is fine for a runner, which goes in a new one, but not for a dispatcher.
             let missing = access(f.passThrough, F_OK) != 0 && !Self.isLink(f.passThrough)
-            f.ownHooksGone = f.ours && missing
             if missing ? f.ours : !Self.isFolder(f.passThrough) {
                 f.problem = f.problem ?? .failed("\(f.passThrough) is not a folder.")
             }

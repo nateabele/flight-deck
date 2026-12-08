@@ -171,8 +171,6 @@ public struct HookStatus: Equatable, Sendable {
         self.agentMailInstalled = agentMailInstalled
         self.inPlace = inPlace
     }
-    /// Flight Deck's guard runs here, and nothing of the retired tool is left.
-    var isMoved: Bool { guardInstalled && !agentMailInstalled }
     var hasRetired: Bool { agentMailInstalled }
 }
 

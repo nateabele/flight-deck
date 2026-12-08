@@ -47,7 +47,7 @@ struct FlywheelSetup {
     /// as the cutover's, which leaves out a project that is off.
     private static func install(_ hooks: RepoHooks, _ known: Set<String>) throws -> (facts: HookFacts, plan: HookPlan) {
         do {
-            let cutover = try hooks.cutover(knownRunners: known)
+            let cutover = try hooks.cutover(knownRunners: known, askedFor: true)
             if let refusal = cutover.plan.refusal { throw refusal }
             return (cutover.facts, cutover.plan)
         } catch {

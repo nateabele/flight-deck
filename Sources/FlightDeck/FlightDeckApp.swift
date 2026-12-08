@@ -618,7 +618,8 @@ struct FlightDeckApp: App {
                 guard status == .authorized || status == .provisional else { return false }
                 UserNotificationInfraNotifier().notify(id: id, title: title, body: body)
                 return true
-            })
+            },
+            recheckEvery: .seconds(30))
         Task {
             try? await Task.sleep(for: .seconds(30))
             _ = await cutover.run()

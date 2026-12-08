@@ -17,6 +17,8 @@ final class HookCutoverTests: XCTestCase {
     private var shown: [(id: String, title: String, body: String)] = []
     private var canShow = true
     private var onAlert: () -> Void = {}
+    private let marks = HookWarnings()
+    private let quitting = NotificationCenter()
     /// Runs when the cutover asks about a project.
     private var asked: (URL) -> Void = { _ in }
 
@@ -57,6 +59,7 @@ final class HookCutoverTests: XCTestCase {
                 self.shown.append((id, title, body))
                 return true
             },
+            warnings: marks, quitting: quitting,
             knownRunners: made.reduce(into: []) { $0.formUnion($1.runners) })
     }
     @discardableResult
@@ -429,7 +432,146 @@ final class HookCutoverTests: XCTestCase {
         XCTAssertEqual(shown.count, 1)
     }
 
+    // MARK: In the sidebar
+
+    func testAProjectIsMarkedWhileItsProblemLasts() async throws {
+        let r = try rig(.b), fine = try rig(.c)
+        await start()
+        XCTAssertEqual(marks.sentences, [:])
+        try r.git("config", "core.hooksPath", ".gone")
+        // Nothing can be put on screen, and the row says it all the same.
+        canShow = false
+        let now = cutover()
+        _ = await now.run()
+        let said = "Git runs no hooks in my repo, so any secret scan there is off. Git looks for hooks in .gone, which is not there. Put it back, or set core.hooksPath to the right folder."
+        XCTAssertEqual(marks.sentences, [r.repo.path: said])
+        XCTAssertNil(marks.sentences[fine.repo.path])
+        await now.recheck()
+        XCTAssertEqual(marks.sentences, [r.repo.path: said])
+        // A git that does not finish tells nothing.
+        try r.closeGate()
+        await now.recheck()
+        XCTAssertEqual(marks.sentences, [r.repo.path: said])
+        r.openGate()
+        try r.git("config", "--unset", "core.hooksPath")
+        await now.recheck()
+        XCTAssertEqual(marks.sentences, [:])
+    }
+
+    /// It was shown once, long ago, and the row still says it.
+    func testAProjectThatWasShownBeforeIsMarkedToo() async throws {
+        let r = try rig(.b)
+        try r.refuseHooks()
+        await start()
+        marks.set(nil, for: r.repo.path)
+        await start()
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertNotNil(marks.sentences[r.repo.path])
+        on = []
+        await start()
+        XCTAssertEqual(marks.sentences, [:], "a project that is off")
+    }
+
+    func testAMarkIsThereWhileAnAlertWaits() async throws {
+        let r = try rig(.b)
+        try r.refuseHooks()
+        onAlert = { XCTAssertNotNil(self.marks.sentences[r.repo.path]) }
+        await start()
+        XCTAssertEqual(shown.count, 1)
+    }
+
+    func testARecheckChangesNoHooks() async throws {
+        let r = try rig(.b)
+        try r.refuseHooks()
+        let now = cutover()
+        _ = await now.run()
+        XCTAssertNotNil(marks.sentences[r.repo.path])
+        try r.git("config", "--worktree", "--unset", "core.hooksPath")
+        let before = r.tree(r.repo)
+        await now.recheck()
+        XCTAssertEqual(r.tree(r.repo), before)
+    }
+
+    // MARK: What the user changes afterwards
+
+    private var backups: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("backup").path)) ?? []).sorted() }
+
+    /// Turned on by hand, so this start is the first that the cutover sees of it.
+    func testWhatTheUserChangesAfterEnableIsLeft() async throws {
+        let r = try rig(.a)
+        _ = try await r.setup(NoRunner()).enable(repo: r.repo)
+        try assertMoved(r)
+        try r.git("config", "core.hooksPath", r.treeHooks.path)
+        let before = r.tree(r.repo)
+        await start()
+        XCTAssertEqual(r.tree(r.repo), before)
+        XCTAssertEqual(backups, [])
+        XCTAssertNotNil(marks.sentences[r.repo.path], "but it is said")
+    }
+
+    func testARepositoryThatCanNeverBeDoneIsChangedOnce() async throws {
+        let r = try rig()
+        try r.script(r.treeHooks.appendingPathComponent("commit-msg"), HookRig.log("mine"))
+        try r.installRunner(r.treeHooks)
+        try r.git("add", ".githooks")
+        try r.git("commit", "-q", "-m", "hooks")
+        try r.git("config", "core.hooksPath", ".githooks")
+        await start()
+        XCTAssertTrue(r.hooks().status().guardInstalled)
+        XCTAssertEqual(state?.finished, false)
+        try r.git("config", "core.hooksPath", ".githooks")
+        let before = r.tree(r.repo), kept = backups
+        for _ in 1...2 {
+            let lines = await start()
+            XCTAssertTrue(lines.contains { $0.hasPrefix("\(r.repo.path): NOT done. ") }, "\(lines)")
+            XCTAssertEqual(r.tree(r.repo), before)
+            XCTAssertEqual(backups, kept)
+        }
+    }
+
+    func testAStartThatCanChangeNothingKeepsNoCopy() async throws {
+        let r = try rig(.b)
+        chmod(r.gitHooks.path, 0o555)
+        defer { chmod(r.gitHooks.path, 0o755) }
+        await start()
+        let before = r.tree(r.repo), kept = backups
+        for _ in 1...2 {
+            let lines = await start()
+            XCTAssertTrue(lines.contains { $0.hasPrefix("\(r.repo.path): NOT done. ") }, "\(lines)")
+            XCTAssertEqual(r.tree(r.repo), before)
+            XCTAssertEqual(backups, kept)
+        }
+    }
+
+    private struct NoRunner: FlywheelProcessRunner {
+        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) { XCTFail("\(exe) \(args)"); return ("", 1) }
+    }
+
     // MARK: A crash
+
+    /// What it was before this start: a crash that came before is not forgotten.
+    func testACleanQuitIsNotCounted() async throws {
+        _ = try rig(.b)
+        let attempts = root.appendingPathComponent("attempts")
+        var running: String?, quit: String?
+        func text() -> String? { try? String(contentsOf: attempts, encoding: .utf8) }
+        asked = { _ in
+            running = text()
+            self.quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+            quit = text()
+        }
+        await start()
+        XCTAssertEqual(running, "1")
+        XCTAssertNil(quit)
+        try Data("1".utf8).write(to: attempts)
+        await start()
+        XCTAssertEqual(running, "2")
+        XCTAssertEqual(quit, "1")
+        // Once it has ended, a quit has nothing to put back.
+        XCTAssertNil(text())
+        quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertNil(text())
+    }
 
     func testTheReportIsWrittenAsEachProjectEnds() async throws {
         let first = try rig(.b), second = try rig(.c)

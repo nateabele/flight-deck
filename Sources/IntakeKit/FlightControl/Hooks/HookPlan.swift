@@ -50,6 +50,8 @@ public struct HookFacts: Equatable, Sendable {
     public var previous: Previous?
     /// The folder `previous` names is there now. It may not be: the branch may not have it.
     public var previousIsThere = true
+    /// Flight Deck's hooks have been put in here, whatever has become of them since.
+    public var installed = false
     /// `core.hooksPath` names a folder that is not there.
     public var gitRunsNothing = false
     /// The folder that Flight Deck passes hooks on to is not there.
@@ -76,6 +78,8 @@ public struct HookFacts: Equatable, Sendable {
         outside = !hooksDir.isIn(topLevel) && !hooksDir.isIn(commonDir)
     }
 
+    /// The file that says so.
+    var mark: URL { commonDir.appendingPathComponent("flight-deck-installed") }
     static let dispatcherName = "flight-deck-hooks"
     var dispatcherDir: URL { commonDir.appendingPathComponent(Self.dispatcherName) }
     /// A `core.hooksPath` that Flight Deck set, here or in a repository this one was moved or copied from.
@@ -92,6 +96,14 @@ public struct HookFacts: Equatable, Sendable {
     }
     /// The executables in `hooksDir` that may be hooks, besides those git runs by itself.
     var others: [String] { executables.filter(HookScripts.mayBeHook) }
+    /// What to do when the folder that Flight Deck passes hooks on to is gone. Not "set core.hooksPath":
+    /// that would take the guard out.
+    var putBack: String {
+        let checkouts = [topLevel, commonDir.deletingLastPathComponent()], value: String
+        if case .path(let path) = previous { value = path } else { value = passThrough }
+        let isInOne = !value.hasPrefix("/") && !value.hasPrefix("~") || checkouts.contains { URL(fileURLWithPath: value).isIn($0) }
+        return isInOne ? "Put it back, or check out a branch that has it" : "Put it back"
+    }
     /// git would run it.
     func canRun(_ name: String) -> Bool { files[name] != nil && (modes[name] ?? 0o755) & 0o100 != 0 }
 }
@@ -102,8 +114,9 @@ extension URL {
 }
 
 /// `install` adds the guard, `cutover` also takes out the retired tool's hooks, and `remove` undoes
-/// `install`.
-public enum HookMode: Sendable { case install, cutover, remove }
+/// `install`. `upkeep` is for a repository that they have been put in: it takes out the retired tool's
+/// hooks, and does not put back what the user has taken out or changed since.
+public enum HookMode: Sendable { case install, cutover, upkeep, remove }
 
 public enum HookStep: Equatable, Sendable {
     /// A mode of `symlink` makes a link, and the data is where it points.
@@ -147,11 +160,11 @@ public struct HookPlan: Equatable, Sendable {
         var p = Planner(facts, knownRunners, retiring: mode != .install)
         if mode == .remove {
             p.remove()
-        } else if let refusal = p.refusal {
+        } else if let refusal = mode == .upkeep ? facts.problem : p.refusal {
             return HookPlan(steps: [.leave(nil, why: refusal.localizedDescription)], refusal: refusal, facts: facts)
         } else {
-            p.install()
-            if mode == .cutover { p.retire() }
+            if mode == .upkeep { p.upkeep() } else { p.install() }
+            if mode != .install { p.retire() }
         }
         p.reportRenamedRunners()
         return HookPlan(steps: p.steps, facts: facts)
@@ -207,33 +220,62 @@ struct Planner {
     }
 
     mutating func install() {
-        guard inPlace else { return dispatch() }
-        let why = kind("pre-commit") == .retired ? RetiredHooks.whyRunnerReplaced : "Flight Deck's runner"
-        put(HookScripts.guardPath, HookScripts.commitGuard, "the commit guard")
-        put("pre-commit", HookScripts.runner("pre-commit"), why)
+        if inPlace {
+            let why = kind("pre-commit") == .retired ? RetiredHooks.whyRunnerReplaced : "Flight Deck's runner"
+            put(HookScripts.guardPath, HookScripts.commitGuard, "the commit guard")
+            put("pre-commit", HookScripts.runner("pre-commit"), why)
+        } else {
+            let f = f
+            writeOurs(HookScripts.guardPath, HookScripts.commitGuard, "the commit guard")
+            if !f.ours {
+                let path = f.local.last.map { $0 + "\n" } ?? Self.unset
+                writeOurs("original", Data(path.utf8), mode: 0o644, "what core.hooksPath was, so it can be put back")
+            }
+            dispatch(dispatchable)
+            if !f.dispatching { steps.append(.setHooksPath(f.dispatcherDir.path)) }
+        }
+        // From here on, what the user changes is left as it is.
+        if !f.installed {
+            steps.append(.write(f.mark, Data("Flight Deck has put its hooks in this repository.\n".utf8), mode: 0o644,
+                                why: "so that Flight Deck leaves alone what you change later"))
+        }
     }
 
-    private mutating func dispatch() {
-        let f = f, dir = f.dispatcherDir
-        func write(_ name: String, _ data: Data, mode: Int = 0o755, _ why: String) -> [HookStep] {
-            if let file = f.dispatcher[name], file.link == nil, file.data == data, file.canRun || mode & 0o100 == 0 { return [] }
-            return [.write(dir.appendingPathComponent(name), data, mode: mode, why: why)]
+    /// The hooks were put in before. A missing guard, dispatcher or core.hooksPath is the user's doing;
+    /// what it mends is Flight Deck's own: a path that came along when the repository was moved or copied,
+    /// and a hook, added since, that its folder hides.
+    mutating func upkeep() {
+        let f = f
+        guard f.ours else { return }
+        if f.dispatching {
+            let retired = retiredInOurs
+            dispatch(dispatchable.filter {
+                retired.contains($0) || foreign.contains($0) || (f.dispatcher[$0] == nil && !HookScripts.clientHooks.contains($0))
+            })
+        } else if let path = f.hooksPath, HookFacts.isOurs(path) {
+            dispatch(dispatchable.filter { f.dispatcher[$0] != nil || !HookScripts.clientHooks.contains($0) })
+            steps.append(.setHooksPath(f.dispatcherDir.path))
         }
-        steps += write(HookScripts.guardPath, HookScripts.commitGuard, "the commit guard")
-        if !f.ours {
-            let path = f.local.last.map { $0 + "\n" } ?? Self.unset
-            steps += write("original", Data(path.utf8), mode: 0o644, "what core.hooksPath was, so it can be put back")
-        }
-        let foreign = foreign, retired = retiredInOurs
-        for hook in HookScripts.clientHooks + HookScripts.rareHooks.filter({ now[$0] != nil }) + f.others {
+    }
+
+    private var dispatchable: [String] { HookScripts.clientHooks + HookScripts.rareHooks.filter { now[$0] != nil } + f.others }
+
+    private mutating func dispatch(_ hooks: [String]) {
+        let f = f, foreign = foreign, retired = retiredInOurs
+        for hook in hooks {
             let runs = "\(hook == "pre-commit" ? "the commit guard, then " : "")\(f.passThrough)/\(hook)"
             if foreign.contains(hook) {
-                steps.append(.leave(dir.appendingPathComponent(hook), why: "another tool put it here, where Flight Deck runs \(runs)"))
+                steps.append(.leave(f.dispatcherDir.appendingPathComponent(hook), why: "another tool put it here, where Flight Deck runs \(runs)"))
             } else {
-                steps += write(hook, HookScripts.dispatcher(hook, original: f.passThrough), "runs \(runs)\(retired.contains(hook) ? RetiredHooks.inPlaceOfRunner : "")")
+                writeOurs(hook, HookScripts.dispatcher(hook, original: f.passThrough), "runs \(runs)\(retired.contains(hook) ? RetiredHooks.inPlaceOfRunner : "")")
             }
         }
-        if !f.dispatching { steps.append(.setHooksPath(dir.path)) }
+    }
+
+    /// Writes a file in Flight Deck's own folder, unless it is there.
+    private mutating func writeOurs(_ name: String, _ data: Data, mode: Int = 0o755, _ why: String) {
+        if let file = f.dispatcher[name], file.link == nil, file.data == data, file.canRun || mode & 0o100 == 0 { return }
+        steps.append(.write(f.dispatcherDir.appendingPathComponent(name), data, mode: mode, why: why))
     }
 
     /// What `original` says when core.hooksPath was not set.
@@ -268,7 +310,7 @@ struct Planner {
             case .retired:
                 // It fails on that one, and nothing else here would.
                 if now[hook + ".orig"]?.canRun == false { leave(hook, RetiredHooks.whyOrigOff(hook)) }
-                else if !otherScripts(hook).isEmpty { put(hook, HookScripts.runner(hook), RetiredHooks.whyRunnerReplaced) }
+                else if !otherScripts(hook).isEmpty || runsGuard(hook) { put(hook, HookScripts.runner(hook), RetiredHooks.whyRunnerReplaced) }
                 else if now[hook + ".orig"] != nil, !origIsRunner(hook) { copy(hook + ".orig", to: hook, RetiredHooks.whyOrigRestored(hook)) }
                 else { delete(hook, RetiredHooks.whyRunnerDeleted) }
             case .retiredUnknown: leave(hook, RetiredHooks.whyUnknown)
@@ -448,6 +490,9 @@ struct Planner {
     private func origIsRunner(_ hook: String) -> Bool {
         now[hook + ".orig"].map { $0.link == nil && HookScripts.isRunner($0.data, for: hook) } ?? false
     }
+
+    /// The guard is there for a runner at `hook` to run.
+    private func runsGuard(_ hook: String) -> Bool { hook == "pre-commit" && !f.ours && now[HookScripts.guardPath]?.canRun == true }
 
     private func isCheck(_ hook: String) -> Bool { RetiredHooks.isCheck(now[RetiredHooks.check(hook)]?.data) }
 

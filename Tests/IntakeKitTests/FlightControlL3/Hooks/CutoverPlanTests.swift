@@ -165,13 +165,13 @@ final class CutoverPlanTests: XCTestCase {
         for name in ["p4-pre-submit", "lint all"] { XCTAssertTrue(plan.lines.contains("  \(name): .githooks/\(name)"), "\(plan.lines)") }
         for other in ["helper.sh", "post-merge.off", "notes"] { XCTAssertFalse(r.exists(r.dispatcher.appendingPathComponent(other)), other) }
         XCTAssertTrue(try cutover(r).isDone)
-        XCTAssertFalse(try cutover(r).isNeeded(done: true))
+        XCTAssertFalse(try cutover(r).isNeeded)
         // One that is added later is hidden until Flight Deck looks again.
         try r.script(r.treeHooks.appendingPathComponent("later"), HookRig.log("later"))
-        XCTAssertTrue(try cutover(r).isNeeded(done: true))
+        XCTAssertTrue(try cutover(r).isNeeded)
         _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup)
         XCTAssertEqual(try run("later", r), 1)
-        XCTAssertFalse(try cutover(r).isNeeded(done: true))
+        XCTAssertFalse(try cutover(r).isNeeded)
     }
 
     func testTheSafeguardDoesNotUseTheKitsLists() throws {
@@ -216,7 +216,7 @@ final class CutoverPlanTests: XCTestCase {
         XCTAssertTrue(r.hooks().status().agentMailInstalled)
         let plan = try cutover(r)
         XCTAssertFalse(plan.isDone)
-        XCTAssertTrue(plan.isNeeded(done: true))
+        XCTAssertTrue(plan.isNeeded)
         XCTAssertEqual(plan.plan.lines, [
             "write \(r.dispatcher.path)/pre-commit: runs the commit guard, then \(r.treeHooks.path)/pre-commit, in place of Agent Mail's runner",
             "write \(r.dispatcher.path)/pre-push: runs \(r.treeHooks.path)/pre-push, in place of Agent Mail's runner",
@@ -310,7 +310,45 @@ final class CutoverPlanTests: XCTestCase {
         try r.apply(.cutover)
         XCTAssertEqual(try warned(r), [])
         try FileManager.default.moveItem(at: r.treeHooks, to: r.root.appendingPathComponent("away"))
-        XCTAssertEqual(try warned(r), ["Git does not run my repo's own hooks, so any secret scan there is off. They were in \(r.treeHooks.path), which is not there. Put it back, or set core.hooksPath to the right folder."])
+        XCTAssertEqual(try warned(r), ["Git does not run my repo's own hooks, so any secret scan there is off. They were in \(r.treeHooks.path), which is not there. Put it back, or check out a branch that has it."])
+        // Nothing that would take the guard out is suggested.
+        XCTAssertFalse(try cutover(r).lines.joined().contains("set core.hooksPath"))
+    }
+
+    func testARelativeHooksFolderThatTheBranchDoesNotHave() throws {
+        let r = try rig()
+        try r.script(r.treeHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try r.git("add", ".githooks")
+        try r.git("commit", "-q", "-m", "hooks")
+        try r.git("config", "core.hooksPath", ".githooks")
+        try r.git("branch", "without", "HEAD~1")
+        try r.apply(.cutover)
+        XCTAssertEqual(try warned(r), [])
+        try r.git("checkout", "-q", "without")
+        XCTAssertEqual(try warned(r), ["Git does not run my repo's own hooks, so any secret scan there is off. They were in .githooks, which is not there. Put it back, or check out a branch that has it."])
+        try r.git("checkout", "-q", "main")
+        XCTAssertEqual(try warned(r), [])
+    }
+
+    func testAHooksFolderElsewhereThatIsGone() throws {
+        let r = try rig(), shared = r.root.appendingPathComponent("shared")
+        try r.script(shared.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try r.git("config", "core.hooksPath", shared.path)
+        try r.apply(.cutover)
+        try FileManager.default.removeItem(at: shared)
+        XCTAssertEqual(try warned(r), ["Git does not run my repo's own hooks, so any secret scan there is off. They were in \(shared.path), which is not there. Put it back."])
+    }
+
+    /// With no hooks of its own there is nothing to lose.
+    func testAGitHooksFolderThatWasDeletedIsNoAlarm() throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try r.apply(.cutover)
+        XCTAssertTrue(r.exists(r.dispatcher), "it is dispatched")
+        try FileManager.default.removeItem(at: r.gitHooks)
+        XCTAssertEqual(try warned(r), [])
+        XCTAssertEqual(try r.commit(env: tab).status, 0)
+        XCTAssertEqual(r.logged("flightdeck"), 1)
     }
 
     func testCommitsThatAreNotGuarded() throws {
@@ -349,7 +387,7 @@ final class CutoverPlanTests: XCTestCase {
         try r.apply(.cutover)
         try FileManager.default.moveItem(at: r.repo, to: moved)
         let plan = try r.hooks(at: moved).cutover()
-        XCTAssertTrue(plan.isNeeded(done: true))
+        XCTAssertTrue(plan.isNeeded)
         XCTAssertEqual(plan.warnings(whenApplied: true).map(\.fix), ["Flight Deck will repair that."])
         XCTAssertEqual(plan.warnings(whenApplied: true).map(\.kind), [.noHooks])
         XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.noHooks])
@@ -381,14 +419,12 @@ final class CutoverPlanTests: XCTestCase {
     func testTheDryRunLeavesOutWhatIsDone() throws {
         let a = try rig(.a), b = try rig(.b)
         try a.apply(.cutover)
-        var record = CutoverRecord()
-        record.done = [a.repo.path + "/.git"]
-        let lines = CutoverPlan.dryRun([a.repo, b.repo], hooks: { a.hooks(at: $0) }, knownRunners: a.runners.union(b.runners), record: record)
+        let lines = CutoverPlan.dryRun([a.repo, b.repo], hooks: { a.hooks(at: $0) }, knownRunners: a.runners.union(b.runners))
         XCTAssertEqual(lines[1], "When it starts, Flight Deck will change the git hooks of 1 repository. 1 is done already.")
         XCTAssertEqual(Array(lines.drop { $0 != a.repo.path }.prefix(2)), [a.repo.path, "  Done already, so it is left as it is."])
         // Done, but it would look different now: still left as it is.
         try FileManager.default.removeItem(at: a.dispatcher.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard"))
-        let again = CutoverPlan.dryRun([a.repo], hooks: { a.hooks(at: $0) }, knownRunners: a.runners, record: record)
+        let again = CutoverPlan.dryRun([a.repo], hooks: { a.hooks(at: $0) }, knownRunners: a.runners)
         XCTAssertEqual(Array(again.drop { $0 != a.repo.path }.prefix(3)), [
             a.repo.path, "  WARNING: \(unguarded) Turn Flight Control off in my repo, then on again.", "  Done already, so it is left as it is."])
         XCTAssertFalse(again.contains { $0.contains("What changes") })
@@ -401,5 +437,101 @@ final class CutoverPlanTests: XCTestCase {
                                                 "Otherwise, Flight Deck would change the git hooks of 1 repository."])
         XCTAssertTrue(lines.contains("  WARNING: \(unguarded) Turn Flight Control off in my repo, then on again."), "\(lines)")
         XCTAssertTrue(lines.contains("  What changes, in this order:"))
+    }
+
+    // MARK: What the user changes afterwards
+
+    private func moved(_ shape: HookRig.Shape) throws -> HookRig {
+        let r = try rig(shape)
+        _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup)
+        XCTAssertTrue(try cutover(r).isDone)
+        return r
+    }
+
+    func testWhatTheUserChangesAfterwardsIsLeft() throws {
+        let changes: [(String, HookRig.Shape, (HookRig) throws -> Void)] = [
+            ("hooks path, dispatched", .a, { try $0.git("config", "core.hooksPath", $0.treeHooks.path) }),
+            ("hooks path unset", .a, { try $0.git("config", "--unset", "core.hooksPath") }),
+            ("hooks path, in place", .b, { try $0.git("config", "core.hooksPath", $0.gitHooks.path) }),
+            ("guard, dispatched", .a, { try FileManager.default.removeItem(at: $0.dispatcher.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")) }),
+            ("guard off, dispatched", .a, { chmod($0.dispatcher.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard").path, 0o644) }),
+            ("dispatcher", .a, { try FileManager.default.removeItem(at: $0.dispatcher.appendingPathComponent("pre-commit")) }),
+            ("guard, in place", .b, { try FileManager.default.removeItem(at: $0.gitHooks.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")) }),
+            ("guard edited", .c, { try $0.script($0.gitHooks.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard"), "#!/bin/sh\nexit 0\n") }),
+            ("runner", .b, { try FileManager.default.removeItem(at: $0.gitHooks.appendingPathComponent("pre-commit")) }),
+            ("runner replaced", .c, { try $0.script($0.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine")) }),
+        ]
+        for (what, shape, change) in changes {
+            let r = try moved(shape)
+            try change(r)
+            let plan = try cutover(r)
+            XCTAssertTrue(plan.plan.changesNothing, "\(what): \(plan.plan.lines)")
+            XCTAssertFalse(plan.isNeeded, what)
+            // Enable is the user's own wish, and puts it all in.
+            XCTAssertFalse(try r.plan(.cutover).changesNothing, what)
+        }
+    }
+
+    func testAnAddedHookDoesNotBringTheGuardBack() throws {
+        let r = try moved(.a), guardFile = r.dispatcher.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")
+        try FileManager.default.removeItem(at: guardFile)
+        try r.script(r.treeHooks.appendingPathComponent("later"), HookRig.log("later"))
+        try r.script(r.treeHooks.appendingPathComponent("reference-transaction"), "#!/bin/sh\nexit 0\n")
+        XCTAssertEqual(try cutover(r).plan.lines, ["reference-transaction", "later"].map { "write \(r.dispatcher.path)/\($0): runs \(r.treeHooks.path)/\($0)" })
+        _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup)
+        XCTAssertFalse(r.exists(guardFile))
+        XCTAssertEqual(try run("later", r), 1)
+        XCTAssertFalse(try cutover(r).isNeeded)
+    }
+
+    /// The old tool goes, but the guard that the user took out stays out.
+    func testTheOldToolIsTakenOutWithoutTheGuardComingBack() throws {
+        for (shape, dir) in [(HookRig.Shape.a, ".git/flight-deck-hooks"), (.b, ".git/hooks")] {
+            let r = try moved(shape), folder = r.repo.appendingPathComponent(dir)
+            let guardFile = folder.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")
+            try FileManager.default.removeItem(at: guardFile)
+            try installOldTool(r, in: folder)
+            XCTAssertTrue(try cutover(r).isNeeded, shape.rawValue)
+            for n in 0...(try cutover(r).plan.steps.count) {
+                _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup, stopAfter: n)
+                r.clearLog()
+                XCTAssertEqual(try r.commit(env: tab).status, 0, "\(shape) after \(n)")
+                XCTAssertGreaterThan(r.logged(shape == .a ? "gitleaks" : "br"), 0, "\(shape) after \(n): \(r.log)")
+                XCTAssertEqual(r.logged("flightdeck"), 0, "\(shape) after \(n): \(r.log)")
+            }
+            _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup)
+            XCTAssertFalse(r.hooks().status().agentMailInstalled, shape.rawValue)
+            XCTAssertFalse(r.exists(guardFile), shape.rawValue)
+            XCTAssertFalse(try cutover(r).isNeeded, shape.rawValue)
+        }
+    }
+
+    /// With the guard still there, the runner that runs it comes back.
+    func testTheOldToolOverTheRunnerGivesTheGuardBack() throws {
+        let r = try moved(.b)
+        try installOldTool(r, in: r.gitHooks)
+        _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup)
+        r.clearLog()
+        XCTAssertEqual(try r.commit(env: tab).status, 0)
+        XCTAssertEqual(r.log, ["flightdeck [lock] [check] [--staged]", "br [sync] [--flush-only]"])
+        XCTAssertTrue(try cutover(r).isDone)
+    }
+
+    /// Nothing that git tracks is changed, so it can never be all gone.
+    func testAnOldToolThatGitTracks() throws {
+        let r = try rig()
+        try r.script(r.treeHooks.appendingPathComponent("commit-msg"), HookRig.log("mine"))
+        try r.installRunner(r.treeHooks)
+        try r.git("add", ".githooks")
+        try r.git("commit", "-q", "-m", "hooks")
+        try r.git("config", "core.hooksPath", ".githooks")
+        XCTAssertTrue(try cutover(r).isNeeded)
+        _ = try r.hooks().apply(try cutover(r).plan, backup: r.backup)
+        XCTAssertTrue(r.hooks().status().guardInstalled)
+        XCTAssertFalse(try cutover(r).isDone)
+        XCTAssertFalse(try cutover(r).isNeeded)
+        try r.git("config", "core.hooksPath", ".githooks")
+        XCTAssertFalse(try cutover(r).isNeeded)
+        XCTAssertEqual(try r.git("status", "--porcelain"), "")
     }
 }

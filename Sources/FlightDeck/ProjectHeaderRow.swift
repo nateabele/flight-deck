@@ -37,6 +37,7 @@ struct ProjectHeaderRow: View {
     /// indicator redraws only when the status changes. Attached below, only while Flight
     /// Control is on for the project, so a plain project never builds the service.
     @StateObject private var flightControl = FlightControlSidebarModel()
+    @ObservedObject private var hookWarnings = HookWarnings.shared
 
     /// Whether this row should draw as the selected project. A pure static function rather than
     /// a computed property so `SidebarSelectionTests` can assert it without standing up a
@@ -158,6 +159,13 @@ struct ProjectHeaderRow: View {
             // 4, not a reserved grab strip: the whole row is drag surface again now that
             // nothing in it takes the mouse-down.
             Spacer(minLength: 4)
+
+            if let hookWarning {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .imageScale(.small)
+                    .foregroundStyle(.orange)
+                    .help(hookWarning)
+            }
 
             if let summary = swarmSummary {
                 SwarmHeaderChip(summary: summary, onNeeds: { showingNeedsPopover = true })
@@ -418,6 +426,12 @@ struct ProjectHeaderRow: View {
         return [summary.text] + (summary.banner.map { [$0] } ?? [])
     }
 
+    /// What is wrong with the project's git hooks, while Flight Control is on.
+    static func hookWarning(_ sentences: [String: String], for project: URL, isOn: Bool) -> String? {
+        isOn ? sentences[project.standardizedFileURL.path] : nil
+    }
+    private var hookWarning: String? { Self.hookWarning(hookWarnings.sentences, for: repo.url, isOn: isFlywheelEnabled) }
+
     private var isFlywheelEnabled: Bool {
         FlywheelEnablement.isEnabled(store.preferences?.projectSettings(repo.url.path))
     }
@@ -468,6 +482,7 @@ struct ProjectHeaderRow: View {
         // children's, so its words are added here.
         if flightControl.status.kind != .idle { parts.append(flightControl.status.accessibilityLabel) }
         parts.append(contentsOf: Self.swarmAccessibilityParts(swarmSummary))
+        if let hookWarning { parts.append(hookWarning) }
         return parts.joined(separator: ", ")
     }
 }

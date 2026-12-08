@@ -142,19 +142,13 @@ public struct CutoverPlan: Sendable {
         self.after = after
     }
 
-    /// The project is moved: nothing is left to change, and what runs is what should.
-    public var isDone: Bool { plan.refusal == nil && plan.changesNothing && status.isMoved }
+    /// Flight Deck's hooks have been put in, and the retired tool's are all gone. Whether the user has
+    /// changed Flight Deck's since is another matter: see `warnings`.
+    public var isDone: Bool { facts.installed && plan.refusal == nil && plan.changesNothing && !status.hasRetired }
 
-    /// Flight Deck has something to do here. Where it is `done` already, that is only because the retired
-    /// tool is back, the repository was moved, or a hook was added that Flight Deck's folder hides.
-    public func isNeeded(done: Bool) -> Bool {
-        if !done || status.hasRetired { return true }
-        guard facts.ours else { return false }
-        return !facts.dispatching || facts.gitRunsNothing || plan.steps.contains { step in
-            guard case .write(let url, _, _, _) = step, url.deletingLastPathComponent().path == facts.dispatcherDir.path else { return false }
-            return facts.seen[url.path] == nil
-        }
-    }
+    /// Flight Deck has something to do here.
+    public var isNeeded: Bool { !facts.installed || !plan.changesNothing }
+    public var hasRetired: Bool { status.hasRetired }
 
     /// What a person should know: as things are, or as they will be once the plan has been applied.
     public func warnings(whenApplied: Bool) -> [HookWarning] {
@@ -169,12 +163,12 @@ public struct CutoverPlan: Sendable {
         } else {
             if facts.ownHooksGone {
                 out.append(HookWarning(kind: .ownHooksGone, text: "Git does not run \(name)'s own hooks, so any secret scan there is off.",
-                                       fix: "They were in \(facts.passThrough), \(gone)"))
+                                       fix: "They were in \(facts.passThrough), which is not there. \(facts.putBack)."))
             }
             let isGuarded = changes ? after.contains { $0.isGuard } : status.guardInstalled || now.contains { $0.isGuard }
             if !isGuarded {
                 let hook = facts.dispatcherDir.appendingPathComponent("pre-commit")
-                let inTheWay = plan.steps.contains { if case .leave(hook, _) = $0 { true } else { false } }
+                let inTheWay = facts.dispatching && facts.foreign.contains("pre-commit")
                 let fix = plan.refusal?.localizedDescription
                     ?? (inTheWay ? "Another tool's hook is in the way: \(hook.path). Move it away, then turn Flight Control off and on again."
                         : "Turn Flight Control off in \(name), then on again.")
@@ -218,11 +212,10 @@ public struct CutoverPlan: Sendable {
         return out + section("Left alone:", steps.filter(isLeave).map { short($0.line) } + leftBehind.map(short))
     }
 
-    /// The dry run of `projects`, in the order the app takes them. `record` is what the app has done
-    /// already, and `stopped` is why it will do nothing.
+    /// The dry run of `projects`, in the order the app takes them. `stopped` is why it will do nothing.
     public static func dryRun(_ projects: [URL], hooks: (URL) -> RepoHooks = RepoHooks.init(project:),
                               knownRunners: Set<String> = RetiredHooks.knownRunners,
-                              record: CutoverRecord = CutoverRecord(), stopped: String? = nil) -> [String] {
+                              stopped: String? = nil) -> [String] {
         var planned: [String: URL] = [:]
         var out: [String] = [], changed = 0, refused = 0, done = 0
         for project in projects {
@@ -234,13 +227,12 @@ public struct CutoverPlan: Sendable {
                     continue
                 }
                 let cutover = try hooks.cutover(knownRunners: knownRunners)
-                let isNeeded = cutover.isNeeded(done: record.done.contains(cutover.repository.path))
-                if !isNeeded || cutover.plan.refusal == nil { planned[cutover.repository.path] = project }
-                if !isNeeded { done += 1 }
+                if cutover.plan.refusal == nil { planned[cutover.repository.path] = project }
+                if cutover.isDone { done += 1 }
                 else if cutover.plan.refusal != nil { refused += 1 }
                 else if !cutover.plan.changesNothing { changed += 1 }
-                out += cutover.warnings(whenApplied: isNeeded && stopped == nil).map { "  WARNING: \($0.sentence)" }
-                out += cutover.lines(isLeft: !isNeeded).map { "  " + $0 }
+                out += cutover.warnings(whenApplied: stopped == nil).map { "  WARNING: \($0.sentence)" }
+                out += cutover.lines(isLeft: cutover.isDone).map { "  " + $0 }
             } catch {
                 refused += 1
                 out.append("  Will NOT be changed: \(error.localizedDescription)")
@@ -258,8 +250,9 @@ public struct CutoverPlan: Sendable {
 }
 
 extension RepoHooks {
-    public func cutover(knownRunners: Set<String> = RetiredHooks.knownRunners) throws -> CutoverPlan {
+    /// Once the hooks have been put in, only the upkeep, unless it is the user who asks.
+    public func cutover(knownRunners: Set<String> = RetiredHooks.knownRunners, askedFor: Bool = false) throws -> CutoverPlan {
         let facts = try facts()
-        return CutoverPlan(project: project, facts: facts, plan: HookPlan.make(facts, mode: .cutover, knownRunners: knownRunners))
+        return CutoverPlan(project: project, facts: facts, plan: HookPlan.make(facts, mode: facts.installed && !askedFor ? .upkeep : .cutover, knownRunners: knownRunners))
     }
 }
