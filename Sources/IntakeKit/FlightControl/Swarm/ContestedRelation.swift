@@ -4,14 +4,18 @@ public struct HeldReservation: Equatable, Sendable {
     public var pattern: String
     public var holder: String
     public var since: Date?
-    public init(pattern: String, holder: String, since: Date?) { self.pattern = pattern; self.holder = holder; self.since = since }
+    /// The agents waiting for it; nil when that is not known.
+    public var waiters: [String]?
+    public init(pattern: String, holder: String, since: Date?, waiters: [String]? = nil) {
+        self.pattern = pattern; self.holder = holder; self.since = since; self.waiters = waiters
+    }
 
     /// Whether this reservation covers `file`: the pattern is the file itself or a glob matching it.
     /// The one predicate contested detection and the swarm view share.
     public func covers(file: String) -> Bool { pattern == file || Glob.matches(pattern, file) }
 }
 
-/// The last guard block and the last BLOCKED: line one session produced (spec §7.4: "store the
+/// The last refused edit and the last BLOCKED: line one session produced (spec §7.4: "store the
 /// last block per session").
 public struct SessionSignals: Equatable, Sendable {
     public var guardBlock: GuardBlock?
@@ -33,7 +37,7 @@ public struct Contest: Equatable, Sendable {
     public var file: String
     public var holder: String
     public var heldSince: Date?
-    /// The guard's message, or the agent's BLOCKED: line, quoted in the drawer.
+    /// The refusal, or the agent's BLOCKED: line, quoted in the drawer.
     public var message: String
     public var at: Date
     public init(file: String, holder: String, heldSince: Date?, message: String, at: Date) {
@@ -61,17 +65,22 @@ public enum Glob {
 }
 
 /// Spec §7.5. Not a `SessionStatus`: a contested agent can be busy (retrying) or idle (stopped
-/// after BLOCKED:), and that status keeps meaning what it means.
+/// after BLOCKED:), and that status keeps meaning what it means. Either way it needs a lock that still
+/// covers the file.
 public enum ContestedRelation {
     public static let recentWindow: TimeInterval = 600
 
     public static func contest(agent: String, signals: SessionSignals, reservations: [HeldReservation], now: Date) -> Contest? {
-        if let block = signals.guardBlock, let at = signals.guardBlockAt,
-           now.timeIntervalSince(at) <= recentWindow, block.holder != agent {
+        if let block = signals.guardBlock, let at = signals.guardBlockAt {
+            // The lock that refused it: one taken later refused nobody. Found by its file and age, not
+            // its holder, because a hand-off moves a lock and keeps both.
             let held = reservations.first {
-                $0.holder == block.holder && ($0.pattern == block.pattern || $0.covers(file: block.file))
+                $0.holder != agent && ($0.pattern == block.pattern || $0.covers(file: block.file)) && ($0.since ?? at) <= at
+                    && ($0.waiters?.contains(agent) ?? (now.timeIntervalSince(at) <= recentWindow))
             }
-            return Contest(file: block.file, holder: block.holder, heldSince: held?.since, message: block.message, at: at)
+            if let held {
+                return Contest(file: block.file, holder: held.holder, heldSince: held.since, message: block.message, at: at)
+            }
         }
         if let text = signals.blocked, let at = signals.blockedAt, now.timeIntervalSince(at) <= recentWindow {
             for token in pathTokens(text) {

@@ -1,4 +1,5 @@
 import Foundation
+import IntakeKit
 
 /// Fleet-wide, human-needed-only notification gate for Observe. `evaluate` is called on
 /// every poll tick across every open project's projection and fires through the
@@ -8,7 +9,7 @@ import Foundation
 /// `docs/superpowers/specs/2026-09-24-flywheel-observe` for the "don't cry wolf" rationale.
 ///
 /// **Triggers are live since L3-S:** the block trigger reads `BLOCKED:` declarations, the
-/// collision trigger reads `am` reservations plus the swarm's guard-block waiters and tab activity,
+/// collision trigger reads the file locks, who waits for them and tab activity,
 /// and the dependency-cycle trigger reads `br graph` edges (see `ObserveEnrichment`).
 @MainActor
 final class FlywheelNotifier {
@@ -99,10 +100,11 @@ final class FlywheelNotifier {
             observedKeys.insert(key)
             guard fired[key] == nil else { continue }
 
+            let holderName = LockText.shownName(reservation.holder)
             fire(key: key, projectKey: projectKey, agentName: reservation.holder,
-                 title: "\(reservation.holder) is blocking \(reservation.waiters.count == 1 ? reservation.waiters[0] : "\(reservation.waiters.count) agents")",
+                 title: "\(holderName) is blocking \(reservation.waiters.count == 1 ? LockText.shownName(reservation.waiters[0]) : "\(reservation.waiters.count) agents")",
                  subtitle: projectKey,
-                 body: "\(reservation.holder) holds \(reservation.file) and can't clear it — needs a human.")
+                 body: "\(holderName) holds \(LockText.shown(reservation.file)) and can't clear it — needs a human.")
         }
     }
 

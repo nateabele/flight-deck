@@ -423,6 +423,7 @@ extension SwarmAnnotations {
     /// Spec §7.5's drawer sentence and the quoted message.
     static func contestLines(_ contest: Contest, now: Date) -> [String] {
         let minutes = Int(now.timeIntervalSince(contest.heldSince ?? contest.at) / 60)
-        return ["waits on \(contest.file), held by \(contest.holder) · \(minutes) min", "“\(contest.message)”"]
+        return ["waits on \(LockText.shown(contest.file)), held by \(LockText.shownName(contest.holder)) · \(minutes) min",
+                "“\(LockText.shown(contest.message))”"]
     }
 }

@@ -198,6 +198,95 @@ final class LockServiceTests: XCTestCase {
         rig = nil
     }
 
+    // MARK: Who waits
+
+    /// The agents the table says wait for `path`.
+    private func waiters(_ path: String) -> [String]? { rig.service.held(project: rig.project).first { $0.pattern == path }?.waiters }
+
+    private func refuse() async {
+        await rig.edit("a.swift", as: a)
+        rig.now += 1
+        let refused = await rig.edit("a.swift", as: b)
+        XCTAssertEqual(refused.status, "held")
+    }
+
+    func testARefusedAgentWaitsUntilTheFileIsFreed() async {
+        await rig.edit("a.swift", as: a)
+        XCTAssertEqual(waiters("a.swift"), [])
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
+        await rig.edit("a.swift", as: b)
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        XCTAssertTrue(rig.service.hasWaiters(project: rig.project))
+        _ = await rig.ask(Op.release, "a.swift", as: a)
+        XCTAssertNil(waiters("a.swift"))
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project), "nothing to look at any more")
+        rig.now += 1
+        await rig.edit("a.swift", as: a)
+        XCTAssertEqual(waiters("a.swift"), [], "the lock that refused it is gone; this one has not")
+    }
+
+    func testARefusedAgentThatGetsTheFileWaitsNoMore() async {
+        await refuse()
+        _ = await rig.ask(Op.release, "a.swift", as: a)
+        await rig.edit("a.swift", as: b)
+        XCTAssertEqual(rig.held, ["a.swift BlueLake"])
+        XCTAssertEqual(waiters("a.swift"), [])
+    }
+
+    func testARefusedAgentThatEditsAnotherFileHasMovedOn() async {
+        await refuse()
+        await rig.edit("package-lock.json", as: b)
+        await rig.edit(rig.base.path + "/notes.txt", as: b)
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"], "files that are never locked say nothing")
+        await rig.edit("b.swift", as: b)
+        XCTAssertEqual(waiters("a.swift"), [])
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
+    }
+
+    func testARefusedAgentWithAnotherTaskOrNoneHasMovedOn() async {
+        await refuse()
+        rig.managed[b]!.holder.task = "t9"
+        XCTAssertEqual(waiters("a.swift"), [])
+        rig.managed[b]!.holder.task = "t2"
+        await rig.edit("a.swift", as: b)
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        rig.managed[b] = nil
+        XCTAssertEqual(waiters("a.swift"), [])
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
+    }
+
+    func testARefusedAgentGivesUpAfterTenMinutesUnlessItAsksAgain() async {
+        rig.git.dirty = ["a.swift"]
+        await refuse()
+        rig.now += 599
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        await rig.edit("a.swift", as: b)
+        rig.now += 600
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        rig.now += 1
+        XCTAssertEqual(waiters("a.swift"), [])
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
+    }
+
+    /// `lock wait` polls: the agent waits for as long as it does, refused an edit or not.
+    func testAnAgentInLockWaitWaitsUntilItStopsAsking() async {
+        rig.git.dirty = ["a.swift"]
+        await rig.edit("a.swift", as: a)
+        for _ in 0..<400 { _ = await rig.ask(Op.wait, "a.swift", as: b); rig.now += 2 }
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        XCTAssertTrue(rig.service.hasWaiters(project: rig.project))
+        rig.now += 8
+        XCTAssertEqual(waiters("a.swift"), [])
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
+    }
+
+    func testAWaiterIsOnlyInItsOwnProject() async throws {
+        let other = try await rig.otherProject("a.swift")
+        await refuse()
+        XCTAssertEqual(rig.service.held(project: other.path).map(\.waiters), [[]])
+        XCTAssertFalse(rig.service.hasWaiters(project: other.path))
+    }
+
     // MARK: Edits
 
     func testAFreeFileIsTakenAndASecondAgentIsDenied() async {

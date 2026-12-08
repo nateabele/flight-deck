@@ -2810,10 +2810,10 @@ final class SessionStore: ObservableObject {
     private let flywheelSetup: FlywheelSetup
     private let hookTurns = HookTurns()
 
-    /// The `am`/`br` reader `observeService` shells out through. Injected the same defaulted
+    /// The `br` reader `observeService` shells out through. Injected the same defaulted
     /// way `flywheelSetup` above is, so a `SessionStore`-level test can
     /// hand it `FlywheelReadCommands(runner: <fake>)` and assert on argv without spawning real
-    /// `am`/`br` — see `ObserveServiceWiringTests`.
+    /// `br` — see `ObserveServiceWiringTests`.
     private let flywheelObserveReads: FlywheelReadCommands
 
     /// Detection results from `FlywheelProjectProbe`, cached at the moment a project is first
@@ -2837,11 +2837,24 @@ final class SessionStore: ObservableObject {
     /// before that assignment) — a closure that captured `flywheelNotifier`'s value up
     /// front would silently miss every notification for the rest of the run.
     private(set) lazy var observeService: FlywheelObserveService = {
-        let service = FlywheelObserveService(reads: flywheelObserveReads, clock: clock)
+        let service = FlywheelObserveService(reads: flywheelObserveReads, clock: clock, now: { [weak self] in self?.now() ?? Date() })
         service.onProjectionsChanged = { [weak self] projections in
+            _ = self?.noteObserveWaits(projections)
             self?.flywheelNotifier?.evaluate(projectsByKey: projections)
             // Completion detection (spec §4): the swarm reads the same polls Observe does.
             self?.swarmServiceStorage?.projectionsChanged(projections)
+        }
+        // Only a wait, or the end of one, is the notifier's business; a lock nobody waits for is not.
+        service.onLocalLanesChanged = { [weak self] projections in
+            guard let self, self.noteObserveWaits(projections) else { return }
+            self.flywheelNotifier?.evaluate(projectsByKey: projections)
+        }
+        service.localLanes = { [weak self] in self?.observeLanes(project: $0) ?? LocalLanes() }
+        service.wantsLocalLanes = { [weak self] key in
+            guard let self else { return false }
+            if self.selectedProjectID == nil, let shown = self.focusedFlywheelIdentity?.project,
+               FlywheelObserveService.key(shown) == key { return true }
+            return self.lockServiceBuilt && self.lockService.hasWaiters(project: key)
         }
         service.enrich = { [weak self] key, snapshot in
             guard let self, let swarm = self.swarmServiceStorage else { return snapshot }
@@ -2857,6 +2870,35 @@ final class SessionStore: ObservableObject {
         }
         return service
     }()
+
+    /// What Observe shows that only this app knows: a row for every tab with a Flight Control name, the
+    /// user's own included, and every file lock.
+    private func observeLanes(project key: String) -> LocalLanes {
+        var named: Set<String> = []
+        // Not built for this alone, unless locks were saved: a Mac with no swarm has none to show.
+        let saved = resolvedSwarmsRoot.appendingPathComponent("locks").path
+        let locks = lockServiceBuilt || FileManager.default.fileExists(atPath: saved) ? lockService : nil
+        return LocalLanes(
+            agents: flywheelAgents(inProject: key).filter { named.insert($0.agentName).inserted }.map { .init(name: $0.agentName) },
+            reservations: (locks?.held(project: key) ?? []).map {
+                .init(file: $0.pattern, holder: $0.holder, since: $0.since ?? .distantPast, waiters: $0.waiters ?? [])
+            })
+    }
+
+    /// Project key → the files agents wait for, as Observe last showed them.
+    private var observeWaits: [String: [FlywheelProjection.Reservation]] = [:]
+
+    /// Whether anyone waits, or did until now. When that changed, the rows' Contested and the phone's
+    /// change with it, and neither follows Observe by itself.
+    private func noteObserveWaits(_ projections: [String: FlywheelProjection]) -> Bool {
+        let before = observeWaits
+        observeWaits = projections.mapValues { $0.reservations.filter { !$0.waiters.isEmpty } }.filter { !$0.value.isEmpty }
+        if observeWaits != before {
+            objectWillChange.send()
+            scheduleSwarmRefresh()
+        }
+        return !(observeWaits.isEmpty && before.isEmpty)
+    }
 
     /// Where intakes live, as handed to `init` — nil for every store but the app's own.
     /// `FlightDeckApp.makeStore` is the one caller that names `<state dir>/intakes`; hundreds
@@ -4760,12 +4802,8 @@ final class SessionStore: ObservableObject {
     /// The `.beads` store's confirmed watch targets — the SQLite file plus its WAL
     /// sidecar (`docs/superpowers/notes/2026-09-24-observe-command-shapes.md`, "Watch
     /// targets (mtime-gate)"; the same two paths that survived a `br list`/`br ready`
-    /// read untouched there, confirmed by a before/after `stat`). Only the beads lane's
-    /// path is worth naming per-project: Agent-Mail's store is a single SQLite file
-    /// global to every project on the machine (same doc), so watching it here would just
-    /// make every enabled project repoll on every OTHER project's Agent-Mail write — no
-    /// more precise than the beads path alone — and only the `agents`/`beads` lanes are
-    /// live yet (`FlywheelWatcher.repollNow()`'s two shell-outs).
+    /// read untouched there, confirmed by a before/after `stat`). The other lanes are the app's own
+    /// tabs and file locks (`observeLanes`).
     private static func observeWatchPaths(for project: String) -> [URL] {
         let beadsDir = URL(fileURLWithPath: project, isDirectory: true).appendingPathComponent(".beads")
         return [
@@ -4794,7 +4832,7 @@ final class SessionStore: ObservableObject {
     /// `focused*` Observe helper below needs — extracted so the three of them (and any
     /// future one) share exactly one place that knows how to find "the identity the
     /// focused tab booted under", rather than three copies that could drift.
-    private var focusedFlywheelIdentity: FlywheelIdentity? {
+    var focusedFlywheelIdentity: FlywheelIdentity? {
         guard let id = selectedSessionID, let at = locate(id) else { return nil }
         return repos[at.repo].sessions[at.session].flywheelIdentity
     }

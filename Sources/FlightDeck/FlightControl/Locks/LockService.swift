@@ -81,6 +81,9 @@ final class LockService {
     /// What the app asked for before this instance was the writer, done when it is.
     private var pending: [(LockService) -> Void] = []
     private var waits = LockWaits()
+    /// Session → the edit it was refused last, until it takes a file (see `waiting`).
+    private var refusals: [UUID: Refusal] = [:]
+    private struct Refusal { var project: String, file: String, task: String?, at: Date }
 
     private struct Checkout { var root: String; var exempt: [String]; var ignoresCase: Bool }
     private var checkouts: [String: Checkout] = [:]
@@ -134,6 +137,8 @@ final class LockService {
             let files = resources(request.paths, in: me.project, me.checkout)
             switch takeForTask(files, by: me.holder, in: me.project) {
             case .granted:
+                // A file that is never locked says nothing about what it was refused.
+                if !files.isEmpty { refusals[me.holder.session] = nil }
                 return Self.ok
             case .held(let blockers):
                 if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
@@ -141,6 +146,7 @@ final class LockService {
                 let file = files.first { table(me.project).blocking([$0], mode: .exclusive, by: me.holder).contains(first) }
                     ?? first.resource
                 log("denied \(LockText.shownName(me.holder.agentName)) an edit of \(LockText.shown(file)): held by \(LockText.shownName(first.holder.agentName))")
+                refusals[me.holder.session] = Refusal(project: me.project, file: file, task: me.holder.task, at: now())
                 inputs.denied(me.holder.session, GuardBlock(file: file, pattern: first.resource, holder: first.holder.agentName,
                                                             message: text.components(separatedBy: "\n")[0]))
                 return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
@@ -193,6 +199,7 @@ final class LockService {
                 switch take(plain, mode: .exclusive, by: me.holder, byHand: false, in: me.project) {
                 case .granted(let taken):
                     waits.clear(session)
+                    refusals[session] = nil
                     return WireLockReply(status: Status.ok, locks: wire(taken, me.project))
                 case .held(let others): blockers = others
                 }
@@ -221,6 +228,7 @@ final class LockService {
             switch take(wanted, mode: request.shared == true ? .shared : .exclusive, by: me.holder, byHand: true, in: me.project) {
             case .granted(let taken):
                 waits.clear(session)
+                if !taken.isEmpty { refusals[session] = nil }
                 let text = taken.isEmpty ? "Nothing was locked: these files are never locked, or are not in this project." : nil
                 return WireLockReply(status: Status.ok, text: text, locks: wire(taken, me.project))
             case .held(let blockers):
@@ -317,8 +325,39 @@ final class LockService {
 
     func held(project: String) -> [HeldReservation] {
         guard isWriter() else { return [] }
-        return table(Self.key(project)).entries.map {
-            HeldReservation(pattern: $0.resource, holder: $0.holder.agentName, since: $0.since)
+        let key = Self.key(project), entries = table(key).entries
+        let waiting = waiting(in: key)
+        return entries.map { entry in
+            HeldReservation(pattern: entry.resource, holder: entry.holder.agentName, since: entry.since,
+                            waiters: waiting.filter { $0.locks.contains(entry) }.map(\.agent).sorted())
+        }
+    }
+
+    /// Whether an agent waits for one of the project's locks. Nothing to do when none was refused.
+    func hasWaiters(project: String) -> Bool {
+        let live = waits.live(at: now())
+        return !(refusals.isEmpty && live.isEmpty) && !waiting(in: Self.key(project)).isEmpty
+    }
+
+    /// The agents waiting for locks, each with the locks it waits for:
+    /// - one in `lock wait`, until it stops polling;
+    /// - one refused an edit, until the lock that refused it goes or is taken anew, it takes a file
+    ///   (this one, or another: it moved on), its task changes, or ten minutes pass with no new try.
+    private func waiting(in project: String) -> [(agent: String, locks: [LockEntry])] {
+        let at = now(), table = table(project), live = waits.live(at: at)
+        return Set(refusals.keys).union(live.keys).compactMap { session in
+            let claim = inputs.managed(session).flatMap { Self.key($0.project) == project ? $0.holder : nil }
+            var locks = claim.map { table.blocking(live[session] ?? [], mode: .exclusive, by: $0) } ?? []
+            if let refusal = refusals[session], refusal.project == project {
+                let standing = claim.map { claim in
+                    table.blocking([refusal.file], mode: .exclusive, by: claim).filter {
+                        $0.since <= refusal.at && claim.task == refusal.task && at.timeIntervalSince(refusal.at) <= ContestedRelation.recentWindow
+                    }
+                } ?? []
+                if standing.isEmpty { refusals[session] = nil }
+                locks += standing.filter { !locks.contains($0) }
+            }
+            return claim.flatMap { locks.isEmpty ? nil : ($0.agentName, locks) }
         }
     }
 
@@ -334,6 +373,7 @@ final class LockService {
 
     func releaseAll(session: UUID, reason: String) {
         waits.clear(session)
+        refusals[session] = nil
         asWriter { $0.free(reason, before: $1) { _, entry in entry.holder.session == session } }
     }
 
@@ -351,6 +391,7 @@ final class LockService {
 
     func carry(from old: UUID, to holder: LockHolder) {
         waits.clear(old)
+        refusals[old] = nil
         asWriter { service, _ in
             for project in service.tables.keys.sorted() { _ = service.change(project) { $0.carry(from: old, to: holder) } }
             return 0

@@ -1,3 +1,4 @@
+import IntakeKit
 import SwiftUI
 
 /// The fixed rows of the per-tab Observe drawer, in display order. `assignment` (L3-S) is
@@ -86,18 +87,18 @@ struct ObserveLaneModel {
     private static func filesDetail(_ agent: FlywheelProjection.Agent) -> String {
         var parts: [String] = []
         if !agent.holds.isEmpty {
-            parts.append("held ✓ " + agent.holds.joined(separator: ", "))
+            parts.append("held ✓ " + agent.holds.map(LockText.shown).joined(separator: ", "))
         }
         for reservation in agent.waitsOn {
             let idleMinutes = Int(Date().timeIntervalSince(reservation.since) / 60)
-            parts.append("waiting ◔ \(reservation.file) · held by \(reservation.holder) · idle \(idleMinutes)m")
+            parts.append("waiting ◔ \(LockText.shown(reservation.file)) · held by \(LockText.shownName(reservation.holder)) · idle \(idleMinutes)m")
         }
         return parts.isEmpty ? "no held or waited-on files" : parts.joined(separator: "\n")
     }
 
     private static func dependencyDetail(_ agent: FlywheelProjection.Agent) -> String {
         guard let reservation = agent.waitsOn.first else { return "no blocking dependency" }
-        return "blocked on \(reservation.holder) ⤢ open graph"
+        return "blocked on \(LockText.shownName(reservation.holder)) ⤢ open graph"
     }
 
     private static func activityDetail(_ agent: FlywheelProjection.Agent) -> String {
@@ -244,4 +245,12 @@ struct ObserveDrawer: View {
         case .external, .unknown: return .secondary
         }
     }
+}
+
+/// Redraws `content` when a project's agents or files change. Nothing else does: the rest of the
+/// window observes the store, which does not publish for them.
+struct ObserveRedraw<Content: View>: View {
+    @ObservedObject var service: FlywheelObserveService
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }

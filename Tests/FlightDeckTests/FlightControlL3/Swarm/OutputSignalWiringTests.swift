@@ -2,13 +2,14 @@ import XCTest
 import IntakeKit
 @testable import FlightDeck
 
-/// End to end from an agent's own file to a contested row: claude's transcript tail and codex's
-/// rollout tail both surface the guard block, the store hands it to the swarm, and the swarm
-/// relates it to the project's reservations.
+/// From an agent's own file, or a refused edit, to a contested row: claude's transcript tail and
+/// codex's rollout tail both surface a `BLOCKED:` line, the store hands signals to the swarm, and the
+/// swarm relates them to the project's file locks.
 @MainActor
 final class OutputSignalWiringTests: XCTestCase {
     private var dir: URL!
-    private let msg = "mcp-agent-mail: file reservation conflict detected! Sources/Foo.swift conflicts with reservation 'Sources/*.swift' held by GreenFox"
+    private let said = "BLOCKED: Sources/Foo.swift is taken"
+    private let msg = "Flight Deck: Sources/*.swift is being edited by GreenFox (task t-1), who has not committed it yet."
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("signals-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -21,28 +22,25 @@ final class OutputSignalWiringTests: XCTestCase {
         else { try data.write(to: url) }
     }
 
-    func testClaudesTranscriptTailReportsTheGuardBlock() throws {
+    func testClaudesTranscriptTailReportsABlock() throws {
         let url = dir.appendingPathComponent("t.jsonl")
         var seen: [AgentOutputSignal] = []
         let watcher = TranscriptWatcher(sessionID: UUID(), url: url, onTitle: { _ in },
                                         onSignals: { seen += $0 })
         watcher.drain()   // no file yet: the start is chosen at 0
-        try append(["type": "user", "message": ["role": "user", "content": [
-            ["type": "tool_result", "tool_use_id": "t", "is_error": true, "content": "Exit code 1\n" + msg]]]], to: url)
+        try append(["type": "assistant", "message": ["content": [["type": "text", "text": said]]]], to: url)
         watcher.drain()
-        XCTAssertEqual(seen.count, 1)
-        guard case .guardBlock(let block)? = seen.first else { return XCTFail("expected a guard block") }
-        XCTAssertEqual(block.holder, "GreenFox")
+        XCTAssertEqual(seen, [.blocked("Sources/Foo.swift is taken")])
     }
 
-    func testCodexsRolloutTailReportsTheGuardBlock() throws {
+    func testCodexsRolloutTailReportsABlock() throws {
         let url = dir.appendingPathComponent("r.jsonl")
         var events: [AgentEvent] = []
         let watcher = CodexRolloutWatcher(url: url, conversationID: UUID(), onEvent: { events.append($0) })
         watcher.drain()
-        try append(["type": "event_msg", "payload": ["type": "exec_command_end", "stderr": msg]], to: url)
+        try append(["type": "event_msg", "payload": ["type": "agent_message", "message": said]], to: url)
         watcher.drain()
-        XCTAssertTrue(events.contains { if case .outputSignals(let s) = $0 { return s.count == 1 }; return false })
+        XCTAssertTrue(events.contains { if case .outputSignals(let s) = $0 { return s == [.blocked("Sources/Foo.swift is taken")] }; return false })
     }
 
     private func rigService(_ rig: SwarmRig) -> SwarmService {
@@ -60,9 +58,9 @@ final class OutputSignalWiringTests: XCTestCase {
         rig.store.save([rig.record(state: .paused, agents: [a])])
         let service = rigService(rig)
         store.useSwarmService(service)
-        // After `useSwarmService`, which (from Task 11e) points the lookup at Observe's projection.
+        // After `useSwarmService`, which points the lookup at the file locks.
         service.reservationsLookup = { _ in [HeldReservation(pattern: "Sources/*.swift", holder: "GreenFox", since: rig.now - 360)] }
-        let block = try XCTUnwrap(AgentOutputScan.guardBlocks(in: msg).first)
+        let block = GuardBlock(file: "Sources/Foo.swift", pattern: "Sources/*.swift", holder: "GreenFox", message: msg)
         store.apply(.outputSignals([.guardBlock(block)]), to: a.session)
         XCTAssertEqual(service.signals[a.session]?.guardBlock, block)
         XCTAssertEqual(service.contest(for: a.session)?.holder, "GreenFox")

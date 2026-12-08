@@ -57,16 +57,20 @@ struct RootView: View {
                                 }
                             }
                         }
-                    if let agent = store.focusedObserveAgent() {
-                        ObserveDrawer(agent: agent,
-                                      collapsed: store.observeDrawerCollapsed,
-                                      onToggleCollapse: { store.toggleObserveDrawer() },
-                                      onJumpToRootCause: { store.jumpToObserveRootCause() },
-                                      onOpenDAG: { store.presentObserveDAG() },
-                                      assignment: store.focusedSwarmAssignment(),
-                                      session: store.selectedSessionID,
-                                      swarmRevision: store.swarmServiceIfBuilt?.revision ?? 0,
-                                      onJumpToSession: { store.selectedSessionID = $0 })
+                    if store.focusedFlywheelIdentity != nil {
+                        ObserveRedraw(service: store.observeService) {
+                            if let agent = store.focusedObserveAgent() {
+                                ObserveDrawer(agent: agent,
+                                              collapsed: store.observeDrawerCollapsed,
+                                              onToggleCollapse: { store.toggleObserveDrawer() },
+                                              onJumpToRootCause: { store.jumpToObserveRootCause() },
+                                              onOpenDAG: { store.presentObserveDAG() },
+                                              assignment: store.focusedSwarmAssignment(),
+                                              session: store.selectedSessionID,
+                                              swarmRevision: store.swarmServiceIfBuilt?.revision ?? 0,
+                                              onJumpToSession: { store.selectedSessionID = $0 })
+                            }
+                        }
                     }
                 }
             } else {

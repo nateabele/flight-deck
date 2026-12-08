@@ -1,3 +1,4 @@
+import IntakeKit
 import SwiftUI
 
 /// Pure click→node resolution for the DAG overlay: maps a view-space point back to graph
@@ -188,7 +189,7 @@ struct DependencyDAGOverlay: View {
             context.fill(cardShape.path(in: rect), with: .color(isRootCause ? .orange.opacity(0.25) : .gray.opacity(0.15)))
             context.stroke(cardShape.path(in: rect), with: .color(isSelected ? .accentColor : .secondary),
                             lineWidth: isSelected ? 2 : 1)
-            context.draw(Text(id).font(.caption), at: center)
+            context.draw(Text(LockText.shownName(id)).font(.caption), at: center)
         }
     }
 
