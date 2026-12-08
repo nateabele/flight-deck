@@ -36,8 +36,8 @@ final class LockEditScriptTests: XCTestCase {
     private struct Run: Equatable { var status: Int32; var out: String; var err: String }
     private static let allowed = Run(status: 0, out: "", err: "")
 
-    /// Runs the script as a hook runs: by its path, through a shell, the payload on stdin. A write
-    /// the script leaves unread fails the test: codex reports that as a failed hook.
+    /// Runs the script as a hook runs: by its path, through a shell, the payload on stdin. For codex,
+    /// a payload left unread fails the test: it reports that as a failed hook.
     private func run(_ arguments: [String], _ environment: [String: String] = [:],
                      payload: String = #"{"tool_name":"Edit"}"#) throws -> Run {
         let process = Process()
@@ -49,12 +49,45 @@ final class LockEditScriptTests: XCTestCase {
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
         try? input.fileHandleForReading.close()
-        XCTAssertNoThrow(try input.fileHandleForWriting.write(contentsOf: Data(payload.utf8)), "the payload was not read")
+        do { try input.fileHandleForWriting.write(contentsOf: Data(payload.utf8)) } catch {
+            if arguments.first == "codex" { XCTFail("the payload was not read: \(error)") }
+        }
         try? input.fileHandleForWriting.close()
         let printed = out.fileHandleForReading.readDataToEndOfFile(), said = err.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return Run(status: process.terminationStatus, out: String(decoding: printed, as: UTF8.self),
                    err: String(decoding: said, as: UTF8.self))
+    }
+
+    /// Runs the script with `redirect` after its arguments, on a stdin nobody ever closes, and fails
+    /// if it is still there after ten seconds.
+    private func finishes(_ arguments: [String], _ environment: [String: String], redirect: String = "",
+                          line: UInt = #line) throws -> Int32? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "exec \"$0\" \"$@\" \(redirect)", try script().path] + arguments
+        process.environment = environment.merging(["PATH": "/usr/bin:/bin", "STUB_DIR": dir.path]) { mine, _ in mine }
+        let input = Pipe()
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
+        let ended = expectation(description: "the script ended")
+        process.terminationHandler = { _ in ended.fulfill() }
+        try process.run()
+        let result = XCTWaiter().wait(for: [ended], timeout: 10)
+        defer { try? input.fileHandleForWriting.close() }
+        guard result == .completed else {
+            process.terminate()
+            XCTFail("the script did not end: \(arguments)", line: line)
+            return nil
+        }
+        return process.terminationStatus
+    }
+
+    private func executable(_ text: String) throws -> URL {
+        let cli = dir.appendingPathComponent("flightdeck")
+        try text.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        return cli
     }
 
     private func tab(_ cli: URL) -> [String: String] { ["AGENT_NAME": "BlueLake", "FLIGHTDECK_CLI": cli.path] }
@@ -83,9 +116,29 @@ final class LockEditScriptTests: XCTestCase {
         XCTAssertNil(recorded("args"), "the CLI ran")
     }
 
+    /// The user's own tabs pay for nothing: not even the payload is read.
+    func testOutsideFlightControlThePayloadIsNotWaitedFor() throws {
+        for agent in ["claude", "grok", "gemini"] { XCTAssertEqual(try finishes([agent], [:]), 0, agent) }
+    }
+
+    /// codex calls a hook that closes its stdin a failed one, whatever the CLI made of the payload.
+    func testCodexsPayloadIsAlwaysRead() throws {
+        let big = String(repeating: "x", count: 300_000)
+        XCTAssertEqual(try run(["codex", try executable("#!/bin/sh\nexit 0\n").path], payload: big), Self.allowed)
+        let refusing = try executable("#!/bin/sh\necho 'Flight Deck: held' >&2\nexit 2\n")
+        XCTAssertEqual(try run(["codex", refusing.path], payload: big), Run(status: 2, out: "", err: "Flight Deck: held\n"))
+    }
+
+    func testAClosedStdinDoesNotHang() throws {
+        let cli = try stub("exit 0")
+        XCTAssertEqual(try finishes(["codex", cli.path], [:], redirect: "<&-"), 0)
+        XCTAssertEqual(try finishes(["codex"], [:], redirect: "<&-"), 0)
+        for agent in ["claude", "grok", "gemini"] { XCTAssertEqual(try finishes([agent], tab(cli), redirect: "<&-"), 0, agent) }
+    }
+
     /// codex's hook runs in the shared app-server, whose environment is some other tab's.
     func testCodexTakesItsCLIFromTheArgumentsAlone() throws {
-        let cli = try stub("echo held >&2; exit 2")
+        let cli = try stub("echo 'Flight Deck: held' >&2; exit 2")
         XCTAssertEqual(try run(["codex"], tab(cli), payload: String(repeating: "x", count: 300_000)), Self.allowed)
         XCTAssertNil(recorded("args"))
         XCTAssertEqual(try run(["codex", cli.path]).status, 2, "and needs no AGENT_NAME")
@@ -119,9 +172,21 @@ final class LockEditScriptTests: XCTestCase {
 
     /// The status is codex's refusal and nobody else's.
     func testACLIThatExitsTwoStopsOnlyCodex() throws {
-        let cli = try stub("echo held >&2; exit 2")
+        let cli = try stub("echo 'Flight Deck: held' >&2; exit 2")
         for agent in ["claude", "grok", "gemini"] { XCTAssertEqual(try run([agent], tab(cli)), Self.allowed, agent) }
-        XCTAssertEqual(try run(["codex", cli.path]), Run(status: 2, out: "", err: "held\n"))
+        XCTAssertEqual(try run(["codex", cli.path]), Run(status: 2, out: "", err: "Flight Deck: held\n"))
+    }
+
+    /// Exit 2 is a usage error or a shell's syntax error far more often than it is a refusal, so
+    /// codex is stopped only by text that starts as `LockText.denied` does.
+    func testCodexIsStoppedOnlyByFlightDecksOwnWords() throws {
+        for said in ["Usage: flightdeck lock …", "objc[123]: Class X is implemented in both\nFlight Deck: held", "held",
+                     "flight deck: held", "Flight Deck is not answering", "Flight Deck:held", " Flight Deck: held", "\nFlight Deck: held"] {
+            XCTAssertEqual(try run(["codex", try stub("printf '%s\\n' '\(said)' >&2; exit 2").path]), Self.allowed, said)
+        }
+        let broken = try executable("#!/bin/bash\nif (; then\n")
+        XCTAssertEqual(try run(["codex", broken.path], payload: String(repeating: "x", count: 300_000)), Self.allowed, "a syntax error")
+        XCTAssertEqual(try run(["codex", try stub("echo 'Flight Deck: held' >&2; exit 1").path]), Self.allowed, "only exit 2 refuses")
     }
 
     // MARK: A CLI that cannot answer
@@ -155,6 +220,12 @@ final class LockEditScriptTests: XCTestCase {
     /// agy reads `{}` as a refusal and `allow` as an approval, so only a refusal may be printed.
     func testNothingButARefusalIsEverPrinted() throws {
         for body in ["echo '{}'", #"echo '{"decision":"allow"}'"#, "echo", "echo hello", "echo warning >&2",
+                     #"echo '{"decision":"allow","reason":"deny"}'"#,
+                     #"echo '{"decision":"allow"}'; echo '{"decision":"deny","reason":"held"}'"#,
+                     #"echo '{"reason":"deny"}'"#, #"echo '{"decision":"ask","was":"deny"}'"#,
+                     #"echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"deny"}}'"#,
+                     #"echo '{"decision":"deny","reason":"cut'"#,
+                     #"echo '{"decision":"deny","reason":"held"}'; echo '{"decision":"allow"}'"#,
                      "echo '\(Self.deny)'; exit 1", "kill -9 $$", "exit 69"] {
             let cli = try stub(body)
             for agent in ["claude", "grok", "gemini"] { XCTAssertEqual(try run([agent], tab(cli)), Self.allowed, "\(agent): \(body)") }

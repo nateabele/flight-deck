@@ -85,9 +85,10 @@ enum GrokHomeFiles {
         return kept.isEmpty ? nil : group
     }
 
-    /// Whether `command` runs one of our scripts from a plugin folder, the materialized copy or the bundle's.
+    /// Whether `command` is, whole, one an install writes: one of our scripts, quoted as `ShellQuote`
+    /// quotes it, in the materialized plugin folder or the bundle's. A wrapper around one is the user's.
     private static func isOurs(_ command: String) -> Bool {
-        command.range(of: #"/(ClaudePlugin|claude-plugin-\w+)/scripts/(prompt-hook|lock-edit)\.sh' grok$"#,
+        command.range(of: #"^'(?:[^'\\]|'\\['\\]')*/(?:ClaudePlugin|claude-plugin-\w+)/scripts/(?:prompt-hook|lock-edit)\.sh' grok$"#,
                       options: .regularExpression) != nil
     }
 
@@ -113,18 +114,22 @@ enum GrokHomeFiles {
 
     static func installHooks(home: URL, script: URL) throws -> Outcome {
         let file = home.appendingPathComponent(hooksPath)
+        let data: Data?
         switch CodexBundledSkill.kind(of: file) {
         case .link, .directory, .other: return .unsafe
-        case .missing:
-            guard let hooks = addingHooks(script: script, to: [:]) else { return .unsafe }
-            return try write(json(hooks), to: file, outcome: .installed)
-        case .file:
-            guard let existing = try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
-                  let hooks = addingHooks(script: script, to: existing) else { return .userOwned }
-            // Compared as values, so a file the user laid out their own way is not rewritten for that.
-            if (hooks as NSDictionary).isEqual(to: existing) { return .current }
-            return try write(json(hooks), to: file, outcome: .refreshed)
+        case .missing: data = Data()
+        case .file: data = try? Data(contentsOf: file)
         }
+        // A file with nothing in it is as good as none.
+        let empty = data?.allSatisfy { [0x09, 0x0A, 0x0D, 0x20].contains($0) } ?? false
+        let existing = empty ? [:] : data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        guard let existing, let hooks = addingHooks(script: script, to: existing) else {
+            NSLog("[GrokHomeFiles] left \(file.path) alone: it is not a hooks file Flight Deck can read")
+            return .userOwned
+        }
+        // Compared as values, so a file the user laid out their own way is not rewritten for that.
+        if (hooks as NSDictionary).isEqual(to: existing) { return .current }
+        return try write(json(hooks), to: file, outcome: empty ? .installed : .refreshed)
     }
 
     private static func json(_ object: [String: Any]) throws -> Data {

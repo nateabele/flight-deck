@@ -240,6 +240,38 @@ final class GrokHomeFilesTests: XCTestCase {
         XCTAssertEqual(GrokHomeFiles.install(home: home, script: prompt).hooks, .current)
     }
 
+    /// A command that only mentions our script is the user's: a wrapper, or a line with more in it.
+    func testAUsersWrapperAroundOurScriptIsKept() throws {
+        let prompt = try plugin().appendingPathComponent("prompt-hook.sh")
+        let file = home.appendingPathComponent("hooks/flightdeck.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let ours = "'/old/claude-plugin-release/scripts/lock-edit.sh' grok"
+        let theirs = ["time \(ours)", "'/me/wrap.sh' \(ours)", "\(ours) --log", "FOO=1 \(ours)"]
+        let object: [String: Any] = ["hooks": ["PreToolUse": [["hooks": ([ours] + theirs).map { ["type": "command", "command": $0] }]]]]
+        try JSONSerialization.data(withJSONObject: object).write(to: file)
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: prompt).hooks, .refreshed)
+        XCTAssertEqual(try commands("PreToolUse"), ["'\(prompt.deletingLastPathComponent().path)/lock-edit.sh' grok"] + theirs)
+    }
+
+    /// A quote or a backslash in the path is still ours, or every launch would add the hook again.
+    func testAPathThatNeedsEscapingIsStillOurs() {
+        let odd = URL(fileURLWithPath: #"/Volumes/Me's \disk/Flight Deck/claude-plugin-release/scripts/prompt-hook.sh"#)
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: odd).hooks, .installed)
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: odd).hooks, .current)
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: script).hooks, .refreshed)
+        XCTAssertEqual(try commands("UserPromptSubmit"), ["'\(script.path)' grok"])
+    }
+
+    func testAnEmptyHooksFileIsFilledIn() throws {
+        let file = home.appendingPathComponent("hooks/flightdeck.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for text in ["", " \n"] {
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertEqual(GrokHomeFiles.install(home: home, script: script).hooks, .installed)
+            XCTAssertEqual(try commands("UserPromptSubmit"), ["'\(script.path)' grok"])
+        }
+    }
+
     func testAHooksFileThatCannotBeReadIsLeftAlone() throws {
         let file = home.appendingPathComponent("hooks/flightdeck.json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -248,6 +280,9 @@ final class GrokHomeFilesTests: XCTestCase {
             XCTAssertEqual(GrokHomeFiles.install(home: home, script: try plugin().appendingPathComponent("prompt-hook.sh")).hooks, .userOwned, text)
             XCTAssertEqual(read("hooks/flightdeck.json"), text)
         }
+        // Nor is one that cannot be opened taken for an empty one.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: script).hooks, .userOwned)
     }
 
     func testASecondInstallChangesNothing() throws {
@@ -417,6 +452,8 @@ final class CodexSwitchAccountHookTests: XCTestCase {
         XCTAssertEqual(handlers.count, 1)
         XCTAssertEqual(handlers[0]["type"] as? String, "command")
         XCTAssertEqual(handlers[0]["command"] as? String, hook.editCommand)
+        // codex waits ten minutes for a hook by default, and the trust hash covers this.
+        XCTAssertEqual(handlers[0]["timeout"] as? Int, 5)
     }
 
     func testTheEditHookIsTrustedAndNothingElseIs() throws {

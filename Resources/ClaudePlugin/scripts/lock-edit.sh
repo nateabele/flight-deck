@@ -11,43 +11,55 @@
 # It runs in the user's own tabs too, and in agents started outside Flight Deck, so everything but
 # a refusal is silence and exit 0:
 # - AGENT_NAME is set only in a Flight Control project's tabs, and FLIGHTDECK_CLI names this
-#   build's CLI there. codex runs its hooks in the shared app-server, whose environment is whichever
-#   tab started it, so its command names the CLI (and the control socket) instead.
-# - Only a refusal is printed. agy reads `{}` as one and `allow` as an approval, so whatever else a
-#   CLI prints is dropped.
-# - Only codex refuses by exit status, and an older CLI exits 2 on a verb it does not know. Its
-#   usage errors start with "flightdeck: ", which a refusal never does.
-# - The payload is read to its end: codex reports a hook that closes its stdin as a failed one.
+#   build's CLI there. Anywhere else this exits at once, the payload unread. codex runs its hooks in
+#   the shared app-server, whose environment is whichever tab started it, so its command names the
+#   CLI (and the control socket) instead. It reports a hook that leaves its payload unread as a
+#   failed one.
+# - Only what is known to be a refusal gets out. From codex's CLI that is exit 2 and text that starts
+#   as LockText.denied does: an older CLI, a usage error and a shell's syntax error exit 2 as well.
+#   From the others' it is exit 0 and one line of JSON that starts with the refusal, exactly as
+#   EditHook.deny writes it: agy reads `{}` as a refusal, and `allow` as an approval.
 # - `-p` keeps a BASH_ENV file in the user's environment from printing into the answer.
 agent="${1:-}"
-cli=""
 case "$agent" in
-  claude|grok|gemini) [ -z "${AGENT_NAME:-}" ] || cli="${FLIGHTDECK_CLI:-}" ;;
+  claude)
+    [ -n "${AGENT_NAME:-}" ] || exit 0
+    cli="${FLIGHTDECK_CLI:-}"
+    refusal='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
+    ;;
+  grok|gemini)
+    [ -n "${AGENT_NAME:-}" ] || exit 0
+    cli="${FLIGHTDECK_CLI:-}"
+    refusal='{"decision":"deny",'
+    ;;
   codex) cli="${2:-}" ;;
+  *) exit 0 ;;
 esac
-if [ ! -f "$cli" ] || [ ! -x "$cli" ]; then
-  /bin/cat >/dev/null 2>&1
-  exit 0
+
+# With stdin closed, the pipe of a $(…) below takes its number, and the CLI would wait on itself.
+{ true 3<&0; } 2>/dev/null || exec </dev/null
+
+said=""
+status=0
+if [ -f "$cli" ] && [ -x "$cli" ]; then
+  if [ "$agent" = codex ]; then
+    said="$("$cli" lock edit-hook --agent codex ${3:+--socket "$3"} 2>&1 >/dev/null)"
+  else
+    said="$("$cli" lock edit-hook --agent "$agent" 2>/dev/null)"
+  fi
+  status=$?
 fi
+/bin/cat >/dev/null 2>&1
 
 if [ "$agent" = codex ]; then
-  said="$("$cli" lock edit-hook --agent codex ${3:+--socket "$3"} 2>&1 >/dev/null)"
-  status=$?
-  if [ "$status" -eq 2 ] && [ -n "$said" ]; then
-    case "$said" in
-      "flightdeck: "*) ;;
-      *) printf '%s\n' "$said" >&2; exit 2 ;;
-    esac
-  fi
-else
-  said="$("$cli" lock edit-hook --agent "$agent" 2>/dev/null)"
-  status=$?
-  if [ "$status" -eq 0 ]; then
-    case "$said" in
-      "{"*'"deny"'*) printf '%s\n' "$said" ;;
-    esac
-  fi
+  [ "$status" -eq 2 ] || exit 0
+  case "$said" in
+    "Flight Deck: "*) printf '%s\n' "$said" >&2; exit 2 ;;
+  esac
+elif [ "$status" -eq 0 ]; then
+  case "$said" in
+    *$'\n'*) ;;
+    "$refusal"*"}") printf '%s\n' "$said" ;;
+  esac
 fi
-# A CLI that failed may have left the payload unread.
-[ "$status" -eq 0 ] || /bin/cat >/dev/null 2>&1
 exit 0

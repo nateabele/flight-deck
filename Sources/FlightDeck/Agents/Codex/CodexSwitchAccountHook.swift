@@ -50,7 +50,9 @@ struct CodexSwitchAccountHook: Equatable, Sendable {
     var config: [String: Any] {
         var table: [String: Any] = ["UserPromptSubmit": [["hooks": [["type": "command", "command": command]]]]]
         if let editCommand {
-            table["PreToolUse"] = [["matcher": "apply_patch", "hooks": [["type": "command", "command": editCommand]]]]
+            // codex would wait ten minutes for a hung hook, and each edit waits on this one.
+            let handler: [String: Any] = ["type": "command", "command": editCommand, "timeout": 5]
+            table["PreToolUse"] = [["matcher": "apply_patch", "hooks": [handler]] as [String: Any]]
         }
         return table
     }
