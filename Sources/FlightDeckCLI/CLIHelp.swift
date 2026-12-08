@@ -38,7 +38,7 @@ public enum CLIHelp {
     private static let projectArg = ("P", "the project: . or here (the project holding this directory), its path, its name, or 4+ leading characters of its id")
     private static let intakeArg = ("I", "the intake: its full id, 4+ leading characters of its id, or its exact title")
     private static let taskArg = ("TASK", "a task of the intake's review: its id as intake show I --review lists it, its exact title, or 4+ leading characters of its id")
-    private static let lockPathArg = ("PATH", "a file: from this folder, or else from the top of the checkout, as messages show it")
+    private static let lockPathArg = ("PATH", "a file: from this folder if it is there, or else from the top of the checkout. :/PATH is always from the top")
     private static let runArg = ("RUN", "a run id as printed by run, up or ps (r and digits, e.g. r7)")
     private static let serviceArg = ("SERVICE", "a service's run id, or the name of the recipe that started it")
     private static let runFlags: [(String, String)] = [
@@ -1115,7 +1115,7 @@ public enum CLIHelp {
                     for something wider, such as a folder or a service. A lock you add stays until you \
                     release it, your task is closed or your tab closes.
                     """,
-                    arguments: [("PATH", "a file, a quoted pattern such as 'src/api/**', or a name of your own with a colon, such as stack:db. Relative to this folder")],
+                    arguments: [("PATH", "a file, a quoted pattern such as 'src/api/**', or a name of your own with a colon, such as stack:db. From this folder, or :/PATH from the top of the checkout")],
                     options: [("--shared", "other agents may take a shared lock too, but not edit")],
                     examples: ["flightdeck lock add 'db/migrations/**'", "flightdeck lock add stack:db"]
                 ),

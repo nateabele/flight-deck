@@ -5,9 +5,9 @@ import XCTest
 /// and where the index matters a real `git commit` whose pre-commit hook is the built CLI.
 @MainActor
 final class StagedPathsTests: XCTestCase {
-    private var rig: LockRig!
+    private var rig: LockCLIRig!
 
-    override func setUp() async throws { rig = try LockRig() }
+    override func setUp() async throws { rig = try LockCLIRig() }
     override func tearDown() async throws { rig.remove() }
 
     private func staged(in sub: String = "") throws -> [String] {

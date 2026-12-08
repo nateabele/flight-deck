@@ -39,13 +39,15 @@ public enum LockText {
         let a = shownName(e.holder.agentName)
         // A name that had to be changed to be shown would not be found: its tab is.
         let peer = a == e.holder.agentName ? a : e.holder.session.uuidString.lowercased()
+        // `:/` is the top of the checkout, whatever folder the agent is in.
+        let file = LockTable.isToken(e.resource) ? shown(e.resource) : ":/" + shown(e.resource)
         return """
         Flight Deck: \(editing(e)), who has not committed it yet.
         Do one of these:
         - Commit your own finished work now, naming only your files.
         - Work in another file.
         - Ask \(a): flightdeck peer send \(quoted(peer)) '<your message>'
-        - Wait for it: flightdeck lock wait \(quoted(shown(e.resource)))
+        - Wait for it: flightdeck lock wait \(quoted(file))
         """
     }
 

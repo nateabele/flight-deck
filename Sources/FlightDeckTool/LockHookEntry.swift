@@ -12,6 +12,8 @@ enum LockHookEntry {
         case refused(code: String)
         /// No app, or the connection was lost before it answered.
         case unreachable
+        /// The agent's sandbox refused the connection, as it will every time.
+        case blocked
     }
 
     // MARK: lock edit-hook
@@ -40,11 +42,7 @@ enum LockHookEntry {
 
         func deadlinePassed() -> Never {
             lock.lock()
-            if let asked {
-                try? FileManager.default.createDirectory(at: asked.deletingLastPathComponent(), withIntermediateDirectories: true)
-                // Written anew, so that its date is now.
-                try? Data().write(to: asked)
-            }
+            if let asked { LockHookEntry.mark(asked) }
             _exit(0)
         }
 
@@ -90,10 +88,22 @@ enum LockHookEntry {
         dispatchMain()
     }
 
-    /// A date in the future is a clock that was set back, not a miss.
+    /// Only a file is a miss, and a date in the future is a clock that was set back.
     private static func missedRecently(_ marker: URL) -> Bool {
-        guard let date = (try? FileManager.default.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date else { return false }
+        guard let found = try? FileManager.default.attributesOfItem(atPath: marker.path), found[.type] as? FileAttributeType == .typeRegular,
+              let date = found[.modificationDate] as? Date else { return false }
         return (0..<missMemory).contains(Date().timeIntervalSince(date))
+    }
+
+    /// A new file renamed into place: it writes through no link and waits on no pipe.
+    private static func mark(_ marker: URL) {
+        let folder = marker.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let new = folder.path + "/.edit-hook-slow-\(getpid())"
+        let file = open(new, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard file >= 0 else { return }
+        close(file)
+        if rename(new, marker.path) != 0 { unlink(new) }
     }
 
     /// All of stdin, or nil when it is too large or cannot be read. By `read`, because `FileHandle`
@@ -154,13 +164,18 @@ enum LockHookEntry {
             writeStderr(LockText.unreachable)
             exit(1)
         }
+        var deadline: DispatchWorkItem?
+        /// Once for all the batches, and again only when a new app is dialled.
+        func startDeadline() {
+            deadline?.cancel()
+            let passed = DispatchWorkItem { unreachable() }
+            deadline = passed
+            DispatchQueue.main.asyncAfter(deadline: .now() + checkDeadline, execute: passed)
+        }
         func next() {
             guard let paths = batches.first else { exit(0) }
-            let busy = DispatchWorkItem { unreachable() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + checkDeadline, execute: busy)
             let request = WireLockRequest(op: WireLockRequest.Op.check, paths: paths, checkout: staged.checkout)
             ask(request, socket: socket, environment: environment) { answer in
-                busy.cancel()
                 switch answer {
                 case .reply(let reply) where reply.status == LockStatus.held:
                     writeStderr(reply.refusal)
@@ -170,13 +185,16 @@ enum LockHookEntry {
                     next()
                 // It will never know the question, so asking again later is no way forward.
                 case .refused(let code) where LockErrors.noLocks.contains(code): exit(0)
+                case .blocked: exit(0)
                 case .refused: unreachable()
                 case .unreachable:
                     guard isSwarm, .now() < patienceEnds else { unreachable() }
+                    startDeadline()
                     DispatchQueue.main.asyncAfter(deadline: .now() + retryInterval) { next() }
                 }
             }
         }
+        startDeadline()
         next()
         dispatchMain()
     }
@@ -218,7 +236,7 @@ enum LockHookEntry {
             default: finish(.refused(code: "unexpected_reply"))
             }
         }
-        client.onDisconnect = { _ in finish(.unreachable) }
+        client.onDisconnect = { finish(CLIRunner.isSandboxRefusal($0) ? .blocked : .unreachable) }
         client.connect(toLocal: socket, lastSeq: 0)
     }
 }

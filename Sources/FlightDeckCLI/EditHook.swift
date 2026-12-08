@@ -61,14 +61,19 @@ public enum EditHook {
                   let input = input(of: call, name: "name", in: agyTools, input: "args") else { return nil }
             named = first(["Path", "TargetFile"], in: input)
         }
-        var paths: [String] = []
-        for path in named.compactMap({ absolute($0, cwd: payload["cwd"] as? String) }) where !paths.contains(path) { paths.append(path) }
+        var seen: Set<String> = []
+        let paths = named.compactMap { absolute($0, cwd: payload["cwd"] as? String) }.filter { seen.insert($0).inserted }
         return paths.isEmpty ? nil : Plan(paths: paths, threadID: thread)
     }
 
+    static let mark = "Flight Deck: "
+    static let unexplained = mark + "another agent is editing this file."
+
+    /// `lock-edit.sh`, which runs this, passes on only what is sure to be a refusal: for codex, text
+    /// that starts with `mark`; for the others, one line of JSON that starts exactly as it does here.
     public static func deny(agent: Agent, reason: String) -> Output {
-        // Never empty: codex reads exit 2 with nothing on stderr as a hook that failed.
-        let reason = reason.allSatisfy(\.isWhitespace) ? "Another agent is editing this file." : reason
+        let said = String(reason.drop(while: \.isWhitespace))
+        let reason = said.isEmpty ? unexplained : said.hasPrefix(mark) ? said : mark + said
         switch agent {
         case .claude:
             return Output(stdout: #"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":\#(json(reason))}}"#,

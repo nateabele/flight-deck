@@ -155,7 +155,7 @@ final class CLIRunner {
         case .lock(.wait(_, let timeout)):
             schedule(timeout) {
                 guard !self.finished else { return }
-                guard let lockRunner = self.lockRunner else { return self.fail("timed_out") }
+                guard let lockRunner = self.lockRunner else { return self.fail("timed_out", "Flight Deck did not answer.") }
                 lockRunner.expired()
             }
         case .delegate(.routeExec(let argv0, let args)) where Self.bypassesRouting(context.environment):
@@ -273,7 +273,7 @@ final class CLIRunner {
     /// this is the one place both possible shapes of "it's the sandbox" are recognized: the
     /// `NWError` `FleetClient` hands back from `NWConnection`'s own state, and a `POSIXError`
     /// in case a future transport surfaces the raw syscall error instead.
-    private static func isSandboxRefusal(_ error: Error?) -> Bool {
+    static func isSandboxRefusal(_ error: Error?) -> Bool {
         if case .posix(let code)? = error as? NWError { return code == .EPERM || code == .EACCES }
         if let posixError = error as? POSIXError { return posixError.code == .EPERM || posixError.code == .EACCES }
         return false
@@ -451,7 +451,7 @@ final class CLIRunner {
                 command: command, cwd: context.cwd, wantsJSON: wantsJSON, askedJSON: askedForJSON,
                 hooks: LockRunnerHooks(
                     send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
-                    out: out, err: err, fail: { self.fail($0, $1) }, finish: { self.finish($0) }, schedule: schedule,
+                    out: out, err: err, fail: { self.fail($0, $1) }, usage: { self.usage($0) }, finish: { self.finish($0) }, schedule: schedule,
                     resolveProject: { token in
                         self.project(token).flatMap { id in self.fleet.projects.first { $0.id == id }?.path }
                     }))

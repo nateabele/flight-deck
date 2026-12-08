@@ -5,13 +5,13 @@ import XCTest
 /// `flightdeck lock`: parsing, what each verb sends, what it prints and how it exits.
 @MainActor
 final class LockCLITests: XCTestCase {
-    private var rig: LockRig!
+    private var rig: LockCLIRig!
     private var out: [String] = []
     private var err: [String] = []
     private var code: Int32?
     private var scheduled: [(TimeInterval, () -> Void)] = []
 
-    override func setUp() async throws { rig = try LockRig() }
+    override func setUp() async throws { rig = try LockCLIRig() }
     override func tearDown() async throws { rig.remove() }
 
     private func parse(_ args: String...) throws -> CLICommand { try CLIArguments.parse(args).command }
@@ -130,6 +130,26 @@ final class LockCLITests: XCTestCase {
         }
     }
 
+    /// What a refusal tells the agent to type: the same file from any folder.
+    func testAPathFromTheTopOfTheCheckout() throws {
+        try rig.write("package.json", "")
+        try rig.write("web/package.json", "")
+        for (typed, meant) in [(":/package.json", "/package.json"), (":/web/package.json", "/web/package.json"),
+                               (":/src/**", "/src/**"), (":/a:b.txt", "/a:b.txt")] {
+            for verb in ["wait", "why", "add", "release"] {
+                let request = asked(try run(verb, typed, in: "web"))
+                XCTAssertEqual(request?.paths, [rig.repo.path + meant], "\(verb) \(typed)")
+            }
+        }
+        XCTAssertEqual(asked(try run("why", ":/package.json", in: "web"))?.checkout, rig.repo.path)
+        for verb in ["wait", "why", "add", "release"] {
+            XCTAssertEqual(try run(verb, ":/a.txt", in: "..").sent, [], verb)
+            XCTAssertEqual(code, 2, "\(verb): there is no checkout")
+            XCTAssertEqual(err, ["flightdeck: :/a.txt is from the top of a checkout, and this folder is not in one"])
+            XCTAssertThrowsError(try CLIArguments.parse(["lock", verb, ":/"]), "\(verb): no file")
+        }
+    }
+
     func testAddTakesItsPathsFromTheCurrentFolder() throws {
         try rig.write("sub/a.txt", "")
         XCTAssertEqual(asked(try run("add", "--shared", "new.txt", "src/**", "/else/where.txt", "stack:db", in: "sub")),
@@ -142,7 +162,10 @@ final class LockCLITests: XCTestCase {
         XCTAssertEqual(asked(try run("release", "--all", in: "sub")), WireLockRequest(op: "release", checkout: rig.repo.path, all: true))
         XCTAssertEqual(asked(try run("release", "a.txt", in: "sub")),
                        WireLockRequest(op: "release", paths: [rig.repo.path + "/sub/a.txt"], checkout: rig.repo.path))
+        XCTAssertEqual(asked(try run("release", "stack:db"))?.checkout, rig.repo.path)
         XCTAssertEqual(asked(try run("release", "/x/a.txt", "stack:db"))?.checkout, rig.repo.path)
+        // From anywhere: the checkout the file is in.
+        XCTAssertEqual(asked(try run("release", rig.repo.path + "/gone/too/a.txt", in: ".."))?.checkout, rig.repo.path)
     }
 
     func testOutsideARepositoryAPathIsTakenFromTheCurrentFolder() throws {
@@ -168,11 +191,24 @@ final class LockCLITests: XCTestCase {
         XCTAssertEqual(err, [])
     }
 
+    /// The file that was locked, not the words that were typed: a mistake shows.
+    func testAWaitSaysWhichFileItLocked() throws {
+        try rig.write("web/package.json", "")
+        let t = try run("wait", "package.json", in: "web")
+        answer(t, "ok", locks: [lock("web/package.json")])
+        XCTAssertEqual(out, ["web/package.json is yours to edit."])
+    }
+
     func testAWaitForAPatternOnlySaysItIsFree() throws {
-        let t = try run("wait", "src/**")
-        answer(t, "ok")
-        XCTAssertEqual(out, ["src/** is free."])
-        XCTAssertEqual(code, 0)
+        for typed in ["src/**", ":/src/**", rig.repo.path + "/src/**"] {
+            let t = try run("wait", typed)
+            answer(t, "ok")
+            XCTAssertEqual(out, ["src/** is free."], typed)
+            XCTAssertEqual(code, 0)
+        }
+        let token = try run("wait", "stack:db")
+        answer(token, "ok")
+        XCTAssertEqual(out, ["stack:db is free."])
     }
 
     func testAWaitThatRunsOutSaysWhoHoldsTheFile() throws {
@@ -186,8 +222,57 @@ final class LockCLITests: XCTestCase {
     func testAWaitTheAppNeverAnswersRunsOutToo() throws {
         _ = try run("wait", "a.txt")
         pass(90)
+        XCTAssertNil(code, "its question may be answered yet")
+        pass(2)
         XCTAssertEqual(code, 1)
         XCTAssertEqual(err, ["Waited 90 s. Flight Deck did not answer."])
+    }
+
+    /// The app may have locked the file for a question it has not answered yet, so "not free" could
+    /// be false: the last answer decides.
+    func testAWaitThatRunsOutInTheMiddleOfAQuestionTakesItsAnswer() throws {
+        let granted = try run("wait", "a.txt")
+        answer(granted, "held", heldText)
+        pass(2)
+        pass(90)
+        answer(granted, "ok", locks: [lock("a.txt")])
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(out, ["a.txt is yours to edit."])
+        XCTAssertEqual(err, [])
+
+        let held = try run("wait", "a.txt")
+        answer(held, "held", heldText)
+        pass(2)
+        pass(90)
+        answer(held, "held", heldText)
+        XCTAssertEqual(code, 1)
+        XCTAssertEqual(err, ["Waited 90 s. The file is not free yet.", heldText])
+        XCTAssertEqual(held.sent.count, 2, "and it asks no more")
+
+        let lost = try run("wait", "a.txt")
+        answer(lost, "held", heldText)
+        pass(2)
+        pass(90)
+        pass(2)
+        XCTAssertEqual(code, 1)
+        XCTAssertEqual(err, ["Waited 90 s. Flight Deck did not answer."])
+    }
+
+    func testAWaitThatRunsOutWithNoAppSaysSo() throws {
+        let gone = try run("wait", "a.txt")
+        answer(gone, "held", heldText)
+        gone.onDisconnect?(nil)
+        pass(90)
+        XCTAssertEqual(code, 1)
+        XCTAssertEqual(err, ["Waited 90 s. Flight Deck is not running."])
+
+        let goneLast = try run("wait", "a.txt")
+        answer(goneLast, "held", heldText)
+        pass(2)
+        pass(90)
+        goneLast.onDisconnect?(nil)
+        pass(2)
+        XCTAssertEqual(err, ["Waited 90 s. Flight Deck is not running."], "nor in the middle of a question")
     }
 
     func testAWaitThatWouldNeverEndIsExitThree() throws {
@@ -260,6 +345,9 @@ final class LockCLITests: XCTestCase {
         src/a.txt  BlueFox  fd-1  exclusive  \(ago(4))
         stack:db   Wren     -     shared     \(ago(90))
         """)
+        let odd = try run("list", isTTY: true)
+        answer(odd, "ok", locks: [lock("a\u{1b}[31m\n.txt", agent: String(repeating: "n", count: 61), task: "t\n1")])
+        XCTAssertTrue(out[0].contains("\na?[31m?.txt  \(String(repeating: "n", count: 59))…  t?1 "), out[0])
         let two = try run("list", isTTY: true)
         answer(two, "ok", locks: [lock("a.txt"), lock("b.txt", project: "/w/site")])
         XCTAssertTrue(out[0].hasPrefix("PROJECT  FILE"), out[0])
@@ -356,7 +444,7 @@ final class LockCLITests: XCTestCase {
     /// A refusal with no words in it is still said in words.
     func testAHeldAnswerWithNoTextNamesItsLock() {
         XCTAssertEqual(WireLockReply(status: "held", text: "Said.").refusal, "Said.")
-        XCTAssertEqual(WireLockReply(status: "held", locks: [lock("a.txt")]).refusal, "a.txt is being edited by BlueFox.")
-        XCTAssertEqual(WireLockReply(status: "held").refusal, "Another agent is editing this file.")
+        XCTAssertEqual(WireLockReply(status: "held", locks: [lock("a\n.txt")]).refusal, "Flight Deck: a?.txt is being edited by BlueFox.")
+        XCTAssertEqual(WireLockReply(status: "held").refusal, "Flight Deck: another agent is editing this file.")
     }
 }

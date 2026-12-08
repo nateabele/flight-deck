@@ -8,7 +8,9 @@ import IntakeKit
 signal(SIGPIPE, SIG_IGN)
 
 func writeStderr(_ line: String) {
-    FileHandle.standardError.write(Data((line + "\n").utf8))
+    // The call that throws. The other raises an exception when stderr is closed, and the abort would
+    // lose the exit status that a git hook reads.
+    try? FileHandle.standardError.write(contentsOf: Data((line + "\n").utf8))
 }
 
 let env = ProcessInfo.processInfo.environment

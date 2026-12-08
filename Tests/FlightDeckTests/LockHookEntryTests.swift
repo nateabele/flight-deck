@@ -7,10 +7,10 @@ import XCTest
 /// every edit of every agent, and the guard before every commit.
 @MainActor
 final class LockHookEntryTests: XCTestCase {
-    private var rig: LockRig!
+    private var rig: LockCLIRig!
 
     override func setUp() async throws {
-        rig = try LockRig()
+        rig = try LockCLIRig()
         // The first run of a freshly built binary pays for its signature check.
         _ = try await rig.flightdeck(["--help"])
     }
@@ -31,12 +31,12 @@ final class LockHookEntryTests: XCTestCase {
         return Data(text.utf8)
     }
 
-    private func edit(_ agent: String = "claude", stdin: LockRig.Input? = nil, environment: [String: String] = [:]) async throws -> LockRig.Run {
+    private func edit(_ agent: String = "claude", stdin: LockCLIRig.Input? = nil, environment: [String: String] = [:]) async throws -> LockCLIRig.Run {
         try await rig.flightdeck(["lock", "edit-hook", "--agent", agent, "--socket", rig.socket],
                                  stdin: stdin ?? .data(payload(agent)), environment: environment)
     }
 
-    private func assertAllowed(_ run: LockRig.Run, _ what: String = "", within seconds: Double = 2.5, line: UInt = #line) {
+    private func assertAllowed(_ run: LockCLIRig.Run, _ what: String = "", within seconds: Double = 2.5, line: UInt = #line) {
         XCTAssertEqual(run.status, 0, what, line: line)
         XCTAssertEqual(run.stdout, "", what, line: line)
         XCTAssertEqual(run.stderr, "", what, line: line)
@@ -149,6 +149,120 @@ final class LockHookEntryTests: XCTestCase {
         assertAllowed(try await edit(), within: 0.5)
     }
 
+    /// The agent's sandbox refuses the connection: the app may be up, but this agent can never ask.
+    func testASandboxThatBlocksTheSocketAllowsAtOnce() async throws {
+        rig.reply = held
+        try await rig.start()
+        try stage()
+        let hook = ["lock", "edit-hook", "--agent", "claude", "--socket", rig.socket]
+        let guardArguments = ["lock", "check", "--staged", "--socket", rig.socket]
+        let sandbox = ["-p", "(version 1)(allow default)(deny network*)", LockCLIRig.cli]
+        assertAllowed(try await rig.run("/usr/bin/sandbox-exec", sandbox + hook, stdin: .data(payload("claude"))), "EPERM", within: 1)
+        let eperm = try await rig.run("/usr/bin/sandbox-exec", sandbox + guardArguments, cwd: rig.repo, environment: ["FLIGHT_DECK_SWARM": "1"])
+        assertAllowed(eperm, "EPERM", within: 2)
+        XCTAssertEqual(chmod(rig.socket, 0), 0)
+        assertAllowed(try await edit(), "EACCES", within: 1)
+        assertAllowed(try await check(swarm: true), "EACCES", within: 2)
+        XCTAssertEqual(rig.requests, [])
+    }
+
+    /// Whatever is where the marker goes, a miss replaces it: it writes through no link and waits on no pipe.
+    func testAMissWritesThroughNothing() async throws {
+        rig.reply = nil
+        try await rig.start()
+        let victim = rig.root.appendingPathComponent("victim")
+        try Data("mine".utf8).write(to: victim)
+        for plant in [{ XCTAssertEqual(symlink(victim.path, self.rig.marker.path), 0) }, { XCTAssertEqual(mkfifo(self.rig.marker.path, 0o600), 0) }] {
+            try FileManager.default.createDirectory(at: rig.marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: rig.marker)
+            plant()
+            assertAllowed(try await edit(), within: 2.5)
+            let type = try FileManager.default.attributesOfItem(atPath: rig.marker.path)[.type] as? FileAttributeType
+            XCTAssertEqual(type, .typeRegular)
+            XCTAssertEqual(try Data(contentsOf: victim), Data("mine".utf8))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: rig.marker.deletingLastPathComponent().path), ["edit-hook-slow"])
+        }
+    }
+
+    // MARK: The edit hook, through its script
+
+    /// The whole way: the app's own words, the built CLI and the script every agent's hook names.
+    func testTheRealScriptPassesOnEachAgentsDenialAndNothingElse() async throws {
+        try await rig.start()
+        let script = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "ClaudePlugin", withExtension: nil))
+            .appendingPathComponent("scripts/lock-edit.sh").path
+        func through(_ agent: String) async throws -> LockCLIRig.Run {
+            let tab = ["AGENT_NAME": "BlueLake", "FLIGHTDECK_CLI": LockCLIRig.cli, "FLIGHT_DECK_CONTROL_SOCKET": rig.socket]
+            return try await rig.run(script, agent == "codex" ? ["codex", LockCLIRig.cli, rig.socket] : [agent],
+                                     stdin: .data(payload(agent)), environment: agent == "codex" ? [:] : tab)
+        }
+        let entry = LockEntry(resource: "web/it's \"a\".txt", mode: .exclusive,
+                              holder: LockHolder(session: UUID(), agentName: "CopperDuck", task: "t1", lane: "main"),
+                              since: Date(), touchedAt: Date(), sawDirty: false, byHand: false)
+        let denied = LockText.denied(entry)
+        for (reply, said) in [(WireLockReply(status: "held", text: denied), denied),
+                              (WireLockReply(status: "held", text: "Not its usual words."), "Flight Deck: Not its usual words."),
+                              (WireLockReply(status: "held"), "Flight Deck: another agent is editing this file.")] {
+            rig.reply = reply
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .withoutEscapingSlashes
+            let quoted = String(decoding: try encoder.encode(said), as: UTF8.self)
+            let json = #"{"decision":"deny","reason":\#(quoted)}"# + "\n"
+            let claude = #"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":\#(quoted)}}"# + "\n"
+            for (agent, status, stdout, stderr) in [("claude", Int32(0), claude, ""), ("grok", 0, json, ""), ("gemini", 0, json, ""), ("codex", 2, "", said + "\n")] {
+                let run = try await through(agent)
+                XCTAssertEqual(run.status, status, agent)
+                XCTAssertEqual(run.stdout, stdout, agent)
+                XCTAssertEqual(run.stderr, stderr, agent)
+            }
+        }
+        XCTAssertEqual(rig.requests.count, 12)
+        rig.reply = WireLockReply(status: "ok")
+        for agent in Self.agents { assertAllowed(try await through(agent), agent) }
+        XCTAssertEqual(rig.requests.count, 16)
+    }
+
+    // MARK: lock wait
+
+    private func wait(timeout: Int) async throws -> LockCLIRig.Run {
+        try await rig.flightdeck(["lock", "wait", "a.txt", "--timeout", "\(timeout)", "--socket", rig.socket], cwd: rig.repo)
+    }
+
+    func testAWaitOutlivesAnAppThatIsDownForThreeSeconds() async throws {
+        let rig = self.rig!
+        rig.reply = held
+        try await rig.start()
+        let swap = Task { @MainActor in
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            XCTAssertGreaterThan(rig.requests.count, 0)
+            rig.stop()
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            let lock = WireLock(path: "a.txt", agent: "X", mode: "exclusive", since: Date(), project: rig.repo.path)
+            rig.reply = WireLockReply(status: "ok", locks: [lock])
+            try await rig.start()
+        }
+        let run = try await wait(timeout: 15)
+        try await swap.value
+        XCTAssertEqual(run.status, 0)
+        XCTAssertEqual(run.stdout, "a.txt is yours to edit.\n")
+        XCTAssertEqual(run.stderr, "")
+        XCTAssertLessThan(run.seconds, 8)
+    }
+
+    func testAWaitWhoseAppNeverComesBackSaysSo() async throws {
+        let rig = self.rig!
+        rig.reply = held
+        try await rig.start()
+        let stop = Task { @MainActor in
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            rig.stop()
+        }
+        let run = try await wait(timeout: 4)
+        try await stop.value
+        XCTAssertEqual(run.status, 1)
+        XCTAssertEqual(run.stderr, "Waited 4 s. Flight Deck is not running.\n")
+    }
+
     // MARK: The edit hook, misused
 
     func testAnythingItCannotReadIsAllowedAtOnce() async throws {
@@ -199,7 +313,7 @@ final class LockHookEntryTests: XCTestCase {
 
     // MARK: The guard
 
-    private func check(swarm: Bool, in directory: URL? = nil) async throws -> LockRig.Run {
+    private func check(swarm: Bool, in directory: URL? = nil) async throws -> LockCLIRig.Run {
         try await rig.flightdeck(["lock", "check", "--staged", "--socket", rig.socket], cwd: directory ?? rig.repo,
                                  environment: swarm ? ["FLIGHT_DECK_SWARM": "1"] : [:])
     }
@@ -222,6 +336,38 @@ final class LockHookEntryTests: XCTestCase {
             let allowed = try await check(swarm: true)
             XCTAssertEqual(allowed.status, 0, status)
         }
+    }
+
+    /// With nowhere to say why, it still refuses.
+    func testARefusalWithStderrClosedIsStillARefusal() async throws {
+        try stage()
+        rig.reply = held
+        try await rig.start()
+        let arguments = [LockCLIRig.cli, "lock", "check", "--staged", "--socket", rig.socket]
+        for close in ["2>&-", "2</dev/null", "2>&1 | true; exit ${PIPESTATUS[0]}"] {
+            let script = close.contains("|") ? #""$@" \#(close)"# : #"exec "$@" \#(close)"#
+            let run = try await rig.run("/bin/bash", ["-c", script, "bash"] + arguments, cwd: rig.repo)
+            XCTAssertEqual(run.status, 1, close)
+        }
+    }
+
+    /// One deadline for the whole question, however many parts it is asked in.
+    func testAHugeCommitHasOneDeadline() async throws {
+        let name = String(repeating: "n", count: 200)
+        try rig.stageMany((0..<8_000).map { "\(name)-\($0).txt" })
+        rig.delay = 4
+        try await rig.start()
+        let run = try await check(swarm: true)
+        XCTAssertGreaterThan(rig.requests.count, 1)
+        XCTAssertEqual(run.status, 1)
+        XCTAssertEqual(run.stderr, LockText.unreachable + "\n")
+        XCTAssertLessThan(run.seconds, 12)
+
+        rig.delay = 0
+        rig.reset()
+        let quick = try await check(swarm: true)
+        XCTAssertEqual(quick.status, 0)
+        XCTAssertEqual(rig.requests.flatMap(\.paths).count, 8_000, "and every file is asked about")
     }
 
     func testACommitOfNothingAsksNothing() async throws {
@@ -313,7 +459,7 @@ final class LockHookEntryTests: XCTestCase {
 
 /// A temp folder holding a git repository and a control socket, and the built CLI to run in it.
 @MainActor
-final class LockRig {
+final class LockCLIRig {
     struct Run { var status: Int32; var stdout: String; var stderr: String; var seconds: Double; var tookAllInput: Bool }
     enum Input { case data(Data), closed, neverEnds(Data) }
     struct Failed: Error { let what: String }
@@ -325,6 +471,7 @@ final class LockRig {
     /// What the app answers; nil = nothing, ever. `error` goes first.
     var reply: WireLockReply? = WireLockReply(status: "ok")
     var error: String?
+    var delay = 0.0
     private(set) var requests: [WireLockRequest] = []
     private(set) var callers: [String?] = []
     private var server: FleetSocketServer?
@@ -353,11 +500,15 @@ final class LockRig {
             guard case .lock(let lock) = request else { return }
             requests.append(lock)
             if let error { return reply(.err(cid: cid, code: error)) }
-            if let answer = self.reply { reply(.lock(cid: cid, answer)) }
+            guard let answer = self.reply else { return }
+            if delay == 0 { return reply(.lock(cid: cid, answer)) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { reply(.lock(cid: cid, answer)) }
         }
         try await server.startLocal(path: socket)
         self.server = server
     }
+
+    func reset() { requests = [] }
 
     func stop() {
         server?.stop()
@@ -379,7 +530,7 @@ final class LockRig {
 
     // MARK: The marker a miss leaves
 
-    private var marker: URL { root.appendingPathComponent("locks/edit-hook-slow") }
+    var marker: URL { root.appendingPathComponent("locks/edit-hook-slow") }
     var markerExists: Bool { FileManager.default.fileExists(atPath: marker.path) }
 
     func mark(secondsAgo: Double) throws {
@@ -413,11 +564,20 @@ final class LockRig {
         guard run.status == 0 else { throw Failed(what: "git \(arguments): \(run.stderr)") }
     }
 
+    /// Stages files by name alone, all with the same content.
+    func stageMany(_ paths: [String]) throws {
+        try write("one", "1")
+        let blob = try output("hash-object", "-w", "one").trimmingCharacters(in: .whitespacesAndNewlines)
+        let index = paths.map { "100644 \(blob)\t\($0)\n" }.joined()
+        let run = try gitRun(["update-index", "--index-info"], stdin: Data(index.utf8))
+        guard run.status == 0 else { throw Failed(what: run.stderr) }
+    }
+
     func gitStatus(_ arguments: String...) throws -> Int32 { try gitRun(arguments).status }
     func output(_ arguments: String...) throws -> String { try gitRun(arguments).stdout }
 
-    private func gitRun(_ arguments: [String]) throws -> Run {
-        try Self.spawn("/usr/bin/git", arguments, cwd: repo, environment: gitEnvironment, stdin: .data(Data()), scratch: root)
+    private func gitRun(_ arguments: [String], stdin: Data = Data()) throws -> Run {
+        try Self.spawn("/usr/bin/git", arguments, cwd: repo, environment: gitEnvironment, stdin: .data(stdin), scratch: root)
     }
 
     /// git, with the commit guard as its pre-commit hook and the app running.
@@ -443,12 +603,16 @@ final class LockRig {
     // MARK: Processes
 
     static var cli: String {
-        Bundle(for: LockRig.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        Bundle(for: LockCLIRig.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("MacOS/flightdeck").path
     }
 
     func flightdeck(_ arguments: [String], cwd: URL? = nil, stdin: Input = .data(Data()), environment: [String: String] = [:]) async throws -> Run {
-        try await spawnAsync(Self.cli, arguments, cwd: cwd ?? root, environment: gitEnvironment.merging(environment) { $1 }, stdin: stdin)
+        try await run(Self.cli, arguments, cwd: cwd, stdin: stdin, environment: environment)
+    }
+
+    func run(_ executable: String, _ arguments: [String], cwd: URL? = nil, stdin: Input = .data(Data()), environment: [String: String] = [:]) async throws -> Run {
+        try await spawnAsync(executable, arguments, cwd: cwd ?? root, environment: gitEnvironment.merging(environment) { $1 }, stdin: stdin)
     }
 
     private func spawnAsync(_ executable: String, _ arguments: [String], cwd: URL, environment: [String: String], stdin: Input) async throws -> Run {

@@ -28,7 +28,7 @@ final class LockTextTests: XCTestCase {
         - Commit your own finished work now, naming only your files.
         - Work in another file.
         - Ask CopperDuck: flightdeck peer send 'CopperDuck' '<your message>'
-        - Wait for it: flightdeck lock wait 'Sources/a.swift'
+        - Wait for it: flightdeck lock wait ':/Sources/a.swift'
         """)
         XCTAssertTrue(LockText.denied(entry("a", task: nil)).hasPrefix("Flight Deck: a is being edited by CopperDuck, who has not"))
     }
@@ -61,10 +61,17 @@ final class LockTextTests: XCTestCase {
     func testASuggestedCommandIsOneLiteralArgumentInAShell() throws {
         for name in ["app/$id.tsx", "a`echo ran`.swift", "a$(echo ran).swift", "it's \"quoted\".swift", "''", "a b;echo ran #.swift", "a\\.swift"] {
             let text = LockText.denied(entry(name, agent: name))
-            XCTAssertEqual(try arguments("Wait for it", in: text), ["lock", "wait", name])
+            XCTAssertEqual(try arguments("Wait for it", in: text), ["lock", "wait", ":/" + name])
             XCTAssertEqual(try arguments("Ask ", in: text), ["peer", "send", name, "<your message>"])
-            XCTAssertEqual(try arguments("Wait for it", in: LockText.refusedCommit([entry(name)])), ["lock", "wait", name])
+            XCTAssertEqual(try arguments("Wait for it", in: LockText.refusedCommit([entry(name)])), ["lock", "wait", ":/" + name])
         }
+    }
+
+    /// A path is from the top of the checkout, wherever the agent is. A token names no file.
+    func testOnlyAPathIsFromTheTopOfTheCheckout() throws {
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.denied(entry("src/**"))), ["lock", "wait", ":/src/**"])
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.denied(entry("src/a:b.swift"))), ["lock", "wait", ":/src/a:b.swift"])
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.denied(entry("stack:db"))), ["lock", "wait", "stack:db"])
     }
 
     /// A control character is shown as `?`, which `lock wait` reads as "any one character": the
@@ -75,7 +82,7 @@ final class LockTextTests: XCTestCase {
         let text = LockText.denied(e)
         XCTAssertEqual(text.components(separatedBy: "\n").count, plain.components(separatedBy: "\n").count)
         XCTAssertTrue(text.hasPrefix("Flight Deck: a?b?[31m?c.swift is being edited by Copper??Duck?x (task t?1), who"), text)
-        XCTAssertEqual(try arguments("Wait for it", in: text), ["lock", "wait", "a?b?[31m?c.swift"])
+        XCTAssertEqual(try arguments("Wait for it", in: text), ["lock", "wait", ":/a?b?[31m?c.swift"])
         XCTAssertTrue(Glob.matches("a?b?[31m?c.swift", e.resource))
         XCTAssertEqual(try arguments("Ask ", in: text), ["peer", "send", e.holder.session.uuidString.lowercased(), "<your message>"],
                        "a name that cannot be shown is addressed by its tab")

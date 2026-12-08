@@ -61,6 +61,14 @@ final class EditHookTests: XCTestCase {
         XCTAssertEqual(try codex("*** Begin Patch\r\n*** Update File: a.txt\r\n*** Move to: b.txt\r\n*** End Patch\r\n")?.paths, ["/repo/a.txt", "/repo/b.txt"])
     }
 
+    func testAPatchOfManyFilesIsReadAtOnce() throws {
+        let names = (0..<30_000).map { "sources/some/folder/file-\($0).swift" }
+        let patch = (names + names).map { "*** Update File: \($0)" }.joined(separator: "\n")
+        let started = ContinuousClock.now
+        XCTAssertEqual(try codex(patch)?.paths, names.map { "/repo/" + $0 })
+        XCTAssertLessThan(started.duration(to: .now), .seconds(1))
+    }
+
     /// `tool_input.command` is also where codex puts a shell command.
     func testACodexShellCommandIsAllowed() throws {
         XCTAssertNil(try codex("cat <<'EOF'\n*** Update File: a.txt\nEOF", tool: "Bash"))
@@ -130,7 +138,17 @@ final class EditHookTests: XCTestCase {
     func testADenialAlwaysSaysSomething() {
         for agent in [EditHook.Agent.claude, .codex, .grok, .gemini] {
             let out = Hook.deny(agent: agent, reason: " \n")
-            XCTAssertTrue((out.stdout + out.stderr).contains("Another agent is editing this file."), "\(agent): \(out)")
+            XCTAssertTrue((out.stdout + out.stderr).contains("Flight Deck: another agent is editing this file."), "\(agent): \(out)")
         }
+    }
+
+    /// lock-edit.sh passes on only what starts so.
+    func testEveryDenialStartsAsFlightDecks() {
+        for said in ["a.txt is held.", "\n a.txt is held.", "Flight Deck: a.txt is held."] {
+            XCTAssertEqual(Hook.deny(agent: .codex, reason: said).stderr, "Flight Deck: a.txt is held.")
+            XCTAssertEqual(Hook.deny(agent: .grok, reason: said).stdout, #"{"decision":"deny","reason":"Flight Deck: a.txt is held."}"#)
+            XCTAssertTrue(Hook.deny(agent: .claude, reason: said).stdout.contains(#""permissionDecisionReason":"Flight Deck: a.txt is held.""#))
+        }
+        XCTAssertEqual(Hook.deny(agent: .codex, reason: "Flight Deck refused it.").stderr, "Flight Deck: Flight Deck refused it.")
     }
 }
