@@ -272,11 +272,21 @@ final class LockWiringTests: XCTestCase {
         let add = try await rig.cli("lock", "add", "b.txt", as: a, thread: own)
         XCTAssertTrue(add.stderr.contains("b.txt is being edited by \(name)"), add.stderr)
 
-        // codex that shares no process is only ever its own tab.
+        // Reconnecting to codex, or just launched: whether it is shared is not known.
         adapter.sharedSocketPath = nil
+        for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
+        let unknown = try await commit(codex, own)
+        XCTAssertEqual(unknown, 0, "not known is nobody")
+        let freed = try await rig.cli("lock", "release", "--all", as: codex, thread: own)
+        XCTAssertNotEqual(freed.status, 0)
+        XCTAssertEqual(held(), ["a.txt", "b.txt"])
+
+        // codex that shares no process is only ever its own tab.
+        adapter.isStandalone = true
         for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
         let alone = try await commit(codex, own)
         XCTAssertEqual(alone, 1)
+        adapter.isStandalone = false
         adapter.sharedSocketPath = "/tmp/codex.sock"
         for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
 
@@ -286,6 +296,41 @@ final class LockWiringTests: XCTestCase {
         let gone = try await commit(codex, own)
         XCTAssertEqual(gone, 0)
         XCTAssertEqual(held(), ["a.txt", "b.txt"])
+    }
+
+    /// The process codex's tabs share may carry no token at all, which is how a person's own shell looks,
+    /// and that may release anyone's locks. A shell names no thread.
+    func testACodexThreadNoTabHasIsNotAPersonsShell() async throws {
+        try await startBoth()
+        _ = await rig.edit("a.txt", as: a)
+        try rig.files.write("a.txt", "2\n")
+        try rig.files.git("add", "a.txt")
+        let project = rig.project.path, own = UUID()
+        func held() -> [String] { rig.store.lockService.held(project: project).map(\.pattern) }
+
+        for arguments in [["--all"], ["a.txt"]] {
+            let release = try await rig.files.flightdeck(["lock", "release"] + arguments, cwd: rig.project, environment: [
+                "FLIGHT_DECK_CONTROL_SOCKET": rig.files.socket, "CODEX_THREAD_ID": own.uuidString])
+            XCTAssertNotEqual(release.status, 0, "\(arguments)")
+            XCTAssertEqual(held(), ["a.txt"], "\(arguments)")
+        }
+        let add = try await rig.cli("lock", "add", "b.txt", as: nil, thread: own)
+        XCTAssertNotEqual(add.status, 0)
+        XCTAssertEqual(held(), ["a.txt"])
+
+        // Its work goes on, and it may look.
+        let commit = try await rig.cli("lock", "check", "--staged", as: nil, thread: own)
+        XCTAssertEqual(commit.status, 0)
+        let edit = await rig.ask("edit", ["a.txt"], caller: "#codex-thread=\(own.uuidString.lowercased())")
+        XCTAssertEqual(edit?.status, "unmanaged")
+        let list = try await rig.cli("lock", "list", "--json", as: nil, thread: own)
+        XCTAssertTrue(list.stdout.contains("CopperDuck"), list.stdout)
+        let why = try await rig.cli("lock", "why", "a.txt", as: nil, thread: own)
+        XCTAssertEqual(why.stdout, "a.txt is being edited by CopperDuck (task fx-1).\n")
+
+        let person = try await rig.cli("lock", "release", "--all", as: nil)
+        XCTAssertEqual(person.stdout, "Released a.txt.\n", person.stderr)
+        XCTAssertEqual(held(), [])
     }
 
     // MARK: When the app cannot be reached

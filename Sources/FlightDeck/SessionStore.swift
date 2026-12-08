@@ -5129,6 +5129,7 @@ final class SessionStore: ObservableObject {
             } else {
                 stack.runtime.nativeDialogs = nil
                 stack.adapter.nativeDialogs = nil
+                stack.adapter.isStandalone = true
                 try stack.transport.start()
             }
             try await CodexProcessTransport.verifyHandshake(stack.rpc)
@@ -10671,21 +10672,20 @@ final class SessionStore: ObservableObject {
         where session.agent == .codex && session.pinnedConversationID == thread {
             let owner = instance(for: session).account
             if pinned, owner != account { continue }
-            if sharesCodexDaemon(account: owner) { return session.id }
+            if codexAdapterIfBuilt(account: owner)?.sharedSocketPath != nil { return session.id }
         }
         return nil
     }
 
-    private func sharesCodexDaemon(account: UUID?) -> Bool {
-        let adapter = adapters[AgentInstance(agent: .codex, account: account)] as? CodexAdapter ?? codexStacks[account]?.adapter
-        return adapter?.sharedSocketPath != nil
+    private func codexAdapterIfBuilt(account: UUID?) -> CodexAdapter? {
+        adapters[AgentInstance(agent: .codex, account: account)] as? CodexAdapter ?? codexStacks[account]?.adapter
     }
 
-    /// Whether `tab`'s token says nothing about who runs a codex command: the tab shares codex's daemon,
-    /// or is gone, and may only have started it.
+    /// Whether `tab`'s token says nothing about who runs a codex command: the tab is gone, or is a codex
+    /// tab that shares the daemon or (not connected to it) may, and so may only have started it.
     func mayOnlyHaveStartedCodex(_ tab: UUID) -> Bool {
         guard let session = session(for: tab) else { return true }
-        return session.agent == .codex && sharesCodexDaemon(account: instance(for: session).account)
+        return session.agent == .codex && codexAdapterIfBuilt(account: instance(for: session).account)?.isStandalone != true
     }
 
     /// **The tab's reported readiness, re-checked against the process at the instant of

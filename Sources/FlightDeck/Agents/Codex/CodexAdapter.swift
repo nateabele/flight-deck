@@ -154,6 +154,9 @@ struct CodexAdapter: AgentAdapter {
     let rpc: CodexRPC
     var nativeDialogs: CodexNativeDialogs?
     var sharedSocketPath: String?
+    /// Known to share no daemon: this codex predates it. Neither this nor a `sharedSocketPath` is "not
+    /// known yet".
+    var isStandalone = false
 
     /// Deadline for `read`, in seconds. `CodexRPC.request` has none of its own — only the
     /// handshake verifier produces `.timeout` — and `read` is the one call a *restored* tab
