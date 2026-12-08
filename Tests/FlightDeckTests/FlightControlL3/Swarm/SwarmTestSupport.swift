@@ -142,6 +142,8 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     var onCreateAttempt: (() -> Void)?
     /// Runs inside `resetContext`, before its result is returned.
     var onReset: (() -> Void)?
+    /// The same, with time for other things to happen.
+    var duringReset: (() async -> Void)?
     /// Runs inside `deliver`, before its result is returned.
     var onDeliver: (() -> Void)?
     /// The same, with time for the agent to do something: the prompt is typed before `deliver` returns.
@@ -183,6 +185,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     func resetContext(_ session: UUID) async -> Bool {
         resets.append(session); log.add("reset \(name(session))")
         onReset?()
+        await duringReset?()
         return resetResults[session] ?? true
     }
 }
@@ -213,7 +216,10 @@ final class FakeSwarmHost: SwarmHost {
     var tellFails = false
     /// Runs inside `tellAgent`.
     var duringTell: (() async -> Void)?
-    func canTell(_ id: UUID) -> Bool { !untellable.contains(id) }
+    func canTell(_ id: UUID) async -> Bool { !untellable.contains(id) }
+    /// The conversation a tab is in, when it is not its first.
+    var conversations: [UUID: UUID] = [:]
+    func conversation(_ id: UUID) -> UUID? { conversations[id] ?? id }
     func tellAgent(_ id: UUID, _ text: String) async -> Bool {
         told.append((id, text))
         log.add("tell")
@@ -278,6 +284,7 @@ final class SwarmRig {
     var pools: (any PoolDirectory)?
     /// Tasks a hand-off is moving right now.
     var inHandoff: Set<String> = []
+    var resetPatience = SwarmTiming.resetPatience
     /// Runs when the controller asks for catalogs, so a test can act inside `plan`'s await.
     var onCatalogs: (() -> Void)?
     var projectURL: URL { URL(fileURLWithPath: SwarmFixtures.project, isDirectory: true) }
@@ -298,7 +305,7 @@ final class SwarmRig {
                      allocator: allocator, capacity: capacity,
                      catalogs: { [weak self] in self?.onCatalogs?(); return catalogs }, pools: pools,
                      inHandoff: { [weak self] in self?.inHandoff.contains($0) ?? false },
-                     locks: { [locks] in locks })
+                     locks: { [locks] in locks }, resetPatience: resetPatience)
     }
 
     @discardableResult

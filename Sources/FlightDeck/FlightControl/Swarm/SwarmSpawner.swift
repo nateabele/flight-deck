@@ -5,6 +5,8 @@ enum SwarmTiming {
     /// Spec §10: no composer within two minutes is "stuck at start".
     static let composerTimeout: TimeInterval = 120
     static let deliveryPoll: Duration = .seconds(1)
+    /// Typing `/clear` takes no time, but nothing else bounds it.
+    static let resetPatience: TimeInterval = 30
     /// Spec §10: three spawn failures in a row on one config pause the swarm.
     static let spawnFailureLimit = 3
 }

@@ -951,13 +951,16 @@ final class LeaseKeeperTests: XCTestCase {
         var told: [String] = [], arrives = true
         let unwired = await store.tellAgent(tab.id, "zero")
         XCTAssertFalse(unwired)
-        XCTAssertFalse(store.canTell(tab.id))
+        var may = await store.canTell(tab.id)
+        XCTAssertFalse(may)
         store.appNotice = { id, text in XCTAssertEqual(id, tab.id); told.append(text); return arrives }
-        XCTAssertTrue(store.canTell(tab.id))
+        may = await store.canTell(tab.id)
+        XCTAssertTrue(may)
         let awake = await store.tellAgent(tab.id, "one")
         XCTAssertTrue(awake)
         store.apply(.activity(.busy), to: tab.id)
-        XCTAssertFalse(store.canTell(tab.id), "only once it is idle")
+        may = await store.canTell(tab.id)
+        XCTAssertFalse(may, "only once it is idle")
         store.apply(.activity(.idle), to: tab.id)
         arrives = false
         let refused = await store.tellAgent(tab.id, "two")
@@ -967,7 +970,8 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertTrue(store.sleepController.asleep.contains(tab.id), "precondition: the tab froze")
         for lit in [true, false] {
             display.isDrawable = lit
-            XCTAssertFalse(store.canTell(tab.id))
+            may = await store.canTell(tab.id)
+            XCTAssertFalse(may)
             let frozen = await store.tellAgent(tab.id, "three")
             XCTAssertFalse(frozen)
         }
@@ -979,19 +983,65 @@ final class LeaseKeeperTests: XCTestCase {
 
     /// A Grok tab is typed at, so what a person has half written there must be out of the way. Claude
     /// has an inbox, and what its person is typing is left alone.
-    func testATabIsNotToldOverAHalfWrittenPrompt() throws {
+    func testATabIsNotToldOverAHalfWrittenPrompt() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("draft-\(UUID().uuidString)", isDirectory: true)
         for agent in [AgentID.grok, .claude] {
             let spy = SpyInjector()
             let (store, tab) = sleepyTab(in: root.appendingPathComponent("project"), root, Daemons(), Provider(), Display(), spy, agent: agent)
             store.appNotice = { _, _ in true }
-            for (screen, may) in [("tui-idle.synthetic", true), ("tui-draft.synthetic", false), ("tui-draft-multiline.synthetic", false)] {
+            for (screen, expected) in [("tui-idle.synthetic", true), ("tui-draft.synthetic", false), ("tui-draft-multiline.synthetic", false)] {
                 spy.viewportOverride = try GrokScreenTests.screen(screen)
-                XCTAssertEqual(store.canTell(tab.id), may || agent == .claude, "\(agent) \(screen)")
+                let may = await store.canTell(tab.id)
+                XCTAssertEqual(may, expected || agent == .claude, "\(agent) \(screen)")
             }
             spy.viewportIsReadable = false
             spy.viewportOverride = nil
-            XCTAssertEqual(store.canTell(tab.id), agent == .claude, "\(agent): a screen that cannot be read")
+            let may = await store.canTell(tab.id)
+            XCTAssertEqual(may, agent == .claude, "\(agent): a screen that cannot be read")
+        }
+    }
+
+    /// codex's shared daemon: says whether it holds the thread.
+    private final class CodexDaemon: CodexTransport {
+        var onLine: ((String) -> Void)?
+        /// Nil: it refuses to say.
+        var status: String? = "idle"
+        func send(_ line: String) {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                  let id = object["id"] as? Int else { return }
+            switch (object["method"] as? String, status) {
+            case ("thread/start"?, _):
+                onLine?(#"{"id":\#(id),"result":{"thread":{"id":"01a01269-baa6-7493-8d15-8fa21bcb602b","cwd":"/tmp","path":"/r/x.jsonl"}}}"#)
+            case ("thread/read"?, let status?): onLine?(#"{"id":\#(id),"result":{"thread":{"status":{"type":"\#(status)"}}}}"#)
+            case ("thread/read"?, nil): onLine?(#"{"id":\#(id),"error":{"code":-32600,"message":"no"}}"#)
+            default: onLine?(#"{"id":\#(id),"result":{}}"#)
+            }
+        }
+    }
+
+    /// A codex thread has an inbox only while its daemon holds it. Otherwise the notice is typed.
+    func testACodexTabIsNotToldOverAHalfWrittenPrompt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codex-\(UUID().uuidString)", isDirectory: true)
+        let project = root.appendingPathComponent("project"), spy = SpyInjector(), codex = CodexDaemon()
+        let (store, _) = sleepyTab(in: project, root, Daemons(), Provider(), Display(), spy)
+        store.codexIndexURLOverride = root.appendingPathComponent("session_index.jsonl")
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: codex), rolloutExists: { _ in true })
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        // Preferences' own account as well as none: an override nothing finds would look for the real codex.
+        for account in [store.preferences?.account(for: .codex, project: project.path)?.id, nil] {
+            store.overrideAdapter(adapter, for: .codex, account: account)
+        }
+        let id = try await store.createSession(agent: .codex, in: project.path, selecting: false).get()
+        store.apply(.activity(.idle), to: id)
+        store.appNotice = { _, _ in true }
+        let footer = "\n\n  gpt-5.6-sol default · /tmp/work"
+        let empty = "› \(CodexTextChannel.placeholder)" + footer, draft = "› write the migration notes" + footer
+        for (status, screen, expected) in [("idle", draft, true), ("idle", empty, true), ("notLoaded", draft, false), ("notLoaded", empty, true),
+                                           (nil, draft, false), (nil, empty, true)] as [(String?, String, Bool)] {
+            codex.status = status
+            spy.viewportOverride = screen
+            let may = await store.canTell(id)
+            XCTAssertEqual(may, expected, "\(status ?? "no answer"): \(screen)")
         }
     }
 

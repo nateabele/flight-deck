@@ -16,7 +16,9 @@ protocol SwarmHost: AnyObject {
     func wakeIfAsleep(_ id: UUID)
     /// Whether `tellAgent` may be tried now: the tab is awake and its agent idle, and no prompt a
     /// person has half written there is in the way. False when that cannot be told.
-    func canTell(_ id: UUID) -> Bool
+    func canTell(_ id: UUID) async -> Bool
+    /// The conversation the tab is in.
+    func conversation(_ id: UUID) -> UUID?
     /// Tells the tab's agent something from Flight Deck, if that wakes neither the tab nor the
     /// display. Whether the agent has it.
     func tellAgent(_ id: UUID, _ text: String) async -> Bool
@@ -40,10 +42,14 @@ extension SessionStore: SwarmHost {
 
     /// Claude, and a codex thread its daemon holds, get a notice in an inbox. Any other agent has it
     /// typed at its composer, which must then be seen to be empty.
-    func canTell(_ id: UUID) -> Bool {
-        guard appNotice != nil, isAgentIdle(id), !sleepController.asleep.contains(id), let session = session(for: id) else { return false }
-        if session.agent == .claude || codexPeerInbox(for: id) != nil { return true }
-        return promptTypingComposerState(for: id).hasPrefix("boxEmpty")
+    func conversation(_ id: UUID) -> UUID? { session(for: id)?.pinnedConversationID }
+
+    func canTell(_ id: UUID) async -> Bool {
+        func isFree() -> Bool { appNotice != nil && isAgentIdle(id) && !sleepController.asleep.contains(id) }
+        guard isFree(), let session = session(for: id) else { return false }
+        if session.agent == .claude { return true }
+        if let inbox = codexPeerInbox(for: id), await inbox.holdsThread() { return isFree() }
+        return isFree() && promptTypingComposerState(for: id).hasPrefix("boxEmpty")
     }
 
     /// Typing at a frozen tab wakes it, and the display with it.

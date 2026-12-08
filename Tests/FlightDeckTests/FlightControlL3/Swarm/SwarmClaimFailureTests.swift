@@ -160,4 +160,130 @@ final class SwarmClaimFailureTests: XCTestCase {
         XCTAssertEqual(c.record.agents.map(\.state), [.done])
         XCTAssertEqual(c.record.state, .stopped)
     }
+
+    // MARK: An agent that was prompted before
+
+    /// BlueLake finished a task long ago, its tab is frozen, and the swarm wants it for fx-1, whose
+    /// claim failed once already.
+    private func finished(_ outcome: ClaimOutcome = .conflict) async -> (SwarmRig, SwarmController, UUID, AccountLease) {
+        let rig = SwarmRig()
+        rig.leases("codex-subs", 9)
+        let lease = SwarmFixtures.lease("codex-subs", "Its own")
+        let agent = rig.agent("BlueLake", lease: lease)
+        rig.backend.ready = [task("fx-1")]
+        rig.backend.claimResults["fx-1"] = outcome
+        let c = rig.controller(rig.record(cap: 1, agents: [agent]))
+        _ = await run(10, rig, c)
+        XCTAssertEqual(rig.backend.claims.map(\.actor), ["BlueLake"], "precondition")
+        XCTAssertNotNil(c.record.claimFailures["fx-1"], "precondition")
+        return (rig, c, agent.session, lease)
+    }
+
+    /// Waking a frozen tab lights the display, and `/clear` ends what a person is doing in it.
+    func testAFailingClaimNeitherWakesNorResetsTheAgent() async {
+        for outcome in Self.failures {
+            let (rig, c, session, _) = await finished(outcome)
+            let woken = rig.host.woken.count, resets = rig.launcher.resets.count
+            let tries = await run(3_000, rig, c)
+            XCTAssertEqual(tries.count, 7, "\(outcome)")
+            XCTAssertEqual(rig.host.woken.count, woken, "\(outcome)")
+            XCTAssertEqual(rig.launcher.resets.count, resets, "\(outcome)")
+            XCTAssertEqual(rig.launcher.created.count, 0, "\(outcome)")
+
+            rig.backend.claimResults = [:]
+            let before = rig.log.entries.count
+            _ = await run(700, rig, c)
+            let did = rig.log.entries.dropFirst(before).filter { !$0.hasPrefix("free ") }
+            XCTAssertEqual(Array(did), ["claim fx-1 BlueLake", "wake", "reset BlueLake", "prompt BlueLake"], "\(outcome)")
+            XCTAssertEqual(rig.launcher.delivered.map(\.session), [session], "\(outcome)")
+            XCTAssertEqual(c.record.agent(session)?.state, .working, "\(outcome)")
+            XCTAssertEqual(c.record.agent(session)?.task, "fx-1", "\(outcome)")
+        }
+    }
+
+    func testAResetThatFailsAfterTheClaimReturnsTheTask() async {
+        let (rig, c, session, lease) = await finished()
+        rig.backend.claimResults = [:]
+        rig.launcher.resetResults[session] = false
+        _ = await run(60, rig, c)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        let agent = c.record.agent(session)
+        XCTAssertEqual(agent?.state, .idle)
+        XCTAssertNil(agent?.task)
+        XCTAssertEqual(agent?.excludedFromReuse, true)
+        XCTAssertEqual(agent?.marker, "reset failed")
+        XCTAssertEqual(rig.allocator.released, [lease])
+        // As when nothing was claimed: a fresh agent takes the task.
+        XCTAssertEqual(rig.backend.claims.map(\.actor), ["BlueLake", "BlueLake", "Agent1"])
+        XCTAssertEqual(rig.launcher.created.map(\.task), ["fx-1"])
+        XCTAssertFalse(rig.launcher.delivered.contains { $0.session == session })
+        XCTAssertEqual(rig.launcher.delivered.count, 1)
+    }
+
+    func testAResetThatNeverEndsReturnsTheTask() async {
+        let (rig, _, session, _) = await finished()
+        rig.resetPatience = 0.05
+        var record = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady, state: .running,
+                                 agents: [rig.agent("GreyOwl")], createdAt: SwarmFixtures.at)
+        record.claimFailures["fx-1"] = ClaimFailure(reason: "r", revision: "1", wait: 60, until: rig.now)
+        rig.host.existing.remove(session)
+        rig.backend.claimResults = [:]
+        // Deaf to cancellation, and over long after the patience is.
+        rig.launcher.duringReset = { await withCheckedContinuation { done in DispatchQueue.main.asyncAfter(deadline: .now() + 2) { done.resume() } } }
+        let c = rig.controller(record)
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertEqual(c.record.agents.first?.excludedFromReuse, true)
+        XCTAssertEqual(rig.launcher.created.map(\.task), ["fx-1"])
+    }
+
+    /// The app quits during the reset.
+    func testAQuitDuringTheResetReturnsTheTaskAtTheNextLaunch() async throws {
+        let (rig, c, session, _) = await finished()
+        rig.backend.claimResults = [:]
+        var saved: SwarmRecord?, quit: SwarmRecord?
+        c.onChange = { saved = $0 }
+        rig.launcher.onReset = { quit = saved }
+        _ = await run(60, rig, c)
+        rig.store.save([try XCTUnwrap(quit)])
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        let again = rig.controller(try XCTUnwrap(rig.store.restore().first))
+        await again.reconcileAfterRestart()
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertEqual(again.record.agent(session)?.state, .idle)
+        XCTAssertNil(again.record.agent(session)?.task)
+    }
+
+    func testAStopDuringTheResetReturnsTheTask() async {
+        for works in [true, false] {
+            let (rig, c, session, lease) = await finished()
+            rig.backend.claimResults = [:]
+            rig.launcher.resetResults[session] = works
+            rig.launcher.onReset = { c.stop(reason: "test") }
+            _ = await run(60, rig, c)
+            XCTAssertEqual(rig.backend.returned, ["fx-1"])
+            XCTAssertEqual(c.record.agent(session)?.state, .done)
+            XCTAssertNil(c.record.agent(session)?.task)
+            XCTAssertEqual(rig.allocator.released, [lease])
+            XCTAssertEqual(rig.launcher.delivered.count + rig.launcher.created.count, 0)
+        }
+    }
+
+    /// br cannot take it back yet. The agent keeps it on record, so a quit is covered, until it can.
+    func testATaskThatCannotGoBackYetIsTriedEachTick() async throws {
+        let (rig, c, session, lease) = await finished()
+        rig.backend.claimResults = [:]
+        rig.backend.returnToOpenFails = ["fx-1"]
+        rig.launcher.resetResults[session] = false
+        _ = await run(60, rig, c)
+        XCTAssertEqual(c.record.agent(session)?.task, "fx-1")
+        XCTAssertEqual(c.record.agent(session)?.state, .starting)
+        XCTAssertEqual(rig.launcher.created.count, 0, "nobody else can claim it")
+        rig.backend.returnToOpenFails = []
+        _ = await run(5, rig, c)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertNil(c.record.agent(session)?.task)
+        XCTAssertEqual(c.record.agent(session)?.excludedFromReuse, true)
+        XCTAssertEqual(rig.allocator.released, [lease])
+    }
 }

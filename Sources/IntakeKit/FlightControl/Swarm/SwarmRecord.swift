@@ -177,6 +177,9 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// What an agent whose task was taken back has not been told yet. Its tab may be frozen, and is
     /// never woken for this.
     public var owedNotice: String?
+    /// The conversation that notice is for, and how often it was tried.
+    public var noticeConversation: UUID?
+    public var noticeTries: Int?
     /// A short human note for the row: "stuck at start", "reset failed", "tab closed".
     public var marker: String?
     /// The last task this agent closed — what the row's *done* marker names.
@@ -199,6 +202,7 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     public static let returnedMarker = "task returned"
     /// Such an agent: it left the swarm, and its tab may still be open.
     public var wasReturned: Bool { state == .done && marker == Self.returnedMarker }
+    public mutating func dropNotice() { owedNotice = nil; noticeConversation = nil; noticeTries = nil }
     /// An agent that may still be running, and whose task is not its own any more: it was taken back,
     /// or handed to another agent.
     public var lostItsTask: Bool { wasReturned || state == .handedOff }

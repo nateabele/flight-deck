@@ -330,6 +330,18 @@ final class SwarmLockReleaseTests: XCTestCase {
                 await Self.resume(rig)
                 XCTAssertEqual(rig.backend.claims.map(\.actor), ["BlueLake"])
             },
+            Case(name: "reset failed after a claim", state: .idle, task: nil) { rig in
+                rig.backend.claimResults["fx-9"] = .conflict
+                await Self.resume(rig)
+                rig.backend.claimResults = [:]
+                rig.fakes.now += ClaimFailure.firstWait
+                rig.fakes.launcher.resetResults[rig.blue] = false
+                rig.fakes.launcher.duringReset = { [unowned rig] in await rig.edit("a.txt", as: rig.blue) }
+                rig.backend.during = { [unowned rig] in if $0 == "open fx-9" { await rig.edit("c.txt", as: rig.blue) } }
+                await rig.controller.tick()
+                await rig.controller.settle()
+                XCTAssertEqual(rig.backend.returned, ["fx-9"])
+            },
             // Its next edit is answered, so that it can be refused, and takes nothing.
             Case(name: "reclaim", next: "ok") { rig in
                 await rig.start()

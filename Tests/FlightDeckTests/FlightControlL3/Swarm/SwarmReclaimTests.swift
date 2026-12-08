@@ -163,6 +163,48 @@ final class SwarmReclaimTests: XCTestCase {
         XCTAssertEqual(rig.host.told.count, 3)
     }
 
+    /// A message held in an inbox is still there after a relaunch.
+    func testARelaunchDoesNotTryThreeTimesMore() async throws {
+        let rig = SwarmRig()
+        var (c, _) = await owing(rig)
+        rig.host.untellable = []
+        rig.host.tellFails = true
+        for _ in 0..<4 {
+            var saved = c.record
+            c.onChange = { saved = $0 }
+            await c.tellOwed()
+            rig.store.save([saved])
+            rig.now += 3_600
+            c = rig.controller(try XCTUnwrap(rig.store.restore().first))
+        }
+        for _ in 0..<3 { await c.tellOwed(); rig.now += 3_600 }
+        XCTAssertEqual(rig.host.told.count, 3)
+    }
+
+    /// Cleared, or resumed on something else: what the notice is about is not in it.
+    func testATabInAnotherConversationIsOwedNothing() async throws {
+        let rig = SwarmRig()
+        let (c, session) = await owing(rig)
+        rig.host.conversations[session] = UUID()
+        await c.tellOwed() // still not to be told
+        XCTAssertNil(c.record.agent(session)?.owedNotice)
+        rig.host.conversations = [:]
+        rig.host.untellable = []
+        await c.tellOwed()
+        XCTAssertEqual(rig.host.told.count, 0)
+    }
+
+    func testTheConversationIsSavedWithTheNotice() async throws {
+        let rig = SwarmRig()
+        let (c, session) = await owing(rig)
+        rig.store.save([c.record])
+        rig.host.untellable = []
+        rig.host.conversations[session] = UUID()
+        let again = rig.controller(try XCTUnwrap(rig.store.restore().first))
+        await again.tellOwed()
+        XCTAssertEqual(rig.host.told.count, 0)
+    }
+
     func testAStoppedSwarmOwesNothing() async {
         let rig = SwarmRig()
         let (c, session) = await owing(rig)

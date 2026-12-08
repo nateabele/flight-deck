@@ -135,6 +135,7 @@ final class SwarmUnpromptedAgentTests: XCTestCase {
     func testAnAgentNothingIsKnownOfIsReset() async throws {
         let (rig, c) = failing(.conflict)
         await ticks(1, rig, c)
+        rig.backend.claimResults = [:] // a claim that fails again resets nobody
         _ = try await relaunch(rig, c.record) { file in
             var swarms = file["swarms"] as? [[String: Any]] ?? []
             var agents = swarms[0]["agents"] as? [[String: Any]] ?? []

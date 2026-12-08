@@ -565,7 +565,8 @@ private final class WeakSwarmHost: SwarmHost {
     func agentProcessEnded(_ id: UUID) -> Bool { host?.agentProcessEnded(id) ?? false }
     func canReach(_ id: UUID) -> Bool { host?.canReach(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
-    func canTell(_ id: UUID) -> Bool { host?.canTell(id) ?? false }
+    func canTell(_ id: UUID) async -> Bool { await host?.canTell(id) ?? false }
+    func conversation(_ id: UUID) -> UUID? { host?.conversation(id) }
     func tellAgent(_ id: UUID, _ text: String) async -> Bool { await host?.tellAgent(id, text) ?? false }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
