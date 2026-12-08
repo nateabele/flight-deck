@@ -396,7 +396,7 @@ private final class BootingSpawner: SwarmSpawner, SwarmAgentLauncher {
         if case .success = sent { prompted(session, prompt) }
         return sent
     }
-    func resetContext(_ session: UUID) async -> Bool { await inner.resetContext(session) }
+    func resetContext(_ session: UUID) async -> ResetOutcome { await inner.resetContext(session) }
     func spawn(task: TaskRef, block: ExecutionBlock, lease: AccountLease?, firstPrompt: String) async -> Result<SessionRef, SpawnError> {
         await ContractSpawn.run(
             create: {
