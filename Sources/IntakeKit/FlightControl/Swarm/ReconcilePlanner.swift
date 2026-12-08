@@ -16,15 +16,17 @@ public struct ReconcileSwarm: Equatable, Sendable {
     /// Task → the controller's reason it waits (a cap, a full pool).
     public var waiting: [String: String]
     public var unroutable: [String: String]
+    /// Why it can start nothing more, when every slot is in use.
+    public var full: String?
 
     public init(id: UUID, intake: UUID?, state: SwarmState, stopCause: SwarmStopCause? = nil,
                 banner: String? = nil, members: [String] = [], waitingOn: [String] = [],
                 working: [String: String] = [:], starting: Set<String> = [],
-                waiting: [String: String] = [:], unroutable: [String: String] = [:]) {
+                waiting: [String: String] = [:], unroutable: [String: String] = [:], full: String? = nil) {
         self.id = id; self.intake = intake; self.state = state; self.stopCause = stopCause
         self.banner = banner; self.members = members; self.waitingOn = waitingOn
         self.working = working; self.starting = starting; self.waiting = waiting
-        self.unroutable = unroutable
+        self.unroutable = unroutable; self.full = full
     }
 }
 
@@ -151,7 +153,7 @@ public enum ReconcilePlanner {
                 let why1 = whyFor(id, graph: graph, live: live, noSwarmReason: noSwarmReason,
                                   working: working, starting: starting)
                 why[id] = why1
-                if why1.countsAsUnstaffed { own.insert(id) }
+                if why1.countsAsUnstaffed, live?.full == nil { own.insert(id) }
             }
             unstaffed[intake.id] = own
         }
@@ -207,6 +209,7 @@ public enum ReconcilePlanner {
             if live.state == .idle && ready { return .swarmIdle }
             if let reason = live.waiting[id] { return .waiting(reason) }
             if let reason = live.unroutable[id] { return .unroutable(reason) }
+            if let reason = live.full, ready { return .waiting(reason) }
         }
         return ready ? .unstaffed : .waiting("status is \(bead.status)")
     }

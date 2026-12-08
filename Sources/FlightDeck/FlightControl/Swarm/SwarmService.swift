@@ -255,12 +255,15 @@ final class SwarmService: ObservableObject {
             }
             // Another try at a claim that failed is not a start yet.
             starting.subtract(record.claimFailures.keys)
+            // Asked here, not noted by the controller, which reads nothing while every slot is in use.
+            let isFull = (controllers[record.id]?.freeSlots ?? record.cap - record.activeCount) <= 0
             return ReconcileSwarm(
                 id: record.id, intake: record.intake, state: record.state, stopCause: record.stopCause,
                 banner: record.banner, members: record.filter.intakeTasks ?? [], waitingOn: record.waitingOn,
                 working: working, starting: starting,
                 waiting: Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first },
-                unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first })
+                unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first },
+                full: isFull ? "the swarm is at its cap of \(record.cap) agent\(record.cap == 1 ? "" : "s")" : nil)
         }
     }
 

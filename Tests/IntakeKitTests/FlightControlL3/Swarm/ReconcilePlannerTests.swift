@@ -97,6 +97,24 @@ final class ReconcilePlannerTests: XCTestCase {
         XCTAssertEqual(plan(g, [swarm(.running)]).unstaffed[a], ["a1"])
     }
 
+    /// Every agent it may run is at work, so what is ready waits its turn.
+    func testReadyWorkInAFullSwarmIsNotUnstaffed() {
+        let g = graph([bead("a1", "in_progress"), bead("a2"), bead("a3"), bead("a4")], [("a4", "a1")])
+        let ints = intakes(["a": "a1", "b": "a2", "c": "a3", "d": "a4"])
+        func swarm(_ full: String?, _ state: SwarmState = .running) -> ReconcileSwarm {
+            ReconcileSwarm(id: s, intake: a, state: state, members: ["a1", "a2", "a3", "a4"], working: ["a1": "ann"],
+                           unroutable: ["a3": "no execution block"], full: full)
+        }
+        let full = plan(g, [swarm("its cap is reached")], ints)
+        XCTAssertEqual(full.unstaffed[a], [])
+        XCTAssertEqual(full.why["a1"], .running(agent: "ann"))
+        XCTAssertEqual(full.why["a2"], .waiting("its cap is reached"))
+        XCTAssertEqual(full.why["a3"], .unroutable("no execution block"), "what is wrong with it is still said")
+        XCTAssertEqual(full.why["a4"], .waitingOnTask(id: "a1", title: "a1"))
+        XCTAssertEqual(plan(g, [swarm(nil)], ints).unstaffed[a], ["a2", "a3"], "a slot is free")
+        XCTAssertEqual(plan(g, [swarm("its cap is reached", .paused)], ints).why["a2"], .swarmPaused(byHand: true, banner: nil))
+    }
+
     func testWorkingStartingClosedAndHeldOutsideReasons() {
         let g = graph([bead("a1"), bead("a2"), bead("a3", "in_progress"), bead("a4", "closed")])
         var sw = swarm(.running, members: ["a1", "a2", "a3"])
