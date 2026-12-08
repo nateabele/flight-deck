@@ -42,6 +42,32 @@ final class SwarmControllerReuseTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(rig.log.index(of: "wake")), try XCTUnwrap(rig.log.index(of: "reset BlueLake")))
     }
 
+    /// Waking a frozen tab lights the display, for a reset that could never be done.
+    func testAnAgentThatCannotBeResetIsNotWoken() async {
+        for failedBefore in [false, true] {
+            let rig = SwarmRig()
+            rig.leases("codex-subs", 2)
+            let a = rig.agent("BlueLake")
+            rig.launcher.cannotReset = [a.session]
+            rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+            var record = rig.record(cap: 1, agents: [a])
+            if failedBefore { record.claimFailures["fx-1"] = ClaimFailure(reason: "r", revision: nil, wait: 60, until: rig.now) }
+            let c = rig.controller(record)
+            await rig.run(c)
+            XCTAssertEqual(rig.host.woken, [], "failed before: \(failedBefore)")
+            XCTAssertEqual(rig.launcher.resets, [], "failed before: \(failedBefore)")
+            XCTAssertEqual(c.record.agent(a.session)?.marker, "replaced")
+            XCTAssertEqual(rig.launcher.delivered.map(\.session).count, 1, "a fresh agent has the task")
+            XCTAssertFalse(rig.launcher.delivered.contains { $0.session == a.session })
+        }
+    }
+
+    func testWhichAgentsCanBeReset() throws {
+        let store = SessionStore(provider: nil, persistence: nil)
+        let can = AgentID.allCases.filter { store.routingCapabilities.capabilities(for: $0)?.resetsContext == true }
+        XCTAssertEqual(can, [.claude, .gemini])
+    }
+
     func testADifferentConfigIsNotReused() async {
         let rig = SwarmRig()
         rig.leases("codex-subs", 1)

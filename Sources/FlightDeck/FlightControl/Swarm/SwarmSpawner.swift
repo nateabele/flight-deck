@@ -27,6 +27,8 @@ protocol SwarmAgentLauncher: AnyObject {
     func createAgent(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async -> Result<SessionRef, SpawnError>
     /// Types `prompt` once the tab has a composer. `.composerTimeout` after `SwarmTiming.composerTimeout`.
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError>
+    /// False when the tab's kind of agent can never be reset.
+    func canReset(_ session: UUID) -> Bool
     func resetContext(_ session: UUID) async -> ResetOutcome
 }
 
@@ -163,6 +165,10 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
 
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError> {
         await delivery.deliver(prompt, to: session)
+    }
+
+    func canReset(_ id: UUID) -> Bool {
+        lookupSession(id).flatMap { registry.capabilities(for: $0.agent) }?.resetsContext ?? true
     }
 
     func resetContext(_ id: UUID) async -> ResetOutcome {

@@ -184,6 +184,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
         if let error = deliverFailures[session] { return .failure(error) }
         return .success(())
     }
+    func canReset(_ session: UUID) -> Bool { !cannotReset.contains(session) }
     func resetContext(_ session: UUID) async -> ResetOutcome {
         resets.append(session); log.add("reset \(name(session))")
         onReset?()

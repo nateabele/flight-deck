@@ -713,8 +713,12 @@ final class SwarmController {
         // This claim has failed before, and is tried again for hours. Waking a frozen tab lights the
         // display, and a reset ends whatever a person is doing in it: neither until the claim is good.
         if record.claimFailures[task.id] != nil { return await claimAndPrompt(task, session: session, resetting: true) }
-        deps.host.wakeIfAsleep(session)
-        let reset = await deps.launcher.resetContext(session)
+        // Nor for a reset that cannot be done at all.
+        var reset = ResetOutcome.unsupported
+        if deps.launcher.canReset(session) {
+            deps.host.wakeIfAsleep(session)
+            reset = await deps.launcher.resetContext(session)
+        }
         guard reset == .done else {
             // ...or while the reset ran: a retired agent stays retired.
             if isLive(session) { exclude(session, marker: reset.marker) }
@@ -823,8 +827,11 @@ final class SwarmController {
             return
         }
         if resetting {
-            deps.host.wakeIfAsleep(session)
-            let reset = await resetInTime(session)
+            var reset = ResetOutcome.unsupported
+            if deps.launcher.canReset(session) {
+                deps.host.wakeIfAsleep(session)
+                reset = await resetInTime(session)
+            }
             // One that was retired meanwhile gives the task back below.
             if reset != .done, isLive(session) { return await notReset(agent, holding: task, marker: reset.marker) }
         }
