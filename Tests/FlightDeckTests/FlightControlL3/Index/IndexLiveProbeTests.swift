@@ -13,6 +13,8 @@ final class IndexLiveProbeTests: XCTestCase {
         guard env["INDEX_LIVE"] == "1" || env["TEST_RUNNER_INDEX_LIVE"] == "1" else {
             throw XCTSkip("set INDEX_LIVE=1 to run; it spends real tokens")
         }
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
         // A data file, so the probe tests the pipeline rather than one site's page layout.
         let source = try XCTUnwrap(IndexSourceRegistry.initial.first { $0.id == "aider-polyglot" })
         let work = IndexFixtures.scratch()

@@ -73,6 +73,11 @@ struct SystemHeadlessRunner: HeadlessRunner {
     private let runner = SystemCommandRunner()
     var sandbox: AgentSandbox = .system
 
+    /// Many tests build a service that has one of these, and it ran the user's own agents.
+    private func checkMayRun() throws {
+        if CodexTestGuard.isBlocking { throw AgentLaunchError.prepareFailed("a test may not start a real agent") }
+    }
+
     func run(
         _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
         cwd: URL
@@ -91,6 +96,7 @@ struct SystemHeadlessRunner: HeadlessRunner {
         _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
         cwd: URL, account: AgentAccountRef?, onStdout: (@Sendable (Data) -> Void)?
     ) async throws -> (stdout: Data, stderr: String, exitCode: Int32) {
+        try checkMayRun()
         // The login shell's PATH, appended: a Finder-launched app has launchd's bare PATH,
         // which contains neither `~/.local/bin` (codex, claude) nor `/opt/homebrew/bin` — see
         // `LoginShellPath`. `/usr/bin/env` alone would report "no such file" for both.
@@ -106,6 +112,7 @@ struct SystemHeadlessRunner: HeadlessRunner {
         _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
         cwd: URL, account: AgentAccountRef?, confinement: AgentSandboxPolicy, onStdout: (@Sendable (Data) -> Void)?
     ) async throws -> (stdout: Data, stderr: String, exitCode: Int32) {
+        try checkMayRun()
         // With no caller value the control socket reads a process as the unscoped human; a
         // triage agent gets the value it refuses as invalid, as round seats and thread agents do.
         var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)

@@ -352,6 +352,21 @@ final class ClaudeModelProcessTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cwd), "the temporary directory is removed")
     }
 
+    /// The stand-in is the first `claude` on the PATH, so nothing real runs whatever this does.
+    func testATestThatDidNotAskListsNothing() throws {
+        let before = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        setenv("PATH", dir.appendingPathComponent("bin").path + ":" + before, 1)
+        defer { setenv("PATH", before, 1) }
+        let account = ModelListTargets.Account(agent: .claude, choice: nil, home: dir.appendingPathComponent("home"), bound: true)
+        XCTAssertNil(ClaudeModelProcess.run(account, nil))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("seen-") }, [])
+
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
+        XCTAssertNotNil(ClaudeModelProcess.run(account, nil))
+        _ = try seen()
+    }
+
     func testTheBuiltInHomeIsNotBoundAndAMissingClaudeIsNil() throws {
         let builtIn = ModelListTargets.Account(agent: .claude, choice: nil, home: dir.appendingPathComponent("home"), bound: false)
         _ = ClaudeModelProcess.run(builtIn, nil, path: dir.appendingPathComponent("bin").path, base: ["PATH": "/usr/bin:/bin"])

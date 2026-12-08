@@ -7,8 +7,9 @@ enum CodexTestGuard {
     /// For the tests that are about the real codex, or another real agent, and run only when asked for.
     nonisolated(unsafe) static var testsMayStartCodex = false
 
-    /// A test process that has not opted in. `SignInProbe.system` asks too: many tests build an
-    /// `IntakeService` without a probe of their own, and it ran the user's grok, agy and opencode.
+    /// A test process that has not opted in. `SignInProbe.system`, `SystemHeadlessRunner` and
+    /// `ClaudeModelProcess` ask too: many tests build an `IntakeService` without fakes for all of them,
+    /// and it ran the user's own agents.
     static var isBlocking: Bool { NSClassFromString("XCTestCase") != nil && !testsMayStartCodex }
 
     /// Throws in a test process that has not opted in.

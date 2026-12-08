@@ -1266,6 +1266,30 @@ final class IntakeServiceTests: XCTestCase {
 }
 
 final class SystemHeadlessRunnerTests: XCTestCase {
+    override func setUp() { CodexTestGuard.testsMayStartCodex = true }
+    override func tearDown() { CodexTestGuard.testsMayStartCodex = false }
+
+    /// A store or a service that a test builds has one of these unless the test gives it another: the
+    /// title writer and triage ran the user's own agents.
+    func testATestThatDidNotAskStartsNothing() async throws {
+        CodexTestGuard.testsMayStartCodex = false
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fd-headless-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var runner = SystemHeadlessRunner()
+        runner.sandbox = AgentSandbox()
+        let command = (executable: "touch", arguments: ["ran"], unsetEnvironment: [String]())
+        var refused = 0
+        do { _ = try await runner.run(command, cwd: root) } catch { refused += 1 }
+        do { _ = try await runner.run(command, cwd: root, onStdout: nil) } catch { refused += 1 }
+        do { _ = try await runner.run(command, cwd: root, account: nil, onStdout: nil) } catch { refused += 1 }
+        do {
+            _ = try await runner.run(command, cwd: root, account: nil, confinement: AgentSandboxPolicy(readable: [root]), onStdout: nil)
+        } catch { refused += 1 }
+        XCTAssertEqual(refused, 4)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("ran").path))
+    }
+
     /// Stream C: a confined triage turn runs inside the agent sandbox — a stand-in shell reads
     /// the project but not a file beside it — and carries the fail-closed caller thread agents
     /// carry, never none (none reads as the unscoped human on the control socket).
