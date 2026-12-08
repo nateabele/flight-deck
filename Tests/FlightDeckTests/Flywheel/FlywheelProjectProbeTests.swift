@@ -1,76 +1,109 @@
+import IntakeKit
 import XCTest
 @testable import FlightDeck
 
 final class FlywheelProjectProbeTests: XCTestCase {
-    private var made: [URL] = []
-    override func tearDown() { made.forEach { try? FileManager.default.removeItem(at: $0) }; made = [] }
-
-    private func tempRepo(_ build: (URL) throws -> Void) rethrows -> URL {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("fw-probe-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        made.append(dir); try build(dir); return dir
+    private struct NoRunner: FlywheelProcessRunner {
+        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) { ("", 0) }
     }
-    private func mkdir(_ url: URL) throws {
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    private var made: [HookRig] = []
+    override func tearDown() { made.forEach { $0.cleanUp() }; made = [] }
+
+    private func rig(tasks: Bool = true) throws -> HookRig {
+        let r = try HookRig()
+        made.append(r)
+        if tasks { try FileManager.default.createDirectory(at: r.repo.appendingPathComponent(".beads"), withIntermediateDirectories: true) }
+        return r
+    }
+    private func status(_ r: HookRig) async -> FlywheelStatus {
+        await FlywheelProjectProbe.status(of: r.repo, hooks: { r.hooks(at: $0) })
+    }
+    private func enable(_ r: HookRig) async throws {
+        _ = try await r.setup(NoRunner()).enable(repo: r.repo)
     }
 
-    func testNoMarkers() throws {
-        let s = FlywheelProjectProbe.status(of: try tempRepo { _ in })
+    func testAPlainProjectRunsNoGit() async throws {
+        let r = try rig(tasks: false)
+        var asked = 0
+        let s = await FlywheelProjectProbe.status(of: r.repo, hooks: { asked += 1; return r.hooks(at: $0) })
         XCTAssertFalse(s.isFlywheelProject)
+        XCTAssertFalse(s.needsSetup)
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testAYamlAloneIsNotAFlightControlProject() async throws {
+        let r = try rig(tasks: false)
+        try r.write(".agent-mail.yaml", "project: x\n")
+        let s = await status(r)
+        XCTAssertFalse(s.isFlywheelProject)
+        XCTAssertFalse(FlywheelProjectProbe.withoutHooks(of: r.repo).isFlywheelProject)
+    }
+
+    func testAProjectWithTasksNeedsSetup() async throws {
+        let s = await status(try rig())
+        XCTAssertEqual(s, FlywheelStatus(hasBeads: true, guardInstalled: false, beadsSyncHooksInstalled: false))
+        XCTAssertTrue(s.needsSetup)
+        XCTAssertEqual(s.missing, ["commit guard", "task sync hook"])
+    }
+
+    func testAProjectThatIsSetUp() async throws {
+        let r = try rig()
+        try await enable(r)
+        let s = await status(r)
+        XCTAssertEqual(s, FlywheelStatus(hasBeads: true, guardInstalled: true, beadsSyncHooksInstalled: true))
         XCTAssertFalse(s.needsSetup)
     }
 
-    func testBeadsAndAgentMailDetectedNeedsSetup() throws {
-        let repo = try tempRepo { dir in
-            try mkdir(dir.appendingPathComponent(".beads"))
-            try Data().write(to: dir.appendingPathComponent(".agent-mail.yaml"))
-        }
-        let s = FlywheelProjectProbe.status(of: repo)
-        XCTAssertTrue(s.hasBeads); XCTAssertTrue(s.hasAgentMailMarker)
-        XCTAssertTrue(s.isFlywheelProject)
-        XCTAssertFalse(s.guardInstalled); XCTAssertFalse(s.beadsSyncHooksInstalled)
-        XCTAssertTrue(s.needsSetup)
-    }
-
-    func testGuardAndSyncDetectedViaHookContents() throws {
-        let repo = try tempRepo { dir in
-            try mkdir(dir.appendingPathComponent(".beads"))
-            let hooks = dir.appendingPathComponent(".git/hooks")
-            try mkdir(hooks)
-            try "run hooks.d/pre-commit/50-agent-mail.py\n"
-                .write(to: hooks.appendingPathComponent("pre-commit"), atomically: true, encoding: .utf8)
-            let hooksD = hooks.appendingPathComponent("hooks.d/pre-commit")
-            try mkdir(hooksD)
-            try "#!/bin/sh\nbr sync --flush-only\ngit add -A .beads\n"
-                .write(to: hooksD.appendingPathComponent("60-beads-sync.sh"), atomically: true, encoding: .utf8)
-        }
-        let s = FlywheelProjectProbe.status(of: repo)
+    /// Its own hooks keep their folder, so task sync is left out: it must not be asked for.
+    func testADispatchedProjectIsSetUpWithoutTaskSync() async throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        let before = await status(r)
+        XCTAssertEqual(before.missing, ["commit guard"])
+        XCTAssertTrue(before.needsSetup)
+        try await enable(r)
+        let s = await status(r)
         XCTAssertTrue(s.guardInstalled)
-        XCTAssertTrue(s.beadsSyncHooksInstalled)
-        XCTAssertFalse(s.needsSetup) // fully set up
+        XCTAssertFalse(s.beadsSyncHooksInstalled)
+        XCTAssertEqual(s.missing, [])
+        XCTAssertFalse(s.needsSetup)
     }
 
-    func testBeadsSyncHooksDirAbsentIsNotInstalled() throws {
-        let repo = try tempRepo { dir in
-            try mkdir(dir.appendingPathComponent(".beads"))
-            try mkdir(dir.appendingPathComponent(".git/hooks"))
-        }
-        XCTAssertFalse(FlywheelProjectProbe.status(of: repo).beadsSyncHooksInstalled)
+    /// What counts is what git runs, not what is in `.git/hooks`.
+    func testTheProbeFollowsHooksPath() async throws {
+        let r = try rig()
+        try await enable(r)
+        try r.script(r.treeHooks.appendingPathComponent("pre-commit"), HookRig.scan)
+        try r.git("config", "core.hooksPath", ".githooks")
+        let elsewhere = await status(r)
+        XCTAssertFalse(elsewhere.guardInstalled)
+        XCTAssertTrue(elsewhere.needsSetup)
+        try await enable(r)
+        let dispatched = await status(r)
+        XCTAssertTrue(dispatched.guardInstalled)
     }
 
-    func testBeadsSyncHooksDirEmptyIsNotInstalled() throws {
-        let repo = try tempRepo { dir in
-            try mkdir(dir.appendingPathComponent(".beads"))
-            try mkdir(dir.appendingPathComponent(".git/hooks/hooks.d/pre-commit"))
-        }
-        XCTAssertFalse(FlywheelProjectProbe.status(of: repo).beadsSyncHooksInstalled)
+    /// The project is a folder inside the repository.
+    func testAProjectBelowTheTopOfItsRepository() async throws {
+        let r = try rig(tasks: false)
+        let project = r.repo.appendingPathComponent("part")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent(".beads"), withIntermediateDirectories: true)
+        try await enable(r)
+        let s = await FlywheelProjectProbe.status(of: project, hooks: { r.hooks(at: $0) })
+        XCTAssertTrue(s.guardInstalled)
     }
 
-    func testBeadsFileNotDirIsNotBeads() throws {
-        let repo = try tempRepo { dir in
-            try Data().write(to: dir.appendingPathComponent(".beads")) // a FILE, not a dir
-        }
-        XCTAssertFalse(FlywheelProjectProbe.status(of: repo).hasBeads)
+    func testATasksFileIsNotATaskWorkspace() async throws {
+        let r = try rig(tasks: false)
+        try r.write(".beads", "")
+        let s = await status(r)
+        XCTAssertFalse(s.hasBeads)
+    }
+
+    func testWithoutItsHooksAProjectReadsAsNotSetUp() async throws {
+        let r = try rig()
+        try await enable(r)
+        XCTAssertEqual(FlywheelProjectProbe.withoutHooks(of: r.repo),
+                       FlywheelStatus(hasBeads: true, guardInstalled: false, beadsSyncHooksInstalled: false))
     }
 }

@@ -201,12 +201,8 @@ final class IntakeLifecycleServiceTests: XCTestCase {
 /// write, by the same store methods.
 @MainActor
 final class FlightControlToggleWireTests: XCTestCase {
-    private final class Runner: FlywheelProcessRunner, @unchecked Sendable {
-        let exitCode: Int32
-        init(exitCode: Int32) { self.exitCode = exitCode }
-        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-            ("", exitCode)
-        }
+    private struct Runner: FlywheelProcessRunner {
+        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) { ("", 0) }
     }
 
     private final class SpyReporter: AgentLaunchFailureReporting {
@@ -216,26 +212,23 @@ final class FlightControlToggleWireTests: XCTestCase {
 
     private var harness: FleetTestHarness!
     private var client: FleetClient!
-    private var repo: URL!
-    private var intakes: URL!
+    private var rig: HookRig!
+    private var repo: URL { rig.repo }
+    private var intakes: URL { rig.root.appendingPathComponent("intakes", isDirectory: true) }
 
-    override func setUp() {
-        super.setUp()
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("FlightControlToggle-\(UUID())", isDirectory: true)
-        repo = base.appendingPathComponent("repo", isDirectory: true)
-        intakes = base.appendingPathComponent("intakes", isDirectory: true)
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        rig = try HookRig()
         // `.beads` makes it a flywheel project, so on is the hook install and not the bootstrap.
-        for sub in [".git/hooks", ".beads"] {
-            try? FileManager.default.createDirectory(at: repo.appendingPathComponent(sub), withIntermediateDirectories: true)
-        }
-        try? FileManager.default.createDirectory(at: intakes, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".beads"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: intakes, withIntermediateDirectories: true)
     }
 
     override func tearDown() {
         client?.disconnect()
         client = nil
         harness = nil
-        try? FileManager.default.removeItem(at: repo.deletingLastPathComponent())
+        rig.cleanUp()
         super.tearDown()
     }
 
@@ -269,10 +262,10 @@ final class FlightControlToggleWireTests: XCTestCase {
         return try XCTUnwrap(reply)
     }
 
-    private func makeStore(setupExit: Int32 = 0) -> (SessionStore, PreferencesStore, SpyReporter) {
+    private func makeStore() -> (SessionStore, PreferencesStore, SpyReporter) {
         let prefs = PreferencesStore(persistence: PreferencesStoreTests.MemoryPersistence())
         let store = SessionStore(provider: nil, persistence: SessionPersistenceTests.FakePersistence(), preferences: prefs,
-                                 flywheelSetup: FlywheelSetup(runner: Runner(exitCode: setupExit), amPath: "am"),
+                                 flywheelSetup: rig.setup(Runner()),
                                  intakesRoot: intakes)
         let reporter = SpyReporter()
         store.launchFailureReporter = reporter
@@ -307,14 +300,15 @@ final class FlightControlToggleWireTests: XCTestCase {
     }
 
     func testAFailedSetupAnswersWithItsWordsAndLeavesItOffWithoutAnAlert() async throws {
-        let (store, prefs, reporter) = makeStore(setupExit: 1)
+        try rig.refuseHooks()
+        let (store, prefs, reporter) = makeStore()
         harness = FleetTestHarness(store: store)
         try await harness.start()
 
         let reply = try await send(.setFlightControl(project: store.repos[0].id, enabled: true))
         guard case .err(_, let code, let message) = reply else { return XCTFail("\(reply)") }
         XCTAssertEqual(code, "flight_control_setup_failed")
-        XCTAssertFalse((message ?? "").isEmpty)
+        XCTAssertEqual(message, HookRig.refusal)
         XCTAssertFalse(enabled(prefs, store))
         XCTAssertTrue(reporter.reported.isEmpty, "the caller is told; no alert on the Mac")
     }

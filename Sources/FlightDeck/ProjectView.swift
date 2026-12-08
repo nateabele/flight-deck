@@ -114,7 +114,7 @@ struct ProjectView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("project-view")
-        .onAppear { probeFlywheelStatusIfNeeded() }
+        .task(id: isFlywheelEnabled) { await probeFlywheelStatus() }
         .onChange(of: intent) { _, text in intakeService.setDraft(text, inProject: projectPath) }
         .onChange(of: composerExpanded) { _, expanded in intakeService.setComposerExpanded(expanded, inProject: projectPath) }
         .alert(confirmationTitle, isPresented: Binding(
@@ -207,13 +207,12 @@ struct ProjectView: View {
         .accessibilityIdentifier("project-flywheel-disabled")
     }
 
-    /// Runs the FileManager-backed probe at most once per view mount — see
-    /// `ProjectHeaderRow.probeFlywheelStatusIfNeeded`'s doc comment for the render-cost this
-    /// avoids; this view's `body` isn't read from a `.contextMenu` closure, but memoizing it
-    /// the same way keeps a resize/selection-change re-render from re-statting the repo.
-    private func probeFlywheelStatusIfNeeded() {
-        guard probedFlywheelStatus == nil, store.flywheelSuggestion(for: repo.url) == nil else { return }
-        probedFlywheelStatus = FlywheelProjectProbe.status(of: repo.url)
+    /// Reads the project's hooks, off the main actor, for the dialog's list of what it will
+    /// install: see `ProjectHeaderRow.probeFlywheelStatus`.
+    private func probeFlywheelStatus() async {
+        guard !isFlywheelEnabled else { return }
+        let status = await FlywheelProjectProbe.status(of: repo.url)
+        if !Task.isCancelled { probedFlywheelStatus = status }
     }
 
     /// The Intakes column over the detail pane, rather than beside it in an `HSplitView`: the

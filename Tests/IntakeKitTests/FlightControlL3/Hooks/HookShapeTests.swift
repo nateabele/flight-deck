@@ -384,7 +384,7 @@ final class HookShapeTests: XCTestCase {
             XCTAssertThrowsError(try r.apply(mode)) { XCTAssertEqual($0 as? HookError, .worktreeHooksPath) }
         }
         XCTAssertEqual(try r.plan(.install).lines, [HookError.worktreeHooksPath.localizedDescription], "the dry run says why")
-        XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: false, beadsSyncInstalled: false, agentMailInstalled: false))
+        XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: false, beadsSyncInstalled: false, agentMailInstalled: false, inPlace: false))
     }
 
     func testAFolderThatIsNotARepositoryIsRefused() throws {
@@ -613,10 +613,23 @@ final class HookShapeTests: XCTestCase {
     func testStatus() throws {
         for shape in HookRig.Shape.allCases {
             let r = try rig(shape)
-            XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: false, beadsSyncInstalled: shape != .a, agentMailInstalled: true))
+            // Not in place: the rig's runner is not one that Flight Deck knows.
+            XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: false, beadsSyncInstalled: shape != .a, agentMailInstalled: true, inPlace: false))
             try r.apply(.cutover)
-            XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: true, beadsSyncInstalled: shape != .a, agentMailInstalled: false))
+            XCTAssertEqual(r.hooks().status(), HookStatus(guardInstalled: true, beadsSyncInstalled: shape != .a, agentMailInstalled: false, inPlace: shape != .a))
         }
+    }
+
+    func testStatusSaysWhetherTheRunnerGoesInTheRepositorysOwnFolder() throws {
+        let r = try rig()
+        XCTAssertTrue(r.hooks().status().inPlace, "before it is there")
+        try r.apply(.install)
+        XCTAssertTrue(r.hooks().status().inPlace)
+        let own = try rig()
+        try own.script(own.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        XCTAssertFalse(own.hooks().status().inPlace)
+        try own.apply(.install)
+        XCTAssertFalse(own.hooks().status().inPlace)
     }
 
     // MARK: The scripts

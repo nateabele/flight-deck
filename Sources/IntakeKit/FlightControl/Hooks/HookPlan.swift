@@ -175,7 +175,7 @@ struct Planner {
 
     /// Flight Deck's runner goes in the hooks folder only where nothing of the user's is in its way.
     /// A hook of the user's is never renamed: it may read its own name, or run `.orig` itself.
-    private var inPlace: Bool {
+    var inPlace: Bool {
         guard f.hooksPath == nil, !f.ours, !f.outside, f.tracked.isEmpty,
               f.linkedFolders.isDisjoint(with: ["hooks.d", "hooks.d/pre-commit"]) else { return false }
         let orig = now["pre-commit.orig"]

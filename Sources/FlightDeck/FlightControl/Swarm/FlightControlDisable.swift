@@ -45,35 +45,35 @@ struct FlightControlRepoRemoval {
     /// Probed: `br agents --remove` exists (it backs up to AGENTS.md.bak, which `remove` deletes
     /// when it was not there before). The string surgery below is the fallback when it exits non-zero.
     static let brAgentsRemoveArgs: [String]? = ["agents", "--remove", "--force"]
-    /// Probed: `am guard uninstall <REPO>` exists.
-    static let guardUninstallArgs: [String]? = ["guard", "uninstall"]
 
     let runner: FlywheelProcessRunner
-    var amPath = "am"
     var brPath = "br"
+    var hooks: (URL) -> RepoHooks = RepoHooks.init(project:)
 
-    func plannedChanges(repo: URL) -> [String] {
+    /// Runs git, off the main actor.
+    func plannedChanges(repo: URL) async -> [String] {
+        let hooks = hooks(repo)
         var lines: [String] = []
-        if FlywheelProjectProbe.status(of: repo).guardInstalled {
-            lines.append(Self.guardUninstallArgs == nil
-                         ? "The Agent Mail commit guard stays: remove it by hand"
-                         : "Uninstall the Agent Mail commit guard")
+        do {
+            let hooks = try await offloaded { try HookRemoval(hooks) }
+            if hooks.removesGuard { lines.append("Uninstall the commit guard") }
+            if hooks.taskSync != nil { lines.append("Delete the task-sync commit hook") }
+        } catch {
+            return [error.localizedDescription]
         }
-        if hookIsOurs(repo) { lines.append("Delete the task-sync commit hook") }
         if agentsSectionRange(repo) != nil { lines.append("Remove the task-tracker section from AGENTS.md") }
         lines.append("Keep the task data in the repo")
         return lines
     }
 
+    /// The hooks first, so that if they cannot be changed nothing else is.
     @discardableResult
-    func remove(repo: URL) async -> [String] {
-        var done: [String] = []
-        if let args = Self.guardUninstallArgs, FlywheelProjectProbe.status(of: repo).guardInstalled,
-           (try? await runner.run(amPath, args + [repo.path], cwd: repo.path))?.exitCode == 0 {
-            done.append("guard")
-        }
-        if hookIsOurs(repo), (try? FileManager.default.removeItem(at: FlywheelSetup.beadsSyncHookPath(in: repo))) != nil {
-            done.append("hook")
+    func remove(repo: URL) async throws -> [String] {
+        let hooks = hooks(repo)
+        var done = try await offloaded { () -> [String] in
+            let removal = try HookRemoval(hooks)
+            _ = try hooks.apply(removal.plan, backup: removal.backup)
+            return (removal.removesGuard ? ["guard"] : []) + (removal.taskSync == nil ? [] : ["hook"])
         }
         if agentsSectionRange(repo) != nil {
             // `br agents --remove` backs AGENTS.md up to AGENTS.md.bak and leaves it in the
@@ -101,11 +101,6 @@ struct FlightControlRepoRemoval {
         return (try? text.write(to: agentsURL, atomically: true, encoding: .utf8)) != nil
     }
 
-    /// Only a hook still holding exactly what `enable` wrote is ours to delete.
-    private func hookIsOurs(_ repo: URL) -> Bool {
-        (try? String(contentsOf: FlywheelSetup.beadsSyncHookPath(in: repo), encoding: .utf8)) == FlywheelSetup.beadsSyncHookContents
-    }
-
     private func agentsSectionRange(_ repo: URL) -> Range<String.Index>? {
         guard let text = try? String(contentsOf: repo.appendingPathComponent("AGENTS.md"), encoding: .utf8),
               let start = text.range(of: Self.agentsSectionStart) else { return nil }
@@ -116,7 +111,37 @@ struct FlightControlRepoRemoval {
     }
 }
 
+/// What Remove does to a repository's hooks.
+private struct HookRemoval {
+    let plan: HookPlan
+    let removesGuard: Bool
+    /// The task sync hook, if it is Flight Deck's to delete.
+    let taskSync: URL?
+    let backup: URL
+
+    /// Runs git.
+    init(_ hooks: RepoHooks) throws {
+        let facts = try hooks.facts()
+        let url = FlywheelSetup.taskSyncHook(in: facts.hooksDir)
+        let name = String(url.path.dropFirst(facts.hooksDir.path.count + 1))
+        let file = facts.seen[url.path]
+        let isOurs = FlywheelSetup.taskSyncVersions.contains { Data($0.utf8) == file?.data } && file?.link == nil
+            && !facts.outside && !facts.tracked.contains(name) && !facts.linkedFolders.contains { name.hasPrefix($0 + "/") }
+        // Planned as if it were gone already: the runner stays for as long as it has a script to run.
+        var rest = facts
+        if isOurs { rest.files[name] = nil }
+        var plan = HookPlan.make(rest, mode: .remove)
+        removesGuard = !plan.changesNothing
+        if isOurs { plan.steps.insert(.delete(url, why: FlywheelSetup.taskSyncStep), at: 0) }
+        self.plan = plan
+        taskSync = isOurs ? url : nil
+        backup = FlywheelSetup.hookBackup(facts)
+    }
+}
+
 // In an extension, so the struct keeps its memberwise init.
 extension FlightControlRepoRemoval {
-    init(tools: FlywheelToolPaths) { self.init(runner: SystemFlywheelProcessRunner(), amPath: tools.am, brPath: tools.br) }
+    init(tools: FlywheelToolPaths, hooks: @escaping (URL) -> RepoHooks) {
+        self.init(runner: SystemFlywheelProcessRunner(), brPath: tools.br, hooks: hooks)
+    }
 }

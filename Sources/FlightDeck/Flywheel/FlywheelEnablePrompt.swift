@@ -12,16 +12,14 @@ enum FlywheelEnablement {
 }
 
 /// The probe formula both "make this project flywheel" entry points resolve before deciding
-/// which confirmation to raise: a project already carrying `.beads`/`.agent-mail.yaml` gets
-/// "Enable…" (just the hook install), a plain repo gets "Setup…" (bootstrap first). `cached`
-/// is whatever on-demand probe result the caller already has in hand — `ProjectHeaderRow`
-/// keeps its own memoized copy rather than routing it through here, since that memoization
-/// is about dodging a probe on every `.contextMenu` re-render, a cost this formula itself has
-/// no opinion on.
+/// which confirmation to raise: a project already carrying `.beads` gets "Enable…" (just the
+/// hook install), a plain repo gets "Setup…" (bootstrap first). `cached` is whatever probe result
+/// the caller already has in hand. Without one, the hooks read as not installed: reading them runs
+/// git, and this is the main actor.
 enum FlywheelEnableResolution {
     @MainActor
     static func status(for repo: URL, store: SessionStore, cached: FlywheelStatus?) -> FlywheelStatus {
-        store.flywheelSuggestion(for: repo) ?? cached ?? FlywheelProjectProbe.status(of: repo)
+        cached ?? store.flywheelSuggestion(for: repo) ?? FlywheelProjectProbe.withoutHooks(of: repo)
     }
 }
 
@@ -39,8 +37,8 @@ struct FlywheelEnableDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // Confirmation-gated: `enableFlywheel` shells out to `am guard install` and writes
-            // a git hook, so the user sees exactly what it is about to do before it runs.
+            // Confirmation-gated: `enableFlywheel` writes git hooks, so the user sees exactly
+            // what it is about to do before it runs.
             .confirmationDialog(
                 "Enable Flight Control for \"\(repo.displayName)\"?",
                 isPresented: $showingEnableConfirmation
@@ -51,8 +49,7 @@ struct FlywheelEnableDialogs: ViewModifier {
                 Text(setupStepsDescription)
             }
             // Same gating as above, for the plain-repo path: `setupFlywheel` additionally runs
-            // `br init`/`br agents --add`/`am projects discovery-init` before `enable`'s own
-            // steps, so the confirmation lists the bootstrap alongside the install.
+            // `br init`/`br agents --add` before `enable`'s own steps, so the confirmation lists the bootstrap alongside the install.
             .confirmationDialog(
                 "Set Up Flight Control for \"\(repo.displayName)\"?",
                 isPresented: $showingSetupConfirmation
@@ -68,20 +65,17 @@ struct FlywheelEnableDialogs: ViewModifier {
     /// same steps `FlywheelSetup.enable` will actually perform, since both consult the same
     /// `FlywheelStatus` shape.
     private var setupStepsDescription: String {
-        var steps: [String] = []
-        if !status.guardInstalled { steps.append("Agent Mail commit guard") }
-        if !status.beadsSyncHooksInstalled { steps.append("task sync hook") }
-        guard !steps.isEmpty else {
+        guard !status.missing.isEmpty else {
             return "Setup is already complete; this only marks the project as Flight Control–enabled."
         }
-        return "Will install: " + steps.joined(separator: ", ") + "."
+        return "Will install: " + status.missing.joined(separator: ", ") + "."
     }
 
     /// What the confirmation dialog tells the user `setupFlywheel` is about to run: the
     /// bootstrap `FlywheelSetup.initialize` performs on a plain repo, ahead of the same
     /// guard/hook install `setupStepsDescription` lists.
     private var initializeStepsDescription: String {
-        "Will initialize: task workspace, agent-mail marker, AGENTS.md. Will install: Agent Mail commit guard, task sync hook."
+        "Will initialize: task workspace, AGENTS.md. Will install: commit guard, task sync hook."
     }
 }
 

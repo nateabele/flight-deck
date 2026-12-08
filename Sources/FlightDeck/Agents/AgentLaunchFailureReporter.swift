@@ -51,7 +51,7 @@ struct NSAlertAgentLaunchFailureReporter: AgentLaunchFailureReporting {
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Could not start the session."
+        alert.messageText = if case .flightControl(let what, _) = error { what } else { "Could not start the session." }
         alert.informativeText = text
         alert.addButton(withTitle: "OK")
         // A sheet, not a modal run: the failure belongs to the window the user asked from,

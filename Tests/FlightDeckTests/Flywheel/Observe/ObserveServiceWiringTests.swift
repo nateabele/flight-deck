@@ -24,11 +24,8 @@ final class ObserveServiceWiringTests: XCTestCase {
     }
 
     /// `enableFlywheel(for:)`'s own setup step (`FlywheelSetup.enable`, guard/hook install)
-    /// runs BEFORE `startObserving` — the real runner's default `SessionStore()` would shell
-    /// to a real `am` and either hang or fail outside a flywheel-tooled environment, which
-    /// would make `startObserving` (and therefore every read this suite fakes) never run.
-    /// Mirrors `FlywheelEnableFlowTests.FakeRunner` so setup always succeeds silently,
-    /// isolating these tests to exercising the Observe wiring specifically.
+    /// runs BEFORE `startObserving`, so it must succeed for any read this suite fakes to run:
+    /// hence the real repository. The runner is for what else setup runs.
     private final class FakeRunner: FlywheelProcessRunner, @unchecked Sendable {
         var exitCode: Int32
         init(exitCode: Int32 = 0) { self.exitCode = exitCode }
@@ -40,25 +37,21 @@ final class ObserveServiceWiringTests: XCTestCase {
     private var reporter = SpyReporter()
     private var retainedProviders: [StubProvider] = []
     private var roots: [URL] = []
+    private var rig: HookRig!
 
+    override func setUpWithError() throws { rig = try HookRig() }
     override func tearDownWithError() throws {
+        rig.cleanUp()
         for root in roots { try? FileManager.default.removeItem(at: root) }
     }
 
-    /// Same convention `FlywheelEnableFlowTests.flywheelRepo()` uses — a directory that
-    /// really exists, with `.beads/`, so `enableFlywheel`/the probe treat it as a flywheel
+    /// A real repository with `.beads/`, so `enableFlywheel`/the probe treat it as a flywheel
     /// project.
     private func flywheelRepo() -> URL {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(
-            at: root.appendingPathComponent(".git/hooks"), withIntermediateDirectories: true
+            at: rig.repo.appendingPathComponent(".beads"), withIntermediateDirectories: true
         )
-        try? FileManager.default.createDirectory(
-            at: root.appendingPathComponent(".beads"), withIntermediateDirectories: true
-        )
-        roots.append(root)
-        return root
+        return rig.repo.standardizedFileURL
     }
 
     private func plainRepo() -> URL {
@@ -71,18 +64,13 @@ final class ObserveServiceWiringTests: XCTestCase {
 
     /// `reads` is always a `MultiRunner`-backed `FlywheelReadCommands` here — the seam this
     /// fix round added (`SessionStore`'s `flywheelObserveReads` init parameter) so a test can
-    /// assert on argv without a real `am`/`br` on PATH. `flywheelSetup` defaults to the local
-    /// `FakeRunner` (always exit 0) so `enableFlywheel(for:)`'s setup step never shells to a
-    /// real `am` — see `FakeRunner`'s doc comment.
-    private func makeStore(
-        reads: FlywheelReadCommands,
-        flywheelSetup: FlywheelSetup = FlywheelSetup(runner: FakeRunner(exitCode: 0), amPath: "am")
-    ) -> SessionStore {
+    /// assert on argv without a real `am`/`br` on PATH.
+    private func makeStore(reads: FlywheelReadCommands) -> SessionStore {
         let provider = StubProvider()
         retainedProviders.append(provider)
         let store = SessionStore(
             provider: provider, persistence: nil, preferences: PreferencesStore(persistence: nil),
-            flywheelSetup: flywheelSetup, flywheelObserveReads: reads
+            flywheelSetup: rig.setup(FakeRunner()), flywheelObserveReads: reads
         )
         store.launchFailureReporter = reporter
         let scratch = plainRepo()

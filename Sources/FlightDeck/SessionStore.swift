@@ -4587,7 +4587,7 @@ final class SessionStore: ObservableObject {
     }
 
     /// The cached probe result for `repo`, if `insertSession` found it to be a flywheel
-    /// project (`.beads`/`.agent-mail.yaml`) when it was added. `nil` for a project never
+    /// project (`.beads`) when it was added. Its hooks were not read. `nil` for a project never
     /// probed as one — including one enabled by hand via Settings, which this cache does not
     /// track since the opt-in menu item only needs to know what to *suggest*.
     func flywheelSuggestion(for repo: URL) -> FlywheelStatus? {
@@ -4611,11 +4611,7 @@ final class SessionStore: ObservableObject {
             startObserving(project: repo.path)
             return nil
         } catch {
-            // `FlywheelError.guardInstall` (the only error `FlywheelSetup.enable` throws) is
-            // already handled by `launchError(from:)`'s generic `default` branch — see its own
-            // doc comment — so this reaches the user through the same reporter/alert every
-            // other tab-creation failure does, without a second error-surface for one method.
-            let failure = launchError(from: error)
+            let failure = AgentLaunchError.flightControl(what: "Could not turn on Flight Control.", why: error.localizedDescription)
             if reportingFailure { launchFailureReporter.report(failure) }
             return failure.errorDescription ?? "\(failure)"
         }
@@ -4641,12 +4637,19 @@ final class SessionStore: ObservableObject {
     }
 
     /// Spec §9 "Remove from repo…": undoes the guard, hook and AGENTS.md section; never `.beads`.
+    /// A failure is reported.
+    @discardableResult
     func removeFlightControl(from repo: URL) async -> [String] {
-        await FlightControlRepoRemoval(tools: flywheelTools).remove(repo: repo)
+        do {
+            return try await FlightControlRepoRemoval(tools: flywheelTools, hooks: flywheelSetup.hooks).remove(repo: repo)
+        } catch {
+            launchFailureReporter.report(.flightControl(what: "Could not remove Flight Control.", why: error.localizedDescription))
+            return []
+        }
     }
 
     /// The "Set Up Flight Control…" menu action's target — `enableFlywheel`'s sibling for a project
-    /// the probe found neither `.beads/` nor `.agent-mail.yaml` in. Bootstraps those markers
+    /// the probe found no `.beads/` in. Bootstraps it
     /// first (`FlywheelSetup.initialize`, which also runs `enable`'s own steps), then marks
     /// the project flywheel-enabled on success. Same failure handling as `enableFlywheel`:
     /// report and leave the flag unset — a repo that only got partway through `initialize`
@@ -4663,7 +4666,7 @@ final class SessionStore: ObservableObject {
             startObserving(project: repo.path)
             return nil
         } catch {
-            let failure = launchError(from: error)
+            let failure = AgentLaunchError.flightControl(what: "Could not set up Flight Control.", why: error.localizedDescription)
             if reportingFailure { launchFailureReporter.report(failure) }
             return failure.errorDescription ?? "\(failure)"
         }
@@ -5346,11 +5349,12 @@ final class SessionStore: ObservableObject {
         } else {
             repos.append(Repo(url: url))
             repoIndex = repos.count - 1
-            // Detected once, here at add-time, not on the spawn hot path: a repo whose
-            // `.beads`/`.agent-mail.yaml` marks it as a flywheel project gets cached so the
-            // opt-in menu item (`flywheelSuggestion(for:)`) can offer setup without re-probing
-            // the filesystem on every render.
-            let status = FlywheelProjectProbe.status(of: url)
+            // Detected once, here at add-time, not on the spawn hot path: a repo whose `.beads`
+            // marks it as a flywheel project gets cached so the opt-in menu item
+            // (`flywheelSuggestion(for:)`) can offer setup without re-probing the filesystem on
+            // every render. Without its hooks, which take git to read: this is the main actor, and
+            // a launch comes here once per project.
+            let status = FlywheelProjectProbe.withoutHooks(of: url)
             if status.isFlywheelProject {
                 flywheelSuggestions[Self.flywheelStandardizedKey(url.path)] = status
             }

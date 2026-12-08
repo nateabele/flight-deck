@@ -2,20 +2,19 @@ import Foundation
 
 /// What can go wrong while Flight Control is turned on for a project (`FlywheelSetup`).
 enum FlywheelError: Error, LocalizedError {
-    /// The guard install (part of `FlywheelSetup.enable`) exited non-zero. `output` is its
-    /// stdout, for surfacing to the user/logs.
-    case guardInstall(exitCode: Int32, output: String)
+    /// The project's git hooks must not be changed, or cannot be read. `why` is one or more sentences.
+    case hooksRefused(String)
     /// One of `FlywheelSetup.initialize`'s bootstrap steps exited non-zero before `enable` ever
     /// ran. `step` names which one, so a plain-repo "Set Up Flight Control…" failure reads as
     /// specifically as an already-flywheel project's `enable` failure does.
     case initializeStep(step: String, exitCode: Int32, output: String)
 
     /// The one path that surfaces this to the user, so a failure reads as one clean sentence
-    /// rather than `String(describing:)`'s `guardInstall(exitCode: 1, output: "...")`.
+    /// rather than `String(describing:)`'s `initializeStep(step: "br init", …)`.
     var errorDescription: String? {
         switch self {
-        case .guardInstall(let exitCode, let output):
-            "Agent Mail guard install failed (exit \(exitCode)): \(Self.firstLine(of: output))"
+        case .hooksRefused(let why):
+            "\(why) Nothing was changed."
         case .initializeStep(let step, let exitCode, let output):
             "Flight Control setup step `\(step)` failed (exit \(exitCode)): \(Self.firstLine(of: output))"
         }

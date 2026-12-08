@@ -139,23 +139,31 @@ public struct HookStatus: Equatable, Sendable {
     public var guardInstalled: Bool
     public var beadsSyncInstalled: Bool
     public var agentMailInstalled: Bool
-    public init(guardInstalled: Bool, beadsSyncInstalled: Bool, agentMailInstalled: Bool) {
+    /// Flight Deck's runner is, or would go, in the repository's own hooks folder. Only there can it
+    /// run a script of the app's.
+    public var inPlace: Bool
+    public init(guardInstalled: Bool, beadsSyncInstalled: Bool, agentMailInstalled: Bool, inPlace: Bool) {
         self.guardInstalled = guardInstalled
         self.beadsSyncInstalled = beadsSyncInstalled
         self.agentMailInstalled = agentMailInstalled
+        self.inPlace = inPlace
     }
 }
 
 extension RepoHooks {
     /// What runs in this repository now. All false when it cannot be read.
     public func status() -> HookStatus {
-        guard let f = try? facts() else {
-            return HookStatus(guardInstalled: false, beadsSyncInstalled: false, agentMailInstalled: false)
-        }
+        (try? facts()).map { HookStatus($0) }
+            ?? HookStatus(guardInstalled: false, beadsSyncInstalled: false, agentMailInstalled: false, inPlace: false)
+    }
+}
+
+extension HookStatus {
+    public init(_ f: HookFacts) {
         func installed(_ file: HookFacts.File?, _ data: Data) -> Bool { file.map { $0.link == nil && $0.canRun && $0.data == data } ?? false }
         func here(_ name: String) -> HookFacts.File? { f.seen[f.hooksDir.appendingPathComponent(name).path] }
         let runner = installed(here("pre-commit"), HookScripts.runner("pre-commit"))
-        return HookStatus(
+        self.init(
             guardInstalled: f.dispatching
                 ? installed(f.dispatcher[HookScripts.guardPath], HookScripts.commitGuard)
                     && installed(f.dispatcher["pre-commit"], HookScripts.dispatcher("pre-commit", original: f.passThrough))
@@ -165,6 +173,7 @@ extension RepoHooks {
                 && f.files.contains { $0.key.hasPrefix("hooks.d/pre-commit/") && f.canRun($0.key) && $0.value.range(of: Data("br sync".utf8)) != nil },
             agentMailInstalled: AgentMailHooks.hooks.contains {
                 f.files[AgentMailHooks.check($0)] != nil || f.files[$0].map(AgentMailHooks.looksLikeRunner) == true
-            })
+            },
+            inPlace: Planner(f, RetiredHooks.knownRunners).inPlace)
     }
 }

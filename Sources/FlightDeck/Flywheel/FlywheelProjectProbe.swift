@@ -1,68 +1,43 @@
 import Foundation
+import IntakeKit
 
-/// Whether a project directory is a flywheel project, and what one-time setup
-/// (Agent-Mail guard hook, beads-sync hook) it still needs.
+/// Whether a project directory is a flywheel project, and how much of its one-time setup (the
+/// commit guard, the task sync hook) is in place.
 struct FlywheelStatus: Equatable {
     var hasBeads: Bool
-    var hasAgentMailMarker: Bool
     var guardInstalled: Bool
     var beadsSyncHooksInstalled: Bool
+    /// False for a project whose own hooks keep their folder: task sync is left out there, and it is
+    /// set up without it.
+    var takesTaskSync = true
 
-    var isFlywheelProject: Bool { hasBeads || hasAgentMailMarker }
-    var needsSetup: Bool { isFlywheelProject && !(guardInstalled && beadsSyncHooksInstalled) }
+    var isFlywheelProject: Bool { hasBeads }
+    var needsSetup: Bool { isFlywheelProject && !missing.isEmpty }
+    /// What Enable would install, as the user reads it.
+    var missing: [String] {
+        (guardInstalled ? [] : [FlywheelSetup.guardStep])
+            + (beadsSyncHooksInstalled || !takesTaskSync ? [] : [FlywheelSetup.taskSyncStep])
+    }
 }
 
-/// Detects flywheel status by inspecting marker files under a repo root. Pure and
-/// read-only: never mutates the filesystem, never shells out.
+/// Detects flywheel status under a repo root. Read-only.
 enum FlywheelProjectProbe {
-    private static let guardMarkers = ["agent-mail", "50-agent-mail"]
-    private static let beadsSyncMarker = "br sync"
-
-    static func status(of repo: URL, fileManager: FileManager = .default) -> FlywheelStatus {
-        let hasBeads = isDirectory(repo.appendingPathComponent(".beads"), fileManager: fileManager)
-        let hasAgentMailMarker = isFile(repo.appendingPathComponent(".agent-mail.yaml"), fileManager: fileManager)
-
-        let hookContents = contents(of: repo.appendingPathComponent(".git/hooks/pre-commit"), fileManager: fileManager)
-        let guardInstalled = hookContents.map { contents in guardMarkers.contains { contents.contains($0) } } ?? false
-        let beadsSyncHooksInstalled = beadsSyncScriptInstalled(
-            repo.appendingPathComponent(".git/hooks/hooks.d/pre-commit"), fileManager: fileManager
-        )
-
-        return FlywheelStatus(
-            hasBeads: hasBeads,
-            hasAgentMailMarker: hasAgentMailMarker,
-            guardInstalled: guardInstalled,
-            beadsSyncHooksInstalled: beadsSyncHooksInstalled
-        )
-    }
-
-    private static func isDirectory(_ url: URL, fileManager: FileManager) -> Bool {
+    /// One `stat`, so it may run on the main actor. The hooks read as not installed.
+    static func withoutHooks(of repo: URL) -> FlywheelStatus {
         var isDir: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { return false }
-        return isDir.boolValue
+        let exists = FileManager.default.fileExists(atPath: repo.appendingPathComponent(".beads").path, isDirectory: &isDir)
+        return FlywheelStatus(hasBeads: exists && isDir.boolValue, guardInstalled: false, beadsSyncHooksInstalled: false)
     }
 
-    private static func isFile(_ url: URL, fileManager: FileManager) -> Bool {
-        var isDir: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { return false }
-        return !isDir.boolValue
-    }
-
-    private static func contents(of url: URL, fileManager: FileManager) -> String? {
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
-    }
-
-    /// Beads-sync lives as its own script under `hooks.d/pre-commit/` (dispatched by `am`'s
-    /// Python chain-runner), never appended to `pre-commit` itself — see `FlywheelSetup`.
-    /// Scans the directory for any file containing the marker rather than requiring the
-    /// canonical filename, so a manually-renamed install still counts.
-    private static func beadsSyncScriptInstalled(_ hooksDDir: URL, fileManager: FileManager) -> Bool {
-        guard let entries = try? fileManager.contentsOfDirectory(at: hooksDDir, includingPropertiesForKeys: nil) else {
-            return false
-        }
-        return entries.contains { entry in
-            contents(of: entry, fileManager: fileManager)?.contains(beadsSyncMarker) ?? false
-        }
+    /// The hooks too. A project with tasks costs several runs of git, off the main actor; any other, none.
+    static func status(of repo: URL, hooks: (URL) -> RepoHooks = RepoHooks.init(project:)) async -> FlywheelStatus {
+        var status = withoutHooks(of: repo)
+        guard status.hasBeads else { return status }
+        let hooks = hooks(repo)
+        guard let found = try? await offloaded({ HookStatus(try hooks.facts()) }) else { return status }
+        status.guardInstalled = found.guardInstalled
+        status.beadsSyncHooksInstalled = found.beadsSyncInstalled
+        status.takesTaskSync = found.inPlace
+        return status
     }
 }
