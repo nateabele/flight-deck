@@ -33,6 +33,39 @@ final class AgentOutputSignalTests: XCTestCase {
         XCTAssertEqual(AgentOutputScan.signals(line: "BLOCKED:", record: codex), [.blocked("waiting on a.swift")])
     }
 
+    /// One line of grok's `updates.jsonl`, as in the tests' `updates-plan-open.live.jsonl`.
+    private func grok(_ kind: String, _ text: String) throws -> (line: String, record: [String: Any]) {
+        let record: [String: Any] = ["timestamp": 1_793_808_167, "method": "session/update", "params": [
+            "sessionId": "01a1a74c-28c9-7c20-b84c-2eba5e66813a",
+            "update": ["sessionUpdate": kind, "content": ["type": "text", "text": text]]],
+            "_meta": ["eventId": "01a1a74c-28c9-7c20-b84c-2eba5e66813a-1"]]
+        return (String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self), record)
+    }
+
+    func testGroksOwnWordsAreRead() throws {
+        func signals(_ kind: String, _ text: String) throws -> [AgentOutputSignal] {
+            let said = try grok(kind, text)
+            return AgentOutputScan.signals(line: said.line, record: said.record)
+        }
+        XCTAssertEqual(try signals("agent_message_chunk", "I need help.\nBLOCKED: which port?"), [.blocked("which port?")])
+        XCTAssertEqual(try signals("agent_message_chunk", "BLOCKED: need credential: a key").last,
+                       .need(NeedSignal(kind: .credential, what: "a key", probe: nil)))
+        XCTAssertEqual(try signals("agent_message_chunk", "Done."), [.spoke])
+        for kind in ["user_message_chunk", "agent_thought_chunk", "tool_call"] {
+            XCTAssertEqual(try signals(kind, "BLOCKED: which port?"), [], kind)
+        }
+        let blocked = try grok("agent_message_chunk", "BLOCKED: which port?").line
+        let thought = try grok("agent_thought_chunk", "Hm.").line
+        XCTAssertEqual(AgentOutputScan.lastBlock(inLines: [blocked, thought])?.text, "which port?")
+        XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, try grok("user_message_chunk", "8080").line]), "answered")
+        XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, try grok("agent_message_chunk", "Never mind.").line]), "spoken past")
+    }
+
+    /// There is no real sample of agy's transcript here to read it by.
+    func testWhoseWordsAreRead() {
+        XCTAssertEqual(AgentID.allCases.filter { !AgentOutputScan.reads($0) }, [.gemini])
+    }
+
     private func assistant(_ text: String) throws -> (line: String, record: [String: Any]) {
         let record: [String: Any] = ["type": "assistant", "message": ["content": [["type": "text", "text": text]]]]
         return (String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self), record)

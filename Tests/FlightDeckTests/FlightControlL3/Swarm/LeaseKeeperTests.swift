@@ -801,6 +801,20 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertEqual(Set(verdicts(7_200).map { "\($0)" }), ["live"], "blocked and out of usage")
     }
 
+    /// What it wrote may say that it is blocked.
+    func testOnlyAnAgentWhoseTranscriptIsReadIsReadable() async throws {
+        let (rig, held) = try await launched()
+        let reader = makeReader(rig)
+        XCTAssertTrue(reader.reading(held).readable)
+        for (agent, readable) in [(AgentID.claude, true), (.codex, true), (.grok, true), (.opencode, true), (.gemini, false)] {
+            var lease = held
+            lease.session = rig.store.newSession(in: rig.projectURL, agent: agent).id
+            XCTAssertEqual(reader.reading(lease).readable, readable, "\(agent)")
+        }
+        rig.swarm.transcriptURL = { _ in nil }
+        XCTAssertFalse(reader.reading(held).readable, "no transcript")
+    }
+
     /// With no reset time, a limit exempts for five hours from when it was first seen.
     func testARateLimitWithNoResetTimeExemptsForFiveHours() async throws {
         let (rig, lease) = try await launched()
@@ -1156,7 +1170,10 @@ final class LeaseKeeperTests: XCTestCase {
         let swarm = SwarmService(store: fakes.store, backend: fakes.backend, launcher: fakes.launcher, spawner: nil, host: store,
                                  registry: RoutingCapabilityRegistry([]), clock: nil, now: { [clock = rig.clock] in clock.now })
         store.useSwarmService(swarm)
-        swarm.transcriptURL = { _ in nil }
+        // It can be read, and never grows.
+        let transcript = workspace.appendingPathComponent("transcript.jsonl")
+        try Data("{}\n".utf8).write(to: transcript)
+        swarm.transcriptURL = { _ in transcript }
         let keeper = LeaseKeeper.live(swarm: swarm, store: store, usage: rig.usage, clock: nil, now: { [clock = rig.clock] in clock.now })
         func run(_ seconds: TimeInterval) { for _ in 0..<Int(seconds / 20) { rig.clock.advance(20); keeper.tick() } }
         func until(_ met: () -> Bool) async { for _ in 0..<500 where !met() { try? await Task.sleep(nanoseconds: 2_000_000) } }

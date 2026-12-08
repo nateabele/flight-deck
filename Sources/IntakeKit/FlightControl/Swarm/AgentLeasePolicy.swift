@@ -55,11 +55,14 @@ public struct LeaseReading: Equatable, Sendable {
     public var limited: String?
     /// Its last request ended in an API error that is not a usage limit.
     public var failing: Bool
+    /// Flight Deck reads what the agent writes, so one that says it is blocked is known to be.
+    public var readable: Bool
     public init(tabExists: Bool, processDead: Bool, working: Bool, atDialog: Bool, exempt: Bool, transcriptAt: Date?,
-                reachable: Bool = true, limited: String? = nil, failing: Bool = false) {
+                reachable: Bool = true, limited: String? = nil, failing: Bool = false,
+                readable: Bool = true) {
         self.tabExists = tabExists; self.processDead = processDead; self.working = working
         self.atDialog = atDialog; self.exempt = exempt; self.transcriptAt = transcriptAt
-        self.reachable = reachable; self.limited = limited; self.failing = failing
+        self.reachable = reachable; self.limited = limited; self.failing = failing; self.readable = readable
     }
 
     /// The agent sits idle where a nudge would reach it and make sense.
@@ -158,9 +161,10 @@ public enum AgentLeasePolicy {
         if state.nudged, reading.reachable { state.sinceNudge += dt }
 
         // 8. The ladder. Silence alone takes nothing: the agent must have had a nudge of this spell
-        // for `nudgeToReclaim`, or have used up its nudges before it.
+        // for `nudgeToReclaim`, or have used up its nudges before it. And one whose words cannot be read
+        // may have said that it is blocked.
         let warned = state.nudged ? state.sinceNudge >= nudgeToReclaim : state.nudges >= maxNudges
-        if state.silent >= reclaimAfter, reading.reachable, warned { return .reclaim("silent for 60 minutes") }
+        if state.silent >= reclaimAfter, reading.reachable, reading.readable, warned { return .reclaim("silent for 60 minutes") }
         if state.silent >= stalledAfter { return .stalled("silent for 30 minutes", alert: true) }
         return .live
     }

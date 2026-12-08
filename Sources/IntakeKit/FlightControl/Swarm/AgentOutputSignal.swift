@@ -64,6 +64,15 @@ public enum AgentOutputSignal: Equatable, Sendable {
 public enum AgentOutputScan {
     private static let blockedMarker = "BLOCKED:"
 
+    /// Whether an agent's `BLOCKED:` lines are found: its records have a form this knows.
+    public static func reads(_ agent: AgentID) -> Bool {
+        switch agent {
+        case .claude, .codex, .grok, .opencode: true
+        // Nothing follows agy's transcript for what it says, and there is no real one here to test that by.
+        case .gemini: false
+        }
+    }
+
     public static func signals(line: String, record: [String: Any]) -> [AgentOutputSignal] {
         var out: [AgentOutputSignal] = []
         if !line.contains(blockedMarker) {
@@ -122,7 +131,8 @@ public enum AgentOutputScan {
     }
 
     /// A prompt a person (or Flight Deck for them) typed: a claude `user` record with text, not a
-    /// tool result; a codex user `message` item or `user_message` event; an OpenCode user message.
+    /// tool result; a codex user `message` item or `user_message` event; an OpenCode user message; a
+    /// grok `user_message_chunk`, which is a whole prompt.
     static func isHumanPrompt(_ record: [String: Any]) -> Bool {
         if record["type"] as? String == "user", let message = record["message"] as? [String: Any] {
             if let text = message["content"] as? String { return !text.isEmpty }
@@ -130,6 +140,7 @@ public enum AgentOutputScan {
             return false
         }
         if record["type"] as? String == "message", record["role"] as? String == "user" { return true }
+        if grokUpdate(record)?.kind == "user_message_chunk" { return true }
         if let payload = record["payload"] as? [String: Any] {
             if payload["type"] as? String == "message", payload["role"] as? String == "user" {
                 // Codex's own environment and instruction preambles are role user too; they come first.
@@ -143,7 +154,8 @@ public enum AgentOutputScan {
 
     /// Text the agent itself wrote: claude `assistant` records; codex assistant `message` items
     /// and `agent_message` events; an OpenCode mirror's assistant `message` (`parts` of type
-    /// `text`). Never a user record — the task prompt contains "BLOCKED:".
+    /// `text`); a grok tab's `agent_message_chunk`, which is a whole message. Never a user record — the
+    /// task prompt contains "BLOCKED:".
     static func assistantTexts(in record: [String: Any]) -> [String] {
         if record["type"] as? String == "message", record["role"] as? String == "assistant",
            let parts = record["parts"] as? [[String: Any]] {
@@ -160,6 +172,15 @@ public enum AgentOutputScan {
             }
             if payload["type"] as? String == "agent_message", let message = payload["message"] as? String { return [message] }
         }
+        if let update = grokUpdate(record), update.kind == "agent_message_chunk" { return [update.text] }
         return []
+    }
+
+    /// One line of a grok session's `updates.jsonl`: an ACP `session/update`.
+    private static func grokUpdate(_ record: [String: Any]) -> (kind: String, text: String)? {
+        guard let update = (record["params"] as? [String: Any])?["update"] as? [String: Any],
+              let kind = update["sessionUpdate"] as? String,
+              let text = (update["content"] as? [String: Any])?["text"] as? String else { return nil }
+        return (kind, text)
     }
 }

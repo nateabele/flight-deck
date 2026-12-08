@@ -382,12 +382,14 @@ final class LeaseReader {
         let dead = exists && host.agentProcessEnded(id) && status == nil
         // Nobody is left to take the answer a blocked agent waits for.
         let blocked = swarm.signals[id]?.blocked != nil && !dead
+        let transcript = swarm.transcriptURL(id)
         return LeaseReading(tabExists: exists, processDead: dead,
                             working: store.isAgentWorking(id), atDialog: status?.activity == .waiting,
                             exempt: blocked || swarm.isHandingOff(project: lease.project, task: lease.task),
-                            transcriptAt: swarm.transcriptURL(id).flatMap(Self.modified),
+                            transcriptAt: transcript.flatMap(Self.modified),
                             reachable: known && host.canReach(id), limited: limit,
-                            failing: store.apiErrors[id].map { !Self.isRateLimit($0) } ?? false)
+                            failing: store.apiErrors[id].map { !Self.isRateLimit($0) } ?? false,
+                            readable: transcript != nil && store.session(for: id).map { AgentOutputScan.reads($0.agent) } ?? false)
     }
 
     /// Why the agent has no usage left: its tab stopped on a rate limit, or its account is over its

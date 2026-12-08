@@ -43,6 +43,25 @@ final class OutputSignalWiringTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .outputSignals(let s) = $0 { return s == [.blocked("Sources/Foo.swift is taken")] }; return false })
     }
 
+    func testGroksUpdatesTailReportsABlock() throws {
+        let id = UUID()
+        let folder = dir.appendingPathComponent("sessions/%2Ftmp%2Fproj/\(id.uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("updates.jsonl")
+        let runtime = GrokRuntime()
+        var events: [AgentEvent] = []
+        _ = runtime.attach(AgentBinding(conversationID: id, transcriptURL: url), for: UUID()) { events.append($0) }
+        runtime.drainForTesting()
+        // A real session's lines, whose one message then has the block added.
+        let real = String(decoding: try GrokFixture.data("updates-plan-open.live.jsonl"), as: UTF8.self)
+        let message = "I'll write a three-step plan, then exit plan mode."
+        XCTAssertTrue(real.contains(message), "precondition")
+        try Data(real.replacingOccurrences(of: message, with: message + "\\n" + said).utf8).write(to: url)
+        runtime.drainForTesting()
+        XCTAssertEqual(events.filter { if case .outputSignals = $0 { true } else { false } },
+                       [.outputSignals([.blocked("Sources/Foo.swift is taken")])])
+    }
+
     private func rigService(_ rig: SwarmRig) -> SwarmService {
         SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil,
                      host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })

@@ -62,6 +62,11 @@ final class LockEndToEndTests: XCTestCase {
     func testASilentAgentLosesItsTaskOnlyAfterANudgeItWasReallyGiven() async throws {
         let a = try await rig.launch("fx-1")[0]
         try await rig.write("a.txt", as: a.id)
+        // Only an agent whose words can be read is taken for silent.
+        let transcript = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+        try Data("{}\n".utf8).write(to: transcript)
+        defer { try? FileManager.default.removeItem(at: transcript) }
+        rig.swarm.transcriptURL = { _ in transcript }
         rig.show(a.id, .idle)
         func nudges() -> Int { rig.spy.sent.filter { $0.hasPrefix("Flight Deck: you hold task fx-1") }.count }
 

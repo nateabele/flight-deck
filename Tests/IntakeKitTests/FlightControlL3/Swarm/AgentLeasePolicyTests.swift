@@ -458,4 +458,31 @@ final class AgentLeasePolicyTests: XCTestCase {
         XCTAssertFalse(reclaimed(run(&s, reading(), count: 360)), "no nudge of this spell was delivered")
         XCTAssertTrue(AgentLeasePolicy.nudgeDue(s, reading()))
     }
+
+    /// It may have said that it is blocked. It is nudged and alerted about, and keeps its task.
+    func testAnAgentWhoseWordsCannotBeReadKeepsItsTask() {
+        var s = baselined()
+        var reading = quiet(at: t0)
+        reading.readable = false
+        var nudges = 0, alertedAt: Int?
+        for i in 1...2_160 { // 12 hours
+            let (v, nudged) = stepNudging(&s, reading)
+            if nudged { nudges += 1 }
+            switch v {
+            case .live: break
+            case .stalled("silent for 30 minutes", alert: true): alertedAt = alertedAt ?? i * 20
+            default: return XCTFail("\(v) at \(i * 20)")
+            }
+        }
+        XCTAssertEqual(alertedAt, 1_800)
+        XCTAssertEqual(nudges, 1)
+        // Its process or its tab is another matter.
+        for (tab, dead) in [(true, true), (false, false)] {
+            var gone = quiet(tab: tab, dead: dead, at: t0)
+            gone.readable = false
+            for _ in 0..<5 { _ = AgentLeasePolicy.step(&s, gone, elapsed: 20) }
+            guard case .reclaim = AgentLeasePolicy.step(&s, gone, elapsed: 20) else { return XCTFail("tab \(tab)") }
+            s = baselined()
+        }
+    }
 }
