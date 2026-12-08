@@ -54,8 +54,8 @@ enum LockArguments {
                 guard flag == "--timeout" else { throw CLIArguments.Cursor.unknownFlag(flag, in: verb) }
                 timeout = try c.seconds(after: flag)
             }
-            guard (0...longestWait).contains(timeout) else {
-                throw CLIUsageError("lock wait: --timeout is at most \(longestWait) seconds, got \(timeout)")
+            guard (1...longestWait).contains(timeout) else {
+                throw CLIUsageError("lock wait: --timeout is from 1 to \(longestWait) seconds, got \(timeout)")
             }
             return .lock(.wait(path: try path(&c, verb), timeout: TimeInterval(timeout)))
         case "check":

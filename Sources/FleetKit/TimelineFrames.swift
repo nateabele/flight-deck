@@ -300,11 +300,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     case swarmOptions(project: UUID, intake: UUID?)
     /// Why task `task` of project `project` is or is not being worked on (`flightdeck swarm why`):
     /// the Flight Control reconciler's line from its last pass, answered with `WireSwarmWhy`.
-    /// Reads only. Only the local CLI asks; a Mac from before it drops the socket on the op.
+    /// Reads only. Only the local CLI asks; a Mac from before it answers `unsupported`.
     case swarmWhy(project: UUID, task: String)
     /// A file-lock question or change (`flightdeck lock …`, the agents' edit and commit hooks),
     /// answered with `ServerFrame.lock`. Only the local CLI asks, and the Mac answers a phone
-    /// `out_of_scope`; a Mac from before it drops the socket on the op.
+    /// `out_of_scope`; a Mac from before it answers `unsupported`.
     case lock(WireLockRequest)
     /// The slash commands tab `session`'s agent takes, for the phone composer's completion
     /// list: the agent's built-ins plus, for claude, the skills its transcript last listed.

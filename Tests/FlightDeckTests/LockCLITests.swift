@@ -69,6 +69,7 @@ final class LockCLITests: XCTestCase {
         XCTAssertEqual(try parse("lock", "release", "a.txt", "b.txt"), .lock(.release(paths: ["a.txt", "b.txt"], all: false)))
         XCTAssertEqual(try parse("lock", "release", "--all"), .lock(.release(paths: [], all: true)))
         XCTAssertEqual(try parse("lock", "wait", "a.txt"), .lock(.wait(path: "a.txt", timeout: 90)))
+        XCTAssertEqual(try parse("lock", "wait", "a.txt", "--timeout", "1"), .lock(.wait(path: "a.txt", timeout: 1)))
         XCTAssertEqual(try parse("lock", "wait", "a.txt", "--timeout", "540"), .lock(.wait(path: "a.txt", timeout: 540)))
         XCTAssertEqual(try parse("lock", "wait", "--timeout", "2m", "--", "-a.txt"), .lock(.wait(path: "-a.txt", timeout: 120)))
         XCTAssertEqual(try parse("lock", "check", "--staged"), .lock(.check))
@@ -85,7 +86,8 @@ final class LockCLITests: XCTestCase {
                      ["lock", "add", "--shared"], ["lock", "add", "--all", "a"], ["lock", "add", ""], ["lock", "release"],
                      ["lock", "release", "--all", "a"], ["lock", "release", "a", ""], ["lock", "wait"], ["lock", "wait", "a", "b"],
                      ["lock", "wait", ""], ["lock", "wait", "a", "--timeout", "600"], ["lock", "wait", "a", "--timeout", "541"],
-                     ["lock", "wait", "a", "--timeout", "-1"], ["lock", "wait", "a", "--timeout", "soon"], ["lock", "check"],
+                     ["lock", "wait", "a", "--timeout", "-1"], ["lock", "wait", "a", "--timeout", "0"], ["lock", "wait", "a", "--timeout", "0s"],
+                     ["lock", "wait", "a", "--timeout", "soon"], ["lock", "check"],
                      ["lock", "check", "--staged", "a"], ["lock", "cutover"], ["lock", "cutover", "a"],
                      ["lock", "cutover", "--dry-run", ""], ["lock", "cutover", "--dry-run", "--force"], ["lock", "cutover", "--force"], ["lock", "edit-hook"], ["lock", "edit-hook", "--agent", "opencode"]] {
             XCTAssertThrowsError(try CLIArguments.parse(args), "\(args)") { XCTAssertTrue($0 is CLIUsageError, "\(args)") }
