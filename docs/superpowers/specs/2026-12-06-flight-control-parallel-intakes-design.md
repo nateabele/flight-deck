@@ -402,9 +402,17 @@ cannot be reached does not count toward the 2,700.
   down": asking again would never work, so every commit would be refused for good.
 - **`:/path` means "from the top of the checkout"** in lock commands. A refusal suggests its command
   that way, because the agent may be in a subfolder.
-- **An agent whose task was returned is told so,** and can still be refused a file another agent
-  holds.
+- **An agent whose task was returned or handed off can still be refused** a file another agent holds,
+  until its swarm stops. It can lock none. If the task was returned, it is told so once its tab is
+  awake and idle; no tab is woken for that.
+- **A refused commit marks the agent Contested,** as a refused edit does. Any commit of its own that is
+  allowed clears that mark.
 - **Codex agents are not reused for a second task.** A Codex tab's new conversation has no edit hook.
+- **A Codex command acts only for the tab that has its thread.** With no such tab, it is never refused,
+  and it cannot add or release a lock.
+
+**The claim rule.** A task whose claim fails is skipped for 60 seconds, doubling to 10 minutes. On a
+retry, it is claimed before its agent is woken or cleared.
 
 **The hook rules.**
 - **A user's own `pre-commit` is never renamed.** It may read its own name, or call itself. Such a

@@ -3546,8 +3546,8 @@ typed into holds up nothing.
 No holder is missed in silence. A message its tab did not take becomes a comment, and so does a prompt
 still queued after 5 s (it stays queued, so the agent may read it twice). A comment that fails is a
 release warning. Messages not yet sent when the app quits are warnings at the next launch
-(`ReleaseRecord.untold`). The holder is found from the task's `assignee`, matched to a tab the same
-way Observe does it.
+(`ReleaseRecord.untold`). The holder's tab is the one in that project whose agent name is the task's
+`assignee`.
 
 **The rollup**: `SessionStore.collapsedStatus(forProjectAt:)` folds
 `IntakeService.attentionCount(forProject:)` into its usual per-session candidate pool as a
@@ -4147,17 +4147,20 @@ only writer and answers from memory. `LockStore` saves one JSON file per project
   (`LockWire.swift`). It is local only; a phone gets `out_of_scope`.
 
 **Who is managed.** Only a tab that holds a task in a swarm that is not stopped takes edit locks
-(`SessionStore.lockClaim`). Any other caller, an invalid one included, is answered `unmanaged` and
-goes ahead. Two exceptions: any tab in a Flight Control project may `lock add`, and an agent whose
-task was returned can still be refused a file another agent holds. A lock held for the caller's own
-task moves to the caller.
+(`SessionStore.lockClaim`). A lock held for the caller's own task moves to the caller.
+- An agent whose task was returned or handed off can lock nothing, but is still refused a file another
+  agent holds, until its swarm stops (`SwarmService.formerAgent`).
+- Any other caller, an invalid one included, is answered `unmanaged` and goes ahead. Any other tab in a
+  Flight Control project may still `lock add`.
+- A command run by the shared Codex process acts for the one tab pinned to its thread, or for nobody
+  (`FleetService.lockCaller`). The token that process carries may be another tab's.
 
 **How a lock ends:**
 
 | What ended | When the lock goes |
 |---|---|
 | The file was committed | After two clean `git status` readings at least 5 s apart, because a stash makes every file look clean for a moment. The file must also have been seen dirty since its last edit, or that edit be 120 s old: the hook runs *before* the file changes |
-| The task closed, reopened or changed hands | At once |
+| The task closed, was reopened or returned, or was taken over | As soon as the swarm sees it. A take-over frees only the old agent's locks: the new holder may have its own |
 | The tab closed | After 120 s |
 | The tab holds no task and is not working | After an hour |
 | `lock release`, or Turn Off | At once |
@@ -4165,7 +4168,8 @@ task moves to the caller.
 - Each project with locks is swept every 20 s. Before any refusal the app also checks the files in the
   way, for at most 1 s. Always `git --no-optional-locks`, so it never takes `index.lock` from an agent.
 - A commit does not free a lock added by hand. When git cannot be read, nothing is freed.
-- A hand-off carries the locks to the new agent. Stopping a swarm keeps them.
+- A hand-off carries the locks to the new agent. Stopping a swarm keeps them. An agent reused for a new
+  task first loses whatever it still holds.
 - Re-entrancy: after any `await`, `LockService` reads the claim, the table and the blockers again, and
   applies an answer only to the very lock it was asked about.
 
@@ -4190,8 +4194,12 @@ Held: the edit is refused.
   around. The path is given as `:/path`, from the top of the checkout, because the agent may be in a subfolder.
 - `lock wait` polls every 2 s for 90 s by default (at most 540). It exits 3 when the wait would never
   end, because the holder is waiting on the caller (`LockWaits`).
-- A refusal marks the agent's row Contested. Observe's agents come from the tabs, and its files from
-  the lock table.
+- A refused edit, commit or `lock wait` marks the agent's row Contested while the lock that stopped it
+  stays. The mark also goes when the agent locks any file, may commit the refused one, changes task, or
+  has not tried for 10 minutes. After a refused commit, any commit it may make clears it: the file was
+  probably staged by mistake.
+- Observe's rows are the tabs with a Flight Control name, the user's own included, and its files are the
+  lock table. A lock change redraws them at most every 2 s and runs no `br` (`FlywheelWatcher`).
 
 **The guard** is the backstop: a pre-commit script that runs `flightdeck lock check --staged`. It
 takes no lock, and refuses a managed agent's commit of a file another agent holds. A hand-run tab's
@@ -4201,8 +4209,8 @@ CLI cannot stop commits.
 
 | The app does not answer | The commit |
 |---|---|
-| A tab a swarm opened (`FLIGHT_DECK_SWARM=1`), in a checkout last recorded as having a live swarm | Retried for up to 20 s, to ride out a swap, then refused |
-| Any other tab. Codex tabs count as other: they share one process, so the marker cannot tell them apart | Allowed |
+| A tab a swarm opened (`FLIGHT_DECK_SWARM=1`), in a checkout where an agent of a live swarm last held a task (`locks/live-checkouts`) | Retried for up to 20 s, to ride out a swap, then refused |
+| Any other tab, and any Codex command (`CODEX_THREAD_ID` is set): its shared process can carry a swarm tab's marker | Allowed |
 | A sandbox blocks the socket | Allowed at once: asking again would never work |
 
 **Leases** (`AgentLeasePolicy`, pure; `LeaseKeeper`, every 20 s; `leases.json`). Each working agent
@@ -4228,9 +4236,17 @@ transcript growth resets them, except the failing clock. The first match wins:
   is left in the tab's own terminal. For Codex and OpenCode, whose turns run in a shared server, no
   process of theirs may be left on the Mac either.
 - `SwarmController.reclaim` returns a task only if `br` still shows it in progress under that agent and
-  a fresh reading agrees. The tab stays open, and the agent is told and is not reused. The task's
-  comment lists files that may hold uncommitted work.
+  a fresh reading agrees. The tab stays open, and the agent is not reused. A comment on the task lists
+  the files it had locked, which may hold uncommitted work.
+- The agent is told its task was returned, but no tab is woken for it. The notice waits until the tab is
+  awake and idle. It is tried at most three times, and dropped if the tab closes or changes
+  conversation, or the swarm stops.
 - A closed tab is not the lease's: the swarm's sweep returns its task at once.
+
+**A task that cannot be claimed** (`ClaimFailure`) is skipped for 60 s, doubling to 10 min, so that it
+does not keep a slot. It is tried at once if `br` shows that the task changed. On a retry the agent is
+woken and cleared only after the claim has worked. If nothing else is being worked on, the intake reads
+Stalled, and alerts once the claim has failed twice; the swarm's header names the task.
 
 **Hook layouts.** `HookPlan` (pure) decides from what `RepoHooks.facts()` read; `RepoHooks.apply` carries
 it out. Every file is replaced by rename, in an order in which every hook still runs after each step.

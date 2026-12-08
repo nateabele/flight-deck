@@ -5221,6 +5221,10 @@ Each needs its own plan.
 Flight Deck's own file locks, leases and commit guard replace Agent Mail (ARCHITECTURE.md, "Flight Control locks").
 A to E are the five projects that had Flight Control on. Left:
 
+- **For whoever merges: until this branch lands, master's test suite runs the user's real `grok`, `agy` and
+  `opencode`** for their sign-in checks (`models` commands with the user's logins, no model turns). Any test that
+  builds an `IntakeService` can do it, through `SignInProbe.system`. Here that check runs nothing in a test that has
+  not opted in (`CodexTestGuard`).
 - **A peer message can be lost while the sender is told "sent".** Not new, and not fixed. With two helpers, sending
   two messages at once for 30 rounds, 60 were reported sent and 32 arrived; one at a time, 30 of 30 did. Suspect:
   `PeerSocket.post` closes right after it writes, so a busy receiver cannot read the sender's pid and
@@ -5231,7 +5235,8 @@ A to E are the five projects that had Flight Control on. Left:
 - **OpenCode has no edit hook, and the guard does not see its commits either.** The plan counted on the guard. But
   OpenCode runs commands in its account's `opencode serve`, which Flight Deck starts without a tab's variables
   (`OpenCodeServer.spawn`), and the guard does nothing without `FLIGHT_DECK_SESSION_ID`. So an OpenCode swarm agent
-  can overwrite and commit a file another agent holds. Found by reading the code, not tried live.
+  can overwrite and commit a file another agent holds. Found by reading the code, not tried live. Left so in this
+  phase: no logged swarm used OpenCode.
 - **An agent with a background server left running never goes silent.** It counts as working, so it shows Stalled
   after 60 minutes with no output but keeps its task.
 - **Hook facts not yet verified in a live run.** For each, if the guess is wrong, edits go ahead and only the guard
@@ -5277,6 +5282,16 @@ A to E are the five projects that had Flight Control on. Left:
   - Every `lock wait` poll runs its own `git status`, and caller-named paths are resolved on the main actor. Neither
     cost is measured.
   - The app finds git on its own PATH, not the login shell's.
+  - A refused edit suggests `lock wait` even to an agent that lost its task, which is then refused that too.
+  - If the swarm cannot record a hand-off (the new agent has no name), the old agent still counts as holding the
+    task, and can take the locks back.
+  - An agent shown waiting because it said BLOCKED: can stay so until the next lock or `br` change.
+- **Swarm:**
+  - A swarm can go one agent over its cap while a replaced agent's successor waits for a free account in another pool.
+  - A swarm stopped while it resets an agent that has just claimed, with the app quit before that ends (30 s at
+    most), keeps the claim. Stopping during a prompt does the same today.
+  - While every slot is busy the swarm does not read `br ready`, so a claim failure that is over still shows as waiting.
+  - A tab the swarm opened but never prompted is reused with no reset. A peer message or a person may have used it.
 - **Cutover:**
   - Two checkouts of one repository with a relative hooks path can be recorded as done too early. A's is absolute.
   - A hook that only mentions gitleaks is called a secret scan in the dry run.

@@ -85,6 +85,9 @@ above be schema-confirmed instead of guessed.
 
 ## Agent-Mail lanes (`am`)
 
+> **Superseded 2026-12-07.** Observe no longer runs `am`: its agents come from the tabs and its files
+> from Flight Deck's lock table. The `am-*.json` fixtures named below are deleted.
+
 The Agent-Mail store is **global**, not per-repo (confirmed — see below), so every `am`
 read below is scoped with `--project /Users/me/fw-functest` (or the positional repo
 arg) to avoid reading another project's rows, matching the spec's "always the

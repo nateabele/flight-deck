@@ -1459,9 +1459,9 @@ These principles come from the maintainer's recent requests. Apply them to new w
 | `docs/FLIGHT-CONTROL-MOBILE-HANDOFF.md` | The original terrain map for phone Flight Control | Partly stale; §0.1 is marked superseded. |
 | `docs/FLIGHT-CONTROL-COVERAGE-HANDOFF.md` | Design brief for cross-check coverage | **Stale.** It says nothing is built; coverage, cross-check and rotations now exist. Historical. |
 | `docs/FLYWHEEL-INTAKE-CHECKLIST.md` | Manual GUI checklist for intake, triage, release and the planning UI | Never walked. It predates inspector modes, the timeline editor, notes pinning and archive. |
-| `docs/FLYWHEEL-SPIKE-FINDINGS.md` | Why Flight Deck runs its own agents over `br` and `am` | Still the architecture |
+| `docs/FLYWHEEL-SPIKE-FINDINGS.md` | Why Flight Deck runs its own agents over `br` and `am` | Still the architecture, except that Flight Deck's own locks replaced `am` (2026-12-07) |
 | `docs/FLYWHEEL-FLEET-MANAGEMENT.md`, `FLYWHEEL-INTEGRATION.md` | Early vision | Background only |
-| `docs/FLYWHEEL-OBSERVE-CHECKLIST.md`, `FLYWHEEL-SMOKE-CHECKLIST.md` | Observe (Level 1) and smoke runbooks | Current; the disable step is still untestable |
+| `docs/FLYWHEEL-OBSERVE-CHECKLIST.md`, `FLYWHEEL-SMOKE-CHECKLIST.md` | Observe (Level 1) and smoke runbooks | The smoke one is superseded (2026-12-07). The Observe one is **stale:** it reads agents and files from `am`, which Observe no longer runs |
 | `docs/FLIGHT-CONTROL-LEVEL3-HANDOFF.md`, `FLIGHT-CONTROL-L3-CHECKLIST.md` | Level 3 routing and swarm (the other meaning) | The handoff is **stale** (L3 merged 2026-10-06). The checklist has never been walked. |
 | `docs/HANDOFF.md` | Entry map for the whole app | Partly stale. Line 44 says coverage is not merged. Its index omits the Flight Control docs. |
 | `docs/README.md` | Doc index | Omits all Flight Control and plan docs |
