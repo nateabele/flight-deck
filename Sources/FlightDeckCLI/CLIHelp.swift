@@ -38,6 +38,7 @@ public enum CLIHelp {
     private static let projectArg = ("P", "the project: . or here (the project holding this directory), its path, its name, or 4+ leading characters of its id")
     private static let intakeArg = ("I", "the intake: its full id, 4+ leading characters of its id, or its exact title")
     private static let taskArg = ("TASK", "a task of the intake's review: its id as intake show I --review lists it, its exact title, or 4+ leading characters of its id")
+    private static let lockPathArg = ("PATH", "a file: from this folder, or else from the top of the checkout, as messages show it")
     private static let runArg = ("RUN", "a run id as printed by run, up or ps (r and digits, e.g. r7)")
     private static let serviceArg = ("SERVICE", "a service's run id, or the name of the recipe that started it")
     private static let runFlags: [(String, String)] = [
@@ -1089,13 +1090,63 @@ public enum CLIHelp {
                     options: [("--token T", "an idempotency key: the same T twice does it once")]
                 ),
                 Page(
+                    name: "lock list", summary: "list the files agents are editing",
+                    usage: ["flightdeck lock list [P] [--json]"],
+                    about: """
+                    Lists the file locks: each file, the agent and the task that hold it, and since when. \
+                    Without P, a tab lists its own project's and a shell lists every project's. A table on a \
+                    terminal; JSON when piped or with --json.
+                    """,
+                    arguments: [projectArg],
+                    examples: ["flightdeck lock list ."]
+                ),
+                Page(
+                    name: "lock why", summary: "say who is editing a file",
+                    usage: ["flightdeck lock why PATH"],
+                    about: "Says which agent is editing PATH, and for which task. Exits 1 when one is, and 0 when nobody is.",
+                    arguments: [lockPathArg]
+                ),
+                Page(
+                    name: "lock add", summary: "lock files by hand",
+                    usage: ["flightdeck lock add [--shared] PATH..."],
+                    about: """
+                    Locks every PATH for this tab, or none of them when another agent holds one (exit 1). You \
+                    do not need this to edit a file: editing it locks it, and committing it frees it. Use it \
+                    for something wider, such as a folder or a service. A lock you add stays until you \
+                    release it, your task is closed or your tab closes.
+                    """,
+                    arguments: [("PATH", "a file, a quoted pattern such as 'src/api/**', or a name of your own with a colon, such as stack:db. Relative to this folder")],
+                    options: [("--shared", "other agents may take a shared lock too, but not edit")],
+                    examples: ["flightdeck lock add 'db/migrations/**'", "flightdeck lock add stack:db"]
+                ),
+                Page(
+                    name: "lock release", summary: "release your locks",
+                    usage: ["flightdeck lock release PATH...", "flightdeck lock release --all"],
+                    about: "Releases the locks you hold on each PATH, or all of yours in this project. Exits 1 when another agent holds one of them. A file's lock also goes when you commit the file.",
+                    arguments: [lockPathArg],
+                    options: [("--all", "every lock you hold in this project")]
+                ),
+                Page(
+                    name: "lock wait", summary: "wait until a file is free, then lock it",
+                    usage: ["flightdeck lock wait PATH [--timeout D]"],
+                    about: """
+                    Waits until no other agent is editing PATH, locks it for you and exits 0. A file just \
+                    committed is free a few seconds later. Exits 1 when D runs out first: do other work, then \
+                    wait again. Exits 3 at once when the other agent is waiting for a file that you hold: \
+                    commit that file first.
+                    """,
+                    arguments: [lockPathArg],
+                    options: [("--timeout D", "how long to wait: seconds or 90s, 2m, 1m30s; 90 seconds unless given, at most 540")],
+                    examples: ["flightdeck lock wait src/Parser.swift --timeout 5m"]
+                ),
+                Page(
                     name: "project flight-control", summary: "turn Flight Control on or off for a project",
                     usage: ["flightdeck project flight-control P on", "flightdeck project flight-control P off [--yes]"],
                     about: """
-                    Does what the project's menu does. on installs the Agent Mail commit guard and the task sync hook \
+                    Does what the project's menu does. on installs Flight Deck's commit guard and the task sync hook \
                     (and, for a project with no task workspace yet, initializes one, writing AGENTS.md), then marks the \
                     project enabled; it can take a while. off drains and stops the swarm, hands back its claims and \
-                    reservations and stops watching; the repo is not edited, and it asks first (--yes answers; required \
+                    file locks and stops watching; the repo is not edited, and it asks first (--yes answers; required \
                     without a terminal, where it otherwise exits 2 and changes nothing). Already in that state is \
                     not an error. Without Flight Control, intake creation is refused.
                     """,
@@ -1246,6 +1297,8 @@ public enum CLIHelp {
                about: "Start, follow, steer, edit, release and archive Flight Control intakes. intake run and intake threads are plumbing (see Plumbing)."),
         Family(name: "swarm", summary: "list, start, stop, pause and resume a project's swarms, and say why a task is not running",
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
+        Family(name: "lock", summary: "see and manage file locks",
+               about: "Keeps agents of a swarm from editing one file at the same time. Editing a file locks it for the agent, and committing it frees it."),
         Family(name: "project", summary: "per-project settings",
                about: "Settings of a project open in Flight Deck: whether Flight Control is on."),
     ]

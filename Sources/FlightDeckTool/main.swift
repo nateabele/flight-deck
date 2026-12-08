@@ -57,6 +57,12 @@ if CommandLine.arguments.dropFirst().first == "voice-turn" {
     exit(0)
 }
 
+// What each agent runs before every edit (`LockHookEntry`). Hidden from help, and before anything
+// that could fail: for codex, a usage error's exit 2 would refuse the edit.
+if Array(CommandLine.arguments.dropFirst().prefix(2)) == ["lock", "edit-hook"] {
+    LockHookEntry.edit(Array(CommandLine.arguments.dropFirst()), environment: env)
+}
+
 if CommandLine.arguments.dropFirst().first == "peer" {
     PeerToolEntry.run(Array(CommandLine.arguments.dropFirst(2)), environment: env)
 }
@@ -81,6 +87,14 @@ if case .help(let topic) = invocation.command {
 // payload, not from `self`, and must exit 0 and print nothing whenever it is not our prompt.
 if case .accountPromptHook(let agent) = invocation.command {
     AccountPromptHookEntry.run(agent: agent, socket: invocation.socket, environment: env)
+}
+
+// The other spelling of the edit hook (a global flag first), and git's commit guard.
+if case .lock(.editHook) = invocation.command {
+    LockHookEntry.edit(Array(CommandLine.arguments.dropFirst()), environment: env)
+}
+if case .lock(.check) = invocation.command {
+    LockHookEntry.check(socket: invocation.socket, environment: env)
 }
 
 // `index` is `fdindex` under flightdeck's name: the code index is its own daemon with its own
