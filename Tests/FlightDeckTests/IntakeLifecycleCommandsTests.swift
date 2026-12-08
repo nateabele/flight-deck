@@ -229,9 +229,9 @@ final class IntakeLifecycleCommandsTests: XCTestCase {
         let t = FakeTransport()
         _ = run("project", "flight-control", "a", "on", transport: t)
         XCTAssertEqual(t.sent.last, .cmd(cid: 1, .setFlightControl(project: project, enabled: true)))
-        t.push(.err(cid: 1, code: "flight_control_setup_failed", message: "am guard install failed"))
+        t.push(.err(cid: 1, code: "flight_control_setup_failed", message: "br init failed"))
         XCTAssertEqual(code, 1)
-        XCTAssertEqual(err, ["flightdeck: am guard install failed"])
+        XCTAssertEqual(err, ["flightdeck: br init failed"])
     }
 
     func testFlightControlForAnUnknownProjectSendsNothingAndIsAUsageError() {

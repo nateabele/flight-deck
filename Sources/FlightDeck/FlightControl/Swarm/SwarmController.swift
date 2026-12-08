@@ -714,9 +714,10 @@ final class SwarmController {
         // display, and a reset ends whatever a person is doing in it: neither until the claim is good.
         if record.claimFailures[task.id] != nil { return await claimAndPrompt(task, session: session, resetting: true) }
         deps.host.wakeIfAsleep(session)
-        guard await deps.launcher.resetContext(session) else {
+        let reset = await deps.launcher.resetContext(session)
+        guard reset == .done else {
             // ...or while the reset ran: a retired agent stays retired.
-            if isLive(session) { exclude(session, marker: "reset failed") }
+            if isLive(session) { exclude(session, marker: reset.marker) }
             return await replace(agent, for: task)
         }
         await claimAndPrompt(task, session: session)
@@ -733,21 +734,21 @@ final class SwarmController {
     }
 
     /// `resetContext` for an agent that holds a claim, which a reset that never ends would keep.
-    private func resetInTime(_ session: UUID) async -> Bool {
-        let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
+    private func resetInTime(_ session: UUID) async -> ResetOutcome {
+        let (answers, answer) = AsyncStream.makeStream(of: ResetOutcome.self)
         let reset = Task { [launcher = deps.launcher] in answer.yield(await launcher.resetContext(session)) }
         let timer = Task { [seconds = deps.resetPatience] in
             guard (try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))) != nil else { return }
-            answer.yield(false)
+            answer.yield(.failed)
         }
         defer { reset.cancel(); timer.cancel() }
         for await first in answers { return first }
-        return false
+        return .failed
     }
 
     /// An agent that claimed `task` and then could not be reset. The task goes back before the record
     /// lets go of it, so an app that quits meanwhile gives it back at the next launch.
-    private func resetFailed(_ agent: SwarmAgentRecord, holding task: ReadyTask) async {
+    private func notReset(_ agent: SwarmAgentRecord, holding task: ReadyTask, marker: String) async {
         let session = agent.session
         let returned = await deps.backend.returnToOpen(task.id, project: project)
         guard isLive(session) else {
@@ -761,13 +762,13 @@ final class SwarmController {
             // It stays as one that a restart cut off: each tick tries again, and so does the next launch.
             log(.error, task: task.id, session: session, detail: "could not return \(task.id); retrying each tick")
             if let lease = record.agent(session)?.lease { deps.allocator.release(lease.lease) }
-            record.update(session) { $0.excludedFromReuse = true; $0.marker = "reset failed"; $0.lease = nil }
+            record.update(session) { $0.excludedFromReuse = true; $0.marker = marker; $0.lease = nil }
             unreconciled.insert(session)
             changed()
             return
         }
         log(.released, task: task.id, session: session, detail: "\(agent.agentName) could not be reset")
-        exclude(session, marker: "reset failed")
+        exclude(session, marker: marker)
         freeLocks(of: session, because: "task \(task.id) was returned")
         await replace(agent, for: task)
     }
@@ -778,7 +779,7 @@ final class SwarmController {
     }
 
     /// Spec §4 steps 5–7. The claim comes after the spawn because it names the agent the spawn
-    /// booted; a claim that fails leaves an idle agent the next tick can reuse. `resetting`: the agent
+    /// started; a claim that fails leaves an idle agent the next tick can reuse. `resetting`: the agent
     /// is woken and reset between the claim and the prompt.
     private func claimAndPrompt(_ task: ReadyTask, session: UUID, resetting: Bool = false) async {
         guard let agent = record.agent(session), agent.state != .done else { return }
@@ -823,8 +824,9 @@ final class SwarmController {
         }
         if resetting {
             deps.host.wakeIfAsleep(session)
+            let reset = await resetInTime(session)
             // One that was retired meanwhile gives the task back below.
-            if !(await resetInTime(session)), isLive(session) { return await resetFailed(agent, holding: task) }
+            if reset != .done, isLive(session) { return await notReset(agent, holding: task, marker: reset.marker) }
         }
         let detail = await deps.backend.taskDetail(task.id, project: project)
             ?? TaskDetail(id: task.id, title: task.title, description: "", acceptance: "",

@@ -201,6 +201,17 @@ final class SwarmClaimFailureTests: XCTestCase {
         }
     }
 
+    func testTheRowSaysWhetherTheResetFailedOrTheAgentWasReplaced() async {
+        for (marker, returns) in [("reset failed", true), ("reset failed", false), ("replaced", true), ("replaced", false)] {
+            let (rig, c, session, _) = await finished()
+            rig.backend.claimResults = [:]
+            rig.backend.returnToOpenFails = returns ? [] : ["fx-1"]
+            if marker == "replaced" { rig.launcher.cannotReset = [session] } else { rig.launcher.resetResults[session] = false }
+            _ = await run(60, rig, c)
+            XCTAssertEqual(c.record.agent(session)?.marker, marker, "returned: \(returns)")
+        }
+    }
+
     func testAResetThatFailsAfterTheClaimReturnsTheTask() async {
         let (rig, c, session, lease) = await finished()
         rig.backend.claimResults = [:]

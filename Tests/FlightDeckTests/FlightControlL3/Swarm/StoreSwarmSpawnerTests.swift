@@ -156,10 +156,13 @@ final class StoreSwarmSpawnerTests: XCTestCase {
                                   delivery: PromptDelivery(submit: { _, _, _ in .sent }, pending: { _, _ in false },
                                                            withdraw: { _, _ in }, sleep: { _ in }, now: Date.init, timeout: 1))
         let ok = await s.resetContext(id)
-        XCTAssertTrue(ok)
+        XCTAssertEqual(ok, .done)
         XCTAssertEqual(fake.resetCalls, [id])
         fake.resetResult = .success(.unsupported(reason: "no"))
         let unsupported = await s.resetContext(id)
-        XCTAssertFalse(unsupported)
+        XCTAssertEqual(unsupported, .unsupported)
+        fake.resetResult = .failure(ContextResetError.refused("not_running"))
+        let refused = await s.resetContext(id)
+        XCTAssertEqual(refused, .failed)
     }
 }

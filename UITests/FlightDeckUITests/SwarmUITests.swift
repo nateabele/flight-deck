@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 
 /// L3-S's UI suite (spec §11), against the fixture backend `scripts/test-ui-flight-control.sh`
-/// builds: stub br/am over one state file, a stub agent drawing claude's composer box and closing
+/// builds: a stub br over one state file, a stub agent drawing claude's composer box and closing
 /// its task, deterministic routing. Skipped unless that script set the fixture paths, so
 /// `scripts/smoke.sh` (which runs this whole bundle) never runs it.
 ///
@@ -102,14 +102,15 @@ final class SwarmUITests: XCTestCase {
         XCTAssertTrue(waitUntil(90) { chips(app).contains { $0.hasPrefix("fx-c") } }, "chips: \(chips(app))")
         shot(app, "3-reuse")
 
-        // fx-b's agent hit the guard: the row is contested and the drawer names the holder.
+        // fx-b's agent was refused a file that the plain tab has locked: the row is contested and the
+        // drawer names the holder.
         XCTAssertTrue(app.images["swarm-contested"].waitForExistence(timeout: 60), "no contested badge")
         app.staticTexts.matching(identifier: "swarm-task-chip")
             .matching(NSPredicate(format: "value BEGINSWITH 'fx-b' OR label BEGINSWITH 'fx-b'")).firstMatch.click()
         let lane = app.descendants(matching: .any)["observe-lane-assignment"]
         XCTAssertTrue(lane.waitForExistence(timeout: 20), "no Assignment lane")
         let drawer = app.descendants(matching: .any)["observe-drawer-expanded"]
-        XCTAssertTrue(waitUntil(20) { drawer.staticTexts.allElementsBoundByIndex.contains { text($0).contains("held by") } })
+        XCTAssertTrue(waitUntil(20) { drawer.staticTexts.allElementsBoundByIndex.contains { text($0).contains("held by planning") } })
         shot(app, "4-contested")
 
         // Pause and resume from the header.

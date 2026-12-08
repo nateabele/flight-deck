@@ -168,7 +168,7 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// A crash between the claim landing and the record being saved leaves this set, which is
     /// how a restore finds out whether to adopt the claim (Review Focus: crash mid-claim).
     public var pendingClaim: String?
-    /// Set when this agent must never be reused again: its context reset failed, or it never
+    /// Set when this agent must never be reused again: its context was not reset, or it never
     /// showed a composer (spec §10).
     public var excludedFromReuse: Bool
     /// True for an agent the swarm opened and has not typed a prompt at, whose context is therefore
@@ -180,7 +180,7 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// The conversation that notice is for, and how often it was tried.
     public var noticeConversation: UUID?
     public var noticeTries: Int?
-    /// A short human note for the row: "stuck at start", "reset failed", "tab closed".
+    /// A short human note for the row: "stuck at start", "reset failed", "replaced", "tab closed".
     public var marker: String?
     /// The last task this agent closed — what the row's *done* marker names.
     public var lastTask: String?

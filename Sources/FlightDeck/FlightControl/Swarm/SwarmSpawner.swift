@@ -11,14 +11,23 @@ enum SwarmTiming {
     static let spawnFailureLimit = 3
 }
 
+enum ResetOutcome {
+    case done
+    /// This kind of agent cannot be reset, so a fresh one takes its next task. Routine, not an error.
+    case unsupported
+    case failed
+    /// What the row of an agent that was not reset says.
+    var marker: String { self == .unsupported ? "replaced" : "reset failed" }
+}
+
 /// The three steps of starting work on an agent, split so the controller can claim between the
-/// spawn (which boots the Agent Mail identity the claim names) and the prompt — spec §4's order.
+/// spawn (which gives the tab the name the claim uses) and the prompt — spec §4's order.
 @MainActor
 protocol SwarmAgentLauncher: AnyObject {
     func createAgent(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async -> Result<SessionRef, SpawnError>
     /// Types `prompt` once the tab has a composer. `.composerTimeout` after `SwarmTiming.composerTimeout`.
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError>
-    func resetContext(_ session: UUID) async -> Bool
+    func resetContext(_ session: UUID) async -> ResetOutcome
 }
 
 /// Waits for a composer by asking the same gate a phone prompt goes through: `submitPrompt`
@@ -67,7 +76,7 @@ struct PromptDelivery {
 }
 
 /// L3-S's `SwarmSpawner`: creates a tab through `createSession(agent:in:account:overrides:)`,
-/// which boots the Agent Mail identity for a Flight Control project, and types the first prompt
+/// which names the agent in a Flight Control project, and types the first prompt
 /// once the tab can take it. Built from closures so the contract is testable without a GUI;
 /// `live(store:)` binds them to the store.
 @MainActor
@@ -78,8 +87,8 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     private let exists: (UUID) -> Bool
     private let discard: (UUID) -> Void
     private let identity: (UUID) -> FlywheelIdentity?
-    /// Names a spawned tab after its Agent Mail identity (`AGENT_NAME`), so the sidebar, the
-    /// swarm's records and the mail all call the agent the same thing.
+    /// Names a spawned tab after its agent (`AGENT_NAME`), so the sidebar, the swarm's records and
+    /// the file locks all call the agent the same thing.
     private let rename: (UUID, String) -> Void
     /// Named apart from the `session` locals below, which would otherwise shadow it.
     private let lookupSession: (UUID) -> Session?
@@ -156,10 +165,11 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
         await delivery.deliver(prompt, to: session)
     }
 
-    func resetContext(_ id: UUID) async -> Bool {
+    func resetContext(_ id: UUID) async -> ResetOutcome {
         guard let session = lookupSession(id), let capabilities = registry.capabilities(for: session.agent),
-              let result = try? await capabilities.resetContext(session), case .supported = result else { return false }
-        return true
+              let result = try? await capabilities.resetContext(session) else { return .failed }
+        if case .supported = result { return .done }
+        return .unsupported
     }
 
     /// The contract's one-call spawn (L3-0): create → claim → prompt. A hand-off driver returns

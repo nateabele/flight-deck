@@ -52,7 +52,7 @@ enum UsageRefs {
     }
 }
 
-/// Records `br`/`am` invocations instead of running them.
+/// Records `br` invocations instead of running them.
 final class UsageRecordingRunner: FlywheelProcessRunner, @unchecked Sendable {
     struct Call: Equatable { let executable: String; let args: [String]; let cwd: String? }
     private let lock = NSLock()

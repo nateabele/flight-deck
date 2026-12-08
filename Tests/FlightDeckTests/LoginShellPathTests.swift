@@ -117,8 +117,8 @@ final class LoginShellPathTests: XCTestCase {
 }
 
 /// A failed lookup must not be cached until the app quits. That cache let one slow login shell,
-/// during the restore after a crash, break each new tab in an Agent Mail project for the rest
-/// of the run (`am` not found, exit 127).
+/// during the restore after a crash, break each new tab in some projects for the rest of the run
+/// (a program in `~/.local/bin` not found, exit 127).
 final class LoginShellPathCacheTests: XCTestCase {
     private final class Clock: @unchecked Sendable {
         var now = Date(timeIntervalSinceReferenceDate: 0)

@@ -137,6 +137,8 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     var createResults: [Result<SessionRef, SpawnError>] = []
     var deliverFailures: [UUID: SpawnError] = [:]
     var resetResults: [UUID: Bool] = [:]
+    /// Agents of a kind that cannot be reset.
+    var cannotReset: Set<UUID> = []
     var onCreate: ((SessionRef) -> Void)?
     /// Runs at the start of every `createAgent`, success or not.
     var onCreateAttempt: (() -> Void)?
@@ -182,11 +184,12 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
         if let error = deliverFailures[session] { return .failure(error) }
         return .success(())
     }
-    func resetContext(_ session: UUID) async -> Bool {
+    func resetContext(_ session: UUID) async -> ResetOutcome {
         resets.append(session); log.add("reset \(name(session))")
         onReset?()
         await duringReset?()
-        return resetResults[session] ?? true
+        if cannotReset.contains(session) { return .unsupported }
+        return resetResults[session] ?? true ? .done : .failed
     }
 }
 

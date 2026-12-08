@@ -34,9 +34,11 @@ struct NSAlertAgentLaunchFailureReporter: AgentLaunchFailureReporting {
     /// the whole shard's remaining tests with it. Nil means "no window", which is already the
     /// no-sheet path below.
     var window: () -> NSWindow? = { NSApp?.keyWindow ?? NSApp?.mainWindow }
+    var log: (String) -> Void = { NSLog("%@", $0) }
 
     func report(_ error: AgentLaunchError) {
         let text = error.errorDescription ?? "\(error)"
+        let title = if case .flightControl(let what, _) = error { what } else { "Could not start the session." }
 
         // No window means nowhere to hang a sheet — and emphatically NOT a reason to fall
         // back to `runModal()`, which is what `NSAlertProjectCloseConfirmer` can do only
@@ -45,13 +47,13 @@ struct NSAlertAgentLaunchFailureReporter: AgentLaunchFailureReporting {
         // panel there puts an undismissable alert on screen and blocks whatever raised it.
         // Production always has a window, because a session can only be created from one.
         guard let window = window() else {
-            NSLog("Flight Deck could not start the session: %@", text)
+            log("\(title) \(text)")
             return
         }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = if case .flightControl(let what, _) = error { what } else { "Could not start the session." }
+        alert.messageText = title
         alert.informativeText = text
         alert.addButton(withTitle: "OK")
         // A sheet, not a modal run: the failure belongs to the window the user asked from,

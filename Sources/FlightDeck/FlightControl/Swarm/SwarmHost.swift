@@ -23,7 +23,7 @@ protocol SwarmHost: AnyObject {
     /// display. Whether the agent has it.
     func tellAgent(_ id: UUID, _ text: String) async -> Bool
     func lastActiveAt(for id: UUID) -> Date?
-    /// Every tab in `project` (a standardized path) that booted an Agent Mail identity.
+    /// Every tab in `project` (a standardized path) that has a Flight Control name.
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)]
 }
 

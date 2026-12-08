@@ -5,8 +5,8 @@ import Foundation
 protocol FlywheelProcessRunner: Sendable {
     func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32)
 
-    /// `run`, keeping stderr too. Callers that report a failure want this: `am` prints its reason
-    /// on stderr and nothing on stdout, so a stdout-only caller can say only "(no output)".
+    /// `run`, keeping stderr too. Callers that report a failure want this: a program may print its
+    /// reason on stderr and nothing on stdout, so a stdout-only caller can say only "(no output)".
     func runCapturingStderr(
         _ executable: String, _ args: [String], cwd: String?
     ) async throws -> (stdout: String, stderr: String, exitCode: Int32)
@@ -46,10 +46,10 @@ private final class PipeDrain: @unchecked Sendable {
 }
 
 /// Spawns real processes via `Foundation.Process`, going through `/usr/bin/env` so a
-/// bare executable name (e.g. `"am"`) resolves on `PATH` the same way it would in a
+/// bare executable name (e.g. `"br"`) resolves on `PATH` the same way it would in a
 /// shell. The PATH is the login shell's (`LoginShellPath.repairing`): an app opened from
-/// the Finder or Dock inherits launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, where `br` and
-/// `am` (in `~/.local/bin`) are not found, so every task-graph read and release failed
+/// the Finder or Dock inherits launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, where `br`
+/// (in `~/.local/bin`) is not found, so every task-graph read and release failed
 /// with 127 and Release stayed disabled.
 struct SystemFlywheelProcessRunner: FlywheelProcessRunner {
     /// The environment children get: Flight Deck's own, with the login shell's PATH added.

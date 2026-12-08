@@ -4,7 +4,7 @@ import FleetKit
 @testable import FlightDeck
 
 /// The host is every side effect of a hand-off that touches the outside world: keys typed into a
-/// live terminal, `br` and `am`, notifications, the log. These pin the guards that keep those
+/// live terminal, `br`, notifications, the log. These pin the guards that keep those
 /// side effects from landing where they do harm — an Escape into an idle draft, an exit command
 /// typed into a dialog, a silent "yes" when the user asked to be asked.
 @MainActor

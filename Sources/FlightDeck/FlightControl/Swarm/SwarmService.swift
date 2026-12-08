@@ -2,12 +2,10 @@ import Combine
 import Foundation
 import IntakeKit
 
-/// Where `am` and `br` are. `system` resolves them on PATH; the UI-test fixture backend points
-/// them at its stubs (Task 14).
+/// Where `br` is. `system` resolves it on PATH; the UI-test fixture backend points it at its stub.
 struct FlywheelToolPaths: Equatable {
-    var am: String
     var br: String
-    static let system = FlywheelToolPaths(am: "am", br: "br")
+    static let system = FlywheelToolPaths(br: "br")
 }
 
 /// The L3-R/L3-U conformers a swarm routes and leases through. Nil until the integration branch

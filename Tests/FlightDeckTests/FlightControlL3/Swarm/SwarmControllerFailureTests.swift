@@ -10,13 +10,13 @@ final class SwarmControllerFailureTests: XCTestCase {
     func testThreeSpawnFailuresInARowOnOneConfigPauseTheSwarm() async {
         let rig = SwarmRig()
         rig.leases("codex-subs", 3)
-        rig.launcher.createResults = Array(repeating: .failure(.launchFailed("Agent Mail boot failed")), count: 3)
+        rig.launcher.createResults = Array(repeating: .failure(.launchFailed("codex did not start")), count: 3)
         rig.backend.ready = ["fx-1", "fx-2", "fx-3"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
         let c = rig.controller(rig.record(cap: 3))
         await rig.run(c)
         XCTAssertEqual(c.record.state, .paused)
         XCTAssertEqual(c.record.banner,
-                       "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — Agent Mail boot failed")
+                       "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — codex did not start")
         XCTAssertTrue(rig.backend.claims.isEmpty)
     }
 

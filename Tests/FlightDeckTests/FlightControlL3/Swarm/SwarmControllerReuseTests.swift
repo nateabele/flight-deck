@@ -105,7 +105,7 @@ final class SwarmControllerReuseTests: XCTestCase {
         let rig = SwarmRig()
         let old = SwarmFixtures.lease("codex-subs", "Acct 1")
         let a = rig.agent("BlueLake", lease: old)
-        rig.launcher.resetResults[a.session] = false
+        rig.launcher.cannotReset = [a.session]
         // The pool's one account is free only once the old agent has given it back.
         rig.launcher.onReset = { XCTAssertTrue(rig.allocator.released.isEmpty) }
         rig.launcher.onCreateAttempt = { XCTAssertEqual(rig.allocator.released, [old]) }
@@ -116,6 +116,7 @@ final class SwarmControllerReuseTests: XCTestCase {
         XCTAssertEqual(rig.launcher.created.map(\.lease), [old])
         XCTAssertEqual(rig.allocator.released, [old])
         XCTAssertNil(c.record.agent(a.session)?.lease, "so a stop does not give it back again")
+        XCTAssertEqual(c.record.agent(a.session)?.marker, "replaced", "nothing failed")
         XCTAssertTrue(rig.host.existing.contains(a.session), "its tab stays")
         XCTAssertFalse(rig.launcher.delivered.contains { $0.session == a.session })
         XCTAssertEqual(c.record.activeCount, 1, "only the fresh one counts against the cap")

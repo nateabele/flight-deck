@@ -2919,8 +2919,8 @@ final class SessionStore: ObservableObject {
     /// directly, whose releases then write tasks with no execution block, as before Level 3.
     var flightControlRouting: RoutingService?
 
-    /// The `am`/`br` executables every flywheel command runs. `system` except under the Debug
-    /// fixture backend.
+    /// The `br` executable every flywheel command runs. `system` except under the Debug fixture
+    /// backend.
     let flywheelTools: FlywheelToolPaths
 
     /// Where `swarms.json` lives, as handed to `init` — nil for every store but the app's own,
@@ -3190,7 +3190,8 @@ final class SessionStore: ObservableObject {
     private var lockServiceBuilt = false
     private func saveLocks() { if lockServiceBuilt { lockService.saveNow() } }
 
-    /// A tab that holds a swarm's task: the only kind that takes edit locks, or can be refused.
+    /// A tab that holds a swarm's task: the only kind that takes edit locks. An agent whose task was taken
+    /// back, or handed to another, can be refused too (`formerAgent`).
     private func lockClaim(_ id: UUID) -> LockService.Managed? {
         guard let (record, agent) = swarmServiceIfBuilt?.agentRecord(id), record.state != .stopped, let task = agent.task else { return nil }
         return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: "main"), project: record.project)
@@ -4872,7 +4873,7 @@ final class SessionStore: ObservableObject {
     }
 
     /// The shared `(project, agentName) → session` lookup: resolves a flywheel identity
-    /// back to the tab it booted, for whichever of this fleet's sessions carries it.
+    /// back to the tab that has it, for whichever of this fleet's sessions carries it.
     /// Shared by `selectObserveSession(forBeadID:)` below and `FlightDeckApp`'s
     /// `FlywheelNotifier.route` closure, so a bead/notification resolves to a tab the
     /// same way regardless of caller.
@@ -4929,9 +4930,7 @@ final class SessionStore: ObservableObject {
     /// always agree, rather than a cheaper approximation that could disagree with it.
     /// Node/edge geometry (`nodeSize`/`spacing`) is irrelevant to `rootCauseID`, so `.zero`
     /// is correct here. A no-op (selection unchanged) with no focused project, or when the
-    /// layout finds no root cause — which, with `depEdges` still a Task 2 nil-stub in the
-    /// live `am`/`br` read pipeline, is every projection assembled from real reads today;
-    /// see task-12-fix-1-report.md.
+    /// layout finds no root cause.
     func jumpToObserveRootCause() {
         guard let projection = focusedObserveProjection() else { return }
 

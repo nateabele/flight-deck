@@ -919,7 +919,7 @@ final class FleetService: ObservableObject {
             }
             return
         }
-        // Turning Flight Control on runs the repo setup (`br`/`am`) and turning it off drains the
+        // Turning Flight Control on runs the repo setup (`br`, git hooks) and turning it off drains the
         // swarm, so the answer waits for the end of either, as `session.new` does.
         if case .setFlightControl(let project, let enabled) = command {
             Task { @MainActor in reply(await self.setFlightControl(project: project, enabled: enabled, cid: cid)) }
@@ -954,8 +954,8 @@ final class FleetService: ObservableObject {
     }
 
     /// `project.flightControl`: what the project menu does, by the same store methods. On is
-    /// "Enable" for a repo that already carries `.beads`/`.agent-mail.yaml` and "Set Up" for a
-    /// plain one (`FlywheelEnableResolution`); the menu's confirmation dialog only lists the steps,
+    /// "Enable" for a repo that already carries `.beads` and "Set Up" for a plain
+    /// one (`FlywheelEnableResolution`); the menu's confirmation dialog only lists the steps,
     /// which a caller who asked by name has no use for. Already in the asked state is an ack.
     @MainActor
     private func setFlightControl(project: UUID, enabled: Bool, cid: Int) async -> ServerFrame {

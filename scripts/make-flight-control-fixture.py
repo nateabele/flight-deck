@@ -1,32 +1,34 @@
 #!/usr/bin/env python3
 """Builds the fixture backend SwarmUITests drives (L3-S Task 14).
 
-Run by scripts/test-ui-flight-control.sh, never by the test: the UI-test bundle is sandboxed and
-cannot write anywhere the app can read (see scripts/make-screenshot-fixture.py, which hit the same
-wall).
+Run by scripts/test-ui-flight-control.sh, never by the UI test: its bundle is sandboxed and cannot
+write anywhere the app can read (see scripts/make-screenshot-fixture.py, which hit the same wall).
+FixtureBackendTests runs it too.
 
 <root>/
-  project/             the Flight Control project; .beads/beads.db is touched on every br write
-  bin/br, bin/am       stubs over <root>/state.json (one lock, one file)
+  project/             the Flight Control project, a git repository; .beads/beads.db is touched on every br write
+  bin/br               a stub over <root>/state.json
   shell                the stub agent every tab runs instead of the login shell
   status/ projects/    claude's status registry and transcripts, read in place of ~/.claude
   sessions.json        one project with one plain tab (--seeded: plus a handed-off pair)
-  state/               the swarms root (--seeded: a paused swarm with a hand-off)
+  state/               the swarms root (--seeded: a paused swarm with a hand-off; otherwise: the plain tab's
+                       lock on the file the contested task edits)
   swarm-deps.json      fixture routing and pool slots
-  reservations-held.json, guard-message.txt, contested-task   the contested scenario
+  contested-task       the task whose agent edits that file
+  edits/               its request, and the app's answer (FlightControlFixtureBackend.answerEdits)
   stub.log             every stub's actions
 """
+import hashlib
 import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
+import time
 import uuid
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CAPTURED = os.path.join(REPO, "Tests/FlightDeckTests/Fixtures/FlightControlL3/Swarm")
-SPIKE_MESSAGE = ("mcp-agent-mail: file reservation conflict detected! Sources/Foo.swift conflicts with "
-                 "reservation 'Sources/*.swift' held by GreenFox")
+CONTESTED_FILE = "Sources/Foo.swift"
 AT = "2026-10-04T18:00:00Z"
 
 
@@ -127,59 +129,42 @@ def main(argv):
 sys.exit(main(sys.argv[1:]))
 '''
 
-AM = r'''#!/usr/bin/env python3
-import fcntl, json, os, sys, time
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-def run(state, argv):
-    if argv[:2] == ["macros", "start-session"]:
-        name = state["names"].pop(0) if state["names"] else "Agent%d" % (len(state["booted"]) + 1)
-        state["booted"].append(name)
-        return json.dumps({"agent": {"name": name}}), 0, True
-    if argv[:2] == ["agents", "list"]:
-        return json.dumps([{"name": n} for n in state["booted"]]), 0, False
-    if argv[:1] == ["reservations"]:
-        held = os.path.join(ROOT, "reservations-held.json")
-        if state.get("contested") and os.path.exists(held):
-            return open(held).read(), 0, False
-        return json.dumps({"all_active": []}), 0, False
-    return "{}", 0, False
-
-def main(argv):
-    with open(os.path.join(ROOT, "state.json"), "r+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        state = json.load(f)
-        out, code, wrote = run(state, argv)
-        if wrote:
-            f.seek(0); f.truncate(); json.dump(state, f)
-    with open(os.path.join(ROOT, "stub.log"), "a") as log:
-        log.write("%s am %s -> %d\n" % (time.strftime("%H:%M:%S"), " ".join(argv), code))
-    print(out)
-    return code
-
-sys.exit(main(sys.argv[1:]))
-'''
-
 SHELL = r'''#!/bin/bash
 # The stub agent every fixture tab runs in place of the login shell. It draws claude's composer
 # box (a rule, a ❯ line, a rule — ClaudeTextChannel.isComposerBox), reports a claude status file,
-# echoes each prompt, closes its task through the stub br, or — for the contested task — writes
-# the guard's refusal into its transcript the way a failed `git commit` tool call would.
+# echoes each prompt, and closes its task through the stub br. For the contested task it first asks
+# to edit a file that another tab has locked, as an agent's edit hook does, and stops when it is refused.
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$DIR/stub.log"
 stty dsusp undef 2>/dev/null || true   # ^Y yanks in claude; on BSD it is delayed-suspend
 IFS= read -r LAUNCH                    # the claude launch/resume line FD types as initial input
 SID=$(printf '%s' "$LAUNCH" | sed -nE 's/.*(--session-id|--resume) ([0-9a-f-]{36}).*/\2/p' | head -1)
 echo "$(date +%T) agent $$ ${AGENT_NAME:-?} sid=$SID" >> "$LOG"
-ENC=$(printf '%s' "$PWD" | sed 's/[^A-Za-z0-9]/-/g')
-TRANSCRIPT="$DIR/projects/$ENC/$SID.jsonl"
-mkdir -p "$(dirname "$TRANSCRIPT")" "$DIR/status"
+mkdir -p "$DIR/status"
 status() {
   printf '{"pid":%d,"sessionId":"%s","status":"%s","startedAt":%s000,"cwd":"%s","procStart":"Mon Oct  5 09:00:00 2026"}' \
     $$ "$SID" "$1" "$(date +%s)" "$PWD" > "$DIR/status/$$.json.tmp" && mv "$DIR/status/$$.json.tmp" "$DIR/status/$$.json"
 }
 W=$(tput cols 2>/dev/null || echo 80); case "$W" in ''|*[!0-9]*) W=80;; esac
 RULE=$(printf '─%.0s' $(seq 1 "$W"))
+# Whether the app lets this agent edit the file; $REFUSAL is what it said. "unmanaged" is not a no:
+# the app has not read the project's checkout yet.
+edit() {
+  local ask="$DIR/edits/${AGENT_NAME:-?}" answer
+  for _ in $(seq 1 10); do
+    rm -f "$ask.reply"
+    printf '%s' "$1" > "$ask.tmp" && mv "$ask.tmp" "$ask"
+    for _ in $(seq 1 20); do [ -f "$ask.reply" ] && break; sleep 0.25; done
+    answer=$(cat "$ask.reply" 2>/dev/null)
+    echo "$(date +%T) agent ${AGENT_NAME:-?} edit $1 -> ${answer%%$'\n'*}" >> "$LOG"
+    case "$answer" in
+      ok*) return 0 ;;
+      held*) REFUSAL=${answer#*$'\n'}; return 1 ;;
+    esac
+    sleep 1
+  done
+  REFUSAL="no answer"; return 1
+}
 box() { printf '%s\n❯ \n%s\n' "$RULE" "$RULE"; printf '\033[2A\033[2C'; }
 status idle; box
 while IFS= read -r FIRST; do
@@ -200,15 +185,8 @@ while IFS= read -r FIRST; do
   printf '⏺ %s\n' "${TEXT%%$'\n'*}"
   if [ -n "$TASK" ]; then
     sleep 2
-    if [ "$TASK" = "$(cat "$DIR/contested-task" 2>/dev/null)" ]; then
-      python3 - "$TRANSCRIPT" "$DIR/guard-message.txt" <<'PY'
-import json, sys
-msg = open(sys.argv[2]).read().strip()
-rec = {"type": "user", "message": {"role": "user", "content": [
-    {"type": "tool_result", "tool_use_id": "fixture", "is_error": True, "content": "Exit code 1\n" + msg}]}}
-open(sys.argv[1], "a").write(json.dumps(rec) + "\n")
-PY
-      printf 'commit blocked by the reservation guard\n'
+    if [ "$TASK" = "$(cat "$DIR/contested-task" 2>/dev/null)" ] && ! edit "$DIR/project/CONTESTED_FILE"; then
+      printf 'edit refused: %s\n' "$REFUSAL"
     else
       "$DIR/bin/br" close "$TASK" >/dev/null
       printf 'closed %s\n' "$TASK"
@@ -216,7 +194,7 @@ PY
   fi
   status idle; box
 done
-'''
+'''.replace("CONTESTED_FILE", CONTESTED_FILE)
 
 
 def write_executable(path, body):
@@ -225,20 +203,33 @@ def write_executable(path, body):
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def guard_message():
-    path = os.path.join(CAPTURED, "guard-block.txt")
-    if os.path.exists(path):
-        # The whole block, not one line: the guard wraps, and the file, pattern and holder AgentOutputScan
-        # needs are on the line after the "conflict detected!" marker.
-        text = open(path).read().strip()
-        if "file reservation conflict detected" in text:
-            return text
-    return SPIKE_MESSAGE
+def session(sid, title, cwd, agent=None):
+    s = {"id": sid, "title": title, "workingDirectory": cwd, "transcriptDirectory": cwd,
+         "pinnedConversationID": sid, "activity": "idle", "unread": False}
+    if agent:
+        s["flywheelAgentName"] = agent
+    return s
 
 
-def session(sid, title, cwd):
-    return {"id": sid, "title": title, "workingDirectory": cwd, "transcriptDirectory": cwd,
-            "pinnedConversationID": sid, "activity": "idle", "unread": False}
+def make_checkout(project):
+    """A lock is on a path in a git checkout. Nothing of this Mac's own git settings or hooks."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q", "--template=", project], check=True, env=env)
+    os.makedirs(os.path.dirname(os.path.join(project, CONTESTED_FILE)))
+    open(os.path.join(project, CONTESTED_FILE), "w").close()
+
+
+def lock(root, project, holder):
+    """`holder`'s own lock on the contested file, as the app saves it (LockStore): its dates count from 2001.
+    Taken by hand, so that nothing but its tab's end frees it."""
+    at = time.time() - 978307200
+    entry = {"resource": CONTESTED_FILE, "mode": "exclusive", "since": at, "touchedAt": at, "sawDirty": False, "byHand": True,
+             "holder": {"session": holder["id"], "agentName": holder["title"], "lane": "main"}}
+    os.makedirs(os.path.join(root, "state/locks"))
+    name = hashlib.sha256(project.encode()).hexdigest()[:16] + ".json"
+    with open(os.path.join(root, "state/locks", name), "w") as handle:
+        json.dump({"v": 1, "project": project, "locks": [entry]}, handle)
 
 
 def main(root, seeded):
@@ -249,8 +240,9 @@ def main(root, seeded):
             sys.exit("refusing to delete %s: not under DerivedData or a temp directory" % real)
         shutil.rmtree(root)
     project = os.path.join(root, "project")
-    for d in ("bin", "status", "projects", "state", "project/.beads"):
+    for d in ("bin", "status", "projects", "state", "edits", "project/.beads"):
         os.makedirs(os.path.join(root, d))
+    make_checkout(project)
     open(os.path.join(project, ".beads/beads.db"), "w").close()
     with open(os.path.join(project, "AGENTS.md"), "w") as handle:
         handle.write("# Fixture project\n")
@@ -258,17 +250,14 @@ def main(root, seeded):
     tasks = {}
     for tid, t in TASKS.items():
         tasks[tid] = dict(t, status="open", assignee=None, agent_context=context())
-    names = ["BlueLake", "RedStone", "GoldViper", "SilverPine"]
-    state = {"tasks": tasks, "order": list(TASKS), "names": names, "booted": [], "contested": True}
+    state = {"tasks": tasks, "order": list(TASKS)}
 
     sessions = [session(str(uuid.uuid4()), "planning", project)]
     if seeded:
         old, new = str(uuid.uuid4()), str(uuid.uuid4())
-        sessions += [session(old, "swarm old", project), session(new, "swarm new", project)]
-        state["booted"] = ["BlueLake", "GreenFox"]
+        sessions += [session(old, "swarm old", project, "BlueLake"), session(new, "swarm new", project, "GreenFox")]
         tasks["fx-a"]["status"] = "in_progress"
         tasks["fx-a"]["assignee"] = "GreenFox"
-        state["contested"] = False
 
         def agent(sid, name, st, task, frm=None, to=None):
             a = {"session": sid, "agentName": name, "config": "claude|opus||claude-local", "block": context(),
@@ -284,6 +273,8 @@ def main(root, seeded):
                             agent(new, "GreenFox", "working", "fx-a", frm=old)]}
         with open(os.path.join(root, "state/swarms.json"), "w") as handle:
             json.dump({"v": 1, "swarms": [swarm]}, handle)
+    else:
+        lock(root, project, sessions[0])
 
     with open(os.path.join(root, "state.json"), "w") as handle:
         json.dump(state, handle)
@@ -293,16 +284,10 @@ def main(root, seeded):
     with open(os.path.join(root, "swarm-deps.json"), "w") as handle:
         json.dump({"pools": {"claude-local": 3}, "routing": {"harness": "claude", "model": "opus", "pool": "claude-local"}}, handle)
 
-    held = os.path.join(CAPTURED, "am-reservations-held.json")
-    if os.path.exists(held):
-        shutil.copy(held, os.path.join(root, "reservations-held.json"))
-    with open(os.path.join(root, "guard-message.txt"), "w") as handle:
-        handle.write(guard_message() + "\n")
     with open(os.path.join(root, "contested-task"), "w") as handle:
         handle.write("fx-b")
 
     write_executable(os.path.join(root, "bin/br"), BR)
-    write_executable(os.path.join(root, "bin/am"), AM)
     write_executable(os.path.join(root, "shell"), SHELL)
     print("fixture at %s (%s)" % (root, "seeded" if seeded else "live"))
 
