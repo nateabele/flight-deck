@@ -218,6 +218,17 @@ final class AppNoticeTests: XCTestCase {
         XCTAssertEqual(going.spy.sent, [prefix + "no more mail"])
     }
 
+    /// A launch pauses every running swarm until the reconciler's first pass, which on the cutover's own
+    /// launch has every released task to stamp. That pause is nobody's wish.
+    func testTheCutoversNoticeDoesNotWaitForARestartsOwnPause() async throws {
+        let r = try rig(state: .running)
+        XCTAssertEqual(r.swarm.allRecords.map(\.state), [.paused])
+        XCTAssertEqual(r.swarm.allRecords.map(\.banner), [SwarmStore.restartBanner])
+        let told = await r.cutover()
+        XCTAssertTrue(told)
+        XCTAssertEqual(r.spy.sent, [prefix + "no more mail"])
+    }
+
     // MARK: A frozen tab
 
     private func assertFrozen(_ r: Rig, _ what: String, line: UInt = #line) {

@@ -22,9 +22,12 @@ extension SessionStore {
     }
 
     /// Tells a swarm's agent something that can wait until its swarm is not paused. Whether it has it.
+    /// The pause every launch begins with, which the first pass ends, is not one to wait for.
     func tellInRunningSwarm(_ id: UUID, _ text: String) async -> Bool {
-        let records = swarmServiceIfBuilt?.allRecords ?? []
-        guard let appNotice, !records.contains(where: { $0.state == .paused && $0.agent(id)?.task != nil }) else { return false }
+        let isPaused = (swarmServiceIfBuilt?.allRecords ?? []).contains {
+            $0.state == .paused && $0.banner != SwarmStore.restartBanner && $0.agent(id)?.task != nil
+        }
+        guard let appNotice, !isPaused else { return false }
         return await appNotice(id, text)
     }
 }
