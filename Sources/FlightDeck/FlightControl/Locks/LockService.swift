@@ -59,6 +59,13 @@ final class LockService {
     /// Where log lines go; a test reads them.
     var log: (String) -> Void = { line in LockService.logger.notice("\(line, privacy: .public)") }
 
+    /// The projects where an agent of a live swarm holds a task. Set on every change of a swarm.
+    var liveProjects: Set<String> = [] {
+        didSet { saveLive() }
+    }
+    /// The checkouts of those that were last written for the commit check (`LiveCheckouts`).
+    private var savedLive: Set<String>?
+
     private let inputs: Inputs
     private let store: LockStore
     private let git: CheckoutGit
@@ -316,6 +323,9 @@ final class LockService {
             .map(\.resource).sorted()
     }
 
+    /// Whether `session` has a `lock wait` polling.
+    func isWaiting(_ session: UUID) -> Bool { waits.isWaiting(session, now: now()) }
+
     func releaseAll(session: UUID, reason: String) {
         waits.clear(session)
         asWriter { $0.free(reason, before: $1) { _, entry in entry.holder.session == session } }
@@ -329,6 +339,7 @@ final class LockService {
     @discardableResult
     func releaseAll(project: String) -> Int {
         let key = Self.key(project)
+        saveLive()
         return asWriter { $0.free("Flight Control was turned off", before: $1) { project, _ in project == key } }
     }
 
@@ -369,6 +380,7 @@ final class LockService {
         let step = min(LockTiming.step, max(0, at.timeIntervalSince(lastSweep ?? at)))
         lastSweep = at
         sweepTabs(step)
+        saveLive()
         taskReadAt = taskReadAt.filter { at.timeIntervalSince($0.value) < LockTiming.taskRead }
         for project in tables.keys.sorted() {
             let held = Set(table(project).entries.map(\.resource))
@@ -538,8 +550,21 @@ final class LockService {
     private func didRead(_ project: String, root: String?, exempt: [String]) {
         checkoutReads[project] = nil
         checkoutFailedAt[project] = root == nil ? now() : nil
-        guard let root else { return }
+        guard let root else { return saveLive() }
         checkouts[project] = Checkout(root: root, exempt: exempt, ignoresCase: CheckoutPath.ignoresCase(root))
+        saveLive()
+    }
+
+    /// Writes where a swarm is live, if that changed. Of a project that is off, nothing is.
+    private func saveLive() {
+        guard isWriter() else { return }
+        var live: Set<String> = []
+        for project in Set(liveProjects.map(Self.key)) where inputs.isEnabled(project) {
+            if let checkout = checkout(of: project) { live.insert(checkout.root); continue }
+            // What the last run wrote stands until this one knows better.
+            if savedLive == nil, checkoutReads[project] != nil { return }
+        }
+        if live != savedLive, store.saveLive(live) { savedLive = live }
     }
 
     private func readCheckout(_ project: String) async -> Checkout? {

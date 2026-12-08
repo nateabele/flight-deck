@@ -74,6 +74,20 @@ final class FlightControlDisableTests: XCTestCase {
         XCTAssertEqual(flag, ["/tmp/p": false])
     }
 
+    /// Reading each claim can take as long as br does, and nobody may be refused meanwhile.
+    func testTurnOffFreesTheLocksBeforeItReadsAnyTask() async {
+        let rig = SwarmRig()
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        let service = await service(rig, agents: [rig.agent("BlueLake", state: .working, task: "fx-1")])
+        var log: [String] = []
+        rig.backend.onStatus = { log.append("read \($0)") }
+        let off = FlightControlOff(swarm: service, releaseLocks: { _ in log.append("locks"); return 1 },
+                                   stopObserving: { _ in }, setEnabled: { _, on in log.append("on \(on)") })
+        let report = await off.run(project: SwarmFixtures.project)
+        XCTAssertEqual(log, ["on false", "locks", "read fx-1"])
+        XCTAssertEqual(report, FlightControlOff.Report(reopened: ["fx-1"], locksFreed: 1))
+    }
+
     func testTheStoreTurnsTheProjectOff() async {
         let preferences = PreferencesStore(persistence: nil)
         let store = SessionStore(provider: nil, persistence: nil, preferences: preferences,

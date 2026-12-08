@@ -815,6 +815,18 @@ final class FleetService: ObservableObject {
         return .session(owner)
     }
 
+    /// The same for a lock request, which must never act for another tab: it could refuse a person's
+    /// commit as an agent's, or free that agent's locks. So a codex thread that no tab has is nobody's,
+    /// where `controlCaller` falls back to the tab whose token started codex.
+    private func lockCaller(_ client: FleetAttachment) -> ControlCaller {
+        let hello = ControlCallerHello.split(client.caller)
+        guard let thread = hello.codexThread,
+              case .session(let presenter) = ControlScope.caller(token: hello.token, secret: controlSecret),
+              store.codexTab(sharingDaemonWith: presenter, thread: thread) == nil,
+              store.mayOnlyHaveStartedCodex(presenter) else { return controlCaller(client) }
+        return .invalid
+    }
+
     private func handleCommand(
         _ client: FleetAttachment, _ cid: Int, _ command: FleetCommand,
         _ reply: @escaping (ServerFrame) -> Void
@@ -1302,7 +1314,7 @@ final class FleetService: ObservableObject {
             // Local only: a phone has no hooks and no locks to ask for.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // A `Task`, because a refusal first asks git (off the main actor) whether the file was committed.
-            let caller = controlCaller(client), locks = store.lockService
+            let caller = lockCaller(client), locks = store.lockService
             Task { @MainActor in reply(.lock(cid: cid, await locks.handle(request, caller: caller))) }
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }

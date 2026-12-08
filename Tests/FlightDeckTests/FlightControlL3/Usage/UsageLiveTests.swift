@@ -14,6 +14,8 @@ final class UsageLiveTests: XCTestCase {
 
     func testCodexAppServerReadsTheRealAccountsRateLimits() async throws {
         guard live else { throw XCTSkip("set USAGE_LIVE=1") }
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
         let transport = CodexProcessTransport(home: AgentID.codex.builtInHome)
         let rpc = CodexRPC(transport: transport)
         transport.onTerminate = { [weak rpc] in rpc?.transportClosed() }

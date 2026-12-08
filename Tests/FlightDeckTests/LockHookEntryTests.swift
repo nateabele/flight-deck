@@ -323,6 +323,88 @@ final class LockHookEntryTests: XCTestCase {
         try rig.git("add", "a.txt")
     }
 
+    /// The marker stays in a tab for as long as it is open, so it alone refuses nothing.
+    func testWithNoAppACommitIsRefusedOnlyWhereASwarmIsLive() async throws {
+        try stage()
+        let other = rig.root.appendingPathComponent("elsewhere").path
+        let allowed: [(String, String?)] = [
+            ("no file", nil), ("empty", ""), ("not JSON", "\(rig.repo.path)\n"), ("a list", #"["\#(rig.repo.path)"]"#),
+            ("another version", #"{"v":2,"checkouts":["\#(rig.repo.path)"]}"#), ("no version", #"{"checkouts":["\#(rig.repo.path)"]}"#),
+            ("not paths", #"{"v":1,"checkouts":[1]}"#), ("none", #"{"v":1,"checkouts":[]}"#),
+            ("another checkout", #"{"v":1,"checkouts":["\#(other)"]}"#), ("a folder in it", #"{"v":1,"checkouts":["\#(rig.repo.path)/sub"]}"#),
+        ]
+        for (what, text) in allowed {
+            try rig.live(text)
+            let run = try await check(swarm: true)
+            XCTAssertEqual(run.status, 0, what)
+            XCTAssertEqual(run.stderr, "", what)
+            XCTAssertLessThan(run.seconds, 2, "\(what): and nothing is waited for")
+        }
+        try rig.live(nil)
+        XCTAssertEqual(mkfifo(rig.liveFile.path, 0o600), 0)
+        let pipe = try await check(swarm: true)
+        XCTAssertEqual(pipe.status, 0)
+        XCTAssertLessThan(pipe.seconds, 2, "a pipe is not read")
+        try rig.live(#"{"v":1,"checkouts":["\#(rig.repo.path)"]}"#)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: rig.liveFile.path)
+        let unreadable = try await check(swarm: true)
+        XCTAssertEqual(unreadable.status, 0, "unreadable")
+    }
+
+    /// Turn Off, while a commit waits for the app to come back.
+    func testACommitStopsWaitingOnceItsSwarmIsOver() async throws {
+        try stage()
+        try rig.live()
+        let rig = self.rig!
+        let over = Task { @MainActor in
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            try rig.live(nil)
+        }
+        let run = try await check(swarm: true)
+        try await over.value
+        XCTAssertEqual(run.status, 0)
+        XCTAssertGreaterThan(run.seconds, 2)
+        XCTAssertLessThan(run.seconds, 8)
+    }
+
+    /// codex runs every tab's commands in one process, which can have the marker of the tab that
+    /// started it. So in a codex command the marker says nothing: a hand-run tab has it too.
+    func testACodexCommitIsNeverRefusedForAnAppThatIsAway() async throws {
+        try stage()
+        try rig.live()
+        func commit(_ codex: Bool) async throws -> LockCLIRig.Run {
+            var environment = ["FLIGHT_DECK_SWARM": "1"]
+            environment["CODEX_THREAD_ID"] = codex ? thread : nil
+            return try await rig.flightdeck(["lock", "check", "--staged", "--socket", rig.socket], cwd: rig.repo, environment: environment)
+        }
+        let codex = try await commit(true)
+        XCTAssertEqual(codex.status, 0)
+        XCTAssertEqual(codex.stderr, "")
+        XCTAssertLessThan(codex.seconds, 2, "and nothing is waited for")
+        let other = try await commit(false)
+        XCTAssertEqual(other.status, 1)
+        XCTAssertGreaterThan(other.seconds, 19)
+
+        rig.error = "failed"
+        try await rig.start()
+        let confused = try await commit(true)
+        XCTAssertEqual(confused.status, 0, "nor for one that cannot say")
+        rig.error = nil
+        rig.reply = held
+        let refused = try await commit(true)
+        XCTAssertEqual(refused.status, 1, "one that answers decides as ever")
+    }
+
+    /// However the checkout is spelled: here, through a link.
+    func testALiveCheckoutIsKnownByItsRealPath() async throws {
+        try stage()
+        try rig.live(#"{"v":1,"checkouts":["\#(rig.repo.path.replacingOccurrences(of: "/private/tmp", with: "/tmp"))"]}"#)
+        rig.error = "failed"
+        try await rig.start()
+        let run = try await check(swarm: true)
+        XCTAssertEqual(run.status, 1)
+    }
+
     func testOnlyAHeldFileRefusesTheCommit() async throws {
         try stage()
         rig.reply = held
@@ -353,6 +435,7 @@ final class LockHookEntryTests: XCTestCase {
 
     /// One deadline for the whole question, however many parts it is asked in.
     func testAHugeCommitHasOneDeadline() async throws {
+        try rig.live()
         let name = String(repeating: "n", count: 200)
         try rig.stageMany((0..<8_000).map { "\(name)-\($0).txt" })
         rig.delay = 4
@@ -378,6 +461,7 @@ final class LockHookEntryTests: XCTestCase {
 
     func testTheGuardWithNoAppRefusesOnlyASwarmTab() async throws {
         try stage()
+        try rig.live()
         let tab = try await check(swarm: false)
         XCTAssertEqual(tab.status, 0)
         XCTAssertEqual(tab.stderr, "")
@@ -391,6 +475,7 @@ final class LockHookEntryTests: XCTestCase {
 
     func testTheGuardWaitsOutASwap() async throws {
         try stage()
+        try rig.live()
         let rig = self.rig!
         let starting = Task { @MainActor in
             try await Task.sleep(nanoseconds: 3_000_000_000)
@@ -405,6 +490,7 @@ final class LockHookEntryTests: XCTestCase {
 
     func testABusyAppIsUnreachableAfterTenSeconds() async throws {
         try stage()
+        try rig.live()
         rig.reply = nil
         try await rig.start()
         async let tab = check(swarm: false)
@@ -423,6 +509,7 @@ final class LockHookEntryTests: XCTestCase {
     /// stop every commit for good.
     func testAnOlderAppNeverRefuses() async throws {
         try stage()
+        try rig.live()
         try await rig.start()
         for code in ["unsupported", "unhandled", "not_implemented"] {
             rig.error = code
@@ -537,6 +624,18 @@ final class LockCLIRig {
         try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: marker)
         try FileManager.default.setAttributes([.modificationDate: Date() - secondsAgo], ofItemAtPath: marker.path)
+    }
+
+    // MARK: Where the app last knew of a live swarm
+
+    var liveFile: URL { root.appendingPathComponent("locks/live-checkouts") }
+
+    func live() throws { try live(#"{"v":1,"checkouts":["\#(repo.path)"]}"#) }
+    func live(_ text: String?) throws {
+        try? FileManager.default.removeItem(at: liveFile)
+        guard let text else { return }
+        try FileManager.default.createDirectory(at: liveFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: liveFile)
     }
 
     // MARK: Git

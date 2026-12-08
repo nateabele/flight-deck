@@ -67,6 +67,23 @@ final class LockStore {
         }
     }
 
+    /// Says where a swarm is live (`LiveCheckouts`). False when nothing was written.
+    func saveLive(_ checkouts: Set<String>) -> Bool {
+        guard isWriter else { return false }
+        let url = directory.appendingPathComponent(LiveCheckouts.fileName)
+        do {
+            if !checkouts.isEmpty {
+                try LiveCheckouts.data(checkouts).write(to: url, options: .atomic)
+            } else if unlink(url.path) != 0, errno != ENOENT {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return true
+        } catch {
+            Self.logger.error("could not save the live checkouts: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
     private func moveAside(_ url: URL, as tag: String, reason: String) {
         let aside = url.deletingLastPathComponent()
             .appendingPathComponent("\(url.lastPathComponent).\(tag)-\(Int(Date().timeIntervalSince1970))")

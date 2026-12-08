@@ -767,7 +767,6 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.terminalSize, .init(width: 742.5, height: 618))
     }
 
-    /// The migration that needs no migration: an absent key is nil is the built-in home.
     func testASwarmTabSurvivesTheRoundTripAndAnOlderSnapshotHasNone() throws {
         let entry = SessionSnapshot.Entry(id: UUID(), title: "t", workingDirectory: "/tmp/p", swarmAgent: true)
         XCTAssertEqual(try JSONDecoder().decode(SessionSnapshot.Entry.self, from: JSONEncoder().encode(entry)).swarmAgent, true)
@@ -775,6 +774,7 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(SessionSnapshot.Entry.self, from: older).swarmAgent)
     }
 
+    /// The migration that needs no migration: an absent key is nil is the built-in home.
     func testASnapshotWithoutAnAccountDecodesAsNil() throws {
         let json = Data(#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","title":"s","workingDirectory":"/p"}],"sessionCounter":1}"#.utf8)
         let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: json)

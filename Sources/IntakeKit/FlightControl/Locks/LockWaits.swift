@@ -12,6 +12,8 @@ public struct LockWaits: Sendable {
 
     public mutating func clear(_ session: UUID) { waits[session] = nil }
 
+    public func isWaiting(_ session: UUID, now: Date) -> Bool { waits[session].map { $0.until > now } ?? false }
+
     /// The caller's own entries that the chain of live waiters is waiting for; nil when waiting is safe.
     /// Walks from the holders that block the caller through each one's live wait. A cycle exists only
     /// if the walk reaches an entry the caller holds. Expired waits are ignored.

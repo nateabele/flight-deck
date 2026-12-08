@@ -3008,6 +3008,7 @@ final class SessionStore: ObservableObject {
             return locks.held(project: key)
         }
         service.onChange = { [weak self] in
+            self?.noteLiveSwarms()
             self?.scheduleSwarmRefresh()
             self?.syncETAs()
             self?.triggerSwarmReconciler()
@@ -3101,9 +3102,27 @@ final class SessionStore: ObservableObject {
     /// now when there is something to restore — and not otherwise, so a Mac that never ran a
     /// swarm never builds one.
     func restoreSwarmsIfPresent() {
-        guard FileManager.default.fileExists(atPath: resolvedSwarmsRoot.appendingPathComponent("swarms.json").path) else { return }
+        func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: resolvedSwarmsRoot.appendingPathComponent(path).path) }
+        let hasSwarms = exists("swarms.json")
         // Its agents went on editing while the app was down: their next edits must find the locks ready.
-        for record in swarmService.allRecords where record.state != .stopped { lockService.prepare(project: record.project) }
+        if hasSwarms {
+            for record in swarmService.allRecords where record.state != .stopped { lockService.prepare(project: record.project) }
+        }
+        // What a crash left is put right, swarms or not.
+        if hasSwarms || exists("locks/" + LiveCheckouts.fileName) { lockService.liveProjects = liveSwarmProjects }
+    }
+
+    /// Where an agent of a live swarm holds a task.
+    private var liveSwarmProjects: Set<String> {
+        let live = (swarmServiceIfBuilt?.allRecords ?? []).filter { $0.state != .stopped && $0.agents.contains { $0.task != nil } }
+        return Set(live.map(\.project))
+    }
+
+    /// Keeps the commit check told where it may refuse while the app is away (`LiveCheckouts`).
+    private func noteLiveSwarms() {
+        let live = liveSwarmProjects
+        guard lockServiceBuilt || !live.isEmpty else { return }
+        if !lockServiceBuilt || lockService.liveProjects != live { lockService.liveProjects = live }
     }
 
     /// Flight Control's file locks, kept beside `swarms.json`. Built by the first thing that asks:
@@ -10652,10 +10671,21 @@ final class SessionStore: ObservableObject {
         where session.agent == .codex && session.pinnedConversationID == thread {
             let owner = instance(for: session).account
             if pinned, owner != account { continue }
-            let adapter = adapters[AgentInstance(agent: .codex, account: owner)] as? CodexAdapter ?? codexStacks[owner]?.adapter
-            if adapter?.sharedSocketPath != nil { return session.id }
+            if sharesCodexDaemon(account: owner) { return session.id }
         }
         return nil
+    }
+
+    private func sharesCodexDaemon(account: UUID?) -> Bool {
+        let adapter = adapters[AgentInstance(agent: .codex, account: account)] as? CodexAdapter ?? codexStacks[account]?.adapter
+        return adapter?.sharedSocketPath != nil
+    }
+
+    /// Whether `tab`'s token says nothing about who runs a codex command: the tab shares codex's daemon,
+    /// or is gone, and may only have started it.
+    func mayOnlyHaveStartedCodex(_ tab: UUID) -> Bool {
+        guard let session = session(for: tab) else { return true }
+        return session.agent == .codex && sharesCodexDaemon(account: instance(for: session).account)
     }
 
     /// **The tab's reported readiness, re-checked against the process at the instant of

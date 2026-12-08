@@ -15,18 +15,19 @@ private final class LockWiringRig {
     let backend = FakeSwarmBackend(log: SwarmCallLog())
     var swarm: SwarmService!
     var project: URL { files.repo }
-    var state: URL { files.root.appendingPathComponent("state", isDirectory: true) }
+    /// The app's state folder, which its socket is in.
+    var state: URL { files.root }
 
     init() throws {
         files = try LockCLIRig()
         try files.commit(["a.txt": "1\n", "b.txt": "1\n"])
         store = SessionStore(provider: nil, persistence: nil, preferences: preferences,
                              flywheelObserveReads: FlywheelReadCommands(runner: MultiRunner()),
-                             swarmsRoot: files.root.appendingPathComponent("state", isDirectory: true))
+                             swarmsRoot: files.root)
         store.transcriptsRootOverride = files.root.appendingPathComponent("transcripts")
         store.codexIndexURLOverride = files.root.appendingPathComponent("session_index.jsonl")
         harness = FleetTestHarness(store: store)
-        // Agents hold only their own session's reach, whatever this Mac's own setting is.
+        // Whatever reach this Mac's own settings give an agent.
         harness.service.scopeLevel = { .full }
         preferences.setProjectSettings(project.path, ProjectSettings(flywheelEnabled: true))
     }
@@ -42,7 +43,7 @@ private final class LockWiringRig {
     }
 
     /// A swarm, not stopped, whose agents are these tabs, and the app listening.
-    func start(_ agents: [(session: UUID, name: String, task: String?)], state: SwarmState = .running) async throws {
+    func start(_ agents: [(session: UUID, name: String, task: String?)], state: SwarmState = .running, listening: Bool = true) async throws {
         let records = agents.map {
             SwarmAgentRecord(session: $0.session, agentName: $0.name, block: SwarmFixtures.block(), lease: nil,
                              task: $0.task, state: $0.task == nil ? .idle : .working, stateSince: Date())
@@ -55,11 +56,13 @@ private final class LockWiringRig {
                                 state: state, agents: records, createdAt: Date())])
         swarm = SwarmService(store: saved, backend: backend, launcher: FakeSwarmAgentLauncher(log: SwarmCallLog()),
                              spawner: nil, host: store, registry: store.routingCapabilities, clock: nil)
+        swarm.dependencies = SwarmDependencies(makeRouter: { FakeRouter() }, kinds: FakeKindRegistry(),
+                                               allocator: FakePoolAllocator(), capacity: FakeCapacityReader())
         store.useSwarmService(swarm)
         store.restoreSwarmsIfPresent()
         await swarm.settle()
         await store.lockService.settle()
-        try await harness.service.startLocal(at: URL(fileURLWithPath: files.socket))
+        if listening { try await harness.service.startLocal(at: URL(fileURLWithPath: files.socket)) }
     }
 
     func token(_ session: UUID) -> String { ControlEnvironment.token(for: session, secret: harness.service.controlSecret) }
@@ -94,8 +97,15 @@ private final class LockWiringRig {
         await ask("edit", [path], caller: session.map(token))
     }
 
-    func cli(_ arguments: String..., as session: UUID?, stdin: String = "") async throws -> LockCLIRig.Run {
+    /// The checkouts the app last said a swarm is live in.
+    var live: [String]? {
+        guard let data = try? Data(contentsOf: files.liveFile) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["checkouts"] as? [String]
+    }
+
+    func cli(_ arguments: String..., as session: UUID?, stdin: String = "", thread: UUID? = nil) async throws -> LockCLIRig.Run {
         var environment = ["FLIGHT_DECK_CONTROL_SOCKET": files.socket]
+        environment["CODEX_THREAD_ID"] = thread?.uuidString.lowercased()
         if let session {
             environment["FLIGHT_DECK_CALLER"] = token(session)
             environment["FLIGHT_DECK_SESSION_ID"] = session.uuidString
@@ -225,6 +235,135 @@ final class LockWiringTests: XCTestCase {
                        ["a.txt CopperDuck", "b.txt \(name)"])
     }
 
+    /// codex runs every tab's commands in one process, under the token of whichever tab started it. A
+    /// thread no tab has is the user's own, or an agent's that has left its thread: nobody's here.
+    func testACodexThreadNoTabHasIsNobodyNotTheTabThatStartedCodex() async throws {
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: ScriptedCodex()), rolloutExists: { _ in true })
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        // Preferences' own account, not nil: an override nothing finds would start the real codex.
+        let account = try XCTUnwrap(rig.preferences.account(for: .codex, project: rig.project.path)?.id)
+        for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
+        let codex = try await rig.store.createSession(agent: .codex, in: rig.project.path, selecting: false).get()
+        let name = try XCTUnwrap(rig.store.session(for: codex)?.flywheelIdentity?.agentName)
+        try await rig.start([(a, "CopperDuck", "fx-1"), (codex, name, "fx-2")])
+        _ = await rig.edit("a.txt", as: a)
+        _ = await rig.edit("b.txt", as: codex)
+        try rig.files.write("a.txt", "2\n")
+        try rig.files.write("b.txt", "2\n")
+        try rig.files.git("add", "a.txt")
+        let own = UUID(), tab = try XCTUnwrap(UUID(uuidString: ScriptedCodex.thread))
+        let project = rig.project.path
+        func held() -> [String] { rig.store.lockService.held(project: project).map(\.pattern).sorted() }
+        func commit(_ session: UUID, _ thread: UUID?) async throws -> Int32 {
+            try await rig.cli("lock", "check", "--staged", as: session, thread: thread).status
+        }
+
+        let agents = try await commit(codex, tab)
+        XCTAssertEqual(agents, 1, "the agent's own thread")
+        let users = try await commit(codex, own)
+        XCTAssertEqual(users, 0, "a thread of the user's own is not the agent")
+        let release = try await rig.cli("lock", "release", "--all", as: codex, thread: own)
+        XCTAssertNotEqual(release.status, 0)
+        XCTAssertEqual(held(), ["a.txt", "b.txt"], "nor frees what the agent holds")
+
+        // A live tab of another agent is itself, whatever thread is named.
+        let claude = try await commit(a, own)
+        XCTAssertEqual(claude, 0, "it holds the file")
+        let add = try await rig.cli("lock", "add", "b.txt", as: a, thread: own)
+        XCTAssertTrue(add.stderr.contains("b.txt is being edited by \(name)"), add.stderr)
+
+        // codex that shares no process is only ever its own tab.
+        adapter.sharedSocketPath = nil
+        for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
+        let alone = try await commit(codex, own)
+        XCTAssertEqual(alone, 1)
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
+
+        // The tab that started codex was closed; its agent is still in the swarm for a while.
+        rig.store.closeSession(codex)
+        XCTAssertNotNil(rig.swarm.agentRecord(codex)?.1.task)
+        let gone = try await commit(codex, own)
+        XCTAssertEqual(gone, 0)
+        XCTAssertEqual(held(), ["a.txt", "b.txt"])
+    }
+
+    // MARK: When the app cannot be reached
+
+    private func commitInASwarmTab() async throws -> LockCLIRig.Run {
+        try rig.files.write("a.txt", "2\n")
+        try rig.files.git("add", "a.txt")
+        return try await rig.files.flightdeck(["lock", "check", "--staged", "--socket", rig.files.socket], cwd: rig.project,
+                                              environment: ["FLIGHT_DECK_SWARM": "1", "FLIGHT_DECK_CALLER": rig.token(b)])
+    }
+
+    private func quit() async {
+        await rig.store.reapAllForQuit()
+        rig.harness.service.stop()
+    }
+
+    func testTheAppSaysWhereASwarmIsLive() async throws {
+        try await rig.start([(a, "CopperDuck", nil), (b, "BlueLake", nil)])
+        XCTAssertNil(rig.live, "no agent has a task")
+        try await rig.start([(a, "CopperDuck", "fx-1")], listening: false)
+        XCTAssertEqual(rig.live, [rig.project.path])
+        for record in rig.swarm.allRecords { try XCTUnwrap(rig.swarm.controller(id: record.id)).stop(reason: "stopped from the menu") }
+        XCTAssertNil(rig.live, "stopped")
+        try await rig.start([(a, "CopperDuck", "fx-1")], listening: false)
+        XCTAssertEqual(rig.live, [rig.project.path])
+        // Turned off some other way: the next sweep sees it.
+        rig.preferences.setProjectSettings(rig.project.path, ProjectSettings())
+        await rig.store.lockService.sweep()
+        XCTAssertNil(rig.live)
+    }
+
+    func testTurnOffThenQuitAllowsTheCommit() async throws {
+        try await startBoth()
+        XCTAssertEqual(rig.live, [rig.project.path])
+        let rig = self.rig!
+        // Even if the app dies in the middle of it.
+        rig.backend.onStatus = { _ in XCTAssertNil(rig.live) }
+        _ = await rig.store.turnOffFlightControl(project: rig.project.path)
+        XCTAssertNil(rig.live)
+        await quit()
+        let run = try await commitInASwarmTab()
+        XCTAssertEqual(run.status, 0, run.stderr)
+        XCTAssertLessThan(run.seconds, 2)
+    }
+
+    func testALiveSwarmsCommitWaitsOutASwapAndIsThenRefused() async throws {
+        try await startBoth()
+        await quit()
+        XCTAssertEqual(rig.live, [rig.project.path], "a quit leaves it")
+        let run = try await commitInASwarmTab()
+        XCTAssertEqual(run.status, 1)
+        XCTAssertEqual(run.stderr, LockText.unreachable + "\n")
+        XCTAssertGreaterThan(run.seconds, 19)
+    }
+
+    /// The app died without saying that its swarm was over.
+    func testALeftoverFileRefusesOnlyWhereItSaysUntilTheNextLaunch() async throws {
+        try rig.files.live()
+        let refused = try await commitInASwarmTab()
+        XCTAssertEqual(refused.status, 1)
+        try rig.files.live(#"{"v":1,"checkouts":["/private/tmp/elsewhere"]}"#)
+        let elsewhere = try await commitInASwarmTab()
+        XCTAssertEqual(elsewhere.status, 0)
+
+        try rig.files.live()
+        try await rig.start([(a, "CopperDuck", "fx-1")], state: .stopped, listening: false)
+        XCTAssertNil(rig.live)
+        let corrected = try await commitInASwarmTab()
+        XCTAssertEqual(corrected.status, 0)
+    }
+
+    func testALaunchWithNoSwarmsCorrectsALeftoverFile() async throws {
+        try rig.files.live()
+        rig.store.restoreSwarmsIfPresent()
+        XCTAssertNil(rig.live)
+        XCTAssertNil(rig.store.swarmServiceIfBuilt)
+    }
+
     // MARK: What the rest of the app asks
 
     func testTheSwarmReadsTheLocksAsWhatItsAgentsHold() async throws {
@@ -283,7 +422,7 @@ final class LockWiringTests: XCTestCase {
 
     func testAQuitBuildsNoLocks() async throws {
         await rig.store.reapAllForQuit()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: rig.state.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rig.state.appendingPathComponent("locks").path))
     }
 
     // MARK: The built CLI
@@ -330,13 +469,14 @@ final class LockWiringTests: XCTestCase {
         let rig = self.rig!
         let waiter = b!
         async let waiting = rig.cli("lock", "wait", "a.txt", "--timeout", "60", as: waiter)
-        try await Task.sleep(for: .seconds(3))
+        for _ in 0..<1_000 where !rig.store.lockService.isWaiting(waiter) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(rig.store.lockService.isWaiting(waiter))
         XCTAssertEqual(rig.store.lockService.held(project: rig.project.path).map(\.holder), ["CopperDuck"])
         try rig.files.git("commit", "-qm", "a", "--", "a.txt")
         let waited = try await waiting
         XCTAssertEqual(waited.status, 0, lines(waited))
         XCTAssertEqual(waited.stdout, "a.txt is yours to edit.\n")
-        XCTAssertGreaterThan(waited.seconds, 3)
+        XCTAssertFalse(rig.store.lockService.isWaiting(waiter))
 
         // Now it is the other's.
         let back = try await rig.hook("a.txt", as: a)

@@ -118,8 +118,6 @@ extension ClaudeRoutingCapabilities: CommandSinkAttachable {}
 final class CodexRoutingCapabilities: AgentRoutingCapabilities {
     let agent: AgentID = .codex
     let accountModel: AccountModel = .login
-    /// Attached by `SessionStore` (`attachCommandSink`); weak because the store owns the registry.
-    weak var commands: SessionCommandSink?
     var knobSchema: [String: [String]] { CodexRoutingCatalog.shared.knobSchema }
     func modelCatalog() async -> RoutingCapability<[ModelEntry]> { await CodexRoutingCatalog.shared.models() }
     func usageMeterSource(account: AgentAccount?) -> RoutingCapability<any UsageMeterSource> {
@@ -131,8 +129,11 @@ final class CodexRoutingCapabilities: AgentRoutingCapabilities {
         }
         return .supported(pointer)
     }
+    /// **Unsupported, and it is Flight Deck that cannot.** codex's `/new` starts a thread that Flight
+    /// Deck did not configure, so it has no edit hook (`CodexSwitchAccountHook`): the next task's edits
+    /// would take no file locks.
     func resetContext(_ session: Session) async throws -> RoutingCapability<Void> {
-        try ContextReset.typing(ContextReset.codexCommand, into: session, via: commands)
+        .unsupported(reason: "codex's /new starts a thread with no edit hook, so its edits would take no file locks")
     }
     func applying(_ overrides: LaunchOverrides, to options: AgentOptions) -> RoutingCapability<AgentOptions> {
         CodexLaunchOverrides.apply(overrides, to: options)
@@ -307,4 +308,3 @@ final class OpenCodeRoutingCapabilities: AgentRoutingCapabilities {
 protocol SwarmSpawner: AnyObject {
     func spawn(task: TaskRef, block: ExecutionBlock, lease: AccountLease?, firstPrompt: String) async -> Result<SessionRef, SpawnError>
 }
-extension CodexRoutingCapabilities: CommandSinkAttachable {}

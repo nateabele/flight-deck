@@ -141,10 +141,13 @@ enum LockHookEntry {
     private static let largestBatch = 500_000
 
     /// **Exit 1 refuses the commit, and every other status allows it.** So 1 is only for a held file,
-    /// and, in a swarm's tab, for an app that is there to be asked but cannot be reached.
+    /// and, in a swarm's tab (never codex's) in a checkout where a swarm is live, for an app that cannot
+    /// be reached.
     static func check(socket: String?, environment: [String: String]) -> Never {
         let socket = socketPath(socket, environment)
-        let isSwarm = environment["FLIGHT_DECK_SWARM"] == "1"
+        // Not in a codex command: codex's shared process can have the marker of the tab that started it,
+        // so a person's own codex tab has it too.
+        let isSwarm = environment["FLIGHT_DECK_SWARM"] == "1" && (environment["CODEX_THREAD_ID"] ?? "").isEmpty
 
         let gitIsStuck = DispatchWorkItem { exit(0) }
         DispatchQueue.global().asyncAfter(deadline: .now() + gitDeadline, execute: gitIsStuck)
@@ -157,10 +160,14 @@ enum LockHookEntry {
         }
         gitIsStuck.cancel()
 
+        // Beside the lock tables. Read each time: its swarm may end while the commit waits.
+        let live = URL(fileURLWithPath: socket).deletingLastPathComponent().appendingPathComponent("locks/" + LiveCheckouts.fileName)
+        func mayRefuse() -> Bool { isSwarm && LiveCheckouts.lists(staged.checkout, at: live) }
+
         var batches = batches(of: staged.paths)
         let patienceEnds = DispatchTime.now() + swapPatience
         func unreachable() -> Never {
-            guard isSwarm else { exit(0) }
+            guard mayRefuse() else { exit(0) }
             writeStderr(LockText.unreachable)
             exit(1)
         }
@@ -188,7 +195,7 @@ enum LockHookEntry {
                 case .blocked: exit(0)
                 case .refused: unreachable()
                 case .unreachable:
-                    guard isSwarm, .now() < patienceEnds else { unreachable() }
+                    guard mayRefuse(), .now() < patienceEnds else { unreachable() }
                     startDeadline()
                     DispatchQueue.main.asyncAfter(deadline: .now() + retryInterval) { next() }
                 }

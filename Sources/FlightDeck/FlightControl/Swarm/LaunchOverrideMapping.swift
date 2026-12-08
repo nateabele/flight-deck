@@ -109,12 +109,11 @@ enum OpenCodeLaunchOverrides {
 
 enum ContextResetError: Error, Equatable { case refused(String) }
 
-/// A context reset is a slash command typed into the agent's own composer: `/clear` for claude,
-/// `/new` for codex (a new thread, which `CodexPinReconciler` follows).
+/// A context reset is a slash command typed into the agent's own composer: `/clear` for claude and
+/// gemini. The other agents cannot be reset (see each one's `resetContext`).
 @MainActor
 enum ContextReset {
     static let claudeCommand = "/clear"
-    static let codexCommand = "/new"
     static let geminiCommand = "/clear"
 
     static func typing(_ command: String, into session: Session, via sink: SessionCommandSink?) throws -> RoutingCapability<Void> {
