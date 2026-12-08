@@ -301,17 +301,53 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(rig.denied.first?.block, GuardBlock(file: "a.swift", pattern: "a.swift", holder: "CopperDuck",
                                                           message: "Flight Deck refused this commit: a.swift is being edited by CopperDuck (task t1)."))
         _ = await rig.commit("b.swift", as: .session(b))
-        XCTAssertEqual(waiters("a.swift"), ["BlueLake"], "a commit of other files says nothing about this one")
+        XCTAssertEqual(waiters("a.swift"), [], "`git add -A` was a mistake: it commits its own files, and waits for nothing")
+        XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
         let byHand = rig.tab("Hand")
         _ = await rig.commit("a.swift", as: .session(byHand))
         _ = await rig.commit("a.swift", as: .human)
         XCTAssertEqual(rig.denied.count, 1, "an unmanaged commit is never refused")
     }
 
-    /// One instant, so only the check can be what ended it: the new lock is as old as the refusal.
-    func testACommitThatIsAllowedEndsTheRefusalOfItsFiles() async {
+    /// It wanted those files, so committing others does not end that.
+    func testACommitOfOtherFilesDoesNotEndARefusedEditOrWait() async {
+        rig.git.dirty = ["a.swift", "b.swift"]
         await rig.edit("a.swift", as: a)
-        _ = await rig.commit("a.swift", as: .session(b))
+        for op in [Op.edit, Op.wait] {
+            _ = await rig.ask(op, "a.swift", as: b)
+            _ = await rig.commit("b.swift", as: .session(b))
+            XCTAssertEqual(waiters("a.swift"), ["BlueLake"], op)
+            // Refused a commit of it, then an edit: now it does want it.
+            rig.service.releaseAll(session: b, reason: "test")
+            _ = await rig.commit("a.swift", as: .session(b))
+            _ = await rig.ask(op, "a.swift", as: b)
+            _ = await rig.commit("b.swift", as: .session(b))
+            XCTAssertEqual(waiters("a.swift"), ["BlueLake"], op)
+            rig.service.releaseAll(session: b, reason: "test")
+            XCTAssertEqual(waiters("a.swift"), [])
+        }
+    }
+
+    /// Refused an edit, then a `git add -A` that takes in more of the same agent's files.
+    func testARefusedCommitDoesNotForgetTheEditRefusedBeforeIt() async {
+        rig.git.dirty = ["a.swift", "b.swift", "c.swift"]
+        await rig.edit("c.swift", as: a)
+        await rig.edit("a.swift", as: a)
+        await rig.edit("a.swift", as: b)
+        _ = await rig.commit("a.swift", "b.swift", "c.swift", as: .session(b))
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        XCTAssertEqual(waiters("c.swift"), ["BlueLake"])
+        _ = await rig.commit("b.swift", as: .session(b))
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"], "it was refused this one for itself")
+        XCTAssertEqual(waiters("c.swift"), [])
+        await rig.edit("d.swift", as: b)
+        XCTAssertEqual(waiters("a.swift"), [], "moved on")
+    }
+
+    /// One instant, so only the check can be what ended it: the new lock is as old as the refusal.
+    func testACommitThatIsAllowedEndsTheRefusedEditOfItsFiles() async {
+        await rig.edit("a.swift", as: a)
+        await rig.edit("a.swift", as: b)
         _ = await rig.ask(Op.release, "a.swift", as: a)
         let allowed = await rig.commit("a.swift", as: .session(b))
         XCTAssertEqual(allowed.status, "ok")

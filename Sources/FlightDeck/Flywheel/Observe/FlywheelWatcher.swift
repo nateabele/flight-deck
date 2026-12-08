@@ -25,7 +25,8 @@ struct LocalLanes: Equatable, Sendable {
 ///
 /// **Why the local lanes are apart.** Locks change many times a minute. A change of theirs goes to
 /// `onLocalChange` with the last `br` lanes: it runs nothing, comes at most once in `localInterval`,
-/// and is not even looked for while `wantsLocalLanes` says nothing depends on it.
+/// and is not even looked for while `wantsLocalLanes` says nothing depends on it. While an agent is shown
+/// waiting they go once a minute unchanged, because time alone can make that worth a notification.
 @MainActor
 final class FlywheelWatcher {
     private let project: String
@@ -34,12 +35,15 @@ final class FlywheelWatcher {
     private let debounce: Duration
     private let localLanes: () -> LocalLanes
     private let wantsLocalLanes: () -> Bool
+    private let showsWaiter: () -> Bool
     private let now: () -> Date
     private let onLocalChange: (FlywheelSnapshot) -> Void
     private let onChange: (FlywheelSnapshot) -> Void
 
     /// The least time between a snapshot and one sent for the local lanes alone.
     static let localInterval: TimeInterval = 2
+    /// How often they go unchanged while an agent is shown waiting.
+    static let waitInterval: TimeInterval = 60
     /// The last snapshot, with the local lanes it carried and when. Nil until br was first read.
     private var sent: (snapshot: FlywheelSnapshot, local: LocalLanes, at: Date)?
 
@@ -69,6 +73,7 @@ final class FlywheelWatcher {
         debounce: Duration = .milliseconds(200),
         localLanes: @escaping () -> LocalLanes = { LocalLanes() },
         wantsLocalLanes: @escaping () -> Bool = { true },
+        showsWaiter: @escaping () -> Bool = { false },
         now: @escaping () -> Date = Date.init,
         onLocalChange: @escaping (FlywheelSnapshot) -> Void = { _ in },
         onChange: @escaping (FlywheelSnapshot) -> Void
@@ -80,6 +85,7 @@ final class FlywheelWatcher {
         self.debounce = debounce
         self.localLanes = localLanes
         self.wantsLocalLanes = wantsLocalLanes
+        self.showsWaiter = showsWaiter
         self.now = now
         self.onLocalChange = onLocalChange
         self.onChange = onChange
@@ -129,9 +135,11 @@ final class FlywheelWatcher {
 
     private func sendLocalLanes() {
         // `abs`: a clock set back must not hold it up.
-        guard let last = sent, abs(now().timeIntervalSince(last.at)) >= Self.localInterval, wantsLocalLanes() else { return }
+        guard let last = sent else { return }
+        let age = abs(now().timeIntervalSince(last.at))
+        guard age >= Self.localInterval, wantsLocalLanes() else { return }
         let local = localLanes()
-        guard local != last.local else { return }
+        guard local != last.local || (age >= Self.waitInterval && showsWaiter()) else { return }
         onLocalChange(note(last.snapshot, local))
     }
 

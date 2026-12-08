@@ -486,4 +486,67 @@ final class ObserveServiceWiringTests: XCTestCase {
         XCTAssertEqual(published, 1)
         sink.cancel()
     }
+
+    /// Refused, notified; worked elsewhere, withdrawn; refused again inside the ten minutes, silent; and
+    /// then in `lock wait` for good, where no lock changes any more.
+    func testAnAgentStuckAfterItCameBackIsNotifiedOfWhenTheTenMinutesEnd() async throws {
+        let (each, ids, recording) = try await stalledHolder()
+        each.store.selectedSessionID = each.store.newSession(in: plainRepo()).id
+        let began = each.now
+        await each.lock(Op.edit, "a.swift", as: ids[1])
+        each.beat()
+        XCTAssertEqual(recording.notified, [ids[0]])
+        await each.lock(Op.edit, "b.swift", as: ids[1])
+        each.beat()
+        XCTAssertEqual(recording.withdrawn, [ids[0]])
+        await each.lock(Op.edit, "a.swift", as: ids[1])
+        each.beat()
+        XCTAssertEqual(recording.notified.count, 1)
+
+        let br = each.br.argv.count
+        var at: [TimeInterval] = []
+        for _ in 0..<120 {                                    // twenty minutes
+            let waits = await each.lock(Op.wait, "a.swift", as: ids[1])
+            XCTAssertEqual(waits, "held")
+            each.now += 8
+            let before = recording.notified.count
+            each.beat()
+            if recording.notified.count > before { at.append(each.now.timeIntervalSince(began)) }
+        }
+        XCTAssertEqual(at.count, 1, "once, for as long as it stands")
+        XCTAssertGreaterThanOrEqual(at.first ?? 0, 600)
+        XCTAssertLessThanOrEqual(at.first ?? 0, 675)
+        XCTAssertEqual(recording.withdrawn.count, 1)
+        XCTAssertEqual(each.br.argv.count, br)
+    }
+
+    /// Going and coming back for half an hour: one notification in any ten minutes.
+    func testAnAgentThatKeepsComingBackIsNotifiedOfAtMostOnceInTenMinutes() async throws {
+        let (each, ids, recording) = try await stalledHolder()
+        var at: [Date] = []
+        for step in 0..<60 {
+            await each.lock(Op.edit, step % 2 == 0 ? "a.swift" : "b.swift", as: ids[1])
+            each.now += 28
+            let before = recording.notified.count
+            each.beat()
+            if recording.notified.count > before { at.append(each.now) }
+        }
+        XCTAssertEqual(at.count, 3)
+        for (one, next) in zip(at, at.dropFirst()) { XCTAssertGreaterThanOrEqual(next.timeIntervalSince(one), 600) }
+    }
+
+    /// The same silence by another way: the holder stops only after the other has begun to wait.
+    func testAHolderThatStopsWhileAnotherWaitsIsNotifiedOf() async throws {
+        let (each, ids, recording) = try await stalledHolder()
+        each.store.applyRegistryForTesting([ids[0]: SessionStatus(activity: .busy), ids[1]: SessionStatus(activity: .busy)])
+        await each.lock(Op.edit, "a.swift", as: ids[1])
+        each.beat()
+        each.store.applyRegistryForTesting([ids[0]: SessionStatus(activity: .idle), ids[1]: SessionStatus(activity: .busy)])
+        for _ in 0..<80 {
+            await each.lock(Op.wait, "a.swift", as: ids[1])
+            each.now += 8
+            each.beat()
+        }
+        XCTAssertEqual(recording.notified, [ids[0]])
+    }
 }

@@ -116,6 +116,7 @@ final class FlywheelWatcherTests: XCTestCase {
         let fake = MultiRunner()
         var lanes = LocalLanes(agents: [.init(name: "CopperDuck")])
         var wanted = true
+        var waited = false
         var reads = 0
         var now = Date(timeIntervalSince1970: 1_790_000_000)
         var polls: [FlywheelSnapshot] = []
@@ -126,7 +127,7 @@ final class FlywheelWatcherTests: XCTestCase {
             fake.responses["br list --status"] = (#"{"issues":[{"id":"t-1","title":"t","status":"in_progress","assignee":"CopperDuck"}]}"#, 0)
             watcher = FlywheelWatcher(project: "/tmp/local-lanes", watchPaths: [], reads: FlywheelReadCommands(runner: fake, brPath: "br"),
                                       localLanes: { [unowned self] in self.reads += 1; return self.lanes },
-                                      wantsLocalLanes: { [unowned self] in self.wanted }, now: { [unowned self] in self.now },
+                                      wantsLocalLanes: { [unowned self] in self.wanted }, showsWaiter: { [unowned self] in self.waited }, now: { [unowned self] in self.now },
                                       onLocalChange: { [unowned self] in self.local.append($0) },
                                       onChange: { [unowned self] in self.polls.append($0) })
         }
@@ -214,5 +215,29 @@ final class FlywheelWatcherTests: XCTestCase {
         XCTAssertEqual(rig.local.count, 0, "br has not been read yet")
         await rig.watcher.repollNow()
         XCTAssertEqual(rig.polls.last?.reservations?.map(\.file), ["a.swift"])
+    }
+
+    /// What a notification waits for can be time alone, so a standing wait is looked at once a minute.
+    func testAStandingWaitIsSentOnceAMinuteThoughNothingChanged() async {
+        let rig = LocalRig()
+        await rig.watcher.repollNow()
+        func beats(_ seconds: Int) { for _ in 0..<(seconds * 2) { rig.now += 0.5; rig.watcher.drain() } }
+        beats(600)
+        XCTAssertEqual(rig.local.count, 0, "nobody waits")
+        rig.waited = true
+        beats(59)
+        let first = rig.local.count
+        beats(600)
+        XCTAssertEqual(rig.local.count - first, 10)
+        rig.lock("a.swift")
+        beats(2)
+        let changed = rig.local.count
+        XCTAssertEqual(changed - first, 11, "a change still goes at once")
+        beats(57)
+        XCTAssertEqual(rig.local.count, changed, "a minute from that")
+        rig.wanted = false
+        beats(600)
+        XCTAssertEqual(rig.local.count, changed)
+        XCTAssertEqual(rig.fake.argv.count, expectedReadsPerPoll, "and br is never run")
     }
 }

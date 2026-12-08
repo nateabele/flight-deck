@@ -43,12 +43,17 @@ public struct LockTable: Equatable, Sendable {
     public private(set) var entries: [LockEntry]
     public init(_ entries: [LockEntry] = []) { self.entries = entries }
 
+    // Each lock is asked both of these for each file, so both first look for the byte, which is far
+    // quicker. The byte alone is not the answer: in a keycap emoji it is part of another character.
+
     /// A token has a `:` and no `/` before it ("stack:db"). Tokens ignore lanes.
     static func isToken(_ r: String) -> Bool {
-        guard let colon = r.firstIndex(of: ":") else { return false }
+        guard r.utf8.contains(58), let colon = r.firstIndex(of: ":") else { return false }
         return !r[..<colon].contains("/")
     }
-    static func isGlob(_ r: String) -> Bool { r.contains("*") || r.contains("?") }
+    static func isGlob(_ r: String) -> Bool {
+        (r.utf8.contains(42) || r.utf8.contains(63)) && (r.contains("*") || r.contains("?"))
+    }
 
     /// Whether two resources could name the same thing. Decided cheaply and on the safe side:
     /// - a token meets only an identical token;

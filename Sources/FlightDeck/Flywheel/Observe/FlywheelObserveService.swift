@@ -57,11 +57,9 @@ final class FlywheelObserveService: ObservableObject {
         let watcher = FlywheelWatcher(
             project: path, watchPaths: watchPaths, reads: reads, clock: clock,
             localLanes: { [weak self] in self?.localLanes(key) ?? LocalLanes() },
-            wantsLocalLanes: { [weak self] in
-                guard let self else { return false }
-                // One that shows a waiter is followed until it shows none: no row may keep saying it.
-                return self.wantsLocalLanes(key) || self.projections[key]?.reservations.contains { !$0.waiters.isEmpty } == true
-            },
+            // One that shows a waiter is followed until it shows none: no row may keep saying it.
+            wantsLocalLanes: { [weak self] in self.map { $0.wantsLocalLanes(key) || $0.showsWaiter(key) } ?? false },
+            showsWaiter: { [weak self] in self?.showsWaiter(key) ?? false },
             now: now,
             onLocalChange: { [weak self] in self?.project($0, key, then: \.onLocalLanesChanged) },
             onChange: { [weak self] in self?.project($0, key, then: \.onProjectionsChanged) })
@@ -88,6 +86,8 @@ final class FlywheelObserveService: ObservableObject {
                                                       previous: projections[key])
         notify(self)?(projections)
     }
+
+    private func showsWaiter(_ key: String) -> Bool { projections[key]?.reservations.contains { !$0.waiters.isEmpty } == true }
 
     /// One beat for every project, as the clock gives them.
     func drain() { for watcher in watchers.values { watcher.drain() } }

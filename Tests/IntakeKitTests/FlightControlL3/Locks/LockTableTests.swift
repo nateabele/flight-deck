@@ -206,4 +206,31 @@ final class LockTableTests: XCTestCase {
         XCTAssertEqual(held.map(\.resource), ["theirs.swift"])
         XCTAssertEqual(t, before)
     }
+
+    /// A `*`, `?`, `:` or `/` with a mark joined to it (a keycap emoji, an accent) is another character:
+    /// it makes no glob and no token, as it does not to `Glob` or the lock service.
+    func testNonASCIINamesAreGlobsAndTokensOnlyByRealWildcardsAndColons() {
+        let plain = ["日本語/ファイル.swift", "Straße/naïve.swift", "e\u{301}te\u{301}.swift", "🧑‍🚀/🇫🇷.md", "*\u{FE0F}\u{20E3}.swift", "a?\u{301}.swift",
+                     "full＊width？.swift", "full：width.swift", "a:\u{301}b.swift", ""]
+        for path in plain {
+            XCTAssertFalse(LockTable.isGlob(path), path)
+            XCTAssertFalse(LockTable.isToken(path), path)
+        }
+        for glob in ["日本語/*.swift", "Straße/?.swift", "🧑‍🚀*", "é**/*\u{FE0F}\u{20E3}"] { XCTAssertTrue(LockTable.isGlob(glob), glob) }
+        for token in ["stack:db", "段:データ", "🧑‍🚀:a/b", "/\u{301}x:y"] { XCTAssertTrue(LockTable.isToken(token), token) }
+        for path in ["日本語/a:b.swift", "/x:y", "é/ü:ö"] { XCTAssertFalse(LockTable.isToken(path), path) }
+    }
+
+    /// A file with such a name is freed when it is committed, as any file is.
+    func testACommittedFileWithANonASCIINameIsFreed() {
+        for path in ["日本語/ファイル.swift", "*\u{FE0F}\u{20E3}.swift", "a:\u{301}b.swift"] {
+            var t = LockTable()
+            _ = t.take([path], mode: .exclusive, by: a, byHand: false, at: t0)
+            XCTAssertEqual(t.blocking([path], mode: .exclusive, by: b).count, 1, path)
+            XCTAssertEqual(t.blocking(["other/" + path], mode: .exclusive, by: b).count, 0, path)
+            _ = t.settle(dirty: [path], at: t0)
+            _ = t.settle(dirty: [], at: t0 + 10)
+            XCTAssertEqual(t.settle(dirty: [], at: t0 + 20).map(\.resource), [path])
+        }
+    }
 }

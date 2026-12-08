@@ -81,9 +81,10 @@ final class LockService {
     /// What the app asked for before this instance was the writer, done when it is.
     private var pending: [(LockService) -> Void] = []
     private var waits = LockWaits()
-    /// Session → the file it was last refused, or last polled for (see `waiters`).
-    private var refusals: [UUID: Refusal] = [:]
-    private struct Refusal { var project: String, file: String, task: String?, at: Date }
+    /// Session → the file it was last refused, or last polled for, and the one it was last refused a
+    /// commit of (see `waiters`).
+    private var refusals: [UUID: [Refusal]] = [:]
+    private struct Refusal { var project: String, file: String, task: String?, at: Date, byCommit: Bool }
 
     private struct Checkout { var root: String; var exempt: [String]; var ignoresCase: Bool }
     private var checkouts: [String: Checkout] = [:]
@@ -163,12 +164,13 @@ final class LockService {
             let files = staged(request.paths, in: me.project, me.checkout)
             let blockers = table(me.project).blocking(files, mode: .exclusive, by: me.holder)
             if blockers.isEmpty {
-                if let refused = refusals[session], refused.project == me.project, files.contains(refused.file) { refusals[session] = nil }
+                // A refused commit held a file by mistake (`git add -A`) unless an edit of it was refused too.
+                keepRefusals(of: session) { !$0.byCommit && !($0.project == me.project && files.contains($0.file)) }
                 return Self.ok
             }
             if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
             let text = LockText.refusedCommit(blockers)
-            refuse(me, files, by: blockers[0], text)
+            refuse(me, files, by: blockers[0], text, byCommit: true)
             log("refused \(LockText.shownName(me.holder.agentName)) a commit of \(Self.names(blockers))")
             return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
         }
@@ -220,12 +222,18 @@ final class LockService {
 
     /// Notes that `me` is refused one of `files`, which `blocker` holds, and tells the app. Returns which.
     @discardableResult
-    private func refuse(_ me: Standing, _ files: [String], by blocker: LockEntry, _ text: String) -> String {
+    private func refuse(_ me: Standing, _ files: [String], by blocker: LockEntry, _ text: String, byCommit: Bool = false) -> String {
         let file = files.first { table(me.project).blocking([$0], mode: .exclusive, by: me.holder).contains(blocker) } ?? blocker.resource
-        refusals[me.holder.session] = Refusal(project: me.project, file: file, task: me.holder.task, at: now())
+        keepRefusals(of: me.holder.session) { $0.byCommit != byCommit }
+        refusals[me.holder.session, default: []].append(Refusal(project: me.project, file: file, task: me.holder.task, at: now(), byCommit: byCommit))
         inputs.denied(me.holder.session, GuardBlock(file: file, pattern: blocker.resource, holder: blocker.holder.agentName,
                                                     message: text.components(separatedBy: "\n")[0]))
         return file
+    }
+
+    private func keepRefusals(of session: UUID, where keep: (Refusal) -> Bool) {
+        let kept = refusals[session]?.filter(keep) ?? []
+        refusals[session] = kept.isEmpty ? nil : kept
     }
 
     private func add(_ request: WireLockRequest, _ caller: ControlCaller) async -> WireLockReply {
@@ -348,20 +356,22 @@ final class LockService {
     /// Whether an agent waits for one of the project's locks. Nothing to do when none was refused.
     func hasWaiters(project: String) -> Bool { !refusals.isEmpty && !waiters(in: Self.key(project)).isEmpty }
 
-    /// The locks agents wait for, with their names. One that was refused an edit or a commit, or polls in
-    /// `lock wait`, waits until the lock that stopped it goes or is taken anew, it takes a file (that one,
-    /// or another: it moved on), it may commit it, its task changes, or ten minutes pass with no new try.
-    private func waiters(in project: String) -> [Stamp: [String]] {
+    /// The locks agents wait for, with their names. One that was refused an edit or polls in `lock wait`
+    /// waits until the lock that stopped it goes or is taken anew, it takes a file (that one, or another:
+    /// it moved on), it may commit it, its task changes, or ten minutes pass with no new try. One refused
+    /// a commit, until any of those or any commit it may make.
+    private func waiters(in project: String) -> [Stamp: Set<String>] {
         let at = now(), table = table(project)
-        var waiters: [Stamp: [String]] = [:]
-        for (session, refusal) in refusals where refusal.project == project {
-            var locks: [LockEntry] = []
-            if at.timeIntervalSince(refusal.at) <= ContestedRelation.recentWindow, let claim = inputs.managed(session),
-               claim.holder.task == refusal.task, Self.key(claim.project) == project {
-                locks = table.blocking([refusal.file], mode: .exclusive, by: claim.holder).filter { $0.since <= refusal.at }
-                for lock in locks { waiters[Stamp(lock), default: []].append(claim.holder.agentName) }
+        var waiters: [Stamp: Set<String>] = [:]
+        for session in refusals.keys {
+            keepRefusals(of: session) { refusal in
+                guard refusal.project == project else { return true }
+                guard at.timeIntervalSince(refusal.at) <= ContestedRelation.recentWindow, let claim = inputs.managed(session),
+                      claim.holder.task == refusal.task, Self.key(claim.project) == project else { return false }
+                let locks = table.blocking([refusal.file], mode: .exclusive, by: claim.holder).filter { $0.since <= refusal.at }
+                for lock in locks { waiters[Stamp(lock), default: []].insert(claim.holder.agentName) }
+                return !locks.isEmpty
             }
-            if locks.isEmpty { refusals[session] = nil }
         }
         return waiters
     }
