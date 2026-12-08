@@ -5,8 +5,20 @@ import IntakeKit
 /// answer in time reads as one that could not be read.
 struct CheckoutGit: Sendable {
     private let runner: CommandRunner
+    private let loginPath: @Sendable () -> String?
 
-    init(runner: CommandRunner = SystemCommandRunner()) { self.runner = runner }
+    init(runner: CommandRunner = SystemCommandRunner(), loginPath: @escaping @Sendable () -> String? = { CheckoutGit.loginShellPath() }) {
+        self.runner = runner
+        self.loginPath = loginPath
+    }
+
+    /// The login shell's PATH, if it is known. The lookup can take seconds, so no call waits for it: until
+    /// it is done, git runs on the app's own PATH.
+    static func loginShellPath() -> String? {
+        if let known = LoginShellPath.resolvedIfReady() { return known }
+        DispatchQueue.global(qos: .utility).async { _ = LoginShellPath.resolve() }
+        return nil
+    }
 
     /// How long a call may take when nobody is waiting on the answer.
     static let patience: TimeInterval = 10
@@ -68,6 +80,9 @@ struct CheckoutGit: Sendable {
         // Nothing inherited may re-aim git at another repository or change what a pathspec means.
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         environment["GIT_TERMINAL_PROMPT"] = "0"
+        // `status` runs a file's filter when only that can say whether it changed. An app opened from Finder
+        // has no git-lfs on its PATH, and where the filter is required, git then fails.
+        environment = LoginShellPath.repairing(environment, path: loginPath())
         let runner = runner, cwd = URL(fileURLWithPath: directory, isDirectory: true)
         let run = Task.detached { [environment] in
             try? await runner.run(executable: "git", arguments: arguments, cwd: cwd, environment: environment,

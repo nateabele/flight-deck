@@ -143,7 +143,7 @@ final class LockService {
                 return Self.ok
             case .held(let blockers):
                 if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
-                let first = blockers[0], text = LockText.denied(first)
+                let first = blockers[0], text = denial(first)
                 let file = refuse(me, files, by: first, text)
                 log("denied \(LockText.shownName(me.holder.agentName)) an edit of \(LockText.shown(file)): held by \(LockText.shownName(first.holder.agentName))")
                 return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
@@ -169,7 +169,7 @@ final class LockService {
                 return Self.ok
             }
             if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
-            let text = LockText.refusedCommit(blockers)
+            let text = LockText.refusedCommit(blockers, isOpen: isOpen)
             refuse(me, files, by: blockers[0], text, byCommit: true)
             log("refused \(LockText.shownName(me.holder.agentName)) a commit of \(Self.names(blockers))")
             return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
@@ -214,7 +214,7 @@ final class LockService {
                                      locks: wire(mine, me.project))
             }
             waits.wait(session, on: wanted, until: now() + LockTiming.waiter)
-            let text = LockText.denied(blockers[0])
+            let text = denial(blockers[0])
             refuse(me, wanted, by: blockers[0], text)
             return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
         }
@@ -254,7 +254,7 @@ final class LockService {
                 return WireLockReply(status: Status.ok, text: text, locks: wire(taken, me.project))
             case .held(let blockers):
                 if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
-                return WireLockReply(status: Status.held, text: LockText.denied(blockers[0]), locks: wire(blockers, me.project))
+                return WireLockReply(status: Status.held, text: denial(blockers[0]), locks: wire(blockers, me.project))
             }
         }
     }
@@ -294,7 +294,7 @@ final class LockService {
             log("released \(Self.names(mine)) by hand")
         }
         if let first = refused.first {
-            return WireLockReply(status: Status.held, text: LockText.denied(first), locks: refusedWire)
+            return WireLockReply(status: Status.held, text: denial(first), locks: refusedWire)
         }
         return WireLockReply(status: Status.ok, locks: freed)
     }
@@ -550,19 +550,31 @@ final class LockService {
         return true
     }
 
-    /// Asks git about `entries` and applies the answer to those that are still the same lock. Each is
-    /// judged as it was when asked about. An answer that comes after a later one was applied to its path
-    /// is dropped. When git cannot be read nothing changes.
+    /// Asks git about `entries`: all at once, then, when that fails, about each path in the time that is
+    /// left. One that git cannot read (its Git LFS filter cannot run) must not keep the others locked.
     private func settle(_ entries: [LockEntry], in project: String, _ checkout: Checkout, within seconds: TimeInterval) async {
         let entries = entries.filter { !$0.byHand }
         guard !entries.isEmpty else { return }
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        if await read(entries, in: project, checkout, within: seconds) { return }
+        log("could not read git status in \(LockText.shown(checkout.root))")
+        let byPath = Dictionary(grouping: entries, by: \.resource)
+        guard byPath.count > 1 else { return }
+        for path in byPath.keys.sorted() {
+            let left = ContinuousClock.now.duration(to: deadline) / .seconds(1)
+            guard left > 0 else { return }
+            _ = await read(byPath[path] ?? [], in: project, checkout, within: left)
+        }
+    }
+
+    /// Asks git about `entries` and applies the answer to those that are still the same lock. Each is
+    /// judged as it was when asked about. An answer that comes after a later one was applied to its path
+    /// is dropped. When git cannot be read, nothing changes and this is false.
+    private func read(_ entries: [LockEntry], in project: String, _ checkout: Checkout, within seconds: TimeInterval) async -> Bool {
         let at = now(), paths = Set(entries.map(\.resource))
         readings += 1
         let reading = readings
-        guard let dirty = await git.dirty(paths.sorted(), in: checkout.root, within: seconds) else {
-            log("could not read git status in \(LockText.shown(checkout.root))")
-            return
-        }
+        guard let dirty = await git.dirty(paths.sorted(), in: checkout.root, within: seconds) else { return false }
         let current = paths.filter { applied[project]?[$0] ?? 0 < reading }
         for path in current { applied[project, default: [:]][path] = reading }
 
@@ -592,6 +604,7 @@ final class LockService {
             return freed
         }
         if !freed.isEmpty { log("freed \(Self.names(freed)): committed") }
+        return true
     }
 
     /// The checkout if it is known; else starts reading it and answers nil.
@@ -689,6 +702,10 @@ final class LockService {
             FileManager.default.fileExists(atPath: checkout.root + "/" + $0)
         }
     }
+
+    private func denial(_ entry: LockEntry) -> String { LockText.denied(entry, isOpen: isOpen) }
+
+    private func isOpen(_ session: UUID) -> Bool { inputs.tab(session) != nil }
 
     private static func key(_ project: String) -> String { FlywheelObserveService.key(project) }
 

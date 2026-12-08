@@ -56,6 +56,18 @@ private struct HungRunner: CommandRunner {
     }
 }
 
+/// Notes the PATH it is given.
+private final class EnvironmentRunner: CommandRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: String?
+    var path: String? { lock.withLock { seen } }
+    func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
+             processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
+        lock.withLock { seen = environment["PATH"] }
+        return CommandResult(stdout: Data(), stderr: "", exitCode: 1)
+    }
+}
+
 final class CheckoutGitTests: XCTestCase {
     private var repo: LockGitRepo!
     private let git = CheckoutGit()
@@ -158,6 +170,55 @@ final class CheckoutGitTests: XCTestCase {
         let dirty = await CheckoutGit(runner: HungRunner()).dirty(["a.swift"], in: top, within: 0.3)
         XCTAssertNil(dirty)
         XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+    }
+
+    // MARK: Filters (Git LFS)
+
+    /// A repository whose `.bin` files go through a filter that git must run and that is in `bin`, which
+    /// is on no PATH of this process, as git-lfs is for an app started from Finder. `a.bin` is committed,
+    /// then edited with no change of size: git can only tell by running the filter.
+    private func filtered() throws -> (bin: String, remove: () -> Void) {
+        let bin = FileManager.default.temporaryDirectory.appendingPathComponent("lock-filter-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let tool = bin.appendingPathComponent("fd-test-filter")
+        try Data("#!/bin/sh\nexec /bin/cat\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        try repo.write("*.bin filter=fdtest -text\n", to: ".gitattributes")
+        for path in ["a.bin", "b.txt", "c.txt"] { try repo.write("one", to: path) }
+        for key in ["clean", "smudge"] { try repo.git("config", "filter.fdtest.\(key)", tool.path) }
+        try repo.git("config", "filter.fdtest.required", "true")
+        try repo.commit(".gitattributes", "a.bin", "b.txt", "c.txt")
+        for key in ["clean", "smudge"] { try repo.git("config", "filter.fdtest.\(key)", "fd-test-filter") }
+        try repo.write("two", to: "a.bin")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -5000)],
+                                              ofItemAtPath: repo.root.appendingPathComponent("a.bin").path)
+        return (bin.path, { try? FileManager.default.removeItem(at: bin) })
+    }
+
+    func testAFilterOnTheLoginShellsPathIsFound() async throws {
+        let filter = try filtered()
+        defer { filter.remove() }
+        let bare = await CheckoutGit(loginPath: { nil }).dirty(["a.bin", "b.txt"], in: top)
+        XCTAssertNil(bare, "without it, git fails: one such file, and nothing asked with it can be read")
+        let others = await CheckoutGit(loginPath: { nil }).dirty(["b.txt", "c.txt"], in: top)
+        XCTAssertEqual(others, [], "git runs the filter only for the files it is asked about")
+        let repaired = await CheckoutGit(loginPath: { filter.bin }).dirty(["a.bin", "b.txt"], in: top)
+        XCTAssertEqual(repaired, ["a.bin"])
+    }
+
+    /// As the app makes it. The lookup runs a login shell, so a call never waits for one.
+    func testTheAppsGitHasTheLoginShellsPath() async throws {
+        let runner = EnvironmentRunner()
+        _ = await Task.detached { LoginShellPath.resolve() }.value
+        let login = (LoginShellPath.resolve() ?? "").split(separator: ":").map(String.init)
+        try XCTSkipIf(login.isEmpty, "no login shell")
+        let path = "/usr/bin:/bin", before = ProcessInfo.processInfo.environment["PATH"] ?? path
+        setenv("PATH", path, 1)
+        defer { setenv("PATH", before, 1) }
+        _ = await CheckoutGit(runner: runner).topLevel(of: top)
+        let used = (runner.path ?? "").split(separator: ":").map(String.init)
+        XCTAssertEqual(used.prefix(2), ["/usr/bin", "/bin"], "the app's own comes first")
+        XCTAssertEqual(Set(login).subtracting(used), [])
     }
 
     func testExemptGlobsComeFromGitConfig() async throws {

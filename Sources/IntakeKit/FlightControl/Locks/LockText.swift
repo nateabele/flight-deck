@@ -35,27 +35,32 @@ public enum LockText {
     /// "<path> is being edited by <agent> (task <id>)", with no full stop.
     public static func editing(_ e: LockEntry) -> String { "\(shown(e.resource)) is being edited by \(who(e))" }
 
-    public static func denied(_ e: LockEntry) -> String {
-        let a = shownName(e.holder.agentName)
-        // A name that had to be changed to be shown would not be found: its tab is.
-        let peer = a == e.holder.agentName ? a : e.holder.session.uuidString.lowercased()
-        // `:/` is the top of the checkout, whatever folder the agent is in.
-        let file = LockTable.isToken(e.resource) ? shown(e.resource) : ":/" + shown(e.resource)
-        return """
+    /// `isOpen`: whether a holder's tab is, so that it can be asked.
+    public static func denied(_ e: LockEntry, isOpen: (UUID) -> Bool = { _ in true }) -> String {
+        """
         Flight Deck: \(editing(e)), who has not committed it yet.
         Do one of these:
         - Commit your own finished work now, naming only your files.
         - Work in another file.
-        - Ask \(a): flightdeck peer send \(quoted(peer)) '<your message>'
-        - Wait for it: flightdeck lock wait \(quoted(file))
+        \(commands(e, isOpen).joined(separator: "\n"))
         """
     }
 
-    public static func refusedCommit(_ held: [LockEntry]) -> String {
+    /// How to ask the holder, and how to wait. `peer send` finds a tab by its title or id, and a holder's
+    /// title need not be its name, so it is given the id.
+    private static func commands(_ e: LockEntry, _ isOpen: (UUID) -> Bool) -> [String] {
+        let session = e.holder.session
+        // `:/` is the top of the checkout, whatever folder the agent is in.
+        let file = LockTable.isToken(e.resource) ? shown(e.resource) : ":/" + shown(e.resource)
+        let ask = "- Ask \(shownName(e.holder.agentName)): flightdeck peer send \(quoted(session.uuidString.lowercased())) '<your message>'"
+        return (isOpen(session) ? [ask] : []) + ["- Wait for it: flightdeck lock wait \(quoted(file))"]
+    }
+
+    public static func refusedCommit(_ held: [LockEntry], isOpen: (UUID) -> Bool = { _ in true }) -> String {
         var lines = held.prefix(10).map { "Flight Deck refused this commit: \(editing($0))." }
         if held.count > 10 { lines.append("+\(held.count - 10) more") }
         lines.append("Commit only your own files: git commit -m '…' -- <your files>")
-        if let first = held.first { lines += denied(first).components(separatedBy: "\n").suffix(2) }
+        if let first = held.first { lines += commands(first, isOpen) }
         return lines.joined(separator: "\n")
     }
 

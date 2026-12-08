@@ -4170,7 +4170,9 @@ only writer and answers from memory. `LockStore` saves one JSON file per project
 
 - Each project with locks is swept every 20 s. Before any refusal the app also checks the files in the
   way, for at most 1 s. Always `git --no-optional-locks`, so it never takes `index.lock` from an agent.
-- A commit does not free a lock added by hand. When git cannot be read, nothing is freed.
+- A commit does not free a lock added by hand. When git cannot be read, nothing is freed. If the read of
+  several files fails, each is read alone, so that one bad file keeps only its own lock.
+- `CheckoutGit` runs git with the login shell's PATH, because `git status` may have to run a file's Git LFS filter.
 - A hand-off carries the locks to the new agent. Stopping a swarm keeps them. An agent reused for a new
   task first loses whatever it still holds.
 - Re-entrancy: after any `await`, `LockService` reads the claim, the table and the blockers again, and
@@ -4194,7 +4196,8 @@ Held: the edit is refused.
   refusal: for Codex, text starting `Flight Deck: `; for the rest, JSON starting exactly as
   `EditHook.deny` writes it. Change one without the other and the hook silently stops refusing.
 - `LockText` is what a refused agent reads: who holds the file, and four ways forward. None is a way
-  around. The path is given as `:/path`, from the top of the checkout, because the agent may be in a subfolder.
+  around. The holder is asked with `flightdeck peer send '<its session id>'`, because its tab need not be
+  titled with its name; a holder whose tab is closed is only waited for. The path is given as `:/path`, from the top of the checkout, because the agent may be in a subfolder.
 - `lock wait` polls every 2 s for 90 s by default (at most 540). It exits 3 when the wait would never
   end, because the holder is waiting on the caller (`LockWaits`).
 - A refused edit, commit or `lock wait` marks the agent's row Contested while the lock that stopped it

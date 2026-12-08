@@ -227,6 +227,68 @@ final class LockWiringTests: XCTestCase {
         XCTAssertNil(rig.swarm.contest(for: a))
     }
 
+    /// The command after "Ask" in a refusal, as a shell passes it on.
+    private func ask(_ text: String?) throws -> [String] {
+        let line = try XCTUnwrap(text?.components(separatedBy: "\n").first { $0.hasPrefix("- Ask ") }, text ?? "no refusal")
+        let command = try XCTUnwrap(line.range(of: "flightdeck ").map { String(line[$0.lowerBound...]) })
+        let sh = Process(), out = Pipe()
+        sh.executableURL = URL(fileURLWithPath: "/bin/sh")
+        sh.arguments = ["-c", "flightdeck() { printf '%s\\0' \"$@\"; }\n" + command]
+        sh.standardOutput = out
+        try sh.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        sh.waitUntilExit()
+        return data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// The way out of a refusal, sent by the app's own peer messaging: it reaches the holder's tab,
+    /// whatever that tab is called.
+    func testTheCommandInARefusalReachesTheHolder() async throws {
+        let store = rig.store, spy = SpyInjector()
+        store.injectorOverride = spy
+        store.injectionSettle = { $0() }
+        let renamed = rig.tab("GreenElk").id, hand = rig.tab("RedFox").id
+        store.rename(a, to: "CopperDuck")         // as the swarm names its own tabs
+        store.rename(renamed, to: "Login page")   // as a person may
+        XCTAssertEqual([a!, renamed, hand].map { store.session(for: $0)?.title == store.session(for: $0)?.flywheelIdentity?.agentName },
+                       [true, false, false])
+        try await rig.start([(a, "CopperDuck", "fx-1"), (b, "BlueLake", "fx-2"), (renamed, "GreenElk", "fx-3")])
+
+        let helper = URL(fileURLWithPath: LockCLIRig.cli).deletingLastPathComponent().appendingPathComponent("flightdeck-peer")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path), helper.path)
+        let peers = PeerMessagingService(store: store, preferences: rig.preferences, executable: helper,
+                                         stateDirectory: rig.state.appendingPathComponent("peers"))
+        defer { peers.stop() }
+        for tab in [a!, b!, renamed, hand] { _ = try await peers.request(.init(operation: "receive"), caller: .session(tab)) }
+
+        _ = await rig.edit("a.txt", as: a)
+        _ = await rig.edit("b.txt", as: renamed)
+        let added = await rig.ask("add", ["c.txt"], caller: rig.token(hand))
+        XCTAssertEqual(added?.locks.map(\.agent), ["RedFox"])
+        for (file, holder, name) in [("a.txt", a!, "CopperDuck"), ("b.txt", renamed, "GreenElk"), ("c.txt", hand, "RedFox")] {
+            let edit = await rig.edit(file, as: b)
+            let commit = await rig.ask("check", [file], caller: rig.token(b), checkout: rig.project.path)
+            for reply in [edit, commit] {
+                XCTAssertTrue(reply?.text?.contains("- Ask \(name): ") == true, reply?.text ?? "nil")
+                let command = try ask(reply?.text)
+                XCTAssertEqual(command.prefix(2), ["peer", "send"])
+                do {
+                    let sent = try await peers.request(.init(operation: "send", target: command[2], message: UUID().uuidString), caller: .session(b))
+                    let result = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
+                    XCTAssertEqual(result["status"] as? String, "sent", sent)
+                    XCTAssertEqual(result["to"] as? String, peers.endpointAddress(for: holder), name)
+                } catch {
+                    XCTFail("\(name): \(error)")
+                }
+            }
+        }
+
+        store.closeSession(hand, recordingHistory: false)
+        let closed = await rig.edit("c.txt", as: b)
+        XCTAssertEqual(closed?.status, "held")
+        XCTAssertEqual(closed?.text?.contains("peer send"), false, closed?.text ?? "nil")
+    }
+
     /// codex runs its hooks in a process that all its tabs share, so the thread says which tab it is.
     func testACodexThreadIsResolvedToItsTab() async throws {
         let transport = ScriptedCodex()

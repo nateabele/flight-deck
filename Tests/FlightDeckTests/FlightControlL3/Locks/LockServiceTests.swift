@@ -8,11 +8,17 @@ private final class FakeGit: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var dirtyPaths: [String]? = []
     private var globs: [String] = []
+    private var badPaths: Set<String> = []
     private var asked: [[String]] = []
     private var held = false
     private var holdsNext = false
     private var heldCalls: Set<Int> = []
 
+    /// `git status` fails when it is asked about one of these.
+    var unreadable: Set<String> {
+        get { lock.withLock { badPaths } }
+        set { lock.withLock { badPaths = newValue } }
+    }
     /// Nil: `git status` fails.
     var dirty: [String]? {
         get { lock.withLock { dirtyPaths } }
@@ -46,6 +52,7 @@ private final class FakeGit: CommandRunner, @unchecked Sendable {
             return (dirtyPaths, asked.count)
         }
         while hangs || lock.withLock({ heldCalls.contains(call) }) { try await Task.sleep(nanoseconds: 2_000_000) }
+        if arguments.contains(where: { $0.hasPrefix(":(") && unreadable.contains(String($0.drop { $0 != ")" }.dropFirst())) }) { return answer(nil) }
         return answer(now.map { $0.map { " M \($0)\0" }.joined() })
     }
 }
@@ -804,6 +811,52 @@ final class LockServiceTests: XCTestCase {
         rig.service.releaseAll(session: a, reason: "test")
         let after = await rig.edit("a.swift", as: b)
         XCTAssertEqual(after.status, "ok")
+    }
+
+    /// Such as a file whose Git LFS filter cannot run.
+    func testOnePathGitCannotReadHoldsNoOther() async {
+        rig.git.dirty = ["a.swift", "b.swift", "lfs.bin"]
+        await rig.edit("a.swift", "b.swift", "lfs.bin", as: a)
+        await rig.sweeps(for: 20)
+        rig.git.unreadable = ["lfs.bin"]
+        rig.git.dirty = ["b.swift"]
+        rig.log = []
+        await rig.sweeps(for: 40)
+        XCTAssertEqual(rig.held, ["b.swift CopperDuck", "lfs.bin CopperDuck"], "what could not be read is not clean")
+        XCTAssertEqual(rig.log.filter { $0.contains("could not read git status") }.count, 2, "once a sweep")
+        rig.git.unreadable = []
+        rig.git.dirty = []
+        await rig.sweeps(for: 40)
+        XCTAssertEqual(rig.held, [])
+    }
+
+    /// A read that failed is not "dirty" either: that would free a new lock before its first edit is made.
+    func testAPathGitCannotReadWasNotSeenDirty() async {
+        rig.git.unreadable = ["lfs.bin"]
+        await rig.edit("a.swift", "lfs.bin", as: a)
+        await rig.sweeps(for: 20)
+        rig.git.unreadable = []
+        await rig.sweeps(for: 40)
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck", "lfs.bin CopperDuck"])
+    }
+
+    func testTheHoldersTabIsAskedOnlyWhileItIsOpen() async {
+        rig.git.dirty = ["a.swift"]
+        let mine = rig.tab("session 5")
+        await rig.edit("a.swift", as: a)
+        _ = await rig.ask(Op.add, "hand.swift", as: mine)
+        func texts() async -> [String] {
+            [await rig.edit("a.swift", as: b), await rig.commit("a.swift", as: .session(b)), await rig.ask(Op.wait, "a.swift", as: b),
+             await rig.ask(Op.release, "a.swift", as: b), await rig.ask(Op.add, "hand.swift", as: b)].map { $0.text ?? "" }
+        }
+        let ids = [a, a, a, a, mine].map { $0!.uuidString.lowercased() }
+        for (text, id) in zip(await texts(), ids) { XCTAssertTrue(text.contains("flightdeck peer send '\(id)' '<your message>'"), text) }
+        rig.tabs[a] = nil
+        rig.tabs[mine] = nil
+        for text in await texts() {
+            XCTAssertFalse(text.contains("peer send"), text)
+            XCTAssertTrue(text.contains("flightdeck lock wait"), text)
+        }
     }
 
     func testAClosedTabsLocksGoAfterTwoMinutes() async {

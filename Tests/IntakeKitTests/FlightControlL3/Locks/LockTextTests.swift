@@ -12,6 +12,7 @@ final class LockTextTests: XCTestCase {
     func testNoMessageNamesAWayAround() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let all = [LockText.denied(held[0]), LockText.denied(entry("x", task: nil)), LockText.refusedCommit(held),
+                   LockText.denied(held[0], isOpen: { _ in false }), LockText.refusedCommit(held, isOpen: { _ in false }),
                    LockText.deadlock(held, with: "BlueLake"), LockText.unreachable]
         for text in all {
             let low = text.lowercased()
@@ -22,12 +23,13 @@ final class LockTextTests: XCTestCase {
     }
 
     func testDeniedNamesTheHolderTaskAndEveryWayForward() {
-        XCTAssertEqual(LockText.denied(entry("Sources/a.swift")), """
+        let e = entry("Sources/a.swift")
+        XCTAssertEqual(LockText.denied(e), """
         Flight Deck: Sources/a.swift is being edited by CopperDuck (task t1), who has not committed it yet.
         Do one of these:
         - Commit your own finished work now, naming only your files.
         - Work in another file.
-        - Ask CopperDuck: flightdeck peer send 'CopperDuck' '<your message>'
+        - Ask CopperDuck: flightdeck peer send '\(e.holder.session.uuidString.lowercased())' '<your message>'
         - Wait for it: flightdeck lock wait ':/Sources/a.swift'
         """)
         XCTAssertTrue(LockText.denied(entry("a", task: nil)).hasPrefix("Flight Deck: a is being edited by CopperDuck, who has not"))
@@ -41,6 +43,26 @@ final class LockTextTests: XCTestCase {
         XCTAssertTrue(lines.contains("+2 more"))
         XCTAssertTrue(lines.contains("Commit only your own files: git commit -m '…' -- <your files>"))
         XCTAssertEqual(Array(lines.suffix(2)), Array(LockText.denied(held[0]).components(separatedBy: "\n").suffix(2)))
+    }
+
+    /// `peer send` finds only open tabs, so it is not offered for a closed one.
+    func testAClosedHolderIsOnlyWaitedFor() {
+        let open = entry("a.swift"), closed = entry("b.swift", agent: "GreenElk")
+        let isOpen = { $0 == open.holder.session }
+        XCTAssertEqual(LockText.denied(open, isOpen: isOpen), LockText.denied(open))
+        XCTAssertEqual(LockText.denied(closed, isOpen: isOpen), """
+        Flight Deck: b.swift is being edited by GreenElk (task t1), who has not committed it yet.
+        Do one of these:
+        - Commit your own finished work now, naming only your files.
+        - Work in another file.
+        - Wait for it: flightdeck lock wait ':/b.swift'
+        """)
+        XCTAssertEqual(LockText.refusedCommit([closed], isOpen: isOpen), """
+        Flight Deck refused this commit: b.swift is being edited by GreenElk (task t1).
+        Commit only your own files: git commit -m '…' -- <your files>
+        - Wait for it: flightdeck lock wait ':/b.swift'
+        """)
+        XCTAssertEqual(LockText.refusedCommit([open], isOpen: isOpen), LockText.refusedCommit([open]))
     }
 
     /// What /bin/sh passes to `flightdeck` for the command after `label` in a message.
@@ -60,9 +82,9 @@ final class LockTextTests: XCTestCase {
 
     func testASuggestedCommandIsOneLiteralArgumentInAShell() throws {
         for name in ["app/$id.tsx", "a`echo ran`.swift", "a$(echo ran).swift", "it's \"quoted\".swift", "''", "a b;echo ran #.swift", "a\\.swift"] {
-            let text = LockText.denied(entry(name, agent: name))
+            let e = entry(name, agent: name), text = LockText.denied(e)
             XCTAssertEqual(try arguments("Wait for it", in: text), ["lock", "wait", ":/" + name])
-            XCTAssertEqual(try arguments("Ask ", in: text), ["peer", "send", name, "<your message>"])
+            XCTAssertEqual(try arguments("Ask ", in: text), ["peer", "send", e.holder.session.uuidString.lowercased(), "<your message>"])
             XCTAssertEqual(try arguments("Wait for it", in: LockText.refusedCommit([entry(name)])), ["lock", "wait", ":/" + name])
         }
     }
@@ -84,8 +106,7 @@ final class LockTextTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("Flight Deck: a?b?[31m?c.swift is being edited by Copper??Duck?x (task t?1), who"), text)
         XCTAssertEqual(try arguments("Wait for it", in: text), ["lock", "wait", ":/a?b?[31m?c.swift"])
         XCTAssertTrue(Glob.matches("a?b?[31m?c.swift", e.resource))
-        XCTAssertEqual(try arguments("Ask ", in: text), ["peer", "send", e.holder.session.uuidString.lowercased(), "<your message>"],
-                       "a name that cannot be shown is addressed by its tab")
+        XCTAssertEqual(try arguments("Ask ", in: text), ["peer", "send", e.holder.session.uuidString.lowercased(), "<your message>"])
         for other in [LockText.refusedCommit([e]), LockText.deadlock([e], with: e.holder.agentName)] {
             XCTAssertFalse(other.unicodeScalars.contains { $0 != "\n" && ($0.properties.generalCategory == .control
                 || $0.properties.generalCategory == .format || $0.properties.generalCategory == .lineSeparator) }, other)
