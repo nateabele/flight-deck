@@ -38,9 +38,10 @@ final class HookCutover {
     private let notify: (UUID, String) async -> Bool
     private let alert: (String, String, String) async -> Bool
     private let marks: HookWarnings
-    private let quitting: NotificationCenter
-    private let recheckEvery: Duration?
+    private let center: NotificationCenter
+    private let pause: ((Duration) async -> Void)?
     private var watch: Task<Void, Never>?
+    private var isRechecking = false
     private let turns = HookTurns()
     private let knownRunners: Set<String>
     /// What this run added to the report, and what it has to show the user.
@@ -50,11 +51,11 @@ final class HookCutover {
     /// `agents` are the tabs that hold a task in a live swarm. `notify` tells one of them something, and
     /// says whether it has it. `alert` shows the user a notification (its id, title and text), and says
     /// whether it could. `warnings` are what the sidebar shows; while there are any, they are looked at
-    /// again `recheckEvery` so often.
+    /// again after each `pause`.
     init(root: URL, projects: @escaping () -> [String], hooks: @escaping (URL) -> RepoHooks,
          agents: @escaping () -> [UUID], notify: @escaping (UUID, String) async -> Bool,
          alert: @escaping (String, String, String) async -> Bool, warnings: HookWarnings? = nil,
-         recheckEvery: Duration? = nil, quitting: NotificationCenter = .default, knownRunners: Set<String> = RetiredHooks.knownRunners) {
+         pause: ((Duration) async -> Void)? = nil, center: NotificationCenter = .default, knownRunners: Set<String> = RetiredHooks.knownRunners) {
         self.root = root
         self.projects = projects
         self.hooks = hooks
@@ -62,8 +63,8 @@ final class HookCutover {
         self.notify = notify
         self.alert = alert
         marks = warnings ?? .shared
-        self.recheckEvery = recheckEvery
-        self.quitting = quitting
+        self.pause = pause
+        self.center = center
         self.knownRunners = knownRunners
     }
 
@@ -118,12 +119,12 @@ final class HookCutover {
             }
         }
         // To quit is not to crash. But a crash that came before is not forgotten for it.
-        let quit = quitting.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+        let quit = center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
             if before == 0 { try? FileManager.default.removeItem(at: file) }
             else { try? Data("\(before)".utf8).write(to: file, options: .atomic) }
         }
         defer {
-            quitting.removeObserver(quit)
+            center.removeObserver(quit)
             try? FileManager.default.removeItem(at: file)
         }
         try await work()
@@ -172,35 +173,49 @@ final class HookCutover {
         let backups = root.appendingPathComponent("backup"), known = knownRunners
         return try await turns.take(hooks) {
             guard projects().contains(project) else { return nil }
-            return try await offloaded { try Self.look(at: project, hooks, done, tried, backups, known) }
+            let cutover = try await offloaded { try hooks.cutover(knownRunners: known) }
+            if let attempt = Self.settled(project, cutover, done, tried) { return attempt }
+            let changes = cutover.plan.steps.filter { if case .leave = $0 { false } else { true } }.map { "will \($0.line)" }
+            // First, so that the report has it even if this start dies on the way.
+            if !changes.isEmpty { await say(["\(project): its git hooks are about to be changed."] + Self.indented(changes)) }
+            let wasDone = done.contains(cutover.repository.path)
+            return try await offloaded { Self.change(project, cutover, hooks, wasDone, backups, known) }
         }
     }
 
-    /// Plans and applies in one go, so that little can change in between.
-    private nonisolated static func look(at project: String, _ hooks: RepoHooks, _ done: Set<String>, _ tried: Set<String>,
-                                         _ backups: URL, _ known: Set<String>) throws -> Attempt {
-        let cutover = try hooks.cutover(knownRunners: known)
-        let repository = cutover.repository.path, wasDone = done.contains(repository)
+    /// What became of a project that has nothing to be changed, or must not be; nil for any other.
+    private nonisolated static func settled(_ project: String, _ cutover: CutoverPlan, _ done: Set<String>, _ tried: Set<String>) -> Attempt? {
+        let repository = cutover.repository.path, wasDone = done.contains(repository), warnings = cutover.warnings(whenApplied: false)
         // It may have been tried for another project in it. One that was done stays so, whatever the user
         // has changed since, unless the old tool is back.
-        if cutover.isDone || tried.contains(repository) || (wasDone && !cutover.isNeeded && !cutover.hasRetired) {
-            return Attempt(repository: repository, isDone: cutover.isDone || wasDone, warnings: cutover.warnings(whenApplied: false))
+        if wasDone && !cutover.isNeeded && !cutover.hasRetired || tried.contains(repository) {
+            return Attempt(repository: repository, isDone: cutover.isDone || wasDone, warnings: warnings)
         }
-        if let refusal = cutover.plan.refusal {
-            return Attempt(repository: repository, isDone: false, isRefused: true,
-                           lines: notDone(project, "\(refusal.localizedDescription) Nothing was changed.") + indented(cutover.leftBehind.map { "left alone: \($0)" }),
-                           warnings: cutover.warnings(whenApplied: false))
+        // By Enable, or by a start that did not live to say so.
+        if cutover.isDone {
+            return Attempt(repository: repository, isDone: true, lines: ["\(project): done."] + indented(state(cutover)), warnings: warnings)
         }
+        guard let refusal = cutover.plan.refusal else { return nil }
+        return Attempt(repository: repository, isDone: false, isRefused: true,
+                       lines: notDone(project, "\(refusal.localizedDescription) Nothing was changed.") + indented(cutover.leftBehind.map { "left alone: \($0)" }),
+                       warnings: warnings)
+    }
+
+    private nonisolated static func change(_ project: String, _ cutover: CutoverPlan, _ hooks: RepoHooks, _ wasDone: Bool, _ backups: URL,
+                                           _ known: Set<String>) -> Attempt {
         let (steps, stopped, backup) = cutover.isNeeded
             ? apply(cutover.plan, hooks, backups) { try hooks.cutover(knownRunners: known).plan } : (cutover.plan.lines, nil, [])
         // What is there now decides, not what was meant to be done.
         let after = try? hooks.cutover(knownRunners: known)
         let isDone = after?.isDone ?? false
         let why = stopped ?? (after == nil ? "What is there now could not be read." : "The lines below say what was left.")
-        return Attempt(repository: repository, isDone: isDone,
-                       lines: (isDone ? ["\(project): \(wasDone ? "repaired" : "done")."] : notDone(project, why))
-                           + indented(steps + backup + (after ?? cutover).now.map { "runs now: \($0.line)" } + cutover.leftBehind.map { "left alone: \($0)" }),
+        return Attempt(repository: cutover.repository.path, isDone: isDone,
+                       lines: (isDone ? ["\(project): \(wasDone ? "repaired" : "done")."] : notDone(project, why)) + indented(steps + backup + state(after ?? cutover)),
                        warnings: after?.warnings(whenApplied: false))
+    }
+
+    private nonisolated static func state(_ cutover: CutoverPlan) -> [String] {
+        cutover.now.map { "runs now: \($0.line)" } + cutover.leftBehind.map { "left alone: \($0)" }
     }
 
     /// Applies `plan`. Gives a line for each step that was done, why it stopped early if it did, and
@@ -232,14 +247,18 @@ final class HookCutover {
     // MARK: On screen
 
     /// Keeps each warning that the user has not been shown since it began. A hook that is not executable
-    /// may be off on purpose; the dry run names it.
+    /// may be off on purpose; the dry run names it. A script that was edited is only reported.
     private func note(_ warnings: [HookWarning], _ project: String, _ record: inout CutoverRecord) async {
-        let warnings = warnings.filter { $0.kind != .notExecutable }
         mark(project, warnings)
         let before = record.shown[project] ?? []
         var shown: [String] = []
-        for warning in warnings {
+        for warning in warnings where warning.kind == .edited || Self.isLoud(warning) {
             if before.contains(warning.sentence) { shown.append(warning.sentence); continue }
+            if warning.kind == .edited {
+                await say([warning.sentence])
+                shown.append(warning.sentence)
+                continue
+            }
             await say(["WARNING: \(warning.sentence)"])
             toShow.append((project, warning))
         }
@@ -247,28 +266,42 @@ final class HookCutover {
     }
 
     private func mark(_ project: String, _ warnings: [HookWarning]) {
-        marks.set(warnings.isEmpty ? nil : warnings.map(\.sentence).joined(separator: "\n"), for: project)
+        let loud = warnings.filter(Self.isLoud)
+        marks.set(loud.isEmpty ? nil : loud.map(\.sentence).joined(separator: "\n"), for: project)
     }
+
+    private nonisolated static func isLoud(_ warning: HookWarning) -> Bool { [.noHooks, .ownHooksGone, .unguarded].contains(warning.kind) }
 
     /// Looks again at each project that is marked, and changes nothing but the mark.
     func recheck() async {
+        if isRechecking { return }
+        isRechecking = true
+        defer { isRechecking = false }
         let known = knownRunners
         for project in marks.sentences.keys.sorted() {
             guard projects().contains(project) else { marks.set(nil, for: project); continue }
             let hooks = hooks(URL(fileURLWithPath: project, isDirectory: true))
             let now = try? await turns.take(hooks) { try await offloaded { try hooks.cutover(knownRunners: known).warnings(whenApplied: false) } }
-            if let now { mark(project, now.filter { $0.kind != .notExecutable }) }
+            if let now { mark(project, now) }
         }
     }
 
-    /// Takes each mark away when its problem goes. Ends when there are none.
+    /// Takes each mark away when its problem goes: soon, while the user may be at work on it, and later on
+    /// seldom, or when the app comes to the front. Ends when there are none.
     private func keepWatch() {
-        guard let recheckEvery, watch == nil, !marks.sentences.isEmpty else { return }
+        guard let pause, watch == nil, !marks.sentences.isEmpty else { return }
+        let front = center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            Task { @MainActor in await self?.recheck() }
+        }
         watch = Task {
+            var waited = Duration.zero
             while !marks.sentences.isEmpty {
-                try? await Task.sleep(for: recheckEvery)
+                let next: Duration = waited < .seconds(600) ? .seconds(30) : .seconds(300)
+                await pause(next)
+                waited += next
                 await recheck()
             }
+            center.removeObserver(front)
             watch = nil
         }
     }

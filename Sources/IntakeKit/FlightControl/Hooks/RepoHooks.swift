@@ -28,12 +28,14 @@ public struct RepoHooks: Sendable {
     private let environment: [String: String]
     /// How long to wait for a runner that is still running before a delete that would hurt it.
     private let drain: TimeInterval
+    private let shipped: ShippedScripts
 
     public init(project: URL) {
         self.init(project: project, environment: ProcessInfo.processInfo.environment, drain: 10)
     }
 
-    init(project: URL, environment: [String: String], drain: TimeInterval) {
+    init(project: URL, environment: [String: String], drain: TimeInterval, shipped: ShippedScripts = .all) {
+        self.shipped = shipped
         self.project = project
         // `-C <folder>` must mean the repository it says, and the config the user's own git reads.
         var env = environment
@@ -63,6 +65,7 @@ public struct RepoHooks: Sendable {
         let top = URL(fileURLWithPath: Self.resolved(topPath))
         var f = HookFacts(commonDir: commonDir, hooksDir: commonDir.appendingPathComponent("hooks"), hooksPath: nil, hooksPathScope: nil,
                           tracked: [], files: [:], topLevel: top)
+        f.shipped = shipped
         let dir = f.dispatcherDir
         for name in HookScripts.clientHooks + HookScripts.rareHooks + [HookScripts.guardPath, "original"] {
             f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen)
@@ -136,7 +139,13 @@ public struct RepoHooks: Sendable {
         f.outside = try isOutside(f)
         f.tracked = try tracked(f)
         try readFiles(&f)
-        for name in f.others { f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen) }
+        let mine = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in Set(f.others + mine.filter(HookScripts.mayBeHook)) { f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen) }
+        // A dispatcher may name a folder that is not the one it should.
+        for (name, file) in f.dispatcher {
+            guard let target = f.target(file.data, name), target != f.hooksDir.path else { continue }
+            _ = try? look(URL(fileURLWithPath: target).appendingPathComponent(name), &f.seen)
+        }
         for name in f.tracked {
             guard f.files[name].map(RetiredHooks.looksLikeRunner) == true else { continue }
             f.staged[name] = try stagedCopy(f.hooksDir.appendingPathComponent(name))

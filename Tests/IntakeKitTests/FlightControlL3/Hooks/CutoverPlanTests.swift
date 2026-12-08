@@ -534,4 +534,193 @@ final class CutoverPlanTests: XCTestCase {
         XCTAssertFalse(try cutover(r).isNeeded)
         XCTAssertEqual(try r.git("status", "--porcelain"), "")
     }
+
+    // MARK: Where a dispatcher passes hooks on to
+
+    private func scan(_ dir: URL) throws { try r(dir, HookRig.scan) }
+    private func r(_ dir: URL, _ text: String) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let hook = dir.appendingPathComponent("pre-commit")
+        try text.write(to: hook, atomically: true, encoding: .utf8)
+        chmod(hook.path, 0o755)
+    }
+    private func assertScanned(_ rig: HookRig, at: URL? = nil, _ times: Int = 1, _ what: String = "", line: UInt = #line) throws {
+        rig.clearLog()
+        XCTAssertEqual(try rig.commit(at: at, env: tab).status, 0, what, line: line)
+        XCTAssertEqual(rig.logged("gitleaks"), times, what, line: line)
+    }
+    private func claimsScan(_ plan: CutoverPlan) -> Bool { plan.lines.contains { $0.contains("secret scan") } }
+
+    /// Its hooks come from a folder that every repository of the user's shares.
+    private func sharing() throws -> (HookRig, URL) {
+        let rig = try rig(), shared = rig.root.appendingPathComponent("shared")
+        try scan(shared)
+        try rig.git("config", "--global", "core.hooksPath", shared.path)
+        _ = try rig.hooks().apply(try cutover(rig).plan, backup: rig.backup)
+        XCTAssertTrue(try cutover(rig).isDone)
+        try assertScanned(rig)
+        return (rig, shared)
+    }
+
+    func testASharedHooksFolderThatMovedIsFollowed() throws {
+        let (rig, shared) = try sharing(), new = rig.root.appendingPathComponent("new shared")
+        try FileManager.default.moveItem(at: shared, to: new)
+        try rig.git("config", "--global", "core.hooksPath", new.path)
+        try assertScanned(rig, 0, "it is off")
+        var plan = try cutover(rig)
+        XCTAssertFalse(plan.now.contains { $0.line.contains("secret scan") })
+        XCTAssertTrue(plan.isNeeded)
+        XCTAssertEqual(plan.warnings(whenApplied: true), [])
+        XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.ownHooksGone])
+        XCTAssertTrue(plan.lines.contains("  pre-commit: secret scan (gitleaks), \(new.path)/pre-commit"), "\(plan.lines)")
+        XCTAssertFalse(plan.plan.lines.contains { $0.contains("core.hooksPath") }, "\(plan.plan.lines)")
+        _ = try rig.hooks().apply(plan.plan, backup: rig.backup)
+        plan = try cutover(rig)
+        XCTAssertTrue(plan.isDone)
+        XCTAssertTrue(plan.now.contains { $0.line.contains("secret scan") })
+        try assertScanned(rig)
+    }
+
+    /// It is still there, and other hooks are where git is told to look now.
+    func testAnotherSharedHooksFolderIsFollowed() throws {
+        let (rig, _) = try sharing(), new = rig.root.appendingPathComponent("new shared")
+        try r(new, HookRig.log("other"))
+        try rig.git("config", "--global", "core.hooksPath", new.path)
+        let plan = try cutover(rig)
+        XCTAssertNil(plan.plan.refusal)
+        XCTAssertTrue(plan.lines.contains { $0.hasPrefix("  pre-commit: secret scan (gitleaks), ") }, "it says that it will stop: \(plan.lines)")
+        XCTAssertTrue(plan.lines.contains("Will stop running:"), "\(plan.lines)")
+        _ = try rig.hooks().apply(plan.plan, backup: rig.backup)
+        rig.clearLog()
+        XCTAssertEqual(try rig.commit().status, 0)
+        XCTAssertEqual(rig.log, ["other"])
+    }
+
+    func testASharedHooksFolderThatIsGoneIsWarnedOf() throws {
+        let (rig, shared) = try sharing()
+        try FileManager.default.moveItem(at: shared, to: rig.root.appendingPathComponent("away"))
+        let plan = try cutover(rig)
+        XCTAssertTrue(plan.plan.changesNothing)
+        XCTAssertFalse(claimsScan(plan), "\(plan.lines)")
+        XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.ownHooksGone])
+        XCTAssertEqual(plan.warnings(whenApplied: true).map(\.kind), [.ownHooksGone])
+    }
+
+    func testAMovedRepositoryThatTheUserPointedAtTheNewFolderIsMended() throws {
+        let rig = try rig(), moved = rig.root.appendingPathComponent("my repo 2")
+        try scan(rig.gitHooks)
+        _ = try rig.hooks().apply(try cutover(rig).plan, backup: rig.backup)
+        try assertScanned(rig)
+        try FileManager.default.moveItem(at: rig.repo, to: moved)
+        try rig.git("config", "core.hooksPath", moved.path + "/.git/flight-deck-hooks", at: moved)
+        try assertScanned(rig, at: moved, 0, "it is off")
+        let plan = try rig.hooks(at: moved).cutover()
+        XCTAssertFalse(plan.now.contains { $0.line.contains("secret scan") })
+        XCTAssertTrue(plan.isNeeded)
+        _ = try rig.hooks(at: moved).apply(plan.plan, backup: rig.backup)
+        try assertScanned(rig, at: moved)
+        XCTAssertTrue(try rig.hooks(at: moved).cutover().isDone)
+    }
+
+    /// To follow the folder is not to turn on what the user turned off.
+    func testWhatTheUserTurnedOffStaysOffWhenTheFolderIsFollowed() throws {
+        let (rig, shared) = try sharing(), new = rig.root.appendingPathComponent("new shared")
+        try FileManager.default.moveItem(at: shared, to: new)
+        try rig.git("config", "--global", "core.hooksPath", new.path)
+        let push = rig.dispatcher.appendingPathComponent("pre-push"), commit = rig.dispatcher.appendingPathComponent("pre-commit")
+        let guardFile = rig.dispatcher.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")
+        try FileManager.default.removeItem(at: push)
+        try FileManager.default.removeItem(at: guardFile)
+        chmod(commit.path, 0o644)
+        _ = try rig.hooks().apply(try cutover(rig).plan, backup: rig.backup)
+        XCTAssertFalse(rig.exists(push))
+        XCTAssertFalse(rig.exists(guardFile))
+        XCTAssertEqual(rig.mode(commit), 0o644)
+        XCTAssertTrue(rig.text(commit)?.contains("new shared") == true)
+        XCTAssertFalse(try cutover(rig).isNeeded)
+    }
+
+    func testAnEditedDispatcherIsLeftAndNothingIsClaimedOfIt() throws {
+        let (rig, shared) = try sharing(), new = rig.root.appendingPathComponent("new shared")
+        let hook = rig.dispatcher.appendingPathComponent("pre-commit"), text = (rig.text(hook) ?? "") + "# mine\n"
+        try rig.script(hook, text)
+        var plan = try cutover(rig)
+        XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.edited])
+        XCTAssertFalse(claimsScan(plan), "\(plan.lines)")
+        try FileManager.default.moveItem(at: shared, to: new)
+        try rig.git("config", "--global", "core.hooksPath", new.path)
+        plan = try cutover(rig)
+        _ = try rig.hooks().apply(plan.plan, backup: rig.backup)
+        XCTAssertEqual(rig.text(hook), text)
+        plan = try cutover(rig)
+        XCTAssertFalse(plan.isNeeded)
+        XCTAssertFalse(claimsScan(plan), "\(plan.lines)")
+        XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.ownHooksGone, .edited])
+        XCTAssertTrue(plan.lines.contains { $0.hasPrefix("  leave .git/flight-deck-hooks/pre-commit: it was edited") }, "\(plan.lines)")
+        // The user asks for it.
+        _ = try rig.hooks().apply(try rig.hooks().cutover(askedFor: true).plan, backup: rig.backup)
+        try assertScanned(rig)
+    }
+
+    // MARK: A newer Flight Deck
+
+    /// Makes `file` an earlier version of itself, which Flight Deck shipped.
+    private func age(_ file: URL, _ rig: HookRig, _ kind: WritableKeyPath<ShippedScripts, Set<String>>) throws {
+        let mode = rig.mode(file), old = (rig.text(file) ?? "") + "# an earlier version\n"
+        try rig.script(file, old, mode: mode)
+        let digest = kind == \.dispatchers ? ShippedScripts.dispatcherDigest(Data(old.utf8), hook: file.lastPathComponent) : ShippedScripts.digest(Data(old.utf8))
+        rig.shipped[keyPath: kind].insert(try XCTUnwrap(digest))
+    }
+
+    func testAnEarlierScriptIsReplacedByTheNewer() throws {
+        for shape in [HookRig.Shape.a, .b, .c] {
+            let rig = try moved(shape), guardName = "hooks.d/pre-commit/50-flight-deck-guard"
+            let dir = shape == .a ? rig.dispatcher : rig.gitHooks, before = rig.tree(rig.repo)
+            let files = [guardName, "pre-commit"] + (shape == .a ? ["commit-msg"] : [])
+            for name in files {
+                try age(dir.appendingPathComponent(name), rig, name == guardName ? \.guards : shape == .a ? \.dispatchers : \.runners)
+            }
+            XCTAssertTrue(rig.hooks().status().guardInstalled, "\(shape): an earlier one does its work")
+            let plan = try cutover(rig)
+            XCTAssertEqual(plan.warnings(whenApplied: false), [], shape.rawValue)
+            XCTAssertEqual(Set(plan.plan.steps.compactMap { if case .write(let url, _, _, _) = $0 { url.path } else { nil } }),
+                           Set(files.map { dir.appendingPathComponent($0).path }), shape.rawValue)
+            XCTAssertEqual(plan.plan.steps.count, files.count, shape.rawValue)
+            for n in 0...files.count {
+                _ = try rig.hooks().apply(try cutover(rig).plan, backup: rig.backup, stopAfter: n)
+                rig.clearLog()
+                XCTAssertEqual(try rig.commit(env: tab).status, 0, "\(shape) after \(n)")
+                XCTAssertEqual(rig.logged("flightdeck"), 1, "\(shape) after \(n)")
+            }
+            XCTAssertTrue(try cutover(rig).isDone, shape.rawValue)
+            let after = rig.tree(rig.repo)
+            for name in before.keys where name.hasPrefix(".git/hooks") || name.hasPrefix(".git/flight-deck-hooks/") { XCTAssertEqual(after[name], before[name], name) }
+        }
+    }
+
+    func testAnEditedScriptIsNotReplaced() throws {
+        for (shape, name) in [(HookRig.Shape.a, "hooks.d/pre-commit/50-flight-deck-guard"), (.a, "commit-msg"), (.b, "hooks.d/pre-commit/50-flight-deck-guard"), (.b, "pre-commit")] {
+            let rig = try moved(shape), file = (shape == .a ? rig.dispatcher : rig.gitHooks).appendingPathComponent(name)
+            let text = (rig.text(file) ?? "") + "# mine\n"
+            try rig.script(file, text)
+            let plan = try cutover(rig)
+            XCTAssertTrue(plan.plan.changesNothing, "\(shape) \(name): \(plan.plan.lines)")
+            XCTAssertFalse(plan.isNeeded, "\(shape) \(name)")
+            XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.edited], "\(shape) \(name)")
+            XCTAssertEqual(plan.warnings(whenApplied: false).first?.sentence,
+                           "\(file.path) was edited, so Flight Deck does not update it. To replace it, turn Flight Control off in my repo, then on again.")
+            XCTAssertEqual(plan.plan.lines, ["leave \(file.path): it was edited, so it is not updated"], "\(shape) \(name)")
+            _ = try rig.hooks().apply(plan.plan, backup: rig.backup)
+            XCTAssertEqual(rig.text(file), text)
+        }
+    }
+
+    func testAnEarlierScriptThatTheUserTurnedOffStaysOff() throws {
+        let rig = try moved(.b), file = rig.gitHooks.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")
+        chmod(file.path, 0o644)
+        try age(file, rig, \.guards)
+        _ = try rig.hooks().apply(try cutover(rig).plan, backup: rig.backup)
+        XCTAssertEqual(rig.mode(file), 0o644)
+        XCTAssertEqual(rig.text(file), String(decoding: HookScripts.commitGuard, as: UTF8.self))
+    }
 }

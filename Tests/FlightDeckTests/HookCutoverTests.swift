@@ -18,7 +18,9 @@ final class HookCutoverTests: XCTestCase {
     private var canShow = true
     private var onAlert: () -> Void = {}
     private let marks = HookWarnings()
-    private let quitting = NotificationCenter()
+    private let center = NotificationCenter()
+    private var pause: ((Duration) async -> Void)?
+    private func about(_ project: String) -> String { "\(project): its git hooks are about to be changed." }
     /// Runs when the cutover asks about a project.
     private var asked: (URL) -> Void = { _ in }
 
@@ -59,7 +61,7 @@ final class HookCutoverTests: XCTestCase {
                 self.shown.append((id, title, body))
                 return true
             },
-            warnings: marks, quitting: quitting,
+            warnings: marks, pause: pause, center: center,
             knownRunners: made.reduce(into: []) { $0.formUnion($1.runners) })
     }
     @discardableResult
@@ -107,7 +109,7 @@ final class HookCutoverTests: XCTestCase {
         XCTAssertTrue(r.isAtGate)
         r.openGate()
         let lines = await run.value
-        XCTAssertEqual(lines.first, "\(r.repo.path): done.", "\(lines)")
+        XCTAssertTrue(lines.contains("\(r.repo.path): done."), "\(lines)")
     }
 
     // MARK: The move
@@ -173,13 +175,15 @@ final class HookCutoverTests: XCTestCase {
         await start()
         on = [first.repo.path, second.repo.path]
         let hooks = second.tree(second.treeHooks)
-        asked = { if $0.path == second.repo.path { chmod(self.root.appendingPathComponent("backup").path, 0o500) } }
+        // Not by its mode, which the cutover sets.
+        let backup = root.appendingPathComponent("backup").path
+        _ = try second.run("/bin/chmod", ["+a", "everyone deny add_subdirectory,add_file", backup])
         let lines = await start()
         XCTAssertTrue(lines.contains { $0.hasPrefix("\(second.repo.path): NOT done. ") && $0.contains("could not be backed up") }, "\(lines)")
         XCTAssertEqual(second.tree(second.treeHooks), hooks)
         XCTAssertEqual(try second.git("config", "core.hooksPath"), second.treeHooks.path + "\n")
         XCTAssertEqual(state?.finished, false)
-        asked = { _ in }
+        _ = try second.run("/bin/chmod", ["-N", backup])
         await start()
         try assertMoved(second)
         XCTAssertEqual(state?.finished, true)
@@ -205,7 +209,7 @@ final class HookCutoverTests: XCTestCase {
         on.removeAll { $0 == gone }
         let again = await start()
         try assertMoved(refused)
-        XCTAssertEqual(again.filter { !$0.hasPrefix(" ") }, ["\(refused.repo.path): done.", "Agent Mail's own program (am) and its data are left alone."])
+        XCTAssertEqual(again.filter { !$0.hasPrefix(" ") }, [about(refused.repo.path), "\(refused.repo.path): done.", "Agent Mail's own program (am) and its data are left alone."])
         XCTAssertEqual(state?.finished, true)
     }
 
@@ -272,7 +276,7 @@ final class HookCutoverTests: XCTestCase {
         try r.git("worktree", "add", "-q", "-b", "side", tree.path)
         on.append(tree.path)
         let lines = await start()
-        XCTAssertEqual(lines.filter { !$0.hasPrefix(" ") }, ["\(r.repo.path): done.", "Agent Mail's own program (am) and its data are left alone."])
+        XCTAssertEqual(lines.filter { !$0.hasPrefix(" ") }, [about(r.repo.path), "\(r.repo.path): done.", "Agent Mail's own program (am) and its data are left alone."])
         XCTAssertEqual(state?.done, [gitDir(r)])
         XCTAssertEqual(state?.finished, true)
     }
@@ -492,6 +496,52 @@ final class HookCutoverTests: XCTestCase {
         XCTAssertEqual(r.tree(r.repo), before)
     }
 
+    /// Often while the user may be at work on it, then seldom.
+    func testAMarkIsLookedAtLessOftenAfterTenMinutes() async throws {
+        let r = try rig(.b)
+        try r.refuseHooks()
+        var pauses: [Duration] = []
+        pause = { duration in
+            pauses.append(duration)
+            if pauses.count == 24 { self.on = [] }
+        }
+        await start()
+        let end = Date().addingTimeInterval(60)
+        while !marks.sentences.isEmpty, Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(pauses, Array(repeating: .seconds(30), count: 20) + Array(repeating: .seconds(300), count: 4), "and it ends with the last mark")
+    }
+
+    func testAMarkIsLookedAtWhenTheAppComesToTheFront() async throws {
+        let r = try rig(.b)
+        await start()
+        try r.git("config", "core.hooksPath", ".gone")
+        pause = { _ in while !Task.isCancelled, !self.marks.sentences.isEmpty { try? await Task.sleep(for: .milliseconds(20)) } }
+        let now = cutover()
+        _ = await now.run()
+        XCTAssertNotNil(marks.sentences[r.repo.path])
+        try r.git("config", "--unset", "core.hooksPath")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(marks.sentences[r.repo.path], "not yet")
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        let end = Date().addingTimeInterval(20)
+        while !marks.sentences.isEmpty, Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(marks.sentences, [:])
+        withExtendedLifetime(now) {}
+    }
+
+    /// It is in the report, once, and nowhere else.
+    func testAnEditedScriptIsReportedOnce() async throws {
+        let r = try rig(.b), file = r.gitHooks.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")
+        await start()
+        try r.script(file, (r.text(file) ?? "") + "# mine\n")
+        var lines = await start()
+        XCTAssertTrue(lines.contains("\(file.path) was edited, so Flight Deck does not update it. To replace it, turn Flight Control off in my repo, then on again."), "\(lines)")
+        lines = await start()
+        XCTAssertEqual(lines, [])
+        XCTAssertEqual(shown.count, 0)
+        XCTAssertEqual(marks.sentences, [:])
+    }
+
     // MARK: What the user changes afterwards
 
     private var backups: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("backup").path)) ?? []).sorted() }
@@ -549,6 +599,38 @@ final class HookCutoverTests: XCTestCase {
 
     // MARK: A crash
 
+    /// git runs while the hooks are being changed, so the report must already say what will be.
+    func testTheReportSaysWhatWillChangeBeforeItDoes() async throws {
+        let r = try rig(.a)
+        let seen = r.root.appendingPathComponent("report seen").path, report = root.appendingPathComponent("report.txt").path
+        func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        try r.script(r.bin.appendingPathComponent("git"), """
+        #!/bin/sh
+        case "$*" in
+        *"config --local"*) cp \(quoted(report)) \(quoted(seen)) ;;
+        esac
+        exec /usr/bin/git "$@"
+
+        """)
+        await start()
+        let then = r.text(URL(fileURLWithPath: seen)) ?? ""
+        XCTAssertTrue(then.contains(about(r.repo.path)), then)
+        XCTAssertTrue(then.contains("  will set core.hooksPath to \(r.dispatcher.path)"), then)
+        XCTAssertFalse(then.contains(": done."), then)
+        XCTAssertTrue(self.report.contains("\(r.repo.path): done."))
+    }
+
+    /// The hooks had gone in, and that start did not live to say so.
+    func testAProjectThatWasDoneByAStartThatDiedIsReported() async throws {
+        let r = try rig(.b)
+        try r.apply(.cutover)
+        let lines = await start()
+        XCTAssertTrue(lines.contains("\(r.repo.path): done."), "\(lines)")
+        XCTAssertFalse(lines.contains(about(r.repo.path)))
+        let again = await start()
+        XCTAssertEqual(again, [])
+    }
+
     /// What it was before this start: a crash that came before is not forgotten.
     func testACleanQuitIsNotCounted() async throws {
         _ = try rig(.b)
@@ -557,7 +639,7 @@ final class HookCutoverTests: XCTestCase {
         func text() -> String? { try? String(contentsOf: attempts, encoding: .utf8) }
         asked = { _ in
             running = text()
-            self.quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+            self.center.post(name: NSApplication.willTerminateNotification, object: nil)
             quit = text()
         }
         await start()
@@ -569,7 +651,7 @@ final class HookCutoverTests: XCTestCase {
         XCTAssertEqual(quit, "1")
         // Once it has ended, a quit has nothing to put back.
         XCTAssertNil(text())
-        quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+        center.post(name: NSApplication.willTerminateNotification, object: nil)
         XCTAssertNil(text())
     }
 
@@ -759,7 +841,7 @@ final class HookCutoverTests: XCTestCase {
         _ = try r.commit(at: moved)
         XCTAssertEqual(r.log, [], "git runs no hooks there")
         let lines = await start()
-        XCTAssertEqual(lines.first, "\(moved.path): done.", "\(lines)")
+        XCTAssertTrue(lines.contains("\(moved.path): done."), "\(lines)")
         XCTAssertEqual(shown.count, 0)
         XCTAssertTrue(lines.contains("  set core.hooksPath to \(moved.path)/.git/flight-deck-hooks"), "\(lines)")
         XCTAssertEqual(try r.commit(at: moved, env: tab).status, 0)

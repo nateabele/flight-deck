@@ -619,7 +619,7 @@ struct FlightDeckApp: App {
                 UserNotificationInfraNotifier().notify(id: id, title: title, body: body)
                 return true
             },
-            recheckEvery: .seconds(30))
+            pause: { try? await Task.sleep(for: $0) })
         Task {
             try? await Task.sleep(for: .seconds(30))
             _ = await cutover.run()

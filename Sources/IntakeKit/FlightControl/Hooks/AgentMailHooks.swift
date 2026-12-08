@@ -184,14 +184,14 @@ extension RepoHooks {
 
 extension HookStatus {
     public init(_ f: HookFacts) {
-        func installed(_ file: HookFacts.File?, _ data: Data) -> Bool { file.map { $0.link == nil && $0.canRun && $0.data == data } ?? false }
+        func installed(_ file: HookFacts.File?, _ isShipped: (Data) -> Bool) -> Bool { file.map { $0.link == nil && $0.canRun && isShipped($0.data) } ?? false }
         func here(_ name: String) -> HookFacts.File? { f.seen[f.hooksDir.appendingPathComponent(name).path] }
-        let runner = installed(here("pre-commit"), HookScripts.runner("pre-commit"))
+        let runner = installed(here("pre-commit"), f.shipped.isRunner)
         self.init(
             guardInstalled: f.dispatching
-                ? installed(f.dispatcher[HookScripts.guardPath], HookScripts.commitGuard)
-                    && installed(f.dispatcher["pre-commit"], HookScripts.dispatcher("pre-commit", original: f.passThrough))
-                : f.hooksPath == nil && runner && installed(here(HookScripts.guardPath), HookScripts.commitGuard),
+                ? installed(f.dispatcher[HookScripts.guardPath], f.shipped.isGuard)
+                    && installed(f.dispatcher["pre-commit"]) { f.shipped.isDispatcher($0, hook: "pre-commit") }
+                : f.hooksPath == nil && runner && installed(here(HookScripts.guardPath), f.shipped.isGuard),
             // Only a runner runs it.
             beadsSyncInstalled: (runner || f.files["pre-commit"].map(AgentMailHooks.looksLikeRunner) == true)
                 && f.files.contains { $0.key.hasPrefix("hooks.d/pre-commit/") && f.canRun($0.key) && $0.value.range(of: Data("br sync".utf8)) != nil },

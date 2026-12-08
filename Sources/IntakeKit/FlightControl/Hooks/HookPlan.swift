@@ -50,6 +50,8 @@ public struct HookFacts: Equatable, Sendable {
     public var previous: Previous?
     /// The folder `previous` names is there now. It may not be: the branch may not have it.
     public var previousIsThere = true
+    /// Which scripts are Flight Deck's, as it wrote them.
+    public var shipped = ShippedScripts.all
     /// Flight Deck's hooks have been put in here, whatever has become of them since.
     public var installed = false
     /// `core.hooksPath` names a folder that is not there.
@@ -96,6 +98,38 @@ public struct HookFacts: Equatable, Sendable {
     }
     /// The executables in `hooksDir` that may be hooks, besides those git runs by itself.
     var others: [String] { executables.filter(HookScripts.mayBeHook) }
+    /// Flight Deck's scripts that the user has edited.
+    var edited: [URL] {
+        guard installed else { return [] }
+        var out: [URL] = []
+        func check(_ file: File?, _ url: URL, isOurs: (Data) -> Bool, isShipped: (Data) -> Bool) {
+            if let file, file.link == nil, isOurs(file.data), !isShipped(file.data) { out.append(url) }
+        }
+        func check(_ dir: URL, _ guardFile: File?) { check(guardFile, dir.appendingPathComponent(HookScripts.guardPath), isOurs: { _ in true }, isShipped: shipped.isGuard) }
+        if !outside {
+            check(hooksDir, seen[hooksDir.appendingPathComponent(HookScripts.guardPath).path])
+            for hook in RetiredHooks.hooks {
+                let url = hooksDir.appendingPathComponent(hook)
+                check(seen[url.path], url, isOurs: HookScripts.looksLikeRunner, isShipped: shipped.isRunner)
+            }
+        }
+        if ours {
+            check(dispatcherDir, dispatcher[HookScripts.guardPath])
+            for hook in dispatched {
+                check(dispatcher[hook], dispatcherDir.appendingPathComponent(hook), isOurs: HookScripts.isDispatcher) { shipped.isDispatcher($0, hook: hook) }
+            }
+        }
+        return out
+    }
+    /// The hooks that Flight Deck's folder has a file for.
+    var dispatched: [String] {
+        let names = Set(dispatcher.keys), usual = HookScripts.clientHooks + HookScripts.rareHooks
+        return usual.filter(names.contains) + names.filter { !$0.contains("/") && HookScripts.mayBeHook($0) }.sorted()
+    }
+    /// The folder that a dispatcher passes its hook on to, with links resolved; nil when it does not say.
+    func target(_ data: Data, _ hook: String) -> String? {
+        HookScripts.target(of: data, hook: hook).map { RepoHooks.resolved($0.hasPrefix("/") ? $0 : "\(topLevel.path)/\($0)") }
+    }
     /// What to do when the folder that Flight Deck passes hooks on to is gone. Not "set core.hooksPath":
     /// that would take the guard out.
     var putBack: String {
@@ -243,27 +277,47 @@ struct Planner {
 
     /// The hooks were put in before. A missing guard, dispatcher or core.hooksPath is the user's doing;
     /// what it mends is Flight Deck's own: a path that came along when the repository was moved or copied,
-    /// and a hook, added since, that its folder hides.
+    /// a script as an earlier version wrote it, or that names a folder where the hooks are no more, and a
+    /// hook, added since, that its folder hides. A script that is off stays off.
     mutating func upkeep() {
-        let f = f
-        guard f.ours else { return }
-        if f.dispatching {
-            let retired = retiredInOurs
-            dispatch(dispatchable.filter {
-                retired.contains($0) || foreign.contains($0) || (f.dispatcher[$0] == nil && !HookScripts.clientHooks.contains($0))
-            })
-        } else if let path = f.hooksPath, HookFacts.isOurs(path) {
-            dispatch(dispatchable.filter { f.dispatcher[$0] != nil || !HookScripts.clientHooks.contains($0) })
-            steps.append(.setHooksPath(f.dispatcherDir.path))
+        let f = f, newer = "a newer version"
+        func update(_ name: String, _ data: Data, _ isShipped: (Data) -> Bool) {
+            guard let n = now[name], n.link == nil, n.data != data, isShipped(n.data) else { return }
+            write(name, File(data: data, mode: n.mode), newer)
         }
+        update(HookScripts.guardPath, HookScripts.commitGuard, f.shipped.isGuard)
+        for hook in RetiredHooks.hooks { update(hook, HookScripts.runner(hook), f.shipped.isRunner) }
+        if f.ours, let path = f.hooksPath, HookFacts.isOurs(path) {
+            func updateOurs(_ name: String, _ file: File, _ data: Data, _ why: String) {
+                if file.link == nil, file.data != data { steps.append(.write(f.dispatcherDir.appendingPathComponent(name), data, mode: file.mode, why: why)) }
+            }
+            if let file = f.dispatcher[HookScripts.guardPath], f.shipped.isGuard(file.data) {
+                updateOurs(HookScripts.guardPath, file, HookScripts.commitGuard, newer)
+            }
+            let retired = retiredInOurs, foreign = foreign, dispatchable = dispatchable
+            for hook in dispatchable + f.dispatched.filter({ !dispatchable.contains($0) }) {
+                if retired.contains(hook) || foreign.contains(hook) {
+                    dispatch([hook])
+                } else if let file = f.dispatcher[hook] {
+                    if f.shipped.isDispatcher(file.data, hook: hook) { updateOurs(hook, file, HookScripts.dispatcher(hook, original: f.passThrough), "runs \(runs(hook))") }
+                } else if !HookScripts.clientHooks.contains(hook) {
+                    dispatch([hook])
+                }
+            }
+            if !f.dispatching { steps.append(.setHooksPath(f.dispatcherDir.path)) }
+        }
+        for url in f.edited { steps.append(.leave(url, why: "it was edited, so it is not updated")) }
     }
+
+    /// What a dispatcher runs at `hook`, in words.
+    private func runs(_ hook: String) -> String { "\(hook == "pre-commit" ? "the commit guard, then " : "")\(f.passThrough)/\(hook)" }
 
     private var dispatchable: [String] { HookScripts.clientHooks + HookScripts.rareHooks.filter { now[$0] != nil } + f.others }
 
     private mutating func dispatch(_ hooks: [String]) {
         let f = f, foreign = foreign, retired = retiredInOurs
         for hook in hooks {
-            let runs = "\(hook == "pre-commit" ? "the commit guard, then " : "")\(f.passThrough)/\(hook)"
+            let runs = runs(hook)
             if foreign.contains(hook) {
                 steps.append(.leave(f.dispatcherDir.appendingPathComponent(hook), why: "another tool put it here, where Flight Deck runs \(runs)"))
             } else {
@@ -484,11 +538,11 @@ struct Planner {
         guard let n = now[name] else { return .none }
         let isKnown = known.contains(RetiredHooks.digest(n.data, hooksDir: f.hooksDir))
         if isKnown || RetiredHooks.looksLikeRunner(n.data) { return isKnown && n.link == nil ? .retired : .retiredUnknown }
-        return n.link == nil && HookScripts.isRunner(n.data, for: name) ? .ours : .users
+        return n.link == nil && f.shipped.isRunner(n.data) ? .ours : .users
     }
 
     private func origIsRunner(_ hook: String) -> Bool {
-        now[hook + ".orig"].map { $0.link == nil && HookScripts.isRunner($0.data, for: hook) } ?? false
+        now[hook + ".orig"].map { $0.link == nil && f.shipped.isRunner($0.data) } ?? false
     }
 
     /// The guard is there for a runner at `hook` to run.

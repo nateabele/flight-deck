@@ -30,11 +30,8 @@ public enum HookScripts {
     private static let runnerMark = "# Flight Deck's hook runner."
     private static let dispatcherMark = "# Flight Deck's hook dispatcher"
 
-    /// Exactly the runner for `hook`. A hook that only starts like it is the user's: calling that ours
-    /// would replace it. If this text ever changes, accept the old text here too.
-    static func isRunner(_ data: Data, for hook: String) -> Bool { data == runner(hook) }
-
-    /// A runner of any hook and version, by its first comment: enough to report it.
+    /// A runner of any hook and version, by its first comment: enough to report it. Whether it is as Flight
+    /// Deck wrote it, `ShippedScripts` knows. One that only starts like it is the user's.
     static func looksLikeRunner(_ data: Data) -> Bool { data.starts(with: Data("#!/bin/sh\n\(runnerMark)".utf8)) }
 
     /// A dispatcher of any version, by its first comment. Anything else in Flight Deck's folder was put
@@ -159,8 +156,7 @@ public enum HookScripts {
                 "fi",
             ]
         }
-        let isPlain = hook.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || "0"..."9" ~= $0 || $0 == "-") }
-        lines.append("hook=\(quoted(original))/\(isPlain ? hook : quoted(hook))")
+        lines.append("hook=\(quoted(original))/\(word(hook))")
         if hook == "post-checkout", !original.hasPrefix("/") {
             lines += [
                 #"case "${GIT_DIR:-}${1:-x}" in"#,
@@ -175,6 +171,20 @@ public enum HookScripts {
         }
         lines += [#"if [ -f "$hook" ] && [ -x "$hook" ]; then"#, #"  exec "$hook" "$@""#, "fi", "exit 0", ""]
         return Data(lines.joined(separator: "\n").utf8)
+    }
+
+    /// The folder that a dispatcher passes `hook` on to; nil when its text does not say.
+    static func target(of data: Data, hook: String) -> String? {
+        let start = "hook='", end = "'/\(word(hook))"
+        for line in String(decoding: data, as: UTF8.self).components(separatedBy: "\n") where line.hasPrefix(start) {
+            guard line.hasSuffix(end), line.count >= start.count + end.count else { return nil }
+            return line.dropFirst(start.count).dropLast(end.count).replacingOccurrences(of: "'\\''", with: "'")
+        }
+        return nil
+    }
+
+    private static func word(_ hook: String) -> String {
+        hook.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || "0"..."9" ~= $0 || $0 == "-") } ? hook : quoted(hook)
     }
 
     /// `s` as one sh word.
