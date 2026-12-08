@@ -63,5 +63,8 @@ public enum LockText {
         "Waiting would never end: \(shownName(other)) is waiting for \(mine.map { shown($0.resource) }.joined(separator: ", ")), which you hold. Commit those files first, then wait again."
     }
 
+    /// To an agent whose task was taken back, or handed to another agent.
+    public static let noTask = "Flight Deck: you no longer have a task here, so you cannot lock files."
+
     public static let unreachable = "Flight Deck is not answering, so it cannot check this commit. Commit again in a minute."
 }

@@ -29,7 +29,8 @@ enum LockTiming {
 /// from memory, and frees a lock once git shows its file committed (`LockTable.settle`'s 120 s rule).
 ///
 /// Only a **managed** caller, a tab that holds a swarm's task, takes edit locks or is refused. One whose
-/// task was taken back is managed with no task: refused as before, but it takes none.
+/// task was taken back, or handed to another agent, is managed with no task: refused as before, but it
+/// takes none.
 ///
 /// Re-entrancy: git and the task store are asked with an `await`, and any other request can run in
 /// it. So nothing read before an `await` is acted on after it. A caller's standing, the table and
@@ -54,6 +55,7 @@ final class LockService {
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "locks")
     private static let unmanaged = WireLockReply(status: Status.unmanaged)
     private static let ok = WireLockReply(status: Status.ok)
+    private static let noTask = WireLockReply(status: Status.unmanaged, text: LockText.noTask)
 
     /// Project; a lock was added, moved or freed (not a repeat edit).
     var onChange: ((String) -> Void)?
@@ -182,12 +184,13 @@ final class LockService {
         var check = Recheck()
         while true {
             guard let me = standing(caller) else { return Self.unmanaged }
+            guard me.holder.task != nil else { return Self.noTask }
             let session = me.holder.session
             let wanted = resources(request.paths, in: me.project, me.checkout, tokens: true)
             var blockers = table(me.project).blocking(wanted, mode: .exclusive, by: me.holder)
             if blockers.isEmpty {
                 let plain = wanted.filter { !$0.contains("*") && !$0.contains("?") }
-                switch takeForTask(plain, by: me.holder, in: me.project) {
+                switch take(plain, mode: .exclusive, by: me.holder, byHand: false, in: me.project) {
                 case .granted(let taken):
                     waits.clear(session)
                     return WireLockReply(status: Status.ok, locks: wire(taken, me.project))
@@ -212,6 +215,8 @@ final class LockService {
                 return WireLockReply(status: Status.unmanaged, text: "Only a Flight Deck tab can hold a lock.")
             }
             guard let me = standing(caller, orTab: true) else { return Self.unmanaged }
+            // A tab with no claim may lock by hand. An agent whose claim is over may not.
+            if let claim = inputs.managed(session), claim.holder.task == nil { return Self.noTask }
             let wanted = resources(request.paths, in: me.project, me.checkout, tokens: true)
             switch take(wanted, mode: request.shared == true ? .shared : .exclusive, by: me.holder, byHand: true, in: me.project) {
             case .granted(let taken):
@@ -707,7 +712,7 @@ final class LockService {
         change(project) { $0.take(resources, mode: mode, by: holder, byHand: byHand, at: now()) }
     }
 
-    /// An edit's lock, taken by the caller's task. A caller with none is told what it would be, and takes nothing.
+    /// An edit's lock, taken for the caller's task. A caller with none is told what it would be, and takes nothing.
     private func takeForTask(_ resources: [String], by holder: LockHolder, in project: String) -> LockOutcome {
         guard holder.task == nil else { return take(resources, mode: .exclusive, by: holder, byHand: false, in: project) }
         let blockers = table(project).blocking(resources, mode: .exclusive, by: holder)

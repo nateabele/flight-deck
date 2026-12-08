@@ -76,8 +76,8 @@ final class SwarmService: ObservableObject {
     var isContested: (UUID) -> Bool = { _ in false }
     /// The last guard block and BLOCKED: line per session (spec §7.4).
     private(set) var signals: [UUID: SessionSignals] = [:]
-    /// The project's held file locks (wired by `SessionStore.useSwarmService`). Nil when there is
-    /// nothing to read them from, which is not `[]`: "none" is a fact a hand-off prompt repeats.
+    /// The project's held file locks, which a contest is read from (wired by
+    /// `SessionStore.useSwarmService`). Nil when there is nothing to read them from.
     var reservationsLookup: (String) -> [HeldReservation]? = { _ in nil }
     /// The file locks its agents hold, which end or move with their claims. Weak: the store owns them.
     /// Set by `FlightControlComposition`.
@@ -255,6 +255,8 @@ final class SwarmService: ObservableObject {
                 }
                 if let pending = agent.pendingClaim { starting.insert(pending) }
             }
+            // Another try at a claim that failed is not a start yet.
+            starting.subtract(record.claimFailures.keys)
             return ReconcileSwarm(
                 id: record.id, intake: record.intake, state: record.state, stopCause: record.stopCause,
                 banner: record.banner, members: record.filter.intakeTasks ?? [], waitingOn: record.waitingOn,
@@ -343,6 +345,13 @@ final class SwarmService: ObservableObject {
     @discardableResult func stop(project: String) -> Bool { liveIDs(project).map { stop(swarm: $0) }.contains(true) }
 
     private func liveIDs(_ project: String) -> [UUID] { liveRecords(forProject: project).map(\.id) }
+
+    /// Sends what agents whose task was taken back have not been told yet, where that may be done now.
+    func tellOwed() {
+        for controller in controllers.values where controller.record.agents.contains(where: { $0.owedNotice != nil }) {
+            track { await controller.tellOwed() }
+        }
+    }
 
     /// Replaces the intake swarm's task list and what it waits on, and ticks it so free slots take
     /// new tasks at once. False when it has no controller, runs no intake, or nothing changed.
@@ -556,6 +565,7 @@ private final class WeakSwarmHost: SwarmHost {
     func agentProcessEnded(_ id: UUID) -> Bool { host?.agentProcessEnded(id) ?? false }
     func canReach(_ id: UUID) -> Bool { host?.canReach(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
+    func canTell(_ id: UUID) -> Bool { host?.canTell(id) ?? false }
     func tellAgent(_ id: UUID, _ text: String) async -> Bool { await host?.tellAgent(id, text) ?? false }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {

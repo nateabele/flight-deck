@@ -24,7 +24,8 @@ final class SwarmUnpromptedAgentTests: XCTestCase {
     }
 
     private func ticks(_ count: Int, _ rig: SwarmRig, _ c: SwarmController) async {
-        for _ in 0..<count { rig.now += 5; await rig.run(c) }
+        // Past the longest wait after a claim that failed, so each of them tries again.
+        for _ in 0..<count { rig.now += ClaimFailure.longestWait; await rig.run(c) }
     }
 
     private func assertOneTab(_ rig: SwarmRig, _ outcome: ClaimOutcome, line: UInt = #line) {
@@ -109,6 +110,7 @@ final class SwarmUnpromptedAgentTests: XCTestCase {
     /// The record, saved and read back, under a new controller.
     private func relaunch(_ rig: SwarmRig, _ saved: SwarmRecord, edit: (inout [String: Any]) -> Void = { _ in }) async throws -> SwarmController {
         rig.store.save([saved])
+        rig.now += ClaimFailure.longestWait
         var file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: rig.store.fileURL)) as? [String: Any])
         edit(&file)
         try JSONSerialization.data(withJSONObject: file).write(to: rig.store.fileURL)

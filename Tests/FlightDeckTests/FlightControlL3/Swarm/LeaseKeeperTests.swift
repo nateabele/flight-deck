@@ -925,7 +925,7 @@ final class LeaseKeeperTests: XCTestCase {
 
     /// An idle claude tab that freezes at the next `sleepController.tick()`.
     private func sleepyTab(in project: URL, _ root: URL, _ daemons: Daemons, _ provider: Provider, _ display: Display,
-                           _ spy: SpyInjector) -> (SessionStore, Session) {
+                           _ spy: SpyInjector, agent: AgentID = .claude) -> (SessionStore, Session) {
         let preferences = PreferencesStore(persistence: nil)
         preferences.sleepIdleThresholdSeconds = 0
         let store = SessionStore(provider: provider, persistence: nil, preferences: preferences, daemonControl: daemons)
@@ -937,7 +937,7 @@ final class LeaseKeeperTests: XCTestCase {
         store.injectionSettle = { $0() }
         store.display = display
         store.displayWaker = display
-        let tab = store.newSession(in: project, agent: .claude)
+        let tab = store.newSession(in: project, agent: agent)
         store.selectedSessionID = store.newSession(in: project, agent: .claude).id
         store.apply(.activity(.idle), to: tab.id)
         return (store, tab)
@@ -951,9 +951,14 @@ final class LeaseKeeperTests: XCTestCase {
         var told: [String] = [], arrives = true
         let unwired = await store.tellAgent(tab.id, "zero")
         XCTAssertFalse(unwired)
+        XCTAssertFalse(store.canTell(tab.id))
         store.appNotice = { id, text in XCTAssertEqual(id, tab.id); told.append(text); return arrives }
+        XCTAssertTrue(store.canTell(tab.id))
         let awake = await store.tellAgent(tab.id, "one")
         XCTAssertTrue(awake)
+        store.apply(.activity(.busy), to: tab.id)
+        XCTAssertFalse(store.canTell(tab.id), "only once it is idle")
+        store.apply(.activity(.idle), to: tab.id)
         arrives = false
         let refused = await store.tellAgent(tab.id, "two")
         XCTAssertFalse(refused)
@@ -962,6 +967,7 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertTrue(store.sleepController.asleep.contains(tab.id), "precondition: the tab froze")
         for lit in [true, false] {
             display.isDrawable = lit
+            XCTAssertFalse(store.canTell(tab.id))
             let frozen = await store.tellAgent(tab.id, "three")
             XCTAssertFalse(frozen)
         }
@@ -969,6 +975,24 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertTrue(store.sleepController.asleep.contains(tab.id))
         XCTAssertEqual(daemons.conted, [])
         XCTAssertEqual(display.lit, 0)
+    }
+
+    /// A Grok tab is typed at, so what a person has half written there must be out of the way. Claude
+    /// has an inbox, and what its person is typing is left alone.
+    func testATabIsNotToldOverAHalfWrittenPrompt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("draft-\(UUID().uuidString)", isDirectory: true)
+        for agent in [AgentID.grok, .claude] {
+            let spy = SpyInjector()
+            let (store, tab) = sleepyTab(in: root.appendingPathComponent("project"), root, Daemons(), Provider(), Display(), spy, agent: agent)
+            store.appNotice = { _, _ in true }
+            for (screen, may) in [("tui-idle.synthetic", true), ("tui-draft.synthetic", false), ("tui-draft-multiline.synthetic", false)] {
+                spy.viewportOverride = try GrokScreenTests.screen(screen)
+                XCTAssertEqual(store.canTell(tab.id), may || agent == .claude, "\(agent) \(screen)")
+            }
+            spy.viewportIsReadable = false
+            spy.viewportOverride = nil
+            XCTAssertEqual(store.canTell(tab.id), agent == .claude, "\(agent): a screen that cannot be read")
+        }
     }
 
     func testAFrozenTabIsWokenForItsNudgeButTheDisplayIsNeverLit() async throws {

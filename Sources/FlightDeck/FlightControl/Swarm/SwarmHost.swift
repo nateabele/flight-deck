@@ -14,6 +14,9 @@ protocol SwarmHost: AnyObject {
     /// A prompt can get to the tab without lighting the display: it is awake, or can be woken.
     func canReach(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
+    /// Whether `tellAgent` may be tried now: the tab is awake and its agent idle, and no prompt a
+    /// person has half written there is in the way. False when that cannot be told.
+    func canTell(_ id: UUID) -> Bool
     /// Tells the tab's agent something from Flight Deck, if that wakes neither the tab nor the
     /// display. Whether the agent has it.
     func tellAgent(_ id: UUID, _ text: String) async -> Bool
@@ -34,6 +37,14 @@ extension SessionStore: SwarmHost {
 
     /// A frozen tab's terminal is built again when it wakes, which needs a display that is on.
     func canReach(_ id: UUID) -> Bool { !sleepController.asleep.contains(id) || canCreateTerminal }
+
+    /// Claude, and a codex thread its daemon holds, get a notice in an inbox. Any other agent has it
+    /// typed at its composer, which must then be seen to be empty.
+    func canTell(_ id: UUID) -> Bool {
+        guard appNotice != nil, isAgentIdle(id), !sleepController.asleep.contains(id), let session = session(for: id) else { return false }
+        if session.agent == .claude || codexPeerInbox(for: id) != nil { return true }
+        return promptTypingComposerState(for: id).hasPrefix("boxEmpty")
+    }
 
     /// Typing at a frozen tab wakes it, and the display with it.
     func tellAgent(_ id: UUID, _ text: String) async -> Bool {

@@ -3131,7 +3131,7 @@ final class SessionStore: ObservableObject {
         lockServiceBuilt = true
         return LockService(
             inputs: .init(
-                managed: { [weak self] in self?.lockClaim($0) ?? self?.swarmServiceIfBuilt?.returnedAgent($0) },
+                managed: { [weak self] in self?.lockClaim($0) ?? self?.swarmServiceIfBuilt?.formerAgent($0) },
                 tab: { [weak self] in self?.lockTab($0) },
                 working: { [weak self] in self?.isAgentWorking($0) ?? false },
                 isEnabled: { [weak self] in self?.preferences?.projectSettings($0).flywheelEnabled == true },

@@ -174,6 +174,9 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// True for an agent the swarm opened and has not typed a prompt at, whose context is therefore
     /// clean. Nil, which is also what an older app saved, counts as prompted.
     public var neverPrompted: Bool?
+    /// What an agent whose task was taken back has not been told yet. Its tab may be frozen, and is
+    /// never woken for this.
+    public var owedNotice: String?
     /// A short human note for the row: "stuck at start", "reset failed", "tab closed".
     public var marker: String?
     /// The last task this agent closed — what the row's *done* marker names.
@@ -196,12 +199,31 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     public static let returnedMarker = "task returned"
     /// Such an agent: it left the swarm, and its tab may still be open.
     public var wasReturned: Bool { state == .done && marker == Self.returnedMarker }
+    /// An agent that may still be running, and whose task is not its own any more: it was taken back,
+    /// or handed to another agent.
+    public var lostItsTask: Bool { wasReturned || state == .handedOff }
 }
 
 public struct WaitingTask: Codable, Equatable, Sendable {
     public var task: String
     public var reason: String
     public init(task: String, reason: String) { self.task = task; self.reason = reason }
+}
+
+/// A ready task the swarm could not claim, and when it tries again.
+public struct ClaimFailure: Codable, Equatable, Sendable {
+    /// The first wait, and the longest; each failure doubles it.
+    public static let firstWait: TimeInterval = 60, longestWait: TimeInterval = 600
+
+    public var reason: String
+    /// The task as `br ready` listed it (`ReadyTask.revision`). Once that differs, it is tried at once.
+    public var revision: String?
+    public var wait: TimeInterval
+    public var until: Date
+
+    public init(reason: String, revision: String?, wait: TimeInterval, until: Date) {
+        self.reason = reason; self.revision = revision; self.wait = wait; self.until = until
+    }
 }
 
 /// At most one live swarm per `key` (project and intake).
@@ -237,6 +259,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// The titles of the tasks or gates this swarm's intake is parked behind (the reconciler's
     /// `ReconcilePlanner` writes titles, not ids); empty when it waits on nothing.
     public var waitingOn: [String] = []
+    /// Task → why it could not be claimed, while it is still ready.
+    public var claimFailures: [String: ClaimFailure] = [:]
     /// Why the swarm last stopped; nil while it has not.
     public var stopCause: SwarmStopCause? = nil
     public var intake: UUID? { filter.intakeID }
@@ -271,6 +295,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
         lane = try c.decodeIfPresent(SwarmLane.self, forKey: .lane) ?? .main
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
+        claimFailures = try c.decodeIfPresent([String: ClaimFailure].self, forKey: .claimFailures) ?? [:]
         stopCause = try c.decodeIfPresent(SwarmStopCause.self, forKey: .stopCause)
     }
 
@@ -299,6 +324,9 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     }
 
     public func poolCap(_ pool: PoolID) -> Int? { poolCaps[pool.rawValue] }
+
+    /// The tasks it cannot claim, when that is all it has to do.
+    public var stalledOn: [String] { state == .running && activeCount == 0 ? claimFailures.keys.sorted() : [] }
 }
 
 /// One line of `swarm-log/<swarm id>.jsonl` (spec §2).

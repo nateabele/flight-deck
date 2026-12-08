@@ -109,6 +109,81 @@ final class SwarmReclaimTests: XCTestCase {
         XCTAssertEqual(rig.host.told.count, 1)
     }
 
+    // MARK: What it is owed
+
+    /// BlueLake's task was taken back while its tab could not be told, as a frozen one cannot.
+    private func owing(_ rig: SwarmRig) async -> (SwarmController, UUID) {
+        let (c, agent, _) = working(rig)
+        rig.host.untellable = [agent.session]
+        _ = await reclaim(c, agent)
+        XCTAssertEqual(rig.host.told.count, 0)
+        XCTAssertEqual(rig.backend.comments.count, 1, "the task's comment does not wait")
+        return (c, agent.session)
+    }
+
+    func testANoticeIsSentOnceWhenTheTabMayBeTold() async {
+        let rig = SwarmRig()
+        let (c, session) = await owing(rig)
+        await c.tellOwed()
+        XCTAssertEqual(rig.host.told.count, 0)
+        rig.host.untellable = []
+        // Two passes at once.
+        rig.host.duringTell = { [unowned rig] in rig.host.duringTell = nil; await c.tellOwed() }
+        await c.tellOwed()
+        XCTAssertEqual(rig.host.told.map(\.session), [session])
+        XCTAssertTrue(rig.host.told.first?.text.hasPrefix("Flight Deck returned task t1 because") == true)
+        for _ in 0..<3 { rig.now += 3_600; await c.tellOwed() }
+        XCTAssertEqual(rig.host.told.count, 1)
+        XCTAssertEqual(rig.host.woken, [])
+    }
+
+    func testAnOwedNoticeIsSavedWithTheSwarm() async throws {
+        let rig = SwarmRig()
+        let (c, session) = await owing(rig)
+        rig.store.save([c.record])
+        rig.host.untellable = []
+        let again = rig.controller(try XCTUnwrap(rig.store.restore().first))
+        await again.tellOwed()
+        XCTAssertEqual(rig.host.told.map(\.session), [session])
+        XCTAssertNil(again.record.agent(session)?.owedNotice)
+    }
+
+    /// The message may have arrived, or wait in an inbox for a person to let it in. A second one at
+    /// each pass would pile up there.
+    func testANoticeThatDidNotArriveIsTriedThreeTimes() async {
+        let rig = SwarmRig()
+        let (c, _) = await owing(rig)
+        rig.host.untellable = []
+        rig.host.tellFails = true
+        for _ in 0..<15 { await c.tellOwed(); rig.now += 20 } // five minutes of passes
+        XCTAssertEqual(rig.host.told.count, 1)
+        for _ in 0..<15 { await c.tellOwed(); rig.now += 20 }
+        XCTAssertEqual(rig.host.told.count, 2)
+        for _ in 0..<200 { await c.tellOwed(); rig.now += 20 }
+        XCTAssertEqual(rig.host.told.count, 3)
+    }
+
+    func testAStoppedSwarmOwesNothing() async {
+        let rig = SwarmRig()
+        let (c, session) = await owing(rig)
+        c.stop(reason: "test")
+        rig.host.untellable = []
+        await c.tellOwed()
+        XCTAssertEqual(rig.host.told.count, 0)
+        XCTAssertNil(c.record.agent(session)?.owedNotice)
+    }
+
+    func testAClosedTabIsOwedNothing() async {
+        let rig = SwarmRig()
+        let (c, session) = await owing(rig)
+        rig.host.existing.remove(session)
+        await c.tellOwed()
+        rig.host.existing.insert(session) // opened again
+        rig.host.untellable = []
+        await c.tellOwed()
+        XCTAssertEqual(rig.host.told.count, 0)
+    }
+
     func testAReturnedAgentIsNeverReused() async {
         let rig = SwarmRig()
         rig.leases("codex-subs", 1)

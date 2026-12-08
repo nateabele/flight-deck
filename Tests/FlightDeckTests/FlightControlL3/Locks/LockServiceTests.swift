@@ -299,32 +299,45 @@ final class LockServiceTests: XCTestCase {
         XCTAssertTrue(rig.denied.isEmpty)
     }
 
-    /// An agent whose task was taken back: refused like any other, and it takes no lock itself.
-    func testAManagedCallerWithNoTaskIsRefusedButTakesNothing() async {
+    /// An agent whose task was taken back, or handed on: refused like any other, and it takes no lock,
+    /// by hand included.
+    func testAManagedCallerWithNoTaskIsRefusedAndTakesNothing() async {
         await rig.edit("a.swift", as: a)
-        rig.git.dirty = ["a.swift"]
-        let returned = rig.agent("OldFox", task: "t9")
-        rig.managed[returned]?.holder.task = nil
-        let edit = await rig.edit("a.swift", as: returned)
-        let check = await rig.commit("a.swift", as: .session(returned))
-        let wait = await rig.ask(Op.wait, "a.swift", as: returned)
-        XCTAssertEqual([edit.status, check.status, wait.status], ["held", "held", "held"])
-        XCTAssertEqual(edit.text, wait.text)
-        XCTAssertEqual(rig.denied.map(\.session), [returned])
+        rig.git.dirty = ["a.swift", "own.swift"]
+        let former = rig.agent("OldFox", task: "t9")
+        await rig.edit("own.swift", as: former)
+        _ = await rig.ask(Op.add, "stack:old", as: former)
+        rig.managed[former]?.holder.task = nil
+        let held = ["a.swift CopperDuck", "own.swift OldFox", "stack:old OldFox"]
+        XCTAssertEqual(rig.held, held)
 
-        let freeEdit = await rig.edit("b.swift", as: returned)
-        let freeCheck = await rig.commit("b.swift", as: .session(returned))
-        let freeWait = await rig.ask(Op.wait, "b.swift", as: returned)
-        XCTAssertEqual([freeEdit.status, freeCheck.status, freeWait.status], ["ok", "ok", "ok"])
-        XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
+        let edit = await rig.edit("a.swift", as: former)
+        let check = await rig.commit("a.swift", as: .session(former))
+        XCTAssertEqual([edit.status, check.status], ["held", "held"])
+        XCTAssertEqual(rig.denied.map(\.session), [former])
+        let freeEdit = await rig.edit("b.swift", as: former)
+        let freeCheck = await rig.commit("b.swift", as: .session(former))
+        XCTAssertEqual([freeEdit.status, freeCheck.status], ["ok", "ok"])
+        for (op, path) in [(Op.add, "b.swift"), (Op.add, "stack:db"), (Op.add, "a.swift"), (Op.wait, "b.swift"), (Op.wait, "a.swift")] {
+            let reply = await rig.ask(op, path, as: former)
+            XCTAssertEqual(reply, WireLockReply(status: "unmanaged", text: LockText.noTask), "\(op) \(path)")
+        }
+        XCTAssertEqual(rig.held, held)
+
+        let others = await rig.ask(Op.release, "a.swift", as: former)
+        XCTAssertEqual(others.status, "held")
+        let own = await rig.ask(Op.release, "stack:old", as: former)
+        XCTAssertEqual(own.locks.map(\.path), ["stack:old"])
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck", "own.swift OldFox"])
     }
 
-    /// What such an agent locks by hand goes as a hand-run tab's does: it has no claim to end.
-    func testAManagedCallerWithNoTaskLosesItsHandLocksAfterAnHourNotWorking() async {
-        let returned = rig.agent("OldFox", task: "t9")
-        rig.managed[returned]?.holder.task = nil
-        rig.working.remove(returned)
-        _ = await rig.ask(Op.add, "c.swift", as: returned)
+    /// Its claim is over, so what it still holds goes as a hand-run tab's does.
+    func testAManagedCallerWithNoTaskLosesItsLocksAfterAnHourNotWorking() async {
+        let former = rig.agent("OldFox", task: "t9")
+        _ = await rig.ask(Op.add, "c.swift", as: former)
+        rig.managed[former]?.holder.task = nil
+        rig.working.remove(former)
+        rig.closed["t9"] = false
         await rig.sweeps(for: 3600)
         XCTAssertEqual(rig.held, ["c.swift OldFox"])
         await rig.sweeps(for: 40)

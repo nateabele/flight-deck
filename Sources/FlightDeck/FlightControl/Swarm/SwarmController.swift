@@ -58,6 +58,11 @@ final class SwarmController {
     /// other's alone, so a task goes back once.
     private var reclaiming: Set<UUID> = []
     private var sweeping: Set<UUID> = []
+    /// How often each agent owed a notice was tried, and when last.
+    private var noticeTries: [UUID: (count: Int, at: Date)] = [:]
+    /// A notice that did not arrive may have all the same, or may wait in an inbox for a person to let
+    /// it in, so it is not sent at every pass.
+    private static let mostNoticeTries = 3, noticeRetry: TimeInterval = 300
     /// Task → the released agent still holding it: a need release whose give-back failed. Every
     /// tick retries exactly these, while br still says that agent holds the task.
     private var unreturned: [String: String] = [:]
@@ -185,6 +190,11 @@ final class SwarmController {
             record.ranking = ranking
             changed()
         }
+        // A task that changed, or was not ready for a while, may be claimable now. One that is no longer
+        // this swarm's to run holds it up no more.
+        let mine = ready.filter { record.filter.admits($0.id) && (record.filter.intakeID != nil || !deps.ownedByIntake($0.id)) }
+        let revisions = Dictionary(mine.map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
+        record.claimFailures = record.claimFailures.filter { revisions[$0.key] == .some($0.value.revision) }
         let taken = Set(record.agents.compactMap(\.task))
             .union(record.agents.compactMap(\.pendingClaim))
             .union(inFlightTasks)
@@ -202,17 +212,26 @@ final class SwarmController {
             case .failure(let error):
                 unroutable.append(WaitingTask(task: task.id, reason: error.message)); continue
             }
+            let failure = record.claimFailures[task.id]
+            if let failure {
+                waiting.append(WaitingTask(task: task.id, reason: failure.reason))
+                // The second test is for a clock that was set back.
+                let left = failure.until.timeIntervalSince(now())
+                if left > 0, left <= failure.wait { continue }
+            }
             // Out of slots: keep classifying (a block-less task must still be listed as
             // unroutable) but stop starting launches, and never lease for one we cannot start.
             guard freeSlots > 0 else { continue }
             let plan = await plan(task, block: block)
             if case .waiting(let reason) = plan {
-                waiting.append(WaitingTask(task: task.id, reason: reason))
+                if failure == nil { waiting.append(WaitingTask(task: task.id, reason: reason)) }
                 continue
             }
             start(plan, for: task)
         }
-        record.waiting = waiting
+        // A launch runs beside this loop, and may have claimed one by now.
+        let claimed = Set(record.agents.compactMap(\.task))
+        record.waiting = waiting.filter { !claimed.contains($0.task) }
         record.unroutable = unroutable
         let claimable = candidates.count - unroutable.count
         if record.state == .running, SwarmPlanner.isFinished(claimable: claimable, waiting: waiting.count,
@@ -327,6 +346,7 @@ final class SwarmController {
         for agent in record.agents where agent.state != .done && agent.state != .handedOff {
             retire(agent)
         }
+        for agent in record.agents { record.update(agent.session) { $0.owedNotice = nil } }
         log(.stop, detail: reason)
         changed()
     }
@@ -402,8 +422,9 @@ final class SwarmController {
             freeLocks(of: session, because: "its agent is blocked on \(needID)")
         }
         if await deps.backend.returnToOpen(task, project: project) {
-            // Retired by stop(), which frees nothing: but its task went back all the same.
-            if !retired { freeLocks(task: task, because: "task \(task) was returned") }
+            // Retired by stop(), which frees nothing: but its task went back all the same. Not by task,
+            // which another agent may have by now, and not if this one has another.
+            if !retired, record.agent(session)?.task ?? task == task { freeLocks(of: session, because: "task \(task) was returned") }
         } else {
             log(.error, task: task, session: session,
                 detail: "could not give \(task) back; it is still claimed by \(agent.agentName), which has left the swarm; retrying each tick")
@@ -454,9 +475,13 @@ final class SwarmController {
         let left = (deps.locks()?.paths(heldBy: session) ?? []).map(LockText.shown)
         // stop() may have retired the agent during the write, releasing its lease then.
         if isLive(session), let lease = record.agent(session)?.lease { deps.allocator.release(lease.lease) }
+        // Nobody is there to read it, or the swarm is over.
+        let untold = deps.host.agentProcessEnded(session) || record.state == .stopped
+        let notice = untold ? nil : Self.reclaimNotice(task: task, reason: reason, left: left)
         if record.agent(session)?.state != .handedOff {
             record.update(session) {
                 $0.state = .done; $0.task = nil; $0.pendingClaim = nil; $0.excludedFromReuse = true
+                $0.owedNotice = notice
                 $0.marker = SwarmAgentRecord.returnedMarker; $0.stateSince = now()
             }
             freeLocks(of: session, because: "task \(task) was returned")
@@ -467,10 +492,30 @@ final class SwarmController {
         if !(await deps.backend.comment(task, note, project: project)) {
             log(.error, task: task, session: session, detail: "could not comment on \(task)")
         }
-        if record.agent(session)?.wasReturned == true, !deps.host.agentProcessEnded(session) {
-            _ = await deps.host.tellAgent(session, Self.reclaimNotice(task: task, reason: reason, left: left))
-        }
+        await tell(session)
         return true
+    }
+
+    /// Tells each agent whose task was taken back what it has not been told yet, if its tab may be told
+    /// now. A tab that was closed is owed nothing.
+    func tellOwed() async {
+        for agent in record.agents where agent.owedNotice != nil {
+            if deps.host.sessionExists(agent.session) { await tell(agent.session) } else { owe(agent.session, nil) }
+        }
+    }
+
+    private func tell(_ session: UUID) async {
+        guard let notice = record.agent(session)?.owedNotice, deps.host.canTell(session) else { return }
+        let tries = noticeTries[session]
+        if let tries, tries.count >= Self.mostNoticeTries || abs(now().timeIntervalSince(tries.at)) < Self.noticeRetry { return }
+        // Before it is sent: another pass can come meanwhile.
+        noticeTries[session] = ((tries?.count ?? 0) + 1, now())
+        if await deps.host.tellAgent(session, notice) { owe(session, nil) }
+    }
+
+    private func owe(_ session: UUID, _ notice: String?) {
+        record.update(session) { $0.owedNotice = notice }
+        changed()
     }
 
     /// The agent, if its task may be taken from it at all.
@@ -642,7 +687,8 @@ final class SwarmController {
 
     private func reuse(_ session: UUID, for task: ReadyTask) async {
         guard let agent = record.agent(session) else { return }
-        log(.reuse, task: task.id, session: session, detail: agent.agentName)
+        // Not for each try at a claim that keeps failing.
+        if record.claimFailures[task.id] == nil { log(.reuse, task: task.id, session: session, detail: agent.agentName) }
         // A launch runs after the tick that planned it, and stop() may have retired this agent (lease
         // released) in between: never wake, reset or type into it. A pause or drain means no new work
         // either — waking the tab and typing `/clear` is the start of new work — so the agent goes
@@ -704,16 +750,18 @@ final class SwarmController {
         switch outcome {
         case .claimed:
             record.update(session) { $0.pendingClaim = nil; $0.task = task.id }
+            record.claimFailures[task.id] = nil
+            record.waiting.removeAll { $0.task == task.id }
             log(.claim, task: task.id, session: session, detail: agent.agentName)
             // Now, not when the launch ends: the agent's first edit must find its claim, or it is not locked.
             changed()
         case .conflict:
             becomeIdle(session)
-            log(.conflict, task: task.id, session: session, detail: "claimed elsewhere; the next tick takes another task")
+            claimFailed(task, as: .conflict, session: session, because: await whyRefused(task.id))
             return
         case .failed(let why):
             becomeIdle(session)
-            log(.error, task: task.id, session: session, detail: "claim failed: \(why)")
+            claimFailed(task, as: .error, session: session, because: "its claim failed: \(why)")
             return
         }
         let detail = await deps.backend.taskDetail(task.id, project: project)
@@ -745,6 +793,28 @@ final class SwarmController {
         case .failure(let error):
             await deliveryFailed(session, config: agent.config, task: task.id, error: error)
         }
+    }
+
+    /// The task is left alone for a while, longer each time, so that it does not keep the swarm from
+    /// the next one. Said once, not at each try.
+    private func claimFailed(_ task: ReadyTask, as kind: SwarmLogEntry.Kind, session: UUID, because reason: String) {
+        guard record.state != .stopped else { return }
+        let last = record.claimFailures[task.id]
+        let wait = last.map { min($0.wait * 2, ClaimFailure.longestWait) } ?? ClaimFailure.firstWait
+        record.claimFailures[task.id] = ClaimFailure(reason: reason, revision: task.revision, wait: wait, until: now() + wait)
+        record.waiting.removeAll { $0.task == task.id }
+        record.waiting.append(WaitingTask(task: task.id, reason: reason))
+        if last?.reason != reason { log(kind, task: task.id, session: session, detail: reason) }
+    }
+
+    /// Why br refused a claim, as it has the task now. `br update --status open` leaves the assignee, and
+    /// br then lists the task as ready but lets no one else claim it.
+    private func whyRefused(_ task: String) async -> String {
+        guard let reading = await deps.backend.status(task, project: project), let assignee = reading.assignee else {
+            return "its claim was refused"
+        }
+        return reading.status == "in_progress" ? "\(assignee) claimed it first"
+            : "it is \(reading.status) but assigned to \(assignee), so no agent can claim it"
     }
 
     private func deliveryFailed(_ session: UUID, config: ConfigKey, task: String, error: SpawnError) async {
@@ -779,9 +849,9 @@ final class SwarmController {
         let count = (record.spawnFailures[key.rawValue] ?? 0) + 1
         record.spawnFailures[key.rawValue] = count
         log(.spawnFailed, detail: "\(key): \(Self.describe(error))")
-        // Spec §10: three in a row on one config pause the swarm, so a broken login or a missing
-        // Agent Mail does not chew through every ready task. Only a running swarm pauses: a
-        // launch that fails after stop() must not resurrect the swarm as paused.
+        // Spec §10: three in a row on one config pause the swarm, so a broken login does not chew
+        // through every ready task. Only a running swarm pauses: a launch that fails after stop()
+        // must not resurrect the swarm as paused.
         guard count >= SwarmTiming.spawnFailureLimit, record.state == .running else { return }
         record.state = .paused
         record.banner = "Paused: \(count) launches in a row failed for \(key) — \(Self.describe(error))"

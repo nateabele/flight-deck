@@ -7,8 +7,11 @@ public struct ReadyTask: Equatable, Sendable, Identifiable {
     public var priority: Int
     public var rank: Int?
     public var agentContext: String?
-    public init(id: String, title: String, priority: Int, rank: Int?, agentContext: String?) {
+    /// The task as br had it: another value means that something about it changed.
+    public var revision: String?
+    public init(id: String, title: String, priority: Int, rank: Int?, agentContext: String?, revision: String? = nil) {
         self.id = id; self.title = title; self.priority = priority; self.rank = rank; self.agentContext = agentContext
+        self.revision = revision
     }
     /// Decoded on demand, so an invalid block is reported per task and never repaired (L3-0 §4).
     public var block: Result<ExecutionBlock?, ExecutionBlockError> { ExecutionBlockCodec.decode(agentContext: agentContext) }
@@ -34,14 +37,17 @@ public struct TaskStatusReading: Equatable, Sendable {
 }
 
 /// br's claim is atomic (probed: a second claim fails `VALIDATION_FAILED`, `retryable: true`).
-/// `failed` is every other non-zero exit; the controller treats it like a conflict for this tick.
+/// `failed` is every other non-zero exit. The controller leaves the task alone for a while after either.
 public enum ClaimOutcome: Equatable, Sendable { case claimed, conflict, failed(String) }
 
 public struct ReadyRow: Equatable, Sendable {
     public var id: String
     public var title: String
     public var priority: Int
-    public init(id: String, title: String, priority: Int) { self.id = id; self.title = title; self.priority = priority }
+    public var revision: String?
+    public init(id: String, title: String, priority: Int, revision: String? = nil) {
+        self.id = id; self.title = title; self.priority = priority; self.revision = revision
+    }
 }
 
 /// An unmet need bead (`deferred`, label `need`) a blocked agent's task can be linked to.
@@ -75,7 +81,8 @@ public enum SwarmTaskDecoding {
     public static func readyRows(_ data: Data) -> [ReadyRow]? {
         rows(data)?.compactMap { row in
             guard let id = row["id"] as? String else { return nil }
-            return ReadyRow(id: id, title: row["title"] as? String ?? id, priority: row["priority"] as? Int ?? 2)
+            let revision = ["status", "assignee", "updated_at"].map { row[$0] as? String ?? "" }.joined(separator: "|")
+            return ReadyRow(id: id, title: row["title"] as? String ?? id, priority: row["priority"] as? Int ?? 2, revision: revision)
         }
     }
 
@@ -142,7 +149,7 @@ public enum SwarmTaskDecoding {
     /// whole project, and a ranked task that is not ready (blocked, claimed) must never be claimed.
     /// Unranked rows follow, by priority then id, so the order is total and stable.
     public static func join(ready: [ReadyRow], ranks: [String: Int], contexts: [String: String]) -> [ReadyTask] {
-        ready.map { ReadyTask(id: $0.id, title: $0.title, priority: $0.priority, rank: ranks[$0.id], agentContext: contexts[$0.id]) }
+        ready.map { ReadyTask(id: $0.id, title: $0.title, priority: $0.priority, rank: ranks[$0.id], agentContext: contexts[$0.id], revision: $0.revision) }
             .sorted { a, b in
                 switch (a.rank, b.rank) {
                 case let (x?, y?): return x < y

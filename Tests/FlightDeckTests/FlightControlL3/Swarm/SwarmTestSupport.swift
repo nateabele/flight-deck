@@ -208,7 +208,18 @@ final class FakeSwarmHost: SwarmHost {
     func canReach(_ id: UUID) -> Bool { !unreachable.contains(id) }
     func wakeIfAsleep(_ id: UUID) { woken.append(id); log.add("wake") }
     private(set) var told: [(session: UUID, text: String)] = []
-    func tellAgent(_ id: UUID, _ text: String) async -> Bool { told.append((id, text)); log.add("tell"); return true }
+    /// Tabs that may not be told anything now.
+    var untellable: Set<UUID> = []
+    var tellFails = false
+    /// Runs inside `tellAgent`.
+    var duringTell: (() async -> Void)?
+    func canTell(_ id: UUID) -> Bool { !untellable.contains(id) }
+    func tellAgent(_ id: UUID, _ text: String) async -> Bool {
+        told.append((id, text))
+        log.add("tell")
+        await duringTell?()
+        return !tellFails
+    }
     func lastActiveAt(for id: UUID) -> Date? { activity[id] }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] { agentsByProject[project] ?? [] }
 }

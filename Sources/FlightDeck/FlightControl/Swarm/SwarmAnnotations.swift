@@ -76,7 +76,11 @@ enum SwarmAnnotations {
     /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
     static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0) -> SwarmHeaderSummary {
         let counts = "\(record.activeCount)/\(record.cap)"
+        let stalled = record.stalledOn
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
+        if let first = stalled.first {
+            parts = ["swarm stalled on \(first)\(stalled.count > 1 ? " and \(stalled.count - 1) more" : "") · \(counts)"]
+        }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
         if let needsSegment { parts.append(needsSegment) }
@@ -138,10 +142,11 @@ extension SwarmService {
         return nil
     }
 
-    /// An agent whose task Flight Deck took back, while its swarm is not stopped. It may go on editing,
-    /// so it can still be refused what another agent has locked, and it has no task to lock files for.
-    func returnedAgent(_ session: UUID) -> LockService.Managed? {
-        guard let (record, agent) = agentRecord(session), record.state != .stopped, agent.wasReturned else { return nil }
+    /// An agent whose task was taken back or handed to another, while its swarm is not stopped. It may
+    /// go on editing, so it can still be refused what another agent has locked, and it has no task to
+    /// lock files for.
+    func formerAgent(_ session: UUID) -> LockService.Managed? {
+        guard let (record, agent) = agentRecord(session), record.state != .stopped, agent.lostItsTask else { return nil }
         return .init(holder: LockHolder(session: session, agentName: agent.agentName, task: nil, lane: "main"), project: record.project)
     }
 

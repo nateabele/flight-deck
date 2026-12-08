@@ -264,6 +264,7 @@ final class SwarmReconciler {
             }
         }
         if changed { onChange?() }
+        builtService?.tellOwed()
     }
 
     private func run(_ actions: [ReconcileAction], intakes: [ReleasedIntakeRef], swarms: [ReconcileSwarm],
@@ -349,6 +350,14 @@ final class SwarmReconciler {
                at.timeIntervalSince(since) >= HonestStateTiming.idleHolderAfter { stalled.insert(task) }
         }
         let starting = Set(members.filter { plan.why[$0] == .starting })
+        // All there is to do is work it cannot claim. One failure may be a race that it lost, so the
+        // person is told only once it has failed again.
+        if let live, live.state == .running, active.isEmpty, starting.isEmpty {
+            for (task, failure) in live.claimFailures where members.contains(task) {
+                stalled.insert(task)
+                if failure.wait <= ClaimFailure.firstWait { quiet.insert(task) }
+            }
+        }
         return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled, quiet: quiet,
                                runnable: plan.waitingOn[intake] == nil, unstaffedSince: timers.unstaffedSince[intake],
                                waitingSince: timers.waitingSince[intake])
