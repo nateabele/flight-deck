@@ -355,6 +355,9 @@ struct SwarmAssignmentDetail: Equatable {
     /// The leased account's meter, drawn under the lines. Only the reference is held here: the
     /// drawer builds the model from the live ledger so it does not go stale.
     var meter: AssignmentMeterRef? = nil
+    /// What the agent waits for, and the refusal. Not among the lines: it comes and goes, and the
+    /// drawer, which the terminal is above, must not change height with it.
+    var contest: [String] = []
 }
 
 struct AssignmentMeterRef: Equatable {
@@ -414,7 +417,7 @@ extension SwarmService {
         if let lease = agent.lease?.lease, let id = lease.account.id {
             detail.meter = AssignmentMeterRef(pool: lease.pool, account: id)
         }
-        if let contest = contest(for: session) { detail.lines += SwarmAnnotations.contestLines(contest, now: now) }
+        if let contest = contest(for: session) { detail.contest = SwarmAnnotations.contestLines(contest, now: now) }
         return detail
     }
 }

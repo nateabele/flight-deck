@@ -1,3 +1,4 @@
+import Combine
 import FleetKit
 import IntakeKit
 import XCTest
@@ -382,5 +383,107 @@ final class ObserveServiceWiringTests: XCTestCase {
         await each.lock(Op.release, "a.swift", as: ids[0])
         each.beat()
         XCTAssertEqual(recording.withdrawn, [ids[0]])
+    }
+
+    /// CopperDuck stopped long ago and holds a file it has not committed. BlueLake works.
+    private func stalledHolder() async throws -> (Live, [UUID], Recording) {
+        let (each, ids) = await start(["CopperDuck", "BlueLake"])
+        let recording = Recording()
+        let notifier = FlywheelNotifier(notifier: recording, now: { [weak each] in each?.now ?? Date() })
+        notifier.route = { [weak store = each.store] in store?.session(project: $0, agentName: $1)?.id }
+        each.store.flywheelNotifier = notifier
+        each.store.selectedSessionID = ids[1]
+        each.store.applyRegistryForTesting([ids[0]: SessionStatus(activity: .idle), ids[1]: SessionStatus(activity: .busy)])
+        for file in ["a.swift", "b.swift"] { try "changed".write(to: each.repo.appendingPathComponent(file), atomically: true, encoding: .utf8) }
+        each.now += 1_200
+        await each.lock(Op.edit, "a.swift", as: ids[0])
+        return (each, ids, recording)
+    }
+
+    /// Refused, told to work in another file, does, and tries the first again: one notification.
+    func testAnAgentThatGoesAndComesBackNotifiesOnce() async throws {
+        let (each, ids, recording) = try await stalledHolder()
+        for _ in 0..<4 {
+            let refused = await each.lock(Op.edit, "a.swift", as: ids[1])
+            XCTAssertEqual(refused, "held")
+            each.beat()
+            let other = await each.lock(Op.edit, "b.swift", as: ids[1])
+            XCTAssertEqual(other, "ok")
+            each.beat()
+        }
+        XCTAssertEqual(recording.notified, [ids[0]])
+        XCTAssertEqual(recording.withdrawn, [ids[0]])
+
+        each.now += 600
+        let still = await each.lock(Op.edit, "a.swift", as: ids[1])
+        XCTAssertEqual(still, "held")
+        each.beat()
+        XCTAssertEqual(recording.notified, [ids[0], ids[0]], "ten minutes on it still needs a person")
+    }
+
+    /// One `lock wait` ends, and the agent takes a while to start the next.
+    func testAPauseBetweenWaitsIsOneNotification() async throws {
+        let (each, ids, recording) = try await stalledHolder()
+        for _ in 0..<4 {
+            for _ in 0..<3 {
+                let waits = await each.lock(Op.wait, "a.swift", as: ids[1])
+                XCTAssertEqual(waits, "held")
+                each.beat()
+            }
+            each.now += 30
+            each.beat()
+        }
+        XCTAssertEqual(recording.notified, [ids[0]])
+        XCTAssertEqual(recording.withdrawn, [])
+    }
+
+    /// The drawer's waiting and the row's Contested say the same, whichever way the agent was refused.
+    func testTheDrawerAndTheRowAgree() async throws {
+        let (each, ids, _) = try await stalledHolder()
+        func waits(_ expected: Bool, _ when: String, line: UInt = #line) {
+            each.beat()
+            XCTAssertEqual(each.row("BlueLake")?.waitsOn.map(\.file), expected ? ["a.swift"] : [], when, line: line)
+            XCTAssertEqual(each.swarm.contest(for: ids[1])?.file, expected ? "a.swift" : nil, when, line: line)
+        }
+        func lock(_ op: String, _ path: String) async { _ = await each.lock(op, path, as: ids[1]) }
+        func commit(_ paths: String...) async -> String {
+            await each.store.lockService.handle(.init(op: Op.check, paths: paths, checkout: each.repo.path), caller: .session(ids[1])).status
+        }
+        waits(false, "before")
+        await lock(Op.wait, "a.swift")
+        waits(true, "in lock wait")
+        each.now += 60
+        waits(true, "between two waits")
+        await lock(Op.edit, "b.swift")
+        waits(false, "in another file")
+        await lock(Op.edit, "a.swift")
+        waits(true, "refused an edit")
+        await lock(Op.edit, "b.swift")
+        let refused = await commit("a.swift", "b.swift")
+        XCTAssertEqual(refused, "held")
+        waits(true, "refused a commit")
+        each.now += 601
+        waits(false, "gave up")
+        await lock(Op.wait, "a.swift")
+        waits(true, "in lock wait again")
+        await each.lock(Op.release, "a.swift", as: ids[0])
+        waits(false, "free")
+    }
+
+    /// The same refusal again is not published by the swarm, so what Observe finds must be.
+    func testARowContestedAgainByTheSameLockIsDrawnAgain() async throws {
+        let (each, ids, _) = try await stalledHolder()
+        await each.lock(Op.edit, "a.swift", as: ids[1])
+        each.beat()
+        await each.lock(Op.edit, "b.swift", as: ids[1])
+        each.beat()
+        XCTAssertNil(each.swarm.contest(for: ids[1]))
+        await each.lock(Op.edit, "a.swift", as: ids[1])
+        var published = 0
+        let sink = each.store.objectWillChange.sink { published += 1 }
+        each.beat()
+        XCTAssertNotNil(each.swarm.contest(for: ids[1]))
+        XCTAssertEqual(published, 1)
+        sink.cancel()
     }
 }

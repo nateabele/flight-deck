@@ -23,6 +23,8 @@ struct ObserveLaneRow: Equatable, Sendable {
     let detail: String
     let isUnavailable: Bool
     var links: [ObserveLaneLink] = []
+    /// All of it, where `detail` is cut short. Shown on hover.
+    var help = ""
 }
 
 /// Pure reduction from a projected `Agent` to the drawer's rows: four, plus the Assignment lane
@@ -59,7 +61,7 @@ struct ObserveLaneModel {
             row(.workingOn, title: "Working on", unavailable: unavailable) {
                 workingOnDetail(agent)
             },
-            row(.files, title: "Files", unavailable: unavailable) {
+            row(.files, title: "Files", unavailable: unavailable, help: filesHelp(agent, assignment?.contest ?? [])) {
                 filesDetail(agent)
             },
             row(.dependency, title: "Dependency", unavailable: unavailable) {
@@ -71,12 +73,12 @@ struct ObserveLaneModel {
         ]
     }
 
-    private static func row(_ lane: ObserveLane, title: String, unavailable: Set<String>,
+    private static func row(_ lane: ObserveLane, title: String, unavailable: Set<String>, help: String = "",
                              detail: () -> String) -> ObserveLaneRow {
         let degraded = unavailableKeys(for: lane).contains { unavailable.contains($0) }
         return ObserveLaneRow(lane: lane, title: title,
                                detail: degraded ? "unavailable" : detail(),
-                               isUnavailable: degraded)
+                               isUnavailable: degraded, help: degraded ? "" : help)
     }
 
     private static func workingOnDetail(_ agent: FlywheelProjection.Agent) -> String {
@@ -84,16 +86,33 @@ struct ObserveLaneModel {
         return "\(bead.id) · \(bead.title)"
     }
 
+    /// The most lines `filesDetail` gives, and so the height of the lane.
+    static let filesLines = 2
+    private static let filesNamed = 3
+    private static let noFiles = "no held or waited-on files"
+
     private static func filesDetail(_ agent: FlywheelProjection.Agent) -> String {
-        var parts: [String] = []
+        func more(_ count: Int) -> String { count > 0 ? " +\(count) more" : "" }
+        var lines: [String] = []
         if !agent.holds.isEmpty {
-            parts.append("held ✓ " + agent.holds.map(LockText.shown).joined(separator: ", "))
+            lines.append("held ✓ " + agent.holds.prefix(filesNamed).map(LockText.shown).joined(separator: ", ")
+                         + more(agent.holds.count - filesNamed))
         }
-        for reservation in agent.waitsOn {
-            let idleMinutes = Int(Date().timeIntervalSince(reservation.since) / 60)
-            parts.append("waiting ◔ \(LockText.shown(reservation.file)) · held by \(LockText.shownName(reservation.holder)) · idle \(idleMinutes)m")
-        }
-        return parts.isEmpty ? "no held or waited-on files" : parts.joined(separator: "\n")
+        if let first = agent.waitsOn.first { lines.append(waitingLine(first) + more(agent.waitsOn.count - 1)) }
+        return lines.isEmpty ? noFiles : lines.joined(separator: "\n")
+    }
+
+    /// Every file, and the refusal in its own words.
+    private static func filesHelp(_ agent: FlywheelProjection.Agent, _ contest: [String]) -> String {
+        // The contest's first line says what the waiting line does.
+        let lines = agent.holds.map { "held ✓ " + LockText.shown($0) } + agent.waitsOn.map(waitingLine)
+            + contest.dropFirst(agent.waitsOn.isEmpty ? 0 : 1)
+        return lines.isEmpty ? noFiles : lines.joined(separator: "\n")
+    }
+
+    private static func waitingLine(_ reservation: FlywheelProjection.Reservation) -> String {
+        let idleMinutes = Int(Date().timeIntervalSince(reservation.since) / 60)
+        return "waiting ◔ \(LockText.shown(reservation.file)) · held by \(LockText.shownName(reservation.holder)) · idle \(idleMinutes)m"
     }
 
     private static func dependencyDetail(_ agent: FlywheelProjection.Agent) -> String {
@@ -219,10 +238,13 @@ struct ObserveDrawer: View {
                 .accessibilityIdentifier("observe-lane-assignment")
             } else if row.lane == .dependency {
                 Button(action: onOpenDAG) {
-                    Text(row.detail)
-                        .font(.caption)
+                    ObserveFixedLines(text: row.detail, count: 1)
                 }
                 .buttonStyle(.plain)
+            } else if row.lane == .files {
+                ObserveFixedLines(text: row.detail, count: ObserveLaneModel.filesLines)
+                    .foregroundStyle(row.isUnavailable ? .secondary : .primary)
+                    .help(row.help)
             } else {
                 Text(row.detail)
                     .font(.caption)
@@ -244,6 +266,25 @@ struct ObserveDrawer: View {
         case .stalled: return .orange
         case .external, .unknown: return .secondary
         }
+    }
+}
+
+/// Always `count` lines high, whatever the text: a lane that follows the locks must not resize the
+/// terminal above it. Each line is cut to fit.
+struct ObserveFixedLines: View {
+    let text: String
+    let count: Int
+
+    var body: some View {
+        let lines = text.components(separatedBy: "\n")
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<count, id: \.self) { index in
+                Text(index < lines.count ? lines[index] : " ").lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .font(.caption)
+        .contentShape(Rectangle())
     }
 }
 

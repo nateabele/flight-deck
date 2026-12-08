@@ -43,6 +43,10 @@ final class FlywheelNotifier {
     /// UUID on every call (the wiring's `route` closures do exactly that).
     private var fired: [String: UUID] = [:]
 
+    /// When each collision last fired. An agent told to work in another file goes, comes back and is
+    /// refused again: that clears and starts the same collision over and over, and must ring once.
+    private var collisionFiredAt: [String: Date] = [:]
+
     private var didRequestAuthorization = false
 
     init(notifier: Notifying, blockThreshold: TimeInterval = 120, now: @escaping () -> Date = Date.init) {
@@ -86,6 +90,7 @@ final class FlywheelNotifier {
     private func evaluateCollisions(projectKey: String, projection: FlywheelProjection, observedKeys: inout Set<String>) {
         // A duplicate agent name from a substrate hiccup must degrade, not crash the
         // drawer — keep the last-seen row rather than trap via Dictionary(uniqueKeysWithValues:).
+        collisionFiredAt = collisionFiredAt.filter { abs(now().timeIntervalSince($0.value)) < ContestedRelation.recentWindow }
         let agentsByName = Dictionary(projection.agents.map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
 
         for reservation in projection.reservations where !reservation.waiters.isEmpty {
@@ -98,13 +103,14 @@ final class FlywheelNotifier {
 
             let key = causeKey(projectKey: projectKey, agentName: reservation.holder, cause: .collision(file: reservation.file))
             observedKeys.insert(key)
-            guard fired[key] == nil else { continue }
+            guard fired[key] == nil, collisionFiredAt[key] == nil else { continue }
 
             let holderName = LockText.shownName(reservation.holder)
             fire(key: key, projectKey: projectKey, agentName: reservation.holder,
                  title: "\(holderName) is blocking \(reservation.waiters.count == 1 ? LockText.shownName(reservation.waiters[0]) : "\(reservation.waiters.count) agents")",
                  subtitle: projectKey,
                  body: "\(holderName) holds \(LockText.shown(reservation.file)) and can't clear it — needs a human.")
+            if fired[key] != nil { collisionFiredAt[key] = now() }
         }
     }
 

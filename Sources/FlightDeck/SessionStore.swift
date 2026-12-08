@@ -2881,7 +2881,7 @@ final class SessionStore: ObservableObject {
         return LocalLanes(
             agents: flywheelAgents(inProject: key).filter { named.insert($0.agentName).inserted }.map { .init(name: $0.agentName) },
             reservations: (locks?.held(project: key) ?? []).map {
-                .init(file: $0.pattern, holder: $0.holder, since: $0.since ?? .distantPast, waiters: $0.waiters ?? [])
+                .init(file: $0.pattern, holder: $0.holder, since: $0.since ?? .distantPast, waiters: $0.waiters)
             })
     }
 

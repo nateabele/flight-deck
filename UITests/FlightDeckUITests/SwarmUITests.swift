@@ -108,7 +108,8 @@ final class SwarmUITests: XCTestCase {
             .matching(NSPredicate(format: "value BEGINSWITH 'fx-b' OR label BEGINSWITH 'fx-b'")).firstMatch.click()
         let lane = app.descendants(matching: .any)["observe-lane-assignment"]
         XCTAssertTrue(lane.waitForExistence(timeout: 20), "no Assignment lane")
-        XCTAssertTrue(waitUntil(20) { lane.staticTexts.allElementsBoundByIndex.contains { text($0).contains("held by") } })
+        let drawer = app.descendants(matching: .any)["observe-drawer-expanded"]
+        XCTAssertTrue(waitUntil(20) { drawer.staticTexts.allElementsBoundByIndex.contains { text($0).contains("held by") } })
         shot(app, "4-contested")
 
         // Pause and resume from the header.

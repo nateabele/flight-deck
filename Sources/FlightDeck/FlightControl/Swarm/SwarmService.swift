@@ -592,8 +592,12 @@ extension SwarmService {
                 blockEpoch[session, default: 0] += 1
             }
         }
-        guard signals[session] != current else { return }
+        var before = signals[session]
         signals[session] = current
+        // The same refusal again only renews it: an agent tries every few seconds. Where it must be drawn
+        // again, Observe does that (`SessionStore.noteObserveWaits`).
+        before?.guardBlockAt = current.guardBlockAt
+        guard before != current else { return }
         // The scan can trail the activity monitor: a need that lands after the idle edge is the
         // turn's end already, so it is released now. The release clears the need as it starts, so
         // a later idle edge files nothing more.
@@ -720,11 +724,12 @@ extension SwarmService {
     func contests(project: String) -> [String: Contest] {
         let key = Self.key(project)
         var out: [String: Contest] = [:]
+        var held: [HeldReservation]?
         for (session, name) in host?.flywheelAgents(inProject: key) ?? [] {
-            guard let s = signals[session],
-                  let c = ContestedRelation.contest(agent: name, signals: s, reservations: reservationsLookup(key) ?? [], now: currentTime)
-            else { continue }
-            out[name] = c
+            guard let s = signals[session] else { continue }
+            let locks = held ?? reservationsLookup(key) ?? []
+            held = locks
+            out[name] = ContestedRelation.contest(agent: name, signals: s, reservations: locks, now: currentTime)
         }
         return out
     }

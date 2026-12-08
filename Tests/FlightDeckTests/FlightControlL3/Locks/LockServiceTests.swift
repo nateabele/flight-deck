@@ -268,16 +268,55 @@ final class LockServiceTests: XCTestCase {
         XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
     }
 
-    /// `lock wait` polls: the agent waits for as long as it does, refused an edit or not.
-    func testAnAgentInLockWaitWaitsUntilItStopsAsking() async {
+    /// Each `lock wait` poll renews it, so the pause between one wait and the next is not "gave up".
+    func testAnAgentInLockWaitWaitsUntilTenMinutesAfterItStopsAsking() async {
         rig.git.dirty = ["a.swift"]
         await rig.edit("a.swift", as: a)
         for _ in 0..<400 { _ = await rig.ask(Op.wait, "a.swift", as: b); rig.now += 2 }
         XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        rig.now += 598
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
         XCTAssertTrue(rig.service.hasWaiters(project: rig.project))
-        rig.now += 8
+        rig.now += 1
         XCTAssertEqual(waiters("a.swift"), [])
         XCTAssertFalse(rig.service.hasWaiters(project: rig.project))
+    }
+
+    func testAWaitForSeveralFilesWaitsForTheOneThatIsHeld() async {
+        rig.git.dirty = ["a.swift"]
+        await rig.edit("a.swift", as: a)
+        _ = await rig.ask(Op.wait, "free.swift", "a.swift", as: b)
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        XCTAssertEqual(rig.denied.last?.block.file, "a.swift")
+        XCTAssertEqual(rig.denied.last?.block.message, "Flight Deck: a.swift is being edited by CopperDuck (task t1), who has not committed it yet.")
+    }
+
+    func testARefusedCommitIsARefusal() async {
+        rig.git.dirty = ["a.swift", "b.swift"]
+        await rig.edit("a.swift", as: a)
+        let refused = await rig.commit("b.swift", "a.swift", as: .session(b))
+        XCTAssertEqual(refused.status, "held")
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"])
+        XCTAssertEqual(rig.denied.map(\.session), [b])
+        XCTAssertEqual(rig.denied.first?.block, GuardBlock(file: "a.swift", pattern: "a.swift", holder: "CopperDuck",
+                                                          message: "Flight Deck refused this commit: a.swift is being edited by CopperDuck (task t1)."))
+        _ = await rig.commit("b.swift", as: .session(b))
+        XCTAssertEqual(waiters("a.swift"), ["BlueLake"], "a commit of other files says nothing about this one")
+        let byHand = rig.tab("Hand")
+        _ = await rig.commit("a.swift", as: .session(byHand))
+        _ = await rig.commit("a.swift", as: .human)
+        XCTAssertEqual(rig.denied.count, 1, "an unmanaged commit is never refused")
+    }
+
+    /// One instant, so only the check can be what ended it: the new lock is as old as the refusal.
+    func testACommitThatIsAllowedEndsTheRefusalOfItsFiles() async {
+        await rig.edit("a.swift", as: a)
+        _ = await rig.commit("a.swift", as: .session(b))
+        _ = await rig.ask(Op.release, "a.swift", as: a)
+        let allowed = await rig.commit("a.swift", as: .session(b))
+        XCTAssertEqual(allowed.status, "ok")
+        await rig.edit("a.swift", as: a)
+        XCTAssertEqual(waiters("a.swift"), [])
     }
 
     func testAWaiterIsOnlyInItsOwnProject() async throws {
@@ -403,7 +442,7 @@ final class LockServiceTests: XCTestCase {
         let edit = await rig.edit("a.swift", as: former)
         let check = await rig.commit("a.swift", as: .session(former))
         XCTAssertEqual([edit.status, check.status], ["held", "held"])
-        XCTAssertEqual(rig.denied.map(\.session), [former])
+        XCTAssertEqual(rig.denied.map(\.session), [former, former])
         let freeEdit = await rig.edit("b.swift", as: former)
         let freeCheck = await rig.commit("b.swift", as: .session(former))
         XCTAssertEqual([freeEdit.status, freeCheck.status], ["ok", "ok"])
@@ -1021,7 +1060,7 @@ final class LockServiceTests: XCTestCase {
         await rig.edit("a.swift", as: a)
         let held = await rig.ask(Op.wait, "a.swift", as: b)
         XCTAssertEqual(held.status, "held")
-        XCTAssertTrue(rig.denied.isEmpty, "waiting is not a refused edit")
+        XCTAssertEqual(rig.denied.map(\.session), [b], "its row shows Contested")
         rig.git.dirty = []
         var polls: [String] = []
         for _ in 0..<4 {

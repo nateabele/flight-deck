@@ -59,16 +59,19 @@ final class OutputSignalWiringTests: XCTestCase {
         let service = rigService(rig)
         store.useSwarmService(service)
         // After `useSwarmService`, which points the lookup at the file locks.
-        service.reservationsLookup = { _ in [HeldReservation(pattern: "Sources/*.swift", holder: "GreenFox", since: rig.now - 360)] }
+        service.reservationsLookup = { _ in [HeldReservation(pattern: "Sources/*.swift", holder: "GreenFox", since: rig.now - 360, waiters: ["BlueLake"])] }
         let block = GuardBlock(file: "Sources/Foo.swift", pattern: "Sources/*.swift", holder: "GreenFox", message: msg)
         store.apply(.outputSignals([.guardBlock(block)]), to: a.session)
         XCTAssertEqual(service.signals[a.session]?.guardBlock, block)
         XCTAssertEqual(service.contest(for: a.session)?.holder, "GreenFox")
         XCTAssertEqual(service.annotation(for: a.session, now: rig.now)?.contested, true)
         XCTAssertTrue(service.headerSummary(project: SwarmFixtures.project)?.text.contains("1 contested") == true)
-        let lines = try XCTUnwrap(service.assignment(for: a.session, now: rig.now)).lines
-        XCTAssertTrue(lines.contains("waits on Sources/Foo.swift, held by GreenFox · 6 min"))
-        XCTAssertTrue(lines.contains("“\(msg)”"))
+        let detail = try XCTUnwrap(service.assignment(for: a.session, now: rig.now))
+        XCTAssertEqual(detail.contest, ["waits on Sources/Foo.swift, held by GreenFox · 6 min", "“\(msg)”"])
+        service.reservationsLookup = { _ in [] }
+        let free = try XCTUnwrap(service.assignment(for: a.session, now: rig.now))
+        XCTAssertEqual(free.contest, [])
+        XCTAssertEqual(free.lines, detail.lines, "the drawer's height does not follow it")
     }
 
     func testAnOrdinaryTabsSignalsAreDroppedAndNeverBuildTheService() {
@@ -98,5 +101,53 @@ final class OutputSignalWiringTests: XCTestCase {
         XCTAssertEqual(service.declaredBlocked(project: SwarmFixtures.project), ["BlueLake"])
         rig.host.busy.insert(a.session)
         XCTAssertEqual(service.declaredBlocked(project: SwarmFixtures.project), [], "busy again: no longer blocked")
+    }
+
+    /// A refused agent tries again and again: only the first costs a redraw, a phone refresh and a
+    /// reconciler pass.
+    func testARetriedRefusalIsRenewedWithoutAPublish() {
+        let rig = SwarmRig()
+        let a = rig.agent("BlueLake", state: .working, task: "fx-1")
+        let service = rigService(rig)
+        var changes = 0
+        service.onChange = { changes += 1 }
+        let block = GuardBlock(file: "a.swift", pattern: "a.swift", holder: "GreenFox", message: msg)
+        service.recordSignals([.guardBlock(block)], session: a.session)
+        XCTAssertEqual(changes, 1)
+        let revision = service.revision
+        for _ in 0..<5 {
+            rig.now += 2
+            service.recordSignals([.guardBlock(block)], session: a.session)
+        }
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(service.revision, revision)
+        XCTAssertEqual(service.signals[a.session]?.guardBlockAt, rig.now)
+        var other = block
+        other.file = "b.swift"
+        service.recordSignals([.guardBlock(other)], session: a.session)
+        XCTAssertEqual(changes, 2, "another file")
+        rig.now += 2
+        service.recordSignals([.guardBlock(other), .blocked("b.swift is taken")], session: a.session)
+        XCTAssertEqual(changes, 3, "and news beside it")
+    }
+
+    func testTheContestsOfAProjectReadItsLocksOnce() {
+        let rig = SwarmRig()
+        let agents = (0..<10).map { rig.agent("Agent\($0)", state: .working, task: "fx-\($0)") }
+        rig.host.agentsByProject[FlywheelObserveService.key(SwarmFixtures.project)] = agents.map { ($0.session, $0.agentName) }
+        let service = rigService(rig)
+        var reads = 0
+        service.reservationsLookup = { _ in
+            reads += 1
+            return [HeldReservation(pattern: "a.swift", holder: "GreenFox", since: rig.now - 60, waiters: ["Agent3"])]
+        }
+        XCTAssertEqual(service.contests(project: SwarmFixtures.project).count, 0)
+        XCTAssertEqual(reads, 0, "nobody was refused")
+        for agent in agents {
+            service.recordSignals([.guardBlock(GuardBlock(file: "a.swift", pattern: "a.swift", holder: "GreenFox", message: msg))], session: agent.session)
+        }
+        reads = 0
+        XCTAssertEqual(service.contests(project: SwarmFixtures.project).keys.sorted(), ["Agent3"])
+        XCTAssertEqual(reads, 1)
     }
 }
