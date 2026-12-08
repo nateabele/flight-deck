@@ -1,6 +1,7 @@
 import FleetKit
 import IntakeKit
 import XCTest
+@testable import FlightDeck
 
 /// `flightdeck lock`: parsing, what each verb sends, what it prints and how it exits.
 @MainActor
@@ -71,6 +72,8 @@ final class LockCLITests: XCTestCase {
         XCTAssertEqual(try parse("lock", "wait", "a.txt", "--timeout", "540"), .lock(.wait(path: "a.txt", timeout: 540)))
         XCTAssertEqual(try parse("lock", "wait", "--timeout", "2m", "--", "-a.txt"), .lock(.wait(path: "-a.txt", timeout: 120)))
         XCTAssertEqual(try parse("lock", "check", "--staged"), .lock(.check))
+        XCTAssertEqual(try parse("lock", "cutover", "--dry-run"), .lock(.cutover(paths: [])))
+        XCTAssertEqual(try parse("lock", "cutover", "a", "--dry-run", "/b"), .lock(.cutover(paths: ["a", "/b"])))
         for agent in [EditHook.Agent.claude, .codex, .grok, .gemini] {
             XCTAssertEqual(try parse("lock", "edit-hook", "--agent", agent.rawValue, "--socket", "/s"), .lock(.editHook(agent)))
         }
@@ -83,7 +86,8 @@ final class LockCLITests: XCTestCase {
                      ["lock", "release", "--all", "a"], ["lock", "release", "a", ""], ["lock", "wait"], ["lock", "wait", "a", "b"],
                      ["lock", "wait", ""], ["lock", "wait", "a", "--timeout", "600"], ["lock", "wait", "a", "--timeout", "541"],
                      ["lock", "wait", "a", "--timeout", "-1"], ["lock", "wait", "a", "--timeout", "soon"], ["lock", "check"],
-                     ["lock", "check", "--staged", "a"], ["lock", "edit-hook"], ["lock", "edit-hook", "--agent", "opencode"]] {
+                     ["lock", "check", "--staged", "a"], ["lock", "cutover"], ["lock", "cutover", "a"],
+                     ["lock", "cutover", "--dry-run", ""], ["lock", "cutover", "--dry-run", "--force"], ["lock", "cutover", "--force"], ["lock", "edit-hook"], ["lock", "edit-hook", "--agent", "opencode"]] {
             XCTAssertThrowsError(try CLIArguments.parse(args), "\(args)") { XCTAssertTrue($0 is CLIUsageError, "\(args)") }
         }
     }
@@ -91,7 +95,7 @@ final class LockCLITests: XCTestCase {
     // MARK: Help
 
     func testEveryVerbHasAPageAndTheHiddenOnesHaveNone() {
-        for topic in ["lock", "lock list", "lock why", "lock add", "lock release", "lock wait"] {
+        for topic in ["lock", "lock list", "lock why", "lock add", "lock release", "lock wait", "lock cutover"] {
             XCTAssertEqual(CLIHelp.topic(for: topic.components(separatedBy: " ")), topic)
             let text = CLIHelp.text(for: topic)
             XCTAssertTrue(text.hasPrefix("flightdeck \(topic) — "), topic)
@@ -446,5 +450,108 @@ final class LockCLITests: XCTestCase {
         XCTAssertEqual(WireLockReply(status: "held", text: "Said.").refusal, "Said.")
         XCTAssertEqual(WireLockReply(status: "held", locks: [lock("a\n.txt")]).refusal, "Flight Deck: a?.txt is being edited by BlueFox.")
         XCTAssertEqual(WireLockReply(status: "held").refusal, "Flight Deck: another agent is editing this file.")
+    }
+
+    // MARK: cutover
+
+    private struct Entry: Equatable { var what: String; var modified: Date?; var created: Date?; var changed: Int }
+
+    /// Every file's contents, mode and dates.
+    private func snapshot(_ r: HookRig) -> [String: Entry] {
+        var out: [String: Entry] = [:]
+        for (name, what) in r.tree(r.repo) {
+            let path = r.repo.path + "/" + name, found = try? FileManager.default.attributesOfItem(atPath: path)
+            var info = stat()
+            lstat(path, &info)
+            out[name] = Entry(what: what, modified: found?[.modificationDate] as? Date, created: found?[.creationDate] as? Date, changed: info.st_ctimespec.tv_sec)
+        }
+        return out
+    }
+
+    private func dryRun(_ paths: [String], in domain: String, _ rigs: [HookRig]) -> Int32 {
+        out = []; err = []
+        return CutoverDryRun.run(paths, cwd: rigs.first?.root.path ?? "/", domain: domain,
+                                 hooks: { project in rigs.first { project.path.hasPrefix($0.root.path) }!.hooks(at: project) },
+                                 knownRunners: rigs.reduce(into: []) { $0.formUnion($1.runners) },
+                                 out: { self.out.append($0) }, err: { self.err.append($0) })
+    }
+
+    /// The app's own preferences, in a file.
+    private func preferences(on: [String], off: [String] = []) throws -> String {
+        var preferences = Preferences()
+        for path in on { preferences.projectSettings[path] = ProjectSettings(flywheelEnabled: true) }
+        for path in off { preferences.projectSettings[path] = ProjectSettings(flywheelEnabled: false) }
+        let file = rig.root.appendingPathComponent("prefs-\(UUID().uuidString).plist")
+        let blob = try JSONEncoder().encode(preferences.storedForOlderBuilds())
+        try PropertyListSerialization.data(fromPropertyList: ["preferences.v1": blob], format: .binary, options: 0).write(to: file)
+        return file.path
+    }
+
+    func testADryRunChangesNothing() throws {
+        let rigs = try HookRig.Shape.allCases.map { shape in
+            let r = try HookRig()
+            try r.make(shape)
+            return r
+        }
+        defer { rigs.forEach { $0.cleanUp() } }
+        let off = try HookRig()
+        defer { off.cleanUp() }
+        let domain = try preferences(on: rigs.map(\.repo.path), off: [off.repo.path])
+        let saved = try Data(contentsOf: URL(fileURLWithPath: domain))
+        let before = rigs.map(snapshot), config = try rigs.map { try $0.git("config", "-l") }
+        XCTAssertEqual(dryRun([], in: domain, rigs), 0)
+        XCTAssertEqual(rigs.map(snapshot), before)
+        XCTAssertEqual(try rigs.map { try $0.git("config", "-l") }, config)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: domain)), saved)
+        XCTAssertEqual(err, [])
+
+        XCTAssertEqual(out.first, "Dry run: nothing was changed.")
+        XCTAssertEqual(out[1], "When it starts, Flight Deck will change the git hooks of 5 repositories.")
+        XCTAssertEqual(out.filter { $0.hasPrefix("/") }, rigs.map(\.repo.path).sorted())
+        for r in rigs {
+            let mine = out.drop { $0 != r.repo.path }.dropFirst().prefix { $0 != "" }
+            let plan = try r.hooks().cutover(knownRunners: r.runners)
+            XCTAssertFalse(plan.plan.changesNothing)
+            XCTAssertEqual(Array(mine), plan.lines.map { "  " + $0 })
+        }
+        XCTAssertTrue(out.contains("    pre-commit: secret scan (gitleaks), .githooks/pre-commit"), "\(out)")
+    }
+
+    func testADryRunOfNamedProjectsReadsNoPreferences() throws {
+        let r = try HookRig()
+        defer { r.cleanUp() }
+        try r.make(.b)
+        for path in [r.repo.path, "my repo", "./my repo/"] {
+            XCTAssertEqual(dryRun([path], in: "/nowhere.plist", [r]), 0)
+            XCTAssertEqual(out.filter { $0.hasPrefix("/") }, [r.repo.path], path)
+        }
+    }
+
+    func testADryRunWithNoProjects() throws {
+        XCTAssertEqual(dryRun([], in: try preferences(on: [], off: ["/a"]), []), 0)
+        XCTAssertEqual(out, ["Flight Control is on in no project, so there is nothing to change."])
+        let unreadable = rig.root.appendingPathComponent("odd.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["preferences.v1": Data("[]".utf8)], format: .binary, options: 0).write(to: unreadable)
+        for domain in [unreadable.path, rig.root.path + "/none.plist"] {
+            XCTAssertEqual(dryRun([], in: domain, []), 1, domain)
+            XCTAssertEqual(out, [])
+            XCTAssertTrue((err.first ?? "").hasPrefix("flightdeck: Flight Deck's preferences cannot be read"), "\(err)")
+        }
+    }
+
+    /// The built one, with no app to reach.
+    func testTheDryRunNeedsNoApp() async throws {
+        let run = try await rig.flightdeck(["lock", "cutover", "--dry-run", rig.repo.path], environment: ["FLIGHT_DECK_CONTROL_SOCKET": rig.socket])
+        XCTAssertEqual(run.status, 0, run.stderr)
+        XCTAssertTrue(run.stdout.hasPrefix("Dry run: nothing was changed.\n"), run.stdout)
+        XCTAssertTrue(run.stdout.contains("\n\(rig.repo.path)\n  Keeps running: nothing, because no other hook runs here.\n"), run.stdout)
+        XCTAssertEqual(run.stderr, "")
+        let hooks = try FileManager.default.contentsOfDirectory(atPath: rig.repo.path + "/.git/hooks")
+        XCTAssertFalse(hooks.contains("pre-commit"))
+
+        let wet = try await rig.flightdeck(["lock", "cutover", rig.repo.path])
+        XCTAssertEqual(wet.status, 2)
+        XCTAssertTrue(wet.stderr.hasPrefix("flightdeck: lock cutover: Flight Deck does this by itself when it starts. To see what it will change, add --dry-run\n"), wet.stderr)
+        XCTAssertEqual(wet.stdout, "")
     }
 }

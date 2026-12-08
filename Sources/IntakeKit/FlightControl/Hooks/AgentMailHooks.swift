@@ -29,6 +29,23 @@ public enum AgentMailHooks {
         data.split(separator: 0x0A, maxSplits: 2).dropFirst().first?.starts(with: Data("# mcp-agent-mail chain-runner".utf8)) ?? false
     }
 
+    /// Its runner: one of the known ones, or any other version.
+    static func isRunner(_ data: Data, in hooksDir: URL) -> Bool {
+        looksLikeRunner(data) || knownRunners.contains(digest(data, hooksDir: hooksDir))
+    }
+
+    /// What the cutover leaves in these folders.
+    static func leftBehind(in folders: [URL]) -> [String] {
+        folders.flatMap { folder -> [String] in
+            let yaml = folder.appendingPathComponent(".agent-mail.yaml"), agents = folder.appendingPathComponent("AGENTS.md")
+            let text = (try? String(decoding: Data(contentsOf: agents), as: UTF8.self)) ?? ""
+            return (access(yaml.path, F_OK) == 0 ? [yaml.path] : [])
+                + (text.range(of: "agent[-_ ]?mail", options: [.regularExpression, .caseInsensitive]) == nil
+                    ? [] : ["\(agents.path), which still names Agent Mail"])
+        }
+    }
+    public static let leftOnThisMac = "Agent Mail's own program (am) and its data are left alone."
+
     // What the dry run says.
     static let whyRunnerReplaced = "Flight Deck's runner, in place of Agent Mail's"
     static let whyRestored = "Agent Mail's runner replaced it"
@@ -148,6 +165,8 @@ public struct HookStatus: Equatable, Sendable {
         self.agentMailInstalled = agentMailInstalled
         self.inPlace = inPlace
     }
+    /// Flight Deck's guard runs here, and nothing of the retired tool is left.
+    var isMoved: Bool { guardInstalled && !agentMailInstalled }
 }
 
 extension RepoHooks {

@@ -1140,6 +1140,17 @@ public enum CLIHelp {
                     examples: ["flightdeck lock wait src/Parser.swift --timeout 5m"]
                 ),
                 Page(
+                    name: "lock cutover", summary: "show what Flight Deck will change in the git hooks",
+                    usage: ["flightdeck lock cutover --dry-run [PATH...]"],
+                    about: """
+                    When it starts, Flight Deck moves each project's git hooks to its own, once. This shows what it \
+                    will change, what will keep running and what it will leave alone, and changes nothing. It works \
+                    while Flight Deck is closed.
+                    """,
+                    arguments: [("PATH", "a project's folder; without one, every project that Flight Control is on in")],
+                    options: [("--dry-run", "required: only Flight Deck itself makes the change")]
+                ),
+                Page(
                     name: "project flight-control", summary: "turn Flight Control on or off for a project",
                     usage: ["flightdeck project flight-control P on", "flightdeck project flight-control P off [--yes]"],
                     about: """

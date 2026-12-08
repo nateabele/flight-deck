@@ -24,7 +24,7 @@ public enum HookError: Error, LocalizedError, Equatable {
 /// Every hook must keep running at every moment, so a file is replaced by a rename, never in place
 /// and never by a delete and a write. A commit may be running while this does.
 public struct RepoHooks: Sendable {
-    private let project: URL
+    let project: URL
     private let environment: [String: String]
     /// How long to wait for a runner that is still running before a delete that would hurt it.
     private let drain: TimeInterval
@@ -52,6 +52,15 @@ public struct RepoHooks: Sendable {
     /// project is not in a repository.
     public func repository() throws -> URL? {
         try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project).map { URL(fileURLWithPath: Self.resolved($0)) }
+    }
+
+    /// git looks for hooks in a folder that is not there, or that Flight Deck made in a repository this
+    /// one was moved or copied from. Cheap enough to ask at every launch: at most two git commands.
+    public func hooksPathIsStale() throws -> Bool {
+        guard Self.isFolder(project.path), let path = try hooksPaths(at: project).last?.value else { return false }
+        guard HookFacts.isOurs(path) else { return path.hasPrefix("/") && !Self.isFolder(path) }
+        guard let commonDir = try repository() else { return false }
+        return !Self.isFolder(path) || Self.resolved(path) != commonDir.appendingPathComponent(HookFacts.dispatcherName).path
     }
 
     /// What is there. When it must not be changed, `problem` says why, the plan for it is a refusal, and

@@ -2,8 +2,8 @@ import FleetKit
 import Foundation
 import IntakeKit
 
-/// `flightdeck lock`: which agent is editing which file. The last two are hidden and run by hooks
-/// (`LockHookEntry`), never by `CLIRunner`.
+/// `flightdeck lock`: which agent is editing which file. The last three are never run by `CLIRunner`:
+/// `check` and `editHook` are hidden, and hooks run them (`LockHookEntry`).
 public enum LockCommand: Equatable {
     /// `project` as typed; none is the caller's own project, or every project from a shell.
     case list(project: String?)
@@ -16,6 +16,8 @@ public enum LockCommand: Equatable {
     case check
     /// `lock edit-hook --agent A`: what an agent runs before each edit.
     case editHook(EditHook.Agent)
+    /// `lock cutover --dry-run`: `CutoverDryRun`, which needs no app.
+    case cutover(paths: [String])
 }
 
 enum LockArguments {
@@ -64,6 +66,11 @@ enum LockArguments {
                 throw CLIUsageError("lock edit-hook: missing --agent claude|codex|grok|gemini")
             }
             return .lock(.editHook(agent))
+        case "cutover":
+            guard c.nextFlag() == "--dry-run" else { throw CLIUsageError(CutoverDryRun.wrongUse) }
+            var projects: [String] = []
+            while let next = c.optionalPositional() { projects.append(try named(next, verb)) }
+            return .lock(.cutover(paths: projects))
         default:
             throw CLIUsageError("lock: unknown subcommand \"\(sub)\"")
         }
@@ -244,8 +251,8 @@ final class LockCommandRunner {
             guard let paths = resolved([path], LockPath.shown) else { return }
             waiting = WireLockRequest(op: Op.wait, paths: paths)
             pollNow()
-        case .check, .editHook:
-            break // `LockHookEntry`'s: main.swift runs them before there is a runner
+        case .check, .editHook, .cutover:
+            break // main.swift runs them before there is a runner
         }
     }
 
@@ -359,5 +366,54 @@ final class LockCommandRunner {
         let unmanaged = reply.status == LockStatus.unmanaged && (reply.text ?? "").isEmpty
         hooks.err(unmanaged ? "Flight Deck keeps no file locks for this tab." : reply.refusal)
         finish(code)
+    }
+}
+
+// MARK: The dry run
+
+/// `flightdeck lock cutover --dry-run`: what Flight Deck will change in each project's git hooks when
+/// it starts. All of it happens here, so it works while another Flight Deck is running, or none is. It
+/// changes nothing.
+public enum CutoverDryRun {
+    static let wrongUse = "lock cutover: Flight Deck does this by itself when it starts. To see what it will change, add --dry-run"
+
+    /// The app's own preferences. A path is a file of them.
+    static let domain = "dev.flightdeck.FlightDeck"
+
+    /// What `preferences.v1` holds that is needed here.
+    private struct Preferences: Decodable {
+        struct Project: Decodable { var flywheelEnabled: Bool? }
+        var storedProjectSettings: [String: Project]?
+    }
+
+    /// The projects that Flight Control is on in, in the app's order. nil when that cannot be read.
+    static func enabledProjects(in domain: String) -> [String]? {
+        guard let data = CFPreferencesCopyAppValue("preferences.v1" as CFString, domain as CFString) as? Data,
+              let preferences = try? JSONDecoder().decode(Preferences.self, from: data) else { return nil }
+        return (preferences.storedProjectSettings ?? [:]).filter { $0.value.flywheelEnabled == true }.keys.sorted()
+    }
+
+    /// Gives the exit status.
+    public static func run(_ paths: [String], cwd: String, out: (String) -> Void, err: (String) -> Void) -> Int32 {
+        run(paths, cwd: cwd, domain: domain, hooks: RepoHooks.init(project:), knownRunners: RetiredHooks.knownRunners, out: out, err: err)
+    }
+
+    static func run(_ paths: [String], cwd: String, domain: String, hooks: (URL) -> RepoHooks, knownRunners: Set<String>,
+                    out: (String) -> Void, err: (String) -> Void) -> Int32 {
+        var paths = paths.map { $0.hasPrefix("/") ? $0 : cwd + "/" + $0 }
+        if paths.isEmpty {
+            guard let enabled = enabledProjects(in: domain) else {
+                err("flightdeck: Flight Deck's preferences cannot be read, so its projects are not known. Name them: flightdeck lock cutover --dry-run PATH...")
+                return 1
+            }
+            paths = enabled
+        }
+        guard !paths.isEmpty else {
+            out("Flight Control is on in no project, so there is nothing to change.")
+            return 0
+        }
+        let projects = paths.map { URL(fileURLWithPath: $0, isDirectory: true).standardized }
+        CutoverPlan.dryRun(projects, hooks: hooks, knownRunners: knownRunners).forEach(out)
+        return 0
     }
 }

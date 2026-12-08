@@ -99,6 +99,12 @@ if case .lock(.check) = invocation.command {
     LockHookEntry.check(socket: invocation.socket, environment: env)
 }
 
+// What Flight Deck will change in the projects' git hooks. It reads the repositories and the app's
+// preferences itself, so it works with the app closed, or with an older one running.
+if case .lock(.cutover(let paths)) = invocation.command {
+    exit(CutoverDryRun.run(paths, cwd: FileManager.default.currentDirectoryPath, out: { print($0) }, err: writeStderr))
+}
+
 // `index` is `fdindex` under flightdeck's name: the code index is its own daemon with its own
 // socket, so this runs before any control-socket setup and works with Flight Deck closed.
 // `exec` replaces this process; it comes back only when there is no `fdindex` to run.

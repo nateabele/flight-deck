@@ -584,8 +584,34 @@ struct FlightDeckApp: App {
         // After the swarm's dependencies are in place: a pass may launch swarms, and the first one
         // over every project's graph resumes the swarms a restart paused.
         store.startSwarmReconciler()
+        startHookCutover(store: store, preferences: preferences, resetState: resetState)
 
         return store
+    }
+
+    /// Moves the projects' git hooks to Flight Deck, or repairs them (`HookCutover`). Launch does not
+    /// wait for it. It starts once the restored tabs are up, so that its notice can reach them.
+    @MainActor
+    private static func startHookCutover(store: SessionStore, preferences: PreferencesStore, resetState: Bool) {
+        guard HookCutover.shouldRun(debug: SessionDaemon.isDebugBuild,
+                                    testing: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+                                    resetState: resetState, defaults: .standard) else { return }
+        let cutover = HookCutover(
+            root: FileSessionPersistence.defaultDirectory().appendingPathComponent(HookCutover.folder, isDirectory: true),
+            projects: { [weak preferences] in
+                guard let preferences else { return [] }
+                return preferences.configuredProjectPaths.filter { preferences.projectSettings($0).flywheelEnabled == true }
+            },
+            hooks: RepoHooks.init(project:),
+            agents: { [weak store] in
+                (store?.swarmServiceIfBuilt?.allRecords ?? []).filter { $0.state != .stopped }
+                    .flatMap(\.agents).filter { $0.task != nil }.map(\.session)
+            },
+            notify: { [weak store] tab, text in await store?.appNotice?(tab, text) ?? false })
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            _ = await cutover.run()
+        }
     }
 
     /// The capability index. A UITest reset run gets a scratch directory — seeded from
