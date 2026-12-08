@@ -199,7 +199,16 @@ final class SwarmController {
         // Saved before it is said, so that it is said once.
         changed()
         deps.host.alert(session, project: record.project, title: "Task \(task) is on hold",
-                        body: "Two agents lost it. Change the task, or stop and relaunch the swarm, to try again.")
+                        body: "Two agents lost it. Change the task, or pause and resume the swarm, to try again.")
+    }
+
+    /// Each task on hold gets its tries afresh.
+    func liftHolds() {
+        let held = record.held
+        guard !held.isEmpty else { return }
+        record.returns = record.returns.filter { !held.contains($0.key) }
+        record.waiting.removeAll { held.contains($0.task) && $0.reason == TaskReturns.reason }
+        changed()
     }
 
     /// Notes a task on hold as br now has it. From here, a change is someone else's.

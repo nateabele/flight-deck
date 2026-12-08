@@ -317,14 +317,84 @@ final class SwarmHeldTaskTests: XCTestCase {
         await r.pass()
         XCTAssertEqual(try execution(r, a).execution, .paused)
         await c.resume()
-        r.bead("a1", "closed")
-        r.rig.now += ReconcilerTiming.period
-        await r.pass()
-        XCTAssertEqual(try execution(r, a).execution, .executing, "it was closed by hand")
+        // A person's answer to it, after which br does not list it as ready. One deferred to a date stays open.
+        let ready = r.rig.backend.ready
+        for (status, reads) in [("deferred", IntakeDisplayStatus.Execution.executing), ("closed", .executing), ("blocked", .blocked),
+                                ("in_progress", .executing), ("open", .executing)] {
+            r.bead("a1", status)
+            r.rig.backend.ready = []
+            await r.rig.run(c)
+            r.rig.now += ReconcilerTiming.period
+            await r.pass()
+            XCTAssertEqual(try execution(r, a).execution, reads, status)
+            XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [], status)
+            XCTAssertEqual(c.record.stalledOn, [], status)
+
+            // Ready again, and nothing about it changed. The first pass may have to give it back to the swarm.
+            r.bead("a1")
+            r.rig.backend.ready = ready
+            for _ in 0..<2 {
+                await r.rig.run(c)
+                r.rig.now += ReconcilerTiming.period
+                await r.pass()
+            }
+            XCTAssertEqual(try execution(r, a).execution, .stalled, "after \(status)")
+            XCTAssertEqual(c.record.stalledOn, ["a1"], "after \(status)")
+            XCTAssertEqual(claims(r.rig, "a1"), 2, "after \(status)")
+        }
         r.bead("a1"); r.bead("g1", labels: ["need"]); r.edge("a1", "g1")
         r.rig.now += ReconcilerTiming.period
         await r.pass()
         XCTAssertEqual(try execution(r, a).execution, .executing, "it waits on a gate now")
+    }
+
+    /// The person's own Resume, of this swarm or of all of them.
+    func testAPersonsResumeTriesItAgain() async throws {
+        for all in [false, true] {
+            let (r, _, c) = try await heldIntake()
+            let id = c.record.id
+            XCTAssertTrue(r.service.resume(swarm: id))
+            await r.settle()
+            XCTAssertEqual(c.record.held, ["a1"], "it is running, so there was nothing to resume")
+            XCTAssertTrue(r.service.pause(swarm: id))
+            XCTAssertTrue(all ? r.service.resume(project: r.project) : r.service.resume(swarm: id))
+            await r.settle()
+            XCTAssertEqual(claims(r.rig, "a1"), 3)
+            XCTAssertEqual(c.record.held, [])
+            XCTAssertEqual(c.record.stalledOn, [])
+            XCTAssertEqual(c.record.waiting, [])
+            await run(20, r.rig, c, losing: "a1")
+            XCTAssertEqual(claims(r.rig, "a1"), 4, "two more tries")
+            XCTAssertEqual(c.record.held, ["a1"])
+            XCTAssertEqual(r.rig.host.alerts.count, 2)
+        }
+    }
+
+    /// The app resumes every swarm it was running, at every launch.
+    func testTheAppsOwnResumeDoesNot() async throws {
+        let id = UUID()
+        var saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 2, poolCaps: [:], filter: .intake(id: id, tasks: ["a1"]),
+                                state: .running, agents: [], createdAt: SwarmFixtures.at)
+        saved.returns["a1"] = TaskReturns(count: TaskReturns.limit)
+        let r = ReconcilerRig(restored: [saved])
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"], id: id)
+        await r.service.settle()
+        XCTAssertEqual(r.live(a)?.state, .paused, "precondition")
+        await r.pass()
+        await r.service.controller(id: saved.id)?.tick()
+        await r.settle()
+        XCTAssertEqual(r.live(a)?.state, .running, "precondition")
+        XCTAssertEqual(r.live(a)?.held, ["a1"])
+        XCTAssertEqual(claims(r.rig, "a1"), 0)
+    }
+
+    func testThePersonIsToldWhatToDo() async {
+        let (rig, c) = swarm()
+        await run(20, rig, c)
+        let advice = "Change the task, or pause and resume the swarm, to try again"
+        XCTAssertEqual(c.record.waiting.map(\.reason), ["on hold: two agents lost it. " + advice])
+        XCTAssertEqual(rig.host.alerts.map(\.body), ["Two agents lost it. \(advice)."])
     }
 
     func testARelaunchTriesItAgain() async throws {

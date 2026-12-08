@@ -231,7 +231,7 @@ public struct ClaimFailure: Codable, Equatable, Sendable {
 /// person: a third would most likely go the same way, and each opens a tab.
 public struct TaskReturns: Codable, Equatable, Sendable {
     public static let limit = 2
-    public static let reason = "on hold: two agents lost it. Change the task, or stop and relaunch the swarm, to try again"
+    public static let reason = "on hold: two agents lost it. Change the task, or pause and resume the swarm, to try again"
 
     public var count: Int
     /// The task as br had it once that was over (`ReadyTask.revision`); nil until that was read. Once it
@@ -277,7 +277,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var waitingOn: [String] = []
     /// Task → why it could not be claimed, while it is still ready.
     public var claimFailures: [String: ClaimFailure] = [:]
-    /// Task → how often it was taken back from an agent here. A relaunch starts with none.
+    /// Task → how often it was taken back from an agent here. A relaunch starts with none, and a person's
+    /// Resume lifts what is on hold.
     public var returns: [String: TaskReturns] = [:]
     /// Why the swarm last stopped; nil while it has not.
     public var stopCause: SwarmStopCause? = nil

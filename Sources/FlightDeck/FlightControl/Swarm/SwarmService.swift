@@ -324,8 +324,11 @@ final class SwarmService: ObservableObject {
         guard let c = controllers[swarm] else { return false }
         c.pause(); return true
     }
+    /// A person's Resume, which also has another try at the tasks on hold. The app's own after a launch
+    /// (`SwarmController.resumeAfterRestart`) does not.
     @discardableResult func resume(swarm: UUID) -> Bool {
         guard let c = controllers[swarm] else { return false }
+        if c.record.state == .paused || c.record.state == .draining { c.liftHolds() }
         track { await c.resume() }; return true
     }
     @discardableResult func wake(swarm: UUID) -> Bool {
