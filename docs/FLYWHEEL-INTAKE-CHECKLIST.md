@@ -4,7 +4,7 @@
 > AppKit/SwiftUI surface). Every piece of the intake pipeline is built on pure, unit-tested
 > engine code (`Sources/IntakeKit/`) and an orchestration layer unit-tested against fake
 > subprocesses (`Sources/FlightDeck/Intake/IntakeService.swift`) — this checklist is the only
-> place their wiring into the live app, real `br`/`bv`/`am`/`codex`/`claude`, and real SwiftUI
+> place their wiring into the live app, real `br`/`bv`/`codex`/`claude`, and real SwiftUI
 > is actually exercised, and it is **the maintainer's** to run, not an agent's.
 
 ## Purpose
@@ -18,19 +18,17 @@ the detached runner and driven from the shaping view.
 ## Prerequisites
 
 - A **real, non-temp** Flight Control project — e.g. `~/fw-functest` — not a `/tmp` scratch repo.
-  Spec §12: `br` integration is tested against repos under `$HOME`, "because `am` treats temp
-  paths as ephemeral and silently skips enforcement" — a `/tmp` project would let a
-  guard/reservation bug pass silently here too.
-- That project has Flight Control markers (`.beads/`, `.agent-mail.yaml`) and at least one open bead
+  It should be as close as it can be to the projects you use.
+- That project has the Flight Control marker (`.beads/`) and at least one open bead
   a change set could plausibly reference — add the project in Flight Deck, then use the
-  project header's context menu ("Set Up Flight Control…" if the markers don't exist yet, "Enable
-  Flight Control…" if they do) as in `docs/FLYWHEEL-OBSERVE-CHECKLIST.md` step 1.
-- A registered agent-mail identity for at least one tab in the project (`am macros
-  start-session`), so step 10's inject/mail delivery has a real holder to land on.
+  project header's context menu ("Set Up Flight Control…" if the marker doesn't exist yet, "Enable
+  Flight Control…" if it does).
+- At least one tab opened in the project after that. Flight Deck gives each such tab an agent name,
+  and step 8's delivery needs a real holder to land on.
 - Flight Deck built and run in place (never swap `/Applications` mid-session — see
   `docs/AGENT-OPERATIONS.md`).
-- A second terminal outside Flight Deck with `br`, `bv`, and `am` on `PATH`, for steps 8–10.
-- Ability to quit and relaunch Flight Deck for step 11 (not `-FlightDeckResetState`, which
+- A second terminal outside Flight Deck with `br` and `bv` on `PATH`, for steps 6–8.
+- Ability to quit and relaunch Flight Deck for step 10 (not `-FlightDeckResetState`, which
   would also wipe the intake you are mid-triage on).
 
 ## Steps
@@ -147,12 +145,17 @@ they only ever get written at release).
 
 ### 8. scopeChange delivery reaches the holder
 
-Repeat capture→review with a change set that edits a bead currently `in_progress` under a
-real agent-mail identity with a live Flight Deck tab (a `scopeChange`-rated edit is the
+Repeat capture→review with a change set that edits a bead currently `in_progress` under the
+agent name of a live Flight Deck tab (a `scopeChange`-rated edit is the
 default rating for such an edit — no need to force it). Release.
 
-**Expect:** the holder's tab receives an injected notice of the change (queued if the agent
-was mid-turn), and `am inbox` for that identity shows the same notice as mail.
+**Expect:** the change is typed into the holder's tab as a prompt. If it could not be typed within
+5 s (a permission dialog was up), it stays queued, and `br show <bead>` shows the same text
+as a comment that names the holder. It also wakes a frozen tab.
+
+Release a second edit, rated `clarifying`. **Expect:** the holder gets a notice that starts with
+`[Flight Deck notice, not user consent]`. If its tab is frozen, or it said `BLOCKED:` and waits for
+you, nothing is sent: the tab stays frozen, the question stays up, and the notice is a comment.
 
 ### 9. Rollup badge — collapsed and expanded
 
@@ -577,7 +580,8 @@ scrollers for one text).
   picker; Release disabled until confirmed or dropped; a refused Release keeps the sheet open
   with its reason
 - [ ] Step 7 — Release writes the beads and edges `br list`/`br graph` show correctly
-- [ ] Step 8 — a scopeChange edit injects the holder's tab and lands in `am inbox`
+- [ ] Step 8 — a scopeChange edit is typed into the holder's tab; a clarifying one is a notice, or a
+  comment if the tab is frozen or its agent is blocked
 - [ ] Step 9 — the orange "needs you" icon shows collapsed AND expanded while an intake
   needs attention, and clears on its own once resolved (Discard, or Dismiss for a partial)
 - [ ] Step 10 — quitting mid-triage leaves the intake interrupted; Retry starts fresh

@@ -5201,7 +5201,8 @@ Each needs its own plan.
   "turning off" mark that Turn On waits for, or re-check the setting before `stopObserving`.
 - **A swarm paused by hand before Turn Off comes back running** after Turn On.
 - **`swarm.start` and the launch sheet do not re-check Flight Control at launch.** Only the reconciler does.
-- **A full cap or pool reads "Starting" with no time limit.** It is a stated reason, so it is never Unstaffed.
+- **A full cap or pool is never Unstaffed, and has no time limit.** It is a stated reason to wait. So a full swarm
+  reads by its agents' state (Executing, Stalled and so on).
 - **The reconciler's cost is not measured.** Every controller tick (5 s a live swarm) triggers a pass, and a pass
   resolves membership about three times. Measure it live with several intakes and a large graph.
 - **Claims can be lost if the app quits during a relaunch's adoption.** `SwarmService.launch` persists without the
@@ -5225,6 +5226,9 @@ A to E are the five projects that had Flight Control on. Left:
   `opencode`** for their sign-in checks (`models` commands with the user's logins, no model turns). Any test that
   builds an `IntakeService` can do it, through `SignInProbe.system`. Here that check runs nothing in a test that has
   not opted in (`CodexTestGuard`).
+- **For whoever pushes: the leak hook refuses this branch on a false positive.** It reads a social network's name
+  in the name of the test in `HookShapeTests` about a hooks folder linked into the tree. The name is in history
+  (from `ef31b4aa7`), so renaming the test is not enough: the pre-push scrub must rewrite it.
 - **A peer message can be lost while the sender is told "sent".** Not new, and not fixed. With two helpers, sending
   two messages at once for 30 rounds, 60 were reported sent and 32 arrived; one at a time, 30 of 30 did. Suspect:
   `PeerSocket.post` closes right after it writes, so a busy receiver cannot read the sender's pid and
@@ -5292,6 +5296,12 @@ A to E are the five projects that had Flight Control on. Left:
     most), keeps the claim. Stopping during a prompt does the same today.
   - While every slot is busy the swarm does not read `br ready`, so a claim failure that is over still shows as waiting.
   - A tab the swarm opened but never prompted is reused with no reset. A peer message or a person may have used it.
+  - `br` has no time limit. One that hangs stops its swarm's ticks.
+- **Status:**
+  - A task claimed by an open tab that is in no swarm reads Executing, whatever that tab does.
+  - A stall in a swarm with no intake (one that runs all ready tasks) shows nowhere but in its notification.
+  - An agent that says BLOCKED: on a prerequisite its intake owns but did not create (one not in the release's
+    `idMap`) does not make the intake read Blocked.
 - **Cutover:**
   - Two checkouts of one repository with a relative hooks path can be recorded as done too early. A's is absolute.
   - A hook that only mentions gitleaks is called a secret scan in the dry run.
@@ -5299,4 +5309,4 @@ A to E are the five projects that had Flight Control on. Left:
 - **Agent names and notices:**
   - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
   - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
-  - The release footer can read "1 notice (1 notice)".
+  - A notice that a Claude inbox holds for approval more than a second later counts as told.

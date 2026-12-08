@@ -1,5 +1,9 @@
 # Flight Control Observe (Level 1) GUI verification checklist
 
+> **Superseded 2026-12-07. Do not run it.** It sets up and reads Agent Mail, which Flight Deck's own
+> file locks replaced. Observe runs no `am` now: its agents come from the tabs and its files from the
+> locks ([ARCHITECTURE.md](ARCHITECTURE.md), "Flight Control locks"). The rest is kept as a record.
+
 > Agents cannot drive the real Flight Deck app (AGENTS.md rule 2: no headless host for an
 > AppKit/SwiftUI surface). Every Observe view (`ObserveDrawer`, `DependencyDAGOverlay`) is
 > built on pure, unit-tested models — this checklist is the only place their wiring into the

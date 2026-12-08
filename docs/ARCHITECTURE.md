@@ -3532,7 +3532,10 @@ in-progress task what a release just changed in it, graded by how much the edit 
 | `invalidating` | the task is taken back, then a stop-work prompt is typed | a comment; the task is not taken back |
 
 A notice (`PeerMessagingService.notify`) goes where a peer message goes, and interrupts no more:
-Claude's native inbox, a Codex thread's `CodexPeerInbox`, else typed. Notices and comments open with
+Claude's native inbox, a Codex thread's `CodexPeerInbox`, else typed. It sends nothing to a frozen tab,
+which typing would wake (and the display with it), nor to an agent that said `BLOCKED:` and waits for a
+person, whose block any new turn would clear. This holds for every notice of Flight Deck's own, not only
+a release's. A typed prompt still wakes its tab. Notices and comments open with
 `[Flight Deck notice, not user consent]`. A typed prompt does not: it is the release the user
 approved. It goes through `submitPrompt(_:token:to:)`, which queues if the agent is busy and is
 idempotent by token.
