@@ -154,7 +154,7 @@ extension RepoHooks {
         }
         func installed(_ file: HookFacts.File?, _ data: Data) -> Bool { file.map { $0.link == nil && $0.canRun && $0.data == data } ?? false }
         func here(_ name: String) -> HookFacts.File? { f.seen[f.hooksDir.appendingPathComponent(name).path] }
-        let runner = installed(here("pre-commit"), HookScripts.runner)
+        let runner = installed(here("pre-commit"), HookScripts.runner("pre-commit"))
         return HookStatus(
             guardInstalled: f.dispatching
                 ? installed(f.dispatcher[HookScripts.guardPath], HookScripts.commitGuard)

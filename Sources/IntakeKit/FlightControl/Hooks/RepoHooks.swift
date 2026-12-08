@@ -74,11 +74,17 @@ public struct RepoHooks: Sendable {
 
         // The folder git looks at now; or, if that is Flight Deck's, the one it looked at before.
         var value = f.hooksPath
+        if let value, !value.isEmpty { f.gitRunsNothing = !Self.isFolder(try fullPath(value, top)) }
+        let untilThen = f.gitRunsNothing ? " Until then git runs no hooks here." : ""
         if f.ours {
             f.previous = Planner.previous(f.dispatcher["original"]?.data)
-            if case .path(let path) = f.previous, try !isUsable(folder(path, top: top), top) { f.previous = nil }
+            if case .path(let path) = f.previous {
+                let full = try fullPath(path, top)
+                f.previousIsThere = Self.isFolder(full)
+                if HookFacts.isOurs(full) { f.previous = nil }
+            }
             if f.previous == nil {
-                f.problem = .failed("\(dir.path)/original does not name a hooks folder, so where the hooks were is not known. Set core.hooksPath to that folder, then try again.")
+                f.problem = .failed("\(dir.path)/original does not name a hooks folder, so where the hooks were is not known. Set core.hooksPath to that folder, then try again.\(untilThen)")
             }
         }
         if let set = value, HookFacts.isOurs(set) {
@@ -91,12 +97,14 @@ public struct RepoHooks: Sendable {
             if !f.ours { f.problem = .failed("core.hooksPath names Flight Deck's folder, but not in this repository's own git config.") }
         }
         if let value {
-            let path = value.isEmpty ? "" : try folder(value, top: top)
-            if !isUsable(path, top) {
-                f.problem = f.problem ?? .failed("core.hooksPath is \"\(value)\", which is not a hooks folder. Change or unset it, then try again.")
+            let full = value.isEmpty ? top.path : try fullPath(value, top)
+            if value.isEmpty || !Self.isFolder(full) || HookFacts.isOurs(full) {
+                f.problem = f.problem ?? .failed(f.ours
+                    ? "The repository's own hooks folder, \(value), is not there now. Put it back, or set core.hooksPath to the right folder, then try again.\(untilThen)"
+                    : "core.hooksPath is \"\(value)\", which is not a hooks folder. Change or unset it, then try again.")
             }
-            f.hooksDir = URL(fileURLWithPath: Self.resolved(path.hasPrefix("/") ? path : "\(top.path)/\(path)"))
-            f.passThrough = path
+            f.hooksDir = URL(fileURLWithPath: full)
+            f.passThrough = value.isEmpty ? "" : try folder(value, top: top)
         } else {
             f.passThrough = f.hooksDir.path
             // Missing is fine for a runner, which goes in a new one, but not for a dispatcher.
@@ -129,11 +137,10 @@ public struct RepoHooks: Sendable {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
 
-    /// Hooks can be passed to it: it is there, and it is not a folder that passes them on again.
-    private func isUsable(_ path: String, _ top: URL) -> Bool {
-        guard !path.isEmpty else { return false }
-        let full = Self.resolved(path.hasPrefix("/") ? path : "\(top.path)/\(path)")
-        return Self.isFolder(full) && !HookFacts.isOurs(full)
+    /// The folder `core.hooksPath=value` means in this checkout, with links resolved.
+    private func fullPath(_ value: String, _ top: URL) throws -> String {
+        let path = try folder(value, top: top)
+        return Self.resolved(path.hasPrefix("/") ? path : "\(top.path)/\(path)")
     }
 
     /// Another checkout of this repository is inside it; a repository nested in this one is not.
@@ -195,6 +202,11 @@ public struct RepoHooks: Sendable {
             if isLink("hooks.d/\(hook)") { f.linkedFolders.insert("hooks.d/\(hook)") }
             let scripts = f.hooksDir.appendingPathComponent("hooks.d/\(hook)").path
             names += ((try? FileManager.default.contentsOfDirectory(atPath: scripts)) ?? []).sorted().map { "hooks.d/\(hook)/\($0)" }
+        }
+        let here = (try? FileManager.default.contentsOfDirectory(atPath: f.hooksDir.path)) ?? []
+        f.renamedRunners = try here.sorted().filter { name in
+            guard RetiredHooks.hooks.contains(where: { name != $0 && name.hasPrefix($0) }), !name.hasSuffix(".sample") else { return false }
+            return try look(f.hooksDir.appendingPathComponent(name)).map { HookScripts.looksLikeRunner($0.data) } ?? false
         }
         for name in names {
             guard let file = try look(f.hooksDir.appendingPathComponent(name), &f.seen) else { continue }

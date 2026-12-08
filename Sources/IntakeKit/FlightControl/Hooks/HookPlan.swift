@@ -46,8 +46,14 @@ public struct HookFacts: Equatable, Sendable {
     /// Every `core.hooksPath` that applies, as "scope value"; and those in the repository's own config.
     public var configured: [String] = []
     public var local: [String] = []
-    /// nil when it is not known, or the folder it names is not there.
+    /// nil when it is not known, or it names a folder of Flight Deck's.
     public var previous: Previous?
+    /// The folder `previous` names is there now. It may not be: the branch may not have it.
+    public var previousIsThere = true
+    /// `core.hooksPath` names a folder that is not there.
+    public var gitRunsNothing = false
+    /// Flight Deck's runner under names that another tool gave it.
+    public var renamedRunners: [String] = []
     /// A guard in `.git/hooks` when git looks elsewhere.
     public var unusedGuard: URL?
     /// Why nothing may be installed. Remove goes ahead.
@@ -141,6 +147,7 @@ public struct HookPlan: Equatable, Sendable {
             p.install()
             if mode == .cutover { p.retire() }
         }
+        p.reportRenamedRunners()
         return HookPlan(steps: p.steps, facts: facts)
     }
 }
@@ -195,7 +202,7 @@ struct Planner {
         guard inPlace else { return dispatch() }
         let why = kind("pre-commit") == .retired ? RetiredHooks.whyRunnerReplaced : "Flight Deck's runner"
         put(HookScripts.guardPath, HookScripts.commitGuard, "the commit guard")
-        put("pre-commit", HookScripts.runner, why)
+        put("pre-commit", HookScripts.runner("pre-commit"), why)
     }
 
     private mutating func dispatch() {
@@ -252,8 +259,8 @@ struct Planner {
             case .retired:
                 // It fails on that one, and nothing else here would.
                 if now[hook + ".orig"]?.canRun == false { leave(hook, RetiredHooks.whyOrigOff(hook)) }
-                else if !otherScripts(hook).isEmpty { put(hook, HookScripts.runner, RetiredHooks.whyRunnerReplaced) }
-                else if now[hook + ".orig"] != nil { copy(hook + ".orig", to: hook, RetiredHooks.whyOrigRestored(hook)) }
+                else if !otherScripts(hook).isEmpty { put(hook, HookScripts.runner(hook), RetiredHooks.whyRunnerReplaced) }
+                else if now[hook + ".orig"] != nil, !origIsRunner(hook) { copy(hook + ".orig", to: hook, RetiredHooks.whyOrigRestored(hook)) }
                 else { delete(hook, RetiredHooks.whyRunnerDeleted) }
             case .retiredUnknown: leave(hook, RetiredHooks.whyUnknown)
             default: break
@@ -264,21 +271,46 @@ struct Planner {
         for hook in RetiredHooks.hooks where same(hook, hook + ".orig") && kind(hook) == .users {
             delete(hook + ".orig", "the same as \(hook)")
         }
+        for hook in RetiredHooks.hooks { deleteRunnerKeptAsOrig(hook) }
+    }
+
+    /// The retired tool, installed again, keeps Flight Deck's runner as `.orig`. Where a hook of the user's
+    /// is, that hook may run it, so it stays.
+    private mutating func deleteRunnerKeptAsOrig(_ hook: String) {
+        if origIsRunner(hook), [.ours, .none].contains(kind(hook)) { delete(hook + ".orig", "Flight Deck's runner") }
+    }
+
+    /// Another tool renamed it, and may run it from its own hook.
+    mutating func reportRenamedRunners() {
+        let deleted = Set(steps.compactMap { if case .delete(let url, _) = $0 { url } else { nil } })
+        for name in f.renamedRunners where !deleted.contains(url(name)) {
+            leave(name, "Flight Deck's runner, which another tool renamed; it still runs the same scripts")
+        }
     }
 
     mutating func remove() {
         if f.ours {
             let tools = f.foreign.filter { f.dispatcher[$0]?.canRun == true }
-            if !tools.isEmpty {
+            if f.dispatching, !tools.isEmpty {
                 steps.append(.leave(f.dispatcherDir, why: "core.hooksPath still names it, for the hooks another tool put there: \(tools.joined(separator: ", "))"))
             } else if let previous = f.previous {
                 switch previous {
                 case .unset: steps.append(.unsetHooksPath)
                 case .path(let path): steps.append(.setHooksPath(path))
                 }
-                // A `git commit` waiting on its editor read core.hooksPath already: without these
-                // scripts it would skip commit-msg.
-                steps.append(.leave(f.dispatcherDir, why: "a git command that is still running may use it; it now only passes hooks through"))
+                let why: String
+                if case .path(let path) = previous, !f.previousIsThere {
+                    why = "core.hooksPath goes back to \(path), which is not there, so git runs no hooks until it is"
+                } else if f.dispatching {
+                    // A `git commit` waiting on its editor read core.hooksPath already: without these
+                    // scripts it would skip commit-msg.
+                    why = "a git command that is still running may use it; it now only passes hooks through"
+                } else {
+                    why = "git does not look here"
+                }
+                steps.append(.leave(f.dispatcherDir, why: why + (tools.isEmpty ? "" : "; it holds another tool's \(tools.joined(separator: ", "))")))
+            } else if f.gitRunsNothing {
+                steps.append(.leave(f.dispatcherDir, why: "core.hooksPath names \(f.hooksPath ?? ""), which is not there, so git runs no hooks; what it was before is not known"))
             } else {
                 steps.append(.leave(f.dispatcherDir, why: "core.hooksPath still names it, because what it was before is not known; it now only passes hooks through"))
             }
@@ -294,7 +326,7 @@ struct Planner {
             if kind(hook) == .ours {
                 if !otherScripts(hook).isEmpty {
                     leave(hook, "it runs the other scripts in hooks.d/\(hook)")
-                } else if now[orig] != nil {
+                } else if now[orig] != nil, !origIsRunner(hook) {
                     copy(orig, to: hook, "your own hook, put back")
                     putBack = true
                 } else {
@@ -302,6 +334,7 @@ struct Planner {
                 }
             }
             if putBack, same(hook, orig), kind(hook) == .users { delete(orig, "the same as \(hook)") }
+            deleteRunnerKeptAsOrig(hook)
         }
         // Last, because it is how an interrupted Remove is known.
         delete(HookScripts.guardPath, "the commit guard")
@@ -369,7 +402,11 @@ struct Planner {
         guard let n = now[name] else { return .none }
         let isKnown = known.contains(RetiredHooks.digest(n.data, hooksDir: f.hooksDir))
         if isKnown || RetiredHooks.looksLikeRunner(n.data) { return isKnown && n.link == nil ? .retired : .retiredUnknown }
-        return n.link == nil && HookScripts.isRunner(n.data) ? .ours : .users
+        return n.link == nil && HookScripts.isRunner(n.data, for: name) ? .ours : .users
+    }
+
+    private func origIsRunner(_ hook: String) -> Bool {
+        now[hook + ".orig"].map { $0.link == nil && HookScripts.isRunner($0.data, for: hook) } ?? false
     }
 
     /// One can stand in for the other: git ignores a hook that is not executable.

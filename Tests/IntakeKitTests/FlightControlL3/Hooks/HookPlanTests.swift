@@ -80,7 +80,7 @@ final class HookPlanTests: XCTestCase {
         c.files["hooks.d/pre-push/70-mine"] = Data("#!/bin/sh\n".utf8)
         let steps = HookPlan.make(c, mode: .cutover, knownRunners: known(c.hooksDir)).steps
         let push = c.hooksDir.appendingPathComponent("pre-push")
-        XCTAssertTrue(steps.contains { if case .write(push, HookScripts.runner, mode: 0o755, _) = $0 { true } else { false } }, "\(steps)")
+        XCTAssertTrue(steps.contains { if case .write(push, HookScripts.runner("pre-push"), mode: 0o755, _) = $0 { true } else { false } }, "\(steps)")
         XCTAssertFalse(steps.contains { if case .delete(let u, _) = $0 { u.lastPathComponent == "pre-push.orig" } else { false } }, "the runner runs it")
     }
 
@@ -143,7 +143,7 @@ final class HookPlanTests: XCTestCase {
         for dir in ["/elsewhere", "/r-other/hooks", "/r/hooks", "/r/.git/hooks"] { XCTAssertTrue(dispatches(dir), "set to \(dir)") }
         let dir = "/r/.git/hooks", theirs = runner("pre-commit", URL(fileURLWithPath: dir)), mine = Data("#!/bin/sh\n".utf8)
         XCTAssertFalse(dispatches(dir, set: false))
-        XCTAssertFalse(dispatches(dir, set: false, ["pre-commit": HookScripts.runner]))
+        XCTAssertFalse(dispatches(dir, set: false, ["pre-commit": HookScripts.runner("pre-commit")]))
         XCTAssertFalse(dispatches(dir, set: false, ["pre-commit": theirs, "pre-commit.orig": mine]))
         XCTAssertTrue(dispatches(dir, set: false, ["pre-commit": mine]))
         XCTAssertTrue(dispatches(dir, set: false, ["pre-commit.orig": mine]))

@@ -22,9 +22,12 @@ public enum HookScripts {
     private static let runnerMark = "# Flight Deck's hook runner."
     private static let dispatcherMark = "# Flight Deck's hook dispatcher"
 
-    /// Exactly the runner. A hook that only starts like it is the user's: calling that ours would
-    /// replace it. If this text ever changes, accept the old text here too.
-    static func isRunner(_ data: Data) -> Bool { data == runner }
+    /// Exactly the runner for `hook`. A hook that only starts like it is the user's: calling that ours
+    /// would replace it. If this text ever changes, accept the old text here too.
+    static func isRunner(_ data: Data, for hook: String) -> Bool { data == runner(hook) }
+
+    /// A runner of any hook and version, by its first comment: enough to report it.
+    static func looksLikeRunner(_ data: Data) -> Bool { data.starts(with: Data("#!/bin/sh\n\(runnerMark)".utf8)) }
 
     /// A dispatcher of any version, by its first comment. Anything else in Flight Deck's folder was put
     /// there by another tool that asked git where hooks go.
@@ -32,18 +35,20 @@ public enum HookScripts {
         data.starts(with: Data("#!/bin/sh\n\(dispatcherMark)".utf8))
     }
 
-    /// The same text for every hook; it takes the hook's name from its own.
-    ///
+    /// - The hook's name is written in, not taken from the file's own. Other tools rename the hook they
+    ///   find (`pre-commit.legacy`) and run it from theirs; by that name there would be nothing to run.
+    /// - One of those names is `.orig`, so an `.orig` that is a runner is this one, or a copy: running it
+    ///   would never end.
     /// - `names` is listed in C order, in a subshell, so no script sees a changed locale.
     /// - Remove can take this runner out while it waits on a script. It puts the hook that was
     ///   `.orig` where this runner was, then deletes `.orig`. So at the end, if this file is no longer
     ///   the runner, it is the hook, and it has not run. An `.orig` that went any other way fails:
     ///   skipping it would let a commit through unchecked.
-    public static let runner = Data("""
+    public static func runner(_ hook: String) -> Data { Data("""
     #!/bin/sh
-    \(runnerMark) It runs each script in hooks.d/<hook>, in name order,
-    # then <hook>.orig, and stops at the first that fails.
-    hook=${0##*/}
+    \(runnerMark) It runs each script in hooks.d/\(hook), in name order,
+    # then \(hook).orig, and stops at the first that fails.
+    hook=\(hook)
     case $0 in
     */*) dir=${0%/*} ;;
     *) dir=. ;;
@@ -51,15 +56,16 @@ public enum HookScripts {
     orig=$dir/$hook.orig
 
     can_run() { [ -f "$1" ] && [ -x "$1" ]; }
-    still_here() {
-      { IFS= read -r line && IFS= read -r line; } 2>/dev/null <"$0" || return 1
+    is_runner() {
+      { IFS= read -r line && IFS= read -r line; } 2>/dev/null <"$1" || return 1
       case $line in
       "\(runnerMark)"*) return 0 ;;
       esac
       return 1
     }
+    has_orig() { can_run "$orig" && ! is_runner "$orig"; }
     had=
-    if can_run "$orig"; then had=1; fi
+    if has_orig; then had=1; fi
 
     input=
     case $hook in
@@ -93,11 +99,11 @@ public enum HookScripts {
       fi
     done
 
-    if can_run "$orig"; then
+    if has_orig; then
       run "$orig" "$@"
       exit $?
     fi
-    if ! still_here && can_run "$0"; then
+    if ! is_runner "$0" && can_run "$0"; then
       run "$0" "$@"
       exit $?
     fi
@@ -107,7 +113,7 @@ public enum HookScripts {
     fi
     exit 0
 
-    """.utf8)
+    """.utf8) }
 
     /// Asks the app whether another agent holds a staged file. Only exit status 1 refuses: a missing
     /// CLI, an older one without this verb (2), an app that is down or a crash must not stop commits.

@@ -439,7 +439,7 @@ final class HookShapeTests: XCTestCase {
         let r = try rig()
         let before = r.tree(r.gitHooks)
         try r.apply(.install)
-        XCTAssertEqual(r.text(r.gitHooks.appendingPathComponent("pre-commit")), String(decoding: HookScripts.runner, as: UTF8.self))
+        XCTAssertEqual(r.text(r.gitHooks.appendingPathComponent("pre-commit")), String(decoding: HookScripts.runner("pre-commit"), as: UTF8.self))
         XCTAssertEqual(try r.run("/usr/bin/git", ["config", "--get", "core.hooksPath"]).status, 1)
         XCTAssertEqual(try changes(r, .install), [])
         try r.apply(.remove)
@@ -623,7 +623,7 @@ final class HookShapeTests: XCTestCase {
 
     func testEveryScriptIsValidSh() throws {
         let r = try rig()
-        var texts = [HookScripts.runner, HookScripts.commitGuard]
+        var texts = [HookScripts.runner("pre-commit"), HookScripts.runner("pre-push"), HookScripts.commitGuard]
         for hook in HookScripts.clientHooks + HookScripts.rareHooks {
             texts.append(HookScripts.dispatcher(hook, original: "/it's a 'path'/with \"quotes\" $HOME `id`\\"))
         }
@@ -644,7 +644,7 @@ final class HookShapeTests: XCTestCase {
             let r = try rig()
             let dir = r.root.appendingPathComponent("runner dir")
             let runner = dir.appendingPathComponent("pre-push")
-            try r.script(runner, String(decoding: HookScripts.runner, as: UTF8.self))
+            try r.script(runner, String(decoding: HookScripts.runner("pre-push"), as: UTF8.self))
             // C order: capitals first, whatever the locale.
             for name in ["a last", "B first"] { try r.script(dir.appendingPathComponent("hooks.d/pre-push/\(name)"), HookRig.log(name, stdin: true)) }
             try r.script(dir.appendingPathComponent("hooks.d/pre-push/off"), HookRig.log("off"), mode: 0o644)
