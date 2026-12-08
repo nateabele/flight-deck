@@ -270,7 +270,7 @@ final class HookCutover {
         marks.set(loud.isEmpty ? nil : loud.map(\.sentence).joined(separator: "\n"), for: project)
     }
 
-    private nonisolated static func isLoud(_ warning: HookWarning) -> Bool { [.noHooks, .ownHooksGone, .unguarded].contains(warning.kind) }
+    private nonisolated static func isLoud(_ warning: HookWarning) -> Bool { [.noHooks, .ownHooksGone, .otherFolder, .unguarded].contains(warning.kind) }
 
     /// Looks again at each project that is marked, and changes nothing but the mark.
     func recheck() async {

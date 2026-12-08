@@ -40,7 +40,7 @@ public struct HookRun: Equatable, Sendable {
 
 /// Something about a project's hooks that a person should know.
 public struct HookWarning: Equatable, Sendable {
-    public enum Kind: String, Sendable { case noHooks, ownHooksGone, unguarded, notExecutable, edited }
+    public enum Kind: String, Sendable { case noHooks, ownHooksGone, otherFolder, unguarded, notExecutable, edited }
     public var kind: Kind
     /// What is wrong, then what to do.
     public var text: String
@@ -142,7 +142,7 @@ public struct CutoverPlan: Sendable {
     private var topLevel: URL { facts.topLevel }
     let status: HookStatus
 
-    init(project: URL, facts: HookFacts, plan: HookPlan) {
+    init(project: URL, facts: HookFacts, plan: HookPlan, askedFor: Bool = false) {
         self.project = project
         repository = facts.commonDir
         self.facts = facts
@@ -155,8 +155,8 @@ public struct CutoverPlan: Sendable {
         plan.steps.forEach { model.apply($0) }
         var after = model.runs
         missesAfter = model.misses(after)
-        // Every script of the user's must still run. The planner sees to that; if it ever did not, do nothing.
-        let lost = now.filter { run in !run.isGuard && !run.isRetired && !run.isStale && !run.isEdited && !after.contains { $0.hook == run.hook && $0.data == run.data } }
+        // Every script of the user's must still run, unless the user wants the hooks from another folder. The planner sees to that; if it ever did not, do nothing.
+        let lost = now.filter { run in !run.isGuard && !run.isRetired && !(run.isStale && askedFor) && !run.isEdited && !after.contains { $0.hook == run.hook && $0.data == run.data } }
         if !lost.isEmpty {
             let refusal = HookError.failed("It would stop a hook that runs now (\(lost.map(\.line).joined(separator: "; "))).")
             plan = HookPlan(steps: [.leave(nil, why: refusal.localizedDescription)], refusal: refusal, facts: facts)
@@ -186,12 +186,24 @@ public struct CutoverPlan: Sendable {
             out.append(HookWarning(kind: .noHooks, text: "Git runs no hooks in \(name), so any secret scan there is off.",
                                    fix: changes ? "Flight Deck will repair that." : "Git looks for hooks in \(facts.hooksPath ?? ""), \(gone)"))
         } else {
-            if facts.ownHooksGone {
+            if let (folder, isThere) = facts.elsewhere {
+                let now = facts.passThrough
+                let fix = facts.ownHooksGone ? "\(now) is not a hooks folder, so there is nothing to switch to."
+                    : facts.conditional.map { "\($0.sentence)." } ?? facts.problem?.localizedDescription
+                    ?? "To switch, turn Flight Control off in \(name), then on again."
+                out.append(isThere
+                    ? HookWarning(kind: .otherFolder, text: "Git's hooks folder is now \(now). Flight Deck still runs the hooks in \(folder).", fix: fix)
+                    : HookWarning(kind: .otherFolder, text: "Flight Deck cannot tell whether \(name)'s own hooks run.", fix: "Its scripts name \(folder), which cannot be read now."))
+            } else if facts.ownHooksGone {
                 out.append(HookWarning(kind: .ownHooksGone, text: "Git does not run \(name)'s own hooks, so any secret scan there is off.",
                                        fix: "They were in \(facts.passThrough), which is not there. \(facts.putBack)."))
             } else if changes ? missesAfter : missesNow {
                 out.append(HookWarning(kind: .ownHooksGone, text: "Git does not run \(name)'s own hooks, so any secret scan there is off.",
                                        fix: "They are in \(facts.hooksDir.path), and Flight Deck's scripts name another folder. Turn Flight Control off in \(name), then on again."))
+            }
+            if facts.elsewhere == nil, facts.dispatching, let conditional = facts.conditional, conditional.isSure {
+                out.append(HookWarning(kind: .otherFolder, text: "\(conditional.sentence), and Flight Deck's replaces it there.",
+                                       fix: "To use those hooks, remove Flight Control from \(name)."))
             }
             // Whether an edited script runs the guard is not known.
             let runs = changes ? after : now
@@ -286,6 +298,6 @@ extension RepoHooks {
     /// Once the hooks have been put in, only the upkeep, unless it is the user who asks.
     public func cutover(knownRunners: Set<String> = RetiredHooks.knownRunners, askedFor: Bool = false) throws -> CutoverPlan {
         let facts = try facts()
-        return CutoverPlan(project: project, facts: facts, plan: HookPlan.make(facts, mode: facts.installed && !askedFor ? .upkeep : .cutover, knownRunners: knownRunners))
+        return CutoverPlan(project: project, facts: facts, plan: HookPlan.make(facts, mode: facts.installed && !askedFor ? .upkeep : .cutover, knownRunners: knownRunners), askedFor: askedFor)
     }
 }

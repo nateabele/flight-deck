@@ -529,6 +529,22 @@ final class HookCutoverTests: XCTestCase {
         withExtendedLifetime(now) {}
     }
 
+    /// Git's config may have been misread, so the scan is left to run, and the user is told.
+    func testAHooksFolderThatGitNoLongerNamesIsMarkedAndStillRuns() async throws {
+        let r = try rig(), other = r.root.appendingPathComponent("other")
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.scan)
+        await start()
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try r.git("config", "--global", "core.hooksPath", other.path)
+        let before = r.tree(r.repo)
+        for _ in 1...2 { await start() }
+        XCTAssertEqual(r.tree(r.repo), before)
+        XCTAssertEqual(marks.sentences[r.repo.path], "Git's hooks folder is now \(other.path). Flight Deck still runs the hooks in \(r.gitHooks.path). To switch, turn Flight Control off in my repo, then on again.")
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertEqual(try r.commit(env: tab).status, 0)
+        XCTAssertEqual(r.logged("gitleaks"), 1)
+    }
+
     /// It is in the report, once, and nowhere else.
     func testAnEditedScriptIsReportedOnce() async throws {
         let r = try rig(.b), file = r.gitHooks.appendingPathComponent("hooks.d/pre-commit/50-flight-deck-guard")

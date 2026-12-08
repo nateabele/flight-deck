@@ -141,16 +141,95 @@ public struct RepoHooks: Sendable {
         try readFiles(&f)
         let mine = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         for name in Set(f.others + mine.filter(HookScripts.mayBeHook)) { f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen) }
-        // A dispatcher may name a folder that is not the one it should.
-        for (name, file) in f.dispatcher {
-            guard let target = f.target(file.data, name), target != f.hooksDir.path else { continue }
-            _ = try? look(URL(fileURLWithPath: target).appendingPathComponent(name), &f.seen)
+        // A dispatcher may name a folder that is not the one git's config does.
+        if f.ours {
+            for (name, file) in f.dispatcher where file.link == nil && HookScripts.isDispatcher(file.data) {
+                let hook = name.hasSuffix(".orig") ? String(name.dropLast(5)) : name
+                guard let named = HookScripts.target(of: file.data, hook: hook), named != f.passThrough else { continue }
+                let folder = f.folders[named] ?? Self.folder(named, top)
+                f.folders[named] = folder
+                if folder.presence == .there, folder.path != f.hooksDir.path {
+                    _ = try? look(URL(fileURLWithPath: folder.path).appendingPathComponent(hook), &f.seen)
+                }
+            }
         }
+        f.conditional = try conditional(top)
         for name in f.tracked {
             guard f.files[name].map(RetiredHooks.looksLikeRunner) == true else { continue }
             f.staged[name] = try stagedCopy(f.hooksDir.appendingPathComponent(name))
         }
         return f
+    }
+
+    /// The folder that a dispatcher names, which may be on a disk or a server that is away.
+    private static func folder(_ named: String, _ top: URL) -> HookFacts.Folder {
+        let full = named.hasPrefix("/") ? named : "\(top.path)/\(named)"
+        let presence = Presence.of(full)
+        guard presence == .there else { return HookFacts.Folder(path: full, presence: presence) }
+        let found = Presence.inTime { (resolved(full), isFolder(full)) }
+        return HookFacts.Folder(path: found?.0 ?? full, presence: found?.1 == true ? .there : .unknown)
+    }
+
+    // MARK: Conditional includes
+
+    /// The first file that an `includeIf` names, met here or not, that sets core.hooksPath. Every config
+    /// file that git reads lists its own.
+    private func conditional(_ top: URL) throws -> HookFacts.Conditional? {
+        let r = try git(["config", "--show-origin", "-z", "--type=path", "--get-regexp", #"^includeif\..*\.path$"#], at: top)
+        if r.status == 1, r.err.isEmpty { return nil }
+        func unsure(_ file: String) -> HookFacts.Conditional { HookFacts.Conditional(file: file, isSure: false) }
+        var fields = Self.nul(r.out, keepingEmpty: true)
+        if fields.last == "" { fields.removeLast() }
+        guard r.status == 0, r.err.isEmpty, fields.count % 2 == 0 else { return unsure("a path in an includeIf") }
+        var read: Set<String> = []
+        var doubt: HookFacts.Conditional?
+        for i in stride(from: 0, to: fields.count, by: 2) {
+            guard fields[i].hasPrefix("file:"), let path = Self.value(fields[i + 1]) else { return unsure(fields[i]) }
+            let origin = String(fields[i].dropFirst(5)), from = origin.hasPrefix("/") ? origin : "\(top.path)/\(origin)"
+            switch try hooksPath(in: Self.path(path, namedIn: from), top, &read) {
+            case let found? where found.isSure: return found
+            case let found: doubt = doubt ?? found
+            }
+        }
+        return doubt
+    }
+
+    /// The same for one file, and those it includes. A file that is not there sets nothing.
+    private func hooksPath(in file: String, _ top: URL, _ read: inout Set<String>) throws -> HookFacts.Conditional? {
+        let unsure = HookFacts.Conditional(file: file, isSure: false)
+        switch Presence.of(file) {
+        case .gone: return nil
+        case .unknown: return unsure
+        case .there: break
+        }
+        guard read.insert(Self.resolved(file)).inserted else { return nil }
+        var st = stat()
+        guard stat(file, &st) == 0, st.st_mode & S_IFMT == S_IFREG, access(file, R_OK) == 0 else { return unsure }
+        let r = try git(["config", "--file", file, "--no-includes", "-z", "--type=path", "--get-regexp",
+                         #"^(core\.hookspath|include\.path|includeif\..*\.path)$"#], at: top)
+        if r.status == 1, r.err.isEmpty { return nil }
+        guard r.status == 0, r.err.isEmpty else { return unsure }
+        let entries = Self.nul(r.out)
+        if entries.contains(where: { $0.lowercased().hasPrefix("core.hookspath") }) { return HookFacts.Conditional(file: file, isSure: true) }
+        var doubt: HookFacts.Conditional?
+        for entry in entries {
+            guard let path = Self.value(entry) else { return unsure }
+            switch try hooksPath(in: Self.path(path, namedIn: file), top, &read) {
+            case let found? where found.isSure: return found
+            case let found: doubt = doubt ?? found
+            }
+        }
+        return doubt
+    }
+
+    /// `key\nvalue`.
+    private static func value(_ entry: String) -> String? {
+        entry.firstIndex(of: "\n").map { String(entry[entry.index(after: $0)...]) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// A relative one is relative to the file that names it.
+    private static func path(_ path: String, namedIn file: String) -> String {
+        path.hasPrefix("/") ? path : (file as NSString).deletingLastPathComponent + "/" + path
     }
 
     private static func isLink(_ path: String) -> Bool {
@@ -464,8 +543,8 @@ public struct RepoHooks: Sendable {
         return (parent == "/" ? "" : parent) + "/" + url.lastPathComponent
     }
 
-    private static func nul(_ data: Data) -> [String] {
-        data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+    private static func nul(_ data: Data, keepingEmpty: Bool = false) -> [String] {
+        data.split(separator: 0, omittingEmptySubsequences: !keepingEmpty).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// git ends a path with one newline; the rest of it is the path's own.

@@ -11,6 +11,17 @@ public struct HookFacts: Equatable, Sendable {
         public init(data: Data, link: String? = nil, mode: Int) { self.data = data; self.link = link; self.mode = mode }
         var canRun: Bool { mode & 0o100 != 0 }
     }
+    /// A folder that one of Flight Deck's dispatchers names, with links resolved.
+    public struct Folder: Equatable, Sendable { public var path: String; public var presence: Presence }
+    /// A config file that git reads only on some condition, and that sets core.hooksPath, or may.
+    public struct Conditional: Equatable, Sendable {
+        public var file: String
+        public var isSure: Bool
+        var sentence: String {
+            isSure ? "\(file) sets core.hooksPath in some checkouts only (includeIf)"
+                : "Flight Deck cannot be sure that git's config sets no core.hooksPath in some checkouts only (includeIf): \(file) cannot be read"
+        }
+    }
     /// What `core.hooksPath` was before Flight Deck set it.
     public enum Previous: Equatable, Sendable { case unset, path(String) }
 
@@ -50,6 +61,9 @@ public struct HookFacts: Equatable, Sendable {
     public var previous: Previous?
     /// The folder `previous` names is there now. It may not be: the branch may not have it.
     public var previousIsThere = true
+    /// By the text in the dispatcher.
+    public var folders: [String: Folder] = [:]
+    public var conditional: Conditional?
     /// Which scripts are Flight Deck's, as it wrote them.
     public var shipped = ShippedScripts.all
     /// Flight Deck's hooks have been put in here, whatever has become of them since.
@@ -128,7 +142,18 @@ public struct HookFacts: Equatable, Sendable {
     }
     /// The folder that a dispatcher passes its hook on to, with links resolved; nil when it does not say.
     func target(_ data: Data, _ hook: String) -> String? {
-        HookScripts.target(of: data, hook: hook).map { RepoHooks.resolved($0.hasPrefix("/") ? $0 : "\(topLevel.path)/\($0)") }
+        HookScripts.target(of: data, hook: hook).map {
+            $0 == passThrough ? hooksDir.path : folders[$0]?.path ?? RepoHooks.resolved($0.hasPrefix("/") ? $0 : "\(topLevel.path)/\($0)")
+        }
+    }
+    /// A folder that Flight Deck's scripts pass hooks on to, though git's config names another, as it was
+    /// read now. It may have been misread: a file of it may be missing for a moment. So whatever runs from
+    /// that folder is left to run. nil when it is gone for sure and the right one is known.
+    var elsewhere: (folder: String, isThere: Bool)? {
+        guard ours, let hooksPath, Self.isOurs(hooksPath) else { return nil }
+        let named = folders.filter { $0.value.path != hooksDir.path }.sorted { $0.key < $1.key }
+        if let found = named.first(where: { $0.value.presence == .there }) { return (found.key, true) }
+        return named.first { $0.value.presence == .unknown || conditional != nil }.map { ($0.key, false) }
     }
     /// What to do when the folder that Flight Deck passes hooks on to is gone. Not "set core.hooksPath":
     /// that would take the guard out.
@@ -191,6 +216,11 @@ public struct HookPlan: Equatable, Sendable {
     }
 
     public static func make(_ facts: HookFacts, mode: HookMode, knownRunners: Set<String> = RetiredHooks.knownRunners) -> HookPlan {
+        if mode == .upkeep, let (folder, isThere) = facts.elsewhere {
+            let why = isThere ? "it still runs the hooks in \(folder), and git's hooks folder is now \(facts.passThrough)"
+                : "its scripts name \(folder), which cannot be read now"
+            return HookPlan(steps: [.leave(facts.dispatcherDir, why: why)], facts: facts)
+        }
         var p = Planner(facts, knownRunners, retiring: mode != .install)
         if mode == .remove {
             p.remove()
@@ -246,6 +276,11 @@ struct Planner {
     /// Why nothing may be installed.
     var refusal: HookError? {
         if let problem = f.problem { return problem }
+        // A core.hooksPath in the repository's own config goes before it, in every checkout.
+        if !inPlace, let conditional = f.conditional {
+            return .failed("\(conditional.sentence). Flight Deck's would replace it there, and those hooks would stop. "
+                + (conditional.isSure ? "Take it out of that file, then try again." : "Put that right, then try again."))
+        }
         // Pointing git at that folder would turn this hook on, and the repository's own off.
         if !inPlace, !f.ours, let hook = foreign.first {
             return .failed("\(f.dispatcherDir.appendingPathComponent(hook).path) is not Flight Deck's. Move it away, then try again.")

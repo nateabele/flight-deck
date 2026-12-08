@@ -581,21 +581,6 @@ final class CutoverPlanTests: XCTestCase {
         try assertScanned(rig)
     }
 
-    /// It is still there, and other hooks are where git is told to look now.
-    func testAnotherSharedHooksFolderIsFollowed() throws {
-        let (rig, _) = try sharing(), new = rig.root.appendingPathComponent("new shared")
-        try r(new, HookRig.log("other"))
-        try rig.git("config", "--global", "core.hooksPath", new.path)
-        let plan = try cutover(rig)
-        XCTAssertNil(plan.plan.refusal)
-        XCTAssertTrue(plan.lines.contains { $0.hasPrefix("  pre-commit: secret scan (gitleaks), ") }, "it says that it will stop: \(plan.lines)")
-        XCTAssertTrue(plan.lines.contains("Will stop running:"), "\(plan.lines)")
-        _ = try rig.hooks().apply(plan.plan, backup: rig.backup)
-        rig.clearLog()
-        XCTAssertEqual(try rig.commit().status, 0)
-        XCTAssertEqual(rig.log, ["other"])
-    }
-
     func testASharedHooksFolderThatIsGoneIsWarnedOf() throws {
         let (rig, shared) = try sharing()
         try FileManager.default.moveItem(at: shared, to: rig.root.appendingPathComponent("away"))
