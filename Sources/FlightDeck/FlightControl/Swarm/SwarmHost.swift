@@ -9,6 +9,10 @@ protocol SwarmHost: AnyObject {
     func isAgentIdle(_ id: UUID) -> Bool
     /// The tab's agent is mid-turn, or has subagents or background work running.
     func isAgentWorking(_ id: UUID) -> Bool
+    /// The tab's agent process is known to have ended. False when that cannot be told.
+    func agentProcessEnded(_ id: UUID) -> Bool
+    /// A prompt can get to the tab without lighting the display: it is awake, or can be woken.
+    func canReach(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
     func lastActiveAt(for id: UUID) -> Date?
     /// Every tab in `project` (a standardized path) that booted an Agent Mail identity.
@@ -22,6 +26,13 @@ extension SessionStore: SwarmHost {
         guard let status = status(for: id) else { return false }
         return status.activity == .busy || status.subagentCount > 0 || backgroundWorkSessions.contains(id)
     }
+
+    /// Nothing here can tell yet: a missing status may be a lost reading of a live agent. Phase 2's
+    /// Task 12 supplies a real check of the process.
+    func agentProcessEnded(_ id: UUID) -> Bool { false }
+
+    /// A frozen tab's terminal is built again when it wakes, which needs a display that is on.
+    func canReach(_ id: UUID) -> Bool { !sleepController.asleep.contains(id) || canCreateTerminal }
 
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
         let key = FlywheelObserveService.key(project)

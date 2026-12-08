@@ -329,11 +329,16 @@ final class SwarmReconciler {
             pause = .none
         }
         let handingOff = { (task: String) in service?.isHandingOff(project: project, task: task) ?? false }
-        var active = Set<String>(), stalled = Set<String>()
+        var active = Set<String>(), stalled = Set<String>(), quiet = Set<String>()
         for agent in live?.agents ?? [] where agent.state == .working {
             guard let task = agent.task else { continue }
-            let health = service?.leaseHealth?(agent.session) ?? .live
-            if health == .live { active.insert(task) } else if !handingOff(task) { stalled.insert(task) }
+            switch service?.leaseHealth?(agent.session) ?? .live {
+            case .live: active.insert(task)
+            case .stalled(_, let alerts) where !handingOff(task):
+                stalled.insert(task)
+                if !alerts { quiet.insert(task) }
+            case .stalled: break
+            }
         }
         active.formUnion(holders.claimed.intersection(members))
         // A member another swarm's agent works on (a Run Ready Tasks swarm that claimed it before
@@ -344,7 +349,7 @@ final class SwarmReconciler {
                at.timeIntervalSince(since) >= HonestStateTiming.idleHolderAfter { stalled.insert(task) }
         }
         let starting = Set(members.filter { plan.why[$0] == .starting })
-        return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled,
+        return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled, quiet: quiet,
                                runnable: plan.waitingOn[intake] == nil, unstaffedSince: timers.unstaffedSince[intake],
                                waitingSince: timers.waitingSince[intake])
     }

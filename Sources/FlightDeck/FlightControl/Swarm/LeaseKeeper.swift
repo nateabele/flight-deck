@@ -5,9 +5,11 @@ import OSLog
 
 /// What is kept for one claim: the counts, and whether its stall is showing and was alerted.
 struct LeaseEntry: Codable, Equatable {
+    struct Stall: Codable, Equatable { var why: String; var alerts: Bool }
+
     var state: LeaseState
     /// Why the agent shows Stalled; nil while it does not.
-    var stalled: String?
+    var stall: Stall?
     /// The person was told about this stall. Cleared when the stall ends, so the next one alerts.
     var alerted = false
 
@@ -72,7 +74,8 @@ final class LeaseStore {
 /// Stalled and alerts once, and at last returns its task. Because this takes work from an agent,
 /// a reading that may be wrong changes nothing:
 /// - nothing is counted for `warmUp` after launch, and one step counts at most a minute, so a
-///   relaunch or a sleeping Mac expires nobody;
+///   relaunch, a sleeping Mac or a clock that jumps expires nobody;
+/// - silence takes a task only well after a nudge that was really typed at the agent;
 /// - the grace of a closed tab or an ended process neither alerts nor shows Stalled;
 /// - the lease is read again just before its task is returned (`isDue`).
 @MainActor
@@ -80,6 +83,9 @@ final class LeaseKeeper {
     static let period: TimeInterval = 20
     static let warmUp: TimeInterval = 120
     static let saveEvery: TimeInterval = 60
+    /// How long a nudge may wait to be typed while the display is asleep. The tab it waits for can
+    /// freeze meanwhile, and waking that tab would light the display.
+    static let displayAsleepWait: TimeInterval = 5
 
     /// One agent's hold on one task.
     struct Leased: Equatable { var session: UUID; var swarm: UUID; var project: String; var task: String; var agentName: String }
@@ -87,26 +93,36 @@ final class LeaseKeeper {
     struct Inputs {
         var leased: () -> [Leased]
         var reading: (Leased) -> LeaseReading
-        var nudge: (Leased) -> Void
+        /// Queues the nudge at the agent's prompt; its token, or nil when the tab did not take it.
+        var nudge: (Leased) -> UUID?
+        /// Whether the tab's prompt with that token still waits to be typed.
+        var isQueued: (_ session: UUID, _ token: UUID) -> Bool = { _, _ in false }
+        var withdraw: (_ session: UUID, _ token: UUID) -> Void = { _, _ in }
+        var displayAsleep: () -> Bool = { false }
         /// The reason, in words for the person reading it.
         var alert: (Leased, String) -> Void
         var reclaim: (Leased, String) async -> Void
     }
 
+    /// A nudge that waits to be typed. Nothing is counted for it until it has been.
+    private struct Nudge { let lease: Leased; let token: UUID; let at: Date }
+
     private let inputs: Inputs
     private let store: LeaseStore
     private let now: () -> Date
-    private let startedAt: Date
     private var entries: [UUID: LeaseEntry]
     private var saved: [UUID: LeaseEntry]
     private var verdicts: [UUID: LeaseVerdict] = [:]
+    private var nudges: [UUID: Nudge] = [:]
+    /// Tasks being returned, each on its own, so one br that hangs holds up nobody else's lease.
+    private var reclaims: [UUID: Task<Void, Never>] = [:]
     private var lastTick: Date?
     private var lastSave = Date.distantPast
-    private var isTicking = false
+    /// Seconds counted in this run, for the warm-up.
+    private var ran: TimeInterval = 0
 
     init(inputs: Inputs, store: LeaseStore, clock: WatchClock?, now: @escaping () -> Date = Date.init) {
         self.inputs = inputs; self.store = store; self.now = now
-        startedAt = now()
         entries = store.load()
         saved = entries
         clock?.add(self) { [weak self] in self?.clockTick() }
@@ -123,62 +139,117 @@ final class LeaseKeeper {
     }
 
     func clockTick() {
+        checkNudges()
         // A clock set back must not stop the ticks until it catches up.
         if let lastTick, (0..<Self.period).contains(now().timeIntervalSince(lastTick)) { return }
-        guard !isTicking else { return }
-        Task { [weak self] in await self?.tick() }
+        tick()
     }
 
-    /// One look at every lease. Never re-entered: a tick still returning a task is not overlapped.
-    func tick() async {
-        guard !isTicking else { return }
-        isTicking = true
-        defer { isTicking = false }
+    /// One look at every lease.
+    func tick() {
+        checkNudges()
         let at = now()
-        let elapsed = lastTick.map { at.timeIntervalSince($0) } ?? 0
+        let elapsed = min(max(lastTick.map { at.timeIntervalSince($0) } ?? 0, 0), AgentLeasePolicy.maxStep)
         lastTick = at
-        // Read in the warm-up too: a reading is what notes that an agent's process was seen alive.
+        let before = ran
+        ran += elapsed
+        // Read in the warm-up too: asking is what notes an agent's activity, and what has a relaunch
+        // read the block its agent last declared, before anything is counted against it.
         let readings = inputs.leased().map { ($0, inputs.reading($0)) }
-        let warmedUp = at.timeIntervalSince(startedAt) - Self.warmUp
-        guard warmedUp >= 0 else { return }
+        guard ran >= Self.warmUp else { return }
 
         var next: [UUID: LeaseEntry] = [:]
         var nextVerdicts: [UUID: LeaseVerdict] = [:]
-        var nudges: [Leased] = [], alerts: [(Leased, String)] = [], due: [(Leased, String)] = []
+        var silent: [Leased] = [], alerts: [(Leased, String)] = [], due: [(Leased, String)] = []
         for (lease, reading) in readings where next[lease.session] == nil {
             var entry = entries[lease.session].flatMap { $0.state.task == lease.task ? $0 : nil } ?? LeaseEntry(task: lease.task)
-            let verdict = AgentLeasePolicy.step(&entry.state, reading, elapsed: min(elapsed, warmedUp))
+            let verdict = AgentLeasePolicy.step(&entry.state, reading, elapsed: ran - max(before, Self.warmUp))
+            func alertOnce(_ why: String) {
+                guard !entry.alerted else { return }
+                alerts.append((lease, why))
+                entry.alerted = true
+            }
             switch verdict {
-            case .live, .nudge:
-                entry.stalled = nil
+            case .live:
+                entry.stall = nil
                 entry.alerted = false
-                if verdict == .nudge { nudges.append(lease) }
-            case .stalled(let why):
-                // Still in the grace of a closed tab or an ended process: one bad reading must not
-                // reach the person, and a stalled agent puts its intake in their attention.
-                guard entry.state.gone == 0 else { break }
-                entry.stalled = why
-                if !entry.alerted { alerts.append((lease, why)); entry.alerted = true }
+            case .grace:
+                // One bad reading must not reach the person, and a stalled agent puts its intake in
+                // their attention. Whatever showed before still shows.
+                break
+            case .stalled(let why, let alert):
+                entry.stall = LeaseEntry.Stall(why: why, alerts: alert)
+                if alert { alertOnce(why) }
             case .reclaim(let why):
-                entry.stalled = why
+                entry.stall = LeaseEntry.Stall(why: why, alerts: true)
                 // A closed tab was closed by the person.
-                if !entry.alerted, reading.tabExists { alerts.append((lease, why)); entry.alerted = true }
+                if reading.tabExists { alertOnce(why) }
                 due.append((lease, why))
             }
+            if AgentLeasePolicy.nudgeDue(entry.state, reading) { silent.append(lease) }
             next[lease.session] = entry
             nextVerdicts[lease.session] = verdict
         }
         entries = next
-        // Saved before anything is sent, so a crash does not send it again.
-        if nextVerdicts != verdicts || (entries != saved && abs(at.timeIntervalSince(lastSave)) >= Self.saveEvery) {
-            store.save(entries)
-            saved = entries
-            lastSave = at
-        }
+        // Saved before anyone is told, so a crash does not tell them again.
+        if nextVerdicts != verdicts || (entries != saved && abs(at.timeIntervalSince(lastSave)) >= Self.saveEvery) { save() }
         verdicts = nextVerdicts
-        nudges.forEach(inputs.nudge)
+
+        // An agent that wrote something is not quiet any more, even if it was never seen working.
+        let quiet = Set(silent.map(\.session))
+        for session in nudges.keys where !quiet.contains(session) { withdrawNudge(session) }
+        for lease in silent where nudges[lease.session] == nil {
+            guard let token = inputs.nudge(lease) else { continue }
+            nudges[lease.session] = Nudge(lease: lease, token: token, at: at)
+        }
+        checkNudges()
         alerts.forEach { inputs.alert($0.0, $0.1) }
-        for (lease, why) in due where isDue(lease) { await inputs.reclaim(lease, why) }
+        for (lease, why) in due where reclaims[lease.session] == nil { startReclaim(lease, why) }
+    }
+
+    /// Looks at every nudge that waits to be typed: counts one that was, and takes back one its agent
+    /// should not get any more. `started` has just begun a turn.
+    func checkNudges(started: UUID? = nil) {
+        guard !nudges.isEmpty else { return }
+        let leased = inputs.leased()
+        for (session, nudge) in nudges {
+            let held = leased.contains(nudge.lease)
+            let age = now().timeIntervalSince(nudge.at)
+            if inputs.isQueued(session, nudge.token) {
+                let wanted = held && session != started && inputs.reading(nudge.lease).takesNudge
+                if !wanted || (inputs.displayAsleep() && age >= Self.displayAsleepWait) { withdrawNudge(session) }
+            } else {
+                nudges[session] = nil
+                // It left the queue, so it was typed, unless the queue gave up on it or lost its tab.
+                guard held, age < SessionStore.phonePromptWindow, inputs.reading(nudge.lease).tabExists,
+                      entries[session]?.state.task == nudge.lease.task else { continue }
+                entries[session].map { var entry = $0; AgentLeasePolicy.nudgeDelivered(&entry.state); entries[session] = entry }
+                save()
+            }
+        }
+    }
+
+    private func withdrawNudge(_ session: UUID) {
+        guard let nudge = nudges.removeValue(forKey: session) else { return }
+        inputs.withdraw(session, nudge.token)
+    }
+
+    private func startReclaim(_ lease: Leased, _ why: String) {
+        reclaims[lease.session] = Task { [weak self] in
+            if let self, self.isDue(lease) { await self.inputs.reclaim(lease, why) }
+            self?.reclaims[lease.session] = nil
+        }
+    }
+
+    /// Waits for every task being returned.
+    func settle() async {
+        while let next = reclaims.values.first { await next.value }
+    }
+
+    private func save() {
+        store.save(entries)
+        saved = entries
+        lastSave = now()
     }
 
     /// Whether the agent, read again now, would still lose this task. Asked after every wait on the
@@ -191,7 +262,7 @@ final class LeaseKeeper {
 
     /// Live when the session holds no lease.
     func health(_ session: UUID) -> HolderHealth {
-        entries[session]?.stalled.map(HolderHealth.stalled) ?? .live
+        entries[session]?.stall.map { .stalled($0.why, alerts: $0.alerts) } ?? .live
     }
 }
 
@@ -205,7 +276,18 @@ extension LeaseKeeper {
             inputs: Inputs(
                 leased: { reader.leased() },
                 reading: { reader.reading($0) },
-                nudge: { [weak swarm] lease in _ = swarm?.sendText(nudgeText(task: lease.task), lease.session) },
+                nudge: { [weak store] lease in
+                    // Typing at a frozen tab wakes it, so one that cannot be woken is left alone.
+                    guard let store, store.canReach(lease.session) else { return nil }
+                    let token = UUID()
+                    switch store.submitPrompt(nudgeText(task: lease.task), token: token, to: lease.session) {
+                    case .sent, .queued, .duplicate: return token
+                    case .rejected, .unknownSession, .unsupportedAgent, .notRunning: return nil
+                    }
+                },
+                isQueued: { [weak store] session, token in store?.isPromptQueued(token, for: session) ?? false },
+                withdraw: { [weak store] session, token in store?.withdrawQueuedPrompt(token, from: session) },
+                displayAsleep: { [weak store] in store?.canCreateTerminal == false },
                 alert: { [weak store] lease, why in
                     store?.notifier?.notify(sessionID: lease.session, title: "\(lease.agentName) stopped making progress",
                                             subtitle: URL(fileURLWithPath: lease.project).lastPathComponent,
@@ -217,6 +299,12 @@ extension LeaseKeeper {
                 }),
             store: LeaseStore(root: swarm.store.root), clock: clock, now: now)
         keeper = built
+        // At once, not at the next tick: a waiting nudge can be typed in the moment after either.
+        swarm.onAgentBusy = { [weak built] session in
+            reader.sawActivity(session)
+            built?.checkNudges(started: session)
+        }
+        swarm.onRecordsChanged = { [weak built] in built?.checkNudges() }
         return built
     }
 
@@ -233,16 +321,21 @@ final class LeaseReader {
 
     private weak var swarm: SwarmService?
     private weak var store: SessionStore?
+    private weak var host: SwarmHost?
     private let usage: UsageService
     private let now: () -> Date
-    /// Tabs that had a status in this run of the app.
-    private var seenAlive: Set<UUID> = []
-    /// Tab → when its account's limit stops exempting it; kept for as long as the limit shows.
-    private var limitedUntil: [UUID: Date] = [:]
+    /// Tabs seen doing something in this run of the app.
+    private var active: Set<UUID> = []
+    /// Tab → when its account's limit resets, or stops counting if nobody said when it resets; kept
+    /// for as long as the limit shows.
+    private var limits: [UUID: (until: Date, known: Bool)] = [:]
 
-    init(swarm: SwarmService, store: SessionStore, usage: UsageService, now: @escaping () -> Date) {
-        self.swarm = swarm; self.store = store; self.usage = usage; self.now = now
+    /// `host` is the store unless a test stands in for it.
+    init(swarm: SwarmService, store: SessionStore, host: SwarmHost? = nil, usage: UsageService, now: @escaping () -> Date) {
+        self.swarm = swarm; self.store = store; self.host = host ?? store; self.usage = usage; self.now = now
     }
+
+    func sawActivity(_ session: UUID) { active.insert(session) }
 
     func leased() -> [LeaseKeeper.Leased] {
         guard let swarm else { return [] }
@@ -254,42 +347,56 @@ final class LeaseReader {
     }
 
     func reading(_ lease: LeaseKeeper.Leased) -> LeaseReading {
-        guard let swarm, let store else {
+        guard let swarm, let store, let host else {
             return LeaseReading(tabExists: true, processDead: false, working: false, atDialog: false, exempt: true, transcriptAt: nil)
         }
         let id = lease.session
         let status = store.status(for: id)
-        if status != nil { seenAlive.insert(id) }
+        switch status?.activity {
+        case .busy?, .waiting?: active.insert(id)
+        case .idle?: break
+        case nil: active.remove(id)
+        }
         let exists = store.sessionExists(id)
-        // Only claude's status goes away with its process, and after a relaunch one not seen yet
-        // may still be starting.
-        let dead = exists && status == nil && store.session(for: id)?.agent == .claude && seenAlive.contains(id)
-        let transcriptAt = swarm.transcriptURL(id).flatMap(Self.modified)
-        // A tab that shows neither a status nor a transcript says nothing about its agent.
-        let blind = exists && !dead && status == nil && transcriptAt == nil
-        let limited = isLimited(lease)
-        let exempt = blind || limited || swarm.signals[id]?.blocked != nil
-            || swarm.isHandingOff(project: lease.project, task: lease.task)
-        return LeaseReading(tabExists: exists, processDead: dead, working: store.isAgentWorking(id),
-                            atDialog: status?.activity == .waiting, exempt: exempt, transcriptAt: transcriptAt)
+        // With no status nothing is known. And an agent that reports only its turns (codex) is taken
+        // for idle when the app starts, whatever it is doing, until it is seen to do something.
+        let known = status != nil && (store.session(for: id)?.agent.hasStatusRegistry == true || active.contains(id))
+        let limit = limited(lease)
+        return LeaseReading(tabExists: exists, processDead: exists && status == nil && host.agentProcessEnded(id),
+                            working: store.isAgentWorking(id), atDialog: status?.activity == .waiting,
+                            exempt: swarm.signals[id]?.blocked != nil || swarm.isHandingOff(project: lease.project, task: lease.task),
+                            transcriptAt: swarm.transcriptURL(id).flatMap(Self.modified),
+                            reachable: known && host.canReach(id), limited: limit,
+                            failing: store.apiErrors[id].map { !Self.isRateLimit($0) } ?? false)
     }
 
-    /// The tab stopped on a rate limit, or its account is over its hard limit, and the limit has
-    /// not reset yet.
-    private func isLimited(_ lease: LeaseKeeper.Leased) -> Bool {
+    /// Why the agent has no usage left: its tab stopped on a rate limit, or its account is over its
+    /// hard limit, and the limit has not reset yet.
+    private func limited(_ lease: LeaseKeeper.Leased) -> String? {
         let id = lease.session
         let account = store?.session(for: id)?.accountID ?? swarm?.record(id: lease.swarm)?.agent(id)?.lease?.account.id
-        let error = store?.apiErrors[id]
-        let refused = error.map { RateLimitClassifier.isRateLimit(status: $0.status, kind: $0.kind) } ?? false
+        let refused = store?.apiErrors[id].map(Self.isRateLimit) ?? false
         guard refused || account.map(usage.isOverHard(account:)) ?? false else {
-            limitedUntil[id] = nil
-            return false
+            limits[id] = nil
+            return nil
         }
         let at = now()
-        var until = limitedUntil[id] ?? at.addingTimeInterval(Self.limitBackoff)
-        if let reset = account.flatMap(resetsAt), reset > at { until = reset }
-        limitedUntil[id] = until
-        return at < until
+        var limit = limits[id] ?? (at.addingTimeInterval(Self.limitBackoff), false)
+        if let reset = account.flatMap(resetsAt), reset > at { limit = (reset, true) }
+        limits[id] = limit
+        guard at < limit.until else { return nil }
+        return limit.known ? "out of usage until \(Self.clock(limit.until, now: at))" : "out of usage"
+    }
+
+    private static func isRateLimit(_ error: SessionAPIError) -> Bool {
+        RateLimitClassifier.isRateLimit(status: error.status, kind: error.kind)
+    }
+
+    /// "3:40 PM", with the day when it is not today.
+    static func clock(_ date: Date, now: Date) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.formatted(.dateTime.hour().minute())
+            : date.formatted(.dateTime.weekday().month().day().hour().minute())
     }
 
     /// When the account's limit resets, if the vendor said. A refusal that named no time only has

@@ -62,6 +62,10 @@ final class SwarmService: ObservableObject {
     /// How the agent's lease last read it (`LeaseKeeper`); nil, and an agent with no lease, is live.
     /// Set by `FlightControlComposition`.
     var leaseHealth: ((UUID) -> HolderHealth)?
+    /// The tab's agent started a turn, and a record changed: each is when a nudge that still waits to
+    /// be typed must be taken back. Set by `LeaseKeeper.live`.
+    var onAgentBusy: ((UUID) -> Void)?
+    var onRecordsChanged: (() -> Void)?
     /// Project key → tasks a hand-off is moving between agents right now. Between the old claim
     /// going back to open and the new one landing br reads such a task as open; the controllers
     /// must neither reset its old agent for that nor claim it for anyone else.
@@ -531,6 +535,7 @@ final class SwarmService: ObservableObject {
 
     private func publish() {
         revision += 1
+        onRecordsChanged?()
         onChange?()
     }
 }
@@ -545,6 +550,8 @@ private final class WeakSwarmHost: SwarmHost {
     func sessionExists(_ id: UUID) -> Bool { host?.sessionExists(id) ?? false }
     func isAgentIdle(_ id: UUID) -> Bool { host?.isAgentIdle(id) ?? false }
     func isAgentWorking(_ id: UUID) -> Bool { host?.isAgentWorking(id) ?? false }
+    func agentProcessEnded(_ id: UUID) -> Bool { host?.agentProcessEnded(id) ?? false }
+    func canReach(_ id: UUID) -> Bool { host?.canReach(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
@@ -586,6 +593,7 @@ extension SwarmService {
     /// is cleared as it goes, and the block stays, so a release that fails leaves the card.
     func agentActivityChanged(_ session: UUID, busy: Bool) {
         if busy {
+            onAgentBusy?(session)
             blockEpoch[session, default: 0] += 1
             seeded.insert(session)
             if signals[session]?.blocked != nil { clearBlock(session) }

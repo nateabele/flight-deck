@@ -14,6 +14,12 @@ final class LeaseKeeperTests: XCTestCase {
         var leases: [LeaseKeeper.Leased] = []
         var readings: [UUID: LeaseReading] = [:]
         var nudged: [String] = []
+        /// Whether the tab takes a nudge, and whether one it took waits to be typed.
+        var takesNudges = true
+        var holdsNudges = false
+        var queued: Set<UUID> = []
+        var withdrawn = 0
+        var displayAsleep = false
         var alerted: [String] = []
         var reclaimed: [String] = []
         /// Runs inside `reclaim`.
@@ -34,7 +40,16 @@ final class LeaseKeeperTests: XCTestCase {
             LeaseKeeper(
                 inputs: .init(leased: { [unowned self] in self.leases },
                               reading: { [unowned self] in self.readings[$0.session] ?? Rig.silent },
-                              nudge: { [unowned self] in self.nudged.append($0.task) },
+                              nudge: { [unowned self] in
+                                  self.nudged.append($0.task)
+                                  guard self.takesNudges else { return nil }
+                                  let token = UUID()
+                                  if self.holdsNudges { self.queued.insert(token) }
+                                  return token
+                              },
+                              isQueued: { [unowned self] _, token in self.queued.contains(token) },
+                              withdraw: { [unowned self] _, token in self.withdrawn += 1; self.queued.remove(token) },
+                              displayAsleep: { [unowned self] in self.displayAsleep },
                               alert: { [unowned self] lease, why in self.alerted.append("\(lease.agentName): \(why)") },
                               reclaim: { [unowned self] lease, why in
                                   self.reclaimed.append("\(lease.task): \(why)")
@@ -48,14 +63,15 @@ final class LeaseKeeperTests: XCTestCase {
         func run(_ keeper: LeaseKeeper, _ seconds: TimeInterval) async {
             for _ in 0..<Int(seconds / LeaseKeeper.period) {
                 now += LeaseKeeper.period
-                await keeper.tick()
+                keeper.tick()
+                await keeper.settle()
             }
         }
 
         /// A keeper past its warm-up.
         func warm() async -> LeaseKeeper {
             let made = keeper()
-            await made.tick()
+            made.tick()
             await run(made, LeaseKeeper.warmUp)
             return made
         }
@@ -83,7 +99,7 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertEqual(r.alerted, [])
         await r.run(k, 20)
         XCTAssertEqual(r.alerted, ["BlueLake: silent for 30 minutes"])
-        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes"))
+        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes", alerts: true))
         await r.run(k, 1_780)
         XCTAssertEqual(r.reclaimed, [])
         await r.run(k, 20)
@@ -132,24 +148,23 @@ final class LeaseKeeperTests: XCTestCase {
     }
 
     /// The keeper ticks on the app's clock, at most every 20 seconds.
-    func testTheClockTicksEvery20Seconds() async {
+    func testTheClockTicksEvery20Seconds() {
         let r = Rig()
         var reads = 0
-        let k = LeaseKeeper(inputs: .init(leased: { reads += 1; return [] }, reading: { _ in Rig.silent }, nudge: { _ in },
+        let k = LeaseKeeper(inputs: .init(leased: { reads += 1; return [] }, reading: { _ in Rig.silent }, nudge: { _ in nil },
                                           alert: { _, _ in }, reclaim: { _, _ in }),
                             store: r.store, clock: nil, now: { r.now })
-        func beat(after seconds: TimeInterval) async {
+        func beat(after seconds: TimeInterval) {
             r.now += seconds
             k.clockTick()
-            for _ in 0..<5 { await Task.yield() }
         }
-        await beat(after: 0)
+        beat(after: 0)
         XCTAssertEqual(reads, 1)
-        await beat(after: 19)
+        beat(after: 19)
         XCTAssertEqual(reads, 1)
-        await beat(after: 1)
+        beat(after: 1)
         XCTAssertEqual(reads, 2)
-        await beat(after: -3_600)
+        beat(after: -3_600)
         XCTAssertEqual(reads, 3, "a clock set back does not stop it")
     }
 
@@ -160,15 +175,18 @@ final class LeaseKeeperTests: XCTestCase {
         let lease = r.lease()
         var entry = LeaseEntry(task: "t1")
         entry.state.silent = 3_500
-        entry.stalled = "silent for 30 minutes"
+        entry.state.nudged = true
+        entry.state.nudges = 1
+        entry.state.sinceNudge = 2_600
+        entry.stall = .init(why: "silent for 30 minutes", alerts: true)
         entry.alerted = true
         r.store.save([lease.session: entry])
 
         // A relaunch eight hours later.
         r.now += 8 * 3_600
         var k = r.keeper()
-        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes"), "a relaunch does not hide the stall")
-        await k.tick()
+        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes", alerts: true), "a relaunch does not hide the stall")
+        k.tick()
         await r.run(k, 120)
         XCTAssertTrue(r.quiet, "nothing is counted in the warm-up, and the stall was already alerted")
         await r.run(k, 80)
@@ -181,10 +199,11 @@ final class LeaseKeeperTests: XCTestCase {
         r.leases = [lease]
         r.store.save([lease.session: entry])
         k = r.keeper()
-        await k.tick()
+        k.tick()
         await r.run(k, 120)
         r.now += 8 * 3_600
-        await k.tick()
+        k.tick()
+        await k.settle()
         XCTAssertEqual(r.reclaimed, [], "the gap counts one minute")
         await r.run(k, 20)
         XCTAssertEqual(r.reclaimed, [])
@@ -209,6 +228,21 @@ final class LeaseKeeperTests: XCTestCase {
         await r.run(k, 60)
         XCTAssertEqual(r.store.load()[lease.session]?.state.silent, counted + 60, "the silence goes on")
         XCTAssertEqual(r.alerted.count, 1, "one stall, one alert, whatever the relaunches")
+    }
+
+    /// What an agent said it is blocked on is read from its transcript when a reading asks.
+    func testTheWarmUpReadsButCountsNothing() async {
+        let r = Rig()
+        let lease = r.lease()
+        var reads = 0
+        let k = LeaseKeeper(inputs: .init(leased: { r.leases }, reading: { _ in reads += 1; return Rig.silent }, nudge: { _ in nil },
+                                          alert: { _, _ in }, reclaim: { _, _ in }),
+                            store: r.store, clock: nil, now: { r.now })
+        k.tick()
+        XCTAssertEqual(reads, 1)
+        await r.run(k, 100)
+        XCTAssertEqual(reads, 6)
+        XCTAssertNil(r.store.load()[lease.session])
     }
 
     func testTranscriptGrowthWhileTheAppWasDownIsOutput() async {
@@ -263,7 +297,7 @@ final class LeaseKeeperTests: XCTestCase {
         await r.run(k, 1_800)
         r.readings[lease.session] = Rig.dead
         await r.run(k, 20)
-        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes"))
+        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes", alerts: true))
         r.readings[lease.session] = Rig.silent
         await r.run(k, 20)
         XCTAssertEqual(r.alerted.count, 1)
@@ -293,6 +327,207 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertEqual(r.reclaimed, [])
         await r.run(k, 20)
         XCTAssertEqual(r.reclaimed.count, 1)
+    }
+
+    // MARK: The nudge (R1, I1, I2)
+
+    /// A nudge the tab did not take costs nothing and proves nothing.
+    func testARefusedNudgeIsTriedAgainAndCountsForNothing() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.takesNudges = false
+        let k = await r.warm()
+        await r.run(k, 2 * 3_600)
+        XCTAssertGreaterThan(r.nudged.count, 100, "tried every tick")
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 0)
+        XCTAssertEqual(r.reclaimed, [])
+        XCTAssertEqual(r.alerted, ["BlueLake: silent for 30 minutes"], "it still shows")
+
+        r.takesNudges = true
+        await r.run(k, 20)
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 1)
+        await r.run(k, 2_680)
+        XCTAssertEqual(r.reclaimed, [])
+        await r.run(k, 20)
+        XCTAssertEqual(r.reclaimed, ["t1: silent for 60 minutes"], "45 minutes after the nudge it got")
+    }
+
+    func testAQueuedNudgeIsNotDelivered() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.holdsNudges = true
+        let k = await r.warm()
+        await r.run(k, 4_000)
+        XCTAssertEqual(r.nudged, ["t1"], "one waits; it is not sent twice")
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 0)
+        XCTAssertEqual(r.reclaimed, [])
+        // It was queued at 900. Typed now, within the queue's own patience of a fresh one:
+        r.queued = []
+        await r.run(k, 20)
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 0, "the queue drops a prompt after 15 minutes: this one was not typed")
+        XCTAssertEqual(r.nudged, ["t1", "t1"])
+        r.queued = []
+        k.clockTick()
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 1, "this one was, and the next beat saw it")
+    }
+
+    /// The agent has begun a turn: typed now, the nudge would land in the middle of it.
+    func testANudgeStillWaitingIsTakenBackWhenTheAgentStartsWorking() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.holdsNudges = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        XCTAssertEqual(r.queued.count, 1)
+        k.checkNudges(started: UUID())
+        XCTAssertEqual(r.queued.count, 1, "another tab")
+        k.checkNudges(started: lease.session)
+        XCTAssertEqual(r.queued.count, 0)
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges ?? 0, 0)
+
+        await r.run(k, 20)
+        XCTAssertEqual(r.queued.count, 1, "asked again")
+        r.readings[lease.session] = Rig.working
+        k.clockTick()
+        XCTAssertEqual(r.queued.count, 0, "seen on the next beat too")
+    }
+
+    func testANudgeStillWaitingIsTakenBackWhenTheClaimChangesOrEnds() async {
+        for ending in [0, 1] {
+            let r = Rig()
+            var lease = r.lease()
+            r.holdsNudges = true
+            let k = await r.warm()
+            await r.run(k, 900)
+            lease.task = "t2"
+            r.leases = ending == 0 ? [] : [lease]
+            k.checkNudges()
+            XCTAssertEqual(r.queued.count, 0)
+            XCTAssertEqual(r.withdrawn, 1)
+        }
+    }
+
+    /// It wrote something without ever being seen at work: it has not been quiet for 15 minutes.
+    func testANudgeStillWaitingIsTakenBackWhenTheAgentWritesSomething() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.holdsNudges = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        r.readings[lease.session]?.transcriptAt = r.now
+        await r.run(k, 20)
+        XCTAssertEqual(r.queued.count, 0)
+    }
+
+    /// A prompt that waits for a frozen tab wakes it, which lights the display.
+    func testANudgeDoesNotWaitWhileTheDisplayIsAsleep() async {
+        let r = Rig()
+        r.lease()
+        r.holdsNudges = true
+        r.displayAsleep = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        XCTAssertEqual(r.queued.count, 1, "it has a moment to be typed at a tab that is awake")
+        r.now += 4
+        k.clockTick()
+        XCTAssertEqual(r.queued.count, 1)
+        r.now += 1
+        k.clockTick()
+        XCTAssertEqual(r.queued.count, 0)
+    }
+
+    func testAnUnreachableAgentIsNotNudged() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.readings[lease.session]?.reachable = false
+        let k = await r.warm()
+        await r.run(k, 2 * 3_600)
+        XCTAssertEqual(r.nudged, [])
+        XCTAssertEqual(r.reclaimed, [])
+        XCTAssertEqual(k.health(lease.session), .stalled("silent for 30 minutes", alerts: true))
+    }
+
+    // MARK: Out of usage, or its requests failing (I5)
+
+    func testAnAgentOutOfUsageShowsStalledAndAlertsNobody() async {
+        let r = Rig()
+        let lease = r.lease()
+        let k = await r.warm()
+        r.readings[lease.session]?.limited = "out of usage until 3:40 PM"
+        await r.run(k, 20)
+        XCTAssertEqual(k.health(lease.session), .stalled("out of usage until 3:40 PM", alerts: false))
+        await r.run(k, 4 * 3_600)
+        XCTAssertTrue(r.quiet)
+    }
+
+    func testFailingRequestsAlertOnceAt30Minutes() async {
+        let r = Rig()
+        let lease = r.lease()
+        let k = await r.warm()
+        r.readings[lease.session]?.failing = true
+        await r.run(k, 580)
+        XCTAssertEqual(k.health(lease.session), .live)
+        await r.run(k, 20)
+        XCTAssertEqual(k.health(lease.session), .stalled("its requests keep failing", alerts: false))
+        XCTAssertTrue(r.quiet)
+        await r.run(k, 1_180)
+        XCTAssertTrue(r.quiet)
+        await r.run(k, 20)
+        XCTAssertEqual(r.alerted, ["BlueLake: its requests keep failing"])
+        XCTAssertEqual(k.health(lease.session), .stalled("its requests keep failing", alerts: true))
+        await r.run(k, 3 * 3_600)
+        XCTAssertEqual(r.alerted.count, 1)
+        XCTAssertEqual(r.nudged, [])
+        XCTAssertEqual(r.reclaimed, [])
+    }
+
+    // MARK: A clock set back (M1), and a br that hangs (M3)
+
+    func testAClockSetBackAlertsNobodyAndDoesNotRestartTheWarmUp() async {
+        let r = Rig()
+        let lease = r.lease()
+        let k = await r.warm()
+        r.now -= 3_600
+        r.readings[lease.session] = Rig.dead
+        k.tick()
+        XCTAssertTrue(r.quiet)
+        XCTAssertEqual(k.health(lease.session), .live)
+        r.readings[lease.session] = Rig.silent
+        await r.run(k, 1_800)
+        XCTAssertEqual(r.alerted.count, 1, "it went on counting at once")
+    }
+
+    func testAReclaimThatHangsHoldsUpNobodyElse() async {
+        let r = Rig()
+        let stuck = r.lease("t1")
+        let other = r.lease("t2", agent: "RedFox")
+        var release: CheckedContinuation<Void, Never>?
+        var asked: [String] = []
+        let k = LeaseKeeper(
+            inputs: .init(leased: { r.leases }, reading: { r.readings[$0.session] ?? Rig.silent }, nudge: { _ in UUID() },
+                          alert: { _, _ in },
+                          reclaim: { lease, _ in
+                              asked.append(lease.task)
+                              if lease == stuck { await withCheckedContinuation { release = $0 } }
+                              r.leases.removeAll { $0 == lease }
+                          }),
+            store: r.store, clock: nil, now: { r.now })
+        func run(_ seconds: TimeInterval) async {
+            for _ in 0..<Int(seconds / LeaseKeeper.period) {
+                r.now += LeaseKeeper.period
+                k.tick()
+                for _ in 0..<5 { await Task.yield() }
+            }
+        }
+        k.tick()
+        r.readings[other.session] = Rig.working
+        await run(LeaseKeeper.warmUp + 3_600)
+        XCTAssertEqual(asked, ["t1"])
+        r.readings[other.session] = Rig.silent
+        await run(3_600)
+        XCTAssertEqual(asked, ["t1", "t2"], "t2 went back, and t1 was not asked for twice")
+        release?.resume()
+        await k.settle()
     }
 
     // MARK: The file
@@ -354,22 +589,25 @@ final class LeaseKeeperTests: XCTestCase {
         return (rig, lease)
     }
 
-    private func makeReader(_ rig: L3IntegrationRig) -> LeaseReader {
-        LeaseReader(swarm: rig.swarm, store: rig.store, usage: rig.usage, now: { [clock = rig.clock] in clock.now })
+    private func makeReader(_ rig: L3IntegrationRig, host: SwarmHost? = nil) -> LeaseReader {
+        LeaseReader(swarm: rig.swarm, store: rig.store, host: host, usage: rig.usage, now: { [clock = rig.clock] in clock.now })
     }
 
-    func testAClaudeNeverSeenAliveIsNotDead() async throws {
+    /// A missing status alone may be a lost reading of a live agent.
+    func testOnlyAnEndedProcessIsDead() async throws {
         let (rig, lease) = try await launched()
+        let host = FakeSwarmHost(log: SwarmCallLog())
         let ref = SessionRef(id: lease.session, agentName: lease.agentName)
-        rig.clearStatus(ref)
-        let reader = makeReader(rig)
-        XCTAssertFalse(reader.reading(lease).processDead)
         rig.markIdle(ref)
+        let reader = makeReader(rig, host: host)
         XCTAssertFalse(reader.reading(lease).processDead)
         rig.clearStatus(ref)
-        XCTAssertTrue(reader.reading(lease).processDead, "seen alive, and now gone")
-        XCTAssertTrue(reader.reading(lease).tabExists)
-        XCTAssertFalse(makeReader(rig).reading(lease).processDead, "the next run of the app has not seen it")
+        XCTAssertFalse(reader.reading(lease).processDead, "seen alive, and its status is gone, but nothing says it ended")
+        host.ended = [lease.session]
+        XCTAssertTrue(reader.reading(lease).processDead)
+        rig.markIdle(ref)
+        XCTAssertFalse(reader.reading(lease).processDead, "it has a status")
+        XCTAssertFalse(rig.store.agentProcessEnded(lease.session), "the app cannot tell yet")
     }
 
     func testAReadingOfAWorkingAWaitingAndAnIdleAgent() async throws {
@@ -385,17 +623,57 @@ final class LeaseKeeperTests: XCTestCase {
                                                            exempt: false, transcriptAt: busy.transcriptAt))
     }
 
-    /// Neither a status nor a transcript: nothing is known, so nothing is held against it.
-    func testATabThatShowsNothingIsExempt() async throws {
+    /// No status is not idle: it is unknown, transcript or none.
+    func testATabWithNoStatusIsNotKnownToBeIdle() async throws {
         let (rig, lease) = try await launched()
-        rig.clearStatus(SessionRef(id: lease.session, agentName: lease.agentName))
+        let ref = SessionRef(id: lease.session, agentName: lease.agentName)
         let reader = makeReader(rig)
-        XCTAssertFalse(reader.reading(lease).exempt, "its transcript still tells")
+        rig.markIdle(ref)
+        XCTAssertTrue(reader.reading(lease).reachable)
+        rig.clearStatus(ref)
+        XCTAssertFalse(reader.reading(lease).reachable)
+        XCTAssertFalse(reader.reading(lease).exempt, "it can still show Stalled")
         rig.swarm.transcriptURL = { _ in nil }
-        XCTAssertTrue(reader.reading(lease).exempt)
+        XCTAssertFalse(reader.reading(lease).reachable)
     }
 
-    func testABlockedLimitedOrHandedOffAgentIsExempt() async throws {
+    /// An agent that reports only its turns is taken for idle when the app starts, whatever it is doing.
+    func testAnAgentThatReportsOnlyItsTurnsIsNotIdleUntilItIsSeenToDoSomething() async throws {
+        let (rig, held) = try await launched()
+        let tab = rig.store.newSession(in: rig.projectURL, agent: .grok)
+        var lease = held
+        lease.session = tab.id
+        rig.store.apply(.activity(.idle), to: tab.id)
+        let reader = makeReader(rig)
+        XCTAssertFalse(reader.reading(lease).reachable, "seeded, not seen")
+        rig.store.apply(.activity(.busy), to: tab.id)
+        _ = reader.reading(lease)
+        rig.store.apply(.activity(.idle), to: tab.id)
+        XCTAssertTrue(reader.reading(lease).reachable)
+
+        // A turn too short for a tick to see is noted as it starts.
+        let other = makeReader(rig)
+        XCTAssertFalse(other.reading(lease).reachable, "the next run of the app has seen nothing")
+        other.sawActivity(tab.id)
+        XCTAssertTrue(other.reading(lease).reachable)
+        // Its process ended, and its next status is another guess.
+        rig.store.apply(.lifecycle(.absent), to: tab.id)
+        XCTAssertFalse(other.reading(lease).reachable)
+        rig.store.apply(.activity(.idle), to: tab.id)
+        XCTAssertFalse(other.reading(lease).reachable)
+    }
+
+    func testAFrozenTabThatCannotBeWokenIsNotReachable() async throws {
+        let (rig, lease) = try await launched()
+        let host = FakeSwarmHost(log: SwarmCallLog())
+        rig.markIdle(SessionRef(id: lease.session, agentName: lease.agentName))
+        let reader = makeReader(rig, host: host)
+        XCTAssertTrue(reader.reading(lease).reachable)
+        host.unreachable = [lease.session]
+        XCTAssertFalse(reader.reading(lease).reachable)
+    }
+
+    func testABlockedOrHandedOffAgentIsExemptAndOneOverItsLimitIsLimited() async throws {
         let (rig, lease) = try await launched()
         rig.markIdle(SessionRef(id: lease.session, agentName: lease.agentName))
         let reader = makeReader(rig)
@@ -412,7 +690,8 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertFalse(reader.reading(lease).exempt)
 
         rig.feed(account: "Work", utilization: 0.99)
-        XCTAssertTrue(reader.reading(lease).exempt, "its account is over hard")
+        XCTAssertEqual(reader.reading(lease).limited, "out of usage", "its account is over hard, and nobody said until when")
+        XCTAssertFalse(reader.reading(lease).exempt)
     }
 
     /// With no reset time, a limit exempts for five hours from when it was first seen.
@@ -421,17 +700,20 @@ final class LeaseKeeperTests: XCTestCase {
         rig.markIdle(SessionRef(id: lease.session, agentName: lease.agentName))
         let reader = makeReader(rig)
         rig.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit")), to: lease.session)
-        XCTAssertTrue(reader.reading(lease).exempt)
+        XCTAssertNotNil(reader.reading(lease).limited)
         rig.clock.advance(5 * 3_600 - 1)
-        XCTAssertTrue(reader.reading(lease).exempt)
+        XCTAssertNotNil(reader.reading(lease).limited)
         rig.clock.advance(1)
-        XCTAssertFalse(reader.reading(lease).exempt)
+        XCTAssertNil(reader.reading(lease).limited)
         rig.store.apply(.apiError(nil), to: lease.session)
-        XCTAssertFalse(reader.reading(lease).exempt)
+        XCTAssertNil(reader.reading(lease).limited)
         rig.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit")), to: lease.session)
-        XCTAssertTrue(reader.reading(lease).exempt, "a new limit")
+        XCTAssertNotNil(reader.reading(lease).limited, "a new limit")
         rig.store.apply(.apiError(SessionAPIError(status: 529, kind: "overloaded")), to: lease.session)
-        XCTAssertFalse(reader.reading(lease).exempt, "not a rate limit")
+        XCTAssertNil(reader.reading(lease).limited, "not a rate limit")
+        XCTAssertTrue(reader.reading(lease).failing)
+        rig.store.apply(.apiError(nil), to: lease.session)
+        XCTAssertFalse(reader.reading(lease).failing)
     }
 
     func testARateLimitExemptsUntilItsAccountResets() async throws {
@@ -442,10 +724,13 @@ final class LeaseKeeperTests: XCTestCase {
         rig.usage.ledger.ingest(UsageReading(account: account, windows: [UsageWindow(name: "five_hour", utilization: 1, resetsAt: rig.now + 1_800)],
                                              readAt: rig.now, source: "test", hardRejection: true))
         rig.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit")), to: lease.session)
+        XCTAssertEqual(reader.reading(lease).limited, "out of usage until \(LeaseReader.clock(rig.now + 1_800, now: rig.now))")
+        XCTAssertFalse(reader.reading(lease).failing, "out of usage, not failing")
         rig.clock.advance(1_799)
-        XCTAssertTrue(reader.reading(lease).exempt)
+        XCTAssertNotNil(reader.reading(lease).limited)
         rig.clock.advance(1)
-        XCTAssertFalse(reader.reading(lease).exempt, "the error still shows, but the limit has reset")
+        XCTAssertNil(reader.reading(lease).limited, "the error still shows, but the limit has reset")
+        XCTAssertFalse(reader.reading(lease).failing, "so a nudge can start it again")
     }
 
     /// The ledger's 15-minute guess for a refusal that named no time is not a reset time.
@@ -456,9 +741,9 @@ final class LeaseKeeperTests: XCTestCase {
         let account = try XCTUnwrap(rig.swarm.record(id: lease.swarm)?.agent(lease.session)?.lease?.account)
         rig.usage.ledger.ingest(UsageReading(account: account, windows: [], readAt: rig.now, source: "test", hardRejection: true))
         rig.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit")), to: lease.session)
-        XCTAssertTrue(reader.reading(lease).exempt)
+        XCTAssertNotNil(reader.reading(lease).limited)
         rig.clock.advance(3_600)
-        XCTAssertTrue(reader.reading(lease).exempt)
+        XCTAssertNotNil(reader.reading(lease).limited)
     }
 
     // MARK: The whole app
@@ -470,19 +755,137 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertNotNil(rig.swarm.leaseHealth, "the composition builds the keeper")
         rig.markIdle(SessionRef(id: lease.session, agentName: lease.agentName))
         rig.brShows("fx-valid", status: "in_progress", assignee: lease.agentName)
-        var sent: [String] = []
-        rig.swarm.sendText = { text, _ in sent.append(text); return nil }
         let keeper = LeaseKeeper.live(swarm: rig.swarm, store: rig.store, usage: rig.usage, clock: nil, now: { [clock = rig.clock] in clock.now })
-        for _ in 0..<(6 + 179) { rig.clock.advance(20); await keeper.tick() }
-        XCTAssertEqual(sent, [LeaseKeeper.nudgeText(task: "fx-valid")])
-        XCTAssertEqual(sent.first, "Flight Deck: you hold task fx-valid and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close fx-valid`. If you are stuck, write one line that starts with BLOCKED:.")
+        for _ in 0..<(6 + 179) { rig.clock.advance(20); keeper.tick(); await keeper.settle() }
+        XCTAssertEqual(nudges(rig), [LeaseKeeper.nudgeText(task: "fx-valid")])
+        XCTAssertEqual(nudges(rig).first, "Flight Deck: you hold task fx-valid and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close fx-valid`. If you are stuck, write one line that starts with BLOCKED:.")
         XCTAssertEqual(rig.notifier.notes.filter { $0.session == lease.session }.map(\.title), ["\(lease.agentName) stopped making progress"])
         func returned() -> Bool { rig.runner.argv.contains { $0.starts(with: ["br", "update", "fx-valid", "--status", "open"]) } }
         XCTAssertFalse(returned())
-        rig.clock.advance(20); await keeper.tick()
-        rig.clock.advance(20); await keeper.tick()
+        rig.clock.advance(20); keeper.tick(); await keeper.settle()
+        rig.clock.advance(20); keeper.tick(); await keeper.settle()
         XCTAssertTrue(returned())
         XCTAssertEqual(rig.swarm.record(id: lease.swarm)?.agent(lease.session)?.state, .done)
         XCTAssertTrue(rig.store.sessionExists(lease.session))
+    }
+
+    private func nudges(_ rig: L3IntegrationRig) -> [String] { rig.spy.sent.filter { $0.hasPrefix("Flight Deck: you hold") } }
+
+    /// An idle agent whose screen cannot be read yet, so its nudge waits in the tab's queue.
+    private func waitingNudge() async throws -> (L3IntegrationRig, LeaseKeeper.Leased, LeaseKeeper) {
+        let (rig, lease) = try await launched()
+        rig.markIdle(SessionRef(id: lease.session, agentName: lease.agentName))
+        rig.spy.viewportIsReadable = false
+        let keeper = LeaseKeeper.live(swarm: rig.swarm, store: rig.store, usage: rig.usage, clock: nil, now: { [clock = rig.clock] in clock.now })
+        for _ in 0..<(7 + 45) { rig.clock.advance(20); keeper.tick() } // the first tick counts nothing
+        XCTAssertEqual(nudges(rig), [])
+        return (rig, lease, keeper)
+    }
+
+    private func readScreenAndFlush(_ rig: L3IntegrationRig) {
+        rig.spy.viewportIsReadable = true
+        rig.store.flushPromptQueueForTesting()
+    }
+
+    func testAWaitingNudgeIsTypedOnceItsTabTakesIt() async throws {
+        let (rig, lease, keeper) = try await waitingNudge()
+        let saved = { LeaseStore(root: rig.swarm.store.root).load()[lease.session]?.state.nudges }
+        XCTAssertEqual(saved(), 0)
+        readScreenAndFlush(rig)
+        XCTAssertEqual(nudges(rig).count, 1)
+        keeper.clockTick()
+        XCTAssertEqual(saved(), 1)
+    }
+
+    /// The turn starts and the queue flushes with no tick of the keeper's in between.
+    func testAWaitingNudgeNeverLandsInTheTurnThatJustStarted() async throws {
+        let (rig, lease, keeper) = try await waitingNudge()
+        rig.store.applyRegistryForTesting([lease.session: SessionStatus(activity: .busy)])
+        readScreenAndFlush(rig)
+        XCTAssertEqual(nudges(rig), [])
+        withExtendedLifetime(keeper) {}
+    }
+
+    func testAWaitingNudgeNeverNamesATaskTheAgentNoLongerHolds() async throws {
+        let (rig, lease, keeper) = try await waitingNudge()
+        XCTAssertTrue(rig.swarm.stop(swarm: lease.swarm))
+        readScreenAndFlush(rig)
+        XCTAssertEqual(nudges(rig), [])
+        withExtendedLifetime(keeper) {}
+    }
+
+    // MARK: A frozen tab (I1)
+
+    private final class Daemons: DaemonControlling {
+        var conted: [UUID] = []
+        func isLive(_ id: UUID) -> Bool { false }
+        func isLive(socketPath: String) -> Bool { false }
+        func daemonPID(_ id: UUID) -> pid_t? { 99_999_999 }
+        func daemonPID(socketPath: String) -> pid_t? { nil }
+        func terminate(_ id: UUID) {}
+        func terminate(socketPath: String) {}
+        func peerPID(socketPath: String) -> pid_t? { nil }
+        func terminate(pid: pid_t, socketPath: String) {}
+        func stop(_ id: UUID) {}
+        func cont(_ id: UUID) { conted.append(id) }
+    }
+    private final class Provider: SurfaceProvider {
+        func makeSurface(_ config: Ghostty.SurfaceConfiguration) -> Ghostty.SurfaceView? { nil }
+        func tick() {}
+        var defaultFontSize: Float { 12 }
+    }
+    private struct Reporter: AgentLaunchFailureReporting { func report(_ error: AgentLaunchError) {} }
+    /// A display that is asleep until the test lights it, and would light if anyone asked.
+    private final class Display: DisplayInspecting, DisplayWaking, @unchecked Sendable {
+        var isDrawable = true
+        var lit = 0
+        func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { light() }
+        func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { light() }
+        private func light() -> Bool { lit += 1; isDrawable = true; return true }
+    }
+
+    func testAFrozenTabIsWokenForItsNudgeButTheDisplayIsNeverLit() async throws {
+        let rig = try L3IntegrationRig.standard() // for its clock and usage
+        let root = rig.root.appendingPathComponent("frozen", isDirectory: true)
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.sleepIdleThresholdSeconds = 0
+        let daemons = Daemons(), provider = Provider(), display = Display(), spy = SpyInjector()
+        let store = SessionStore(provider: provider, persistence: nil, preferences: preferences, daemonControl: daemons)
+        store.sleepProbeQueue = nil
+        store.launchFailureReporter = Reporter()
+        store.statusRootOverride = root.appendingPathComponent("status")
+        store.hookEventDirectoryOverride = root.appendingPathComponent("hooks")
+        store.injectorOverride = spy
+        store.injectionSettle = { $0() }
+        store.display = display
+        store.displayWaker = display
+        let tab = store.newSession(in: rig.projectURL, agent: .claude)
+        store.selectedSessionID = store.newSession(in: rig.projectURL, agent: .claude).id
+        store.apply(.activity(.idle), to: tab.id)
+        let fakes = SwarmRig()
+        fakes.store.save([fakes.record(agents: [SwarmAgentRecord(session: tab.id, agentName: "BlueLake", block: SwarmFixtures.block(),
+                                                                lease: nil, task: "t1", state: .working, stateSince: SwarmFixtures.at)])])
+        let swarm = SwarmService(store: fakes.store, backend: fakes.backend, launcher: fakes.launcher, spawner: nil, host: store,
+                                 registry: RoutingCapabilityRegistry([]), clock: nil, now: { [clock = rig.clock] in clock.now })
+        let keeper = LeaseKeeper.live(swarm: swarm, store: store, usage: rig.usage, clock: nil, now: { [clock = rig.clock] in clock.now })
+        func run(_ seconds: TimeInterval) {
+            for _ in 0..<Int(seconds / 20) { rig.clock.advance(20); keeper.tick(); store.flushPromptQueueForTesting() }
+        }
+
+        store.sleepController.tick()
+        XCTAssertTrue(store.sleepController.asleep.contains(tab.id), "precondition: the tab froze")
+        display.isDrawable = false
+        run(120 + 3 * 3_600)
+        XCTAssertEqual(display.lit, 0)
+        XCTAssertEqual(daemons.conted, [])
+        XCTAssertEqual(spy.sent, [])
+        XCTAssertFalse(keeper.isDue(try XCTUnwrap(LeaseKeeper.leased(in: swarm.allRecords).first)), "and it keeps its task")
+        XCTAssertEqual(keeper.health(tab.id), .stalled("silent for 30 minutes", alerts: true))
+
+        display.isDrawable = true // someone came back to the Mac
+        run(20)
+        XCTAssertEqual(daemons.conted, [tab.id], "woken")
+        XCTAssertEqual(spy.sent.filter { $0 == LeaseKeeper.nudgeText(task: "t1") }.count, 1, "and nudged")
+        XCTAssertEqual(display.lit, 0)
     }
 }

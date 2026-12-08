@@ -195,6 +195,10 @@ final class FakeSwarmHost: SwarmHost {
     func sessionExists(_ id: UUID) -> Bool { existing.contains(id) }
     func isAgentIdle(_ id: UUID) -> Bool { existing.contains(id) && !busy.contains(id) }
     func isAgentWorking(_ id: UUID) -> Bool { existing.contains(id) && busy.contains(id) }
+    var ended: Set<UUID> = []
+    var unreachable: Set<UUID> = []
+    func agentProcessEnded(_ id: UUID) -> Bool { ended.contains(id) }
+    func canReach(_ id: UUID) -> Bool { !unreachable.contains(id) }
     func wakeIfAsleep(_ id: UUID) { woken.append(id); log.add("wake") }
     func lastActiveAt(for id: UUID) -> Date? { activity[id] }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] { agentsByProject[project] ?? [] }

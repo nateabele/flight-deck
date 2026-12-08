@@ -19,14 +19,16 @@ public struct IntakeSwarmView: Equatable, Sendable {
     public var starting: Set<String>
     /// Tasks whose holder is stalled.
     public var stalled: Set<String>
+    /// Those of `stalled` the person need not be told about yet: they show, but ask for no attention.
+    public var quiet: Set<String>
     /// Work is ready for the swarm to admit.
     public var runnable: Bool
     public var unstaffedSince: Date?
     public var waitingSince: Date?
 
     public init(pause: Pause = .none, active: Set<String> = [], starting: Set<String> = [], stalled: Set<String> = [],
-                runnable: Bool = false, unstaffedSince: Date? = nil, waitingSince: Date? = nil) {
-        self.pause = pause; self.active = active; self.starting = starting; self.stalled = stalled
+                quiet: Set<String> = [], runnable: Bool = false, unstaffedSince: Date? = nil, waitingSince: Date? = nil) {
+        self.pause = pause; self.active = active; self.starting = starting; self.stalled = stalled; self.quiet = quiet
         self.runnable = runnable; self.unstaffedSince = unstaffedSince; self.waitingSince = waitingSince
     }
 }
@@ -103,7 +105,8 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
     /// Completed (every task closed) comes before all of these.
     ///
     /// With a `swarm` view (nil keeps the rules above), open tasks follow, first match wins:
-    /// Blocked; Waiting on you (an open task in `needTasks`); Stalled (a holder is stalled);
+    /// Blocked; Waiting on you (an open task in `needTasks`); Stalled (a holder is stalled; one that
+    /// is only `quiet` comes after Paused, and asks for no attention);
     /// Unstaffed (ready work with no agent for 300 s); Paused (a pause, with work running or ready);
     /// Waiting on gate (nothing can start); Executing (an agent is busy); otherwise Starting.
     ///
@@ -131,6 +134,10 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
             taskStatuses[$0] == "in_progress" || (taskStatuses[$0] != "deferred" && !waitingTasks.contains($0))
         }
         var attentionAt: Date?
+        // Any stalled member but the intake's own closed tasks: a prerequisite the intake owns beyond
+        // its idMap stalls it too.
+        let stalled = swarm?.stalled.subtracting(ids.subtracting(open)) ?? []
+        let quiet = stalled.isSubset(of: swarm?.quiet ?? [])
         let execution: Execution
         if open.isEmpty {
             execution = .completed
@@ -139,9 +146,7 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         } else if let swarm {
             if !open.isDisjoint(with: needTasks) {
                 execution = .waitingOnYou
-            } else if !swarm.stalled.subtracting(ids.subtracting(open)).isEmpty {
-                // Any stalled member but the intake's own closed tasks: a prerequisite the intake
-                // owns beyond its idMap stalls it too.
+            } else if !stalled.isEmpty, !quiet {
                 execution = .stalled
             } else if let since = swarm.unstaffedSince, now.timeIntervalSince(since) >= HonestStateTiming.unstaffedAfter {
                 execution = .unstaffed
@@ -150,6 +155,8 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
                 if case .system(_, let since) = swarm.pause {
                     attentionAt = since.addingTimeInterval(HonestStateTiming.systemPauseAlertAfter)
                 }
+            } else if !stalled.isEmpty {
+                execution = .stalled
             } else if !swarm.runnable, swarm.active.isEmpty, swarm.starting.isEmpty, !canRun {
                 execution = .waiting
                 attentionAt = swarm.waitingSince?.addingTimeInterval(HonestStateTiming.waitingAttentionAfter)
@@ -159,7 +166,7 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         } else {
             execution = !canRun ? .waiting : swarmPaused ? .paused : .executing
         }
-        if [.blocked, .waitingOnYou, .stalled, .unstaffed].contains(execution) { attentionAt = .distantPast }
+        if [.blocked, .waitingOnYou, .stalled, .unstaffed].contains(execution), execution != .stalled || !quiet { attentionAt = .distantPast }
         return IntakeDisplayStatus(state: intake.state, execution: execution, done: ids.count - open.count, total: ids.count,
                                    waitingOn: execution == .waiting ? waitingOn : [], attentionAt: attentionAt)
     }

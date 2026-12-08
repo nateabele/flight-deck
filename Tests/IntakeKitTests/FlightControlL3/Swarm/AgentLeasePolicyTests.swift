@@ -17,23 +17,29 @@ final class AgentLeasePolicyTests: XCTestCase {
         return s
     }
 
+    /// One reading of 20 s, delivering the nudge when it is due.
+    private func stepNudging(_ s: inout LeaseState, _ r: LeaseReading) -> (verdict: LeaseVerdict, nudged: Bool) {
+        let verdict = AgentLeasePolicy.step(&s, r, elapsed: 20)
+        let due = AgentLeasePolicy.nudgeDue(s, r)
+        if due { AgentLeasePolicy.nudgeDelivered(&s) }
+        return (verdict, due)
+    }
+
     func testTheSilentLadder() {
         var s = baselined()
-        var nudges = 0
+        var nudgedAt: [Int] = []
         var seconds = 0
         while seconds < 3_600 {
             seconds += 20
-            let v = AgentLeasePolicy.step(&s, quiet(at: t0), elapsed: 20)
-            if v == .nudge { nudges += 1 }
+            let (v, nudged) = stepNudging(&s, quiet(at: t0))
+            if nudged { nudgedAt.append(seconds) }
             switch seconds {
-            case ..<900: XCTAssertEqual(v, .live, "at \(seconds)")
-            case 900: XCTAssertEqual(v, .nudge)
-            case 901..<1_800: XCTAssertEqual(v, .live, "at \(seconds)")
-            case 1_800..<3_600: XCTAssertEqual(v, .stalled("silent for 30 minutes"), "at \(seconds)")
+            case ..<1_800: XCTAssertEqual(v, .live, "at \(seconds)")
+            case 1_800..<3_600: XCTAssertEqual(v, .stalled("silent for 30 minutes", alert: true), "at \(seconds)")
             default: XCTAssertEqual(v, .reclaim("silent for 60 minutes"))
             }
         }
-        XCTAssertEqual(nudges, 1)
+        XCTAssertEqual(nudgedAt, [900])
     }
 
     func testAWorkingAgentIsNeverReclaimed() {
@@ -43,7 +49,7 @@ final class AgentLeasePolicyTests: XCTestCase {
             let v = AgentLeasePolicy.step(&s, quiet(working: true, at: t0), elapsed: 20)
             switch v {
             case .live: break
-            case .stalled(let why):
+            case .stalled(let why, _):
                 if firstStalled == nil { firstStalled = i * 20 }
                 XCTAssertEqual(why, "no output for 60 minutes, still running")
             default: XCTFail("working agent got \(v) at \(i * 20)")
@@ -85,26 +91,26 @@ final class AgentLeasePolicyTests: XCTestCase {
         for i in 1...1_800 {
             let v = AgentLeasePolicy.step(&s, quiet(dialog: true, at: t0), elapsed: 20)
             if i * 20 < 1_800 { XCTAssertEqual(v, .live, "at \(i * 20)") }
-            else { XCTAssertEqual(v, .stalled("waiting at a dialog for 30 minutes"), "at \(i * 20)") }
+            else { XCTAssertEqual(v, .stalled("waiting at a dialog for 30 minutes", alert: true), "at \(i * 20)") }
         }
     }
 
     func testGoneForTwoMinutes() {
         var s = baselined()
         for _ in 0..<5 { _ = AgentLeasePolicy.step(&s, quiet(tab: false, at: t0), elapsed: 20) } // 100
-        XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(tab: false, at: t0), elapsed: 0), .stalled("its tab closed"))
+        XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(tab: false, at: t0), elapsed: 0), .grace)
         XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(tab: false, at: t0), elapsed: 20), .reclaim("its tab closed"))
 
         var p = baselined()
         for _ in 0..<5 { _ = AgentLeasePolicy.step(&p, quiet(dead: true, at: t0), elapsed: 20) }
-        XCTAssertEqual(AgentLeasePolicy.step(&p, quiet(dead: true, at: t0), elapsed: 0), .stalled("its process ended"))
+        XCTAssertEqual(AgentLeasePolicy.step(&p, quiet(dead: true, at: t0), elapsed: 0), .grace)
         XCTAssertEqual(AgentLeasePolicy.step(&p, quiet(dead: true, at: t0), elapsed: 20), .reclaim("its process ended"))
 
         var r = baselined()
         for _ in 0..<5 { _ = AgentLeasePolicy.step(&r, quiet(tab: false, at: t0), elapsed: 20) }
         _ = AgentLeasePolicy.step(&r, quiet(at: t0), elapsed: 20)
         XCTAssertEqual(r.gone, 0)
-        XCTAssertEqual(AgentLeasePolicy.step(&r, quiet(tab: false, at: t0), elapsed: 20), .stalled("its tab closed"))
+        XCTAssertEqual(AgentLeasePolicy.step(&r, quiet(tab: false, at: t0), elapsed: 20), .grace)
     }
 
     func testOneLongGapCountsAsOneStep() {
@@ -120,7 +126,7 @@ final class AgentLeasePolicyTests: XCTestCase {
         var nudges = 0
         for spell in 1...4 {
             for _ in 0..<50 { // 1,000 s of silence
-                if AgentLeasePolicy.step(&s, quiet(at: s.transcriptAt), elapsed: 20) == .nudge { nudges += 1 }
+                if stepNudging(&s, quiet(at: s.transcriptAt)).nudged { nudges += 1 }
             }
             _ = AgentLeasePolicy.step(&s, quiet(at: t0.addingTimeInterval(Double(spell))), elapsed: 20)
         }
@@ -160,8 +166,8 @@ final class AgentLeasePolicyTests: XCTestCase {
         var nudgedAt: Int?
         var reclaimedAt: Int?
         for i in 1...200 { // then idle
-            let v = AgentLeasePolicy.step(&s, quiet(at: t0), elapsed: 20)
-            if v == .nudge, nudgedAt == nil { nudgedAt = i * 20 }
+            let (v, nudged) = stepNudging(&s, quiet(at: t0))
+            if nudged, nudgedAt == nil { nudgedAt = i * 20 }
             if case .reclaim = v, reclaimedAt == nil { reclaimedAt = i * 20 }
         }
         XCTAssertEqual(nudgedAt, 900)
@@ -207,7 +213,7 @@ final class AgentLeasePolicyTests: XCTestCase {
         _ = run(&s, quiet(working: true, at: t0), count: 900) // 5 h
         var reclaimedAt: Int?
         for i in 1...200 {
-            if case .reclaim = AgentLeasePolicy.step(&s, quiet(at: t0), elapsed: 20), reclaimedAt == nil {
+            if case .reclaim = stepNudging(&s, quiet(at: t0)).verdict, reclaimedAt == nil {
                 reclaimedAt = i * 20
             }
         }
@@ -224,5 +230,168 @@ final class AgentLeasePolicyTests: XCTestCase {
         XCTAssertEqual(decoded.dialog, 0)
         XCTAssertEqual(decoded.noOutput, 6)
         XCTAssertTrue(decoded.nudged)
+    }
+
+    // MARK: A task is taken for silence only after a delivered nudge (R1)
+
+    private func reclaimed(_ verdicts: [LeaseVerdict]) -> Bool {
+        verdicts.contains { if case .reclaim = $0 { true } else { false } }
+    }
+
+    private func reading(working: Bool = false, dead: Bool = false, reachable: Bool = true, limited: String? = nil,
+                         failing: Bool = false, at: Date? = nil) -> LeaseReading {
+        LeaseReading(tabExists: true, processDead: dead, working: working, atDialog: false, exempt: false, transcriptAt: at ?? t0,
+                     reachable: reachable, limited: limited, failing: failing)
+    }
+
+    func testSilenceWithNoDeliveredNudgeNeverTakesATask() {
+        var s = baselined()
+        let verdicts = run(&s, quiet(at: t0), count: 1_800) // 10 h
+        XCTAssertFalse(reclaimed(verdicts))
+        XCTAssertEqual(verdicts.last, .stalled("silent for 30 minutes", alert: true))
+        XCTAssertEqual(s.nudges, 0)
+        XCTAssertTrue(AgentLeasePolicy.nudgeDue(s, quiet(at: t0)), "still owed, however long it has been silent")
+    }
+
+    func testALateNudgeGivesTheAgentItsFull45Minutes() {
+        var s = baselined()
+        _ = run(&s, quiet(at: t0), count: 360) // 2 h
+        AgentLeasePolicy.nudgeDelivered(&s)
+        XCTAssertFalse(reclaimed(run(&s, quiet(at: t0), count: 134))) // 2,680
+        XCTAssertEqual(run(&s, quiet(at: t0), count: 1), [.reclaim("silent for 60 minutes")])
+    }
+
+    /// The third nudge gets its 45 minutes too; a fourth spell, with none left, gets the hour.
+    func testTheLastNudgeIsNotAShortcut() {
+        var s = baselined()
+        s.nudges = 2
+        _ = run(&s, quiet(at: t0), count: 360)
+        AgentLeasePolicy.nudgeDelivered(&s)
+        XCTAssertEqual(s.nudges, 3)
+        XCTAssertFalse(reclaimed(run(&s, quiet(at: t0), count: 134)))
+
+        _ = run(&s, quiet(at: t0 + 1), count: 1) // it spoke
+        XCTAssertFalse(s.nudged)
+        XCTAssertFalse(reclaimed(run(&s, quiet(at: t0 + 1), count: 179)))
+        XCTAssertEqual(run(&s, quiet(at: t0 + 1), count: 1), [.reclaim("silent for 60 minutes")])
+    }
+
+    /// An earlier spell's nudge says nothing about this one.
+    func testANewSpellForgetsTheNudgesClock() {
+        var s = baselined()
+        _ = run(&s, quiet(at: t0), count: 45)
+        AgentLeasePolicy.nudgeDelivered(&s)
+        _ = run(&s, quiet(at: t0), count: 100)
+        _ = run(&s, quiet(working: true, at: t0), count: 1)
+        XCTAssertFalse(s.nudged)
+        XCTAssertEqual(s.sinceNudge, 0)
+        XCTAssertFalse(reclaimed(run(&s, quiet(at: t0), count: 360)))
+    }
+
+    // MARK: An agent that cannot be reached, or is not known to be idle (I1, I3, I4)
+
+    func testAnUnreachableAgentShowsStalledButIsNeitherNudgedNorReclaimed() {
+        var s = baselined()
+        s.nudges = 3 // even with every nudge spent
+        let away = reading(reachable: false)
+        let verdicts = run(&s, away, count: 1_800)
+        XCTAssertFalse(reclaimed(verdicts))
+        XCTAssertEqual(verdicts.last, .stalled("silent for 30 minutes", alert: true))
+        s.nudges = 0
+        XCTAssertFalse(AgentLeasePolicy.nudgeDue(s, away))
+        XCTAssertTrue(AgentLeasePolicy.nudgeDue(s, reading()))
+    }
+
+    /// Time when it could not be reached is not time it had to answer the nudge.
+    func testUnreachableTimeDoesNotCountTowardTheNudgesClock() {
+        var s = baselined()
+        _ = run(&s, reading(), count: 45)
+        AgentLeasePolicy.nudgeDelivered(&s)
+        _ = run(&s, reading(reachable: false), count: 360)
+        XCTAssertFalse(reclaimed(run(&s, reading(), count: 134)))
+        XCTAssertTrue(reclaimed(run(&s, reading(), count: 1)))
+    }
+
+    // MARK: Out of usage, or its requests failing (I5)
+
+    func testAnAgentOutOfUsageIsStalledAtOnceWithNoAlertAndKeepsItsTask() {
+        for dead in [false, true] {
+            var s = baselined()
+            s.nudges = 3
+            let out = reading(dead: dead, limited: "out of usage until 3:40 PM")
+            let verdicts = run(&s, out, count: 1_800)
+            XCTAssertTrue(verdicts.allSatisfy { $0 == .stalled("out of usage until 3:40 PM", alert: false) })
+            XCTAssertFalse(AgentLeasePolicy.nudgeDue(s, out))
+            XCTAssertEqual(AgentLeasePolicy.step(&s, reading(), elapsed: 20), .live, "its clocks start when the limit ends")
+        }
+    }
+
+    /// An account near its limit still serves the turn it is in.
+    func testAnAgentWorkingNearItsLimitIsLive() {
+        var s = baselined()
+        XCTAssertTrue(run(&s, reading(working: true, limited: "out of usage"), count: 1_800).allSatisfy { $0 == .live })
+    }
+
+    func testFailingRequestsShowAt10MinutesAlertAt30AndKeepTheTask() {
+        var s = baselined()
+        s.nudges = 3
+        for i in 1...1_800 {
+            let v = AgentLeasePolicy.step(&s, reading(failing: true), elapsed: 20)
+            switch i * 20 {
+            case ..<600: XCTAssertEqual(v, .live, "at \(i * 20)")
+            case 600..<1_800: XCTAssertEqual(v, .stalled("its requests keep failing", alert: false), "at \(i * 20)")
+            default: XCTAssertEqual(v, .stalled("its requests keep failing", alert: true), "at \(i * 20)")
+            }
+            XCTAssertFalse(AgentLeasePolicy.nudgeDue(s, reading(failing: true)))
+        }
+    }
+
+    /// A retry clears the error, writes to the transcript, works for a while and fails again.
+    func testARetryThatFailsAgainIsNotOutput() {
+        var s = baselined()
+        var last: LeaseVerdict = .live
+        for round in 1...10 { // 5 minutes a round
+            let at = t0 + Double(round)
+            _ = run(&s, reading(at: at), count: 1)                            // the retry is typed
+            _ = run(&s, reading(working: true, at: at), count: 9)             // claude's own retries
+            last = run(&s, reading(failing: true, at: at + 0.5), count: 5).last ?? .live
+            if round == 1 { XCTAssertEqual(last, .live) }
+            if round == 3 { XCTAssertEqual(last, .stalled("its requests keep failing", alert: false)) }
+        }
+        XCTAssertEqual(last, .stalled("its requests keep failing", alert: true))
+    }
+
+    func testAnAgentWhoseRequestsWorkAgainIsLive() {
+        // Its turn ended with no error.
+        var ended = baselined()
+        _ = run(&ended, reading(failing: true), count: 60)
+        XCTAssertEqual(run(&ended, reading(at: t0 + 1), count: 2).last, .live)
+        XCTAssertEqual(ended.failing, 0)
+        // It has worked longer than any retry lasts. Codex's error stands until a turn ends well.
+        var working = baselined()
+        _ = run(&working, reading(failing: true), count: 60)
+        XCTAssertEqual(run(&working, reading(working: true, failing: true, at: t0 + 1), count: 15).last, .live)
+        XCTAssertEqual(working.failing, 0)
+    }
+
+    /// A reading taken as the task goes back (no time passed) already shows the error.
+    func testAnErrorThatJustStoodStopsAReclaim() {
+        var s = baselined()
+        s.nudges = 3
+        XCTAssertTrue(reclaimed(run(&s, reading(), count: 180)))
+        if case .reclaim = AgentLeasePolicy.step(&s, reading(failing: true), elapsed: 0) { XCTFail("reclaimed a failing agent") }
+    }
+
+    // MARK: A clock set back (M1)
+
+    func testTheGraceIsTheReadingsNotTheClocks() {
+        var s = baselined()
+        XCTAssertEqual(AgentLeasePolicy.step(&s, quiet(dead: true, at: t0), elapsed: -3_600), .grace)
+    }
+
+    func testTheNewClocksSurviveEncoding() throws {
+        var s = LeaseState(task: "t-9")
+        s.sinceNudge = 40; s.failing = 700; s.errorFree = 20
+        XCTAssertEqual(try JSONDecoder().decode(LeaseState.self, from: JSONEncoder().encode(s)), s)
     }
 }

@@ -519,14 +519,14 @@ final class SwarmReconcilerTests: XCTestCase {
             inputs: .init(leased: { [unowned r] in LeaseKeeper.leased(in: r.service.allRecords) },
                           reading: { _ in LeaseReading(tabExists: true, processDead: false, working: working, atDialog: false,
                                                        exempt: false, transcriptAt: nil) },
-                          nudge: { _ in }, alert: { _, _ in }, reclaim: { _, _ in }),
+                          nudge: { _ in nil }, alert: { _, _ in }, reclaim: { _, _ in }),
             store: LeaseStore(root: r.stateRoot), clock: nil, now: { [rig = r.rig] in rig.now })
         r.service.leaseHealth = { keeper.health($0) }
         func run(_ seconds: TimeInterval) async {
-            for _ in 0..<Int(seconds / LeaseKeeper.period) { r.rig.now += LeaseKeeper.period; await keeper.tick() }
+            for _ in 0..<Int(seconds / LeaseKeeper.period) { r.rig.now += LeaseKeeper.period; keeper.tick() }
             await r.pass()
         }
-        await keeper.tick()
+        keeper.tick()
         await run(LeaseKeeper.warmUp + 2_400)
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"], "a 40-minute turn is not a stall")
         working = false
@@ -535,6 +535,23 @@ final class SwarmReconcilerTests: XCTestCase {
         await run(20)
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
+    }
+
+    /// An agent out of usage is not live, but nobody needs to be told: it resolves itself.
+    func testAQuietStallShowsWithoutAskingForAttention() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        r.service.leaseHealth = { _ in .stalled("out of usage", alerts: false) }
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.quiet, ["a1"])
+        r.service.leaseHealth = { _ in .stalled("silent for 30 minutes", alerts: true) }
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.quiet, [])
     }
 
     /// A task in progress for a tab that does not exist, which no swarm holds, stalls once it has
