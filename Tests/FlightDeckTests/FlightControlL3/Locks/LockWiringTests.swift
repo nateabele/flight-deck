@@ -176,15 +176,21 @@ final class LockWiringTests: XCTestCase {
     }
 
     /// An agent with no task, and a project that is off, are unmanaged.
-    func testOnlyAHeldTaskInALiveSwarmIsManaged() async throws {
+    /// An agent with no task is only ever refused.
+    func testOnlyAHeldTaskInALiveSwarmLocks() async throws {
         try await rig.start([(a, "CopperDuck", "fx-1"), (b, "BlueLake", nil)])
         let held = await rig.edit("a.txt", as: a)
         XCTAssertEqual(held?.status, "ok")
         let idle = await rig.edit("a.txt", as: b)
-        XCTAssertEqual(idle?.status, "unmanaged")
+        XCTAssertEqual(idle?.status, "held")
+        let free = await rig.edit("b.txt", as: b)
+        XCTAssertEqual(free?.status, "ok")
+        XCTAssertEqual(rig.store.lockService.held(project: rig.project.path).map(\.pattern), ["a.txt"])
         rig.preferences.setProjectSettings(rig.project.path, ProjectSettings(flywheelEnabled: nil))
-        let off = await rig.edit("b.txt", as: a)
-        XCTAssertEqual(off?.status, "unmanaged")
+        for session in [a!, b!] {
+            let off = await rig.edit("b.txt", as: session)
+            XCTAssertEqual(off?.status, "unmanaged")
+        }
     }
 
     func testAStoppedSwarmsAgentsAreUnmanaged() async throws {

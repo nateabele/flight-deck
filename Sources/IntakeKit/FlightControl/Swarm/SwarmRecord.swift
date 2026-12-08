@@ -203,9 +203,6 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// Such an agent: it left the swarm, and its tab may still be open.
     public var wasReturned: Bool { state == .done && marker == Self.returnedMarker }
     public mutating func dropNotice() { owedNotice = nil; noticeConversation = nil; noticeTries = nil }
-    /// An agent that may still be running, and whose task is not its own any more: it was taken back,
-    /// or handed to another agent.
-    public var lostItsTask: Bool { wasReturned || state == .handedOff }
 }
 
 public struct WaitingTask: Codable, Equatable, Sendable {

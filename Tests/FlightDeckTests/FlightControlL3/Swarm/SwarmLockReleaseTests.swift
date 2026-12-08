@@ -34,14 +34,19 @@ private final class LockedSwarms {
     private(set) var locks: LockService!
     let id = UUID(), blue = UUID(), green = UUID(), red = UUID()
     /// The tabs, by name and project, and the projects that are on.
-    private final class Tabs { var open: [UUID: (name: String, project: String)] = [:]; var off: Set<String> = [] }
+    private final class Tabs {
+        var open: [UUID: (name: String, project: String)] = [:]
+        var off: Set<String> = []
+        /// Not asked about its swarm, for what it locked by hand before that.
+        var early: UUID?
+    }
     private let tabs = Tabs()
     var backend: FakeSwarmBackend { fakes.backend }
     var controller: SwarmController { swarm.controller(id: id)! }
     var agent: SwarmAgentRecord? { swarm.agentRecord(blue)?.1 }
 
     /// BlueLake is `state` and holds `task`. With no task it holds only what it locked by hand.
-    init(_ state: SwarmAgentState, task: String?) async throws {
+    init(_ state: SwarmAgentState, task: String?, prompted: Bool = true) async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("swarm-locks-\(UUID().uuidString)", isDirectory: true)
         project = root.appendingPathComponent("project", isDirectory: true)
         other = root.appendingPathComponent("other", isDirectory: true)
@@ -57,15 +62,18 @@ private final class LockedSwarms {
         fakes.host.existing = [blue, green, red]
         fakes.backend.statuses = ["fx-1": TaskStatusReading(status: "in_progress", assignee: "BlueLake"),
                                   "fx-2": TaskStatusReading(status: "in_progress", assignee: "GreenElk")]
-        fakes.store.save([record(id, project, [agent(blue, "BlueLake", task, state), agent(green, "GreenElk", "fx-2")]),
+        var first = agent(blue, "BlueLake", task, state)
+        if !prompted { first.neverPrompted = true }
+        fakes.store.save([record(id, project, [first, agent(green, "GreenElk", "fx-2")]),
                           record(UUID(), other, [agent(red, "RedFox", "fx-1")])])
         for (id, name, project) in [(blue, "BlueLake", project), (green, "GreenElk", project), (red, "RedFox", other)] {
             tabs.open[id] = (name, project.path)
         }
         await launch()
 
-        if task != nil { await edit("a.txt", as: blue) }
+        if task != nil { await edit("a.txt", as: blue) } else { tabs.early = blue }
         await ask(WireLockRequest.Op.add, ["stack:db"], as: blue)
+        tabs.early = nil
         await edit("b.txt", as: green)
         await edit("a.txt", as: red, in: other)
         let held = await held()
@@ -78,8 +86,8 @@ private final class LockedSwarms {
                              now: { [unowned fakes] in fakes.now })
         let inputs = LockService.Inputs(
             // As `SessionStore.lockService` has it, which LockWiringTests covers.
-            managed: { [weak swarm] id in
-                guard let swarm else { return nil }
+            managed: { [weak swarm, tabs] id in
+                guard let swarm, id != tabs.early else { return nil }
                 if let (record, agent) = swarm.agentRecord(id), record.state != .stopped, let task = agent.task {
                     return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: "main"), project: record.project)
                 }
@@ -126,6 +134,11 @@ private final class LockedSwarms {
     func closeTab(_ id: UUID) {
         tabs.open[id] = nil
         fakes.host.existing.remove(id)
+    }
+
+    func reopenTab(_ id: UUID, _ name: String) {
+        tabs.open[id] = (name, project.path)
+        fakes.host.existing.insert(id)
     }
 
     func turnOff() async -> FlightControlOff.Report {
@@ -204,8 +217,8 @@ private final class HandOffHost: HandoffHost {
 /// How a claim ends, moves or stays, and exactly which file locks there are afterwards.
 @MainActor
 final class SwarmLockReleaseTests: XCTestCase {
-    private func swarms(_ state: SwarmAgentState = .working, task: String? = "fx-1") async throws -> LockedSwarms {
-        try await LockedSwarms(state, task: task)
+    private func swarms(_ state: SwarmAgentState = .working, task: String? = "fx-1", prompted: Bool = true) async throws -> LockedSwarms {
+        try await LockedSwarms(state, task: task, prompted: prompted)
     }
 
     private struct Case {
@@ -261,15 +274,16 @@ final class SwarmLockReleaseTests: XCTestCase {
 
     func testEveryWayATaskEndsFreesItsLocks() async throws {
         try await run([
-            Case(name: "closed", end: Self.watcherSees("closed", "BlueLake")),
-            Case(name: "reopened", end: Self.watcherSees("open", nil)),
-            Case(name: "taken over", end: Self.watcherSees("in_progress", "Someone")),
-            Case(name: "need release") { rig in
+            // While its swarm is live the next edit is answered, so that it can be refused, and takes nothing.
+            Case(name: "closed", next: "ok", end: Self.watcherSees("closed", "BlueLake")),
+            Case(name: "reopened", next: "ok", end: Self.watcherSees("open", nil)),
+            Case(name: "taken over", next: "ok", end: Self.watcherSees("in_progress", "Someone")),
+            Case(name: "need release", next: "ok") { rig in
                 await rig.start()
                 let released = await rig.controller.releaseForNeed(session: rig.blue, signal: Self.need, summary: "no key")
                 XCTAssertTrue(released)
             },
-            Case(name: "need release whose give-back fails") { rig in
+            Case(name: "need release whose give-back fails", next: "ok") { rig in
                 await rig.start()
                 rig.backend.returnToOpenFails = ["fx-1"]
                 await rig.controller.releaseForNeed(session: rig.blue, signal: Self.need, summary: "no key")
@@ -280,7 +294,7 @@ final class SwarmLockReleaseTests: XCTestCase {
                 await rig.controller.releaseForNeed(session: rig.blue, signal: Self.need, summary: "no key")
                 XCTAssertEqual(rig.backend.returned, ["fx-1"])
             },
-            Case(name: "prompt failed", state: .idle, task: nil) { rig in
+            Case(name: "prompt failed", state: .idle, task: nil, next: "ok") { rig in
                 rig.fakes.launcher.deliverFailures[rig.blue] = .composerTimeout
                 rig.fakes.launcher.duringDeliver = { [unowned rig] _ in await rig.edit("a.txt", as: rig.blue) }
                 await Self.resume(rig)
@@ -313,11 +327,11 @@ final class SwarmLockReleaseTests: XCTestCase {
                 await Self.resume(rig)
                 XCTAssertEqual(rig.backend.returned, ["fx-9"])
             },
-            Case(name: "restart give-back", state: .starting) { rig in
+            Case(name: "restart give-back", state: .starting, next: "ok") { rig in
                 await rig.start()
                 XCTAssertEqual(rig.backend.returned, ["fx-1"])
             },
-            Case(name: "restart give-back on a later tick", state: .starting) { rig in
+            Case(name: "restart give-back on a later tick", state: .starting, next: "ok") { rig in
                 rig.backend.statuses["fx-1"] = nil
                 await rig.start()
                 let unread = await rig.held()
@@ -330,7 +344,7 @@ final class SwarmLockReleaseTests: XCTestCase {
                 await Self.resume(rig)
                 XCTAssertEqual(rig.backend.claims.map(\.actor), ["BlueLake"])
             },
-            Case(name: "reset failed after a claim", state: .idle, task: nil) { rig in
+            Case(name: "reset failed after a claim", state: .idle, task: nil, next: "ok") { rig in
                 rig.backend.claimResults["fx-9"] = .conflict
                 await Self.resume(rig)
                 rig.backend.claimResults = [:]
@@ -342,7 +356,6 @@ final class SwarmLockReleaseTests: XCTestCase {
                 await rig.controller.settle()
                 XCTAssertEqual(rig.backend.returned, ["fx-9"])
             },
-            // Its next edit is answered, so that it can be refused, and takes nothing.
             Case(name: "reclaim", next: "ok") { rig in
                 await rig.start()
                 let done = await rig.controller.reclaim(session: rig.blue, reason: "silent for 60 minutes")
@@ -498,7 +511,7 @@ final class SwarmLockReleaseTests: XCTestCase {
                 await rig.start()
                 rig.controller.stop(reason: "test")
             },
-            Case(name: "a claim that conflicts", state: .idle, task: nil) { rig in
+            Case(name: "a claim that conflicts", state: .idle, task: nil, next: "ok") { rig in
                 rig.backend.claimResults["fx-9"] = .conflict
                 await Self.resume(rig)
             },
@@ -643,7 +656,7 @@ final class SwarmLockReleaseTests: XCTestCase {
         var answers: [String] = []
         rig.backend.onStatus = { [unowned rig] in if $0 == "fx-2" { answers.append(await rig.edit("late.txt", as: rig.blue)) } }
         await rig.controller.taskSetChanged(inProgress: [])
-        XCTAssertEqual(answers, ["unmanaged"])
+        XCTAssertEqual(answers, ["ok"])
         let after = await rig.held()
         XCTAssertEqual(after, LockedSwarms.bystanders)
         await rig.remove()
@@ -668,6 +681,160 @@ final class SwarmLockReleaseTests: XCTestCase {
                 + "\n\nThese files may hold its uncommitted work:\n- a.txt\n- during.txt",
         ])
         await rig.remove()
+    }
+
+    // MARK: An agent with no task
+
+    private struct Taskless {
+        var name: String
+        var state: SwarmAgentState = .working
+        var task: String? = "fx-1"
+        var end: (LockedSwarms) async throws -> Void
+    }
+
+    /// Every way for an agent of a live swarm to have no task.
+    private static let taskless: [Taskless] = [
+        Taskless(name: "closed it early", end: watcherSees("closed", "BlueLake")),
+        Taskless(name: "a person took it back", end: watcherSees("open", nil)),
+        Taskless(name: "a person gave it to another", end: watcherSees("in_progress", "Someone")),
+        Taskless(name: "a release took it back") { rig in
+            await rig.start()
+            let br = MultiRunner()
+            br.responses["br show fx-1"] = (#"[{"id":"fx-1","status":"in_progress","assignee":"BlueLake"}]"#, 0)
+            br.responses["br update fx-1"] = ("", 0)
+            let delivery = IntakeDelivery(runner: br, inject: { _, _, _ in true }, notice: { _, _ in true }, releaseLocks: { _ in })
+            _ = await delivery.reclaim([.reclaim(bead: "fx-1", agent: "BlueLake", reason: "changed")], project: rig.project.path, intakeID: UUID())
+            rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
+            await rig.controller.taskSetChanged(inProgress: ["fx-2"])
+        },
+        Taskless(name: "released on a need") { rig in
+            await rig.start()
+            await rig.controller.releaseForNeed(session: rig.blue, signal: need, summary: "no key")
+        },
+        Taskless(name: "returned") { rig in
+            await rig.start()
+            _ = await rig.controller.reclaim(session: rig.blue, reason: "silent for 60 minutes")
+        },
+        Taskless(name: "handed off") { rig in
+            await rig.start()
+            await rig.handOff(.success(SessionRef(id: rig.openTab("GreyOwl"), agentName: "GreyOwl")))
+        },
+        Taskless(name: "its tab closed and reopened") { rig in
+            await rig.start()
+            rig.closeTab(rig.blue)
+            await rig.controller.tick()
+            rig.reopenTab(rig.blue, "BlueLake")
+        },
+        Taskless(name: "never got its prompt", state: .idle, task: nil) { rig in
+            rig.fakes.launcher.deliverFailures[rig.blue] = .composerTimeout
+            await resume(rig)
+        },
+        Taskless(name: "its next claim failed", state: .idle, task: nil) { rig in
+            rig.backend.claimResults["fx-9"] = .conflict
+            await resume(rig)
+        },
+        Taskless(name: "could not be reset", state: .idle, task: nil) { rig in
+            rig.fakes.launcher.cannotReset = [rig.blue]
+            await resume(rig)
+        },
+        Taskless(name: "idle", state: .idle, task: nil) { await $0.start() },
+        Taskless(name: "being given its next task", state: .starting, task: nil) { _ in },
+        Taskless(name: "let go when its swarm parked", state: .done, task: nil) { await $0.start() },
+    ]
+
+    /// b.txt is GreenElk's.
+    private func answers(_ session: UUID, _ rig: LockedSwarms) async -> [String] {
+        let edit = await rig.edit("b.txt", as: session)
+        let commit = await rig.ask(WireLockRequest.Op.check, ["b.txt"], as: session).status
+        return [edit, commit]
+    }
+
+    func testAnyAgentWithNoTaskIsRefusedWhatOthersHold() async throws {
+        for test in Self.taskless {
+            let rig = try await swarms(test.state, task: test.task)
+            try await test.end(rig)
+            await rig.swarm.settle()
+            XCTAssertNil(rig.agent?.task, "\(test.name): precondition")
+            func check(_ when: String) async {
+                let refused = await answers(rig.blue, rig)
+                XCTAssertEqual(refused, ["held", "held"], "\(test.name), \(when)")
+                let before = await rig.held()
+                let free = await rig.edit("free.txt", as: rig.blue)
+                let add = await rig.ask(WireLockRequest.Op.add, ["stack:late"], as: rig.blue)
+                XCTAssertEqual(free, "ok", "\(test.name), \(when)")
+                XCTAssertEqual(add.text, LockText.noTask, "\(test.name), \(when)")
+                let after = await rig.held()
+                XCTAssertEqual(after, before, "\(test.name), \(when): it takes no lock")
+            }
+            await check("at once")
+            await rig.relaunch()
+            await check("after a restart")
+
+            await rig.start()
+            rig.controller.stop(reason: "test")
+            let stopped = await answers(rig.blue, rig)
+            XCTAssertEqual(stopped, ["unmanaged", "ok"], "\(test.name): its swarm stopped")
+            await rig.remove()
+        }
+    }
+
+    func testItEndsWhenItsAgentGetsATask() async throws {
+        let rig = try await swarms(.idle, task: nil)
+        await rig.start()
+        let idle = await answers(rig.blue, rig)
+        XCTAssertEqual(idle, ["held", "held"])
+        await Self.resume(rig)
+        XCTAssertEqual(rig.agent?.task, "fx-9")
+        let mine = await rig.edit("c.txt", as: rig.blue)
+        XCTAssertEqual(mine, "ok")
+        let held = await rig.held()
+        XCTAssertTrue(held.contains("c.txt BlueLake fx-9"), "\(held)")
+        await rig.remove()
+    }
+
+    func testItEndsWhenFlightControlIsTurnedOff() async throws {
+        let rig = try await swarms()
+        await rig.start()
+        await rig.controller.releaseForNeed(session: rig.blue, signal: Self.need, summary: "no key")
+        let before = await answers(rig.blue, rig)
+        XCTAssertEqual(before, ["held", "held"])
+        _ = await rig.turnOff()
+        let after = await answers(rig.blue, rig)
+        XCTAssertEqual(after, ["unmanaged", "ok"])
+        await rig.remove()
+    }
+
+    func testATabThatIsNotALiveSwarmsIsNeverRefused() async throws {
+        let rig = try await swarms()
+        await rig.start()
+        let own = rig.openTab("Mine")
+        let mine = await answers(own, rig)
+        XCTAssertEqual(mine, ["unmanaged", "ok"], "a person's own tab")
+        // A swarm's tab, in a swarm that was replaced.
+        rig.controller.stop(reason: "test")
+        rig.fakes.now += 1
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
+        XCTAssertNotNil(rig.swarm.launch(project: rig.project.path, cap: 2, poolCaps: [:], filter: .allReady))
+        await rig.swarm.settle()
+        XCTAssertNil(rig.swarm.agentRecord(rig.blue))
+        let former = await answers(rig.blue, rig)
+        XCTAssertEqual(former, ["unmanaged", "ok"], "in no swarm")
+        await rig.remove()
+    }
+
+    /// It has not been told of any task, so whatever is done in its tab is a person's.
+    func testANewAgentNotYetPromptedIsNotRefused() async throws {
+        for state in [SwarmAgentState.starting, .idle] {
+            let rig = try await swarms(state, task: nil, prompted: false)
+            let own = await rig.ask(WireLockRequest.Op.add, [rig.project.path + "/own.txt"], as: rig.blue).status
+            XCTAssertEqual(own, "ok", "\(state)")
+            let edit = await rig.edit("own.txt", as: rig.blue)
+            let commit = await rig.ask(WireLockRequest.Op.check, ["own.txt"], as: rig.blue).status
+            XCTAssertEqual([edit, commit], ["unmanaged", "ok"], "\(state)")
+            let others = await answers(rig.blue, rig)
+            XCTAssertEqual(others, ["unmanaged", "ok"], "\(state)")
+            await rig.remove()
+        }
     }
 
     // MARK: An agent whose task was returned

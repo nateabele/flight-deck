@@ -142,11 +142,12 @@ extension SwarmService {
         return nil
     }
 
-    /// An agent whose task was taken back or handed to another, while its swarm is not stopped. It may
-    /// go on editing, so it can still be refused what another agent has locked, and it has no task to
-    /// lock files for.
+    /// An agent with no task, while its swarm is not stopped: it finished or lost its last one. It may go
+    /// on editing, so it can still be refused what another agent has locked, and it has no task to lock
+    /// files for. One that was never prompted has done nothing yet.
     func formerAgent(_ session: UUID) -> LockService.Managed? {
-        guard let (record, agent) = agentRecord(session), record.state != .stopped, agent.lostItsTask else { return nil }
+        guard let (record, agent) = agentRecord(session), record.state != .stopped,
+              agent.task == nil, agent.neverPrompted != true else { return nil }
         return .init(holder: LockHolder(session: session, agentName: agent.agentName, task: nil, lane: "main"), project: record.project)
     }
 

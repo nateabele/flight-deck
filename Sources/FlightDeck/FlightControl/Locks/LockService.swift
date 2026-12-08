@@ -28,9 +28,9 @@ enum LockTiming {
 /// The only writer of the lock tables. It answers the `flightdeck lock` verbs and the agents' hooks
 /// from memory, and frees a lock once git shows its file committed (`LockTable.settle`'s 120 s rule).
 ///
-/// Only a **managed** caller, a tab that holds a swarm's task, takes edit locks or is refused. One whose
-/// task was taken back, or handed to another agent, is managed with no task: refused as before, but it
-/// takes none.
+/// Only a **managed** caller, a tab that holds a swarm's task, takes edit locks or is refused. An agent of
+/// a live swarm that has no task, or has none any more, is managed with no task: refused as before, but
+/// it takes none.
 ///
 /// Re-entrancy: git and the task store are asked with an `await`, and any other request can run in
 /// it. So nothing read before an `await` is acted on after it. A caller's standing, the table and

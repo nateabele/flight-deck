@@ -3190,8 +3190,8 @@ final class SessionStore: ObservableObject {
     private var lockServiceBuilt = false
     private func saveLocks() { if lockServiceBuilt { lockService.saveNow() } }
 
-    /// A tab that holds a swarm's task: the only kind that takes edit locks. An agent whose task was taken
-    /// back, or handed to another, can be refused too (`formerAgent`).
+    /// A tab that holds a swarm's task: the only kind that takes edit locks. A live swarm's agent that has
+    /// none can be refused too (`formerAgent`).
     private func lockClaim(_ id: UUID) -> LockService.Managed? {
         guard let (record, agent) = swarmServiceIfBuilt?.agentRecord(id), record.state != .stopped, let task = agent.task else { return nil }
         return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: "main"), project: record.project)
