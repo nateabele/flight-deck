@@ -379,10 +379,12 @@ final class LeaseReader {
         let known = status != nil && (store.session(for: id)?.agent.hasStatusRegistry == true || active.contains(id))
         let limit = limited(lease)
         // Asked whether or not it has a status: only an agent that was seen running can be seen to have ended.
-        let ended = exists && host.agentProcessEnded(id)
-        return LeaseReading(tabExists: exists, processDead: ended && status == nil,
+        let dead = exists && host.agentProcessEnded(id) && status == nil
+        // Nobody is left to take the answer a blocked agent waits for.
+        let blocked = swarm.signals[id]?.blocked != nil && !dead
+        return LeaseReading(tabExists: exists, processDead: dead,
                             working: store.isAgentWorking(id), atDialog: status?.activity == .waiting,
-                            exempt: swarm.signals[id]?.blocked != nil || swarm.isHandingOff(project: lease.project, task: lease.task),
+                            exempt: blocked || swarm.isHandingOff(project: lease.project, task: lease.task),
                             transcriptAt: swarm.transcriptURL(id).flatMap(Self.modified),
                             reachable: known && host.canReach(id), limited: limit,
                             failing: store.apiErrors[id].map { !Self.isRateLimit($0) } ?? false)

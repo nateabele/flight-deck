@@ -773,6 +773,34 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertFalse(reader.reading(lease).exempt)
     }
 
+    /// The agent said BLOCKED:, and its process then ended. Nobody can answer it.
+    func testABlockDoesNotExemptAnAgentWhoseProcessEnded() async throws {
+        let (rig, lease) = try await launched()
+        let ref = SessionRef(id: lease.session, agentName: lease.agentName)
+        let host = FakeSwarmHost(log: SwarmCallLog())
+        let reader = makeReader(rig, host: host)
+        rig.markIdle(ref)
+        rig.swarm.recordSignals([.blocked("which key?")], session: lease.session)
+        func verdicts(_ seconds: Int) -> [LeaseVerdict] {
+            var state = LeaseState(task: lease.task)
+            return (0..<(seconds / 20)).map { _ in AgentLeasePolicy.step(&state, reader.reading(lease), elapsed: 20) }
+        }
+        XCTAssertEqual(Set(verdicts(7_200).map { "\($0)" }), ["live"], "blocked and idle")
+        rig.clearStatus(ref)
+        XCTAssertEqual(Set(verdicts(7_200).map { "\($0)" }), ["live"], "its status is lost, but nothing says it ended")
+        host.ended = [lease.session]
+        XCTAssertEqual(verdicts(140), [.live] + Array(repeating: .grace, count: 5) + [.reclaim("its process ended")],
+                       "the two minutes start after its last output")
+
+        rig.swarm.beginHandoff(project: lease.project, task: lease.task)
+        XCTAssertEqual(Set(verdicts(7_200).map { "\($0)" }), ["live"], "handing off")
+        rig.swarm.endAllHandoffs()
+        rig.markIdle(ref)
+        XCTAssertEqual(Set(verdicts(7_200).map { "\($0)" }), ["live"], "it has a status, so it is there")
+        rig.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit")), to: lease.session)
+        XCTAssertEqual(Set(verdicts(7_200).map { "\($0)" }), ["live"], "blocked and out of usage")
+    }
+
     /// With no reset time, a limit exempts for five hours from when it was first seen.
     func testARateLimitWithNoResetTimeExemptsForFiveHours() async throws {
         let (rig, lease) = try await launched()
