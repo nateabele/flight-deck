@@ -512,10 +512,7 @@ final class SwarmController {
     /// block's pool if the pool is under its own cap; else, unless the block is pinned, L3-R's
     /// spill for this one spawn; else the task waits, with why.
     func plan(_ task: ReadyTask, block: ExecutionBlock, allowReuse: Bool = true) async -> LaunchPlan {
-        if allowReuse, let agent = SwarmPlanner.reuseCandidate(
-            for: ConfigKey(block), in: record.agents,
-            isAvailable: { [deps] id in deps.host.sessionExists(id) && deps.host.isAgentIdle(id) },
-            headroom: { [weak self] in self?.headroom(of: $0) ?? .unknown }) {
+        if allowReuse, let agent = neverPrompted(ConfigKey(block)) ?? reusable(ConfigKey(block), in: record.agents) {
             return .reuse(session: agent.session)
         }
         if let lease = leaseIfRoom(block.pool) { return .spawn(block: block, lease: lease) }
@@ -542,11 +539,31 @@ final class SwarmController {
             return .waiting("\(block.pool) is full and \(spill?.unroutableReason ?? "nothing else fits")")
         }
         let spilled = spill.block
+        // One an earlier try at this opened here, whose claim failed: its config is not the block's.
+        if allowReuse, let agent = neverPrompted(ConfigKey(spilled)) { return .reuse(session: agent.session) }
         guard let lease = leaseIfRoom(spilled.pool) else {
             return .waiting("\(block.pool) is full and \(spilled.pool) is full too")
         }
         log(.spill, task: task.id, detail: "\(block.pool) → \(spilled.pool) (\(spilled.model))")
         return .spawn(block: spilled, lease: lease)
+    }
+
+    /// An idle agent with a clean context, to claim with as it is.
+    private func neverPrompted(_ key: ConfigKey) -> SwarmAgentRecord? {
+        reusable(key, in: record.agents.filter { $0.neverPrompted == true })
+    }
+
+    /// Reuse waits for idle, because a `/clear` typed into a running turn queues behind it. An agent
+    /// never prompted gets no `/clear`, and its tab may show no status yet: waiting for one would open
+    /// another tab meanwhile. If it is working, someone else prompted it.
+    private func reusable(_ key: ConfigKey, in agents: [SwarmAgentRecord]) -> SwarmAgentRecord? {
+        SwarmPlanner.reuseCandidate(
+            for: key, in: agents,
+            isAvailable: { id in
+                guard deps.host.sessionExists(id) else { return false }
+                return record.agent(id)?.neverPrompted == true ? !deps.host.isAgentWorking(id) : deps.host.isAgentIdle(id)
+            },
+            headroom: { headroom(of: $0) })
     }
 
     /// A pool at its own cap is full without asking the allocator: the cap is about concurrency
@@ -614,8 +631,10 @@ final class SwarmController {
             // The failure count is NOT reset here: a tab that opens but never shows a composer
             // is a failed launch too (spec §10), and resetting on the tab alone let a stuck
             // config open a fresh tab every two minutes forever. The prompt landing resets it.
-            record.agents.append(SwarmAgentRecord(session: ref.id, agentName: name, block: block,
-                                                  lease: lease, task: nil, state: .starting, stateSince: now()))
+            var agent = SwarmAgentRecord(session: ref.id, agentName: name, block: block,
+                                         lease: lease, task: nil, state: .starting, stateSince: now())
+            agent.neverPrompted = true
+            record.agents.append(agent)
             log(.spawn, task: task.id, session: ref.id, detail: "\(name) on \(key)")
             await claimAndPrompt(task, session: ref.id)
         }
@@ -632,6 +651,9 @@ final class SwarmController {
         guard record.state == .running else { becomeIdle(session); return }
         // Whatever it still holds is from its last task, and would block every other agent.
         freeLocks(of: session, because: "its agent has a new task")
+        // Its last claim failed, so it has nothing to forget. Not woken either: this claim may fail too,
+        // and typing its prompt wakes it.
+        if agent.neverPrompted == true { return await claimAndPrompt(task, session: session) }
         deps.host.wakeIfAsleep(session)
         guard await deps.launcher.resetContext(session) else {
             // ...or while the reset ran: a retired agent stays retired.
@@ -709,6 +731,9 @@ final class SwarmController {
             }
             return
         }
+        // Saved before it is typed: an app that dies meanwhile must not take the context for clean.
+        record.update(session) { $0.neverPrompted = nil }
+        changed()
         switch await deps.launcher.deliver(TaskPrompt.text(for: detail), to: session) {
         case .success:
             record.spawnFailures[agent.config.rawValue] = nil

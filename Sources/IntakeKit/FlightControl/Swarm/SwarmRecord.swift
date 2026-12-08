@@ -171,6 +171,9 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// Set when this agent must never be reused again: its context reset failed, or it never
     /// showed a composer (spec §10).
     public var excludedFromReuse: Bool
+    /// True for an agent the swarm opened and has not typed a prompt at, whose context is therefore
+    /// clean. Nil, which is also what an older app saved, counts as prompted.
+    public var neverPrompted: Bool?
     /// A short human note for the row: "stuck at start", "reset failed", "tab closed".
     public var marker: String?
     /// The last task this agent closed — what the row's *done* marker names.

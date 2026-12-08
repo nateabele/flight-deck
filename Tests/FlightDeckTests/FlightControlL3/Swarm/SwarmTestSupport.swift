@@ -197,7 +197,9 @@ final class FakeSwarmHost: SwarmHost {
     private(set) var woken: [UUID] = []
     init(log: SwarmCallLog) { self.log = log }
     func sessionExists(_ id: UUID) -> Bool { existing.contains(id) }
-    func isAgentIdle(_ id: UUID) -> Bool { existing.contains(id) && !busy.contains(id) }
+    /// Tabs that show neither idle nor busy.
+    var statusless: Set<UUID> = []
+    func isAgentIdle(_ id: UUID) -> Bool { existing.contains(id) && !busy.contains(id) && !statusless.contains(id) }
     func isAgentWorking(_ id: UUID) -> Bool { existing.contains(id) && busy.contains(id) }
     var ended: Set<UUID> = []
     var unreachable: Set<UUID> = []
