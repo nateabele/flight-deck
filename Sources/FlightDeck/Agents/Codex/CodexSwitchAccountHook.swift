@@ -5,6 +5,9 @@ import HostKit
 /// `config` of every thread it starts or resumes on the shared daemon, and trusts through the
 /// app-server. See `AccountPromptHook` for what the hook does and why it exists.
 ///
+/// It carries the pre-edit hook too (`editCommand`, `scripts/lock-edit.sh`), because a thread's
+/// `config` has one `hooks` table.
+///
 /// **Why not `hooks.json`.** That is the user's file, and a hook there would run in every codex
 /// they start. A thread's own `config` is a session-flag layer (`codex -c hooks.…`): it lives and
 /// dies with the thread Flight Deck loaded, and no other codex sees it. Probed on codex-cli 0.167.2:
@@ -18,8 +21,8 @@ import HostKit
 ///
 /// **Trust.** Codex runs a hook only once the user config holds `hooks.state."<key>".trusted_hash`
 /// for it, and a session-flag hook is never trusted by itself; untrusted, the TUI asks the user to
-/// review it. The hash depends only on the handler. `trustEdits` picks out THIS hook in
-/// `hooks/list` and returns the one `config/batchWrite` edit that trusts it, with
+/// review it. The hash depends only on the handler. `trustEdits` picks out THESE two hooks in
+/// `hooks/list` and returns the `config/batchWrite` edits that trust them, with
 /// `reloadUserConfig`, which takes effect on the already-loaded thread with no restart (probed).
 /// It never touches another hook: an untrusted hook of the user's own stays untrusted.
 struct CodexSwitchAccountHook: Equatable, Sendable {
@@ -31,15 +34,25 @@ struct CodexSwitchAccountHook: Equatable, Sendable {
 
     /// The hook's `command`. Shell-quoted piece by piece: codex runs it through a shell, and the
     /// plugin copy sits under `Application Support`.
-    var command: String {
+    var command: String { commandLine(script) }
+
+    /// The pre-edit hook's `command`: `lock-edit.sh` beside `script`, or nil when it is not there.
+    var editCommand: String? { AgentOrientation.lockEditScript(beside: script).map(commandLine) }
+
+    private func commandLine(_ script: URL) -> String {
         var words = [ShellQuote.quoted(script.path), "codex", ShellQuote.quoted(cli.path)]
         if let socket { words.append(ShellQuote.quoted(socket.path)) }
         return words.joined(separator: " ")
     }
 
-    /// The `hooks` table of a thread's `config`.
+    /// The `hooks` table of a thread's `config`: both hooks in one, because
+    /// `CodexAdapter.sessionParams` merges `hooks` as one key and keeps the first.
     var config: [String: Any] {
-        ["UserPromptSubmit": [["hooks": [["type": "command", "command": command]]]]]
+        var table: [String: Any] = ["UserPromptSubmit": [["hooks": [["type": "command", "command": command]]]]]
+        if let editCommand {
+            table["PreToolUse"] = [["matcher": "apply_patch", "hooks": [["type": "command", "command": editCommand]]]]
+        }
+        return table
     }
 
     /// nil when there is no script or CLI to name: a bundle without the plugin (the test runner)
@@ -51,19 +64,22 @@ struct CodexSwitchAccountHook: Equatable, Sendable {
 
     // MARK: Trust
 
-    /// The `config/batchWrite` edits that trust this hook, from a `hooks/list` result: one per
-    /// entry that is a command hook, from the session flags, running exactly `command`, and not
-    /// already trusted. Empty when there is nothing to do, which is the common case after the
-    /// first thread (the hash is stored in the user config and holds for every later one).
+    /// The `config/batchWrite` edits that trust these hooks, from a `hooks/list` result: one per
+    /// entry that is a command hook, from the session flags, running exactly `command` on a prompt
+    /// or exactly `editCommand` before a tool, and not already trusted. Empty when there is
+    /// nothing to do, which is the common case after the first thread (the hash is stored in the
+    /// user config and holds for every later one).
     func trustEdits(fromHooksList result: [String: Any]) -> [[String: Any]] {
+        var ours = ["userPromptSubmit": command]
+        ours["preToolUse"] = editCommand
         var seen = Set<String>()
         var edits: [[String: Any]] = []
         for entry in result["data"] as? [[String: Any]] ?? [] {
             for hook in entry["hooks"] as? [[String: Any]] ?? [] {
                 guard hook["source"] as? String == "sessionFlags",
-                      hook["eventName"] as? String == "userPromptSubmit",
                       hook["handlerType"] as? String == "command",
-                      hook["command"] as? String == command,
+                      let event = hook["eventName"] as? String, let mine = ours[event],
+                      hook["command"] as? String == mine,
                       let status = hook["trustStatus"] as? String, status == "untrusted" || status == "modified",
                       let key = hook["key"] as? String, let hash = hook["currentHash"] as? String,
                       // The key goes into a quoted TOML path segment.

@@ -1,21 +1,24 @@
 import Foundation
 import HostKit
 
-/// The two files `/switch-account` needs in a grok home, beside the skills `AgentOrientation`
-/// copies there:
+/// Flight Deck's two files in a grok home, for `/switch-account` and the pre-edit hook, beside the
+/// skills `AgentOrientation` copies there:
 ///
 /// - `$GROK_HOME/commands/switch-account.md`, which puts `/switch-account` in grok's `/` menu
 ///   (grok lists flat `commands/*.md` files; probed on 1.0.77). Its body is only the FALLBACK, run
 ///   by the model when the hook below is not active; see `AccountPromptHook`.
-/// - `$GROK_HOME/hooks/flightdeck.json`, one blocking `UserPromptSubmit` hook running
+/// - `$GROK_HOME/hooks/flightdeck.json`, two blocking hooks. `PreToolUse` runs
+///   `scripts/lock-edit.sh grok`, for every tool: the CLI it runs picks out the edits, because
+///   grok's edit tools are not all known. `UserPromptSubmit` runs
 ///   `scripts/prompt-hook.sh grok`. It answers `/switch-account` before the model sees it, and is a
 ///   no-op outside a Flight Deck tab (the script checks the tab's environment). grok has no
 ///   per-session hook injection (`GrokStatusFold`'s ruling), so this is a file in the user's own
 ///   grok config: it shows in `/hooks` and outlives Flight Deck. The product owner accepted that
 ///   for this feature.
 ///
-/// **Ownership.** `flightdeck.json` is ours by name and is rewritten whenever its bytes differ (the
-/// materialized plugin path moves between builds). `switch-account.md` is a generic name, so it is
+/// **Ownership.** `flightdeck.json` is ours by name, and our hooks in it are rewritten whenever they
+/// differ (the materialized plugin path moves between builds). A hook the user added to it is kept,
+/// and a file we cannot read is left alone. `switch-account.md` is a generic name, so it is
 /// ours only while it carries `managedMarker`; a file without it is the user's own and is left
 /// alone. A link in either place is never written through.
 enum GrokHomeFiles {
@@ -25,7 +28,7 @@ enum GrokHomeFiles {
 
     enum Outcome: Equatable {
         case installed, refreshed, current
-        /// A `switch-account.md` the user wrote: no marker, so not ours to replace.
+        /// Not ours to replace: a `switch-account.md` with no marker, or a `flightdeck.json` we cannot read.
         case userOwned
         /// The path (or its folder) is a link or a file. Nothing was written.
         case unsafe
@@ -52,14 +55,40 @@ enum GrokHomeFiles {
 
         """
 
-    /// The hooks file for the script at `script`. The command is shell-quoted: the materialized
-    /// copy lives under `Application Support`, and grok runs the string through a shell.
-    static func hooksJSON(script: URL) -> Data {
-        let command = ShellQuote.quoted(script.path) + " grok"
-        let object: [String: Any] = ["hooks": ["UserPromptSubmit": [["hooks": [["type": "command", "command": command]]]]]]
-        let data = (try? JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data()
-        return data + Data("\n".utf8)
+    /// `file`, a parsed hooks file, with our hooks in it for the script at `script` and the edit
+    /// script beside it, and every other hook kept. nil when it is not a hooks file. The commands
+    /// are shell-quoted: the materialized copy lives under `Application Support`, and grok runs the
+    /// string through a shell.
+    static func addingHooks(script: URL, to file: [String: Any]) -> [String: Any]? {
+        guard var events = (file["hooks"] ?? [String: Any]()) as? [String: Any] else { return nil }
+        let ours: [(String, URL?)] = [("UserPromptSubmit", script), ("PreToolUse", AgentOrientation.lockEditScript(beside: script))]
+        for (event, script) in ours {
+            guard var groups = (events[event] ?? [[String: Any]]()) as? [[String: Any]] else { return nil }
+            groups = groups.compactMap(withoutOurHooks)
+            if let script {
+                groups.insert(["hooks": [["type": "command", "command": ShellQuote.quoted(script.path) + " grok"]]], at: 0)
+            }
+            events[event] = groups.isEmpty ? nil : groups
+        }
+        var file = file
+        file["hooks"] = events
+        return file
+    }
+
+    /// `group` without the hooks an earlier install wrote; nil when they were all it held.
+    private static func withoutOurHooks(_ group: [String: Any]) -> [String: Any]? {
+        guard let handlers = group["hooks"] as? [[String: Any]] else { return group }
+        let kept = handlers.filter { !isOurs($0["command"] as? String ?? "") }
+        if kept.count == handlers.count { return group }
+        var group = group
+        group["hooks"] = kept
+        return kept.isEmpty ? nil : group
+    }
+
+    /// Whether `command` runs one of our scripts from a plugin folder, the materialized copy or the bundle's.
+    private static func isOurs(_ command: String) -> Bool {
+        command.range(of: #"/(ClaudePlugin|claude-plugin-\w+)/scripts/(prompt-hook|lock-edit)\.sh' grok$"#,
+                      options: .regularExpression) != nil
     }
 
     /// Brings both files up to date in `home`. Each is attempted whatever the other did.
@@ -86,9 +115,21 @@ enum GrokHomeFiles {
         let file = home.appendingPathComponent(hooksPath)
         switch CodexBundledSkill.kind(of: file) {
         case .link, .directory, .other: return .unsafe
-        case .missing: return try write(hooksJSON(script: script), to: file, outcome: .installed)
-        case .file: return try write(hooksJSON(script: script), to: file, outcome: .refreshed)
+        case .missing:
+            guard let hooks = addingHooks(script: script, to: [:]) else { return .unsafe }
+            return try write(json(hooks), to: file, outcome: .installed)
+        case .file:
+            guard let existing = try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
+                  let hooks = addingHooks(script: script, to: existing) else { return .userOwned }
+            // Compared as values, so a file the user laid out their own way is not rewritten for that.
+            if (hooks as NSDictionary).isEqual(to: existing) { return .current }
+            return try write(json(hooks), to: file, outcome: .refreshed)
         }
+    }
+
+    private static func json(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(
+            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8)
     }
 
     /// Writes only when the bytes differ: grok reads its hooks live, and a rewrite of identical
@@ -108,7 +149,7 @@ enum GrokHomeFiles {
 
     private static func attempt(_ body: () throws -> Outcome) -> Outcome {
         do { return try body() } catch {
-            NSLog("[GrokHomeFiles] could not write a /switch-account file: \(error)")
+            NSLog("[GrokHomeFiles] could not write a file: \(error)")
             return .unsafe
         }
     }

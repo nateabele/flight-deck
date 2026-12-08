@@ -31,6 +31,12 @@ import IntakeKit
 /// - grok: `$GROK_HOME/commands/switch-account.md` and `$GROK_HOME/hooks/flightdeck.json`
 ///   (`GrokHomeFiles`).
 ///
+/// In a Flight Control project, each agent but OpenCode asks Flight Deck before it edits a file,
+/// through its own pre-edit hook and `scripts/lock-edit.sh`:
+/// - claude: the plugin's `hooks.json`.
+/// - codex and grok: beside the `/switch-account` hook, in the same thread config and the same file.
+/// - Gemini (agy): in the orientation plugin, which carries a copy of the script (`AgyOrientation`).
+///
 /// The paths are the materialized plugin copy, not the app bundle: that copy keeps one path across
 /// app updates and swaps (`ClaudePluginLocation.materializedDirectory`), which matters to a server
 /// that outlives the app. When the copy has no orientation yet (a first launch with a reset
@@ -56,8 +62,27 @@ enum AgentOrientation {
     /// the next startup refresh replaces).
     static func promptHookScript(bundle: Bundle = .main,
                                  materialized: URL = ClaudePluginLocation.materializedDirectory) -> URL? {
+        script("prompt-hook.sh", bundle: bundle, materialized: materialized)
+    }
+
+    private static let lockEditName = "lock-edit.sh"
+
+    /// The pre-edit hook's script, found as `promptHookScript` is.
+    static func lockEditScript(bundle: Bundle = .main,
+                               materialized: URL = ClaudePluginLocation.materializedDirectory) -> URL? {
+        script(lockEditName, bundle: bundle, materialized: materialized)
+    }
+
+    /// The pre-edit hook's script in the folder of `script`, or nil when it is not there: a plugin
+    /// copy from before it shipped, where a hook naming it would fail on every edit.
+    static func lockEditScript(beside script: URL) -> URL? {
+        let edit = script.deletingLastPathComponent().appendingPathComponent(lockEditName)
+        return FileManager.default.isExecutableFile(atPath: edit.path) ? edit : nil
+    }
+
+    private static func script(_ name: String, bundle: Bundle, materialized: URL) -> URL? {
         for root in [materialized, ClaudePluginLocation.directory(bundle: bundle)] {
-            guard let script = root?.appendingPathComponent("scripts/prompt-hook.sh"),
+            guard let script = root?.appendingPathComponent("scripts/\(name)"),
                   FileManager.default.isExecutableFile(atPath: script.path) else { continue }
             return script
         }

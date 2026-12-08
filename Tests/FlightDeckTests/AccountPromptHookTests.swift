@@ -175,6 +175,81 @@ final class GrokHomeFilesTests: XCTestCase {
         XCTAssertEqual(handlers[0]["command"] as? String, "'\(script.path)' grok")
     }
 
+    /// A plugin folder with both scripts, for the hook that finds one beside the other.
+    private func plugin() throws -> URL {
+        let scripts = home.appendingPathComponent("Flight Deck/claude-plugin-release/scripts", isDirectory: true)
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+        for name in ["prompt-hook.sh", "lock-edit.sh"] {
+            try "#!/bin/sh\n".write(to: scripts.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scripts.appendingPathComponent(name).path)
+        }
+        return scripts
+    }
+
+    private func hooks() throws -> [String: [[String: Any]]] {
+        let data = try Data(contentsOf: home.appendingPathComponent("hooks/flightdeck.json"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try XCTUnwrap(object["hooks"] as? [String: [[String: Any]]])
+    }
+
+    private func commands(_ event: String) throws -> [String] {
+        (try hooks()[event] ?? []).flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.compactMap { $0["command"] as? String }
+    }
+
+    func testTheHooksFileHasBothHooks() throws {
+        let scripts = try plugin()
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: scripts.appendingPathComponent("prompt-hook.sh")).hooks, .installed)
+        XCTAssertEqual(Set(try hooks().keys), ["UserPromptSubmit", "PreToolUse"])
+        XCTAssertEqual(try commands("UserPromptSubmit"), ["'\(scripts.path)/prompt-hook.sh' grok"])
+        XCTAssertEqual(try commands("PreToolUse"), ["'\(scripts.path)/lock-edit.sh' grok"])
+        XCTAssertNil(try hooks()["PreToolUse"]?.first?["matcher"], "the CLI picks out the edits: grok's edit tools are not all known")
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: scripts.appendingPathComponent("prompt-hook.sh")).hooks, .current)
+    }
+
+    func testWithoutTheEditScriptThereIsNoEditHook() throws {
+        let scripts = try plugin()
+        let prompt = scripts.appendingPathComponent("prompt-hook.sh")
+        GrokHomeFiles.install(home: home, script: prompt)
+        try FileManager.default.removeItem(at: scripts.appendingPathComponent("lock-edit.sh"))
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: prompt).hooks, .refreshed)
+        XCTAssertEqual(Set(try hooks().keys), ["UserPromptSubmit"], "a hook whose script is gone fails on every tool call")
+    }
+
+    /// The file is Flight Deck's by name, but a hook the user put in it is still theirs.
+    func testAHookTheUserAddedToTheFileIsKept() throws {
+        let scripts = try plugin()
+        let prompt = scripts.appendingPathComponent("prompt-hook.sh")
+        let file = home.appendingPathComponent("hooks/flightdeck.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let mine = """
+            {"note": "mine", "hooks": {
+              "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
+              "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "./lock-edit.sh grok", "timeout": 9}]}],
+              "UserPromptSubmit": [{"hooks": [
+                {"type": "command", "command": "'/old/Flight Deck/claude-plugin-release/scripts/prompt-hook.sh' grok"},
+                {"type": "command", "command": "./log.sh"}]}]}}
+            """
+        try mine.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: prompt).hooks, .refreshed)
+        XCTAssertEqual(try commands("Stop"), ["say done"])
+        XCTAssertEqual(try commands("PreToolUse"), ["'\(scripts.path)/lock-edit.sh' grok", "./lock-edit.sh grok"])
+        XCTAssertEqual(try hooks()["PreToolUse"]?.last?["matcher"] as? String, "Bash")
+        XCTAssertEqual(try commands("UserPromptSubmit"), ["'\(scripts.path)/prompt-hook.sh' grok", "./log.sh"],
+                       "the old copy's command is replaced, not repeated")
+        XCTAssertTrue(try XCTUnwrap(read("hooks/flightdeck.json")).contains("\"note\""))
+        XCTAssertEqual(GrokHomeFiles.install(home: home, script: prompt).hooks, .current)
+    }
+
+    func testAHooksFileThatCannotBeReadIsLeftAlone() throws {
+        let file = home.appendingPathComponent("hooks/flightdeck.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for text in ["{ not json", #"{"hooks":[]}"#, #"{"hooks":{"PreToolUse":{}}}"#] {
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertEqual(GrokHomeFiles.install(home: home, script: try plugin().appendingPathComponent("prompt-hook.sh")).hooks, .userOwned, text)
+            XCTAssertEqual(read("hooks/flightdeck.json"), text)
+        }
+    }
+
     func testASecondInstallChangesNothing() throws {
         GrokHomeFiles.install(home: home, script: script)
         let before = try FileManager.default.attributesOfItem(atPath: home.appendingPathComponent("hooks/flightdeck.json").path)[.modificationDate] as? Date
@@ -227,7 +302,7 @@ final class GrokHomeFilesTests: XCTestCase {
         let grok = home.appendingPathComponent("grok", isDirectory: true)
         await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false)
         XCTAssertNotNil(read("grok/commands/switch-account.md"))
-        XCTAssertNotNil(read("grok/hooks/flightdeck.json"))
+        XCTAssertTrue(try XCTUnwrap(read("grok/hooks/flightdeck.json")).contains("lock-edit.sh' grok"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: grok.appendingPathComponent("skills/flightdeck-switch-account/SKILL.md").path))
 
         let debug = home.appendingPathComponent("debug", isDirectory: true)
@@ -311,6 +386,60 @@ final class CodexSwitchAccountHookTests: XCTestCase {
         XCTAssertTrue(hook.trustEdits(fromHooksList: listing(others)).isEmpty, "no hook of ours, nothing to trust")
     }
 
+    /// A hook whose scripts are on disk: the edit script is found beside the prompt one.
+    private func installed() throws -> CodexSwitchAccountHook {
+        let scripts = FileManager.default.temporaryDirectory.appendingPathComponent("codex hook-\(UUID().uuidString)/scripts", isDirectory: true)
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: scripts.deletingLastPathComponent()) }
+        for name in ["prompt-hook.sh", "lock-edit.sh"] {
+            try "#!/bin/sh\n".write(to: scripts.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scripts.appendingPathComponent(name).path)
+        }
+        return CodexSwitchAccountHook(script: scripts.appendingPathComponent("prompt-hook.sh"), cli: hook.cli, socket: hook.socket)
+    }
+
+    func testTheEditCommandIsTheScriptBesideThePromptOneOrNothing() throws {
+        XCTAssertNil(hook.editCommand, "there is no such script")
+        let hook = try installed()
+        XCTAssertEqual(hook.editCommand,
+                       "'\(hook.script.deletingLastPathComponent().path)/lock-edit.sh' codex "
+                       + "'/Applications/Flight Deck.app/Contents/MacOS/flightdeck' "
+                       + "'/Users/me/Library/Application Support/Flight Deck/control.sock'")
+    }
+
+    func testTheConfigHoldsBothHooks() throws {
+        let hook = try installed()
+        XCTAssertEqual(Set(hook.config.keys), ["UserPromptSubmit", "PreToolUse"])
+        let groups = try XCTUnwrap(hook.config["PreToolUse"] as? [[String: Any]])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0]["matcher"] as? String, "apply_patch")
+        let handlers = try XCTUnwrap(groups[0]["hooks"] as? [[String: Any]])
+        XCTAssertEqual(handlers.count, 1)
+        XCTAssertEqual(handlers[0]["type"] as? String, "command")
+        XCTAssertEqual(handlers[0]["command"] as? String, hook.editCommand)
+    }
+
+    func testTheEditHookIsTrustedAndNothingElseIs() throws {
+        let hook = try installed(), edit = try XCTUnwrap(hook.editCommand)
+        let key = "/<session-flags>/config.toml:pre_tool_use:0:0"
+        let others: [[String: Any]] = [
+            entry(key: "/<session-flags>/config.toml:pre_tool_use:1:0", command: "/usr/local/bin/their-hook", event: "preToolUse"),
+            entry(key: "/Users/me/.codex/hooks.json:pre_tool_use:0:0", command: edit, source: "user", event: "preToolUse"),
+            entry(key: "/p/.codex/hooks.json:pre_tool_use:0:0", command: edit, source: "project", event: "preToolUse"),
+            // Each of our commands, on the other's event or a third one, or with more after it.
+            entry(key: "/<session-flags>/config.toml:user_prompt_submit:1:0", command: edit),
+            entry(key: "/<session-flags>/config.toml:pre_tool_use:2:0", command: hook.command, event: "preToolUse"),
+            entry(key: "/<session-flags>/config.toml:post_tool_use:0:0", command: edit, event: "postToolUse"),
+            entry(key: "/<session-flags>/config.toml:pre_tool_use:3:0", command: edit + "; rm x", event: "preToolUse"),
+        ]
+        XCTAssertTrue(hook.trustEdits(fromHooksList: listing(others)).isEmpty)
+        let edits = hook.trustEdits(fromHooksList: listing(others + [entry(key: key, command: edit, hash: "sha256:edit", event: "preToolUse")]))
+        XCTAssertEqual(edits.map { $0["keyPath"] as? String }, ["hooks.state.\"\(key)\".trusted_hash"])
+        XCTAssertEqual(edits.first?["value"] as? String, "sha256:edit")
+        // With no script there is no edit hook, so nothing on that event is ours.
+        XCTAssertTrue(self.hook.trustEdits(fromHooksList: listing([entry(key: key, command: edit, event: "preToolUse")])).isEmpty)
+    }
+
     func testAModifiedHookIsRetrustedAndATrustedOneIsLeftAlone() {
         let key = "/<session-flags>/config.toml:user_prompt_submit:0:0"
         XCTAssertEqual(hook.trustEdits(fromHooksList: listing([entry(key: key, command: hook.command, status: "modified")])).count, 1)
@@ -355,6 +484,7 @@ final class CodexSwitchAccountHookTests: XCTestCase {
         var onLine: ((String) -> Void)?
         private(set) var requests: [(method: String, params: [String: Any])] = []
         var command = ""
+        var editCommand: String?
         var status = "untrusted"
         func send(_ line: String) {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -367,7 +497,9 @@ final class CodexSwitchAccountHookTests: XCTestCase {
                 let hook: [String: Any] = ["key": "/<session-flags>/config.toml:user_prompt_submit:0:0", "eventName": "userPromptSubmit",
                                            "handlerType": "command", "command": command, "source": "sessionFlags",
                                            "trustStatus": status, "currentHash": "sha256:feed"]
-                let reply: [String: Any] = ["id": id, "result": ["data": [["cwd": "/p", "hooks": [hook]]]]]
+                let edit = editCommand.map { hook.merging(["key": "/<session-flags>/config.toml:pre_tool_use:0:0", "eventName": "preToolUse",
+                                                           "command": $0, "currentHash": "sha256:edit"]) { $1 } }
+                let reply: [String: Any] = ["id": id, "result": ["data": [["cwd": "/p", "hooks": [hook] + [edit].compactMap { $0 }]]]]
                 onLine?(String(decoding: (try? JSONSerialization.data(withJSONObject: reply)) ?? Data(), as: UTF8.self))
             default:
                 onLine?(#"{"id":\#(id),"result":{}}"#)
@@ -402,6 +534,28 @@ final class CodexSwitchAccountHookTests: XCTestCase {
         XCTAssertEqual(edits.count, 1)
         XCTAssertEqual(edits[0]["value"] as? String, "sha256:feed")
         XCTAssertEqual(transport.requests[write].params["reloadUserConfig"] as? Bool, true)
+    }
+
+    /// Both hooks go out in the one `hooks` table `sessionParams` sends, and one write trusts both:
+    /// an untrusted one would have the TUI ask the user to review it.
+    @MainActor
+    func testPrepareSendsAndTrustsBothHooks() async throws {
+        let hook = try installed()
+        let transport = RecordingTransport()
+        transport.command = hook.command
+        transport.editCommand = hook.editCommand
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
+        adapter.switchAccountHook = hook
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        _ = try await adapter.prepare(for: Session(title: "t", workingDirectory: "/p"), options: .codex(CodexThreadOptions()))
+
+        let start = try XCTUnwrap(transport.requests.first { $0.method == "thread/start" })
+        let hooks = try XCTUnwrap((start.params["config"] as? [String: Any])?["hooks"] as? [String: Any])
+        XCTAssertEqual(Set(hooks.keys), ["UserPromptSubmit", "PreToolUse"])
+        let writes = transport.requests.filter { $0.method == "config/batchWrite" }
+        XCTAssertEqual(writes.count, 1)
+        let edits = try XCTUnwrap(writes.first?.params["edits"] as? [[String: Any]])
+        XCTAssertEqual(edits.map { $0["value"] as? String }, ["sha256:feed", "sha256:edit"])
     }
 
     @MainActor

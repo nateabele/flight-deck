@@ -196,16 +196,18 @@ struct CodexAdapter: AgentAdapter {
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
     var orientation: String?
 
-    /// The `/switch-account` hook given to every thread on the shared daemon, or nil for none (a
-    /// Debug build, a bundle without the plugin, a codex with no shared daemon). Set by
-    /// `SessionStore.startCodex` with `orientation`. See `CodexSwitchAccountHook`.
+    /// The `/switch-account` hook, and the pre-edit hook with it, given to every thread on the
+    /// shared daemon, or nil for none (a Debug build, a bundle without the plugin, a codex with no
+    /// shared daemon). Set by `SessionStore.startCodex` with `orientation`. See
+    /// `CodexSwitchAccountHook`.
     var switchAccountHook: CodexSwitchAccountHook?
 
-    /// Trusts `switchAccountHook` on `threadID`, so codex runs it and the TUI that attaches next
-    /// does not ask the user to review it. Idempotent and quiet: a hook that is already trusted
-    /// (every thread after the first) costs one `hooks/list` and no write. Best effort, like
-    /// `orient`: a thread whose hook could not be trusted still works, and `$switch-account`
-    /// then reaches the model, whose skill runs the same CLI.
+    /// Trusts both of `switchAccountHook`'s hooks on `threadID`, so codex runs them and the TUI that
+    /// attaches next does not ask the user to review them. Idempotent and quiet: hooks that are
+    /// already trusted (every thread after the first) cost one `hooks/list` and no write. Best
+    /// effort, like `orient`: a thread whose hooks could not be trusted still works.
+    /// `$switch-account` then reaches the model, whose skill runs the same CLI, and the commit
+    /// guard still checks the files.
     private func trustSwitchAccountHook(_ threadID: String) async {
         guard sharedSocketPath != nil, let hook = switchAccountHook else { return }
         do {
@@ -215,7 +217,7 @@ struct CodexAdapter: AgentAdapter {
             _ = try await rpc.request("config/batchWrite", CodexSwitchAccountHook.batchWriteParams(edits),
                                       timeoutSeconds: readTimeout)
         } catch {
-            NSLog("[CodexAdapter] could not trust the /switch-account hook on thread \(threadID): \(error)")
+            NSLog("[CodexAdapter] could not trust Flight Deck's hooks on thread \(threadID): \(error)")
         }
     }
 

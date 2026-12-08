@@ -39,6 +39,26 @@ final class ClaudePluginPayloadTests: XCTestCase {
         )
     }
 
+    /// The edit hook is a group of its own, so its matcher does not narrow what the recorder sees.
+    func testEditsAskBeforeTheyRun() throws {
+        let data = try Data(contentsOf: try pluginRoot().appendingPathComponent("hooks/hooks.json"))
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let groups = try XCTUnwrap((obj["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]])
+        XCTAssertEqual(groups.count, 2)
+
+        XCTAssertNil(groups[0]["matcher"], "the recorder sees every tool")
+        let recorder = try XCTUnwrap(groups[0]["hooks"] as? [[String: Any]])
+        XCTAssertEqual(recorder.map { $0["command"] as? String }, [#""${CLAUDE_PLUGIN_ROOT}/scripts/record.sh""#])
+
+        let edit = try XCTUnwrap(groups.last)
+        XCTAssertEqual(edit["matcher"] as? String, "Edit|Write|MultiEdit|NotebookEdit")
+        let handlers = try XCTUnwrap(edit["hooks"] as? [[String: Any]])
+        XCTAssertEqual(handlers.count, 1)
+        XCTAssertEqual(handlers.first?["type"] as? String, "command")
+        XCTAssertEqual(handlers.first?["command"] as? String, #""${CLAUDE_PLUGIN_ROOT}/scripts/lock-edit.sh" claude"#)
+        XCTAssertEqual(handlers.first?["timeout"] as? Int, 5, "a hung CLI must not hold an edit for claude's default minute")
+    }
+
     func testRecorderScriptIsExecutable() throws {
         let url = try pluginRoot().appendingPathComponent("scripts/record.sh")
         let perms = try FileManager.default
@@ -187,7 +207,13 @@ final class ClaudePluginPayloadTests: XCTestCase {
         let voiceTurn = commands.filter { $0.contains("voice-turn.sh") }
         XCTAssertEqual(voiceTurn, Array(repeating: #""${CLAUDE_PLUGIN_ROOT}/scripts/voice-turn.sh""#, count: 3),
                        "one voice-turn hook each on UserPromptSubmit, PostToolUse and Stop")
-        XCTAssertEqual(recorders.count + orientation.count + voiceTurn.count, commands.count, "no other hook command")
+        let edits = commands.filter { $0.contains("lock-edit.sh") }
+        XCTAssertEqual(edits, [#""${CLAUDE_PLUGIN_ROOT}/scripts/lock-edit.sh" claude"#], "one edit hook, on PreToolUse")
+        XCTAssertEqual(recorders.count + orientation.count + voiceTurn.count + edits.count, commands.count, "no other hook command")
+        for command in edits {
+            XCTAssertEqual(try output(ofShell: command.replacingOccurrences(of: "${CLAUDE_PLUGIN_ROOT}", with: spaced.path)), "",
+                           "`\(command)` outside Flight Control says nothing, from a spaced path")
+        }
 
         for command in orientation {
             let printed = try output(
