@@ -310,7 +310,7 @@ extension LeaseKeeper {
                                             body: "Task \(lease.task): \(why).")
                 },
                 reclaim: { [weak swarm] lease, why in
-                    await swarm?.controller(id: lease.swarm)?.reclaim(session: lease.session, reason: why, left: [],
+                    await swarm?.controller(id: lease.swarm)?.reclaim(session: lease.session, reason: why,
                                                                       stillDue: { keeper?.isDue(lease) ?? false })
                 }),
             store: LeaseStore(root: swarm.store.root), clock: clock, now: now)

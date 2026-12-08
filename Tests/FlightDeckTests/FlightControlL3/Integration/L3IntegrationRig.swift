@@ -2,7 +2,7 @@ import Foundation
 import IntakeKit
 @testable import FlightDeck
 
-/// The real Level 3 graph with only the process boundary faked: `br`/`am` are a `MultiRunner`,
+/// The real Level 3 graph with only the process boundary faked: `br` is a `MultiRunner`,
 /// tab creation is L3-S's `FakeSwarmAgentLauncher` (each "spawn" opens a real store tab with a
 /// spy injector, so the hand-off's exit command and transcript lookup hit the real store), and
 /// the clock is a `UsageTestClock`. Routing, capacity, the hand-off driver and the swarm
@@ -167,7 +167,7 @@ final class L3IntegrationRig {
         // what `testTheInstalledDriverOutlivesInstall` checks.
         FlightControlComposition.install(
             on: rig.store, preferences: rig.preferences, usage: rig.usage,
-            commands: BrAmHandoffCommands(runner: rig.runner),
+            commands: BrHandoffCommands(runner: rig.runner),
             logURL: rig.root.appendingPathComponent("handoffs.jsonl"),
             allocator: rig.allocator, now: { [clock = rig.clock] in clock.now })
         // "Released": each task's block is what the real router, holding the confirmed rule and
@@ -315,8 +315,8 @@ final class L3IntegrationRig {
         try? Data("{}\n".utf8).write(to: transcript)
     }
 
-    /// `br ready`/`scheduler`/`list` from the current blocks; every `update`, `show` and `am`
-    /// release succeeds. Synthetic rows only.
+    /// `br ready`/`scheduler`/`list` from the current blocks; every `update` and `show`
+    /// succeeds. Synthetic rows only.
     private func scriptBr() {
         let ids = blocks.keys.sorted()
         let ready = ids.map { id -> [String: Any] in
@@ -338,7 +338,6 @@ final class L3IntegrationRig {
                                          "description": "Synthetic description.", "acceptance_criteria": "- synthetic"]
             runner.responses["br show \(id)"] = (json([detail]), 0)
         }
-        runner.responses["am file_reservations release"] = ("", 0)
     }
 
     private func json(_ object: Any) -> String {

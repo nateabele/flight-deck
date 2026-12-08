@@ -19,16 +19,16 @@ final class SwarmControllerReuseTests: XCTestCase {
         XCTAssertEqual(c.record.agent(a.session)?.task, "fx-1")
     }
 
-    func testReuseReleasesReservationsBeforeResettingContext() async throws {
+    func testReuseFreesTheLocksBeforeResettingContext() async throws {
         let rig = SwarmRig()
         let a = rig.agent("BlueLake")
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         await rig.run(rig.controller(rig.record(cap: 1, agents: [a])))
-        let release = try XCTUnwrap(rig.log.index(of: "release BlueLake"))
+        let release = try XCTUnwrap(rig.log.index(of: "free \(a.session)"))
         let reset = try XCTUnwrap(rig.log.index(of: "reset BlueLake"))
         let claim = try XCTUnwrap(rig.log.index(of: "claim fx-1 BlueLake"))
         let prompt = try XCTUnwrap(rig.log.index(of: "prompt BlueLake"))
-        XCTAssertLessThan(release, reset, "stale reservations must go before the next task starts")
+        XCTAssertLessThan(release, reset, "stale locks must go before the next task starts")
         XCTAssertLessThan(reset, claim)
         XCTAssertLessThan(claim, prompt)
     }

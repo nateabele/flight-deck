@@ -11,7 +11,7 @@ final class SwarmCallLog {
     func index(of entry: String) -> Int? { entries.firstIndex(of: entry) }
 }
 
-/// br/am as a scripted table. A successful claim takes the task out of `ready`, as br does.
+/// br as a scripted table. A successful claim takes the task out of `ready`, as br does.
 @MainActor
 final class FakeSwarmBackend: SwarmBackend {
     let log: SwarmCallLog
@@ -22,8 +22,9 @@ final class FakeSwarmBackend: SwarmBackend {
     /// Tasks whose `writeBlock` fails (and records nothing).
     var writeFails: Set<String> = []
     var claimResults: [String: ClaimOutcome] = [:]
-    /// Runs inside `releaseReservations`, so a test can act while a reuse is mid-flight.
-    var onReleaseReservations: (() -> Void)?
+    /// Runs inside `claim`, `taskDetail`, `returnToOpen` and `comment`, before anything else, with
+    /// "claim <id>", "detail <id>", "open <id>" or "comment <id>": a test can act across the await.
+    var during: ((String) async -> Void)?
     /// Runs inside `claim`, before its outcome is returned, so a test can stop the swarm mid-claim.
     var onClaim: ((String) -> Void)?
     /// Runs inside `status`, before the reading is returned. Async so a test can run a whole
@@ -43,7 +44,6 @@ final class FakeSwarmBackend: SwarmBackend {
     private(set) var openNeedsCalls = 0
     private(set) var claims: [ClaimCall] = []
     private(set) var returned: [String] = []
-    private(set) var released: [String] = []
     private(set) var written: [WriteCall] = []
     private(set) var estimates: [(String, Int)] = []
     /// Need beads `openNeeds` lists; a created need is not added (a test scripts what br holds).
@@ -68,7 +68,10 @@ final class FakeSwarmBackend: SwarmBackend {
         readyCalls += 1
         return readyFails ? .failure(SwarmBackendError(message: "br ready failed")) : .success(ready)
     }
-    func taskDetail(_ id: String, project: URL) async -> TaskDetail? { details[id] }
+    func taskDetail(_ id: String, project: URL) async -> TaskDetail? {
+        await during?("detail \(id)")
+        return details[id]
+    }
     func status(_ id: String, project: URL) async -> TaskStatusReading? {
         statusCalls += 1
         await onStatus?(id)
@@ -80,6 +83,7 @@ final class FakeSwarmBackend: SwarmBackend {
         return statusListFails ? nil : statuses.mapValues(\.status)
     }
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
+        await during?("claim \(id)")
         claims.append(ClaimCall(task: id, actor: actor)); log.add("claim \(id) \(actor)")
         onClaim?(id)
         let outcome = claimResults[id] ?? .claimed
@@ -90,6 +94,7 @@ final class FakeSwarmBackend: SwarmBackend {
         return outcome
     }
     func returnToOpen(_ id: String, project: URL) async -> Bool {
+        await during?("open \(id)")
         onReturnToOpen?(id)
         if returnToOpenFails.contains(id) { return false }
         returned.append(id); log.add("open \(id)")
@@ -99,11 +104,6 @@ final class FakeSwarmBackend: SwarmBackend {
     func writeBlock(_ block: ExecutionBlock, task: String, existingContext: String?, project: URL) async -> Bool {
         if writeFails.contains(task) { return false }
         written.append(WriteCall(task: task, block: block)); return true
-    }
-    /// Whether `releaseReservations` fails (after recording the call).
-    var releaseFails = false
-    func releaseReservations(agent: String, project: URL) async -> Bool {
-        released.append(agent); log.add("release \(agent)"); onReleaseReservations?(); return !releaseFails
     }
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool {
         if estimateFails.contains(id) { return false }
@@ -123,6 +123,7 @@ final class FakeSwarmBackend: SwarmBackend {
         return true
     }
     func comment(_ id: String, _ text: String, project: URL) async -> Bool {
+        await during?("comment \(id)")
         if commentFails { return false }
         comments.append((id, text)); log.add("comment \(id)"); return true
     }
@@ -143,6 +144,8 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     var onReset: (() -> Void)?
     /// Runs inside `deliver`, before its result is returned.
     var onDeliver: (() -> Void)?
+    /// The same, with time for the agent to do something: the prompt is typed before `deliver` returns.
+    var duringDeliver: ((UUID) async -> Void)?
     /// Structs rather than tuples so tests can map them with key paths.
     struct CreateCall { let task: String; let block: ExecutionBlock; let lease: AccountLease? }
     struct DeliverCall { let session: UUID; let prompt: String }
@@ -173,6 +176,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError> {
         delivered.append(DeliverCall(session: session, prompt: prompt)); log.add("prompt \(name(session))")
         onDeliver?()
+        await duringDeliver?(session)
         if let error = deliverFailures[session] { return .failure(error) }
         return .success(())
     }
@@ -201,8 +205,25 @@ final class FakeSwarmHost: SwarmHost {
     func agentProcessEnded(_ id: UUID) -> Bool { askedEnded.append(id); return ended.contains(id) }
     func canReach(_ id: UUID) -> Bool { !unreachable.contains(id) }
     func wakeIfAsleep(_ id: UUID) { woken.append(id); log.add("wake") }
+    private(set) var told: [(session: UUID, text: String)] = []
+    func tellAgent(_ id: UUID, _ text: String) async -> Bool { told.append((id, text)); log.add("tell"); return true }
     func lastActiveAt(for id: UUID) -> Date? { activity[id] }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] { agentsByProject[project] ?? [] }
+}
+
+/// The file locks as the swarm asks of them. Each call is logged: "free <session>", "free task <id>
+/// <project>", "carry <old> <new>".
+@MainActor
+final class FakeSwarmLocks: SwarmLocks {
+    let log: SwarmCallLog
+    var held: [UUID: [String]] = [:]
+    private(set) var carried: [(from: UUID, to: LockHolder)] = []
+    init(log: SwarmCallLog) { self.log = log }
+    func releaseAll(session: UUID, reason: String) { held[session] = nil; log.add("free \(session)") }
+    func releaseAll(task: String, project: String, reason: String) { log.add("free task \(task) \(project)") }
+    func paths(heldBy session: UUID) -> [String] { held[session] ?? [] }
+    func carry(from old: UUID, to holder: LockHolder) { carried.append((old, holder)); log.add("carry \(old) \(holder.session)") }
+    var freed: [String] { log.entries.filter { $0.hasPrefix("free ") } }
 }
 
 enum SwarmFixtures {
@@ -232,6 +253,7 @@ final class SwarmRig {
     let backend: FakeSwarmBackend
     let launcher: FakeSwarmAgentLauncher
     let host: FakeSwarmHost
+    let locks: FakeSwarmLocks
     let router = FakeRouter()
     let kinds = FakeKindRegistry()
     let allocator = FakePoolAllocator()
@@ -251,6 +273,7 @@ final class SwarmRig {
         backend = FakeSwarmBackend(log: log)
         launcher = FakeSwarmAgentLauncher(log: log)
         host = FakeSwarmHost(log: log)
+        locks = FakeSwarmLocks(log: log)
         store = SwarmStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("swarm-rig-\(UUID().uuidString)"))
         kinds.byProject[projectURL] = SeedKinds.all(createdAt: SwarmFixtures.at)
         launcher.onCreate = { [host] ref in host.existing.insert(ref.id) }
@@ -261,7 +284,8 @@ final class SwarmRig {
         return .init(backend: backend, launcher: launcher, host: host, makeRouter: { [router] in router }, kinds: kinds,
                      allocator: allocator, capacity: capacity,
                      catalogs: { [weak self] in self?.onCatalogs?(); return catalogs }, pools: pools,
-                     inHandoff: { [weak self] in self?.inHandoff.contains($0) ?? false })
+                     inHandoff: { [weak self] in self?.inHandoff.contains($0) ?? false },
+                     locks: { [locks] in locks })
     }
 
     @discardableResult

@@ -28,7 +28,8 @@ enum LockTiming {
 /// The only writer of the lock tables. It answers the `flightdeck lock` verbs and the agents' hooks
 /// from memory, and frees a lock once git shows its file committed (`LockTable.settle`'s 120 s rule).
 ///
-/// Only a **managed** caller, a tab that holds a swarm's task, takes edit locks or is refused.
+/// Only a **managed** caller, a tab that holds a swarm's task, takes edit locks or is refused. One whose
+/// task was taken back is managed with no task: refused as before, but it takes none.
 ///
 /// Re-entrancy: git and the task store are asked with an `await`, and any other request can run in
 /// it. So nothing read before an `await` is acted on after it. A caller's standing, the table and
@@ -39,7 +40,7 @@ final class LockService {
     struct Managed: Equatable { var holder: LockHolder; var project: String }
 
     struct Inputs {
-        /// Session → its claim; nil = unmanaged.
+        /// Session → its claim; nil = unmanaged. A holder with no task can only be refused.
         var managed: (UUID) -> Managed?
         var tab: (UUID) -> (name: String, project: String)?
         var working: (UUID) -> Bool
@@ -129,7 +130,7 @@ final class LockService {
         while true {
             guard let me = standing(caller) else { return Self.unmanaged }
             let files = resources(request.paths, in: me.project, me.checkout)
-            switch take(files, mode: .exclusive, by: me.holder, byHand: false, in: me.project) {
+            switch takeForTask(files, by: me.holder, in: me.project) {
             case .granted:
                 return Self.ok
             case .held(let blockers):
@@ -186,7 +187,7 @@ final class LockService {
             var blockers = table(me.project).blocking(wanted, mode: .exclusive, by: me.holder)
             if blockers.isEmpty {
                 let plain = wanted.filter { !$0.contains("*") && !$0.contains("?") }
-                switch take(plain, mode: .exclusive, by: me.holder, byHand: false, in: me.project) {
+                switch takeForTask(plain, by: me.holder, in: me.project) {
                 case .granted(let taken):
                     waits.clear(session)
                     return WireLockReply(status: Status.ok, locks: wire(taken, me.project))
@@ -411,7 +412,7 @@ final class LockService {
         let sessions = Set(tables.values.flatMap(\.entries).map(\.holder.session))
         for session in sessions {
             let isGone = inputs.tab(session) == nil
-            let isIdle = !isGone && inputs.managed(session) == nil && !inputs.working(session)
+            let isIdle = !isGone && inputs.managed(session)?.holder.task == nil && !inputs.working(session)
             // Counted from the first sweep that saw it, never from before.
             gone[session] = isGone ? gone[session].map { $0 + step } ?? 0 : nil
             idle[session] = isIdle ? idle[session].map { $0 + step } ?? 0 : nil
@@ -706,6 +707,13 @@ final class LockService {
         change(project) { $0.take(resources, mode: mode, by: holder, byHand: byHand, at: now()) }
     }
 
+    /// An edit's lock, taken by the caller's task. A caller with none is told what it would be, and takes nothing.
+    private func takeForTask(_ resources: [String], by holder: LockHolder, in project: String) -> LockOutcome {
+        guard holder.task == nil else { return take(resources, mode: .exclusive, by: holder, byHand: false, in: project) }
+        let blockers = table(project).blocking(resources, mode: .exclusive, by: holder)
+        return blockers.isEmpty ? .granted([]) : .held(blockers)
+    }
+
     /// Drops those of `entries` that are still the same lock.
     @discardableResult
     private func drop(_ entries: [LockEntry], from project: String) -> [LockEntry] {
@@ -737,3 +745,14 @@ final class LockService {
         }
     }
 }
+
+/// What a swarm does with its agents' file locks as their claims end or move.
+@MainActor
+protocol SwarmLocks: AnyObject {
+    func releaseAll(session: UUID, reason: String)
+    func releaseAll(task: String, project: String, reason: String)
+    func paths(heldBy session: UUID) -> [String]
+    func carry(from old: UUID, to holder: LockHolder)
+}
+
+extension LockService: SwarmLocks {}

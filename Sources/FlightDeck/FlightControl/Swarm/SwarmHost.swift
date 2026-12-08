@@ -14,6 +14,9 @@ protocol SwarmHost: AnyObject {
     /// A prompt can get to the tab without lighting the display: it is awake, or can be woken.
     func canReach(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
+    /// Tells the tab's agent something from Flight Deck, if that wakes neither the tab nor the
+    /// display. Whether the agent has it.
+    func tellAgent(_ id: UUID, _ text: String) async -> Bool
     func lastActiveAt(for id: UUID) -> Date?
     /// Every tab in `project` (a standardized path) that booted an Agent Mail identity.
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)]
@@ -31,6 +34,12 @@ extension SessionStore: SwarmHost {
 
     /// A frozen tab's terminal is built again when it wakes, which needs a display that is on.
     func canReach(_ id: UUID) -> Bool { !sleepController.asleep.contains(id) || canCreateTerminal }
+
+    /// Typing at a frozen tab wakes it, and the display with it.
+    func tellAgent(_ id: UUID, _ text: String) async -> Bool {
+        guard let appNotice, !sleepController.asleep.contains(id) else { return false }
+        return await appNotice(id, text)
+    }
 
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
         let key = FlywheelObserveService.key(project)

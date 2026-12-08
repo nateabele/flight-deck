@@ -299,6 +299,38 @@ final class LockServiceTests: XCTestCase {
         XCTAssertTrue(rig.denied.isEmpty)
     }
 
+    /// An agent whose task was taken back: refused like any other, and it takes no lock itself.
+    func testAManagedCallerWithNoTaskIsRefusedButTakesNothing() async {
+        await rig.edit("a.swift", as: a)
+        rig.git.dirty = ["a.swift"]
+        let returned = rig.agent("OldFox", task: "t9")
+        rig.managed[returned]?.holder.task = nil
+        let edit = await rig.edit("a.swift", as: returned)
+        let check = await rig.commit("a.swift", as: .session(returned))
+        let wait = await rig.ask(Op.wait, "a.swift", as: returned)
+        XCTAssertEqual([edit.status, check.status, wait.status], ["held", "held", "held"])
+        XCTAssertEqual(edit.text, wait.text)
+        XCTAssertEqual(rig.denied.map(\.session), [returned])
+
+        let freeEdit = await rig.edit("b.swift", as: returned)
+        let freeCheck = await rig.commit("b.swift", as: .session(returned))
+        let freeWait = await rig.ask(Op.wait, "b.swift", as: returned)
+        XCTAssertEqual([freeEdit.status, freeCheck.status, freeWait.status], ["ok", "ok", "ok"])
+        XCTAssertEqual(rig.held, ["a.swift CopperDuck"])
+    }
+
+    /// What such an agent locks by hand goes as a hand-run tab's does: it has no claim to end.
+    func testAManagedCallerWithNoTaskLosesItsHandLocksAfterAnHourNotWorking() async {
+        let returned = rig.agent("OldFox", task: "t9")
+        rig.managed[returned]?.holder.task = nil
+        rig.working.remove(returned)
+        _ = await rig.ask(Op.add, "c.swift", as: returned)
+        await rig.sweeps(for: 3600)
+        XCTAssertEqual(rig.held, ["c.swift OldFox"])
+        await rig.sweeps(for: 40)
+        XCTAssertEqual(rig.held, [])
+    }
+
     func testAnInvalidCallerIsNeverDenied() async {
         await rig.edit("a.swift", as: a)
         for caller in [ControlCaller.invalid, .human, .intakeRunner(UUID()), .session(UUID())] {

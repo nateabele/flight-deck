@@ -1,3 +1,4 @@
+import FleetKit
 import XCTest
 import IntakeKit
 @testable import FlightDeck
@@ -13,9 +14,8 @@ final class SwarmReclaimTests: XCTestCase {
         return (rig.controller(rig.record(state: .paused, agents: [agent])), agent, lease)
     }
 
-    private func reclaim(_ c: SwarmController, _ agent: SwarmAgentRecord, left: [String] = [],
-                         stillDue: () -> Bool = { true }) async -> Bool {
-        await c.reclaim(session: agent.session, reason: "silent for 60 minutes", left: left, stillDue: stillDue)
+    private func reclaim(_ c: SwarmController, _ agent: SwarmAgentRecord, stillDue: () -> Bool = { true }) async -> Bool {
+        await c.reclaim(session: agent.session, reason: "silent for 60 minutes", stillDue: stillDue)
     }
 
     private func assertUntouched(_ rig: SwarmRig, _ c: SwarmController, _ agent: SwarmAgentRecord,
@@ -23,6 +23,8 @@ final class SwarmReclaimTests: XCTestCase {
         XCTAssertEqual(rig.backend.returned, [], file: file, line: line)
         XCTAssertEqual(rig.backend.comments.count, 0, file: file, line: line)
         XCTAssertEqual(rig.allocator.released, [], file: file, line: line)
+        XCTAssertEqual(rig.locks.freed, [], file: file, line: line)
+        XCTAssertEqual(rig.host.told.count, 0, file: file, line: line)
         XCTAssertEqual(c.record.agent(agent.session), agent, file: file, line: line)
     }
 
@@ -53,11 +55,72 @@ final class SwarmReclaimTests: XCTestCase {
     func testTheCommentListsWhatMayBeUncommitted() async {
         let rig = SwarmRig()
         let (c, agent, _) = working(rig)
-        _ = await reclaim(c, agent, left: (1...22).map { "Sources/F\($0).swift" })
-        let text = rig.backend.comments.first?.text ?? ""
-        XCTAssertTrue(text.contains("- Sources/F20.swift"))
-        XCTAssertFalse(text.contains("F21"))
-        XCTAssertTrue(text.contains("+2 more"))
+        // Edited while br answered, so read only once the task is back.
+        rig.backend.during = { [unowned rig] call in
+            if call == "open t1" { rig.locks.held[agent.session] = (1...22).map { "Sources/F\($0).swift" } }
+        }
+        _ = await reclaim(c, agent)
+        XCTAssertEqual(rig.locks.freed, ["free \(agent.session)"], "read, then freed")
+        for text in [rig.backend.comments.first?.text ?? "", rig.host.told.first?.text ?? ""] {
+            XCTAssertTrue(text.contains("- Sources/F20.swift"), text)
+            XCTAssertFalse(text.contains("F21"), text)
+            XCTAssertTrue(text.contains("+2 more"), text)
+        }
+    }
+
+    // MARK: The agent is told
+
+    func testTheAgentIsToldThatItsTaskWasReturned() async {
+        for files in [[], ["a.swift", "b.swift"]] {
+            let rig = SwarmRig()
+            let (c, agent, _) = working(rig)
+            rig.locks.held[agent.session] = files
+            _ = await reclaim(c, agent)
+            XCTAssertEqual(rig.host.told.map(\.session), [agent.session])
+            XCTAssertEqual(rig.host.told.map(\.text), [
+                "Flight Deck returned task t1 because you were silent for 60 minutes. Do not go on with it: another agent may have it now."
+                    + (files.isEmpty ? "" : "\n\nThese files may hold your uncommitted work. Leave them as they are:\n- a.swift\n- b.swift"),
+            ])
+            XCTAssertNil(PromptText.rejection(for: rig.host.told.first?.text ?? ""))
+            let order = ["open t1", "free \(agent.session)", "comment t1", "tell"].map { rig.log.index(of: $0) ?? -1 }
+            XCTAssertEqual(order, order.sorted(), "\(rig.log.entries)")
+            XCTAssertFalse(order.contains(-1), "\(rig.log.entries)")
+            XCTAssertEqual(rig.host.woken, [])
+        }
+    }
+
+    /// Nobody is there to read it, and typed into what is left of the tab it could run.
+    func testAnAgentWhoseProcessEndedIsNotTold() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        rig.host.ended = [agent.session]
+        let done = await c.reclaim(session: agent.session, reason: "its process ended")
+        XCTAssertTrue(done)
+        XCTAssertEqual(rig.backend.comments.count, 1)
+        XCTAssertEqual(rig.host.told.count, 0)
+    }
+
+    /// A comment that fails does not keep the agent from being told.
+    func testTheAgentIsToldThoughTheCommentFailed() async {
+        let rig = SwarmRig()
+        let (c, agent, _) = working(rig)
+        rig.backend.commentFails = true
+        _ = await reclaim(c, agent)
+        XCTAssertEqual(rig.host.told.count, 1)
+    }
+
+    func testAReturnedAgentIsNeverReused() async {
+        let rig = SwarmRig()
+        rig.leases("codex-subs", 1)
+        let (c, agent, _) = working(rig)
+        _ = await reclaim(c, agent)
+        XCTAssertEqual(c.record.agent(agent.session)?.wasReturned, true)
+        rig.backend.ready = [SwarmFixtures.task("t1", SwarmFixtures.block())]
+        await c.resume()
+        await c.settle()
+        XCTAssertEqual(rig.backend.claims.map(\.actor), ["Agent1"], "a fresh agent takes the task")
+        XCTAssertEqual(rig.launcher.resets, [])
+        XCTAssertEqual(c.record.agent(agent.session)?.wasReturned, true)
     }
 
     func testTheCommentReadsForAnEndedProcess() {

@@ -92,8 +92,9 @@ final class SwarmControllerFailureTests: XCTestCase {
         let a = rig.agent("BlueLake")
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         let c = rig.controller(rig.record(cap: 1, agents: [a]))
-        rig.backend.onReleaseReservations = { c.stop(reason: "stopped from the menu") }
-        await rig.run(c)
+        await c.tick()
+        c.stop(reason: "stopped from the menu")
+        await c.settle()
         XCTAssertEqual(c.record.agent(a.session)?.state, .done)
         XCTAssertTrue(rig.launcher.resets.isEmpty, "no reset typed into a retired agent")
         XCTAssertTrue(rig.host.woken.isEmpty)
@@ -236,8 +237,9 @@ final class SwarmControllerFailureTests: XCTestCase {
         let a = rig.agent("BlueLake")
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         let c = rig.controller(rig.record(cap: 1, agents: [a]))
-        rig.backend.onReleaseReservations = { c.pause() }
-        await rig.run(c)
+        await c.tick()
+        c.pause()
+        await c.settle()
         XCTAssertTrue(rig.host.woken.isEmpty)
         XCTAssertTrue(rig.launcher.resets.isEmpty)
         XCTAssertTrue(rig.launcher.delivered.isEmpty)

@@ -15,17 +15,17 @@ enum FlightControlComposition {
     static func install(on store: SessionStore, preferences: PreferencesStore,
                         usage: UsageService = .shared) -> FlightControlGraph? {
         install(on: store, preferences: preferences, usage: usage,
-                // The store's tool paths, not PATH's: under the Debug fixture backend `br`/`am`
-                // are its stubs, and a hand-off must not reach the real ones.
-                commands: BrAmHandoffCommands(tools: store.flywheelTools),
+                // The store's tool paths, not PATH's: under the Debug fixture backend `br` is its
+                // stub, and a hand-off must not reach the real one.
+                commands: BrHandoffCommands(tools: store.flywheelTools),
                 logURL: StoreHandoffHost.defaultLogURL, allocator: usage.ledger, now: Date.init)
     }
 
-    /// The seams a test replaces: the `br`/`am` runner, where the hand-off log goes, the
+    /// The seams a test replaces: the `br` runner, where the hand-off log goes, the
     /// allocator (a counting wrapper over the real ledger) and the clock.
     @discardableResult
     static func install(on store: SessionStore, preferences: PreferencesStore, usage: UsageService,
-                        commands: BrAmHandoffCommands, logURL: URL,
+                        commands: BrHandoffCommands, logURL: URL,
                         allocator: any PoolAllocator & CapacityReader,
                         now: @escaping () -> Date) -> FlightControlGraph? {
         if let installed = store.flightControlGraph { return installed }
@@ -97,12 +97,12 @@ final class FlightControlGraph {
     private weak var attached: SwarmService?
     private let allocator: any PoolAllocator
     private let pools: any PoolDirectory
-    private let commands: BrAmHandoffCommands
+    private let commands: BrHandoffCommands
     private let logURL: URL
     private let now: () -> Date
 
     init(store: SessionStore, preferences: PreferencesStore, routing: RoutingService, usage: UsageService,
-         allocator: any PoolAllocator, pools: any PoolDirectory, commands: BrAmHandoffCommands, logURL: URL,
+         allocator: any PoolAllocator, pools: any PoolDirectory, commands: BrHandoffCommands, logURL: URL,
          now: @escaping () -> Date) {
         self.store = store; self.preferences = preferences; self.routing = routing; self.usage = usage
         self.allocator = allocator; self.pools = pools; self.commands = commands; self.logURL = logURL; self.now = now
@@ -112,17 +112,13 @@ final class FlightControlGraph {
     func attach(swarm: SwarmService) {
         guard attached !== swarm, let store, let spawner = swarm.spawner else { return }
         attached = swarm
+        swarm.locks = store.lockService
         let routing = self.routing
 
         let host = StoreHandoffHost(store: store, commands: commands, logURL: logURL)
         host.kindLookup = { [weak routing] block, project in routing?.kind(for: block, project: project) }
         host.catalogProvider = { [weak routing] in await routing?.catalogs() ?? AdapterCatalogs([]) }
-        // What the old agent holds, from the file locks the swarm reads. Nil (keep the planner's list,
-        // or say it could not be read) when there is nothing to ask, which is not "holds none".
-        host.reservationLookup = { [weak swarm] agent, project in
-            guard let swarm, let held = swarm.reservationsLookup(SwarmService.key(project.path)) else { return nil }
-            return held.filter { $0.holder == agent }.map(\.pattern)
-        }
+        host.locks = { [weak swarm] in swarm?.locks }
         let allocator = self.allocator
         let now = self.now
         host.onHandedOff = { [weak swarm, weak host] done in

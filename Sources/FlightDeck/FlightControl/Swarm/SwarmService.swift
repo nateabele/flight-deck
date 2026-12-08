@@ -79,6 +79,9 @@ final class SwarmService: ObservableObject {
     /// The project's held file locks (wired by `SessionStore.useSwarmService`). Nil when there is
     /// nothing to read them from, which is not `[]`: "none" is a fact a hand-off prompt repeats.
     var reservationsLookup: (String) -> [HeldReservation]? = { _ in nil }
+    /// The file locks its agents hold, which end or move with their claims. Weak: the store owns them.
+    /// Set by `FlightControlComposition`.
+    weak var locks: (any SwarmLocks)?
     /// Types a blocked task card's reply into a tab, the way a typed prompt goes; returns why it
     /// could not, or nil once it is sent or queued. Wired by `SessionStore.useSwarmService`.
     var sendText: (_ text: String, _ session: UUID) -> String? = { _, _ in "Flight Deck can't type into that tab." }
@@ -486,7 +489,8 @@ final class SwarmService: ObservableObject {
                         allocator: deps.allocator, capacity: deps.capacity,
                         catalogs: deps.catalogs ?? { await registry.catalogs(enabled: Set(registry.agents)) }, pools: deps.pools,
                         inHandoff: { [weak self] task in self?.handoffTasks[key]?.contains(task) ?? false },
-                        ownedByIntake: { [weak self] task in self?.isOwnedByIntake(project: key, task: task) ?? false }),
+                        ownedByIntake: { [weak self] task in self?.isOwnedByIntake(project: key, task: task) ?? false },
+                        locks: { [weak self] in self?.locks }),
             now: now)
         // A rebuild orphans the old controller, which may still have launches in flight; only
         // the controller the service currently owns may write the record.
@@ -552,6 +556,7 @@ private final class WeakSwarmHost: SwarmHost {
     func agentProcessEnded(_ id: UUID) -> Bool { host?.agentProcessEnded(id) ?? false }
     func canReach(_ id: UUID) -> Bool { host?.canReach(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
+    func tellAgent(_ id: UUID, _ text: String) async -> Bool { await host?.tellAgent(id, text) ?? false }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
         host?.flywheelAgents(inProject: project) ?? []

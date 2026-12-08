@@ -33,6 +33,8 @@ final class SwarmAnnotationTests: XCTestCase {
         XCTAssertEqual(marker(agent(.handedOff)), "handed off →")
         XCTAssertEqual(marker(agent(.done)), "done")
         XCTAssertEqual(marker(agent(.starting)), "starting")
+        XCTAssertEqual(marker(agent(.done, marker: SwarmAgentRecord.returnedMarker)), "returned", "its task is not done")
+        XCTAssertNil(marker(agent(.done, marker: "tab closed")))
     }
 
     func testTheMeterShowsOnlyPastSoft() {

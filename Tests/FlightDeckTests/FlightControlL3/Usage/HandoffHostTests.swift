@@ -189,23 +189,41 @@ final class HandoffHostTests: XCTestCase {
         XCTAssertFalse(ok)
     }
 
-    func testBrAndAmArgvAndWorkingDirectory() async {
+    func testBrArgvAndWorkingDirectory() async {
         let runner = UsageRecordingRunner()
-        let commands = BrAmHandoffCommands(runner: runner)
+        let commands = BrHandoffCommands(runner: runner)
         let task = TaskRef(id: "fd-3x9", project: URL(fileURLWithPath: "/p/proj"))
         let reassigned = await commands.reassign(task: task, to: "GreenFox")
-        let released = await commands.releaseReservations(of: "BlueLake", project: task.project)
-        XCTAssertNil(reassigned); XCTAssertNil(released)
+        XCTAssertNil(reassigned)
         XCTAssertEqual(runner.calls, [
             .init(executable: "br", args: ["update", "fd-3x9", "--assignee", "GreenFox", "--actor", "flightdeck-handoff"], cwd: "/p/proj"),
-            .init(executable: "am", args: ["file_reservations", "release", "/p/proj", "BlueLake"], cwd: "/p/proj"),
         ])
+    }
+
+    func testTheLocksMoveToTheNewAgentAndItsTask() async throws {
+        let (store, id, _) = try await storeWithTab(SessionStatus(activity: .idle))
+        let host = StoreHandoffHost(store: store, logURL: FileManager.default.temporaryDirectory.appendingPathComponent("unused.jsonl"))
+        let old = SessionRef(id: id, agentName: "BlueLake"), task = TaskRef(id: "fd-1", project: URL(fileURLWithPath: "/p"))
+        XCTAssertNil(host.reservedFiles(of: old), "no locks to ask: the planner's list stays")
+        let locks = FakeSwarmLocks(log: SwarmCallLog())
+        locks.held[id] = ["Sources/A.swift"]
+        host.locks = { locks }
+        XCTAssertEqual(host.reservedFiles(of: old), ["Sources/A.swift"])
+        XCTAssertEqual(host.reservedFiles(of: SessionRef(id: UUID(), agentName: "BlueLake")), [], "by tab, not by name")
+
+        let new = UUID()
+        host.carryLocks(from: old, to: SessionRef(id: new, agentName: "GreenFox"), task: task)
+        for nameless in [nil, ""] { host.carryLocks(from: old, to: SessionRef(id: new, agentName: nameless), task: task) }
+        XCTAssertEqual(locks.carried.map(\.from), [id, id, id])
+        XCTAssertEqual(locks.carried.map(\.to), ["GreenFox", "a new agent", "a new agent"].map {
+            LockHolder(session: new, agentName: $0, task: "fd-1", lane: "main")
+        })
     }
 
     func testACommandFailureIsAWarningNamingTheCommand() async {
         let runner = UsageRecordingRunner()
         runner.exitCode = 1; runner.stdout = "VALIDATION_FAILED: no such issue\nmore"
-        let warning = await BrAmHandoffCommands(runner: runner).reassign(task: TaskRef(id: "fd-1", project: URL(fileURLWithPath: "/p")), to: "GreenFox")
+        let warning = await BrHandoffCommands(runner: runner).reassign(task: TaskRef(id: "fd-1", project: URL(fileURLWithPath: "/p")), to: "GreenFox")
         XCTAssertEqual(warning, "br update fd-1 --assignee GreenFox failed (exit 1): VALIDATION_FAILED: no such issue")
     }
 

@@ -188,6 +188,11 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
         self.lastTask = nil; self.stateSince = stateSince
         self.handedOffFrom = nil; self.handedOffTo = nil
     }
+
+    /// The `marker` of an agent whose task Flight Deck took back because it was silent or had ended.
+    public static let returnedMarker = "task returned"
+    /// Such an agent: it left the swarm, and its tab may still be open.
+    public var wasReturned: Bool { state == .done && marker == Self.returnedMarker }
 }
 
 public struct WaitingTask: Codable, Equatable, Sendable {

@@ -11,7 +11,7 @@ struct SwarmSessionAnnotation: Equatable {
     /// The leased account, so the row can ask `MeterFormatter` for the real meter. The Double above
     /// only decides whether there is anything to draw.
     var meterAccount: UUID? = nil
-    /// waiting / done <task> / handed off → / a failure note.
+    /// waiting / done <task> / returned / handed off → / a failure note.
     var marker: String?
     var lastActive: String?
 }
@@ -56,6 +56,7 @@ enum SwarmAnnotations {
         case .done:
             // An agent released on a need (spec §6) keeps its tab so its transcript can be read.
             if let note = agent.marker, note.hasPrefix("blocked on ") { marker = "released: \(note)" }
+            else if agent.wasReturned { marker = "returned" }
             else { marker = agent.marker == "tab closed" ? nil : "done" }
         }
         let meter: Double?
@@ -135,6 +136,13 @@ extension SwarmService {
             if let agent = record.agent(session) { return (record, agent) }
         }
         return nil
+    }
+
+    /// An agent whose task Flight Deck took back, while its swarm is not stopped. It may go on editing,
+    /// so it can still be refused what another agent has locked, and it has no task to lock files for.
+    func returnedAgent(_ session: UUID) -> LockService.Managed? {
+        guard let (record, agent) = agentRecord(session), record.state != .stopped, agent.wasReturned else { return nil }
+        return .init(holder: LockHolder(session: session, agentName: agent.agentName, task: nil, lane: "main"), project: record.project)
     }
 
     func lastActiveAt(for session: UUID) -> Date? { host?.lastActiveAt(for: session) }

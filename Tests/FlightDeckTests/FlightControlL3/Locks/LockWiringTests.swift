@@ -14,6 +14,8 @@ private final class LockWiringRig {
     let harness: FleetTestHarness
     let backend = FakeSwarmBackend(log: SwarmCallLog())
     var swarm: SwarmService!
+    /// Agents whose task was taken back, for `start`.
+    var returned: Set<UUID> = []
     var project: URL { files.repo }
     /// The app's state folder, which its socket is in.
     var state: URL { files.root }
@@ -45,8 +47,10 @@ private final class LockWiringRig {
     /// A swarm, not stopped, whose agents are these tabs, and the app listening.
     func start(_ agents: [(session: UUID, name: String, task: String?)], state: SwarmState = .running, listening: Bool = true) async throws {
         let records = agents.map {
-            SwarmAgentRecord(session: $0.session, agentName: $0.name, block: SwarmFixtures.block(), lease: nil,
-                             task: $0.task, state: $0.task == nil ? .idle : .working, stateSince: Date())
+            var agent = SwarmAgentRecord(session: $0.session, agentName: $0.name, block: SwarmFixtures.block(), lease: nil,
+                                         task: $0.task, state: $0.task == nil ? .idle : .working, stateSince: Date())
+            if returned.contains($0.session) { agent.state = .done; agent.marker = SwarmAgentRecord.returnedMarker }
+            return agent
         }
         for agent in agents {
             if let task = agent.task { backend.statuses[task] = TaskStatusReading(status: "in_progress", assignee: agent.name) }
@@ -192,6 +196,23 @@ final class LockWiringTests: XCTestCase {
             let reply = await rig.edit("a.txt", as: session)
             XCTAssertEqual(reply?.status, "unmanaged")
         }
+    }
+
+    /// A silent agent's task went back. Until its swarm stops it may wake and edit, so it is refused
+    /// what others hold, over the same socket, and takes nothing.
+    func testAnAgentWhoseTaskWasReturnedIsStillRefused() async throws {
+        rig.returned = [b]
+        try await rig.start([(a, "CopperDuck", "fx-1"), (b, "BlueLake", nil)])
+        _ = await rig.edit("a.txt", as: a)
+        let edit = await rig.edit("a.txt", as: b)
+        let commit = await rig.ask("check", ["a.txt"], caller: rig.token(b), checkout: rig.project.path)
+        let free = await rig.edit("b.txt", as: b)
+        XCTAssertEqual([edit?.status, commit?.status, free?.status], ["held", "held", "ok"])
+        XCTAssertEqual(rig.store.lockService.held(project: rig.project.path).map(\.pattern), ["a.txt"])
+
+        _ = await rig.swarm.turnOff(project: rig.project.path) // the swarm alone: the project is still on
+        let after = await rig.edit("a.txt", as: b)
+        XCTAssertEqual(after?.status, "unmanaged")
     }
 
     func testADenialMarksTheRowContested() async throws {

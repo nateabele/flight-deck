@@ -102,13 +102,6 @@ final class BrSwarmBackendTests: XCTestCase {
         XCTAssertEqual(fake.argv.last, ["br", "update", "t-1", "--estimate", "30"])
     }
 
-    func testReleaseReservationsArgv() async {
-        let fake = MultiRunner()
-        fake.responses["am file_reservations"] = ("", 0)
-        _ = await BrSwarmBackend(runner: fake).releaseReservations(agent: "BlueLake", project: project)
-        XCTAssertEqual(fake.argv.last, ["am", "file_reservations", "release", "/tmp/p", "BlueLake"])
-    }
-
     func testCreateNeedArgv() async throws {
         let fake = MultiRunner()
         fake.responses["br create --title"] = (#"{"id":"p-n1","title":"OpenAI key","status":"deferred"}"#, 0)

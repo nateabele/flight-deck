@@ -923,12 +923,11 @@ final class LeaseKeeperTests: XCTestCase {
         private func light() -> Bool { lit += 1; isDrawable = true; return true }
     }
 
-    func testAFrozenTabIsWokenForItsNudgeButTheDisplayIsNeverLit() async throws {
-        let rig = try L3IntegrationRig.standard() // for its clock and usage
-        let root = rig.root.appendingPathComponent("frozen", isDirectory: true)
+    /// An idle claude tab that freezes at the next `sleepController.tick()`.
+    private func sleepyTab(in project: URL, _ root: URL, _ daemons: Daemons, _ provider: Provider, _ display: Display,
+                           _ spy: SpyInjector) -> (SessionStore, Session) {
         let preferences = PreferencesStore(persistence: nil)
         preferences.sleepIdleThresholdSeconds = 0
-        let daemons = Daemons(), provider = Provider(), display = Display(), spy = SpyInjector()
         let store = SessionStore(provider: provider, persistence: nil, preferences: preferences, daemonControl: daemons)
         store.sleepProbeQueue = nil
         store.launchFailureReporter = Reporter()
@@ -938,9 +937,44 @@ final class LeaseKeeperTests: XCTestCase {
         store.injectionSettle = { $0() }
         store.display = display
         store.displayWaker = display
-        let tab = store.newSession(in: rig.projectURL, agent: .claude)
-        store.selectedSessionID = store.newSession(in: rig.projectURL, agent: .claude).id
+        let tab = store.newSession(in: project, agent: .claude)
+        store.selectedSessionID = store.newSession(in: project, agent: .claude).id
         store.apply(.activity(.idle), to: tab.id)
+        return (store, tab)
+    }
+
+    /// A returned task's agent is told only where that wakes nothing: a frozen tab stays frozen.
+    func testAFrozenTabIsNotToldAndNotWoken() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("frozen-\(UUID().uuidString)", isDirectory: true)
+        let daemons = Daemons(), provider = Provider(), display = Display(), spy = SpyInjector()
+        let (store, tab) = sleepyTab(in: root.appendingPathComponent("project"), root, daemons, provider, display, spy)
+        var told: [String] = [], arrives = true
+        let unwired = await store.tellAgent(tab.id, "zero")
+        XCTAssertFalse(unwired)
+        store.appNotice = { id, text in XCTAssertEqual(id, tab.id); told.append(text); return arrives }
+        let awake = await store.tellAgent(tab.id, "one")
+        XCTAssertTrue(awake)
+        arrives = false
+        let refused = await store.tellAgent(tab.id, "two")
+        XCTAssertFalse(refused)
+
+        store.sleepController.tick()
+        XCTAssertTrue(store.sleepController.asleep.contains(tab.id), "precondition: the tab froze")
+        for lit in [true, false] {
+            display.isDrawable = lit
+            let frozen = await store.tellAgent(tab.id, "three")
+            XCTAssertFalse(frozen)
+        }
+        XCTAssertEqual(told, ["one", "two"])
+        XCTAssertTrue(store.sleepController.asleep.contains(tab.id))
+        XCTAssertEqual(daemons.conted, [])
+        XCTAssertEqual(display.lit, 0)
+    }
+
+    func testAFrozenTabIsWokenForItsNudgeButTheDisplayIsNeverLit() async throws {
+        let rig = try L3IntegrationRig.standard() // for its clock and usage
+        let daemons = Daemons(), provider = Provider(), display = Display(), spy = SpyInjector()
+        let (store, tab) = sleepyTab(in: rig.projectURL, rig.root.appendingPathComponent("frozen"), daemons, provider, display, spy)
         let fakes = SwarmRig()
         fakes.store.save([fakes.record(agents: [SwarmAgentRecord(session: tab.id, agentName: "BlueLake", block: SwarmFixtures.block(),
                                                                 lease: nil, task: "t1", state: .working, stateSince: SwarmFixtures.at)])])
