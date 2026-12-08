@@ -85,6 +85,8 @@ final class Planning4WayLiveTests: XCTestCase {
     }
 
     func testFourFamilyRefineRound() async throws {
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
         // Detection exactly as the app runs it: PATH, the sign-in check, the listed models.
         let available = TriageSettings.available(path: environment["PATH"])
         let claude = try XCTUnwrap(available.choice(for: .claude), "claude not offered")

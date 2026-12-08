@@ -198,6 +198,13 @@ final class CodexProcessTransportTests: XCTestCase {
         } catch {}
     }
 
+    func testNoTestAsksARealAgentWhetherItIsSignedIn() {
+        XCTAssertNil(SignInProbe.system.run("/bin/echo", ["ran"], ""))
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
+        XCTAssertEqual(SignInProbe.system.run("/bin/echo", ["ran"], "")?.stdout, "ran\n")
+    }
+
     func testATestThatAsksForTheRealCodexMayHaveIt() throws {
         CodexTestGuard.testsMayStartCodex = true
         defer { CodexTestGuard.testsMayStartCodex = false }

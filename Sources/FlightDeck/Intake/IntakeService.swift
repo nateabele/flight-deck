@@ -118,6 +118,7 @@ struct SignInProbe: Sendable {
     /// a cached login in ~0.25 s) — long enough for a slow network, short enough that a hung
     /// CLI cannot keep a harness "detecting" forever (it is reported signed out instead).
     static let system = SignInProbe { executable, arguments, _ in
+        guard !CodexTestGuard.isBlocking else { return nil }
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("fd-signin-\(UUID().uuidString)", isDirectory: true)
         guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return nil }
