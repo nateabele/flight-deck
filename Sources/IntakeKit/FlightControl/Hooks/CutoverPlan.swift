@@ -137,6 +137,8 @@ public struct CutoverPlan: Sendable {
     /// What the retired tool has in the project that the move leaves there.
     public let leftBehind: [String]
     public let facts: HookFacts
+    /// Whether the user's shell agrees is not known, because it was not asked.
+    public internal(set) var isUnasked = false
     /// Some of the repository's own hooks are not run, now or when the plan has been applied.
     private let missesNow: Bool, missesAfter: Bool
     private var topLevel: URL { facts.topLevel }
@@ -295,9 +297,28 @@ public struct CutoverPlan: Sendable {
 }
 
 extension RepoHooks {
-    /// Once the hooks have been put in, only the upkeep, unless it is the user who asks.
-    public func cutover(knownRunners: Set<String> = RetiredHooks.knownRunners, askedFor: Bool = false) throws -> CutoverPlan {
+    /// Once the hooks have been put in, only the upkeep, unless it is the user who asks for it (`askedFor`).
+    /// Where it would set the repository's first core.hooksPath, it asks the user's shell first, which can
+    /// take 5 seconds; with `asks` false it does not, and `isUnasked` says that it would.
+    public func cutover(knownRunners: Set<String> = RetiredHooks.knownRunners, askedFor: Bool = false, asks: Bool = true) throws -> CutoverPlan {
         let facts = try facts()
-        return CutoverPlan(project: project, facts: facts, plan: HookPlan.make(facts, mode: facts.installed && !askedFor ? .upkeep : .cutover, knownRunners: knownRunners), askedFor: askedFor)
+        var plan = HookPlan.make(facts, mode: facts.installed && !askedFor ? .upkeep : .cutover, knownRunners: knownRunners)
+        // A core.hooksPath in this repository's own config replaces every other, and the user's own git may
+        // see one that this one does not.
+        let replaces = facts.local.isEmpty && plan.refusal == nil && plan.steps.contains { if case .setHooksPath = $0 { true } else { false } }
+        if replaces, asks, let asking, let refusal = Self.disagreement(asking(facts.topLevel), facts) {
+            plan = HookPlan(steps: [.leave(nil, why: refusal.localizedDescription)], refusal: refusal, facts: facts)
+        }
+        var cutover = CutoverPlan(project: project, facts: facts, plan: plan, askedFor: askedFor)
+        cutover.isUnasked = replaces && !asks && asking != nil
+        return cutover
+    }
+
+    private static func disagreement(_ shell: [String]?, _ facts: HookFacts) -> HookError? {
+        guard let shell else { return .failed("Flight Deck could not ask your shell which hooks git runs here, so it does not change them. Try again.") }
+        let mine = facts.configured.map { String($0.drop { $0 != " " }.dropFirst()) }
+        func said(_ values: [String]) -> String { values.isEmpty ? "not set" : values.joined(separator: ", ") }
+        return shell == mine ? nil : .failed("In your shell, git's core.hooksPath is \(said(shell)). Flight Deck sees that it is \(said(mine)). "
+            + "Its own would replace yours, and those hooks would stop. Set it in this repository, or where Flight Deck sees it too (~/.gitconfig), then try again.")
     }
 }

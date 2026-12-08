@@ -85,6 +85,26 @@ final class FlywheelSetupTests: XCTestCase {
         }
     }
 
+    /// Git runs other hooks in the user's shell, and Flight Deck's path would replace them.
+    func testEnableIsRefusedWhereTheShellSeesOtherHooks() async throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        for answer in [["/else/where"], nil] {
+            r.asking = { _ in answer }
+            let before = r.tree(r.repo)
+            do {
+                _ = try await r.setup(FakeRunner()).enable(repo: r.repo)
+                XCTFail("it was not refused")
+            } catch FlywheelError.hooksRefused(let why) {
+                XCTAssertTrue(why.contains("your shell"), why)
+            }
+            XCTAssertEqual(r.tree(r.repo), before)
+        }
+    }
+
+    /// A test must not start the user's own shell.
+    func testNoTestAsksTheUsersShell() { XCTAssertNil(LoginShellHooks.ask(FileManager.default.temporaryDirectory)) }
+
     func testEnableAgainDoesNothing() async throws {
         let r = try rig()
         _ = try await r.setup(FakeRunner()).enable(repo: r.repo)

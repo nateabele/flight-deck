@@ -281,8 +281,9 @@ final class HookCutover {
         for project in marks.sentences.keys.sorted() {
             guard projects().contains(project) else { marks.set(nil, for: project); continue }
             let hooks = hooks(URL(fileURLWithPath: project, isDirectory: true))
-            let now = try? await turns.take(hooks) { try await offloaded { try hooks.cutover(knownRunners: known).warnings(whenApplied: false) } }
-            if let now { mark(project, now) }
+            let now = try? await turns.take(hooks) { try await offloaded { try hooks.cutover(knownRunners: known, asks: false) } }
+            // Not to know is not to know that it is right.
+            if let now, !now.isUnasked { mark(project, now.warnings(whenApplied: false)) }
         }
     }
 

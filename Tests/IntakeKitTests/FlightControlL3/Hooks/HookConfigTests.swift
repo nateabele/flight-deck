@@ -164,11 +164,6 @@ final class HookConfigTests: XCTestCase {
                            ["Flight Deck cannot tell whether my repo's own hooks run. Its scripts name \(path), which cannot be read now."], path)
             XCTAssertFalse(plan.lines.contains { $0.contains("secret scan") }, path)
         }
-        // This one is gone.
-        try r.script(r.dispatcher.appendingPathComponent("pre-commit"),
-                     String(decoding: HookScripts.dispatcher("pre-commit", original: r.root.path + "/was/here"), as: UTF8.self))
-        _ = try r.hooks().apply(try r.hooks().cutover().plan, backup: r.backup)
-        try assertScanned(r)
     }
 
     func testTheSafeguardCoversAStart() throws {
@@ -334,5 +329,183 @@ final class HookConfigTests: XCTestCase {
         XCTAssertTrue(plan.plan.changesNothing)
         XCTAssertEqual(plan.warnings(whenApplied: false).map(\.sentence),
                        ["\(file.path) sets core.hooksPath in some checkouts only (includeIf), and Flight Deck's replaces it there. To use those hooks, remove Flight Control from my repo."])
+    }
+
+    // MARK: Gone together, and back together
+
+    /// The hooks and the config that names them are in `folder`, as on a disk that is away for a moment.
+    private func assertComesBack(_ r: HookRig, _ folder: URL, hooks: URL, _ what: String, hide: () throws -> Void, show: () throws -> Void) throws {
+        let file = folder.appendingPathComponent("hooks.inc")
+        try hook(hooks, HookRig.scan, r)
+        try set(file, hooks)
+        try r.git("config", "--global", "include.path", file.path)
+        _ = try r.hooks().apply(try r.hooks().cutover().plan, backup: r.backup)
+        try assertScanned(r)
+        try hide()
+        let plan = try r.hooks().cutover()
+        XCTAssertTrue(plan.plan.changesNothing, "\(what): \(plan.plan.lines)")
+        XCTAssertEqual(plan.warnings(whenApplied: true).map(\.kind), [.otherFolder], what)
+        if !plan.plan.changesNothing { _ = try? r.hooks().apply(plan.plan, backup: r.backup) }
+        try show()
+        try assertScanned(r, at: nil, 1, what)
+        XCTAssertEqual(try r.hooks().cutover().warnings(whenApplied: false), [], what)
+    }
+
+    func testAMountThatGoesFromBesideOthersAndComesBack() throws {
+        for name in ["hooks", ".git/hooks"] {
+            let r = try rig(), mounts = r.root.appendingPathComponent("mounts"), disk = mounts.appendingPathComponent("disk")
+            try FileManager.default.createDirectory(at: mounts.appendingPathComponent("other disk"), withIntermediateDirectories: true)
+            try assertComesBack(r, disk, hooks: disk.appendingPathComponent(name), name) { try move(disk, away(r)) } show: { try move(away(r), disk) }
+        }
+    }
+
+    func testALinkThatGoesAndComesBack() throws {
+        let r = try rig(), real = r.root.appendingPathComponent("real"), link = r.root.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        func make() throws { try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real) }
+        try make()
+        try assertComesBack(r, link, hooks: link.appendingPathComponent("hooks"), "link") { try FileManager.default.removeItem(at: link) } show: { try make() }
+    }
+
+    /// Its scripts name its own `.git/hooks` where it was, so there is no doubt: once, and again.
+    func testARepositoryThatMovesTwiceIsMendedTwice() throws {
+        let r = try own()
+        var at = r.repo
+        for n in 1...2 {
+            let to = r.root.appendingPathComponent("place \(n)")
+            try move(at, to)
+            at = to
+            let hooks = r.hooks(at: at)
+            XCTAssertTrue(try hooks.cutover().isNeeded, "\(n)")
+            _ = try hooks.apply(try hooks.cutover().plan, backup: r.backup)
+            try assertScanned(r, at: at, 1, "\(n)")
+            XCTAssertTrue(try hooks.cutover().isDone, "\(n)")
+        }
+    }
+
+    // MARK: What only the user's shell sees
+
+    /// A repository with a hook of its own, and a global hooks path that the app does not see.
+    private func unseen() throws -> (HookRig, user: [String: String], shared: URL) {
+        let r = try rig(), shared = r.root.appendingPathComponent("shared"), file = r.root.appendingPathComponent("user config")
+        try hook(r.gitHooks, HookRig.log("mine"), r)
+        try hook(shared, HookRig.scan, r)
+        try FileManager.default.copyItem(at: config(r), to: file)
+        let user = ["GIT_CONFIG_GLOBAL": file.path]
+        XCTAssertEqual(try r.run("/usr/bin/git", ["config", "--global", "core.hooksPath", shared.path], env: user).status, 0)
+        return (r, user, shared)
+    }
+    private func assertScannedByUser(_ r: HookRig, _ user: [String: String], line: UInt = #line) throws {
+        r.clearLog()
+        XCTAssertEqual(try r.commit(env: user).status, 0, line: line)
+        XCTAssertEqual(r.logged("gitleaks"), 1, "\(r.log)", line: line)
+    }
+    private func assertRefused(_ r: HookRig, _ user: [String: String], _ why: String, line: UInt = #line) throws {
+        try assertScannedByUser(r, user, line: line)
+        for askedFor in [false, true] {
+            let plan = try r.hooks().cutover(askedFor: askedFor)
+            XCTAssertEqual(plan.plan.refusal?.localizedDescription, why, line: line)
+            XCTAssertEqual(plan.lines.first, "Will NOT be changed: " + why, line: line)
+            if plan.plan.refusal == nil { _ = try? r.hooks().apply(plan.plan, backup: r.backup) }
+        }
+        XCTAssertFalse(r.exists(r.dispatcher), line: line)
+        try assertScannedByUser(r, user, line: line)
+    }
+
+    func testAHooksPathThatOnlyTheShellSeesIsRefused() throws {
+        let (r, user, shared) = try unseen(), path = shared.path
+        r.asking = { _ in [path] }
+        try assertRefused(r, user, "In your shell, git's core.hooksPath is \(path). Flight Deck sees that it is not set. Its own would replace yours, and those hooks would stop. Set it in this repository, or where Flight Deck sees it too (~/.gitconfig), then try again.")
+    }
+
+    func testAShellThatDoesNotAnswerIsRefused() throws {
+        let (r, user, _) = try unseen()
+        r.asking = { _ in nil }
+        try assertRefused(r, user, "Flight Deck could not ask your shell which hooks git runs here, so it does not change them. Try again.")
+    }
+
+    func testAShellThatSeesTheSameIsFine() throws {
+        let (r, _, shared) = try unseen(), seen = LockedList()
+        r.asking = { seen.add($0.path); return [] }
+        _ = try r.hooks().apply(try r.hooks().cutover().plan, backup: r.backup)
+        XCTAssertTrue(try r.hooks().cutover().isDone)
+        XCTAssertEqual(seen.all, [r.repo.path], "it was asked once, of the checkout")
+        // The same path in both.
+        let s = try rig()
+        try s.git("config", "--global", "core.hooksPath", shared.path)
+        let path = shared.path
+        s.asking = { _ in [path] }
+        XCTAssertNil(try s.hooks().cutover().plan.refusal)
+        s.asking = { _ in [] }
+        XCTAssertEqual(try s.hooks().cutover().plan.refusal?.localizedDescription, "In your shell, git's core.hooksPath is not set. Flight Deck sees that it is \(path). Its own would replace yours, and those hooks would stop. Set it in this repository, or where Flight Deck sees it too (~/.gitconfig), then try again.")
+    }
+
+    func testTheShellIsNotAskedWhereItDoesNotMatter() throws {
+        for shape in HookRig.Shape.allCases {
+            let r = try rig()
+            try r.make(shape)
+            r.asking = { _ in XCTFail("\(shape)"); return nil }
+            for _ in 1...2 {
+                for askedFor in [true, false] { _ = try r.hooks().apply(try r.hooks().cutover(knownRunners: r.runners, askedFor: askedFor).plan, backup: r.backup) }
+            }
+            XCTAssertTrue(r.hooks().status().guardInstalled, shape.rawValue)
+        }
+        // An ordinary start, and one that looks only.
+        let r = try own()
+        r.asking = { _ in XCTFail("an ordinary start"); return nil }
+        XCTAssertTrue(try r.hooks().cutover().isDone)
+        XCTAssertNil(try r.hooks().cutover(askedFor: true).plan.refusal)
+        let (s, _, _) = try unseen()
+        s.asking = { _ in XCTFail("a look"); return nil }
+        XCTAssertTrue(try s.hooks().cutover(asks: false).isNeeded)
+    }
+
+    private final class LockedList: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: [String] = []
+        func add(_ path: String) { lock.withLock { paths.append(path) } }
+        var all: [String] { lock.withLock { paths } }
+    }
+
+    /// The shells themselves, with none of the user's own files.
+    func testEachLoginShellAnswersThroughTheNoise() throws {
+        let (r, user, shared) = try unseen(), home = r.root.appendingPathComponent("shell home"), file = user["GIT_CONFIG_GLOBAL"]!
+        func q(_ s: String) -> String { HookScripts.quoted(s) }
+        // It says things that look like an answer, first and last, and prints the environment.
+        let noise = "echo hello; echo /evil/hooks; /usr/bin/env; echo core.hooksPath"
+        try r.script(home.appendingPathComponent(".zprofile"), "\(noise)\nexport GIT_CONFIG_GLOBAL=\(q(file))\n")
+        try r.script(home.appendingPathComponent(".zlogout"), "echo /evil/hooks\n")
+        try r.script(home.appendingPathComponent(".bash_profile"), "\(noise)\nexport GIT_CONFIG_GLOBAL=\(q(file))\ntrap 'echo /evil/hooks' EXIT\n")
+        try r.script(home.appendingPathComponent(".config/fish/config.fish"), "\(noise)\nset -gx GIT_CONFIG_GLOBAL \(q(file))\n")
+        var env = r.env
+        env["HOME"] = home.path
+        env["GIT_CONFIG_GLOBAL"] = nil
+        let shells = ["/bin/zsh", "/bin/bash", "/opt/homebrew/bin/fish", "/usr/local/bin/fish"].filter { FileManager.default.isExecutableFile(atPath: $0) }
+        XCTAssertTrue(shells.contains("/bin/zsh") && shells.contains("/bin/bash"))
+        for shell in shells {
+            XCTAssertEqual(HooksPathQuestion.loginShell(shell, environment: env, at: r.repo, seconds: 20), [shared.path], shell)
+            XCTAssertNil(HooksPathQuestion.loginShell(shell, environment: env, at: r.root.appendingPathComponent("none"), seconds: 20), "\(shell): no repository")
+        }
+        _ = try r.run("/usr/bin/git", ["config", "--global", "--unset", "core.hooksPath"], env: user)
+        for shell in shells { XCTAssertEqual(HooksPathQuestion.loginShell(shell, environment: env, at: r.repo, seconds: 20), [], shell) }
+    }
+
+    func testALoginShellThatHangsOrFailsIsNoAnswer() throws {
+        let r = try rig(), home = r.root.appendingPathComponent("shell home")
+        var env = r.env
+        env["HOME"] = home.path
+        func ask(_ profile: String, _ shell: String = "/bin/bash", seconds: Double = 20) throws -> [String]? {
+            try r.script(home.appendingPathComponent(".bash_profile"), profile)
+            return HooksPathQuestion.loginShell(shell, environment: env, at: r.repo, seconds: seconds)
+        }
+        XCTAssertEqual(try ask(""), [])
+        let began = Date()
+        XCTAssertNil(try ask("sleep 60\n", seconds: 1))
+        // Something that it left running holds its output open.
+        XCTAssertEqual(try ask("sleep 60 &\n"), [])
+        XCTAssertLessThan(Date().timeIntervalSince(began), 20)
+        XCTAssertNil(try ask("exit 0\n"))
+        XCTAssertNil(try ask("git() { echo /evil; }; exec /usr/bin/false\n"))
+        XCTAssertNil(try ask("", "/no/such/shell"))
     }
 }

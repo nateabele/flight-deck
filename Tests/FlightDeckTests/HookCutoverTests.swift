@@ -529,6 +529,33 @@ final class HookCutoverTests: XCTestCase {
         withExtendedLifetime(now) {}
     }
 
+    /// The shell is asked at a start, never by the look every half minute.
+    func testAShellThatSeesOtherHooksIsMarkedAndAskedOnce() async throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.scan)
+        let asked = Counter()
+        r.asking = { _ in asked.add(); return ["/else/where"] }
+        let before = r.tree(r.repo), now = cutover(), lines = await now.run()
+        XCTAssertTrue(lines.contains { $0.hasPrefix("\(r.repo.path): NOT done. In your shell, git's core.hooksPath is /else/where.") }, "\(lines)")
+        XCTAssertEqual(r.tree(r.repo), before)
+        XCTAssertEqual(asked.count, 1)
+        let said = marks.sentences[r.repo.path]
+        XCTAssertTrue(said?.contains("In your shell") == true, "\(marks.sentences)")
+        await now.recheck()
+        XCTAssertEqual(marks.sentences[r.repo.path], said)
+        XCTAssertEqual(asked.count, 1)
+        r.asking = { _ in [] }
+        await start()
+        try assertMoved(r)
+        XCTAssertEqual(marks.sentences, [:])
+    }
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add() { lock.withLock { n += 1 } }
+        var count: Int { lock.withLock { n } }
+    }
+
     /// Git's config may have been misread, so the scan is left to run, and the user is told.
     func testAHooksFolderThatGitNoLongerNamesIsMarkedAndStillRuns() async throws {
         let r = try rig(), other = r.root.appendingPathComponent("other")

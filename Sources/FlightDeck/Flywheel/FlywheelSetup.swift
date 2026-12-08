@@ -12,7 +12,7 @@ struct FlywheelSetup {
     private let knownRunners: Set<String>
 
     init(runner: FlywheelProcessRunner = SystemFlywheelProcessRunner(), brPath: String = "br",
-         hooks: @escaping (URL) -> RepoHooks = RepoHooks.init(project:), knownRunners: Set<String> = RetiredHooks.knownRunners) {
+         hooks: @escaping (URL) -> RepoHooks = LoginShellHooks.hooks, knownRunners: Set<String> = RetiredHooks.knownRunners) {
         self.runner = runner
         self.brPath = brPath
         self.hooks = hooks

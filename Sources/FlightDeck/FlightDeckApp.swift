@@ -603,7 +603,7 @@ struct FlightDeckApp: App {
                 guard let preferences else { return [] }
                 return preferences.configuredProjectPaths.filter { preferences.projectSettings($0).flywheelEnabled == true }
             },
-            hooks: RepoHooks.init(project:),
+            hooks: LoginShellHooks.hooks,
             agents: { [weak store] in
                 (store?.swarmServiceIfBuilt?.allRecords ?? []).filter { $0.state != .stopped }
                     .flatMap(\.agents).filter { $0.task != nil }.map(\.session)

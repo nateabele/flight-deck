@@ -281,8 +281,10 @@ final class HookRig {
 
     /// Which scripts count as Flight Deck's own.
     var shipped = ShippedScripts.all
+    /// Stands in for the user's shell.
+    var asking: RepoHooks.Asking?
     func hooks(at project: URL? = nil, drain: TimeInterval = 10) -> RepoHooks {
-        RepoHooks(project: project ?? repo, environment: env, drain: drain, shipped: shipped)
+        RepoHooks(project: project ?? repo, environment: env, drain: drain, shipped: shipped, asking: asking)
     }
     func plan(_ mode: HookMode, at project: URL? = nil) throws -> HookPlan {
         HookPlan.make(try hooks(at: project).facts(), mode: mode, knownRunners: runners)

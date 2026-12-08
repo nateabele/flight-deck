@@ -94,8 +94,12 @@ public struct HookFacts: Equatable, Sendable {
         outside = !hooksDir.isIn(topLevel) && !hooksDir.isIn(commonDir)
     }
 
-    /// The file that says so.
+    /// The file that says so, and where the repository was then.
     var mark: URL { commonDir.appendingPathComponent("flight-deck-installed") }
+    var markText: Data { Data("Flight Deck has put its hooks in this repository, which was then at\n\(commonDir.path)\n".utf8) }
+    private var installedAt: String? {
+        seen[mark.path].flatMap { String(decoding: $0.data, as: UTF8.self).split(separator: "\n").last.map(String.init) }
+    }
     static let dispatcherName = "flight-deck-hooks"
     var dispatcherDir: URL { commonDir.appendingPathComponent(Self.dispatcherName) }
     /// A `core.hooksPath` that Flight Deck set, here or in a repository this one was moved or copied from.
@@ -148,12 +152,18 @@ public struct HookFacts: Equatable, Sendable {
     }
     /// A folder that Flight Deck's scripts pass hooks on to, though git's config names another, as it was
     /// read now. It may have been misread: a file of it may be missing for a moment. So whatever runs from
-    /// that folder is left to run. nil when it is gone for sure and the right one is known.
+    /// that folder is left to run. nil when it is gone for sure, and the right one is too: a config names it,
+    /// or the one that is gone was this repository's own, before it was moved. That no config names one
+    /// proves nothing: it may be away together with the folder.
     var elsewhere: (folder: String, isThere: Bool)? {
         guard ours, let hooksPath, Self.isOurs(hooksPath) else { return nil }
         let named = folders.filter { $0.value.path != hooksDir.path }.sorted { $0.key < $1.key }
         if let found = named.first(where: { $0.value.presence == .there }) { return (found.key, true) }
-        return named.first { $0.value.presence == .unknown || conditional != nil }.map { ($0.key, false) }
+        let isNamed = previous == .unset && configured.contains { entry in
+            !Self.isOurs(String(entry.drop { $0 != " " }.dropFirst()))
+        }
+        return named.first { $0.value.presence == .unknown || conditional != nil || !(isNamed || $0.key == installedAt.map { $0 + "/hooks" }) }
+            .map { ($0.key, false) }
     }
     /// What to do when the folder that Flight Deck passes hooks on to is gone. Not "set core.hooksPath":
     /// that would take the guard out.
@@ -304,9 +314,8 @@ struct Planner {
             if !f.dispatching { steps.append(.setHooksPath(f.dispatcherDir.path)) }
         }
         // From here on, what the user changes is left as it is.
-        if !f.installed {
-            steps.append(.write(f.mark, Data("Flight Deck has put its hooks in this repository.\n".utf8), mode: 0o644,
-                                why: "so that Flight Deck leaves alone what you change later"))
+        if f.seen[f.mark.path]?.data != f.markText {
+            steps.append(.write(f.mark, f.markText, mode: 0o644, why: "so that Flight Deck leaves alone what you change later"))
         }
     }
 
@@ -340,6 +349,8 @@ struct Planner {
                 }
             }
             if !f.dispatching { steps.append(.setHooksPath(f.dispatcherDir.path)) }
+            // Last: until the scripts are right, this is what they are known by.
+            if f.seen[f.mark.path]?.data != f.markText { steps.append(.write(f.mark, f.markText, mode: 0o644, why: "where the repository is now")) }
         }
         for url in f.edited { steps.append(.leave(url, why: "it was edited, so it is not updated")) }
     }

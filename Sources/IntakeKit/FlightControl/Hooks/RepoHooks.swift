@@ -29,13 +29,20 @@ public struct RepoHooks: Sendable {
     /// How long to wait for a runner that is still running before a delete that would hurt it.
     private let drain: TimeInterval
     private let shipped: ShippedScripts
+    /// What git's config says of core.hooksPath in a checkout, elsewhere than here: each value, or nil when
+    /// there is no answer.
+    public typealias Asking = @Sendable (URL) -> [String]?
+    let asking: Asking?
 
-    public init(project: URL) {
-        self.init(project: project, environment: ProcessInfo.processInfo.environment, drain: 10)
+    public init(project: URL) { self.init(project: project, asking: nil) }
+
+    public init(project: URL, environment: [String: String] = ProcessInfo.processInfo.environment, asking: Asking?) {
+        self.init(project: project, environment: environment, drain: 10, asking: asking)
     }
 
-    init(project: URL, environment: [String: String], drain: TimeInterval, shipped: ShippedScripts = .all) {
+    init(project: URL, environment: [String: String], drain: TimeInterval, shipped: ShippedScripts = .all, asking: Asking? = nil) {
         self.shipped = shipped
+        self.asking = asking
         self.project = project
         // `-C <folder>` must mean the repository it says, and the config the user's own git reads.
         var env = environment
@@ -55,6 +62,9 @@ public struct RepoHooks: Sendable {
     public func repository() throws -> URL? {
         try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project).map { URL(fileURLWithPath: Self.resolved($0)) }
     }
+
+    /// Each `core.hooksPath` that git sees here.
+    public func hooksPathValues() throws -> [String] { try hooksPaths(at: project).map(\.value) }
 
     /// What is there. When it must not be changed, `problem` says why, the plan for it is a refusal, and
     /// Remove can still take out what is Flight Deck's.

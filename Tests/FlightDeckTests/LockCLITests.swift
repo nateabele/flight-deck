@@ -580,6 +580,22 @@ final class LockCLITests: XCTestCase {
         XCTAssertEqual(out[1], wont + "\(state.path) cannot be read.")
     }
 
+    /// The dry run is in the user's shell, whose git config the app may not see.
+    func testADryRunReadsGitsConfigAsTheAppWill() throws {
+        let r = try HookRig()
+        defer { r.cleanUp() }
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.scan)
+        let file = r.root.appendingPathComponent("user config")
+        try "[core]\n\thooksPath = /else/where\n".write(to: file, atomically: true, encoding: .utf8)
+        func lines(_ config: String) -> [String] {
+            CutoverPlan.dryRun([r.repo], hooks: CutoverDryRun.hooks(r.env.merging(["GIT_CONFIG_GLOBAL": config]) { $1 }))
+        }
+        let refused = lines(file.path)
+        XCTAssertTrue(refused.contains { $0.hasPrefix("  Will NOT be changed: In your shell, git's core.hooksPath is /else/where. Flight Deck sees that it is not set.") }, "\(refused)")
+        XCTAssertTrue(refused.contains("    pre-commit: secret scan (gitleaks), .git/hooks/pre-commit"), "\(refused)")
+        XCTAssertFalse(lines("/dev/null").contains { $0.contains("NOT") })
+    }
+
     /// The built one, with no app to reach.
     func testTheDryRunNeedsNoApp() async throws {
         // Not this Mac's own preferences and record.

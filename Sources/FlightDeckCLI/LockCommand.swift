@@ -403,10 +403,19 @@ public enum CutoverDryRun {
         return CutoverRecord.whyStopped(in: folder)
     }
 
+    /// Read as the app reads them, which Finder starts with next to no environment. This is the user's own
+    /// shell, so the question that the app puts to one is answered here.
+    static func hooks(_ environment: [String: String]) -> (URL) -> RepoHooks {
+        let app = ["HOME": environment["HOME"] ?? NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        return { project in
+            RepoHooks(project: project, environment: app, asking: { try? RepoHooks(project: $0, environment: environment, asking: nil).hooksPathValues() })
+        }
+    }
+
     /// Gives the exit status.
     public static func run(_ paths: [String], cwd: String, out: (String) -> Void, err: (String) -> Void) -> Int32 {
         run(paths, cwd: cwd, domain: domain, record: URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Flight Deck/" + CutoverRecord.folder),
-            hooks: RepoHooks.init(project:), knownRunners: RetiredHooks.knownRunners, out: out, err: err)
+            hooks: hooks(ProcessInfo.processInfo.environment), knownRunners: RetiredHooks.knownRunners, out: out, err: err)
     }
 
     static func run(_ paths: [String], cwd: String, domain: String, record: URL, hooks: (URL) -> RepoHooks, knownRunners: Set<String>,
