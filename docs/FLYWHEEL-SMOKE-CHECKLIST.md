@@ -1,5 +1,11 @@
 # Flight Control real-agent smoke checklist
 
+> **Superseded 2026-12-07. Do not run it.** It tests Agent Mail, which Flight Deck's own file locks
+> replaced, and its script, `scripts/flywheel-smoke.sh`, is gone.
+> [`LockEndToEndTests`](../Tests/FlightDeckTests/FlightControlL3/Integration/LockEndToEndTests.swift)
+> now covers names, locks and the refused commit, with no live agents. How the locks work:
+> [ARCHITECTURE.md](ARCHITECTURE.md), "Flight Control locks". The rest is kept as a record.
+
 > **⚠️ Consumes real tokens and steals GUI focus.** This drives two live `claude` tabs
 > inside Flight Deck. Run it deliberately, at a moment you can babysit it — never
 > unattended, never from CI, never while you're mid-task in another window.

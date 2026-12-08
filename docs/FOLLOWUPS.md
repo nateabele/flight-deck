@@ -5192,8 +5192,9 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 
 ## Flight Control parallel intakes, phase 1 (2026-12-07)
 
-Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the integrator, the coordinator) are in
-`docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`. Each needs its own plan.
+Phase 2 (Flight Deck's own locks, with Agent Mail removed) is the next section. Phases 3 and 4 (lanes and the
+integrator, the coordinator) are in `docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`.
+Each needs its own plan.
 
 - **Turning a project on while its Turn Off still runs** leaves it on but unwatched until the app relaunches
   (`FlightControlDisable.run` flips the setting first and calls `stopObserving` last). Keep a per-project
@@ -5204,10 +5205,83 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
 - **The reconciler's cost is not measured.** Every controller tick (5 s a live swarm) triggers a pass, and a pass
   resolves membership about three times. Measure it live with several intakes and a large graph.
 - **Claims can be lost if the app quits during a relaunch's adoption.** `SwarmService.launch` persists without the
-  stopped record before `adopt(from:)` ends. The intake then reads Stalled after 10 minutes; nothing reclaims.
+  stopped record before `adopt(from:)` ends. Phase 2's leases return a silent agent's task, but not this one: they
+  cover only agents in a swarm record, and this claim is in none. Its task reads as worked on while the agent's tab
+  is open, and Stalled 10 minutes after the tab closes. The agent also takes no file locks. A person must reopen
+  the task.
 - **Stopped swarm records are never pruned**, one for each intake ever run, and each tick rewrites `swarms.json`.
 - **An adopted agent can lease a different account in its pool** than the one its tab runs on.
 - **An archived intake's swarm is titled "Ready tasks" on the phone**; the Mac does not send archived titles.
 - **The Mac header no longer shows a stopped swarm's banner.** It lists live swarms only.
 - **The Flight Control UI test could not run.** The UI-test Mac had a Dropbox sign-in window and a Tailscale
   password prompt over the launch sheet, and master failed the same way. Its new restart assertion is only built.
+
+## Flight Control parallel intakes, phase 2 (2026-12-07)
+
+Flight Deck's own file locks, leases and commit guard replace Agent Mail (ARCHITECTURE.md, "Flight Control locks").
+A to E are the five projects that had Flight Control on. Left:
+
+- **A peer message can be lost while the sender is told "sent".** Not new, and not fixed. With two helpers, sending
+  two messages at once for 30 rounds, 60 were reported sent and 32 arrived; one at a time, 30 of 30 did. Suspect:
+  `PeerSocket.post` closes right after it writes, so a busy receiver cannot read the sender's pid and
+  `PeerSocket.accept` drops the message with no log line. A plain Unix socket does the same; the helper itself was
+  not traced. It affects every tab but Claude's own inbox. It matters more now, because a blocked agent is told to
+  ask the holder with `flightdeck peer send`. `PeerMessagingService.notify` avoids it by sending one at a time.
+- **An edit made by a shell command takes no lock** (`sed`, a generator). Only the guard sees it, at the commit.
+- **OpenCode has no edit hook, and the guard does not see its commits either.** The plan counted on the guard. But
+  OpenCode runs commands in its account's `opencode serve`, which Flight Deck starts without a tab's variables
+  (`OpenCodeServer.spawn`), and the guard does nothing without `FLIGHT_DECK_SESSION_ID`. So an OpenCode swarm agent
+  can overwrite and commit a file another agent holds. Found by reading the code, not tried live.
+- **An agent with a background server left running never goes silent.** It counts as working, so it shows Stalled
+  after 60 minutes with no output but keeps its task.
+- **Hook facts not yet verified in a live run.** For each, if the guess is wrong, edits go ahead and only the guard
+  catches them, except as noted:
+  - Gemini (agy): whether it loads the plugin's hook as written, and what it does when a hook fails or times out.
+    It could refuse the edit: it reads `{}` as a refusal.
+  - Grok: the key that names the file (`toolInput.file_path` is a guess).
+  - Claude: whether `/reload-plugins` loads a new hook group. If not, tabs already open get locks at their next restart.
+- **In A, other tools act on Flight Deck's hooks folder.** `core.hooksPath` points at `.git/flight-deck-hooks`. A tool
+  that resets it turns the guard off, though A's own hooks may still run. A tool that installs hooks into it
+  (`git lfs install`) can overwrite a pass-through script, and then A's own hook of that name stops. Flight Deck
+  reports the second when it next plans A's hooks, but does not repair it.
+- **Dispatched projects have no task sync** (A, and any with its own `pre-commit` or `core.hooksPath`). Committing
+  there does not also commit the task file.
+- **A subfolder project's task sync hook does nothing.** Git runs it at the top of the repository, and it exits when
+  `.beads` is not there.
+- **A moved repository with an absolute hooks path inside its old folder, like A's, is reported at launch, not
+  repaired.** Until someone fixes `core.hooksPath`, none of its hooks run.
+- **What the cutover leaves, to remove by hand:**
+  - the `am` program and its data, once for the whole Mac;
+  - each project's `.agent-mail.yaml` (git tracks it in B and D);
+  - every `AGENTS.md` that still names Agent Mail, which agents still read;
+  - `am`'s `.cmd` and `.ps1` files in all five hooks folders, and `__pycache__` in A and E. In A's tracked folder
+    these show as untracked files;
+  - any hook of `am`'s in a version Flight Deck does not know, or in a folder outside the repository. The report
+    names each one;
+  - Flight Deck's backups, in `am-cutover/backup` in its state folder.
+- **`hostd` needs a release.** FleetKit changed, and the Linux host builds it (HANDOFF.md, "Releasing the Linux host").
+- **Leases:**
+  - Nothing limits how often one task is returned and claimed again.
+  - No screen says why an agent is Stalled.
+  - The two-minute "process ended" rule rarely fires for Codex and OpenCode: any process of theirs on the Mac blocks
+    it. A dead agent of any kind is missed if its shell still runs something. Either shows Stalled instead.
+  - After a relaunch, an idle Codex agent is not nudged, and so keeps its task, until it does something.
+  - Stopping and relaunching a swarm gives its agents three new nudges.
+  - A return that fails is logged every 20 s.
+  - `TaskActuals` counts a returned task as running until its next claim.
+- **Locks:**
+  - With nobody waiting, a committed file can take about 40 s to free (two sweeps).
+  - Two projects in one repository have separate tables, so their agents do not block each other.
+  - `lock add <folder>` locks only that name, not the files in it; use `'<folder>/**'`.
+  - A file with `*` or `?` in its name, or a `:` before any `/`, is not freed by its commit, only with its task or tab.
+  - Every `lock wait` poll runs its own `git status`, and caller-named paths are resolved on the main actor. Neither
+    cost is measured.
+  - The app finds git on its own PATH, not the login shell's.
+- **Cutover:**
+  - Two checkouts of one repository with a relative hooks path can be recorded as done too early. A's is absolute.
+  - A hook that only mentions gitleaks is called a secret scan in the dry run.
+  - A `state.json` that cannot be read stops the launch repair too.
+- **Agent names and notices:**
+  - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
+  - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
+  - The release footer can read "1 notice (1 notice)".
