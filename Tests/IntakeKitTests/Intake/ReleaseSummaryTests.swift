@@ -65,7 +65,7 @@ final class ReleaseSummaryTests: XCTestCase {
         ]
         let text = ReleaseSummary.text(ops, drift: [.holds], dropped: [],
                                        ratings: [:], hasSession: { _ in true })
-        XCTAssertEqual(text, "1 edit · 1 notice (1 notice)")
+        XCTAssertEqual(text, "1 edit · 1 notice")
     }
 
     func testRatingOverrideChangesTheNoticeBreakdown() {
@@ -76,7 +76,7 @@ final class ReleaseSummaryTests: XCTestCase {
         ]
         let text = ReleaseSummary.text(ops, drift: [.holds], dropped: [],
                                        ratings: [0: .clarifying], hasSession: { _ in true })
-        XCTAssertEqual(text, "1 edit · 1 notice (1 notice)")
+        XCTAssertEqual(text, "1 edit · 1 notice")
     }
 
     /// A follow-up is a new task, the same as the sheet's New tasks section lists it — the
@@ -103,5 +103,12 @@ final class ReleaseSummaryTests: XCTestCase {
         let text = ReleaseSummary.text(ops, drift: [.holds, .holds, .holds, .holds], dropped: [],
                                        ratings: [:], hasSession: { $0 == "BlueFalcon" })
         XCTAssertEqual(text, "4 edits · 4 notices (2 session messages, 2 task comments)")
+
+        let all = ReleaseSummary.text(ops, drift: [.holds, .holds, .holds, .holds], dropped: [],
+                                      ratings: [0: .clarifying, 1: .clarifying, 2: .clarifying, 3: .clarifying], hasSession: { _ in true })
+        XCTAssertEqual(all, "4 edits · 4 notices", "the count once")
+        let mixed = ReleaseSummary.text(ops, drift: [.holds, .holds, .holds, .holds], dropped: [],
+                                        ratings: [0: .clarifying], hasSession: { $0 == "BlueFalcon" })
+        XCTAssertEqual(mixed, "4 edits · 4 notices (1 notice, 1 session message, 2 task comments)")
     }
 }

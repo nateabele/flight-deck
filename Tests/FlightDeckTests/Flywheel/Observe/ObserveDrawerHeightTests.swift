@@ -26,9 +26,15 @@ final class ObserveDrawerHeightTests: XCTestCase {
 
     func testTheFilesLaneNamesOneFileItWaitsForAndCountsTheRest() {
         let waits = ["w0.swift", "w1.swift", "w2.swift"].map { Wait(file: $0, holder: "GreenFox", since: Date(), waiters: ["BlueLake"]) }
-        XCTAssertEqual(row(.files, agent(waitsOn: [waits[0]])).detail, "waiting ◔ w0.swift · held by GreenFox · idle 0m")
+        XCTAssertEqual(row(.files, agent(waitsOn: [waits[0]])).detail, "waiting ◔ w0.swift · held by GreenFox · for 0m")
         XCTAssertEqual(row(.files, agent(holds: paths(15), waitsOn: waits)).detail,
-                       "held ✓ f0.swift, f1.swift, f2.swift +12 more\nwaiting ◔ w0.swift · held by GreenFox · idle 0m +2 more")
+                       "held ✓ f0.swift, f1.swift, f2.swift +12 more\nwaiting ◔ w0.swift · held by GreenFox · for 0m +2 more")
+    }
+
+    /// The age is the lock's: its holder may be hard at work.
+    func testAWaitSaysHowLongTheFileHasBeenHeld() {
+        let wait = Wait(file: "w.swift", holder: "GreenFox", since: Date(timeIntervalSinceNow: -45.5 * 60), waiters: ["BlueLake"])
+        XCTAssertEqual(row(.files, agent(waitsOn: [wait])).detail, "waiting ◔ w.swift · held by GreenFox · for 45m")
     }
 
     func testTheWholeListIsThereOnHover() {
@@ -39,7 +45,7 @@ final class ObserveDrawerHeightTests: XCTestCase {
         let waits = ["w0.swift", "w1.swift"].map { Wait(file: $0, holder: "GreenFox", since: Date(), waiters: ["BlueLake"]) }
         let contest = ["waits on w0.swift, held by GreenFox · 0 min", "“refused”"]
         XCTAssertEqual(row(.files, agent(holds: ["f.swift"], waitsOn: waits), .init(lines: ["task t"], links: [], contest: contest)).help,
-                       "held ✓ f.swift\nwaiting ◔ w0.swift · held by GreenFox · idle 0m\nwaiting ◔ w1.swift · held by GreenFox · idle 0m\n“refused”")
+                       "held ✓ f.swift\nwaiting ◔ w0.swift · held by GreenFox · for 0m\nwaiting ◔ w1.swift · held by GreenFox · for 0m\n“refused”")
     }
 
     /// Laid out for real, in no window.

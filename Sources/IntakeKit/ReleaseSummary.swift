@@ -93,7 +93,9 @@ public enum ReleaseSummary {
                 let n = counts[name]!
                 return "\(n) \(n == 1 ? name : name + "s")"
             }.joined(separator: ", ")
-            parts.append("\(notices.count) \(notices.count == 1 ? "notice" : "notices") (\(breakdown))")
+            let total = "\(notices.count) \(notices.count == 1 ? "notice" : "notices")"
+            // Nothing but notices: the breakdown would only say the count again.
+            parts.append(order == ["notice"] ? total : "\(total) (\(breakdown))")
         }
         return parts.isEmpty ? "Nothing to release" : parts.joined(separator: " · ")
     }

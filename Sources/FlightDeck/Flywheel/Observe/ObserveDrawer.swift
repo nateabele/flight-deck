@@ -111,8 +111,8 @@ struct ObserveLaneModel {
     }
 
     private static func waitingLine(_ reservation: FlywheelProjection.Reservation) -> String {
-        let idleMinutes = Int(Date().timeIntervalSince(reservation.since) / 60)
-        return "waiting ◔ \(LockText.shown(reservation.file)) · held by \(LockText.shownName(reservation.holder)) · idle \(idleMinutes)m"
+        let minutes = Int(Date().timeIntervalSince(reservation.since) / 60)
+        return "waiting ◔ \(LockText.shown(reservation.file)) · held by \(LockText.shownName(reservation.holder)) · for \(minutes)m"
     }
 
     private static func dependencyDetail(_ agent: FlywheelProjection.Agent) -> String {
