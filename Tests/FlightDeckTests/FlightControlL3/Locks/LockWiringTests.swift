@@ -298,6 +298,65 @@ final class LockWiringTests: XCTestCase {
         XCTAssertEqual(held(), ["a.txt", "b.txt"])
     }
 
+    /// Connected to codex or not, a tab's saved thread says whose it is. The app may be only just
+    /// launched, or its one try at connecting may have failed.
+    func testAPinnedCodexThreadIsItsTabsWithNoConnectionToCodex() async throws {
+        let adapter = CodexAdapter(rpc: CodexRPC(transport: ScriptedCodex()), rolloutExists: { _ in true })
+        // Preferences' own account, not nil: an override nothing finds would start the real codex.
+        let account = try XCTUnwrap(rig.preferences.account(for: .codex, project: rig.project.path)?.id)
+        for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
+        func open() async throws -> UUID { try await rig.store.createSession(agent: .codex, in: rig.project.path, selecting: false).get() }
+        let codex = try await open()
+        let name = try XCTUnwrap(rig.store.session(for: codex)?.flywheelIdentity?.agentName)
+        try await rig.start([(a, "CopperDuck", "fx-1"), (codex, name, "fx-2")])
+        let project = rig.project.path, tab = try XCTUnwrap(UUID(uuidString: ScriptedCodex.thread))
+        func held() -> [String] { rig.store.lockService.held(project: project).map { "\($0.pattern) \($0.holder)" }.sorted() }
+        func hook(_ file: String, _ thread: UUID) async throws -> Int32 {
+            let patch = #"{"session_id":"\#(thread.uuidString.lowercased())","cwd":"\#(project)","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: \#(file)\n@@\n-1\n+2\n*** End Patch"}}"#
+            return try await rig.cli("lock", "edit-hook", "--agent", "codex", as: nil, stdin: patch).status
+        }
+
+        let granted = try await hook("b.txt", tab)
+        XCTAssertEqual(granted, 0)
+        XCTAssertEqual(held(), ["b.txt \(name)"])
+        let second = await rig.edit("b.txt", as: a)
+        XCTAssertEqual(second?.status, "held")
+        _ = await rig.edit("a.txt", as: a)
+        let denied = try await hook("a.txt", tab)
+        XCTAssertEqual(denied, 2)
+
+        // Its commit and its own releases, under the token of whichever tab started codex, or of none.
+        try rig.files.write("a.txt", "2\n")
+        try rig.files.git("add", "a.txt")
+        for token in [codex, UUID(), nil] {
+            let commit = try await rig.cli("lock", "check", "--staged", as: token, thread: tab)
+            XCTAssertEqual(commit.status, 1, "\(String(describing: token))")
+        }
+        let release = try await rig.cli("lock", "release", "--all", as: nil, thread: tab)
+        XCTAssertEqual(release.stdout, "Released b.txt.\n", release.stderr)
+        XCTAssertEqual(held(), ["a.txt CopperDuck"], "only its own")
+
+        // A thread no tab has, still nobody's.
+        let stranger = try await hook("a.txt", UUID())
+        XCTAssertEqual(stranger, 0)
+
+        // A live Claude tab is itself, though it names the thread.
+        let claude = try await rig.cli("lock", "check", "--staged", as: a, thread: tab)
+        XCTAssertEqual(claude.status, 0, "it holds the file")
+
+        // Two tabs on one thread: whose is it?
+        let twin = try await open()
+        let either = try await hook("a.txt", tab)
+        XCTAssertEqual(either, 0)
+        rig.store.closeSession(twin)
+        let again = try await hook("a.txt", tab)
+        XCTAssertEqual(again, 2)
+
+        rig.store.closeSession(codex)
+        let closed = try await hook("a.txt", tab)
+        XCTAssertEqual(closed, 0, "a closed tab's thread is nobody's")
+    }
+
     /// The process codex's tabs share may carry no token at all, which is how a person's own shell looks,
     /// and that may release anyone's locks. A shell names no thread.
     func testACodexThreadNoTabHasIsNotAPersonsShell() async throws {

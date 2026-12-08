@@ -10677,6 +10677,15 @@ final class SessionStore: ObservableObject {
         return nil
     }
 
+    /// The one codex tab pinned to `thread`, on the account of a live codex `presenter`; nil when there is
+    /// none, or more than one. Connected to codex or not.
+    func codexTab(pinnedTo thread: UUID, presenter: UUID?) -> UUID? {
+        let pinned = repos.flatMap(\.sessions).filter { $0.agent == .codex && $0.pinnedConversationID == thread }
+        let presenter = presenter.flatMap { session(for: $0) }
+        let tabs = pinned.filter { tab in presenter.map { instance(for: $0) == instance(for: tab) } ?? true }
+        return tabs.count == 1 ? tabs[0].id : nil
+    }
+
     private func codexAdapterIfBuilt(account: UUID?) -> CodexAdapter? {
         adapters[AgentInstance(agent: .codex, account: account)] as? CodexAdapter ?? codexStacks[account]?.adapter
     }

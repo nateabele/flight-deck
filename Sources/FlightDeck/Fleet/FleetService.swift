@@ -816,17 +816,19 @@ final class FleetService: ObservableObject {
     }
 
     /// The same for a lock request, which must never act for another tab: it could refuse a person's
-    /// commit as an agent's, or free that agent's locks. So a codex thread that no tab is known to have
-    /// is nobody's, where `controlCaller` falls back to the tab whose token started codex, or to a person.
+    /// commit as an agent's, or free that agent's locks. So a codex thread is the one tab's that is pinned
+    /// to it, or nobody's, where `controlCaller` falls back to the tab whose token started codex, or to a
+    /// person. The app need not be connected to codex: that says only which tokens to believe.
     private func lockCaller(_ client: FleetAttachment) -> ControlCaller {
         let hello = ControlCallerHello.split(client.caller)
         guard let thread = hello.codexThread else { return controlCaller(client) }
-        let isNobody = switch ControlScope.caller(token: hello.token, secret: controlSecret) {
-        case .session(let tab): store.mayOnlyHaveStartedCodex(tab) && store.codexTab(sharingDaemonWith: tab, thread: thread) == nil
-        case .human: store.codexTab(sharingDaemonWith: nil, thread: thread) == nil
-        case .invalid, .intakeRunner: false
+        let presenter: UUID?
+        switch ControlScope.caller(token: hello.token, secret: controlSecret) {
+        case .session(let tab) where store.mayOnlyHaveStartedCodex(tab): presenter = tab
+        case .human: presenter = nil
+        case .session, .invalid, .intakeRunner: return controlCaller(client)
         }
-        return isNobody ? .invalid : controlCaller(client)
+        return store.codexTab(pinnedTo: thread, presenter: presenter).map(ControlCaller.session) ?? .invalid
     }
 
     private func handleCommand(
@@ -990,7 +992,7 @@ final class FleetService: ObservableObject {
     ) {
         // The same guard `handleCommand` opens with, for the same reason.
         if client.isLocal {
-            let caller = controlCaller(client)
+            let caller = if case .lock = request { lockCaller(client) } else { controlCaller(client) }
             guard ControlScope.permits(request, level: scopeLevel(), caller: caller) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
