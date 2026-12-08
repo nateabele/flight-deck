@@ -14,8 +14,8 @@ protocol SwarmHost: AnyObject {
     /// A prompt can get to the tab without lighting the display: it is awake, or can be woken.
     func canReach(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
-    /// Whether `tellAgent` may be tried now: the tab is awake and its agent idle, and no prompt a
-    /// person has half written there is in the way. False when that cannot be told.
+    /// Whether `tellAgent` may be tried now: the tab is awake, its agent is idle with no question for a
+    /// person, and no prompt a person has half written there is in the way. False when that cannot be told.
     func canTell(_ id: UUID) async -> Bool
     /// The conversation the tab is in.
     func conversation(_ id: UUID) -> UUID?
@@ -46,7 +46,7 @@ extension SessionStore: SwarmHost {
 
     func canTell(_ id: UUID) async -> Bool {
         func isFree() -> Bool { appNotice != nil && isAgentIdle(id) && !sleepController.asleep.contains(id) }
-        guard isFree(), let session = session(for: id) else { return false }
+        guard isFree(), let session = session(for: id), await !isClosedToNotices(id), isFree() else { return false }
         if session.agent == .claude { return true }
         if let inbox = codexPeerInbox(for: id), await inbox.holdsThread() { return isFree() }
         return isFree() && promptTypingComposerState(for: id).hasPrefix("boxEmpty")

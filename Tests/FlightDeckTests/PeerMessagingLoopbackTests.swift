@@ -16,6 +16,19 @@ final class PeerMessagingLoopbackTests: XCTestCase {
             } else { onLine?(#"{"id":\#(id),"result":{}}"#) }
         }
     }
+    /// Every tab has a daemon, so every tab can freeze.
+    private final class Daemons: DaemonControlling {
+        func isLive(_ id: UUID) -> Bool { false }
+        func isLive(socketPath: String) -> Bool { false }
+        func daemonPID(_ id: UUID) -> pid_t? { 99_999_999 }
+        func daemonPID(socketPath: String) -> pid_t? { nil }
+        func terminate(_ id: UUID) {}
+        func terminate(socketPath: String) {}
+        func peerPID(socketPath: String) -> pid_t? { nil }
+        func terminate(pid: pid_t, socketPath: String) {}
+        func stop(_ id: UUID) {}
+        func cont(_ id: UUID) {}
+    }
     private var root: URL!
     private var store: SessionStore!
     private var harness: FleetTestHarness!
@@ -24,10 +37,20 @@ final class PeerMessagingLoopbackTests: XCTestCase {
     private var first: Session!, second: Session!
     private var helperURL: URL?
 
-    override func setUp() async throws {
+    override func setUp() async throws { try await start() }
+
+    /// With `sleepy`, an idle tab that is not selected freezes at the next `sleepController.tick()`.
+    private func start(sleepy: Bool = false) async throws {
         root = URL(fileURLWithPath: "/tmp/fd-peer-loop-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        store = SessionStore(provider: StubProvider(), persistence: nil)
+        if sleepy {
+            let preferences = PreferencesStore(persistence: nil)
+            preferences.sleepIdleThresholdSeconds = 0
+            store = SessionStore(provider: StubProvider(), persistence: nil, preferences: preferences, daemonControl: Daemons())
+            store.sleepProbeQueue = nil
+        } else {
+            store = SessionStore(provider: StubProvider(), persistence: nil)
+        }
         store.transcriptsRootOverride = root.appendingPathComponent("transcripts")
         store.promptLifecycleSink = { _ in }
         spy = SpyInjector(); store.injectorOverride = spy; store.injectionSettle = { $0() }
@@ -233,6 +256,38 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         let told = await [one, two]
         XCTAssertEqual(told, [false, false])
         XCTAssertEqual(spy.events, [])
+    }
+
+    /// A frozen tab's Claude is stopped: its inbox takes the message and nobody reads it.
+    func testAnAppNoticeIsNotSentToAFrozenClaude() async throws {
+        try await tearDown()
+        try await start(sleepy: true)
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        store.sleepController.tick()
+        XCTAssertTrue(store.sleepController.asleep.contains(first.id), "precondition: the tab froze")
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertFalse(told)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(events().filter { $0["type"] as? String == "message" }.count, 0)
+        XCTAssertTrue(store.sleepController.asleep.contains(first.id))
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// A receipt is not the tab's to read, however late it comes: typed, it would read as the user.
+    func testALateReceiptForAnAppNoticeIsNotTyped() async throws {
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        peers.noticeReceiptWait = .milliseconds(10)
+        let messages = { events().filter { $0["type"] as? String == "message" }.compactMap { $0["frame"] as? [String: Any] } }
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertTrue(told)
+        try await waitFor { messages().count == 1 }
+        let sent = messages()[0]
+        _ = try await native.call("post", ["to": sent["from"] ?? "", "frames": [PeerJSON.control("peer_message_status", [
+            "from": native.address ?? "", "orig_msg_id": sent["msg_id"] ?? "", "status": "held"])]])
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(spy.sent, [])
     }
 
     // MARK: - App notices to a codex tab

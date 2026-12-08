@@ -160,6 +160,18 @@ final class PeerMessagingTests: XCTestCase {
         XCTAssertNil(store.promptQueue[tab])
     }
 
+    /// A late receipt must still be known for one, and the ids must not pile up.
+    func testTheLatestNoticesAreRemembered() {
+        var receipts = NoticeReceipts()
+        let ids = (0..<(NoticeReceipts.remembered + 10)).map { "m\($0)" }
+        ids.forEach { receipts.expect($0) }
+        XCTAssertEqual(ids.filter { receipts[$0] != nil }, Array(ids.suffix(NoticeReceipts.remembered)))
+        receipts.record("held", for: ids.last!)
+        XCTAssertEqual(receipts[ids.last!], "held")
+        receipts.record("held", for: "another tab's message")
+        XCTAssertNil(receipts["another tab's message"])
+    }
+
     @MainActor
     func testANoticeToAClosedTabIsReported() async throws {
         let (peers, store, _, tab) = try await notices(to: .grok)

@@ -608,7 +608,7 @@ struct FlightDeckApp: App {
                 (store?.swarmServiceIfBuilt?.allRecords ?? []).filter { $0.state != .stopped }
                     .flatMap(\.agents).filter { $0.task != nil }.map(\.session)
             },
-            notify: { [weak store] tab, text in await store?.appNotice?(tab, text) ?? false },
+            notify: { [weak store] tab, text in await store?.tellInRunningSwarm(tab, text) ?? false },
             alert: { id, title, body in
                 // macOS does not show them while the app is in front.
                 while NSApp.isActive {
