@@ -83,6 +83,22 @@ final class SwarmRecordTests: XCTestCase {
         XCTAssertEqual(old.ranking, [])
     }
 
+    func testWhatAgentsLostIsSavedAndAnOldRecordHasNone() throws {
+        var record = SwarmRecord(id: UUID(), project: "/p", cap: 1, poolCaps: [:], filter: .allReady,
+                                 state: .running, agents: [], createdAt: at)
+        record.returns = ["a": TaskReturns(count: 1), "b": TaskReturns(count: 2, revision: "r")]
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        let back = try dec.decode(SwarmRecord.self, from: enc.encode(record))
+        XCTAssertEqual(back.returns, record.returns)
+        XCTAssertEqual(back.held, ["b"])
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: enc.encode(record)) as? [String: Any])
+        object["returns"] = nil
+        let old = try dec.decode(SwarmRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(old.returns, [:])
+    }
+
     func testActiveCountAndPoolLoadCountOnlyStartingAndWorking() {
         func agent(_ state: SwarmAgentState, pool: PoolID = "codex-subs") -> SwarmAgentRecord {
             SwarmAgentRecord(session: UUID(), agentName: "A", block: block(pool: pool), lease: nil,

@@ -350,6 +350,10 @@ final class SwarmReconciler {
                at.timeIntervalSince(since) >= HonestStateTiming.idleHolderAfter { stalled.insert(task) }
         }
         let starting = Set(members.filter { plan.why[$0] == .starting })
+        // A ready task on hold waits for a person, whatever else goes on.
+        if let live, live.state == .running {
+            stalled.formUnion(live.held.intersection(members).filter { plan.why[$0] == .waiting(TaskReturns.reason) })
+        }
         // All there is to do is work it cannot claim. One failure may be a race that it lost, so the
         // person is told only once it has failed again.
         if let live, live.state == .running, active.isEmpty, starting.isEmpty {

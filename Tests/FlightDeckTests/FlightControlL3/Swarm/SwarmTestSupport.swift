@@ -62,10 +62,23 @@ final class FakeSwarmBackend: SwarmBackend {
     private(set) var deps: [DepCall] = []
     private(set) var comments: [(id: String, text: String)] = []
 
+    /// As br does: every write to a task moves its revision, and one that goes back is ready again.
+    var isLikeBr = false
+    private(set) var writes: [String: Int] = [:]
+    private var rows: [String: ReadyTask] = [:]
+    /// Someone, or the fake itself, writes to a task.
+    func write(_ id: String) { writes[id, default: 0] += 1 }
+    private func revision(_ id: String) -> String? { isLikeBr ? "\(writes[id, default: 0])" : nil }
+    /// Runs inside `readyTasks`, after br's answer is settled and before it is returned.
+    var duringReady: (() async -> Void)?
+
     init(log: SwarmCallLog) { self.log = log }
 
     func readyTasks(project: URL) async -> Result<[ReadyTask], SwarmBackendError> {
         readyCalls += 1
+        var ready = ready
+        if isLikeBr { for i in ready.indices { ready[i].revision = revision(ready[i].id) } }
+        await duringReady?()
         return readyFails ? .failure(SwarmBackendError(message: "br ready failed")) : .success(ready)
     }
     func taskDetail(_ id: String, project: URL) async -> TaskDetail? {
@@ -75,7 +88,9 @@ final class FakeSwarmBackend: SwarmBackend {
     func status(_ id: String, project: URL) async -> TaskStatusReading? {
         statusCalls += 1
         await onStatus?(id)
-        return statuses[id]
+        guard isLikeBr, var reading = statuses[id] else { return statuses[id] }
+        reading.revision = revision(id)
+        return reading
     }
     /// The batched read: every scripted status, by id.
     func taskStatuses(project: URL) async -> [String: String]? {
@@ -89,6 +104,8 @@ final class FakeSwarmBackend: SwarmBackend {
         let outcome = claimResults[id] ?? .claimed
         if outcome == .claimed {
             statuses[id] = TaskStatusReading(status: "in_progress", assignee: actor)
+            write(id)
+            rows[id] = ready.first { $0.id == id }
             ready.removeAll { $0.id == id }
         }
         return outcome
@@ -99,6 +116,8 @@ final class FakeSwarmBackend: SwarmBackend {
         if returnToOpenFails.contains(id) { return false }
         returned.append(id); log.add("open \(id)")
         statuses[id] = TaskStatusReading(status: "open", assignee: nil)
+        write(id)
+        if isLikeBr, let row = rows[id], !ready.contains(where: { $0.id == id }) { ready.insert(row, at: 0) }
         return true
     }
     func writeBlock(_ block: ExecutionBlock, task: String, existingContext: String?, project: URL) async -> Bool {
@@ -125,6 +144,7 @@ final class FakeSwarmBackend: SwarmBackend {
     func comment(_ id: String, _ text: String, project: URL) async -> Bool {
         await during?("comment \(id)")
         if commentFails { return false }
+        write(id)
         comments.append((id, text)); log.add("comment \(id)"); return true
     }
     func dirtyPaths(project: URL) async -> [String] { dirty }
@@ -230,6 +250,8 @@ final class FakeSwarmHost: SwarmHost {
         await duringTell?()
         return !tellFails
     }
+    private(set) var alerts: [(session: UUID, title: String, body: String)] = []
+    func alert(_ id: UUID, project: String, title: String, body: String) { alerts.append((id, title, body)) }
     func lastActiveAt(for id: UUID) -> Date? { activity[id] }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] { agentsByProject[project] ?? [] }
 }

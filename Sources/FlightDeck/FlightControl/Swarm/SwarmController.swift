@@ -68,6 +68,8 @@ final class SwarmController {
     /// Task → the released agent still holding it: a need release whose give-back failed. Every
     /// tick retries exactly these, while br still says that agent holds the task.
     private var unreturned: [String: String] = [:]
+    /// Tasks going on hold, which we may still write to ourselves.
+    private var goingOnHold: Set<String> = []
 
     init(record: SwarmRecord, store: SwarmStore, deps: Dependencies, now: @escaping () -> Date = Date.init) {
         self.record = record; self.store = store; self.deps = deps; self.now = now
@@ -114,6 +116,7 @@ final class SwarmController {
                   !reclaiming.contains(agent.session) else { continue }
             if reading.status == "closed" {
                 record.update(agent.session) { $0.state = .idle; $0.lastTask = task; $0.task = nil; $0.stateSince = now() }
+                record.returns[task] = nil
                 log(.close, task: task, session: agent.session, detail: agent.agentName)
                 freeLocks(task: task, because: "task \(task) was closed")
                 freed = true
@@ -142,18 +145,19 @@ final class SwarmController {
             && !reclaiming.contains(agent.session) {
             sweeping.insert(agent.session)
             defer { sweeping.remove(agent.session) }
-            let settled = await giveBackHeldTasks(of: agent, detail: "\(agent.agentName)'s tab was closed") { reading in
+            let settled = await giveBackHeldTasks(of: agent, detail: "\(agent.agentName)'s tab was closed", lost: true) { reading in
                 reading.status != "closed" && (reading.assignee == nil || reading.assignee == agent.agentName)
             }
-            if !settled { continue }
             // Re-read after the awaits: stop() may have retired the agent meanwhile, and it
             // released the lease then. Its held tasks were still given back, so the record
             // drops them either way; only a live agent's lease is released here.
-            guard let current = record.agent(agent.session), current.state != .handedOff else { continue }
-            if isLive(agent.session), let lease = current.lease { deps.allocator.release(lease.lease) }
-            record.update(agent.session) {
-                $0.state = .done; $0.task = nil; $0.pendingClaim = nil; $0.marker = "tab closed"; $0.stateSince = now()
+            if settled, let current = record.agent(agent.session), current.state != .handedOff {
+                if isLive(agent.session), let lease = current.lease { deps.allocator.release(lease.lease) }
+                record.update(agent.session) {
+                    $0.state = .done; $0.task = nil; $0.pendingClaim = nil; $0.marker = "tab closed"; $0.stateSince = now()
+                }
             }
+            for task in [agent.task, agent.pendingClaim].compactMap({ $0 }) { await noteHeld(task) }
         }
     }
 
@@ -180,8 +184,38 @@ final class SwarmController {
         deps.locks()?.releaseAll(task: task, project: record.project, reason: reason)
     }
 
+    /// `session` lost a task it could not go on with. The second agent to lose it in this swarm puts it on
+    /// hold, and the person is told. `noteHeld` must follow, once we have nothing more to write to the task.
+    private func lost(_ task: String, by session: UUID) {
+        guard record.state != .stopped else { return }
+        let count = (record.returns[task]?.count ?? 0) + 1
+        record.returns[task] = TaskReturns(count: count)
+        guard record.held.contains(task) else { return }
+        goingOnHold.insert(task)
+        record.waiting.removeAll { $0.task == task }
+        record.waiting.append(WaitingTask(task: task, reason: TaskReturns.reason))
+        guard count == TaskReturns.limit else { return }
+        log(.error, task: task, session: session, detail: TaskReturns.reason)
+        // Saved before it is said, so that it is said once.
+        changed()
+        deps.host.alert(session, project: record.project, title: "Task \(task) is on hold",
+                        body: "Two agents lost it. Change the task, or stop and relaunch the swarm, to try again.")
+    }
+
+    /// Notes a task on hold as br now has it. From here, a change is someone else's.
+    private func noteHeld(_ task: String) async {
+        guard goingOnHold.contains(task) else { return }
+        let reading = await deps.backend.status(task, project: project)
+        goingOnHold.remove(task)
+        guard record.held.contains(task) else { return }
+        record.returns[task]?.revision = reading?.revision
+        changed()
+    }
+
     private func fillSlots() async {
-        guard freeSlots > 0 else { return }
+        // With a task on hold it is read anyway, to see whether someone changed that task.
+        guard freeSlots > 0 || !record.held.isEmpty else { return }
+        let returns = record.returns, unsettled = goingOnHold
         let ready: [ReadyTask]
         switch await deps.backend.readyTasks(project: project) {
         case .success(let tasks): ready = tasks
@@ -197,6 +231,13 @@ final class SwarmController {
         let mine = ready.filter { record.filter.admits($0.id) && (record.filter.intakeID != nil || !deps.ownedByIntake($0.id)) }
         let revisions = Dictionary(mine.map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
         record.claimFailures = record.claimFailures.filter { revisions[$0.key] == .some($0.value.revision) }
+        // Someone changed a task on hold. A list that is older than what we last did to the task shows that
+        // as a change too.
+        for task in record.held where returns[task] == record.returns[task] && !unsettled.contains(task) {
+            guard let revision = revisions[task] ?? nil else { continue }
+            if record.returns[task]?.revision == nil { record.returns[task]?.revision = revision }
+            else if record.returns[task]?.revision != revision { record.returns[task] = nil }
+        }
         let taken = Set(record.agents.compactMap(\.task))
             .union(record.agents.compactMap(\.pendingClaim))
             .union(inFlightTasks)
@@ -213,6 +254,10 @@ final class SwarmController {
                 unroutable.append(WaitingTask(task: task.id, reason: "no execution block")); continue
             case .failure(let error):
                 unroutable.append(WaitingTask(task: task.id, reason: error.message)); continue
+            }
+            if record.held.contains(task.id) {
+                waiting.append(WaitingTask(task: task.id, reason: TaskReturns.reason))
+                continue
             }
             let failure = record.claimFailures[task.id]
             if let failure {
@@ -489,12 +534,14 @@ final class SwarmController {
             }
             freeLocks(of: session, because: "task \(task) was returned")
         }
+        lost(task, by: session)
         log(.reclaim, task: task, session: session, detail: "\(agent.agentName): \(reason)")
         changed()
         let note = Self.reclaimComment(agent: agent.agentName, reason: reason, tabOpen: deps.host.sessionExists(session), left: left)
         if !(await deps.backend.comment(task, note, project: project)) {
             log(.error, task: task, session: session, detail: "could not comment on \(task)")
         }
+        await noteHeld(task)
         await tell(session)
         return true
     }
@@ -891,7 +938,7 @@ final class SwarmController {
     private func deliveryFailed(_ session: UUID, config: ConfigKey, task: String, error: SpawnError) async {
         // Spec §10: the claim goes back to open and the agent is left alone (not killed), but a
         // tab that never showed a composer is never typed into again.
-        _ = await deps.backend.returnToOpen(task, project: project)
+        let returned = await deps.backend.returnToOpen(task, project: project)
         // stop() may have retired the agent while the deliver or this give-back awaited; a retired
         // agent keeps its done state and its marker (its lease is already released).
         guard isLive(session) else {
@@ -901,10 +948,12 @@ final class SwarmController {
         exclude(session, marker: error == .composerTimeout ? "stuck at start" : "prompt failed")
         freeLocks(of: session, because: "task \(task) was returned")
         log(error == .composerTimeout ? .stuck : .error, task: task, session: session, detail: Self.describe(error))
+        if returned { lost(task, by: session) }
         // A tab that never took its prompt is a failed launch (spec §10). Counted, so a config
         // that is stuck every time pauses the swarm after three instead of opening a fresh tab
         // per slot every two minutes forever.
         noteSpawnFailure(config, error: error)
+        await noteHeld(task)
     }
 
     /// Idle and never reused again (spec §10). Such an agent never takes work, so its lease goes
@@ -1026,7 +1075,8 @@ final class SwarmController {
     /// open. False means nothing may be concluded yet and the agent must stay untouched: a status
     /// that could not be read is never treated as "open and ours", and a reopen that failed leaves
     /// the task in_progress under that name, so clearing the record would orphan it.
-    private func giveBackHeldTasks(of agent: SwarmAgentRecord, detail: String,
+    /// `lost`: the agent could not go on with them.
+    private func giveBackHeldTasks(of agent: SwarmAgentRecord, detail: String, lost: Bool = false,
                                    shouldReopen: (TaskStatusReading) -> Bool) async -> Bool {
         var readings: [(task: String, reading: TaskStatusReading)] = []
         for task in Set([agent.task, agent.pendingClaim].compactMap { $0 }).sorted() {
@@ -1037,6 +1087,7 @@ final class SwarmController {
         for (task, reading) in readings where shouldReopen(reading) {
             if await deps.backend.returnToOpen(task, project: project) {
                 log(.released, task: task, session: agent.session, detail: detail)
+                if lost, reading.status == "in_progress" { self.lost(task, by: agent.session) }
             } else { allReopened = false }
         }
         return allReopened

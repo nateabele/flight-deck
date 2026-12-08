@@ -22,6 +22,8 @@ protocol SwarmHost: AnyObject {
     /// Tells the tab's agent something from Flight Deck, if that wakes neither the tab nor the
     /// display. Whether the agent has it.
     func tellAgent(_ id: UUID, _ text: String) async -> Bool
+    /// Tells the person something about a tab's work in `project`.
+    func alert(_ id: UUID, project: String, title: String, body: String)
     func lastActiveAt(for id: UUID) -> Date?
     /// Every tab in `project` (a standardized path) that has a Flight Control name.
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)]
@@ -56,6 +58,10 @@ extension SessionStore: SwarmHost {
     func tellAgent(_ id: UUID, _ text: String) async -> Bool {
         guard let appNotice, !sleepController.asleep.contains(id) else { return false }
         return await appNotice(id, text)
+    }
+
+    func alert(_ id: UUID, project: String, title: String, body: String) {
+        notifier?.notify(sessionID: id, title: title, subtitle: URL(fileURLWithPath: project).lastPathComponent, body: body)
     }
 
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {

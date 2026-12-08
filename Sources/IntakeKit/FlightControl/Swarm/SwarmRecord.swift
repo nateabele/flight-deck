@@ -227,6 +227,21 @@ public struct ClaimFailure: Codable, Equatable, Sendable {
     }
 }
 
+/// How often one task was taken back from an agent of the swarm. A task that two agents lost waits for a
+/// person: a third would most likely go the same way, and each opens a tab.
+public struct TaskReturns: Codable, Equatable, Sendable {
+    public static let limit = 2
+    public static let reason = "on hold: two agents lost it. Change the task, or stop and relaunch the swarm, to try again"
+
+    public var count: Int
+    /// The task as br had it once that was over (`ReadyTask.revision`); nil until that was read. Once it
+    /// differs, someone changed the task.
+    public var revision: String?
+    public var isHeld: Bool { count >= Self.limit }
+
+    public init(count: Int, revision: String? = nil) { self.count = count; self.revision = revision }
+}
+
 /// At most one live swarm per `key` (project and intake).
 public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
@@ -262,10 +277,14 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var waitingOn: [String] = []
     /// Task → why it could not be claimed, while it is still ready.
     public var claimFailures: [String: ClaimFailure] = [:]
+    /// Task → how often it was taken back from an agent here. A relaunch starts with none.
+    public var returns: [String: TaskReturns] = [:]
     /// Why the swarm last stopped; nil while it has not.
     public var stopCause: SwarmStopCause? = nil
     public var intake: UUID? { filter.intakeID }
     public var key: SwarmKey { SwarmKey(project: project, intake: intake) }
+    /// The tasks on hold.
+    public var held: Set<String> { Set(returns.filter { $0.value.isHeld }.keys) }
 
     public init(id: UUID, project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter,
                 state: SwarmState, agents: [SwarmAgentRecord], createdAt: Date, autoCap: Bool = false) {
@@ -297,6 +316,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         lane = try c.decodeIfPresent(SwarmLane.self, forKey: .lane) ?? .main
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
         claimFailures = try c.decodeIfPresent([String: ClaimFailure].self, forKey: .claimFailures) ?? [:]
+        returns = try c.decodeIfPresent([String: TaskReturns].self, forKey: .returns) ?? [:]
         stopCause = try c.decodeIfPresent(SwarmStopCause.self, forKey: .stopCause)
     }
 
@@ -326,8 +346,12 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
 
     public func poolCap(_ pool: PoolID) -> Int? { poolCaps[pool.rawValue] }
 
-    /// The tasks it cannot claim, when that is all it has to do.
-    public var stalledOn: [String] { state == .running && activeCount == 0 ? claimFailures.keys.sorted() : [] }
+    /// The ready tasks on hold, and those it cannot claim when that is all it has to do.
+    public var stalledOn: [String] {
+        guard state == .running else { return [] }
+        let onHold = held.intersection(waiting.map(\.task))
+        return (activeCount == 0 ? onHold.union(claimFailures.keys) : onHold).sorted()
+    }
 }
 
 /// One line of `swarm-log/<swarm id>.jsonl` (spec §2).

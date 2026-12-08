@@ -257,11 +257,13 @@ final class SwarmService: ObservableObject {
             starting.subtract(record.claimFailures.keys)
             // Asked here, not noted by the controller, which reads nothing while every slot is in use.
             let isFull = (controllers[record.id]?.freeSlots ?? record.cap - record.activeCount) <= 0
+            var waiting = Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first }
+            for task in record.held { waiting[task] = TaskReturns.reason }
             return ReconcileSwarm(
                 id: record.id, intake: record.intake, state: record.state, stopCause: record.stopCause,
                 banner: record.banner, members: record.filter.intakeTasks ?? [], waitingOn: record.waitingOn,
                 working: working, starting: starting,
-                waiting: Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first },
+                waiting: waiting,
                 unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first },
                 full: isFull ? "the swarm is at its cap of \(record.cap) agent\(record.cap == 1 ? "" : "s")" : nil)
         }
@@ -569,6 +571,7 @@ private final class WeakSwarmHost: SwarmHost {
     func canTell(_ id: UUID) async -> Bool { await host?.canTell(id) ?? false }
     func conversation(_ id: UUID) -> UUID? { host?.conversation(id) }
     func tellAgent(_ id: UUID, _ text: String) async -> Bool { await host?.tellAgent(id, text) ?? false }
+    func alert(_ id: UUID, project: String, title: String, body: String) { host?.alert(id, project: project, title: title, body: body) }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
         host?.flywheelAgents(inProject: project) ?? []

@@ -24,16 +24,23 @@ public struct TaskDetail: Equatable, Sendable {
     public var acceptance: String
     public var status: String
     public var assignee: String?
-    public init(id: String, title: String, description: String, acceptance: String, status: String, assignee: String?) {
+    /// As `ReadyTask.revision`.
+    public var revision: String?
+    public init(id: String, title: String, description: String, acceptance: String, status: String, assignee: String?,
+                revision: String? = nil) {
         self.id = id; self.title = title; self.description = description; self.acceptance = acceptance
-        self.status = status; self.assignee = assignee
+        self.status = status; self.assignee = assignee; self.revision = revision
     }
 }
 
 public struct TaskStatusReading: Equatable, Sendable {
     public var status: String
     public var assignee: String?
-    public init(status: String, assignee: String?) { self.status = status; self.assignee = assignee }
+    /// As `ReadyTask.revision`.
+    public var revision: String?
+    public init(status: String, assignee: String?, revision: String? = nil) {
+        self.status = status; self.assignee = assignee; self.revision = revision
+    }
 }
 
 /// br's claim is atomic (probed: a second claim fails `VALIDATION_FAILED`, `retryable: true`).
@@ -81,9 +88,13 @@ public enum SwarmTaskDecoding {
     public static func readyRows(_ data: Data) -> [ReadyRow]? {
         rows(data)?.compactMap { row in
             guard let id = row["id"] as? String else { return nil }
-            let revision = ["status", "assignee", "updated_at"].map { row[$0] as? String ?? "" }.joined(separator: "|")
-            return ReadyRow(id: id, title: row["title"] as? String ?? id, priority: row["priority"] as? Int ?? 2, revision: revision)
+            return ReadyRow(id: id, title: row["title"] as? String ?? id, priority: row["priority"] as? Int ?? 2, revision: revision(row))
         }
+    }
+
+    /// br moves `updated_at` for every write to a task, a comment included.
+    private static func revision(_ row: [String: Any]) -> String {
+        ["status", "assignee", "updated_at"].map { row[$0] as? String ?? "" }.joined(separator: "|")
     }
 
     /// `br scheduler --format json`: `{schema:"br.scheduler.v1", recommendations:[{rank, issue:{id}}]}`.
@@ -142,7 +153,8 @@ public enum SwarmTaskDecoding {
                           description: o["description"] as? String ?? "",
                           acceptance: o["acceptance_criteria"] as? String ?? "",
                           status: o["status"] as? String ?? "unknown",
-                          assignee: (o["assignee"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                          assignee: (o["assignee"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                          revision: o["updated_at"] == nil ? nil : revision(o))
     }
 
     /// Ready rows in scheduler order. Only READY rows are ever returned: the scheduler ranks the

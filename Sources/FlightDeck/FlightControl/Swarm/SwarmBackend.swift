@@ -76,7 +76,7 @@ final class BrSwarmBackend: SwarmBackend {
     }
 
     func status(_ id: String, project: URL) async -> TaskStatusReading? {
-        await taskDetail(id, project: project).map { TaskStatusReading(status: $0.status, assignee: $0.assignee) }
+        await taskDetail(id, project: project).map { TaskStatusReading(status: $0.status, assignee: $0.assignee, revision: $0.revision) }
     }
 
     func taskStatuses(project: URL) async -> [String: String]? {
