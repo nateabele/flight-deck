@@ -315,15 +315,13 @@ final class AgentLeasePolicyTests: XCTestCase {
     // MARK: Out of usage, or its requests failing (I5)
 
     func testAnAgentOutOfUsageIsStalledAtOnceWithNoAlertAndKeepsItsTask() {
-        for dead in [false, true] {
-            var s = baselined()
-            s.nudges = 3
-            let out = reading(dead: dead, limited: "out of usage until 3:40 PM")
-            let verdicts = run(&s, out, count: 1_800)
-            XCTAssertTrue(verdicts.allSatisfy { $0 == .stalled("out of usage until 3:40 PM", alert: false) })
-            XCTAssertFalse(AgentLeasePolicy.nudgeDue(s, out))
-            XCTAssertEqual(AgentLeasePolicy.step(&s, reading(), elapsed: 20), .live, "its clocks start when the limit ends")
-        }
+        var s = baselined()
+        s.nudges = 3
+        let out = reading(limited: "out of usage until 3:40 PM")
+        let verdicts = run(&s, out, count: 1_800)
+        XCTAssertTrue(verdicts.allSatisfy { $0 == .stalled("out of usage until 3:40 PM", alert: false) })
+        XCTAssertFalse(AgentLeasePolicy.nudgeDue(s, out))
+        XCTAssertEqual(AgentLeasePolicy.step(&s, reading(), elapsed: 20), .live, "its clocks start when the limit ends")
     }
 
     /// An account near its limit still serves the turn it is in.
@@ -393,5 +391,71 @@ final class AgentLeasePolicyTests: XCTestCase {
         var s = LeaseState(task: "t-9")
         s.sinceNudge = 40; s.failing = 700; s.errorFree = 20
         XCTAssertEqual(try JSONDecoder().decode(LeaseState.self, from: JSONEncoder().encode(s)), s)
+    }
+
+    // MARK: What outranks what (N2)
+
+    private func troubled(tab: Bool = true, dead: Bool = false, dialog: Bool = false, working: Bool = false,
+                          limited: Bool, failing: Bool) -> LeaseReading {
+        LeaseReading(tabExists: tab, processDead: dead, working: working, atDialog: dialog, exempt: false, transcriptAt: t0,
+                     reachable: true, limited: limited ? "out of usage" : nil, failing: failing)
+    }
+
+    /// Whatever its account says, a closed tab or an ended process has two minutes.
+    func testAGoneAgentFollowsTheTwoMinuteRuleWhateverItsAccountSays() {
+        for (limited, failing) in [(true, false), (false, true), (true, true)] {
+            for (tab, why) in [(false, "its tab closed"), (true, "its process ended")] {
+                var s = baselined()
+                // In trouble for an hour first, as a failing spell in progress would be.
+                _ = run(&s, troubled(limited: limited, failing: failing), count: 180)
+                let gone = troubled(tab: tab, dead: tab, limited: limited, failing: failing)
+                XCTAssertEqual(run(&s, gone, count: 6), Array(repeating: .grace, count: 5) + [.reclaim(why)],
+                               "limited \(limited), failing \(failing), \(why)")
+            }
+        }
+    }
+
+    /// A question waits for the person, whatever its account says.
+    func testAnAgentAtADialogIsStalledAndAlertsWhateverItsAccountSays() {
+        for (limited, failing) in [(true, false), (false, true), (true, true)] {
+            var s = baselined()
+            let verdicts = run(&s, troubled(dialog: true, limited: limited, failing: failing), count: 90)
+            XCTAssertEqual(verdicts.prefix(89).filter { $0 != .live }, [], "limited \(limited), failing \(failing)")
+            XCTAssertEqual(verdicts.last, .stalled("waiting at a dialog for 30 minutes", alert: true))
+        }
+    }
+
+    /// Its subagents still run, and the question still waits for the person.
+    func testADialogOutranksWorking() {
+        var s = baselined()
+        XCTAssertEqual(run(&s, troubled(dialog: true, working: true, limited: false, failing: false), count: 90).last,
+                       .stalled("waiting at a dialog for 30 minutes", alert: true))
+    }
+
+    func testAGoneAgentAtADialogIsGone() {
+        var s = baselined()
+        XCTAssertEqual(run(&s, troubled(tab: false, dialog: true, limited: false, failing: false), count: 6).last, .reclaim("its tab closed"))
+    }
+
+    func testAnAgentOutOfUsageOrFailingIsNeverTakenForSilence() {
+        for (limited, failing) in [(true, false), (false, true), (true, true)] {
+            var s = baselined()
+            s.nudges = 3
+            XCTAssertFalse(reclaimed(run(&s, troubled(limited: limited, failing: failing), count: 1_800)))
+        }
+    }
+
+    // MARK: A nudge counted late (N1)
+
+    /// Its send was slow: the turn it started is over, and the agent is quiet again.
+    func testANudgeCountedAfterItsTurnDoesNotStandForTheNextSpell() {
+        var s = baselined()
+        _ = run(&s, reading(), count: 45)
+        _ = run(&s, reading(working: true), count: 1)
+        AgentLeasePolicy.nudgeDelivered(&s)
+        XCTAssertEqual(s.nudges, 1, "it counts toward the three")
+        XCTAssertFalse(s.nudged)
+        XCTAssertFalse(reclaimed(run(&s, reading(), count: 360)), "no nudge of this spell was delivered")
+        XCTAssertTrue(AgentLeasePolicy.nudgeDue(s, reading()))
     }
 }

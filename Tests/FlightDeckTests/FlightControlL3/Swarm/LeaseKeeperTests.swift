@@ -18,6 +18,8 @@ final class LeaseKeeperTests: XCTestCase {
         var takesNudges = true
         var holdsNudges = false
         var queued: Set<UUID> = []
+        /// Whether a queued nudge is on its way to the agent, its result not in yet.
+        var sending = false
         var withdrawn = 0
         var displayAsleep = false
         var alerted: [String] = []
@@ -48,6 +50,7 @@ final class LeaseKeeperTests: XCTestCase {
                                   return token
                               },
                               isQueued: { [unowned self] _, token in self.queued.contains(token) },
+                              isSending: { [unowned self] _, _ in self.sending },
                               withdraw: { [unowned self] _, token in self.withdrawn += 1; self.queued.remove(token) },
                               displayAsleep: { [unowned self] in self.displayAsleep },
                               alert: { [unowned self] lease, why in self.alerted.append("\(lease.agentName): \(why)") },
@@ -363,7 +366,7 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertEqual(r.reclaimed, [])
         // It was queued at 900. Typed now, within the queue's own patience of a fresh one:
         r.queued = []
-        await r.run(k, 20)
+        await r.run(k, 920)
         XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 0, "the queue drops a prompt after 15 minutes: this one was not typed")
         XCTAssertEqual(r.nudged, ["t1", "t1"])
         r.queued = []
@@ -385,8 +388,10 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertEqual(r.queued.count, 0)
         XCTAssertEqual(r.store.load()[lease.session]?.state.nudges ?? 0, 0)
 
+        await r.run(k, 880)
+        XCTAssertEqual(r.queued.count, 0)
         await r.run(k, 20)
-        XCTAssertEqual(r.queued.count, 1, "asked again")
+        XCTAssertEqual(r.queued.count, 1, "asked again, 15 minutes later")
         r.readings[lease.session] = Rig.working
         k.clockTick()
         XCTAssertEqual(r.queued.count, 0, "seen on the next beat too")
@@ -434,6 +439,79 @@ final class LeaseKeeperTests: XCTestCase {
         r.now += 1
         k.clockTick()
         XCTAssertEqual(r.queued.count, 0)
+    }
+
+    /// Each try uses up one of the tab's few remembered prompt tokens, which the phone needs.
+    func testAnUndeliveredNudgeIsNotTriedAgainFor15Minutes() async {
+        let r = Rig()
+        r.lease()
+        r.holdsNudges = true
+        r.displayAsleep = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        XCTAssertEqual(r.nudged.count, 1)
+        await r.run(k, 880)
+        XCTAssertEqual(r.nudged.count, 1)
+        XCTAssertEqual(r.withdrawn, 1)
+        await r.run(k, 20)
+        XCTAssertEqual(r.nudged.count, 2)
+        await r.run(k, 8 * 3_600)
+        XCTAssertEqual(r.nudged.count, 34, "four an hour, all night")
+        XCTAssertEqual(r.reclaimed, [])
+    }
+
+    /// A new claim owes nothing to the last one's tries.
+    func testANewTasksFirstNudgeDoesNotWaitForTheLastTasks() async {
+        let r = Rig()
+        var lease = r.lease()
+        r.holdsNudges = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        lease.task = "t2"
+        r.leases = [lease]
+        await r.run(k, 880)
+        XCTAssertEqual(r.nudged, ["t1"])
+        await r.run(k, 20)
+        XCTAssertEqual(r.nudged, ["t1", "t2"])
+    }
+
+    // MARK: A nudge on its way (N1)
+
+    /// Codex and OpenCode report the turn the nudge started before they answer the send.
+    func testANudgeBeingSentIsNeverTakenBackAndIsCountedByItsResult() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.holdsNudges = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        r.sending = true
+        k.checkNudges(started: lease.session)
+        r.readings[lease.session] = Rig.working
+        k.clockTick()
+        r.displayAsleep = true
+        await r.run(k, 60)
+        XCTAssertEqual(r.withdrawn, 0)
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 0, "not delivered until its result says so")
+        r.sending = false
+        r.queued = []
+        k.clockTick()
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges, 1)
+    }
+
+    /// The send failed: the prompt is only queued again, and the agent is at work.
+    func testANudgeWhoseSendFailedIsTakenBack() async {
+        let r = Rig()
+        let lease = r.lease()
+        r.holdsNudges = true
+        let k = await r.warm()
+        await r.run(k, 900)
+        r.sending = true
+        k.checkNudges(started: lease.session)
+        r.readings[lease.session] = Rig.working
+        r.sending = false
+        k.clockTick()
+        XCTAssertEqual(r.withdrawn, 1)
+        XCTAssertEqual(r.store.load()[lease.session]?.state.nudges ?? 0, 0)
     }
 
     func testAnUnreachableAgentIsNotNudged() async {
@@ -887,5 +965,89 @@ final class LeaseKeeperTests: XCTestCase {
         XCTAssertEqual(daemons.conted, [tab.id], "woken")
         XCTAssertEqual(spy.sent.filter { $0 == LeaseKeeper.nudgeText(task: "t1") }.count, 1, "and nudged")
         XCTAssertEqual(display.lit, 0)
+    }
+
+    // MARK: A channel that reports the turn before it answers the send (N1)
+
+    /// OpenCode's server, holding every prompt's answer until the test lets it go.
+    private final class HeldHTTP: OpenCodeHTTP, @unchecked Sendable {
+        let scripted = ScriptedOpenCodeHTTP()
+        private let lock = NSLock()
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private var sentCount = 0
+        var sent: Int { lock.withLock { sentCount } }
+        func send(_ request: OpenCodeRequest) async throws -> (status: Int, body: Data) {
+            if request.path.hasSuffix("/prompt_async") {
+                await withCheckedContinuation { held in lock.withLock { sentCount += 1; waiting.append(held) } }
+            }
+            return try await scripted.send(request)
+        }
+        func answer() {
+            let held = lock.withLock { defer { waiting = [] }; return waiting }
+            held.forEach { $0.resume() }
+        }
+    }
+
+    func testANudgeThatStartsItsTurnBeforeItsSendFinishesCountsAndThreeIsTheMost() async throws {
+        let rig = try L3IntegrationRig.standard() // for its clock and usage
+        let workspace = rig.root.appendingPathComponent("opencode", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let database = try SyntheticOpenCodeDatabase()
+        try database.session("ses_new", directory: workspace.path, title: "session 1")
+        let server = FakeOpenCodeServer(databaseURL: database.url), runtime = FakeAgentRuntime(), spy = SpyInjector(), provider = Provider()
+        let http = HeldHTTP()
+        spy.viewportOverride = try OpenCodeFixtures.screen("idle-composer")
+        let store = SessionStore(provider: provider, persistence: nil)
+        store.transcriptsRootOverride = workspace
+        store.launchFailureReporter = Reporter()
+        store.appIsActive = { false }
+        store.titleResolver = { _, _, done in done(nil) }
+        store.injectorOverride = spy
+        store.injectionSettle = { $0() }
+        var adapter = OpenCodeAdapter(server: server)
+        adapter.mirrorRoot = workspace.appendingPathComponent("mirror")
+        adapter.transport = { _ in http }
+        store.overrideAdapter(adapter, for: .opencode, account: nil)
+        store.overrideRuntime(runtime, for: .opencode, account: nil)
+        http.scripted.on("POST", "/session", json: ["id": "ses_new", "title": "session 1", "directory": workspace.path])
+        http.scripted.on("POST", "/session/ses_new/prompt_async", status: 204)
+        guard case .success(let tab) = await store.createSession(agent: .opencode, in: workspace.path) else { return XCTFail("no tab") }
+
+        let fakes = SwarmRig()
+        fakes.store.save([fakes.record(agents: [SwarmAgentRecord(session: tab, agentName: "BlueLake", block: SwarmFixtures.block(),
+                                                                lease: nil, task: "t1", state: .working, stateSince: SwarmFixtures.at)])])
+        let swarm = SwarmService(store: fakes.store, backend: fakes.backend, launcher: fakes.launcher, spawner: nil, host: store,
+                                 registry: RoutingCapabilityRegistry([]), clock: nil, now: { [clock = rig.clock] in clock.now })
+        store.useSwarmService(swarm)
+        swarm.transcriptURL = { _ in nil }
+        let keeper = LeaseKeeper.live(swarm: swarm, store: store, usage: rig.usage, clock: nil, now: { [clock = rig.clock] in clock.now })
+        func run(_ seconds: TimeInterval) { for _ in 0..<Int(seconds / 20) { rig.clock.advance(20); keeper.tick() } }
+        func until(_ met: () -> Bool) async { for _ in 0..<500 where !met() { try? await Task.sleep(nanoseconds: 2_000_000) } }
+        let nudges = { LeaseStore(root: fakes.store.root).load()[tab]?.state.nudges }
+
+        store.apply(.activity(.busy), to: tab) // the run has seen it do something
+        keeper.tick()
+        run(LeaseKeeper.warmUp)
+        for spell in 1...4 {
+            store.apply(.activity(.idle), to: tab)
+            run(1_000)
+            let expected = min(spell, 3)
+            await until { http.sent == expected }
+            XCTAssertEqual(http.sent, expected, "spell \(spell): one nudge, and no more than three for the claim")
+            store.apply(.activity(.busy), to: tab) // the turn it started, before the send is answered
+            run(40)
+            http.answer()
+            await until { keeper.clockTick(); return nudges() == expected }
+            XCTAssertEqual(nudges(), expected, "spell \(spell)")
+        }
+        // Its three nudges are spent, so an hour's silence now takes the task.
+        store.apply(.activity(.idle), to: tab)
+        run(3_580)
+        let lease = try XCTUnwrap(LeaseKeeper.leased(in: swarm.allRecords).first)
+        XCTAssertFalse(keeper.isDue(lease))
+        run(20)
+        XCTAssertTrue(keeper.isDue(lease))
+        XCTAssertEqual(http.sent, 3)
+        withExtendedLifetime((runtime, server, database, provider)) {}
     }
 }

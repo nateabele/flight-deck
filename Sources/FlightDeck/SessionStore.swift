@@ -8859,6 +8859,13 @@ final class SessionStore: ObservableObject {
         return !isPromptQueued(token, for: id)
     }
 
+    /// Whether a queued prompt is past taking back: its channel has been told to go ahead and has not
+    /// said how it went. Codex and OpenCode report the turn it starts before that.
+    func isPromptSending(_ token: UUID, for id: UUID) -> Bool { sendingPrompts[id] == token }
+
+    /// The queued prompt each tab's channel is sending. See `isPromptSending`.
+    private var sendingPrompts: [UUID: UUID] = [:]
+
     /// Takes back a queued prompt nobody should receive any more — a swarm agent that never
     /// showed a composer has had its claim returned to open, and its task prompt must not be
     /// typed into it minutes later.
@@ -9055,8 +9062,10 @@ final class SessionStore: ObservableObject {
             // The tab is asked for too: a close keeps the queue for a reopen, so the head can
             // still be this token while the surface that was being typed into is gone.
             stillWanted: { [weak self] in
-                guard let self else { return false }
-                return self.locate(id) != nil && self.promptQueue[id]?.first?.token == head.token
+                guard let self, self.locate(id) != nil, self.promptQueue[id]?.first?.token == head.token else { return false }
+                // The channel asks this last, and goes ahead on a yes.
+                self.sendingPrompts[id] = head.token
+                return true
             },
             onSent: { [weak self] in
                 guard let self, self.locate(id) != nil,
@@ -9078,7 +9087,8 @@ final class SessionStore: ObservableObject {
                     self.voiceTurns.promptTyped(tab: id, token: head.token, enqueuedAt: head.enqueuedAt)
                 }
                 self.emit([.promptTyped(id: id, token: head.token)])
-            }
+            },
+            onFinished: { [weak self] in self?.sendingPrompts[id] = nil }
         )
         if promptTypingLogged[id]?.token == head.token, promptTypingLogged[id]?.started != started {
             promptTypingLogged[id]?.started = started
@@ -10336,7 +10346,8 @@ final class SessionStore: ObservableObject {
         _ text: String,
         into id: UUID,
         stillWanted: @escaping @MainActor () -> Bool,
-        onSent: @escaping @MainActor () -> Void
+        onSent: @escaping @MainActor () -> Void,
+        onFinished: @escaping @MainActor () -> Void = {}
     ) -> Bool {
         guard let gate = injectionGate(id, offScreen: true) else { return false }
 
@@ -10374,6 +10385,7 @@ final class SessionStore: ObservableObject {
                 // reading false means `pendingRenames[id]` already holds a NEWER name, and
                 // `onSent` is exactly the closure that clears it.
                 if sent { onSent() }
+                onFinished()
             }
         )
         if !started { injecting.remove(id) }

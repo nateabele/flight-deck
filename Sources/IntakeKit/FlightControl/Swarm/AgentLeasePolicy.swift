@@ -107,13 +107,33 @@ public enum AgentLeasePolicy {
         if grew { resetClocks(&state) }
         let failing = countFailing(&state, reading, dt)
 
-        // 2. Exempt, out of usage or failing: never reclaimed. An agent at work on an account near
-        // its limit is still at work.
+        // 2. Exempt.
         if reading.exempt {
             resetClocks(&state)
             state.failing = 0; state.errorFree = 0
             return .live
         }
+
+        // 3. Gone: no tab, or a dead process that wrote nothing new. Whatever its account says.
+        if !reading.tabExists || (reading.processDead && !grew) {
+            state.noOutput = 0; state.dialog = 0
+            state.gone += dt
+            let why = reading.tabExists ? "its process ended" : "its tab closed"
+            return state.gone >= goneGrace ? .reclaim(why) : .grace
+        }
+        state.gone = 0
+
+        // 4. At a dialog: never reclaimed, and its time never counts toward the silent ladder. Ahead of
+        // everything below, because only the person can end it.
+        if reading.atDialog {
+            state.silent = 0; state.noOutput = 0; state.nudged = false; state.sinceNudge = 0
+            if !grew { state.dialog += dt }
+            return state.dialog >= stalledAfter ? .stalled("waiting at a dialog for 30 minutes", alert: true) : .live
+        }
+        state.dialog = 0
+
+        // 5. Out of usage or failing: never reclaimed for silence. An agent at work on an account near
+        // its limit is still at work.
         if let limited = reading.limited {
             resetClocks(&state)
             return reading.working ? .live : .stalled(limited, alert: false)
@@ -124,37 +144,20 @@ public enum AgentLeasePolicy {
             return .stalled("its requests keep failing", alert: state.failing >= failingAlertAfter)
         }
 
-        // 3. Gone: no tab, or a dead process that wrote nothing new.
-        if !reading.tabExists || (reading.processDead && !grew) {
-            state.noOutput = 0; state.dialog = 0
-            state.gone += dt
-            let why = reading.tabExists ? "its process ended" : "its tab closed"
-            return state.gone >= goneGrace ? .reclaim(why) : .grace
-        }
-        state.gone = 0
-
-        // 4. Working: never reclaimed. Only working time counts toward the no-output stall.
+        // 6. Working: never reclaimed. Only working time counts toward the no-output stall.
         if reading.working {
-            state.silent = 0; state.dialog = 0; state.nudged = false; state.sinceNudge = 0
+            state.silent = 0; state.nudged = false; state.sinceNudge = 0
             if !grew { state.noOutput += dt }
             return state.noOutput >= reclaimAfter ? .stalled("no output for 60 minutes, still running", alert: true) : .live
         }
         state.noOutput = 0
 
-        // 6. At a dialog: never reclaimed, and its time never counts toward the silent ladder.
-        if reading.atDialog {
-            state.silent = 0; state.nudged = false; state.sinceNudge = 0
-            if !grew { state.dialog += dt }
-            return state.dialog >= stalledAfter ? .stalled("waiting at a dialog for 30 minutes", alert: true) : .live
-        }
-        state.dialog = 0
-
-        // 5. Silent.
+        // 7. Silent.
         if !grew { state.silent += dt }
         if state.silent == 0 { state.nudged = false; state.sinceNudge = 0 }
         if state.nudged, reading.reachable { state.sinceNudge += dt }
 
-        // 7. The ladder. Silence alone takes nothing: the agent must have had a nudge of this spell
+        // 8. The ladder. Silence alone takes nothing: the agent must have had a nudge of this spell
         // for `nudgeToReclaim`, or have used up its nudges before it.
         let warned = state.nudged ? state.sinceNudge >= nudgeToReclaim : state.nudges >= maxNudges
         if state.silent >= reclaimAfter, reading.reachable, warned { return .reclaim("silent for 60 minutes") }
@@ -189,10 +192,12 @@ public enum AgentLeasePolicy {
         reading.takesNudge && state.silent >= nudgeAfter && !state.nudged && state.nudges < maxNudges
     }
 
-    /// The nudge was typed at the agent.
+    /// The agent got the nudge. One counted late, after the silence it was for, is still one of the
+    /// claim's nudges, but is no warning in the next silence.
     public static func nudgeDelivered(_ state: inout LeaseState) {
-        state.nudged = true
         state.nudges += 1
+        guard state.silent >= nudgeAfter else { return }
+        state.nudged = true
         state.sinceNudge = 0
     }
 }

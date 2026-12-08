@@ -86,6 +86,7 @@ final class LeaseKeeper {
     /// How long a nudge may wait to be typed while the display is asleep. The tab it waits for can
     /// freeze meanwhile, and waking that tab would light the display.
     static let displayAsleepWait: TimeInterval = 5
+    static let nudgeRetry: TimeInterval = 900
 
     /// One agent's hold on one task.
     struct Leased: Equatable { var session: UUID; var swarm: UUID; var project: String; var task: String; var agentName: String }
@@ -97,6 +98,8 @@ final class LeaseKeeper {
         var nudge: (Leased) -> UUID?
         /// Whether the tab's prompt with that token still waits to be typed.
         var isQueued: (_ session: UUID, _ token: UUID) -> Bool = { _, _ in false }
+        /// Whether that prompt is already on its way to the agent, its result not in yet.
+        var isSending: (_ session: UUID, _ token: UUID) -> Bool = { _, _ in false }
         var withdraw: (_ session: UUID, _ token: UUID) -> Void = { _, _ in }
         var displayAsleep: () -> Bool = { false }
         /// The reason, in words for the person reading it.
@@ -114,6 +117,9 @@ final class LeaseKeeper {
     private var saved: [UUID: LeaseEntry]
     private var verdicts: [UUID: LeaseVerdict] = [:]
     private var nudges: [UUID: Nudge] = [:]
+    /// Tab → the task of its last nudge that did not arrive, and `ran` at the time. The next one waits
+    /// `nudgeRetry`: every try uses one of the few prompt tokens the tab remembers.
+    private var missed: [UUID: (task: String, at: TimeInterval)] = [:]
     /// Tasks being returned, each on its own, so one br that hangs holds up nobody else's lease.
     private var reclaims: [UUID: Task<Void, Never>] = [:]
     private var lastTick: Date?
@@ -198,7 +204,9 @@ final class LeaseKeeper {
         // An agent that wrote something is not quiet any more, even if it was never seen working.
         let quiet = Set(silent.map(\.session))
         for session in nudges.keys where !quiet.contains(session) { withdrawNudge(session) }
+        missed = missed.filter { next[$0.key]?.state.task == $0.value.task }
         for lease in silent where nudges[lease.session] == nil {
+            if let missed = missed[lease.session], ran - missed.at < Self.nudgeRetry { continue }
             guard let token = inputs.nudge(lease) else { continue }
             nudges[lease.session] = Nudge(lease: lease, token: token, at: at)
         }
@@ -208,7 +216,8 @@ final class LeaseKeeper {
     }
 
     /// Looks at every nudge that waits to be typed: counts one that was, and takes back one its agent
-    /// should not get any more. `started` has just begun a turn.
+    /// should not get any more. `started` has just begun a turn. One already on its way is left for its
+    /// result: the turn that began may be the one it started, as codex and OpenCode report.
     func checkNudges(started: UUID? = nil) {
         guard !nudges.isEmpty else { return }
         let leased = inputs.leased()
@@ -216,13 +225,17 @@ final class LeaseKeeper {
             let held = leased.contains(nudge.lease)
             let age = now().timeIntervalSince(nudge.at)
             if inputs.isQueued(session, nudge.token) {
+                if inputs.isSending(session, nudge.token) { continue }
                 let wanted = held && session != started && inputs.reading(nudge.lease).takesNudge
                 if !wanted || (inputs.displayAsleep() && age >= Self.displayAsleepWait) { withdrawNudge(session) }
             } else {
                 nudges[session] = nil
                 // It left the queue, so it was typed, unless the queue gave up on it or lost its tab.
                 guard held, age < SessionStore.phonePromptWindow, inputs.reading(nudge.lease).tabExists,
-                      entries[session]?.state.task == nudge.lease.task else { continue }
+                      entries[session]?.state.task == nudge.lease.task else {
+                    missed[session] = (nudge.lease.task, ran)
+                    continue
+                }
                 entries[session].map { var entry = $0; AgentLeasePolicy.nudgeDelivered(&entry.state); entries[session] = entry }
                 save()
             }
@@ -230,7 +243,9 @@ final class LeaseKeeper {
     }
 
     private func withdrawNudge(_ session: UUID) {
-        guard let nudge = nudges.removeValue(forKey: session) else { return }
+        guard let nudge = nudges[session], !inputs.isSending(session, nudge.token) else { return }
+        nudges[session] = nil
+        missed[session] = (nudge.lease.task, ran)
         inputs.withdraw(session, nudge.token)
     }
 
@@ -286,6 +301,7 @@ extension LeaseKeeper {
                     }
                 },
                 isQueued: { [weak store] session, token in store?.isPromptQueued(token, for: session) ?? false },
+                isSending: { [weak store] session, token in store?.isPromptSending(token, for: session) ?? false },
                 withdraw: { [weak store] session, token in store?.withdrawQueuedPrompt(token, from: session) },
                 displayAsleep: { [weak store] in store?.canCreateTerminal == false },
                 alert: { [weak store] lease, why in
