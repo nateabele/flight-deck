@@ -27,23 +27,26 @@ public enum HookScripts {
     }
 
     static let guardPath = "hooks.d/pre-commit/50-flight-deck-guard"
-    private static let runnerMark = "# Flight Deck's hook runner."
-    private static let dispatcherMark = "# Flight Deck's hook dispatcher"
+    /// What a runner and a dispatcher are known by, however they have been edited: each is in the script's
+    /// own code, so that taking out the comments, or adding a line, leaves it. No hook of the user's has it.
+    private static let runnerMark = "flight-deck-hook-runner-7b1d52c4"
+    private static let dispatcherMark = "flight-deck-hook-dispatcher-7b1d52c4"
+    private static let dispatcherComment = "# Flight Deck's hook dispatcher"
 
-    /// A runner of any hook and version, by its first comment: enough to report it. Whether it is as Flight
-    /// Deck wrote it, `ShippedScripts` knows. One that only starts like it is the user's.
-    static func looksLikeRunner(_ data: Data) -> Bool { data.starts(with: Data("#!/bin/sh\n\(runnerMark)".utf8)) }
+    /// A runner, as Flight Deck wrote it or edited since. `ShippedScripts` knows which.
+    static func looksLikeRunner(_ data: Data) -> Bool { data.range(of: Data(runnerMark.utf8)) != nil }
 
-    /// A dispatcher of any version, by its first comment. Anything else in Flight Deck's folder was put
-    /// there by another tool that asked git where hooks go.
+    /// A dispatcher, the same; the first ones had only a comment. Anything else in Flight Deck's folder was
+    /// put there by another tool that asked git where hooks go.
     static func isDispatcher(_ data: Data) -> Bool {
-        data.starts(with: Data("#!/bin/sh\n\(dispatcherMark)".utf8))
+        data.range(of: Data(dispatcherMark.utf8)) != nil || data.starts(with: Data("#!/bin/sh\n\(dispatcherComment)".utf8))
     }
 
     /// - The hook's name is written in, not taken from the file's own. Other tools rename the hook they
     ///   find (`pre-commit.legacy`) and run it from theirs; by that name there would be nothing to run.
     /// - One of those names is `.orig`, so an `.orig` that is a runner is this one, or a copy: running it
-    ///   would never end.
+    ///   would never end. So would taking this file for another. It is looked for in the whole file, and
+    ///   with no program but the shell: whatever has been added to it, and wherever, the mark is there.
     /// - `names` is listed in C order, in a subshell, so no script sees a changed locale.
     /// - Remove can take this runner out while it waits on a script. It puts the hook that was
     ///   `.orig` where this runner was, then deletes `.orig`. So at the end, if this file is no longer
@@ -51,7 +54,7 @@ public enum HookScripts {
     ///   skipping it would let a commit through unchecked.
     public static func runner(_ hook: String) -> Data { Data("""
     #!/bin/sh
-    \(runnerMark) It runs each script in hooks.d/\(hook), in name order,
+    # Flight Deck's hook runner. It runs each script in hooks.d/\(hook), in name order,
     # then \(hook).orig, and stops at the first that fails.
     hook=\(hook)
     case $0 in
@@ -62,10 +65,11 @@ public enum HookScripts {
 
     can_run() { [ -f "$1" ] && [ -x "$1" ]; }
     is_runner() {
-      { IFS= read -r line && IFS= read -r line; } 2>/dev/null <"$1" || return 1
-      case $line in
-      "\(runnerMark)"*) return 0 ;;
-      esac
+      while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+        *\(runnerMark)*) return 0 ;;
+        esac
+      done 2>/dev/null <"$1"
       return 1
     }
     has_orig() { can_run "$orig" && ! is_runner "$orig"; }
@@ -147,7 +151,7 @@ public enum HookScripts {
     /// from the checkout that the command ran in. That one is not known here, so it is the main
     /// checkout's. Only `worktree add` gives an all-zero first argument with no `GIT_DIR`.
     public static func dispatcher(_ hook: String, original: String) -> Data {
-        var lines = ["#!/bin/sh", "\(dispatcherMark): passes \(hook) to the repository's own hooks folder."]
+        var lines = ["#!/bin/sh", "\(dispatcherComment): passes \(hook) to the repository's own hooks folder.", ": \(dispatcherMark)"]
         if hook == "pre-commit" {
             lines += [
                 "guard=${0%/*}/\(guardPath)",

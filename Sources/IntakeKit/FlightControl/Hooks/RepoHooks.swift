@@ -150,7 +150,9 @@ public struct RepoHooks: Sendable {
         f.tracked = try tracked(f)
         try readFiles(&f)
         let mine = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in Set(f.others + mine.filter(HookScripts.mayBeHook)) { f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen) }
+        // A hook there, and what another tool may have renamed one to.
+        let usual = Set(HookScripts.clientHooks + HookScripts.rareHooks)
+        for name in Set(f.others + mine.filter { HookScripts.mayBeHook($0) || ($0.contains(".") && usual.contains(String($0.prefix { $0 != "." }))) }) { f.dispatcher[name] = try look(dir.appendingPathComponent(name), &f.seen) }
         // A dispatcher may name a folder that is not the one git's config does.
         if f.ours {
             for (name, file) in f.dispatcher where file.link == nil && HookScripts.isDispatcher(file.data) {
@@ -325,7 +327,7 @@ public struct RepoHooks: Sendable {
         }
         f.renamedRunners = try here.sorted().filter { name in
             guard RetiredHooks.hooks.contains(where: { name != $0 && name.hasPrefix($0) }), !name.hasSuffix(".sample") else { return false }
-            return try look(f.hooksDir.appendingPathComponent(name)).map { HookScripts.looksLikeRunner($0.data) } ?? false
+            return try look(f.hooksDir.appendingPathComponent(name)).map { HookScripts.looksLikeRunner($0.data) || f.shipped.isRunner($0.data) } ?? false
         }
         for name in names {
             guard let file = try look(f.hooksDir.appendingPathComponent(name), &f.seen) else { continue }

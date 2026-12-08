@@ -556,6 +556,27 @@ final class HookCutoverTests: XCTestCase {
         var count: Int { lock.withLock { n } }
     }
 
+    /// Another tool follows core.hooksPath into Flight Deck's folder, and a hook of the project's own stops.
+    func testAnyHookThatIsReplacedIsMarkedAndShownOnce() async throws {
+        let r = try rig(.a)
+        await start()
+        for name in ["pre-push", "commit-msg"] { try r.script(r.treeHooks.appendingPathComponent(name), HookRig.log("own")) }
+        await start()
+        XCTAssertEqual(marks.sentences, [:], "an untouched one")
+        XCTAssertEqual(shown.count, 0)
+        for name in ["pre-push", "commit-msg"] { try r.script(r.dispatcher.appendingPathComponent(name), HookRig.log("tool")) }
+        let before = r.tree(r.repo)
+        for _ in 1...2 { await start() }
+        XCTAssertEqual(r.tree(r.repo), before)
+        let said = marks.sentences[r.repo.path] ?? ""
+        for name in ["commit-msg", "pre-push"] { XCTAssertTrue(said.contains("\(name) in my repo was replaced, so my repo's own \(name) does not run."), said) }
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(Set(shown.map(\.id)).count, 2, "neither takes the other's place")
+        for name in ["pre-push", "commit-msg"] { try r.script(r.dispatcher.appendingPathComponent(name), String(decoding: HookScripts.dispatcher(name, original: r.treeHooks.path), as: UTF8.self)) }
+        await start()
+        XCTAssertEqual(marks.sentences, [:])
+    }
+
     /// Git's config may have been misread, so the scan is left to run, and the user is told.
     func testAHooksFolderThatGitNoLongerNamesIsMarkedAndStillRuns() async throws {
         let r = try rig(), other = r.root.appendingPathComponent("other")

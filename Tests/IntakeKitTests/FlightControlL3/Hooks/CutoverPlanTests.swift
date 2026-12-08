@@ -377,7 +377,8 @@ final class CutoverPlanTests: XCTestCase {
         let r = try rig(.a)
         try r.apply(.cutover)
         try r.script(r.dispatcher.appendingPathComponent("pre-commit"), HookRig.log("tool"))
-        XCTAssertEqual(try warned(r), [unguarded + " Another tool's hook is in the way: \(r.dispatcher.path)/pre-commit. Move it away, then turn Flight Control off and on again."])
+        XCTAssertEqual(try cutover(r).warnings(whenApplied: false).map(\.kind), [.replaced, .unguarded])
+        XCTAssertEqual(try warned(r).suffix(1), [unguarded + " Another tool's hook is in the way: \(r.dispatcher.path)/pre-commit. Move it away, then turn Flight Control off and on again."])
     }
 
     func testAMovedRepositoryIsWarnedOfUnlessItWillBeRepaired() throws {
@@ -693,7 +694,7 @@ final class CutoverPlanTests: XCTestCase {
             XCTAssertFalse(plan.isNeeded, "\(shape) \(name)")
             XCTAssertEqual(plan.warnings(whenApplied: false).map(\.kind), [.edited], "\(shape) \(name)")
             XCTAssertEqual(plan.warnings(whenApplied: false).first?.sentence,
-                           "\(file.path) was edited, so Flight Deck does not update it. To replace it, turn Flight Control off in my repo, then on again.")
+                           "\(file.path) was edited, so Flight Deck does not update it. To replace it, \(shape == .b && name == "pre-commit" ? "delete it, then " : "")turn Flight Control off in my repo, then on again.")
             XCTAssertEqual(plan.plan.lines, ["leave \(file.path): it was edited, so it is not updated"], "\(shape) \(name)")
             _ = try rig.hooks().apply(plan.plan, backup: rig.backup)
             XCTAssertEqual(rig.text(file), text)

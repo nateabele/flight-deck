@@ -28,10 +28,9 @@ public enum AgentMailHooks {
         return SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Its runner in any version, by its first comment. A hook that only mentions it is the user's.
-    static func looksLikeRunner(_ data: Data) -> Bool {
-        data.split(separator: 0x0A, maxSplits: 2).dropFirst().first?.starts(with: Data("# mcp-agent-mail chain-runner".utf8)) ?? false
-    }
+    /// Its runner in any version, edited or not, by its first comment, wherever that is now. A hook that only
+    /// mentions it is the user's.
+    static func looksLikeRunner(_ data: Data) -> Bool { data.range(of: Data("\n# mcp-agent-mail chain-runner (".utf8)) != nil }
 
     /// Its runner: one of the known ones, or any other version.
     static func isRunner(_ data: Data, in hooksDir: URL) -> Bool {

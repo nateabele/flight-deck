@@ -139,6 +139,13 @@ public struct HookFacts: Equatable, Sendable {
         }
         return out
     }
+    /// What to do with Flight Deck's own runner in place, once it was edited. It may be all that runs a hook
+    /// of the user's.
+    var dropEditedRunner: String {
+        let orig = hooksDir.appendingPathComponent("pre-commit.orig")
+        guard let file = seen[orig.path], file.canRun, !HookScripts.looksLikeRunner(file.data), !shipped.isRunner(file.data) else { return "delete it" }
+        return "move your own hook, \(orig.path), over it"
+    }
     /// The hooks that Flight Deck's folder has a file for.
     var dispatched: [String] {
         let names = Set(dispatcher.keys), usual = HookScripts.clientHooks + HookScripts.rareHooks
@@ -286,6 +293,11 @@ struct Planner {
     /// Why nothing may be installed.
     var refusal: HookError? {
         if let problem = f.problem { return problem }
+        // Taken for the user's hook, it would be passed on to, and run the guard a second time.
+        if !inPlace, !f.ours, let n = now["pre-commit"], n.link == nil, HookScripts.looksLikeRunner(n.data), !f.shipped.isRunner(n.data) {
+            let todo = f.dropEditedRunner
+            return .failed("\(url("pre-commit").path) is Flight Deck's own, and was edited. \(todo.prefix(1).uppercased() + todo.dropFirst()), then try again.")
+        }
         // A core.hooksPath in the repository's own config goes before it, in every checkout.
         if !inPlace, let conditional = f.conditional {
             return .failed("\(conditional.sentence). Flight Deck's would replace it there, and those hooks would stop. "

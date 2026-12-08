@@ -270,7 +270,7 @@ final class HookCutover {
         marks.set(loud.isEmpty ? nil : loud.map(\.sentence).joined(separator: "\n"), for: project)
     }
 
-    private nonisolated static func isLoud(_ warning: HookWarning) -> Bool { [.noHooks, .ownHooksGone, .otherFolder, .unguarded].contains(warning.kind) }
+    private nonisolated static func isLoud(_ warning: HookWarning) -> Bool { [.noHooks, .ownHooksGone, .otherFolder, .replaced, .unguarded].contains(warning.kind) }
 
     /// Looks again at each project that is marked, and changes nothing but the mark.
     func recheck() async {
@@ -310,7 +310,7 @@ final class HookCutover {
     private func showWarnings(_ record: inout CutoverRecord) async throws {
         for (project, warning) in toShow {
             let title = "Git hooks in \(URL(fileURLWithPath: project).lastPathComponent)"
-            guard await alert("hooks.\(warning.kind.rawValue).\(project)", title, "\(warning.sentence) More is in \(reportFile.path).") else { continue }
+            guard await alert("hooks.\(warning.kind.rawValue).\(project).\(warning.text)", title, "\(warning.sentence) More is in \(reportFile.path).") else { continue }
             record.shown[project, default: []].append(warning.sentence)
             try await save(record)
         }

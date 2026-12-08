@@ -40,7 +40,7 @@ public struct HookRun: Equatable, Sendable {
 
 /// Something about a project's hooks that a person should know.
 public struct HookWarning: Equatable, Sendable {
-    public enum Kind: String, Sendable { case noHooks, ownHooksGone, otherFolder, unguarded, notExecutable, edited }
+    public enum Kind: String, Sendable { case noHooks, ownHooksGone, otherFolder, replaced, unguarded, notExecutable, edited }
     public var kind: Kind
     /// What is wrong, then what to do.
     public var text: String
@@ -49,7 +49,7 @@ public struct HookWarning: Equatable, Sendable {
 }
 
 /// What git runs, worked out from the files: a second opinion on a plan, apart from the planner.
-private struct HookModel {
+fileprivate struct HookModel {
     private let f: HookFacts
     private var files: [String: HookFacts.File]
     /// What may be a hook, from the folder itself: were the planner's list short, this would show it.
@@ -95,6 +95,34 @@ private struct HookModel {
         }
     }
 
+    /// A hook of the repository's own that does not run because of what is, or is not, in Flight Deck's folder.
+    struct Stopped { var hook: String; var own: String; var how: How }
+    enum How { case replaced, missing, off }
+
+    var stopped: [Stopped] {
+        guard folder == f.dispatcherDir.path, !f.ownHooksGone, f.elsewhere == nil else { return [] }
+        return names.compactMap { hook in
+            let own = runs(hook, in: f.hooksDir.path).filter { !$0.isRetired && !$0.isGuard }
+            guard let first = own.first else { return nil }
+            func stopped(_ how: How) -> Stopped { Stopped(hook: hook, own: first.path, how: how) }
+            guard let file = files["\(f.dispatcherDir.path)/\(hook)"] else { return stopped(.missing) }
+            if file.link == nil, HookScripts.isDispatcher(file.data) { return file.canRun ? nil : stopped(.off) }
+            let now = runs(hook, in: f.dispatcherDir.path)
+            return runsOriginal(hook, file) || own.allSatisfy { own in now.contains { $0.data == own.data } } ? nil : stopped(.replaced)
+        }
+    }
+
+    /// Another tool's hook says that it runs the repository's own, or the dispatcher, which it has renamed.
+    private func runsOriginal(_ hook: String, _ file: HookFacts.File) -> Bool {
+        func code(_ data: Data) -> String {
+            String(decoding: data, as: UTF8.self).components(separatedBy: "\n").filter { !$0.hasPrefix("#") }.joined(separator: "\n")
+        }
+        let text = code(file.data), original = "\(f.hooksDir.lastPathComponent)/\(hook)"
+        return file.canRun && (text.contains(original) || f.dispatcher.contains { name, other in
+            name.hasPrefix(hook + ".") && other.canRun && text.contains(name) && (HookScripts.isDispatcher(other.data) || code(other.data).contains(original))
+        })
+    }
+
     var runs: [HookRun] {
         guard let folder else { return [] }
         return names.flatMap { runs($0, in: folder) }
@@ -119,7 +147,7 @@ private struct HookModel {
         guard f.shipped.isRunner(file.data) || RetiredHooks.isRunner(file.data, in: f.hooksDir) else { return run("\(dir)/\(hook)") }
         let scripts = files.keys.filter { $0.hasPrefix("\(dir)/hooks.d/\(hook)/") }.sorted()
         let orig = "\(dir)/\(hook).orig"
-        let isRunner = files[orig].map { HookScripts.looksLikeRunner($0.data) } ?? true
+        let isRunner = files[orig].map { HookScripts.looksLikeRunner($0.data) || f.shipped.isRunner($0.data) } ?? true
         if let file = files[orig], file.canRun, dispatches(file) { return scripts.flatMap(run) + dispatched(file) }
         return scripts.flatMap(run) + (isRunner ? [] : run(orig))
     }
@@ -141,6 +169,7 @@ public struct CutoverPlan: Sendable {
     public internal(set) var isUnasked = false
     /// Some of the repository's own hooks are not run, now or when the plan has been applied.
     private let missesNow: Bool, missesAfter: Bool
+    private let stoppedNow: [HookModel.Stopped], stoppedAfter: [HookModel.Stopped]
     private var topLevel: URL { facts.topLevel }
     let status: HookStatus
 
@@ -154,9 +183,11 @@ public struct CutoverPlan: Sendable {
         var model = HookModel(facts)
         let now = model.runs
         missesNow = model.misses(now)
+        stoppedNow = model.stopped
         plan.steps.forEach { model.apply($0) }
         var after = model.runs
         missesAfter = model.misses(after)
+        stoppedAfter = model.stopped
         // Every script of the user's must still run, unless the user wants the hooks from another folder. The planner sees to that; if it ever did not, do nothing.
         let lost = now.filter { run in !run.isGuard && !run.isRetired && !(run.isStale && askedFor) && !run.isEdited && !after.contains { $0.hook == run.hook && $0.data == run.data } }
         if !lost.isEmpty {
@@ -207,6 +238,16 @@ public struct CutoverPlan: Sendable {
                 out.append(HookWarning(kind: .otherFolder, text: "\(conditional.sentence), and Flight Deck's replaces it there.",
                                        fix: "To use those hooks, remove Flight Control from \(name)."))
             }
+            out += (changes ? stoppedAfter : stoppedNow).map { stopped in
+                let hook = stopped.hook, end = "so \(name)'s own \(hook) does not run.", again = "turn Flight Control off in \(name), then on again."
+                let path = facts.dispatcherDir.appendingPathComponent(hook).path
+                switch stopped.how {
+                case .replaced: return HookWarning(kind: .replaced, text: "\(hook) in \(name) was replaced, \(end)",
+                                                   fix: "Another tool's is in \(path). Have that one run \(stopped.own) too. Or delete it, then \(again)")
+                case .missing: return HookWarning(kind: .replaced, text: "Flight Deck's \(hook) in \(name) is missing, \(end)", fix: "T" + again.dropFirst())
+                case .off: return HookWarning(kind: .replaced, text: "Flight Deck's \(hook) in \(name) is not executable, \(end)", fix: "T" + again.dropFirst())
+                }
+            }
             // Whether an edited script runs the guard is not known.
             let runs = changes ? after : now
             let isGuarded = !changes && status.guardInstalled || runs.contains { $0.isGuard || $0.hook == "pre-commit" && $0.isEdited }
@@ -226,9 +267,15 @@ public struct CutoverPlan: Sendable {
             out.append(HookWarning(kind: .notExecutable, text: "\(name)'s \(hook) hook\(what) is not executable, so git skips it.",
                                    fix: "To turn it on, run: chmod +x \(HookScripts.quoted(path))"))
         }
-        return out + facts.edited.map {
-            HookWarning(kind: .edited, text: "\($0.path) was edited, so Flight Deck does not update it.",
-                        fix: "To replace it, turn Flight Control off in \(name), then on again.")
+        return out + facts.edited.map { url in
+            let again = "turn Flight Control off in \(name), then on again."
+            let fix = switch url {
+            case facts.hooksDir.appendingPathComponent("pre-commit"): "To replace it, \(facts.dropEditedRunner), then \(again)"
+            // Nothing would put it back.
+            case facts.hooksDir.appendingPathComponent("pre-push"): "It still runs your hooks."
+            default: "To replace it, \(again)"
+            }
+            return HookWarning(kind: .edited, text: "\(url.path) was edited, so Flight Deck does not update it.", fix: fix)
         }
     }
 
