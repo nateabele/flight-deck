@@ -146,6 +146,7 @@ final class FlywheelEnableFlowTests: XCTestCase {
         let store = makeStore(rig)
         await store.enableFlywheel(for: rig.repo)
         XCTAssertNotEqual(rig.tree(rig.gitHooks), before)
+        _ = await store.turnOffFlightControl(project: rig.repo.path)
         await store.removeFlightControl(from: rig.repo)
         XCTAssertEqual(rig.tree(rig.gitHooks), before)
         XCTAssertTrue(reporter.reported.isEmpty)
@@ -156,7 +157,144 @@ final class FlywheelEnableFlowTests: XCTestCase {
         let store = makeStore(rig)
         try FileManager.default.removeItem(at: rig.repo.appendingPathComponent(".git"))
         await store.removeFlightControl(from: rig.repo)
-        XCTAssertEqual(reporter.reported, [.flightControl(what: "Could not remove Flight Control.", why: "This folder is not in a git repository.")])
+        XCTAssertEqual(reporter.reported, [.flightControl(what: "Could not remove Flight Control.",
+                                                          why: "This folder is not in a git repository.")])
+    }
+
+    // MARK: Projects that share a repository, and so its hooks
+
+    private let section = "\(FlightControlRepoRemoval.agentsSectionStart)\nUse br.\n\(FlightControlRepoRemoval.agentsSectionEnd ?? "")\n"
+
+    /// A linked worktree of `rig`'s repository, as a project with Flight Control's section in AGENTS.md.
+    private func worktree(_ rig: HookRig) throws -> URL {
+        let tree = rig.root.appendingPathComponent("side tree")
+        try rig.git("worktree", "add", "-q", "-b", "side", tree.path)
+        try FileManager.default.createDirectory(at: tree.appendingPathComponent(".beads"), withIntermediateDirectories: true)
+        try section.write(to: tree.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        return tree
+    }
+    private func hasSection(_ project: URL) -> Bool {
+        (try? String(contentsOf: project.appendingPathComponent("AGENTS.md"), encoding: .utf8))?.contains(FlightControlRepoRemoval.agentsSectionStart) == true
+    }
+    private let kept = "Keep the commit hooks: they are shared with my repo, where Flight Control is on"
+
+    func testRemoveInAWorktreeKeepsTheHooksOfAMainCheckoutThatIsOn() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        let tree = try worktree(rig)
+        await store.enableFlywheel(for: rig.repo)
+        let before = rig.tree(rig.gitHooks)
+
+        let planned = await store.flightControlRemoval.plannedChanges(repo: tree)
+        XCTAssertEqual(planned, [kept, "Remove the task-tracker section from AGENTS.md", "Keep the task data in the repo"])
+        await store.removeFlightControl(from: tree, confirmed: planned)
+
+        XCTAssertEqual(rig.tree(rig.gitHooks), before)
+        XCTAssertFalse(hasSection(tree), "the rest is done")
+        XCTAssertEqual(reporter.reported, [], "the dialog said so already")
+
+        // Once it is off there too, they go.
+        _ = await store.turnOffFlightControl(project: rig.repo.path)
+        await store.removeFlightControl(from: tree)
+        XCTAssertFalse(rig.hooks().status().guardInstalled)
+    }
+
+    func testRemoveInTheMainCheckoutKeepsTheHooksOfAFolderInItThatIsOn() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        let part = rig.repo.appendingPathComponent("part")
+        try FileManager.default.createDirectory(at: part.appendingPathComponent(".beads"), withIntermediateDirectories: true)
+        await store.enableFlywheel(for: part)
+        let planned = await store.flightControlRemoval.plannedChanges(repo: rig.repo)
+        XCTAssertEqual(planned, ["Keep the commit hooks: they are shared with part, where Flight Control is on", "Keep the task data in the repo"])
+        await store.removeFlightControl(from: rig.repo, confirmed: planned)
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+    }
+
+    func testAProjectInAnotherRepositoryIsNoReasonToKeepTheHooks() async throws {
+        let rig = try rig(), other = try self.rig(), store = makeStore(rig)
+        await store.enableFlywheel(for: other.repo)
+        await store.enableFlywheel(for: rig.repo)
+        _ = await store.turnOffFlightControl(project: rig.repo.path)
+        await store.removeFlightControl(from: rig.repo)
+        XCTAssertFalse(rig.hooks().status().guardInstalled)
+        XCTAssertTrue(other.hooks().status().guardInstalled)
+    }
+
+    /// Starts `first`, starts `second` while `first` waits for git, and lets both finish.
+    private func at(_ rig: HookRig, _ first: @escaping @MainActor () async -> Void, then second: @escaping @MainActor () async -> Void) async throws {
+        var other: Task<Void, Never>?
+        try rig.closeGate()
+        let task = Task { @MainActor in await first() }
+        let end = Date().addingTimeInterval(20)
+        while !rig.isAtGate, Date() < end { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(rig.isAtGate, "it never read the hooks")
+        other = Task { @MainActor in await second() }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(rig.atTheGate, 1, "the second waits its turn")
+        rig.openGate()
+        await task.value
+        await other?.value
+    }
+
+    /// Turned on while Remove, elsewhere in the same repository, is still at work: on must mean guarded.
+    func testTurningOnWhileASlowRemoveWaits() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        let tree = try worktree(rig)
+        _ = try await rig.setup(FakeRunner()).enable(repo: rig.repo)
+        try await at(rig, { await store.removeFlightControl(from: tree) }, then: { await store.enableFlywheel(for: rig.repo) })
+        XCTAssertTrue(isOn(store, rig))
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+        XCTAssertEqual(reporter.reported, [])
+    }
+
+    /// Asked to remove while it is being turned on elsewhere: the dialog could not have said so.
+    func testRemoveWhileASlowEnableWaitsKeepsTheHooksAndSaysSo() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        let tree = try worktree(rig)
+        try await at(rig, { await store.enableFlywheel(for: rig.repo) },
+                     then: { await store.removeFlightControl(from: tree, confirmed: ["Uninstall the commit guard"]) })
+        XCTAssertTrue(isOn(store, rig))
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+        XCTAssertEqual(reporter.reported, [.flightControl(what: "Flight Control was removed, but not its hooks.", why: kept + ".")])
+    }
+
+    func testRemoveOfAProjectThatHasJustBeenTurnedOnRemovesNothing() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        try section.write(to: rig.repo.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try await at(rig, { await store.enableFlywheel(for: rig.repo) }, then: { await store.removeFlightControl(from: rig.repo) })
+        XCTAssertTrue(isOn(store, rig))
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+        XCTAssertTrue(hasSection(rig.repo))
+        XCTAssertEqual(reporter.reported, [.flightControl(what: "Could not remove Flight Control.",
+                                                          why: "Flight Control is on in this project. Turn it off, then try again. Nothing was changed.")])
+    }
+
+    func testEnablePressedTwice() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        var failures: [String?] = []
+        try await at(rig, { failures.append(await store.enableFlywheel(for: rig.repo)) },
+                     then: { failures.append(await store.enableFlywheel(for: rig.repo)) })
+        XCTAssertEqual(failures, [nil, nil])
+        XCTAssertEqual(reporter.reported, [])
+        XCTAssertTrue(isOn(store, rig))
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+    }
+
+    func testSetUpPressedTwice() async throws {
+        let rig = try rig(tasks: false), store = makeStore(rig, runner: BootstrappingFakeRunner())
+        var failures: [String?] = []
+        try await at(rig, { failures.append(await store.setupFlywheel(for: rig.repo)) },
+                     then: { failures.append(await store.setupFlywheel(for: rig.repo)) })
+        XCTAssertEqual(failures, [nil, nil])
+        XCTAssertEqual(reporter.reported, [])
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+    }
+
+    func testRemovePressedTwice() async throws {
+        let rig = try rig(), store = makeStore(rig)
+        _ = try await rig.setup(FakeRunner()).enable(repo: rig.repo)
+        try await at(rig, { await store.removeFlightControl(from: rig.repo) }, then: { await store.removeFlightControl(from: rig.repo) })
+        XCTAssertEqual(reporter.reported, [])
+        XCTAssertFalse(rig.hooks().status().guardInstalled)
     }
 
     // MARK: The window stays usable
@@ -193,6 +331,7 @@ final class FlywheelEnableFlowTests: XCTestCase {
         let rig = try rig()
         let store = makeStore(rig)
         await store.enableFlywheel(for: rig.repo)
+        _ = await store.turnOffFlightControl(project: rig.repo.path)
         try await whileGitWaits(rig) { await store.removeFlightControl(from: rig.repo) }
         XCTAssertFalse(rig.hooks().status().guardInstalled)
         XCTAssertTrue(reporter.reported.isEmpty, "\(reporter.reported)")

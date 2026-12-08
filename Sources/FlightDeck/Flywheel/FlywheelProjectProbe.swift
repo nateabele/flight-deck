@@ -10,6 +10,8 @@ struct FlywheelStatus: Equatable {
     /// False for a project whose own hooks keep their folder: task sync is left out there, and it is
     /// set up without it.
     var takesTaskSync = true
+    /// Remove has something to do here.
+    var removable = false
 
     var isFlywheelProject: Bool { hasBeads }
     var needsSetup: Bool { isFlywheelProject && !missing.isEmpty }
@@ -29,15 +31,19 @@ enum FlywheelProjectProbe {
         return FlywheelStatus(hasBeads: exists && isDir.boolValue, guardInstalled: false, beadsSyncHooksInstalled: false)
     }
 
-    /// The hooks too. A project with tasks costs several runs of git, off the main actor; any other, none.
-    static func status(of repo: URL, hooks: (URL) -> RepoHooks = RepoHooks.init(project:)) async -> FlywheelStatus {
+    /// The hooks too. A project with tasks costs several runs of git, off the main actor; any other,
+    /// none, unless `evenWithoutTasks`.
+    static func status(of repo: URL, evenWithoutTasks: Bool = false, hooks: (URL) -> RepoHooks = RepoHooks.init(project:)) async -> FlywheelStatus {
         var status = withoutHooks(of: repo)
-        guard status.hasBeads else { return status }
+        guard status.hasBeads || evenWithoutTasks else { return status }
+        status.removable = FlightControlRepoRemoval.hasAgentsSection(repo)
         let hooks = hooks(repo)
-        guard let found = try? await offloaded({ HookStatus(try hooks.facts()) }) else { return status }
+        guard let facts = try? await offloaded({ try hooks.facts() }) else { return status }
+        let found = HookStatus(facts)
         status.guardInstalled = found.guardInstalled
         status.beadsSyncHooksInstalled = found.beadsSyncInstalled
         status.takesTaskSync = found.inPlace
+        status.removable = status.removable || !HookRemoval(facts).plan.changesNothing
         return status
     }
 }

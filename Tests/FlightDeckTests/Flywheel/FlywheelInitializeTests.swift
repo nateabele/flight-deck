@@ -11,6 +11,8 @@ private final class SimulatingFakeRunner: FlywheelProcessRunner, @unchecked Send
     /// Which step (by argv prefix) should fail, if any — lets a test point the failure at a
     /// specific step and confirm nothing after it ran.
     var failingArgv: [String]?
+    /// Runs as `br init` does its work.
+    var onInit: () throws -> Void = {}
     private(set) var argv: [[String]] = []
 
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
@@ -23,6 +25,7 @@ private final class SimulatingFakeRunner: FlywheelProcessRunner, @unchecked Send
 
         guard let cwd else { return ("", exitCode) }
         if args.first == "init" {
+            try onInit()
             try? FileManager.default.createDirectory(
                 at: URL(fileURLWithPath: cwd).appendingPathComponent(".beads"), withIntermediateDirectories: true
             )
@@ -56,7 +59,7 @@ final class FlywheelInitializeTests: XCTestCase {
         XCTAssertTrue(rig.hooks().status().guardInstalled)
         XCTAssertTrue(rig.exists(rig.taskSync))
 
-        XCTAssertEqual(steps, ["task workspace (br init)", "AGENTS.md (br agents --add)", "commit guard", "task sync hook"])
+        XCTAssertEqual(steps, ["AGENTS.md (br agents --add)", "task workspace (br init)", "commit guard", "task sync hook"])
     }
 
     func testSkipsBootstrapWhenMarkersAlreadyPresent() async throws {
@@ -93,10 +96,8 @@ final class FlywheelInitializeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
     }
 
-    /// The full resume scenario: `br init` succeeds, `br agents --add` fails (so `initialize`
-    /// throws and `.beads/` is left behind), then a second `initialize` call — with a runner
-    /// that now succeeds — must still invoke `br agents --add` rather than treating `.beads/`
-    /// existing as proof the agents step already ran.
+    /// The full resume scenario: `br agents --add` fails. There must be no `.beads/` then: a project
+    /// with one is offered Enable, which does not add the section, and not Set Up.
     func testReRunAfterAgentsStepFailureStillInvokesAgentsAdd() async throws {
         let firstRun = SimulatingFakeRunner()
         firstRun.failingArgv = ["br", "agents"]
@@ -113,9 +114,7 @@ final class FlywheelInitializeTests: XCTestCase {
             XCTAssertEqual(step, "br agents --add")
         }
 
-        // `.beads/` is on disk (br init succeeded) but AGENTS.md never got written, and
-        // `enable`'s own steps never ran — the failure happened before `initialize` reached them.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".beads").path))
+        XCTAssertFalse(FlywheelProjectProbe.withoutHooks(of: repo).isFlywheelProject, "so Set Up is still what is offered")
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
         XCTAssertFalse(rig.hooks().status().guardInstalled)
         XCTAssertFalse(rig.exists(rig.taskSync))
@@ -127,6 +126,23 @@ final class FlywheelInitializeTests: XCTestCase {
 
         XCTAssertTrue(secondRun.argv.contains { $0.first == "br" && $0.dropFirst().first == "agents" })
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
+        XCTAssertTrue(FlywheelProjectProbe.withoutHooks(of: repo).isFlywheelProject)
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+    }
+
+    /// The hooks were fine when Set Up looked, and not once `br` had written its files.
+    func testARefusalAfterTheTaskWorkspaceIsMadeSaysWhatWasDone() async throws {
+        let fake = SimulatingFakeRunner()
+        fake.onInit = { [rig] in try rig!.refuseHooks() }
+        do {
+            _ = try await rig.setup(fake).initialize(repo: repo)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, """
+            This worktree sets its own core.hooksPath. Unset it there, then try again.
+            Done before that: AGENTS.md (br agents --add), task workspace (br init).
+            """)
+        }
     }
 
     func testBrInitFailureThrowsAndSkipsLaterSteps() async {
@@ -137,14 +153,11 @@ final class FlywheelInitializeTests: XCTestCase {
         do {
             _ = try await setup.initialize(repo: repo)
             XCTFail("expected initialize to throw")
-        } catch let error as FlywheelError {
-            guard case .initializeStep(let step, _, _) = error else {
-                XCTFail("expected .initializeStep, got \(error)")
-                return
-            }
-            XCTAssertEqual(step, "br init")
         } catch {
-            XCTFail("expected FlywheelError, got \(error)")
+            XCTAssertEqual(error.localizedDescription, """
+            Flight Control setup step `br init` failed (exit 1): boom
+            Done before that: AGENTS.md (br agents --add).
+            """)
         }
 
         XCTAssertFalse(rig.hooks().status().guardInstalled)

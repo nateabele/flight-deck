@@ -576,16 +576,56 @@ final class HookShapeTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o750], ofItemAtPath: dir.appendingPathComponent("pre-push").path)
             let before = r.tree(r.repo)
             try r.apply(.cutover)
-            let after = r.tree(r.repo), kept = r.tree(r.backedUp(r.repo))
+            let after = r.tree(r.repo)
+            var kept = r.tree(r.backedUp(r.repo))
+            XCTAssertEqual(kept.removeValue(forKey: ".git/core.hooksPath") != nil, shape == .a, "\(shape): what core.hooksPath was")
             var changed = 0
-            for (name, was) in before where was != "dir" && after[name] != was {
+            for (name, was) in before where was != "dir" && name != ".git/config" && after[name] != was {
                 XCTAssertEqual(kept[name], was, "\(shape): \(name)")
                 changed += 1
             }
             XCTAssertEqual(changed, kept.values.filter { $0 != "dir" }.count, "\(shape): only what changed")
             XCTAssertGreaterThanOrEqual(changed, 4, "\(shape)")
-            if shape == .a { XCTAssertNotNil(kept[".git/config"]) }
         }
+    }
+
+    /// git config can hold a password.
+    func testNoBackupHoldsTheGitConfig() throws {
+        let r = try rig()
+        try r.script(r.treeHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try r.git("config", "core.hooksPath", ".githooks")
+        try r.git("config", "http.https://example.com/.extraheader", "AUTHORIZATION: secret-token")
+        try r.apply(.install)
+        try r.apply(.remove)
+        let found = try r.run("/usr/bin/grep", ["-r", "secret-token", r.backup.path], cwd: r.root)
+        XCTAssertEqual(found.out, "")
+        let folder = r.backedUp(r.repo.appendingPathComponent(".git"))
+        XCTAssertEqual(r.text(folder.appendingPathComponent("core.hooksPath")), "local .githooks\n")
+        XCTAssertEqual(r.text(folder.appendingPathComponent("core.hooksPath.2")), "local \(r.dispatcher.path)\n")
+        XCTAssertEqual(r.mode(r.backup), 0o700)
+    }
+
+    func testABackupSaysThatHooksPathWasNotSet() throws {
+        let r = try rig()
+        try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        // One that others can read, from an earlier run.
+        try FileManager.default.createDirectory(at: r.backup, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try r.apply(.install)
+        XCTAssertEqual(r.text(r.backedUp(r.repo.appendingPathComponent(".git/core.hooksPath"))), "(unset)\n")
+        XCTAssertEqual(r.mode(r.backup), 0o700)
+    }
+
+    func testEveryCheckoutAndFolderOfARepositoryIsTheSameOne() throws {
+        let r = try rig(), other = try rig()
+        let tree = r.root.appendingPathComponent("tree"), part = r.repo.appendingPathComponent("part")
+        try r.git("worktree", "add", "-q", "-b", "side", tree.path)
+        try FileManager.default.createDirectory(at: part, withIntermediateDirectories: true)
+        let one = try XCTUnwrap(r.hooks().repository())
+        XCTAssertEqual(try r.hooks(at: tree).repository(), one)
+        XCTAssertEqual(try r.hooks(at: part).repository(), one)
+        XCTAssertNotEqual(try other.hooks().repository(), one)
+        XCTAssertNil(try r.hooks(at: r.bin).repository())
+        XCTAssertNil(try r.hooks(at: r.root.appendingPathComponent("missing")).repository())
     }
 
     /// A run that resumes must not replace the true original in the backup.

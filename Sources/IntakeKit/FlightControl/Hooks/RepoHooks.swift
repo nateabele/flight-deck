@@ -48,14 +48,19 @@ public struct RepoHooks: Sendable {
 
     // MARK: Reading
 
+    /// The git folder that every worktree of this repository shares, hooks included. nil when the
+    /// project is not in a repository.
+    public func repository() throws -> URL? {
+        try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project).map { URL(fileURLWithPath: Self.resolved($0)) }
+    }
+
     /// What is there. When it must not be changed, `problem` says why, the plan for it is a refusal, and
     /// Remove can still take out what is Flight Deck's.
     public func facts() throws -> HookFacts {
-        guard let topPath = try line(["rev-parse", "--show-toplevel"], at: project),
-              let common = try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project) else {
+        guard let topPath = try line(["rev-parse", "--show-toplevel"], at: project), let commonDir = try repository() else {
             throw HookError.notARepository
         }
-        let top = URL(fileURLWithPath: Self.resolved(topPath)), commonDir = URL(fileURLWithPath: Self.resolved(common))
+        let top = URL(fileURLWithPath: Self.resolved(topPath))
         var f = HookFacts(commonDir: commonDir, hooksDir: commonDir.appendingPathComponent("hooks"), hooksPath: nil, hooksPathScope: nil,
                           tracked: [], files: [:], topLevel: top)
         let dir = f.dispatcherDir
@@ -306,12 +311,15 @@ public struct RepoHooks: Sendable {
 
     /// Changes Flight Deck's own value, or the one the plan was made from, and no other.
     private func changeHooksPath(to path: String?, _ plan: HookPlan, backup: URL) throws {
-        guard let common = try line(["rev-parse", "--path-format=absolute", "--git-common-dir"], at: project) else { throw HookError.notARepository }
-        let commonDir = URL(fileURLWithPath: Self.resolved(common))
+        guard let commonDir = try repository() else { throw HookError.notARepository }
         guard try hooksPaths(at: project).map({ "\($0.scope) \($0.value)" }) == plan.facts?.configured else { throw HookError.changed("core.hooksPath") }
         let local = try localHooksPaths(commonDir)
         guard local == plan.facts?.local else { throw HookError.changed("core.hooksPath") }
-        try keep(commonDir.appendingPathComponent("config"), in: backup)
+        // Not the config file itself, which can hold a password.
+        let was = plan.facts?.configured ?? []
+        try save(as: commonDir.appendingPathComponent("core.hooksPath"), in: backup) {
+            try Data((was.isEmpty ? "(unset)" : was.joined(separator: "\n")).appending("\n").utf8).write(to: $0)
+        }
 
         func set(_ new: String?, inPlaceOf old: String?) throws {
             let arguments: [String]
@@ -355,6 +363,17 @@ public struct RepoHooks: Sendable {
     private func keep(_ url: URL, in backup: URL) throws {
         var st = stat()
         guard lstat(url.path, &st) == 0 else { return }
+        try save(as: url, in: backup) { temp in
+            try FileManager.default.copyItem(at: url, to: temp)
+            let was = try look(url), copy = try look(temp)
+            // A relative link names something else from here; that it is the same link is enough.
+            guard was?.link == copy?.link, was?.link != nil || was == copy else { throw HookError.failed("the copy is not the same.") }
+        }
+    }
+
+    /// Has `make` write a file, and gives it the name `url` has under `backup`, which only this user can open.
+    private func save(as url: URL, in backup: URL, _ make: (URL) throws -> Void) throws {
+        var st = stat()
         var to = backup.path + url.path
         var n = 1
         while lstat(to, &st) == 0 {
@@ -365,10 +384,8 @@ public struct RepoHooks: Sendable {
         let temp = folder.appendingPathComponent(".partial-\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: url, to: temp)
-            let was = try look(url), copy = try look(temp)
-            // A relative link names something else from here; that it is the same link is enough.
-            guard was?.link == copy?.link, was?.link != nil || was == copy else { throw HookError.failed("the copy is not the same.") }
+            guard chmod(backup.path, 0o700) == 0 else { throw Self.failure("protect", backup) }
+            try make(temp)
             guard rename(temp.path, to) == 0 else { throw Self.failure("rename", temp) }
         } catch {
             unlink(temp.path)

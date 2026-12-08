@@ -63,8 +63,7 @@ struct FlywheelSetup {
         return .write(url, data, mode: 0o755, why: taskSyncStep)
     }
 
-    /// Where the hooks and git config that Enable and Remove change are copied first: in the
-    /// repository's own git folder, because its config can hold a password.
+    /// Where the hooks that Enable and Remove change are copied first: in the repository's own git folder.
     static func hookBackup(_ facts: HookFacts) -> URL { facts.commonDir.appendingPathComponent("flight-deck-hooks-backup") }
 
     /// Turns a plain git repo — one `FlywheelProjectProbe` finds no `.beads/` in — into a flywheel
@@ -73,11 +72,9 @@ struct FlywheelSetup {
     /// out to `flywheel-new` itself, which also runs `git init` (wrong here — the project already is
     /// a repo), `ntm init` (NTM hooks this app doesn't use) and `cm init --repo` (unrelated
     /// repo memory) — none of which "Set Up Flight Control…" asked for. Idempotent the same way
-    /// `enable` is, but NOT on one shared gate: `br init` is gated on `.beads/`, and
-    /// `br agents --add` on its OWN marker (`hasAgentsSection`, below). Sharing the first
-    /// used to mean a `br init` that succeeded followed by a `br agents --add` that failed left
-    /// `.beads/` on disk, so a re-run skipped the agents step forever — `AGENTS.md` never got its
-    /// section.
+    /// `enable` is: each step has its own gate. `br init` is the last of them, because a project with
+    /// `.beads/` is offered Enable, which does not add the AGENTS.md section: while any other step
+    /// fails, Set Up must still be what is offered.
     @discardableResult
     func initialize(repo: URL) async throws -> [String] {
         // Before `br` writes anything: a project whose hooks are refused is left as it was.
@@ -85,31 +82,27 @@ struct FlywheelSetup {
         try await offloaded { _ = try Self.install(hooks) }
 
         var steps: [String] = []
-        if !FlywheelProjectProbe.withoutHooks(of: repo).hasBeads {
-            let (stdout, exitCode) = try await runner.run(
-                brPath, ["init", "--prefix", Self.beadsPrefix(for: repo), "--actor", NSUserName()],
-                cwd: repo.path
-            )
-            guard exitCode == 0 else {
-                throw FlywheelError.initializeStep(step: "br init", exitCode: exitCode, output: stdout)
+        do {
+            if !Self.hasAgentsSection(repo: repo) {
+                try await run("br agents --add", ["agents", "--add", "--force"], repo)
+                steps.append("AGENTS.md (br agents --add)")
             }
-            steps.append("task workspace (br init)")
-        }
-
-        if !Self.hasAgentsSection(repo: repo) {
-            let (agentsOutput, agentsExitCode) = try await runner.run(
-                brPath, ["agents", "--add", "--force"], cwd: repo.path
-            )
-            guard agentsExitCode == 0 else {
-                throw FlywheelError.initializeStep(
-                    step: "br agents --add", exitCode: agentsExitCode, output: agentsOutput
-                )
+            if !FlywheelProjectProbe.withoutHooks(of: repo).hasBeads {
+                try await run("br init", ["init", "--prefix", Self.beadsPrefix(for: repo), "--actor", NSUserName()], repo)
+                steps.append("task workspace (br init)")
             }
-            steps.append("AGENTS.md (br agents --add)")
+            return steps + (try await enable(repo: repo))
+        } catch {
+            if steps.isEmpty { throw error }
+            var why = error.localizedDescription
+            if case FlywheelError.hooksRefused(let refusal) = error { why = refusal }
+            throw FlywheelError.partlySetUp(why: why, done: steps)
         }
+    }
 
-        steps.append(contentsOf: try await enable(repo: repo))
-        return steps
+    private func run(_ step: String, _ args: [String], _ repo: URL) async throws {
+        let (stdout, exitCode) = try await runner.run(brPath, args, cwd: repo.path)
+        guard exitCode == 0 else { throw FlywheelError.initializeStep(step: step, exitCode: exitCode, output: stdout) }
     }
 
     /// The fence `br agents --add` wraps its appended section in. `FlywheelProjectProbe` has

@@ -16,20 +16,26 @@ extension HookRig {
     }
     static let refusal = "This worktree sets its own core.hooksPath. Unset it there, then try again. Nothing was changed."
 
-    /// Holds the next git that `hooks()` runs until `openGate()`. That git is stopped after 2 seconds, and
+    /// Holds each git that reads the hooks until `openGate()`. That git is stopped after 2 seconds, and
     /// reading the hooks fails.
     func closeGate() throws {
         func quoted(_ url: URL) -> String { "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         try script(bin.appendingPathComponent("git"), """
         #!/bin/sh
-        touch \(quoted(atGate))
-        while [ ! -e \(quoted(gate)) ]; do sleep 0.02; done
+        case "$*" in
+        *core.hooksPath*)
+          echo x >>\(quoted(atGate))
+          while [ ! -e \(quoted(gate)) ]; do sleep 0.02; done
+          ;;
+        esac
         exec /usr/bin/git "$@"
 
         """)
     }
     func openGate() { FileManager.default.createFile(atPath: gate.path, contents: nil) }
-    var isAtGate: Bool { exists(atGate) }
+    var isAtGate: Bool { atTheGate > 0 }
+    /// How many have come to the gate.
+    var atTheGate: Int { (text(atGate) ?? "").split(separator: "\n").count }
     private var gate: URL { root.appendingPathComponent("gate") }
     private var atGate: URL { root.appendingPathComponent("at-gate") }
 }

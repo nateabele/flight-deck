@@ -195,7 +195,10 @@ struct ProjectView: View {
                 if flywheelStatus.isFlywheelProject {
                     showingFlywheelConfirmation = true
                 } else {
-                    showingFlywheelSetupConfirmation = true
+                    Task {
+                        await probeFlywheelStatus(evenWithoutTasks: true)
+                        showingFlywheelSetupConfirmation = true
+                    }
                 }
             }
         }
@@ -209,9 +212,9 @@ struct ProjectView: View {
 
     /// Reads the project's hooks, off the main actor, for the dialog's list of what it will
     /// install: see `ProjectHeaderRow.probeFlywheelStatus`.
-    private func probeFlywheelStatus() async {
+    private func probeFlywheelStatus(evenWithoutTasks: Bool = false) async {
         guard !isFlywheelEnabled else { return }
-        let status = await FlywheelProjectProbe.status(of: repo.url)
+        let status = await FlywheelProjectProbe.status(of: repo.url, evenWithoutTasks: evenWithoutTasks)
         if !Task.isCancelled { probedFlywheelStatus = status }
     }
 

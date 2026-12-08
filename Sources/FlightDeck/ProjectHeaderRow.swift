@@ -294,7 +294,12 @@ struct ProjectHeaderRow: View {
                 Button("Enable Flight Control…") { showingFlywheelConfirmation = true }
                 removeFromRepoItem
             } else {
-                Button("Set Up Flight Control…") { showingFlywheelSetupConfirmation = true }
+                Button("Set Up Flight Control…") {
+                    Task {
+                        await probeFlywheelStatus(evenWithoutTasks: true)
+                        showingFlywheelSetupConfirmation = true
+                    }
+                }
             }
             // Ellipsis because it opens a window, matching "Configure Tools…". Last rather
             // than above Close Project by request.
@@ -346,7 +351,7 @@ struct ProjectHeaderRow: View {
         .confirmationDialog("Remove Flight Control from \(repo.displayName)?", isPresented: $showingRemoval) {
             Button("Remove", role: .destructive) {
                 Task {
-                    await store.removeFlightControl(from: repo.url.standardizedFileURL)
+                    await store.removeFlightControl(from: repo.url.standardizedFileURL, confirmed: plannedRemovalChanges)
                     await probeFlywheelStatus()
                 }
             }
@@ -355,13 +360,12 @@ struct ProjectHeaderRow: View {
         }
     }
 
-    /// Offered only while Flight Control is off and its guard or hook is still in the repo.
+    /// Offered only while Flight Control is off and something of it is still in the repo.
     @ViewBuilder private var removeFromRepoItem: some View {
-        if flywheelStatus.guardInstalled || flywheelStatus.beadsSyncHooksInstalled {
+        if flywheelStatus.removable {
             Button("Remove Flight Control from Repo…") {
                 Task {
-                    plannedRemovalChanges = await FlightControlRepoRemoval(runner: SystemFlywheelProcessRunner())
-                        .plannedChanges(repo: repo.url.standardizedFileURL)
+                    plannedRemovalChanges = await store.flightControlRemoval.plannedChanges(repo: repo.url.standardizedFileURL)
                     showingRemoval = true
                 }
             }
@@ -431,9 +435,9 @@ struct ProjectHeaderRow: View {
 
     /// Reads the project's hooks, off the main actor. Only while Flight Control is off, when the menu
     /// shows what they are: reading them runs git several times.
-    private func probeFlywheelStatus() async {
+    private func probeFlywheelStatus(evenWithoutTasks: Bool = false) async {
         guard !isFlywheelEnabled else { return }
-        let status = await FlywheelProjectProbe.status(of: repo.url)
+        let status = await FlywheelProjectProbe.status(of: repo.url, evenWithoutTasks: evenWithoutTasks)
         if !Task.isCancelled { probedFlywheelStatus = status }
     }
 

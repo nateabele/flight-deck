@@ -50,8 +50,68 @@ final class FlywheelProjectProbeTests: XCTestCase {
         let r = try rig()
         try await enable(r)
         let s = await status(r)
-        XCTAssertEqual(s, FlywheelStatus(hasBeads: true, guardInstalled: true, beadsSyncHooksInstalled: true))
+        XCTAssertEqual(s, FlywheelStatus(hasBeads: true, guardInstalled: true, beadsSyncHooksInstalled: true, removable: true))
         XCTAssertFalse(s.needsSetup)
+    }
+
+    // MARK: What is left to remove
+
+    func testNothingIsLeftToRemoveFromAProjectThatWasNeverSetUp() async throws {
+        let s = await status(try rig())
+        XCTAssertFalse(s.removable)
+    }
+
+    /// Stopped after any step, Remove is still offered, until it has done them all.
+    func testAnInterruptedRemoveIsStillOffered() async throws {
+        for own in [false, true] {
+            let r = try rig()
+            if own { try r.script(r.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine")) }
+            try await enable(r)
+            var runs = 0
+            while await status(r).removable, runs < 20 {
+                runs += 1
+                // What Remove does, one change at a time.
+                let removal = HookRemoval(try r.hooks().facts())
+                let change = try XCTUnwrap(removal.plan.steps.firstIndex { if case .leave = $0 { false } else { true } }, "own hook: \(own)")
+                _ = try r.hooks().apply(removal.plan, backup: r.backup, stopAfter: change + 1)
+            }
+            XCTAssertGreaterThan(runs, 1, "own hook: \(own)")
+            XCTAssertTrue(HookRemoval(try r.hooks().facts()).plan.changesNothing, "own hook: \(own): \(runs) runs left something")
+        }
+    }
+
+    func testRemoveIsOfferedWhileItsSectionIsInAgentsMd() async throws {
+        let r = try rig()
+        try r.write("AGENTS.md", "\(FlightControlRepoRemoval.agentsSectionStart)\nUse br.\n\(FlightControlRepoRemoval.agentsSectionEnd ?? "")\n")
+        let s = await status(r)
+        XCTAssertTrue(s.removable)
+    }
+
+    /// Remove would leave it, so it is no reason to offer Remove.
+    func testTaskSyncOfTheUsersOwnIsNotLeftToRemove() async throws {
+        let r = try rig()
+        try await enable(r)
+        _ = try await FlightControlRepoRemoval(runner: NoRunner(), hooks: { r.hooks(at: $0) }).remove(repo: r.repo)
+        try r.script(r.gitHooks.appendingPathComponent("hooks.d/pre-commit/10-mine"), "#!/bin/sh\nbr sync\n")
+        let s = await status(r)
+        XCTAssertFalse(s.removable)
+    }
+
+    // MARK: What Set Up says it will install
+
+    func testSetUpPromisesTaskSyncOnlyWhereItWillBeInstalled() async throws {
+        let plain = try rig(tasks: false), own = try rig(tasks: false)
+        try own.script(own.gitHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        func text(_ r: HookRig) async -> String {
+            FlywheelEnableDialogs.setUpText(await FlywheelProjectProbe.status(of: r.repo, evenWithoutTasks: true, hooks: { r.hooks(at: $0) }))
+        }
+        let inPlace = await text(plain), dispatched = await text(own)
+        XCTAssertEqual(inPlace, "Will initialize: task workspace, AGENTS.md. Will install: commit guard, task sync hook.")
+        XCTAssertEqual(dispatched, "Will initialize: task workspace, AGENTS.md. Will install: commit guard.")
+        // Another worktree already has them.
+        try await enable(plain)
+        let installed = await text(plain)
+        XCTAssertEqual(installed, "Will initialize: task workspace, AGENTS.md.")
     }
 
     /// Its own hooks keep their folder, so task sync is left out: it must not be asked for.

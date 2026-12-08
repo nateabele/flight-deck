@@ -2808,6 +2808,7 @@ final class SessionStore: ObservableObject {
     /// Injected the same defaulted way `daemon` above is, so a test can hand it
     /// `FlywheelSetup(runner: <fake>)`.
     private let flywheelSetup: FlywheelSetup
+    private let hookTurns = HookTurns()
 
     /// The `am`/`br` reader `observeService` shells out through. Injected the same defaulted
     /// way `flywheelSetup` above is, so a `SessionStore`-level test can
@@ -4602,16 +4603,27 @@ final class SessionStore: ObservableObject {
     @MainActor
     @discardableResult
     func enableFlywheel(for repo: URL, reportingFailure: Bool = true) async -> String? {
+        await turnOnFlightControl(for: repo, failure: "Could not turn on Flight Control.", reportingFailure: reportingFailure) {
+            try await flywheelSetup.enable(repo: repo)
+        }
+    }
+
+    /// `work` and the flag are one turn: a Remove that waits for it must see the project as on.
+    private func turnOnFlightControl(
+        for repo: URL, failure what: String, reportingFailure: Bool, _ work: () async throws -> [String]
+    ) async -> String? {
         do {
-            _ = try await flywheelSetup.enable(repo: repo)
-            var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
-            settings.flywheelEnabled = true
-            preferences?.setProjectSettings(repo.path, settings)
-            swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
-            startObserving(project: repo.path)
+            try await hookTurns.take(flywheelSetup.hooks(repo)) {
+                _ = try await work()
+                var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
+                settings.flywheelEnabled = true
+                preferences?.setProjectSettings(repo.path, settings)
+                swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
+                startObserving(project: repo.path)
+            }
             return nil
         } catch {
-            let failure = AgentLaunchError.flightControl(what: "Could not turn on Flight Control.", why: error.localizedDescription)
+            let failure = AgentLaunchError.flightControl(what: what, why: error.localizedDescription)
             if reportingFailure { launchFailureReporter.report(failure) }
             return failure.errorDescription ?? "\(failure)"
         }
@@ -4636,12 +4648,24 @@ final class SessionStore: ObservableObject {
         return await off.run(project: path)
     }
 
+    var flightControlRemoval: FlightControlRepoRemoval {
+        FlightControlRepoRemoval(tools: flywheelTools, hooks: flywheelSetup.hooks, on: { [weak self] in
+            guard let preferences = self?.preferences else { return [] }
+            return preferences.configuredProjectPaths.filter { preferences.projectSettings($0).flywheelEnabled == true }
+                .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        })
+    }
+
     /// Spec §9 "Remove from repo…": undoes the guard, hook and AGENTS.md section; never `.beads`.
-    /// A failure is reported.
+    /// A failure is reported, and so is keeping the hooks, unless that was in what the user `confirmed`.
     @discardableResult
-    func removeFlightControl(from repo: URL) async -> [String] {
+    func removeFlightControl(from repo: URL, confirmed: [String] = []) async -> [String] {
         do {
-            return try await FlightControlRepoRemoval(tools: flywheelTools, hooks: flywheelSetup.hooks).remove(repo: repo)
+            let result = try await hookTurns.take(flywheelSetup.hooks(repo)) { try await flightControlRemoval.remove(repo: repo) }
+            if let kept = result.kept, !confirmed.contains(kept) {
+                launchFailureReporter.report(.flightControl(what: "Flight Control was removed, but not its hooks.", why: kept + "."))
+            }
+            return result.done
         } catch {
             launchFailureReporter.report(.flightControl(what: "Could not remove Flight Control.", why: error.localizedDescription))
             return []
@@ -4649,26 +4673,16 @@ final class SessionStore: ObservableObject {
     }
 
     /// The "Set Up Flight Control…" menu action's target — `enableFlywheel`'s sibling for a project
-    /// the probe found no `.beads/` in. Bootstraps it
-    /// first (`FlywheelSetup.initialize`, which also runs `enable`'s own steps), then marks
+    /// the probe found no `.beads/` in. Bootstraps it first (`FlywheelSetup.initialize`, which also
+    /// runs `enable`'s own steps), then marks
     /// the project flywheel-enabled on success. Same failure handling as `enableFlywheel`:
     /// report and leave the flag unset — a repo that only got partway through `initialize`
     /// stays un-enabled rather than being marked ready when it isn't.
     @MainActor
     @discardableResult
     func setupFlywheel(for repo: URL, reportingFailure: Bool = true) async -> String? {
-        do {
-            _ = try await flywheelSetup.initialize(repo: repo)
-            var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
-            settings.flywheelEnabled = true
-            preferences?.setProjectSettings(repo.path, settings)
-            swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
-            startObserving(project: repo.path)
-            return nil
-        } catch {
-            let failure = AgentLaunchError.flightControl(what: "Could not set up Flight Control.", why: error.localizedDescription)
-            if reportingFailure { launchFailureReporter.report(failure) }
-            return failure.errorDescription ?? "\(failure)"
+        await turnOnFlightControl(for: repo, failure: "Could not set up Flight Control.", reportingFailure: reportingFailure) {
+            try await flywheelSetup.initialize(repo: repo)
         }
     }
 

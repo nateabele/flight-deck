@@ -1,9 +1,11 @@
 import Foundation
 
-/// What can go wrong while Flight Control is turned on for a project (`FlywheelSetup`).
+/// What can go wrong while Flight Control is turned on for a project (`FlywheelSetup`), or taken out.
 enum FlywheelError: Error, LocalizedError {
     /// The project's git hooks must not be changed, or cannot be read. `why` is one or more sentences.
     case hooksRefused(String)
+    /// Set Up stopped after the steps in `done`.
+    case partlySetUp(why: String, done: [String])
     /// One of `FlywheelSetup.initialize`'s bootstrap steps exited non-zero before `enable` ever
     /// ran. `step` names which one, so a plain-repo "Set Up Flight Control…" failure reads as
     /// specifically as an already-flywheel project's `enable` failure does.
@@ -15,6 +17,8 @@ enum FlywheelError: Error, LocalizedError {
         switch self {
         case .hooksRefused(let why):
             "\(why) Nothing was changed."
+        case .partlySetUp(let why, let done):
+            "\(why)\nDone before that: \(done.joined(separator: ", "))."
         case .initializeStep(let step, let exitCode, let output):
             "Flight Control setup step `\(step)` failed (exit \(exitCode)): \(Self.firstLine(of: output))"
         }

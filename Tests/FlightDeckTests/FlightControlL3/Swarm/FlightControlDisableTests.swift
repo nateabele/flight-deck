@@ -116,7 +116,7 @@ final class FlightControlDisableTests: XCTestCase {
         XCTAssertEqual(planned, ["Uninstall the commit guard", "Delete the task-sync commit hook",
                                  "Remove the task-tracker section from AGENTS.md", "Keep the task data in the repo"])
 
-        let done = try await removal(fake).remove(repo: repo)
+        let done = try await removal(fake).remove(repo: repo).done
         XCTAssertEqual(done, ["guard", "hook", "agents"])
         XCTAssertTrue(fake.argv.allSatisfy { $0.first == "br" }, "\(fake.argv)")
         let agents = try String(contentsOf: repo.appendingPathComponent("AGENTS.md"), encoding: .utf8)
@@ -145,7 +145,7 @@ final class FlightControlDisableTests: XCTestCase {
         XCTAssertNotEqual(try rig.git("config", "core.hooksPath"), ".githooks\n")
         let planned = await removal().plannedChanges(repo: repo)
         XCTAssertEqual(planned, ["Uninstall the commit guard", "Keep the task data in the repo"])
-        let done = try await removal().remove(repo: repo)
+        let done = try await removal().remove(repo: repo).done
         XCTAssertEqual(done, ["guard"])
         XCTAssertEqual(try rig.git("config", "core.hooksPath"), ".githooks\n")
         XCTAssertEqual(rig.tree(rig.treeHooks), before)
@@ -166,7 +166,7 @@ final class FlightControlDisableTests: XCTestCase {
 
     func testTheTaskSyncHookAnEarlierVersionInstalledIsDeleted() async throws {
         try rig.script(rig.taskSync, HookRig.taskSync)
-        let done = try await removal().remove(repo: repo)
+        let done = try await removal().remove(repo: repo).done
         XCTAssertEqual(done, ["hook"])
         XCTAssertFalse(rig.exists(rig.taskSync))
     }
@@ -217,7 +217,7 @@ final class FlightControlDisableTests: XCTestCase {
     /// the user's repo. A backup FD's own removal created is FD's to clean up.
     func testBrAgentsRemovalLeavesNoBackupBehind() async throws {
         try writeAgentsSection()
-        let done = try await removal(BrAgentsRemoveStub()).remove(repo: repo)
+        let done = try await removal(BrAgentsRemoveStub()).remove(repo: repo).done
         XCTAssertTrue(done.contains("agents"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md.bak").path))
     }
@@ -225,7 +225,7 @@ final class FlightControlDisableTests: XCTestCase {
     func testABackupThatWasAlreadyThereIsLeftAlone() async throws {
         try writeAgentsSection()
         try "mine".write(to: repo.appendingPathComponent("AGENTS.md.bak"), atomically: true, encoding: .utf8)
-        let done = try await removal(BrAgentsRemoveStub()).remove(repo: repo)
+        let done = try await removal(BrAgentsRemoveStub()).remove(repo: repo).done
         XCTAssertTrue(done.contains("agents"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md.bak").path))
     }

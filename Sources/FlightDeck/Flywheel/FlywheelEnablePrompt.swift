@@ -49,7 +49,8 @@ struct FlywheelEnableDialogs: ViewModifier {
                 Text(setupStepsDescription)
             }
             // Same gating as above, for the plain-repo path: `setupFlywheel` additionally runs
-            // `br init`/`br agents --add` before `enable`'s own steps, so the confirmation lists the bootstrap alongside the install.
+            // `br agents --add`/`br init` before `enable`'s own steps, so the confirmation lists the
+            // bootstrap alongside the install.
             .confirmationDialog(
                 "Set Up Flight Control for \"\(repo.displayName)\"?",
                 isPresented: $showingSetupConfirmation
@@ -57,7 +58,7 @@ struct FlywheelEnableDialogs: ViewModifier {
                 Button("Setup") { Task { await store.setupFlywheel(for: repo.url) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(initializeStepsDescription)
+                Text(Self.setUpText(status))
             }
     }
 
@@ -73,9 +74,11 @@ struct FlywheelEnableDialogs: ViewModifier {
 
     /// What the confirmation dialog tells the user `setupFlywheel` is about to run: the
     /// bootstrap `FlywheelSetup.initialize` performs on a plain repo, ahead of the same
-    /// guard/hook install `setupStepsDescription` lists.
-    private var initializeStepsDescription: String {
-        "Will initialize: task workspace, AGENTS.md. Will install: commit guard, task sync hook."
+    /// guard/hook install `setupStepsDescription` lists. `status` must have the hooks, though the
+    /// project has no tasks yet (`evenWithoutTasks`).
+    nonisolated static func setUpText(_ status: FlywheelStatus) -> String {
+        "Will initialize: task workspace, AGENTS.md."
+            + (status.missing.isEmpty ? "" : " Will install: " + status.missing.joined(separator: ", ") + ".")
     }
 }
 

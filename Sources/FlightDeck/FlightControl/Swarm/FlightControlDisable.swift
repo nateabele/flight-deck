@@ -49,33 +49,48 @@ struct FlightControlRepoRemoval {
     let runner: FlywheelProcessRunner
     var brPath = "br"
     var hooks: (URL) -> RepoHooks = RepoHooks.init(project:)
+    /// Every project where Flight Control is on.
+    var on: @MainActor () -> [URL] = { [] }
 
     /// Runs git, off the main actor.
     func plannedChanges(repo: URL) async -> [String] {
         let hooks = hooks(repo)
         var lines: [String] = []
         do {
-            let hooks = try await offloaded { try HookRemoval(hooks) }
-            if hooks.removesGuard { lines.append("Uninstall the commit guard") }
-            if hooks.taskSync != nil { lines.append("Delete the task-sync commit hook") }
+            let removal = try await offloaded { HookRemoval(try hooks.facts()) }
+            if !removal.plan.changesNothing {
+                if let keep = Self.keep(try await sharing(repo)) {
+                    lines.append(keep)
+                } else {
+                    if removal.removesGuard { lines.append("Uninstall the commit guard") }
+                    if removal.taskSync != nil { lines.append("Delete the task-sync commit hook") }
+                }
+            }
         } catch {
             return [error.localizedDescription]
         }
-        if agentsSectionRange(repo) != nil { lines.append("Remove the task-tracker section from AGENTS.md") }
+        if Self.hasAgentsSection(repo) { lines.append("Remove the task-tracker section from AGENTS.md") }
         lines.append("Keep the task data in the repo")
         return lines
     }
 
-    /// The hooks first, so that if they cannot be changed nothing else is.
+    /// The hooks first, so that if they cannot be changed nothing else is. `kept` is why they were kept.
     @discardableResult
-    func remove(repo: URL) async throws -> [String] {
+    func remove(repo: URL) async throws -> (done: [String], kept: String?) {
         let hooks = hooks(repo)
-        var done = try await offloaded { () -> [String] in
-            let removal = try HookRemoval(hooks)
-            _ = try hooks.apply(removal.plan, backup: removal.backup)
-            return (removal.removesGuard ? ["guard"] : []) + (removal.taskSync == nil ? [] : ["hook"])
+        let sharing = try await sharing(repo)
+        if sharing.contains(where: { $0.standardizedFileURL.path == repo.standardizedFileURL.path }) {
+            throw FlywheelError.hooksRefused("Flight Control is on in this project. Turn it off, then try again.")
         }
-        if agentsSectionRange(repo) != nil {
+        let keep = Self.keep(sharing)
+        var (done, kept) = try await offloaded { () -> ([String], String?) in
+            let facts = try hooks.facts()
+            let removal = HookRemoval(facts)
+            if removal.plan.changesNothing || keep != nil { return ([], removal.plan.changesNothing ? nil : keep) }
+            _ = try hooks.apply(removal.plan, backup: FlywheelSetup.hookBackup(facts))
+            return ((removal.removesGuard ? ["guard"] : []) + (removal.taskSync == nil ? [] : ["hook"]), nil)
+        }
+        if Self.hasAgentsSection(repo) {
             // `br agents --remove` backs AGENTS.md up to AGENTS.md.bak and leaves it in the
             // user's repo. A backup this removal created is ours to delete; one that was
             // already there is the user's and stays.
@@ -83,28 +98,46 @@ struct FlightControlRepoRemoval {
             let hadBackup = FileManager.default.fileExists(atPath: backup.path)
             if let args = Self.brAgentsRemoveArgs,
                (try? await runner.run(brPath, args, cwd: repo.path))?.exitCode == 0,
-               agentsSectionRange(repo) == nil {
+               !Self.hasAgentsSection(repo) {
                 if !hadBackup { try? FileManager.default.removeItem(at: backup) }
                 done.append("agents")
             } else if removeAgentsSectionByHand(repo) {
                 done.append("agents")
             }
         }
-        return done
+        return (done, kept)
+    }
+
+    /// The projects in `repo`'s repository where Flight Control is on. They use the same hooks: every
+    /// worktree does, and every folder in one.
+    private func sharing(_ repo: URL) async throws -> [URL] {
+        let mine = hooks(repo)
+        let others = await on().map { (project: $0, hooks: hooks($0)) }
+        return try await offloaded {
+            guard !others.isEmpty, let repository = try mine.repository() else { return [] }
+            return try others.filter { try $0.hooks.repository() == repository }.map(\.project)
+        }
+    }
+
+    private static func keep(_ sharing: [URL]) -> String? {
+        sharing.isEmpty ? nil : "Keep the commit hooks: they are shared with "
+            + sharing.map(\.lastPathComponent).joined(separator: " and ") + ", where Flight Control is on"
     }
 
     private func removeAgentsSectionByHand(_ repo: URL) -> Bool {
         let agentsURL = repo.appendingPathComponent("AGENTS.md")
-        guard let range = agentsSectionRange(repo), var text = try? String(contentsOf: agentsURL, encoding: .utf8) else { return false }
+        guard let range = Self.agentsSectionRange(repo), var text = try? String(contentsOf: agentsURL, encoding: .utf8) else { return false }
         text.removeSubrange(range)
         while text.hasSuffix("\n\n") { text.removeLast() }
         return (try? text.write(to: agentsURL, atomically: true, encoding: .utf8)) != nil
     }
 
-    private func agentsSectionRange(_ repo: URL) -> Range<String.Index>? {
+    static func hasAgentsSection(_ repo: URL) -> Bool { agentsSectionRange(repo) != nil }
+
+    private static func agentsSectionRange(_ repo: URL) -> Range<String.Index>? {
         guard let text = try? String(contentsOf: repo.appendingPathComponent("AGENTS.md"), encoding: .utf8),
-              let start = text.range(of: Self.agentsSectionStart) else { return nil }
-        guard let endMarker = Self.agentsSectionEnd else { return start.lowerBound..<text.endIndex }
+              let start = text.range(of: agentsSectionStart) else { return nil }
+        guard let endMarker = agentsSectionEnd else { return start.lowerBound..<text.endIndex }
         guard let end = text.range(of: endMarker, range: start.upperBound..<text.endIndex) else { return nil }
         let afterNewline = text[end.upperBound...].first == "\n" ? text.index(after: end.upperBound) : end.upperBound
         return start.lowerBound..<afterNewline
@@ -112,16 +145,13 @@ struct FlightControlRepoRemoval {
 }
 
 /// What Remove does to a repository's hooks.
-private struct HookRemoval {
+struct HookRemoval {
     let plan: HookPlan
     let removesGuard: Bool
     /// The task sync hook, if it is Flight Deck's to delete.
     let taskSync: URL?
-    let backup: URL
 
-    /// Runs git.
-    init(_ hooks: RepoHooks) throws {
-        let facts = try hooks.facts()
+    init(_ facts: HookFacts) {
         let url = FlywheelSetup.taskSyncHook(in: facts.hooksDir)
         let name = String(url.path.dropFirst(facts.hooksDir.path.count + 1))
         let file = facts.seen[url.path]
@@ -135,13 +165,12 @@ private struct HookRemoval {
         if isOurs { plan.steps.insert(.delete(url, why: FlywheelSetup.taskSyncStep), at: 0) }
         self.plan = plan
         taskSync = isOurs ? url : nil
-        backup = FlywheelSetup.hookBackup(facts)
     }
 }
 
 // In an extension, so the struct keeps its memberwise init.
 extension FlightControlRepoRemoval {
-    init(tools: FlywheelToolPaths, hooks: @escaping (URL) -> RepoHooks) {
-        self.init(runner: SystemFlywheelProcessRunner(), brPath: tools.br, hooks: hooks)
+    init(tools: FlywheelToolPaths, hooks: @escaping (URL) -> RepoHooks, on: @escaping @MainActor () -> [URL]) {
+        self.init(runner: SystemFlywheelProcessRunner(), brPath: tools.br, hooks: hooks, on: on)
     }
 }
