@@ -3003,11 +3003,9 @@ final class SessionStore: ObservableObject {
         swarmServiceStorage = service
         if service.dependencies == nil { service.dependencies = swarmDependencies }
         service.reservationsLookup = { [weak self] key in
-            // No projection is "unknown", not "none" (see `SwarmService.reservationsLookup`).
-            guard let projection = self?.observeService.projection(forProject: key) else { return nil }
-            return (projection.reservations ?? []).map {
-                HeldReservation(pattern: $0.file, holder: $0.holder, since: $0.since == .distantPast ? nil : $0.since)
-            }
+            // Another instance's locks are "unknown", not "none" (see `SwarmService.reservationsLookup`).
+            guard let locks = self?.lockService, locks.isReady else { return nil }
+            return locks.held(project: key)
         }
         service.onChange = { [weak self] in
             self?.scheduleSwarmRefresh()
@@ -3103,10 +3101,55 @@ final class SessionStore: ObservableObject {
     /// now when there is something to restore — and not otherwise, so a Mac that never ran a
     /// swarm never builds one.
     func restoreSwarmsIfPresent() {
-        if FileManager.default.fileExists(atPath: resolvedSwarmsRoot.appendingPathComponent("swarms.json").path) {
-            _ = swarmService
-        }
+        guard FileManager.default.fileExists(atPath: resolvedSwarmsRoot.appendingPathComponent("swarms.json").path) else { return }
+        // Its agents went on editing while the app was down: their next edits must find the locks ready.
+        for record in swarmService.allRecords where record.state != .stopped { lockService.prepare(project: record.project) }
     }
+
+    /// Flight Control's file locks, kept beside `swarms.json`. Built by the first thing that asks:
+    /// a swarm on disk at launch, a swarm's new tab, a `flightdeck lock` request.
+    private(set) lazy var lockService: LockService = {
+        lockServiceBuilt = true
+        return LockService(
+            inputs: .init(
+                managed: { [weak self] in self?.lockClaim($0) },
+                tab: { [weak self] in self?.lockTab($0) },
+                working: { [weak self] in self?.isAgentWorking($0) ?? false },
+                isEnabled: { [weak self] in self?.preferences?.projectSettings($0).flywheelEnabled == true },
+                // No swarm service, nothing to ask: not known, so the lock stays.
+                taskClosed: { [weak self] task, project in
+                    await self?.swarmServiceIfBuilt?.backend.status(task, project: URL(fileURLWithPath: project, isDirectory: true))
+                        .map { $0.status == "closed" }
+                },
+                // The agent's row shows Contested.
+                denied: { [weak self] session, block in self?.swarmServiceIfBuilt?.recordSignals([.guardBlock(block)], session: session) }),
+            store: LockStore(root: resolvedSwarmsRoot), git: CheckoutGit(), clock: clock,
+            now: { [weak self] in self?.now() ?? Date() })
+    }()
+    private var lockServiceBuilt = false
+    private func saveLocks() { if lockServiceBuilt { lockService.saveNow() } }
+
+    /// A tab that holds a swarm's task: the only kind that takes edit locks, or can be refused.
+    private func lockClaim(_ id: UUID) -> LockService.Managed? {
+        guard let (record, agent) = swarmServiceIfBuilt?.agentRecord(id), record.state != .stopped, let task = agent.task else { return nil }
+        return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: "main"), project: record.project)
+    }
+
+    private func lockTab(_ id: UUID) -> (name: String, project: String)? {
+        guard let at = locate(id) else { return nil }
+        let session = repos[at.repo].sessions[at.session]
+        return (session.flywheelIdentity?.agentName ?? session.title, session.flywheelIdentity?.project ?? repos[at.repo].url.path)
+    }
+
+    /// Whether each swarm agent's process has ended, for its lease (`SwarmHost.agentProcessEnded`).
+    private(set) lazy var agentProcessWatch = AgentProcessWatch(
+        sources: .live(daemon: daemon, control: daemonControl, inspector: processInspector, cache: agentArgvCache),
+        tab: { [weak self] id in
+            guard let self, let session = self.session(for: id), !self.sleepController.asleep.contains(id),
+                  self.moving[id] == nil else { return nil }
+            return .init(agent: session.agent, adopted: self.attachedToLiveDaemon[id] == true)
+        },
+        now: { [weak self] in self?.now() ?? Date() })
 
     /// Tells a tab something from Flight Deck itself (`PeerMessagingService.notify`), and says
     /// whether the agent has it. Set by `FleetService` when it makes the peer service; nil before
@@ -3167,6 +3210,9 @@ final class SessionStore: ObservableObject {
             guard let self, let appNotice = self.appNotice,
                   let session = self.session(project: project, agentName: agent) else { return false }
             return await appNotice(session.id, text)
+        }
+        service.releaseTaskLocks = { [weak self] project, task in
+            self?.lockService.releaseAll(task: task, project: project, reason: "task \(task) was taken back")
         }
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
@@ -3726,6 +3772,8 @@ final class SessionStore: ObservableObject {
             environment[ClaudeStatusLine.userCommandVariable] = claudeUserStatusLine(
                 project: session.workingDirectory, account: orphaned ? nil : account(for: session))?.command
         }
+        // Set or removed, for the same reason: where it is set, a commit waits for Flight Deck.
+        environment["FLIGHT_DECK_SWARM"] = session.swarmAgent ? "1" : nil
         // Last, like the adapter's half and for the same reason: a variable typed into the Shell
         // pane must not repoint a tab at another app instance's socket or claim another tab.
         if let controlSocket, let controlSecret {
@@ -4298,7 +4346,8 @@ final class SessionStore: ObservableObject {
         in url: URL, at index: Int? = nil, account explicit: UUID? = nil,
         waking: DisplayWakePolicy = .wakeIfNeeded, selecting: Bool = true,
         flywheelIdentity: FlywheelIdentity? = nil, overrides: LaunchOverrides? = nil,
-        agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil
+        agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil,
+        swarmAgent: Bool = false
     ) -> Session {
         guard ensureTerminalCreatable(waking) else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: true))
@@ -4336,6 +4385,7 @@ final class SessionStore: ObservableObject {
             agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity
         )
         session.launchOverrides = Self.kept(overrides)
+        session.swarmAgent = swarmAgent
         let adapter = adapter(for: instance(for: session))
         // `createSession` has already refused an override this agent cannot apply, so a failure
         // here is unreachable from it; the plain preferences are the right answer for any other
@@ -4377,7 +4427,8 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func createSession(
         agent: AgentID, in directory: String, at index: Int? = nil, account explicit: UUID? = nil,
-        selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil
+        selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil,
+        swarmAgent: Bool = false
     ) async -> Result<UUID, AgentLaunchError> {
         // Before anything else, covering both branches below: the codex branch calls
         // `addSession` directly rather than routing through `newSession(in:)`, so it does not
@@ -4438,7 +4489,7 @@ final class SessionStore: ObservableObject {
                 in: url, at: index, account: explicit, selecting: selecting,
                 flywheelIdentity: flywheelIdentity(forNewTabIn: directory), overrides: overrides,
                 agent: agent, resolved: resolution,
-                transcriptDirectory: transcriptDirectory
+                transcriptDirectory: transcriptDirectory, swarmAgent: swarmAgent
             )
             // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
             // already told the user. Its unfiled draft is not a tab, so this is not a success.
@@ -4454,9 +4505,11 @@ final class SessionStore: ObservableObject {
         // Stamped with its account here, which is also what keys the app-server this
         // negotiation runs against — see `instance` below and `newSession` for why the stamp
         // cannot be deferred.
+        //
+        // Its Flight Control name too: `prepare` gives a Flight Control tab's thread its hooks.
         let draft = Session(
             title: nextSessionTitle(), workingDirectory: directory, transcriptDirectory: transcriptDirectory,
-            agent: agent, accountID: account?.id
+            agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity(forNewTabIn: directory)
         )
         let options = launchOptions
         // Resolved once, from the draft, and used for every registry the creation touches:
@@ -4520,9 +4573,10 @@ final class SessionStore: ObservableObject {
             // app-server was started for, or its next lookup keys a different instance.
             accountID: draft.accountID,
             transcriptPath: binding.transcriptURL?.path,
-            flywheelIdentity: flywheelIdentity(forNewTabIn: directory)
+            flywheelIdentity: draft.flywheelIdentity
         )
         session.launchOverrides = Self.kept(overrides)
+        session.swarmAgent = swarmAgent
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
@@ -4629,15 +4683,13 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// Spec §9: drain and stop the project's swarm, give back its claims and every FD-booted
-    /// agent's reservations, stop watching, and clear the flag. The repo is not edited.
+    /// Spec §9: drain and stop the project's swarm, give back its claims, free its file locks, stop
+    /// watching, and clear the flag. The repo is not edited.
     @discardableResult
     func turnOffFlightControl(project path: String) async -> FlightControlOff.Report {
-        let backend: SwarmBackend = swarmServiceStorage?.backend
-            ?? BrSwarmBackend(tools: flywheelTools)
         let off = FlightControlOff(
-            swarm: swarmServiceStorage, backend: backend,
-            agents: { [weak self] in self?.flywheelAgents(inProject: $0) ?? [] },
+            swarm: swarmServiceStorage,
+            releaseLocks: { [weak self] in self?.lockService.releaseAll(project: $0) ?? 0 },
             stopObserving: { [weak self] in self?.observeService.disable(project: $0) },
             setEnabled: { [weak self] project, enabled in
                 guard let self else { return }
@@ -5624,6 +5676,7 @@ final class SessionStore: ObservableObject {
                 cloudSessionID: entry.cloudSessionID.map(CloudSessionID.init(rawValue:))
             )
             session.launchOverrides = entry.launchOverrides
+            session.swarmAgent = entry.swarmAgent ?? false
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6362,7 +6415,8 @@ final class SessionStore: ObservableObject {
                     transcriptPath: $0.transcriptPath,
                     flywheelAgentName: $0.flywheelIdentity?.agentName,
                     cloudSessionID: $0.cloudSessionID?.rawValue,
-                    launchOverrides: $0.launchOverrides
+                    launchOverrides: $0.launchOverrides,
+                    swarmAgent: $0.swarmAgent ? true : nil
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -6973,6 +7027,10 @@ final class SessionStore: ObservableObject {
     func reapAllForQuit(budget: Double = SessionStore.quitBudget) async {
         // Before any `await` — see `isTerminating`'s doc comment for the race this closes.
         isTerminating = true
+        // Now, in case the rest is cut short, and again at the end: agents go on editing meanwhile.
+        // Saved, not settled: `LockService.settle` waits on git, and a quit must not.
+        saveLocks()
+        defer { saveLocks() }
         // The app-servers are our children too, and unlike a tab's shell nothing else will
         // ever come looking for them: they have no entry in `processRegistry`, so a quit that
         // skipped this would leave `codex app-server` running with nobody left to talk to it.
@@ -10594,7 +10652,8 @@ final class SessionStore: ObservableObject {
         where session.agent == .codex && session.pinnedConversationID == thread {
             let owner = instance(for: session).account
             if pinned, owner != account { continue }
-            if codexStacks[owner]?.adapter.sharedSocketPath != nil { return session.id }
+            let adapter = adapters[AgentInstance(agent: .codex, account: owner)] as? CodexAdapter ?? codexStacks[owner]?.adapter
+            if adapter?.sharedSocketPath != nil { return session.id }
         }
         return nil
     }

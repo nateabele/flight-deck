@@ -378,7 +378,9 @@ final class LeaseReader {
         // for idle when the app starts, whatever it is doing, until it is seen to do something.
         let known = status != nil && (store.session(for: id)?.agent.hasStatusRegistry == true || active.contains(id))
         let limit = limited(lease)
-        return LeaseReading(tabExists: exists, processDead: exists && status == nil && host.agentProcessEnded(id),
+        // Asked whether or not it has a status: only an agent that was seen running can be seen to have ended.
+        let ended = exists && host.agentProcessEnded(id)
+        return LeaseReading(tabExists: exists, processDead: ended && status == nil,
                             working: store.isAgentWorking(id), atDialog: status?.activity == .waiting,
                             exempt: swarm.signals[id]?.blocked != nil || swarm.isHandingOff(project: lease.project, task: lease.task),
                             transcriptAt: swarm.transcriptURL(id).flatMap(Self.modified),

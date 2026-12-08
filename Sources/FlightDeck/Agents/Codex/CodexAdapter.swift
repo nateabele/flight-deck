@@ -196,9 +196,9 @@ struct CodexAdapter: AgentAdapter {
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
     var orientation: String?
 
-    /// The `/switch-account` hook, and the pre-edit hook with it, given to every thread on the
-    /// shared daemon, or nil for none (a Debug build, a bundle without the plugin, a codex with no
-    /// shared daemon). Set by `SessionStore.startCodex` with `orientation`. See
+    /// The `/switch-account` hook, given to every thread on the shared daemon, and the pre-edit hook
+    /// with it, given to a Flight Control tab's; or nil for none (a Debug build, a bundle without the
+    /// plugin, a codex with no shared daemon). Set by `SessionStore.startCodex` with `orientation`. See
     /// `CodexSwitchAccountHook`.
     var switchAccountHook: CodexSwitchAccountHook?
 
@@ -257,7 +257,7 @@ struct CodexAdapter: AgentAdapter {
     }
 
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        let params = sessionParams(options, cwd: session.transcriptDirectory)
+        let params = sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil)
         let result = try await rpc.request("thread/start", params)
 
         guard let thread = result["thread"] as? [String: Any],
@@ -443,8 +443,8 @@ struct CodexAdapter: AgentAdapter {
 
     /// `thread/start`/`thread/resume` params carrying this tab's settings, permissions
     /// included. On the shared daemon the control-access grant rides in `config` too, since
-    /// the `--remote` TUI cannot take it as flags.
-    func sessionParams(_ options: AgentOptions, cwd: String) -> [String: Any] {
+    /// the `--remote` TUI cannot take it as flags. `editHook` is for a Flight Control tab.
+    func sessionParams(_ options: AgentOptions, cwd: String, editHook: Bool = false) -> [String: Any] {
         let thread = threadOptions(options)
         var params = thread.asThreadStartParams(cwd: cwd, historyMode: historyMode)
         if sharedSocketPath != nil, controlAccessSupported {
@@ -456,7 +456,7 @@ struct CodexAdapter: AgentAdapter {
         // Daemon only: the hook runs in the app-server, and a `codex resume` TUI with its own
         // app-server would need it as a flag and a trust of its own.
         if sharedSocketPath != nil, let switchAccountHook {
-            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": switchAccountHook.config]) { current, _ in current }
+            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": switchAccountHook.config(editHook: editHook)]) { current, _ in current }
         }
         return params
     }
@@ -607,7 +607,7 @@ struct CodexAdapter: AgentAdapter {
             if activity != .busy, activity != .waiting {
                 _ = try? await rpc.request("thread/unsubscribe", ["threadId": threadID], timeoutSeconds: readTimeout)
             }
-            var params = sessionParams(options, cwd: session.transcriptDirectory)
+            var params = sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil)
             params["cwd"] = nil
             params["historyMode"] = nil
             params["threadId"] = threadID

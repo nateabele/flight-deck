@@ -122,7 +122,13 @@ final class FleetService: ObservableObject {
     /// fleet is what that summary is for, and nothing else owns it.
     var cloudMonitor: SessionCloudMonitor?
     /// Injectable for hermetic loopback tests; the production instance is built in startLocal.
-    var peerMessaging: PeerMessagingService?
+    var peerMessaging: PeerMessagingService? {
+        didSet {
+            store.appNotice = peerMessaging.map { service in
+                { [weak service] tab, text in await service?.notify(tab: tab, text: text) ?? false }
+            }
+        }
+    }
     var canvas: CanvasControl?
     private(set) var boundPort: NWEndpoint.Port?
     /// The window's own listener, and the port it is on. Both are `nil` whenever no window is
@@ -1292,11 +1298,12 @@ final class FleetService: ObservableObject {
                 return reply(.err(cid: cid, code: "no_flight_control"))
             }
             reply(.swarmWhy(cid: cid, swarmWhy(task: task, project: path)))
-        case .lock:
-            // Local only: a phone has no hooks and no locks to ask for. The locks themselves come
-            // with the lock table; until then the question is answered, and refused.
+        case .lock(let request):
+            // Local only: a phone has no hooks and no locks to ask for.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
-            reply(.err(cid: cid, code: "not_implemented"))
+            // A `Task`, because a refusal first asks git (off the main actor) whether the file was committed.
+            let caller = controlCaller(client), locks = store.lockService
+            Task { @MainActor in reply(.lock(cid: cid, await locks.handle(request, caller: caller))) }
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
@@ -1404,9 +1411,6 @@ final class FleetService: ObservableObject {
             peerMessaging = PeerMessagingService(store: store, preferences: preferences,
                 executable: executable, stateDirectory: url.deletingLastPathComponent().appendingPathComponent("peers"))
             peerMessaging?.synchronize()
-            store.appNotice = { [weak self] tab, text in
-                await self?.peerMessaging?.notify(tab: tab, text: text) ?? false
-            }
         }
     }
 

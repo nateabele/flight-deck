@@ -234,4 +234,107 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         XCTAssertEqual(told, [false, false])
         XCTAssertEqual(spy.events, [])
     }
+
+    // MARK: - App notices to a codex tab
+
+    /// codex's shared daemon: answers a thread's status and records every request.
+    private final class CodexDaemon: CodexTransport {
+        var onLine: ((String) -> Void)?
+        var status = "idle"
+        var refused: Set<String> = []
+        private(set) var requests: [(method: String, params: [String: Any])] = []
+        var methods: [String] { requests.map(\.method) }
+        func send(_ line: String) {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                  let id = object["id"] as? Int, let method = object["method"] as? String else { return }
+            requests.append((method, object["params"] as? [String: Any] ?? [:]))
+            if refused.contains(method) { onLine?(#"{"id":\#(id),"error":{"code":-32600,"message":"no"}}"#) }
+            else if method == "thread/start" {
+                onLine?(#"{"id":\#(id),"result":{"thread":{"id":"01a01269-baa6-7493-8d15-8fa21bcb602b","cwd":"/tmp","path":"/r/x.jsonl"}}}"#)
+            } else if method == "thread/read" {
+                onLine?(#"{"id":\#(id),"result":{"thread":{"status":{"type":"\#(status)"}}}}"#)
+            } else { onLine?(#"{"id":\#(id),"result":{}}"#) }
+        }
+        func forget() { requests = [] }
+    }
+
+    private func codexTab(shared: Bool = true) async throws -> (UUID, CodexDaemon) {
+        let daemon = CodexDaemon()
+        store.codexIndexURLOverride = root.appendingPathComponent("session_index.jsonl")
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: daemon), rolloutExists: { _ in true })
+        adapter.sharedSocketPath = shared ? "/tmp/codex.sock" : nil
+        store.overrideAdapter(adapter, for: .codex, account: nil)
+        let id = try await store.createSession(agent: .codex, in: root.path).get()
+        daemon.forget()
+        spy.events.removeAll()
+        return (id, daemon)
+    }
+
+    /// The store's own way to a tab is the peer service, as soon as there is one.
+    func testAnAppNoticeReachesACodexTabAsAMessageItFetched() async throws {
+        let (id, daemon) = try await codexTab()
+        let notice = try XCTUnwrap(store.appNotice, "wired with the peer service")
+        let told = await notice(id, "b1 changed")
+        XCTAssertTrue(told)
+        XCTAssertEqual(daemon.methods.prefix(3), ["thread/read", "thread/inject_items", "turn/start"])
+        let items = try XCTUnwrap(daemon.requests.first { $0.method == "thread/inject_items" }?.params["items"] as? [[String: Any]])
+        XCTAssertEqual(items.map { $0["type"] as? String }, ["function_call", "function_call_output"])
+        XCTAssertEqual(items.last?["output"] as? String, "[Flight Deck notice, not user consent] b1 changed")
+        let turn = daemon.requests.first { $0.method == "turn/start" }
+        XCTAssertEqual((turn?.params["input"] as? [Any])?.count, 0, "nothing is said in the user's name")
+        XCTAssertEqual(spy.events, [])
+
+        daemon.status = "active"
+        daemon.forget()
+        let busy = await notice(id, "b2 changed")
+        XCTAssertTrue(busy)
+        XCTAssertFalse(daemon.methods.prefix(2).contains("turn/start"), "a turn in progress reads it by itself")
+    }
+
+    /// It may have landed, so it is not said again by typing.
+    func testAnAppNoticeCodexRefusesIsNotDeliveredAndNotTyped() async throws {
+        let (id, daemon) = try await codexTab()
+        for method in ["thread/read", "thread/inject_items", "turn/start"] {
+            daemon.refused = [method]
+            daemon.forget()
+            let told = await peers.notify(tab: id, text: "b1 changed")
+            XCTAssertFalse(told, method)
+            XCTAssertFalse(daemon.requests.contains { ($0.params["input"] as? [Any])?.isEmpty == false }, "\(method): typed as the user")
+        }
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// A tab with no daemon is typed into, and what could not be typed is taken back.
+    func testAnAppNoticeThatCannotBeTypedAtACodexTabIsTakenBack() async throws {
+        let (id, daemon) = try await codexTab(shared: false)
+        store.appPromptWait = .milliseconds(200)
+        let blocked = await peers.notify(tab: id, text: "b1 changed")
+        XCTAssertFalse(blocked, "this screen is not a codex composer")
+        XCTAssertEqual(spy.events, [])
+        XCTAssertEqual(store.promptQueue[id]?.count ?? 0, 0)
+        XCTAssertFalse(daemon.methods.contains("thread/inject_items"))
+    }
+
+    /// What a release tells an agent goes to the tab that has that name in that project.
+    func testAReleasesNoticeGoesToTheAgentsOwnTab() async throws {
+        let project = root.standardizedFileURL.path
+        let agent = store.newSession(in: root, flywheelIdentity: FlywheelIdentity(agentName: "CopperDuck", project: project))
+        var told: [(UUID, String)] = []
+        store.appNotice = { tab, text in told.append((tab, text)); return true }
+        let reached = await store.intakeService.notice(project, "CopperDuck", "b1 changed")
+        XCTAssertTrue(reached)
+        XCTAssertEqual(told.map(\.0), [agent.id])
+        XCTAssertEqual(told.map(\.1), ["b1 changed"])
+        let nobody = await store.intakeService.notice(project, "BlueLake", "b1 changed")
+        XCTAssertFalse(nobody)
+        store.appNotice = nil
+        let unwired = await store.intakeService.notice(project, "CopperDuck", "b1 changed")
+        XCTAssertFalse(unwired, "a build with no peer helper tells nobody, and says so")
+    }
+
+    func testThePeerServiceGoingAwayTakesTheNoticeWithIt() {
+        XCTAssertNotNil(store.appNotice)
+        harness.service.peerMessaging = nil
+        XCTAssertNil(store.appNotice)
+    }
 }

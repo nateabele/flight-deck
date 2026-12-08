@@ -46,10 +46,12 @@ struct CodexSwitchAccountHook: Equatable, Sendable {
     }
 
     /// The `hooks` table of a thread's `config`: both hooks in one, because
-    /// `CodexAdapter.sessionParams` merges `hooks` as one key and keeps the first.
-    var config: [String: Any] {
+    /// `CodexAdapter.sessionParams` merges `hooks` as one key and keeps the first. `editHook` is only
+    /// for a Flight Control tab's thread: codex runs it before every edit, and no other tab's edit can
+    /// be refused.
+    func config(editHook: Bool) -> [String: Any] {
         var table: [String: Any] = ["UserPromptSubmit": [["hooks": [["type": "command", "command": command]]]]]
-        if let editCommand {
+        if editHook, let editCommand {
             // codex would wait ten minutes for a hung hook, and each edit waits on this one.
             let handler: [String: Any] = ["type": "command", "command": editCommand, "timeout": 5]
             table["PreToolUse"] = [["matcher": "apply_patch", "hooks": [handler]] as [String: Any]]

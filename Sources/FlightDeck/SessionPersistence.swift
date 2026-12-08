@@ -72,6 +72,9 @@ struct SessionSnapshot: Codable, Equatable {
         /// Mirrors `Session.launchOverrides`. Absent for a tab on its project's settings, and
         /// optional for the same reason as the fields above.
         var launchOverrides: LaunchOverrides?
+        /// Mirrors `Session.swarmAgent`: true for a tab a swarm opened and absent for every other,
+        /// optional for the same reason as the fields above.
+        var swarmAgent: Bool?
 
         init(
             id: UUID,
@@ -88,7 +91,8 @@ struct SessionSnapshot: Codable, Equatable {
             transcriptPath: String? = nil,
             flywheelAgentName: String? = nil,
             cloudSessionID: String? = nil,
-            launchOverrides: LaunchOverrides? = nil
+            launchOverrides: LaunchOverrides? = nil,
+            swarmAgent: Bool? = nil
         ) {
             self.id = id
             self.title = title
@@ -105,6 +109,7 @@ struct SessionSnapshot: Codable, Equatable {
             self.flywheelAgentName = flywheelAgentName
             self.cloudSessionID = cloudSessionID
             self.launchOverrides = launchOverrides
+            self.swarmAgent = swarmAgent
         }
     }
 

@@ -584,8 +584,8 @@ final class FleetServiceTests: XCTestCase {
     }
 
     /// `lock.request` is local-only: a phone's gets `out_of_scope` for every op, and the local
-    /// socket's gets `not_implemented` until the lock table exists.
-    func testALockRequestIsRefusedToAPhoneAndNotImplementedLocally() async throws {
+    /// socket's a lock reply, which refuses a person nothing.
+    func testALockRequestIsRefusedToAPhoneAndAnsweredLocally() async throws {
         let (_, key, port) = try await standUp()
         let phone = FleetClient(key: key)
         self.client = phone
@@ -611,13 +611,16 @@ final class FleetServiceTests: XCTestCase {
         let localAnswered = expectation(description: "local replies"); localAnswered.expectedFulfillmentCount = 3
         local.onFrame = { frame in
             if case .snapshot = frame { localReady.fulfill() }
-            if let cid = frame.correlationID, case .err = frame { localReplies[cid] = frame; localAnswered.fulfill() }
+            if case .lock(let cid, _) = frame { localReplies[cid] = frame; localAnswered.fulfill() }
         }
         local.connect(toLocal: socket, lastSeq: 0)
         await fulfillment(of: [localReady], timeout: 10)
         let localCIDs = ["edit", "add", "teleport"].map { local.send(FleetRequest.lock(WireLockRequest(op: $0, paths: ["/p/a"]))) }
         await fulfillment(of: [localAnswered], timeout: 10)
-        for cid in localCIDs { XCTAssertEqual(localReplies[cid], .err(cid: cid, code: "not_implemented")) }
+        for cid in localCIDs {
+            guard case .lock(_, let reply)? = localReplies[cid] else { XCTFail("no lock reply"); continue }
+            XCTAssertEqual(reply.status, "unmanaged")
+        }
     }
 
     // MARK: - The client-selection rule: a command from a client never moves the desk's tab

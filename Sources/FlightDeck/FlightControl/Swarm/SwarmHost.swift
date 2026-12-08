@@ -27,9 +27,7 @@ extension SessionStore: SwarmHost {
         return status.activity == .busy || status.subagentCount > 0 || backgroundWorkSessions.contains(id)
     }
 
-    /// Nothing here can tell yet: a missing status may be a lost reading of a live agent. Phase 2's
-    /// Task 12 supplies a real check of the process.
-    func agentProcessEnded(_ id: UUID) -> Bool { false }
+    func agentProcessEnded(_ id: UUID) -> Bool { agentProcessWatch.ended(id) }
 
     /// A frozen tab's terminal is built again when it wakes, which needs a display that is on.
     func canReach(_ id: UUID) -> Bool { !sleepController.asleep.contains(id) || canCreateTerminal }

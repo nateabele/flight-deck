@@ -252,7 +252,7 @@ final class SwarmReconcilerTests: XCTestCase {
             r.rig.now += ReconcilerTiming.period
             await r.reconciler.pass()
         }
-        let off = FlightControlOff(swarm: r.service, backend: r.rig.backend, agents: { _ in [] },
+        let off = FlightControlOff(swarm: r.service, releaseLocks: { _ in 0 },
                                    stopObserving: { _ in }, setEnabled: { _, on in r.flightControlOn = on })
         _ = await off.run(project: r.project)
         await r.settle()

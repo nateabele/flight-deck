@@ -7,31 +7,26 @@ import IntakeKit
 struct FlightControlOff {
     struct Report: Equatable {
         var reopened: [String]
-        var released: [String]
+        var locksFreed: Int
     }
 
     let swarm: SwarmService?
-    let backend: SwarmBackend
-    /// Every FD-booted agent in the project (sessions with an Agent Mail identity).
-    let agents: (String) -> [(session: UUID, agentName: String)]
+    /// Frees every file lock in the project; how many there were.
+    let releaseLocks: (String) -> Int
     let stopObserving: (String) -> Void
     let setEnabled: (String, Bool) -> Void
 
     /// The setting goes off first: every stop below is an event the swarm reconciler passes on,
     /// and a pass that still saw the project on would relaunch a swarm that takes back the claims
     /// this is reopening (`IntakeService.reconcileIntakes` hands in only projects that are on).
+    /// For the same reason no agent takes back a lock this frees.
     func run(project: String) async -> Report {
         let key = FlywheelObserveService.key(project)
         setEnabled(key, false)
         let reopened = await swarm?.turnOff(project: key) ?? []
-        var released: [String] = []
-        for (_, name) in agents(key) {
-            if await backend.releaseReservations(agent: name, project: URL(fileURLWithPath: key, isDirectory: true)) {
-                released.append(name)
-            }
-        }
+        let locksFreed = releaseLocks(key)
         stopObserving(key)
-        return Report(reopened: reopened, released: released)
+        return Report(reopened: reopened, locksFreed: locksFreed)
     }
 }
 

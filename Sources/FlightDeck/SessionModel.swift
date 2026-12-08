@@ -58,6 +58,9 @@ struct Session: Identifiable, Equatable {
     /// relaunch of the tab — a reopen, an app restart, a resume after its agent exited — starts
     /// it on the same model. Persisted via `SessionSnapshot.Entry.launchOverrides`.
     var launchOverrides: LaunchOverrides?
+    /// Whether a swarm opened this tab. Its shell then has `FLIGHT_DECK_SWARM=1`, which is what makes
+    /// the commit check wait for Flight Deck. Persisted via `SessionSnapshot.Entry.swarmAgent`.
+    var swarmAgent = false
 
     init(
         id: UUID = UUID(),

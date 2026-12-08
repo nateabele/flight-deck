@@ -679,13 +679,14 @@ final class LeaseKeeperTests: XCTestCase {
         rig.markIdle(ref)
         let reader = makeReader(rig, host: host)
         XCTAssertFalse(reader.reading(lease).processDead)
+        XCTAssertEqual(host.askedEnded, [lease.session], "asked while it lives too: only a process that was seen can be missed")
         rig.clearStatus(ref)
         XCTAssertFalse(reader.reading(lease).processDead, "seen alive, and its status is gone, but nothing says it ended")
         host.ended = [lease.session]
         XCTAssertTrue(reader.reading(lease).processDead)
         rig.markIdle(ref)
         XCTAssertFalse(reader.reading(lease).processDead, "it has a status")
-        XCTAssertFalse(rig.store.agentProcessEnded(lease.session), "the app cannot tell yet")
+        XCTAssertFalse(rig.store.agentProcessEnded(lease.session), "the store itself knows nothing of this tab's process")
     }
 
     func testAReadingOfAWorkingAWaitingAndAnIdleAgent() async throws {

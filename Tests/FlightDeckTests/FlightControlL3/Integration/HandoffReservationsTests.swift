@@ -3,7 +3,7 @@ import IntakeKit
 @testable import FlightDeck
 
 /// The hand-off prompt tells the replacement which files its predecessor reserved. The planner
-/// has no reservation read of its own (it lives in Observe's projection, behind the swarm), so
+/// has no reservation read of its own (they are the app's file locks, behind the swarm), so
 /// the composition backs `StoreHandoffHost.reservationLookup` with `SwarmService.reservationsLookup`.
 /// Left unwired the host answers nil, and a prompt then falls back to "held no file
 /// reservations" for an agent that held several.
@@ -51,16 +51,21 @@ final class HandoffReservationsTests: XCTestCase {
         XCTAssertTrue(handoff.firstPrompt.contains("could not be read"), handoff.firstPrompt)
     }
 
-    /// The store's real lookup with no Observe projection for the project (Observe off, or not
-    /// read yet): nobody knows what the old agent holds, so the prompt must not say "none".
-    /// Before, the store mapped a missing projection to `[]` and the composition passed that on.
-    func testAnAbsentObserveProjectionDoesNotClaimNone() async throws {
-        // The rig's swarm still carries `SessionStore.useSwarmService`'s lookup; the rig never
-        // turns Observe on, so there is no projection.
+    /// The store's real lookup reads the file locks. While another instance of the app still has them
+    /// (a swap), nobody here knows what the old agent holds, so the prompt must not say "none".
+    func testLocksAnotherInstanceHasDoNotClaimNone() async throws {
+        let other = LockStore(root: rig.store.resolvedSwarmsRoot)
+        XCTAssertTrue(other.isWriter)
         _ = try await rig.launchAndCrossHard()
         let handoff = try XCTUnwrap(rig.spawns.dropFirst().first)
         XCTAssertFalse(handoff.firstPrompt.contains("held no file reservations"), handoff.firstPrompt)
         XCTAssertTrue(handoff.firstPrompt.contains("could not be read"), handoff.firstPrompt)
+        withExtendedLifetime(other) {}
+    }
+
+    func testNoLocksSaysNone() async throws {
+        _ = try await rig.launchAndCrossHard()
+        let handoff = try XCTUnwrap(rig.spawns.dropFirst().first)
+        XCTAssertTrue(handoff.firstPrompt.contains("held no file reservations"), handoff.firstPrompt)
     }
 }
-

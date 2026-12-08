@@ -59,17 +59,17 @@ final class FlightControlDisableTests: XCTestCase {
         XCTAssertEqual(rig.backend.returned, ["fx-2"])
     }
 
-    func testOffReleasesEveryBootedAgentStopsWatchingAndClearsTheFlag() async {
-        let rig = SwarmRig()
+    func testTurnOffFreesTheProjectsLocks() async {
         var stopped: [String] = []
+        var freed: [String] = []
         var flag: [String: Bool] = [:]
-        let off = FlightControlOff(swarm: nil, backend: rig.backend,
-                                   agents: { _ in [(UUID(), "BlueLake"), (UUID(), "GreenFox")] },
+        let off = FlightControlOff(swarm: nil,
+                                   releaseLocks: { XCTAssertEqual(flag[$0], false, "off first, so none is taken again"); freed.append($0); return 2 },
                                    stopObserving: { stopped.append($0) },
                                    setEnabled: { flag[$0] = $1 })
         let report = await off.run(project: "/tmp/p/")
-        XCTAssertEqual(report, FlightControlOff.Report(reopened: [], released: ["BlueLake", "GreenFox"]))
-        XCTAssertEqual(rig.backend.released, ["BlueLake", "GreenFox"])
+        XCTAssertEqual(report, FlightControlOff.Report(reopened: [], locksFreed: 2))
+        XCTAssertEqual(freed, ["/tmp/p"])
         XCTAssertEqual(stopped, ["/tmp/p"])
         XCTAssertEqual(flag, ["/tmp/p": false])
     }

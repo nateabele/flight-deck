@@ -372,7 +372,7 @@ final class CodexSwitchAccountHookTests: XCTestCase {
     }
 
     func testTheConfigIsOneUserPromptSubmitCommandHook() throws {
-        let data = try JSONSerialization.data(withJSONObject: ["hooks": hook.config])
+        let data = try JSONSerialization.data(withJSONObject: ["hooks": hook.config(editHook: true)])
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let events = try XCTUnwrap((object["hooks"] as? [String: Any]))
         XCTAssertEqual(Array(events.keys), ["UserPromptSubmit"])
@@ -444,8 +444,12 @@ final class CodexSwitchAccountHookTests: XCTestCase {
 
     func testTheConfigHoldsBothHooks() throws {
         let hook = try installed()
-        XCTAssertEqual(Set(hook.config.keys), ["UserPromptSubmit", "PreToolUse"])
-        let groups = try XCTUnwrap(hook.config["PreToolUse"] as? [[String: Any]])
+        XCTAssertEqual(Set(hook.config(editHook: false).keys), ["UserPromptSubmit"], "a tab outside Flight Control pays for no edit hook")
+        let config = hook.config(editHook: true)
+        XCTAssertEqual(Set(config.keys), ["UserPromptSubmit", "PreToolUse"])
+        XCTAssertEqual(config["UserPromptSubmit"] as? NSArray, hook.config(editHook: false)["UserPromptSubmit"] as? NSArray,
+                       "the same hook, so the trust it has already holds")
+        let groups = try XCTUnwrap(config["PreToolUse"] as? [[String: Any]])
         XCTAssertEqual(groups.count, 1)
         XCTAssertEqual(groups[0]["matcher"] as? String, "apply_patch")
         let handlers = try XCTUnwrap(groups[0]["hooks"] as? [[String: Any]])
@@ -584,7 +588,7 @@ final class CodexSwitchAccountHookTests: XCTestCase {
         var adapter = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
         adapter.switchAccountHook = hook
         adapter.sharedSocketPath = "/tmp/codex.sock"
-        _ = try await adapter.prepare(for: Session(title: "t", workingDirectory: "/p"), options: .codex(CodexThreadOptions()))
+        _ = try await adapter.prepare(for: flightControlTab, options: .codex(CodexThreadOptions()))
 
         let start = try XCTUnwrap(transport.requests.first { $0.method == "thread/start" })
         let hooks = try XCTUnwrap((start.params["config"] as? [String: Any])?["hooks"] as? [String: Any])
@@ -593,6 +597,66 @@ final class CodexSwitchAccountHookTests: XCTestCase {
         XCTAssertEqual(writes.count, 1)
         let edits = try XCTUnwrap(writes.first?.params["edits"] as? [[String: Any]])
         XCTAssertEqual(edits.map { $0["value"] as? String }, ["sha256:feed", "sha256:edit"])
+    }
+
+    private let flightControlTab = Session(title: "t", workingDirectory: "/p", flywheelIdentity: FlywheelIdentity(agentName: "CopperDuck", project: "/p"))
+
+    /// Which hooks each call that loads a thread sends for `session`.
+    @MainActor
+    private func sent(_ session: Session, _ act: (CodexAdapter) async throws -> Void) async throws -> [String: Set<String>] {
+        let hook = try installed()
+        let transport = RecordingTransport()
+        transport.command = hook.command
+        transport.editCommand = hook.editCommand
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
+        adapter.switchAccountHook = hook
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        try await act(adapter)
+        var found: [String: Set<String>] = [:]
+        for request in transport.requests where request.method == "thread/start" || request.method == "thread/resume" {
+            found[request.method] = Set(((request.params["config"] as? [String: Any])?["hooks"] as? [String: Any])?.keys.map { $0 } ?? [])
+        }
+        return found
+    }
+
+    /// Every `apply_patch` of a thread with the edit hook runs it, so a tab outside Flight Control
+    /// has none. A start, a resume (a restore and an account switch both rebind) and the fresh thread
+    /// for one that is gone all follow the tab.
+    @MainActor
+    func testOnlyAFlightControlThreadHasTheEditHook() async throws {
+        let plain = Session(title: "t", workingDirectory: "/p")
+        let cases: [(session: Session, hooks: Set<String>)] = [(plain, ["UserPromptSubmit"]), (flightControlTab, ["UserPromptSubmit", "PreToolUse"])]
+        for (session, expected) in cases {
+            let start = try await sent(session) { _ = try await $0.prepare(for: session, options: .codex(CodexThreadOptions())) }
+            XCTAssertEqual(start, ["thread/start": expected])
+            let resume = try await sent(session) { _ = try await $0.rebind(for: session, options: .codex(CodexThreadOptions())) }
+            XCTAssertEqual(resume, ["thread/resume": expected])
+        }
+    }
+
+    /// The store names the tab before its thread starts, or the thread would start without the hook.
+    @MainActor
+    func testANewCodexTabsThreadStartsWithItsTabsHooks() async throws {
+        for on in [true, false] {
+            let project = FileManager.default.temporaryDirectory.appendingPathComponent("codex-fc-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+            addTeardownBlock { try? FileManager.default.removeItem(at: project) }
+            let preferences = PreferencesStore(persistence: nil)
+            preferences.setProjectSettings(project.path, ProjectSettings(flywheelEnabled: on ? true : nil))
+            let store = SessionStore(provider: nil, persistence: nil, preferences: preferences)
+            store.transcriptsRootOverride = project
+            store.codexIndexURLOverride = project.appendingPathComponent("session_index.jsonl")
+            var tab: UUID?
+            let hooks = try await sent(flightControlTab) { adapter in
+                // Preferences' own account, not nil: an override nothing finds would start the real codex.
+                let account = try XCTUnwrap(preferences.account(for: .codex, project: project.path)?.id)
+                for key in [account, nil] { store.overrideAdapter(adapter, for: .codex, account: key) }
+                tab = try await store.createSession(agent: .codex, in: project.path, selecting: false).get()
+            }
+            XCTAssertEqual(hooks["thread/start"], on ? ["UserPromptSubmit", "PreToolUse"] : ["UserPromptSubmit"])
+            let session = try XCTUnwrap(tab.flatMap(store.session(for:)))
+            XCTAssertEqual(session.flywheelIdentity != nil, on)
+        }
     }
 
     @MainActor

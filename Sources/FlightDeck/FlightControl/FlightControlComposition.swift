@@ -117,9 +117,8 @@ final class FlightControlGraph {
         let host = StoreHandoffHost(store: store, commands: commands, logURL: logURL)
         host.kindLookup = { [weak routing] block, project in routing?.kind(for: block, project: project) }
         host.catalogProvider = { [weak routing] in await routing?.catalogs() ?? AdapterCatalogs([]) }
-        // What the old agent holds, from the same Observe projection the swarm reads. Nil (keep
-        // the planner's list, or say it could not be read) when there is no swarm to ask or no
-        // projection to read: an absent projection is not "holds none".
+        // What the old agent holds, from the file locks the swarm reads. Nil (keep the planner's list,
+        // or say it could not be read) when there is nothing to ask, which is not "holds none".
         host.reservationLookup = { [weak swarm] agent, project in
             guard let swarm, let held = swarm.reservationsLookup(SwarmService.key(project.path)) else { return nil }
             return held.filter { $0.holder == agent }.map(\.pattern)

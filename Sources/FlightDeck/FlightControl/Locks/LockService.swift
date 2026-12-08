@@ -299,6 +299,9 @@ final class LockService {
 
     // MARK: The rest of the app
 
+    /// Whether this instance has the locks. In an app swap the old one has them until it is gone.
+    var isReady: Bool { isWriter() }
+
     func held(project: String) -> [HeldReservation] {
         guard isWriter() else { return [] }
         return table(Self.key(project)).entries.map {
@@ -378,6 +381,13 @@ final class LockService {
             }
         }
     }
+
+    /// Reads the project's checkout ahead of its first request, which could not wait for it and would
+    /// be answered `unmanaged`.
+    func prepare(project: String) { _ = checkout(of: Self.key(project)) }
+
+    /// Writes every change not saved yet, now, for an app that is about to quit.
+    func saveNow() { saveDue(force: true) }
 
     /// Waits for the sweeps the clock started and for every checkout being read, then saves.
     func settle() async {

@@ -197,7 +197,8 @@ final class FakeSwarmHost: SwarmHost {
     func isAgentWorking(_ id: UUID) -> Bool { existing.contains(id) && busy.contains(id) }
     var ended: Set<UUID> = []
     var unreachable: Set<UUID> = []
-    func agentProcessEnded(_ id: UUID) -> Bool { ended.contains(id) }
+    private(set) var askedEnded: [UUID] = []
+    func agentProcessEnded(_ id: UUID) -> Bool { askedEnded.append(id); return ended.contains(id) }
     func canReach(_ id: UUID) -> Bool { !unreachable.contains(id) }
     func wakeIfAsleep(_ id: UUID) { woken.append(id); log.add("wake") }
     func lastActiveAt(for id: UUID) -> Date? { activity[id] }

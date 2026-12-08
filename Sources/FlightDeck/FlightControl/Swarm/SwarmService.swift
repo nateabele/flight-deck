@@ -76,9 +76,8 @@ final class SwarmService: ObservableObject {
     var isContested: (UUID) -> Bool = { _ in false }
     /// The last guard block and BLOCKED: line per session (spec §7.4).
     private(set) var signals: [UUID: SessionSignals] = [:]
-    /// The project's held reservations, from the Observe projection (wired by `SessionStore.useSwarmService`).
-    /// Nil when there is no projection to read (Observe off, or not read yet) — not `[]`: a
-    /// hand-off prompt told "none" would let the new agent skip re-reserving files it needs.
+    /// The project's held file locks (wired by `SessionStore.useSwarmService`). Nil when there is
+    /// nothing to read them from, which is not `[]`: "none" is a fact a hand-off prompt repeats.
     var reservationsLookup: (String) -> [HeldReservation]? = { _ in nil }
     /// Types a blocked task card's reply into a tab, the way a typed prompt goes; returns why it
     /// could not, or nil once it is sent or queued. Wired by `SessionStore.useSwarmService`.

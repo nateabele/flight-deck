@@ -1,3 +1,4 @@
+import IntakeKit
 import XCTest
 @testable import FlightDeck
 
@@ -56,5 +57,67 @@ final class ControlLaunchEnvironmentTests: XCTestCase {
         store.preferences?.preferences.shell.environment[ClaudeStatusLine.userCommandVariable] = "stale"
         let env = store.launchEnvironment(for: session, adapter: ClaudeAdapter(), orphaned: false)
         XCTAssertEqual(env[ClaudeStatusLine.userCommandVariable], "printf project-line")
+    }
+
+    /// The marker makes the commit check fail closed, so it must be in a swarm's tabs, whatever
+    /// relaunches them, and nowhere else.
+    func testOnlyASwarmTabIsMarked() async throws {
+        final class Memory: SessionPersisting {
+            var stored: SessionSnapshot?
+            func load() -> SessionSnapshot? { stored }
+            func save(_ snapshot: SessionSnapshot) { stored = snapshot }
+        }
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent("fd-swarm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        let saved = Memory(), preferences = PreferencesStore(persistence: MemoryPersistence())
+        // Preferences' own account, not nil: an override nothing finds would start the real codex.
+        let account = try XCTUnwrap(preferences.account(for: .codex, project: project.path)?.id)
+        // Typed into the Shell pane, it would mark every tab.
+        preferences.preferences.shell.environment["FLIGHT_DECK_SWARM"] = "1"
+        func store() -> SessionStore {
+            let store = SessionStore(provider: nil, persistence: saved, preferences: preferences)
+            store.transcriptsRootOverride = project
+            store.codexIndexURLOverride = project.appendingPathComponent("session_index.jsonl")
+            var codex = CodexAdapter(rpc: CodexRPC(transport: OneThread()), rolloutExists: { _ in true })
+            codex.sharedSocketPath = "/tmp/codex.sock"
+            for key in [account, nil] { store.overrideAdapter(codex, for: .codex, account: key) }
+            return store
+        }
+        func marker(_ id: UUID, in store: SessionStore) throws -> String? {
+            let session = try XCTUnwrap(store.session(for: id))
+            return store.launchEnvironment(for: session, adapter: ClaudeAdapter(), orphaned: false)["FLIGHT_DECK_SWARM"]
+        }
+        let first = store()
+        let claude = try await first.createSession(agent: .claude, in: project.path, selecting: false, swarmAgent: true).get()
+        let codex = try await first.createSession(agent: .codex, in: project.path, selecting: false, swarmAgent: true).get()
+        preferences.setProjectSettings(project.path, ProjectSettings(flywheelEnabled: true))
+        let agent = await StoreSwarmSpawner.live(store: first).createAgent(
+            task: TaskRef(id: "fx-1", project: project), block: SwarmFixtures.block(model: "opus", agent: .claude), lease: nil)
+        let spawned = try agent.get().id
+        preferences.setProjectSettings(project.path, ProjectSettings())
+        let mine = try await first.createSession(agent: .claude, in: project.path, selecting: false).get()
+        let hand = first.newSession(in: project).id
+        for id in [claude, codex, spawned] { XCTAssertEqual(try marker(id, in: first), "1") }
+        for id in [mine, hand] { XCTAssertNil(try marker(id, in: first)) }
+
+        let second = store()
+        XCTAssertTrue(second.restore())
+        for id in [claude, codex, spawned] { XCTAssertEqual(try marker(id, in: second), "1", "after a relaunch") }
+        for id in [mine, hand] { XCTAssertNil(try marker(id, in: second)) }
+        XCTAssertEqual(saved.stored?.sessions.map(\.swarmAgent), [true, true, true, nil, nil], "written only where it is true")
+
+        second.closeSession(claude)
+        second.reopenLastClosed()
+        XCTAssertEqual(try marker(claude, in: second), "1", "after a reopen")
+    }
+
+    private final class OneThread: CodexTransport {
+        var onLine: ((String) -> Void)?
+        func send(_ line: String) {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = object["id"] as? Int else { return }
+            let thread = object["method"] as? String == "thread/start" ? #""thread":{"id":"\#(UUID().uuidString)","path":"/r/t.jsonl"}"# : ""
+            onLine?(#"{"id":\#(id),"result":{\#(thread)}}"#)
+        }
     }
 }
