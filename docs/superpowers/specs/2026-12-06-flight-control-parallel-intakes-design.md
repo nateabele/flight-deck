@@ -344,8 +344,9 @@ projects that had Flight Control on.
 2. **The first launch of the shipping build edits the git hooks of projects A–E.** It does not wait
    for agents to reach a commit, because that wait may never end. Files are swapped atomically, and
    each changed file is backed up. The maintainer sees a dry run first. It never changes a file git
-   tracks, except to restore A's secret scan, which Agent Mail overwrote. What it cannot do is tried
-   again at each launch. A notification on screen names any project left with no guard or no hooks.
+   tracks, except to restore A's secret scan, which Agent Mail overwrote. Every launch
+   looks at every project that is on, and tries again what it could not do. A notification and a mark on
+   the sidebar show a project with no guard, or whose hooks do not run.
 3. **In project A, git's local `core.hooksPath` points at a Flight Deck folder inside `.git`.** A's
    own hooks folder is tracked, so nothing can be installed there. Every hook passes through to A's
    folder. Task sync stays off in A: its worktrees would each commit a stale task file.
@@ -417,6 +418,14 @@ retry, it is claimed before its agent is woken or cleared.
 **The hook rules.**
 - **A user's own `pre-commit` is never renamed.** It may read its own name, or call itself. Such a
   project gets A's layout (change 3) instead, as does any with `core.hooksPath` set.
+- **A's layout is refused where it could silence a hook:** if a conditional include (`includeIf`) sets
+  `core.hooksPath`, or if it would be the repository's first and the user's login shell sees another
+  value than the app does. Such a project has no commit guard until that is put right.
+- **What the user changes in the hooks afterwards stays changed.** A launch replaces a Flight Deck script
+  only if its text is one that Flight Deck shipped. If its scripts name another hooks folder than git
+  does, it rewrites them only when that folder is surely gone and the right one is known; otherwise it
+  marks the project.
+- **Two launches in a row that die at this work stop it,** until the user lets it try again.
 - **A project with A's layout needs no task sync** to count as set up.
 - **Hook backups never copy `.git/config`,** which can hold a password. They record only what
   `core.hooksPath` was.
@@ -505,9 +514,9 @@ Flight Deck's peer messaging (`2026-10-21-peer-messaging-design.md`), threaded b
 **Contested.** `HeldReservation` and `Contest` are fed from the lock table and from edit-watch
 denials, not from `am` reads or guard text. The Observe drawer and the row relation are unchanged.
 
-**Cutover: once per Mac, on the first launch of the build that ships it.** (Changes 2 and 3 replace
-steps 1 to 3: Flight Deck edits the hooks itself, never runs `am`, waits for no agent, and leaves
-`.agent-mail.yaml` in place.) There is no dual path.
+**Cutover: once per Mac, on the first launch of the build that ships it.** (Changes 2 and 3 and the hook
+rules replace steps 1 to 3: Flight Deck edits the hooks itself, never runs `am`, waits for no agent,
+leaves `.agent-mail.yaml` in place, and looks again at each later launch.) There is no dual path.
 The app that ships the lock table no longer contains any `am` code, so every Flight Control project
 is migrated in that one launch. The launch runs these steps for each project with Flight Control
 enabled, recording progress so an interrupted run resumes:

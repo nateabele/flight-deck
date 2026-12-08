@@ -4172,7 +4172,8 @@ only writer and answers from memory. `LockStore` saves one JSON file per project
   way, for at most 1 s. Always `git --no-optional-locks`, so it never takes `index.lock` from an agent.
 - A commit does not free a lock added by hand. When git cannot be read, nothing is freed. If the read of
   several files fails, each is read alone, so that one bad file keeps only its own lock.
-- `CheckoutGit` runs git with the login shell's PATH, because `git status` may have to run a file's Git LFS filter.
+- `CheckoutGit` runs git with the login shell's PATH, because `git status` may have to run a file's Git
+  LFS filter.
 - A hand-off carries the locks to the new agent. Stopping a swarm keeps them. An agent reused for a new
   task first loses whatever it still holds.
 - Re-entrancy: after any `await`, `LockService` reads the claim, the table and the blockers again, and
@@ -4197,8 +4198,9 @@ Held: the edit is refused.
   `EditHook.deny` writes it. Change one without the other and the hook silently stops refusing.
 - `LockText` is what a refused agent reads: who holds the file, and four ways forward. None is a way
   around. The holder is asked with `flightdeck peer send '<its session id>'`, because its tab need not be
-  titled with its name; a holder whose tab is closed is only waited for. The path is given as `:/path`, from the top of the checkout, because the agent may be in a subfolder.
-- `lock wait` polls every 2 s for 90 s by default (at most 540). It exits 3 when the wait would never
+  titled with its name; a holder whose tab is closed is only waited for. The path is given as `:/path`,
+  from the top of the checkout, because the agent may be in a subfolder.
+- `lock wait` polls every 2 s for 90 s by default (1 to 540). It exits 3 when the wait would never
   end, because the holder is waiting on the caller (`LockWaits`).
 - A refused edit, commit or `lock wait` marks the agent's row Contested while the lock that stopped it
   stays. The mark also goes when the agent locks any file, may commit the refused one, changes task, or
@@ -4265,20 +4267,64 @@ a `refusal`, which `apply` throws.
 | Dispatched | Everywhere else | `core.hooksPath` points at `.git/flight-deck-hooks`, whose scripts pass every hook through to the repository's own folder, with the guard first at pre-commit. `original` there keeps the old value for Remove |
 
 - A user's own `pre-commit` is never renamed: it may read its own name, or run `.orig` itself.
+- A dispatcher is written for every standard client hook, and for any other executable in the folder
+  whose name has no dot.
 - The task sync hook goes in only in place. A dispatched project is set up without it.
 - A changed file is copied first: to `.git/flight-deck-hooks-backup` by Enable, Set Up and Remove. No
   copy is made of `.git/config`, which can hold a password; only what `core.hooksPath` was is recorded.
-- Worktrees share hooks, so `HookTurns` lets one change at a time into a repository, and Remove keeps
-  hooks that another project still uses.
+- Worktrees share hooks, so `HookTurns` lets one change at a time into a repository, the cutover's
+  included, and Remove keeps hooks that another project still uses.
 
-**The cutover** (`HookCutover`) moves each enabled project from Agent Mail's hooks to these, once, at
-the first launch of a Release build. It never runs `am`. The one tracked file it changes is a hook
-that is exactly Agent Mail's runner, which it restores from git. `flightdeck lock cutover --dry-run`
-prints the plan and changes nothing. Its record, report and backups are in `am-cutover/` in the state folder.
-- What it could not do is tried again at each launch. Each launch also repairs an enabled project
-  whose hooks path no longer names its own folder, such as a repository that was moved.
-- A project left with no guard, or with no hooks running, is named in a notification on screen.
-- `defaults write dev.flightdeck.FlightDeck FlightDeckHookCutover -bool NO` stops it running.
+**Nothing is installed where that could silence a hook.** The plan is refused, with the reason, if:
+- a script that runs today would not run afterwards. `CutoverPlan` works that out from the files, apart
+  from the planner; or
+- the project would be dispatched, and a config file that git reads only on a condition (`includeIf`)
+  sets `core.hooksPath`, or cannot be read for certain. Flight Deck's would replace it everywhere; or
+- this would be the repository's first `core.hooksPath`, and the user's login shell sees another value
+  than the app does, or does not answer in 5 s (`HooksPathQuestion`).
+
+**What the user changes later stays changed.** Installing writes `.git/flight-deck-installed`. Where that
+file is, a launch does only upkeep (`HookMode.upkeep`), and does not put back what was deleted, edited or
+turned off. Turning Flight Control off and on installs again. Upkeep:
+- takes out Agent Mail's hooks, if an older Flight Deck put them back;
+- replaces a script of Flight Deck's whose text is one that it shipped (`ShippedScripts`, by digest). An
+  edited one is left, and reported once. **When a script's text changes, add its digest. Never remove one**;
+- mends Flight Deck's own paths after the repository is moved or copied. If its scripts name another
+  hooks folder than git does now, it rewrites them only when that folder is surely gone and the right one
+  is known. Otherwise it changes nothing there and marks the project, because git's config may have been
+  misread, and a secret scan that runs must go on running.
+
+**The cutover** (`HookCutover`) moves each enabled project from Agent Mail's hooks to these. It runs 30 s
+after every launch of a Release build, and looks at every project that is on: one not done yet is done,
+and one that is gets upkeep. Debug builds, tests, reset launches and a launch with another state folder
+never run it.
+- It never runs `am`. The one tracked file it changes is a hook that is exactly Agent Mail's runner, which
+  it restores from git.
+- **Files,** in `am-cutover/` in the state folder: `state.json` (what is done), `backup/<n>/`, and
+  `report.txt`, which says what is about to change before anything does, and then how it went. What could
+  not be done is reported, and tried again at the next launch.
+- **On screen.** A project gets an orange triangle on its sidebar row, with the reason, while git runs no
+  hooks there, does not run the project's own, or may run them from the wrong folder, or while commits
+  are not guarded. Each problem is also shown once as a notification, when Flight Deck is not in front.
+  A marked project is looked at again every 30 s for 10 minutes, then every 5, and when the app comes to
+  the front.
+- **The brake.** If two launches in a row die while at this work, later ones leave all hooks alone and say
+  so, until `am-cutover/attempts` is deleted. Quitting does not count.
+- **The off switch:** `defaults write dev.flightdeck.FlightDeck FlightDeckHookCutover -bool NO`.
+- **The notice.** Agents that hold a task at the first move are told once to stop using Agent Mail. One
+  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch.
+
+**The dry run,** `flightdeck lock cutover --dry-run [PATH…]`, changes nothing and needs no app. It reads
+git's config as the app will. Before the first launch on the Mac with projects A to E, run it with the CLI
+of the very build that will launch. If any check fails, use the off switch first:
+1. A shows `restore … from git`, and the secret scan under "Keeps running".
+2. C shows Git LFS under "Keeps running".
+3. B to E have no `set core.hooksPath` line.
+4. No project shows a WARNING, "Will NOT be changed", or `leave …/50-agent-mail.py`.
+5. The output is the same under `env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin`.
+
+During that launch a commit or push may be refused once. Trying again works. The output names private
+projects, so keep it out of the repository.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 

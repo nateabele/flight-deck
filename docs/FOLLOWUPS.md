@@ -5250,15 +5250,17 @@ A to E are the five projects that had Flight Control on. Left:
   - Grok: the key that names the file (`toolInput.file_path` is a guess).
   - Claude: whether `/reload-plugins` loads a new hook group. If not, tabs already open get locks at their next restart.
 - **In A, other tools act on Flight Deck's hooks folder.** `core.hooksPath` points at `.git/flight-deck-hooks`. A tool
-  that resets it turns the guard off, though A's own hooks may still run. A tool that installs hooks into it
-  (`git lfs install`) can overwrite a pass-through script, and then A's own hook of that name stops. Flight Deck
-  reports the second when it next plans A's hooks, but does not repair it.
+  that resets it turns the guard off, though A's own hooks may still run. The next launch marks A, but leaves it so:
+  turning Flight Control off and on puts the guard back. A tool that installs hooks into that folder
+  (`git lfs install`) can overwrite a pass-through script, and then A's own hook of that name stops. For `pre-commit`
+  the next launch marks A. For any other hook only the dry run shows it, under "Left alone".
 - **Dispatched projects have no task sync** (A, and any with its own `pre-commit` or `core.hooksPath`). Committing
   there does not also commit the task file.
 - **A subfolder project's task sync hook does nothing.** Git runs it at the top of the repository, and it exits when
   `.beads` is not there.
-- **A moved repository with an absolute hooks path inside its old folder, like A's, is reported at launch, not
-  repaired.** Until someone fixes `core.hooksPath`, none of its hooks run.
+- **Some moved repositories are marked at launch, not repaired:** one whose own hooks path was absolute and inside
+  its old folder, like A's, and one that was alone in its old parent folder. Until someone fixes `core.hooksPath`,
+  none of A's hooks would run.
 - **What the cutover leaves, to remove by hand:**
   - the `am` program and its data, once for the whole Mac;
   - each project's `.agent-mail.yaml` (git tracks it in B and D);
@@ -5280,12 +5282,16 @@ A to E are the five projects that had Flight Control on. Left:
   - `TaskActuals` counts a returned task as running until its next claim.
 - **Locks:**
   - With nobody waiting, a committed file can take about 40 s to free (two sweeps).
-  - Two projects in one repository have separate tables, so their agents do not block each other.
+  - Two Flight Control projects in one checkout (a folder, and one inside it) have separate tables, so an agent in
+    each can lock the same file.
+  - A sleeping or exited Claude tab that holds a lock cannot be asked: it has no inbox, so the command in the refusal
+    fails. `lock wait` still works.
+  - A very large commit has its paths matched against the locks on the main actor.
+  - In a checkout git cannot read at all, each sweep runs git once for every held file, for at most 10 s in all.
   - `lock add <folder>` locks only that name, not the files in it; use `'<folder>/**'`.
   - A file with `*` or `?` in its name, or a `:` before any `/`, is not freed by its commit, only with its task or tab.
   - Every `lock wait` poll runs its own `git status`, and caller-named paths are resolved on the main actor. Neither
     cost is measured.
-  - The app finds git on its own PATH, not the login shell's.
   - A refused edit suggests `lock wait` even to an agent that lost its task, which is then refused that too.
   - If the swarm cannot record a hand-off (the new agent has no name), the old agent still counts as holding the
     task, and can take the locks back.
@@ -5303,9 +5309,16 @@ A to E are the five projects that had Flight Control on. Left:
   - An agent that says BLOCKED: on a prerequisite its intake owns but did not create (one not in the release's
     `idMap`) does not make the intake read Blocked.
 - **Cutover:**
-  - Two checkouts of one repository with a relative hooks path can be recorded as done too early. A's is absolute.
+  - Not yet seen running: the launch work itself (Release only), its notification, and the sidebar triangle.
+  - A problem that begins while the app runs is marked only at the next launch.
+  - A launch ended by SIGTERM counts as a crash for the brake.
+  - A `GIT_CONFIG_GLOBAL` set only in `.zshrc` or `.bashrc` is not seen: the login shell that is asked does not read
+    them. A `core.hooksPath` set through it could be replaced.
+  - A `pre-commit` script of Flight Deck's that was edited counts as guarded, because what it runs is not known.
+  - Two checkouts of one repository with a relative hooks path: the second can wait for the next launch.
   - A hook that only mentions gitleaks is called a secret scan in the dry run.
-  - A `state.json` that cannot be read stops the launch repair too.
+  - A `state.json` that cannot be read stops every check.
+  - Just after a restart a swarm is paused. An agent not told of the move for that reason is told only at the next launch.
 - **Agent names and notices:**
   - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
   - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
