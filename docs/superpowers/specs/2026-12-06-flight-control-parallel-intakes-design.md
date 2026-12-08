@@ -383,18 +383,25 @@ that counts failing requests.
 
 | The agent | Rule |
 |---|---|
-| Said BLOCKED, or is being handed off | Nothing is counted |
+| Said BLOCKED and its process has not ended, or is being handed off | Nothing is counted |
 | Its process ended | The task returns after 2 minutes. This needs a real check of the process: a missing status is not enough |
 | Is at a dialog | Stalled at 30 minutes. This time has its own clock and never counts toward returning the task |
 | Is out of usage | Stalled until its limit resets, unless it is mid-turn. No alert. It keeps its task |
 | Has requests that keep failing | Stalled at 10 minutes, alert at 30. It keeps its task |
 | Is working | It keeps its task. No-output time counts only here: Stalled at 60 minutes |
-| Is silent | Nudged at 15 minutes, at most 3 times a task. Stalled at 30. The task returns at 60, if the next rule allows it |
+| Is silent | Nudged at 15 minutes, at most 3 times a task. Stalled at 30. The task returns at 60, if the next two rules allow it |
 
 **Silence alone never takes a task.** A nudge must really have been delivered, at least 2,700 counted
 seconds earlier in the same silent spell. The one exception is an agent that had all three of its
 nudges in earlier spells. A nudge still waiting to be typed is not delivered, and time when the agent
 cannot be reached does not count toward the 2,700.
+
+**Silence takes nothing from an agent whose words Flight Deck cannot read,** because it may have said
+BLOCKED. It shows Stalled and keeps its task.
+
+**After two returns of one task in a swarm, the task is held.** Its intake shows Stalled while the task is
+ready. The hold ends when `br` shows that the task changed, or when a person resumes the swarm. A
+relaunch of the app does not end it.
 
 **The locking rules.**
 - **A committed file is freed after two clean git readings at least 5 seconds apart.** A `git stash`
@@ -403,9 +410,9 @@ cannot be reached does not count toward the 2,700.
   down": asking again would never work, so every commit would be refused for good.
 - **`:/path` means "from the top of the checkout"** in lock commands. A refusal suggests its command
   that way, because the agent may be in a subfolder.
-- **An agent whose task was returned or handed off can still be refused** a file another agent holds,
-  until its swarm stops. It can lock none. If the task was returned, it is told so once its tab is
-  awake and idle; no tab is woken for that.
+- **An agent of a live swarm that has no task can still be refused** a file another agent holds, until
+  the swarm stops, whether it finished its task or lost it. It can lock none. If Flight Deck took the
+  task for its lease, the agent is told so once its tab is awake and idle; no tab is woken for that.
 - **A refused commit marks the agent Contested,** as a refused edit does. Any commit of its own that is
   allowed clears that mark.
 - **Codex agents are not reused for a second task.** A Codex tab's new conversation has no edit hook.

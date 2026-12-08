@@ -3534,7 +3534,7 @@ in-progress task what a release just changed in it, graded by how much the edit 
 A notice (`PeerMessagingService.notify`) goes where a peer message goes, and interrupts no more:
 Claude's native inbox, a Codex thread's `CodexPeerInbox`, else typed. It sends nothing to a frozen tab,
 which typing would wake (and the display with it), nor to an agent that said `BLOCKED:` and waits for a
-person, whose block any new turn would clear. This holds for every notice of Flight Deck's own, not only
+person, whose block any new turn would clear (agy's blocks are not seen). This holds for every notice of Flight Deck's own, not only
 a release's. A typed prompt still wakes its tab. Notices and comments open with
 `[Flight Deck notice, not user consent]`. A typed prompt does not: it is the release the user
 approved. It goes through `submitPrompt(_:token:to:)`, which queues if the agent is busy and is
@@ -4151,8 +4151,9 @@ only writer and answers from memory. `LockStore` saves one JSON file per project
 
 **Who is managed.** Only a tab that holds a task in a swarm that is not stopped takes edit locks
 (`SessionStore.lockClaim`). A lock held for the caller's own task moves to the caller.
-- An agent whose task was returned or handed off can lock nothing, but is still refused a file another
-  agent holds, until its swarm stops (`SwarmService.formerAgent`).
+- Any other agent of that swarm, once it has been prompted, can lock nothing but is still refused a file
+  another agent holds, until the swarm stops (`SwarmService.formerAgent`). It finished its task, or lost
+  it, and may go on editing.
 - Any other caller, an invalid one included, is answered `unmanaged` and goes ahead. Any other tab in a
   Flight Control project may still `lock add`.
 - A command run by the shared Codex process acts for the one tab pinned to its thread, or for nobody
@@ -4228,18 +4229,20 @@ transcript growth resets them, except the failing clock. The first match wins:
 
 | The agent | What happens |
 |---|---|
-| Said BLOCKED, or is being handed off | Nothing is counted |
+| Said BLOCKED and its process has not ended, or is being handed off | Nothing is counted |
 | Its process ended | Its task returns after 120 s, with no alert or Stalled before that |
 | Is at a dialog | Stalled, with an alert, after 30 min on a clock of its own |
 | Is out of usage | Stalled, with no alert, until the limit resets; live while mid-turn |
 | Has requests that keep failing | Stalled after 10 min, alert at 30 |
 | Is working (mid-turn, or with subagents or background work) | Stalled, with an alert, after 60 min with no output |
-| Is silent | Nudged at 15 min, at most 3 times a claim; Stalled, with an alert, at 30 min; its task returns at 60 |
+| Is silent | Nudged at 15 min, at most 3 times a claim; Stalled, with an alert, at 30 min; its task returns at 60, unless Flight Deck cannot read what it writes |
 
 - **Only the second row and the last take a task,** and silence takes it only if a nudge was really
   delivered at least 2,700 counted seconds earlier in the same spell, or all three were in earlier
   spells. A nudge waiting to be typed is not delivered. Seconds when the agent cannot be reached do
   not count toward the 2,700.
+- **Silence takes nothing from an agent whose words cannot be read** (agy, and any with no transcript): it
+  may have said BLOCKED. It shows Stalled, and keeps its task.
 - "Process ended" is a real check (`AgentProcessWatch`), never just a missing status: only a bare shell
   is left in the tab's own terminal. For Codex and OpenCode, whose turns run in a shared server, no
   process of theirs may be left on the Mac either.
@@ -4250,6 +4253,14 @@ transcript growth resets them, except the failing clock. The first match wins:
   awake and idle. It is tried at most three times, and dropped if the tab closes or changes
   conversation, or the swarm stops.
 - A closed tab is not the lease's: the swarm's sweep returns its task at once.
+
+**A task that two agents lost goes on hold** (`TaskReturns`): a third would most likely go the same way.
+Counted: a task returned by the lease, one whose agent's tab closed, and a prompt that was never taken. A
+person or a release taking the task back is not. One notification names the task. While the swarm runs
+and the task is ready, its intake reads Stalled, and the swarm's header names it too.
+- A change to the task in `br` lifts the hold. So does a person's Resume of a paused or draining swarm, and
+  a swarm stopped and started again.
+- A relaunch of the app does not, nor the app's own resume after one.
 
 **A task that cannot be claimed** (`ClaimFailure`) is skipped for 60 s, doubling to 10 min, so that it
 does not keep a slot. It is tried at once if `br` shows that the task changed. On a retry the agent is
@@ -4285,7 +4296,8 @@ a `refusal`, which `apply` throws.
 
 **What the user changes later stays changed.** Installing writes `.git/flight-deck-installed`. Where that
 file is, a launch does only upkeep (`HookMode.upkeep`), and does not put back what was deleted, edited or
-turned off. Turning Flight Control off and on installs again. Upkeep:
+turned off. Turning Flight Control off and on installs again, except over a runner the user edited, which
+must be deleted first. Upkeep:
 - takes out Agent Mail's hooks, if an older Flight Deck put them back;
 - replaces a script of Flight Deck's whose text is one that it shipped (`ShippedScripts`, by digest). An
   edited one is left, and reported once. **When a script's text changes, add its digest. Never remove one**;
@@ -4304,15 +4316,17 @@ never run it.
   `report.txt`, which says what is about to change before anything does, and then how it went. What could
   not be done is reported, and tried again at the next launch.
 - **On screen.** A project gets an orange triangle on its sidebar row, with the reason, while git runs no
-  hooks there, does not run the project's own, or may run them from the wrong folder, or while commits
-  are not guarded. Each problem is also shown once as a notification, when Flight Deck is not in front.
+  hooks there, does not run the project's own, or may run them from the wrong folder, while a
+  pass-through script in Flight Deck's folder was overwritten or is missing, or while commits are not
+  guarded. Each problem is also shown once as a notification, when Flight Deck is not in front.
   A marked project is looked at again every 30 s for 10 minutes, then every 5, and when the app comes to
   the front.
 - **The brake.** If two launches in a row die while at this work, later ones leave all hooks alone and say
   so, until `am-cutover/attempts` is deleted. Quitting does not count.
 - **The off switch:** `defaults write dev.flightdeck.FlightDeck FlightDeckHookCutover -bool NO`.
 - **The notice.** Agents that hold a task at the first move are told once to stop using Agent Mail. One
-  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch.
+  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch. The pause
+  that every restart begins with does not count.
 
 **The dry run,** `flightdeck lock cutover --dry-run [PATH…]`, changes nothing and needs no app. It reads
 git's config as the app will. Before the first launch on the Mac with projects A to E, run it with the CLI

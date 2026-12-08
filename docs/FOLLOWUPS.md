@@ -5252,8 +5252,8 @@ A to E are the five projects that had Flight Control on. Left:
 - **In A, other tools act on Flight Deck's hooks folder.** `core.hooksPath` points at `.git/flight-deck-hooks`. A tool
   that resets it turns the guard off, though A's own hooks may still run. The next launch marks A, but leaves it so:
   turning Flight Control off and on puts the guard back. A tool that installs hooks into that folder
-  (`git lfs install`) can overwrite a pass-through script, and then A's own hook of that name stops. For `pre-commit`
-  the next launch marks A. For any other hook only the dry run shows it, under "Left alone".
+  (`git lfs install`) can overwrite a pass-through script, and then A's own hook of that name stops. The next launch
+  marks A for that too, and does not repair it.
 - **Dispatched projects have no task sync** (A, and any with its own `pre-commit` or `core.hooksPath`). Committing
   there does not also commit the task file.
 - **A subfolder project's task sync hook does nothing.** Git runs it at the top of the repository, and it exits when
@@ -5272,7 +5272,10 @@ A to E are the five projects that had Flight Control on. Left:
   - Flight Deck's backups, in `am-cutover/backup` in its state folder.
 - **`hostd` needs a release.** FleetKit changed, and the Linux host builds it (HANDOFF.md, "Releasing the Linux host").
 - **Leases:**
-  - Nothing limits how often one task is returned and claimed again.
+  - A hold (a task that two agents lost) can be lifted early. Any write to the task counts as a change: a re-estimate,
+    a later release's comment, or a comment by the agent that lost it.
+  - agy's `BLOCKED:` lines are not read: there is no real agy transcript here to test that by. So a blocked agy agent
+    shows no card, can be sent a notice, and reads Stalled after 30 silent minutes. It keeps its task.
   - No screen says why an agent is Stalled.
   - The two-minute "process ended" rule rarely fires for Codex and OpenCode: any process of theirs on the Mac blocks
     it. A dead agent of any kind is missed if its shell still runs something. Either shows Stalled instead.
@@ -5292,7 +5295,7 @@ A to E are the five projects that had Flight Control on. Left:
   - A file with `*` or `?` in its name, or a `:` before any `/`, is not freed by its commit, only with its task or tab.
   - Every `lock wait` poll runs its own `git status`, and caller-named paths are resolved on the main actor. Neither
     cost is measured.
-  - A refused edit suggests `lock wait` even to an agent that lost its task, which is then refused that too.
+  - A refused edit suggests `lock wait` even to an agent with no task, which is then refused that too.
   - If the swarm cannot record a hand-off (the new agent has no name), the old agent still counts as holding the
     task, and can take the locks back.
   - An agent shown waiting because it said BLOCKED: can stay so until the next lock or `br` change.
@@ -5300,7 +5303,8 @@ A to E are the five projects that had Flight Control on. Left:
   - A swarm can go one agent over its cap while a replaced agent's successor waits for a free account in another pool.
   - A swarm stopped while it resets an agent that has just claimed, with the app quit before that ends (30 s at
     most), keeps the claim. Stopping during a prompt does the same today.
-  - While every slot is busy the swarm does not read `br ready`, so a claim failure that is over still shows as waiting.
+  - While every slot is busy, and no task is on hold, the swarm does not read `br ready`. A claim failure that is over
+    still shows as waiting.
   - A tab the swarm opened but never prompted is reused with no reset. A peer message or a person may have used it.
   - `br` has no time limit. One that hangs stops its swarm's ticks.
 - **Status:**
@@ -5318,7 +5322,8 @@ A to E are the five projects that had Flight Control on. Left:
   - Two checkouts of one repository with a relative hooks path: the second can wait for the next launch.
   - A hook that only mentions gitleaks is called a secret scan in the dry run.
   - A `state.json` that cannot be read stops every check.
-  - Just after a restart a swarm is paused. An agent not told of the move for that reason is told only at the next launch.
+  - With no `.beads` in a checkout, Remove Flight Control is not offered, although the hooks remain. They do no harm:
+    the guard does nothing while Flight Control is off.
 - **Agent names and notices:**
   - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
   - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
