@@ -35,6 +35,10 @@ final class FileViewerModel {
     /// Markdown: the blocks safe to draw — the last split block is held back until the file's
     /// end arrives, because the chunk boundary may fall inside it (half a fence, half a table).
     private(set) var blocks: [PlanBlocks.Block] = []
+    /// Markdown: what the lazy stack draws, one row per piece: each block's segments, with a long
+    /// table cut into `tablePieces`. Made here once per chunk, not in the view's body, which runs
+    /// on every change to this model.
+    private(set) var pieces: [Piece] = []
     /// Text: the file in `linesPerGroup`-line runs, so a long file is many small views a lazy
     /// stack can recycle rather than one `Text` the size of the file.
     private(set) var groups: [String] = []
@@ -56,6 +60,21 @@ final class FileViewerModel {
     var htmlURL: URL? { resolvedPath.flatMap { htmlHandler?.url(for: $0) } }
 
     nonisolated static let linesPerGroup = 40
+    /// The most rows, and bytes of rows, in one piece of a long table. A table is laid out whole,
+    /// every cell measured, on the main thread: a 400 KB one in a single piece held the phone
+    /// for seconds when it arrived (2026-12-09). In pieces this size the lazy stack lays out only
+    /// those on screen.
+    nonisolated static let tableRowsPerPiece = 12
+    nonisolated static let tableBytesPerPiece = 8_192
+
+    /// One row of a markdown file's lazy stack.
+    struct Piece: Equatable {
+        let id: Int
+        /// The first piece of its block: block spacing above it, rather than segment spacing.
+        let startsBlock: Bool
+        let segment: TimelineSegment
+    }
+
     /// The most text the phone keeps. Generous for anything a person reads on a phone, and a
     /// bound on what one screen can cost.
     static let maxBuffered: Int64 = 16 * 1_048_576
@@ -196,6 +215,7 @@ final class FileViewerModel {
             text = (text + piece).replacingOccurrences(of: "\r\n", with: "\n")
             let split = PlanBlocks.split(Self.fencingFrontMatter(text)).blocks
             blocks = final ? split : Array(split.dropLast())
+            pieces = Self.pieces(of: blocks)
         case .text:
             var lines = (partialLine + piece).replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             partialLine = final ? "" : (lines.popLast() ?? "")
@@ -255,6 +275,51 @@ final class FileViewerModel {
         let cut = utf8.index(utf8.startIndex, offsetBy: limit)
         guard let newline = utf8[..<cut].lastIndex(of: UInt8(ascii: "\n")) else { return "" }
         return String(text[..<newline])
+    }
+
+    static func pieces(of blocks: [PlanBlocks.Block]) -> [Piece] {
+        var pieces: [Piece] = []
+        for block in blocks {
+            var first = true
+            for segment in PlanReaderStyle.segments(of: block.text) {
+                let parts: [TimelineSegment]
+                if case .richBlock(let text) = segment {
+                    parts = tablePieces(text, maxRows: tableRowsPerPiece, maxBytes: tableBytesPerPiece).map(TimelineSegment.richBlock)
+                } else {
+                    parts = [segment]
+                }
+                for part in parts {
+                    pieces.append(Piece(id: pieces.count, startsBlock: first, segment: part))
+                    first = false
+                }
+            }
+        }
+        return pieces
+    }
+
+    /// A pipe table longer than `maxRows` rows or `maxBytes` bytes of rows, as consecutive
+    /// tables that each repeat its header and delimiter rows; anything else, whole. A row larger
+    /// than `maxBytes` is a piece of its own, never cut.
+    nonisolated static func tablePieces(_ text: String, maxRows: Int, maxBytes: Int) -> [String] {
+        guard text.utf8.count > maxBytes || text.utf8.lazy.filter({ $0 == 10 }).count > maxRows + 1,
+              PipeTable.parse(text) != nil
+        else { return [text] }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let head = lines[0] + "\n" + lines[1]
+        var pieces: [String] = []
+        var rows: [Substring] = []
+        var bytes = 0
+        for row in lines.dropFirst(2) {
+            if !rows.isEmpty, rows.count >= maxRows || bytes + row.utf8.count > maxBytes {
+                pieces.append(([head] + rows).joined(separator: "\n"))
+                rows = []
+                bytes = 0
+            }
+            rows.append(row)
+            bytes += row.utf8.count + 1
+        }
+        if !rows.isEmpty || pieces.isEmpty { pieces.append(([head] + rows).joined(separator: "\n")) }
+        return pieces
     }
 
     /// YAML front matter (a skill's, a post's) as a fenced block. Left alone, its closing
