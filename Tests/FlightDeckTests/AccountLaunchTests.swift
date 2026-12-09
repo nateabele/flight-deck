@@ -771,6 +771,82 @@ final class AccountLaunchTests: XCTestCase {
                        "and a quiet beat still runs it: the beat is the retry tick")
     }
 
+    // MARK: - Two accounts claiming one pid
+
+    /// A tab whose agent is running must keep its status when another account's registry holds
+    /// a file a crashed `claude` left under the same, since recycled, pid.
+    ///
+    /// It lost it (2026-12-08, "On-Prem"): the merge kept whichever row came last out of an
+    /// unordered dictionary, so the dead session's row replaced the live one's, the tab read as
+    /// having no agent, and the phone refused to send to it. Both directions, because dictionary
+    /// order makes either one alone a coin toss.
+    func testAnotherAccountsLeakedFileDoesNotHideALiveAgent() throws {
+        for staleFirst in [true, false] {
+            let (store, tab) = try storeWithTwoRowsOnOnePID(staleFirst: staleFirst)
+            store.startStatusWatching()
+            store.watchClock.fire()
+            XCTAssertEqual(store.status(for: tab)?.activity, .busy, "staleFirst: \(staleFirst)")
+        }
+    }
+
+    /// The same with the start-time check blind, which it is whenever liveness is faked or the
+    /// kernel will not say: the newer process still wins.
+    func testTheNewestOfTwoRowsOnOnePIDWinsTheMerge() throws {
+        for staleFirst in [true, false] {
+            let (store, tab) = try storeWithTwoRowsOnOnePID(staleFirst: staleFirst)
+            store.statusIsAlive = { _ in true }
+            store.startStatusWatching()
+            store.watchClock.fire()
+            XCTAssertEqual(store.status(for: tab)?.activity, .busy, "staleFirst: \(staleFirst)")
+        }
+    }
+
+    /// Two accounts with one tab each, and a status file in both homes for THIS process's pid:
+    /// a genuine one for the returned tab, and one from a week before this process started.
+    private func storeWithTwoRowsOnOnePID(staleFirst: Bool) throws -> (SessionStore, UUID) {
+        // Fixed ids, so both directions hash the two accounts into the same order.
+        let accounts = [
+            AgentAccount(id: UUID(uuidString: "1895D9AC-71D1-4C9C-8439-ACCA0672E971")!,
+                         agent: .claude, displayName: "a", home: home("pid-a")),
+            AgentAccount(id: UUID(uuidString: "2FB0C4F6-5C38-4B52-9A0E-0E3A4C1D7B10")!,
+                         agent: .claude, displayName: "b", home: home("pid-b")),
+        ]
+        let stale = accounts[staleFirst ? 0 : 1], live = accounts[staleFirst ? 1 : 0]
+        let tab = UUID(), conversation = UUID()
+        let now = Date().timeIntervalSince1970 * 1000
+
+        func write(_ session: UUID, _ status: String, startedAt: Double, in account: AgentAccount) throws {
+            let root = account.home.appendingPathComponent("sessions", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: [
+                "pid": Int(getpid()), "sessionId": session.uuidString.lowercased(),
+                "status": status, "startedAt": startedAt, "cwd": projectURL.path,
+                "procStart": "start-\(startedAt)",
+            ] as [String: Any]).write(to: root.appendingPathComponent("\(getpid()).json"))
+        }
+        try write(UUID(), "idle", startedAt: now - 7 * 24 * 3600 * 1000, in: stale)
+        try write(conversation, "busy", startedAt: now, in: live)
+
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.preferences.accounts = accounts
+        let persistence = StubPersistence()
+        persistence.stored = SessionSnapshot(
+            sessions: [
+                .init(id: tab, title: "live", workingDirectory: projectURL.path,
+                      pinnedConversationID: conversation, accountID: live.id),
+                .init(id: UUID(), title: "other", workingDirectory: projectURL.path,
+                      pinnedConversationID: UUID(), accountID: stale.id),
+            ],
+            sessionCounter: 2
+        )
+        let store = makeStore(preferences, persistence: persistence)
+        // Each account's own home, which is under this suite's temp directory: the override
+        // would put both accounts on one registry, where one pid can only have one file.
+        store.statusRootOverride = nil
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        return (store, tab)
+    }
+
     // MARK: - Removing an account out from under a live tab
 
     /// The invariant the tombstone exists for, driven through `SessionStore` rather than

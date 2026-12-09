@@ -29,13 +29,18 @@ final class SessionStatusWatcherTests: XCTestCase {
             .write(to: dir.appendingPathComponent("\(pid).json"))
     }
 
-    /// Every process is alive unless a test says otherwise.
+    /// Every process is alive, and started at an unknown time, unless a test says otherwise.
+    /// The pids here are made up, and some name real processes on the machine running the suite.
     private func watcher(
         alive: @escaping (pid_t) -> Bool = { _ in true },
+        startTime: @escaping (pid_t) -> UInt64? = { _ in nil },
         onChange: @escaping ([pid_t: ClaudeStatusFile.Entry]) -> Void
     ) -> SessionStatusWatcher {
-        SessionStatusWatcher(root: dir, isAlive: alive, onChange: onChange)
+        SessionStatusWatcher(root: dir, isAlive: alive, startTime: startTime, onChange: onChange)
     }
+
+    /// Microseconds since the epoch, `ProcessTree.startTime`'s unit, from a file's milliseconds.
+    private func micros(_ milliseconds: Double) -> UInt64 { UInt64(milliseconds * 1000) }
 
     func testMapsFileToSessionID() throws {
         let sid = UUID()
@@ -143,5 +148,62 @@ final class SessionStatusWatcherTests: XCTestCase {
         XCTAssertEqual(reported.count, 2)
         XCTAssertEqual(reported[100]?.activity, .busy)
         XCTAssertEqual(reported[200]?.activity, .waiting)
+    }
+
+    /// A crash leaks its file, and macOS later hands the pid to somebody else. The pid is alive,
+    /// but the process that wrote the file is not.
+    func testSkipsAFileLeftByAnEarlierHolderOfItsPID() throws {
+        let written = 1_795_960_799_496.0
+        try write(pid: 100, sid: UUID(), status: "idle", startedAt: written)
+
+        var seen: [pid_t: ClaudeStatusFile.Entry] = [:]
+        let week = 7 * 24 * 3600 * 1000.0
+        let w = watcher(startTime: { _ in self.micros(written + week) }) { seen = $0 }
+        w.drain()
+        XCTAssertTrue(seen.isEmpty, "the process now on this pid started after the file was written")
+
+        w.drain()
+        XCTAssertTrue(seen.isEmpty, "and an unchanged file stays skipped when it is served from cache")
+    }
+
+    /// `claude` writes its file some seconds into its boot, so a genuine row always starts after
+    /// its process does.
+    func testKeepsAFileWrittenByTheProcessHoldingItsPID() throws {
+        let written = 1_795_960_799_496.0
+        try write(pid: 100, sid: UUID(), status: "busy", startedAt: written)
+
+        var seen: [pid_t: ClaudeStatusFile.Entry] = [:]
+        watcher(startTime: { _ in self.micros(written - 18_000) }) { seen = $0 }.drain()
+
+        XCTAssertEqual(seen[100]?.activity, .busy)
+    }
+
+    /// A clock stepped back during boot must not hide a live agent.
+    func testToleratesASmallClockStep() throws {
+        let written = 1_795_960_799_496.0
+        try write(pid: 100, sid: UUID(), status: "busy", startedAt: written)
+
+        var seen: [pid_t: ClaudeStatusFile.Entry] = [:]
+        watcher(startTime: { _ in self.micros(written + 5_000) }) { seen = $0 }.drain()
+
+        XCTAssertEqual(seen[100]?.activity, .busy)
+    }
+
+    /// The process that inherited the pid is a `claude` on the same account, so it overwrites
+    /// the leaked file with its own.
+    func testAFileRewrittenByThePIDsNewHolderIsReported() throws {
+        let leaked = 1_795_960_799_496.0
+        let started = leaked + 7 * 24 * 3600 * 1000
+        let mine = UUID()
+        try write(pid: 100, sid: UUID(), status: "idle", startedAt: leaked)
+
+        var seen: [pid_t: ClaudeStatusFile.Entry] = [:]
+        let w = watcher(startTime: { _ in self.micros(started) }) { seen = $0 }
+        w.drain()
+        XCTAssertTrue(seen.isEmpty, "the premise: the leaked file is skipped")
+
+        try write(pid: 100, sid: mine, status: "busy", startedAt: started + 8_000)
+        w.drain()
+        XCTAssertEqual(seen[100]?.sessionID, mine)
     }
 }

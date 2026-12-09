@@ -2659,7 +2659,7 @@ final class SessionStore: ObservableObject {
     /// its own pids, so the first account's tabs would find no row and be reported as exited —
     /// a fabricated `busy → gone` edge per tab per tick, with the unread marks and withdrawn
     /// banners that edge produces. Pids are machine-wide, so the union is itself a well-formed
-    /// registry.
+    /// registry, once files left under a since-recycled pid are dropped (`SessionStatusWatcher`).
     private var registryRows: [UUID?: [pid_t: ClaudeStatusFile.Entry]] = [:]
 
     /// Set when any account's watcher has reported since the merged pass last ran; cleared by
@@ -11455,6 +11455,9 @@ final class SessionStore: ObservableObject {
         let watcher = SessionStatusWatcher(
             root: statusRoot(forAccount: account),
             isAlive: statusIsAlive ?? SessionStatusWatcher.processIsAlive,
+            // Faked liveness means pids that name no process of ours, so whatever really holds
+            // one says nothing about the file.
+            startTime: statusIsAlive == nil ? SessionStatusWatcher.processStartTime : { _ in nil },
             clock: clock
         ) { [weak self] entries in
             self?.recordRegistry(entries, from: account)
@@ -11628,7 +11631,9 @@ final class SessionStore: ObservableObject {
         guard registryApplyPending else { return }
         registryApplyPending = false
         applyRegistry(registryRows.values.reduce(into: [:]) { merged, rows in
-            merged.merge(rows) { _, newer in newer }
+            // The newer process, not the later dictionary entry: account order is random per
+            // launch, and a pid has only ever one live holder.
+            merged.merge(rows) { $0.startedAt >= $1.startedAt ? $0 : $1 }
         })
     }
 
