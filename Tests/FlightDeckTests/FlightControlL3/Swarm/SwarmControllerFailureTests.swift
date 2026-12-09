@@ -15,8 +15,8 @@ final class SwarmControllerFailureTests: XCTestCase {
         let c = rig.controller(rig.record(cap: 3))
         await rig.run(c)
         XCTAssertEqual(c.record.state, .paused)
-        XCTAssertEqual(c.record.banner,
-                       "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — codex did not start")
+        XCTAssertTrue(c.record.banner?.hasPrefix(
+            "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — codex did not start · Tries again at ") ?? false, c.record.banner ?? "nil")
         XCTAssertTrue(rig.backend.claims.isEmpty)
     }
 
@@ -28,6 +28,7 @@ final class SwarmControllerFailureTests: XCTestCase {
         let c = rig.controller(rig.record(cap: 3))
         await rig.run(c)
         XCTAssertEqual(c.record.state, .running)
+        c.turnStarted(c.record.agents[0].session)
         XCTAssertNil(c.record.spawnFailures[ConfigKey(SwarmFixtures.block()).rawValue])
     }
 
@@ -180,12 +181,13 @@ final class SwarmControllerFailureTests: XCTestCase {
         let c = rig.controller(rig.record(cap: 1))
         for _ in 0..<3 { await rig.run(c) }
         XCTAssertEqual(c.record.state, .paused)
-        XCTAssertEqual(c.record.banner,
-                       "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — no composer within two minutes")
+        XCTAssertTrue(c.record.banner?.hasPrefix(
+            "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — no composer within two minutes · Tries again at ") ?? false, c.record.banner ?? "nil")
         XCTAssertEqual(rig.launcher.created.count, 3)
     }
 
-    func testAPromptThatLandsResetsTheFailureCount() async {
+    /// A prompt that was typed may still be lost: only a turn it starts says the launch worked.
+    func testATurnResetsTheFailureCountAndATypedPromptDoesNot() async throws {
         let rig = SwarmRig()
         rig.leases("codex-subs", 2)
         let stuck = SessionRef(id: UUID(), agentName: "Agent1")
@@ -194,8 +196,10 @@ final class SwarmControllerFailureTests: XCTestCase {
         rig.backend.ready = ["fx-1", "fx-2"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
         let c = rig.controller(rig.record(cap: 1))
         await rig.run(c)
-        XCTAssertEqual(c.record.spawnFailures[ConfigKey(SwarmFixtures.block()).rawValue], 1)
         await rig.run(c)
+        XCTAssertEqual(c.record.spawnFailures[ConfigKey(SwarmFixtures.block()).rawValue], 1)
+        let working = try XCTUnwrap(c.record.agents.first { $0.state == .working })
+        c.turnStarted(working.session)
         XCTAssertNil(c.record.spawnFailures[ConfigKey(SwarmFixtures.block()).rawValue])
     }
 

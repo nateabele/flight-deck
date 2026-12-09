@@ -2659,7 +2659,7 @@ final class SessionStore: ObservableObject {
     /// its own pids, so the first account's tabs would find no row and be reported as exited —
     /// a fabricated `busy → gone` edge per tab per tick, with the unread marks and withdrawn
     /// banners that edge produces. Pids are machine-wide, so the union is itself a well-formed
-    /// registry.
+    /// registry, once files left under a since-recycled pid are dropped (`SessionStatusWatcher`).
     private var registryRows: [UUID?: [pid_t: ClaudeStatusFile.Entry]] = [:]
 
     /// Set when any account's watcher has reported since the merged pass last ran; cleared by
@@ -3065,6 +3065,9 @@ final class SessionStore: ObservableObject {
                   case .path(let path)? = UsageService.shared.transcriptPointer(for: SessionRef(id: session, agentName: name))?.locator
             else { return nil }
             return URL(fileURLWithPath: path)
+        }
+        service.turnEvidence = { [weak self, weak service] session, since in
+            self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
         }
         // The hand-off spawn claims through the same backend the swarm does. Captured by value:
         // the service owns the spawner, so capturing the service here would be a retain cycle.
@@ -11631,6 +11634,9 @@ final class SessionStore: ObservableObject {
         let watcher = SessionStatusWatcher(
             root: statusRoot(forAccount: account),
             isAlive: statusIsAlive ?? SessionStatusWatcher.processIsAlive,
+            // Faked liveness means pids that name no process of ours, so whatever really holds
+            // one says nothing about the file.
+            startTime: statusIsAlive == nil ? SessionStatusWatcher.processStartTime : { _ in nil },
             clock: clock
         ) { [weak self] entries in
             self?.recordRegistry(entries, from: account)
@@ -11804,7 +11810,9 @@ final class SessionStore: ObservableObject {
         guard registryApplyPending else { return }
         registryApplyPending = false
         applyRegistry(registryRows.values.reduce(into: [:]) { merged, rows in
-            merged.merge(rows) { _, newer in newer }
+            // The newer process, not the later dictionary entry: account order is random per
+            // launch, and a pid has only ever one live holder.
+            merged.merge(rows) { $0.startedAt >= $1.startedAt ? $0 : $1 }
         })
     }
 
@@ -12428,6 +12436,20 @@ final class SessionStore: ObservableObject {
     }
 
     func lastActiveAt(for id: UUID) -> Date? { lastActiveAtByID[id] }
+
+    /// Whether tab `id`'s agent has started a turn since `since`. Only an agent with a status
+    /// registry (claude) can be said not to have: its "idle" is its own report, and it writes its
+    /// transcript at its first turn. Others read idle until Flight Deck hears otherwise.
+    func turnEvidence(for id: UUID, transcript: URL?, since: Date) -> TurnEvidence {
+        guard let session = session(for: id) else { return .unknown }
+        let reports = session.agent.hasStatusRegistry
+        let files = [transcript, reports ? expectedTranscriptURL(for: session, cwd: session.transcriptDirectory) : nil].compactMap { $0 }
+        let wrote = files.contains { url in
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            return modified.map { $0 >= since } ?? false
+        }
+        return wrote ? .started : reports ? .notStarted : .unknown
+    }
 
     /// The single writer of `statuses`, and the one place a status change turns into its
     /// consequences.

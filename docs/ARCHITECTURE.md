@@ -1453,7 +1453,9 @@ claude tab closes, so two logins' registries are never merged into one scan.
   its last known value. The registry is undocumented and unversioned, so this is the
   compatibility boundary.
 - **`SessionStatusWatcher`** — polls rather than watching vnodes because `claude` rewrites
-  the file in place with no create/rename, so a directory watch would never fire.
+  the file in place with no create/rename, so a directory watch would never fire. A crash leaks
+  the file and macOS reuses its pid, so a file that predates the process now holding its pid is
+  dropped.
 - **`TranscriptWatcher`'s sub-agent count** — since claude 2.1.276 every `Agent` runs in the
   background: its tool_result (`toolUseResult.isAsync`) only acknowledges the launch, and the
   agent ends at a later `<task-notification>` — read from the `queue-operation` enqueue, the
@@ -4131,6 +4133,28 @@ The prompt tells agents never to ask for a secret value as a field.
   Tab and Send (⌘↩). Send types `BlockerReply.text` into the agent's tab through `submitPrompt`; an unanswered field reads
   "(no answer)", so a skipped question is never read as a no.
 
+- A blocked agent keeps its task, tab and account, and fills no slot: each tick sets `SwarmAgentRecord.waitsOnPerson`
+  (`SwarmService.waitsOnPerson`), and `fillsSlot` counts against the swarm's cap and its pools' caps. `activeCount` still counts
+  it, so a swarm with a blocked agent has not finished. At most `cap` blocked agents free their slots (`slotsUsed`). Once answered it may put the swarm over its cap; nothing new starts
+  until it is under again. In a local pool its lease still holds one of the pool's own places. A `BLOCKED: need …` line releases the task instead (`releaseForNeed`).
+
+### Launches that fail (`SwarmController`, `FlywheelProcessRunner`)
+
+- *Every `br` and `git` call that a swarm makes has a time limit* (`SystemFlywheelProcessRunner.timeout`, 60 s). The caller gets
+  `FlywheelCommandTimedOut` at once, and the child is terminated, then killed. Nothing waits for a killed child's output to end,
+  and no Swift task thread is blocked meanwhile. Before this a hung call froze its swarm: `tick()` awaits each one.
+- *A claim that failed may have landed.* The task's status is read: held by the agent, it is used; unreadable, the agent keeps
+  `pendingClaim` and each tick asks again (`unreconciled`).
+- *A prompt that was typed may not have arrived.* `turnSeen` is set when the agent is seen starting a turn (its activity edge, a
+  tick that finds it working, or a transcript written since the prompt). With none after `SwarmTiming.lostPromptAfter` (5 min) an
+  idle agent's task goes back to open, and the agent is marked "never started" and never reused. Only an agent with a status
+  registry (claude) can be found lost; any doubt leaves the task where it is. The failure count resets at `turnSeen`, not when
+  the prompt is typed, so three lost in a row pause the swarm.
+- *A swarm that paused itself tries again* after 5, 15, 30, then every 60 minutes (`launchRetry`, saved with the swarm): one
+  launch at a time until an agent starts work. One more failure pauses it for longer. The banner says when it tries next. A
+  hand pause or resume ends the retrying. After a relaunch it waits for the reconciler's first pass. Only an agent the trial launched ends
+  it (`freshSince`), and only such a tab, stuck, is closed; the three that caused the pause stay open.
+
 ### Flight Control locks (`Sources/IntakeKit/FlightControl/Locks/` and `Hooks/`, `Sources/FlightDeck/FlightControl/Locks/`)
 
 A swarm's agents share one checkout. Flight Deck's file locks keep two of them out of one file, and
@@ -4255,8 +4279,10 @@ transcript growth resets them, except the failing clock. The first match wins:
 - A closed tab is not the lease's: the swarm's sweep returns its task at once.
 
 **A task that two agents lost goes on hold** (`TaskReturns`): a third would most likely go the same way.
-Counted: a task returned by the lease, one whose agent's tab closed, and a prompt that was never taken. A
-person or a release taking the task back is not. One notification names the task. While the swarm runs
+Counted: a task returned by the lease, one whose agent's tab closed, and a prompt that was never taken or
+never started on. That last is the task's fault only if its config launches other agents, so it counts
+once one of them starts work, and not at all if the swarm pauses over that config. A person or a release
+taking the task back is not counted. One notification names the task. While the swarm runs
 and the task is ready, its intake reads Stalled, and the swarm's header names it too.
 - A change to the task in `br` lifts the hold. So does a person's Resume of a paused or draining swarm, and
   a swarm stopped and started again.

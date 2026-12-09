@@ -69,7 +69,7 @@ final class SwarmHeldTaskTests: XCTestCase {
     }
 
     /// A prompt that its agent's tab never takes, while other tasks' prompts are taken, so that the
-    /// failed launches never come three in a row.
+    /// failed launches never come three in a row. Each counts once the next launch works, so it takes a third.
     func testATaskWhosePromptIsNeverTakenIsHeld() async {
         let (rig, c) = swarm(["fx-1", "fx-2", "fx-3", "fx-4", "fx-5"], cap: 2)
         rig.launcher.onDeliver = { [unowned rig] in
@@ -84,10 +84,33 @@ final class SwarmHeldTaskTests: XCTestCase {
             await c.taskSetChanged(inProgress: [])
             rig.now += 5
         }
-        XCTAssertEqual(claims(rig), 2)
+        XCTAssertEqual(claims(rig), 3)
         XCTAssertEqual(c.record.held, ["fx-1"])
         XCTAssertEqual(c.record.state, .running)
         XCTAssertEqual(["fx-2", "fx-3", "fx-4", "fx-5"].map { claims(rig, $0) }, [1, 1, 1, 1])
+    }
+
+    /// Nothing launches, so it is not the task. Held, it would leave the swarm nothing to try again with.
+    func testATaskIsNotHeldWhileNothingLaunches() async {
+        let (rig, c) = swarm()
+        rig.launcher.duringDeliver = { [unowned rig] in rig.launcher.deliverFailures[$0] = .composerTimeout }
+        for _ in 0..<10 { await rig.run(c); rig.now += 5 }
+        XCTAssertEqual(c.record.state, .paused)
+        XCTAssertEqual(claims(rig), 3)
+        for wait in SwarmTiming.launchRetryWaits {
+            rig.now += wait
+            await rig.run(c)
+            XCTAssertEqual(c.record.state, .paused)
+        }
+        XCTAssertEqual(claims(rig), 3 + SwarmTiming.launchRetryWaits.count)
+        rig.launcher.duringDeliver = nil
+        rig.now += 3_600
+        await rig.run(c)
+        guard let session = Self.holder(c, "fx-1") else { return XCTFail("it tries again") }
+        c.turnStarted(session)
+        XCTAssertNil(c.record.launchRetry)
+        XCTAssertEqual(c.record.returns, [:])
+        XCTAssertTrue(rig.host.alerts.isEmpty)
     }
 
     func testTheSecondReturnIsWhatHoldsIt() async {

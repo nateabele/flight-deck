@@ -5,6 +5,40 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Status files left under a recycled pid (2026-12-08)
+
+`2898117a0` stopped a leaked `sessions/<pid>.json` from hiding a live agent. Left:
+
+- **The full unit gate did not run.** The UI-test Mac was offline. 1,079 window-free app tests in
+  the 84 classes around the status registry passed here. The run owed below covers this commit too.
+- **Two more checks still trust a bare pid.** `SessionStore.injectableReadiness` and
+  `demoteComposerReadiness` ask only whether the anchor's pid is alive, so an agent that dies and
+  has its pid reused at once reads as alive, and text could be typed into its shell. Compare the
+  start time there too.
+- **Reopening a tab has no test for this.** `duplicateResumePids` is safe because the watcher drops
+  the row. Nothing pins that a leaked file cannot get another tab's agent killed on reopen.
+
+## Phone composer and the keyboard on iOS 18 (2026-12-08)
+
+The slash-command list threw the composer 136 pt off the keyboard on iOS 18. `KeyboardLiftedInset`
+now has a zero minimum height, which fixes it. Left:
+
+- **Not confirmed on the phone.** The fix is installed on Mobile3 (iOS 18.3.1). The tests pass on
+  the 18.3 and 26.5 simulators, but nobody has reported typing `/c` on the phone since.
+- **`ComposerCompletionKeyboardUITests` proves the fix only on iOS 18.** iOS 26 places the inset
+  correctly without it, so a pass on a 26 simulator says nothing about this defect.
+- **A tall question card can hide "Send answers" under the keyboard on iOS 18.**
+  `PromptKeyboardUITests.testTheCardSitsOnTheKeyboardAndStaysOnScreenAsItPages` fails on the 18.3
+  simulator: 8 of 8 runs without this fix and 6 of 8 with it, on a heavily loaded Mac.
+- **At very large text sizes the six-row list can still go under the navigation bar.** A scrolling
+  list (`ViewThatFits` with a `ScrollView`) froze the app when the list closed, because
+  `ComposerTextView.updateUIView` calls `reloadInputViews()` inside a SwiftUI update. Defer that
+  call before trying a scrolling list again.
+- **The full iOS suite was not run** for this change.
+- **The full unit gate did not run.** The UI-test Mac was offline (2026-12-08, last seen a day
+  earlier). The logic lane passed (2,692), and so did 194 window-free app tests for `1568eba5e`
+  (Auto model), run here. Run `./scripts/test-unit.sh` on master once that Mac is back.
+
 ## Phone slash commands: what is left (2026-12-03)
 
 a705a97bf: a command is one row ("/rename Phone"), short output folded in, and the composer
@@ -5165,17 +5199,16 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   after 5 minutes. Kept for the finding: a swarm that stops with "nothing left to do" while tasks wait
   on a gate is never restarted. A later release then takes the project's one swarm slot, filtered to that
   release only. The intake reads "Executing" with nothing running.
+- ~~**A swarm that pauses itself over failed launches stays paused**, a hung `br` freezes its swarm, a lost prompt strands its
+  task, and an agent that asks a question holds its slot.~~ **Resolved 2026-12-08 (branch `fix/fc-stalls`):** see
+  ARCHITECTURE.md, "Launches that fail". Left: only claude agents can be found lost; a task added after a release has no
+  execution block, so no swarm takes it.
 - **The full audit** (five reports, census, root causes and a five-pillar plan: a reconciler, leases,
   a typed retry policy, honest states, a journal) is outside the repo, in the sibling folder
   `flight-deck-audits/2026-12-04-flight-control-reliability/`. It names private projects, so it stays out of git.
 
 ## Phone image paste and the GitX pipe leak (2026-12-05)
 
-- **The slash-command list lifts the composer about 135 pt above the keyboard** (user screenshot
-  `.flightdeck/phone-images/20261205-193639-bcd2fd.jpg`). Suspect: `ComposerTextView.updateUIView`
-  turns autocorrection off while a command is named and calls `reloadInputViews()`. That removes the
-  QuickType bar, but SwiftUI's keyboard safe area keeps the taller frame. The 'Phone Commands' tab is
-  reproducing it with a UI-test harness case and owns the fix.
 - **Paste on a real device is not covered by an automated test.** The unit tests drive
   `ImagePastingTextView.paste(_:)` with a named pasteboard, and the UI tests type into the field.
   The long-press menu, ⌘V from a hardware keyboard and live growth to six lines were checked only by hand.

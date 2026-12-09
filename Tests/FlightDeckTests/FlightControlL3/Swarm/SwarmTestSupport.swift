@@ -176,6 +176,8 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     private(set) var created: [CreateCall] = []
     private(set) var delivered: [DeliverCall] = []
     private(set) var resets: [UUID] = []
+    private(set) var discarded: [UUID] = []
+    func close(_ session: UUID) { discarded.append(session) }
     private var names: [UUID: String] = [:]
 
     init(log: SwarmCallLog) { self.log = log }
@@ -219,6 +221,7 @@ final class FakeSwarmHost: SwarmHost {
     let log: SwarmCallLog
     var existing: Set<UUID> = []
     var busy: Set<UUID> = []
+    var atDialog: Set<UUID> = []
     var activity: [UUID: Date] = [:]
     var agentsByProject: [String: [(session: UUID, agentName: String)]] = [:]
     private(set) var woken: [UUID] = []
@@ -226,7 +229,7 @@ final class FakeSwarmHost: SwarmHost {
     func sessionExists(_ id: UUID) -> Bool { existing.contains(id) }
     /// Tabs that show neither idle nor busy.
     var statusless: Set<UUID> = []
-    func isAgentIdle(_ id: UUID) -> Bool { existing.contains(id) && !busy.contains(id) && !statusless.contains(id) }
+    func isAgentIdle(_ id: UUID) -> Bool { existing.contains(id) && !busy.contains(id) && !statusless.contains(id) && !atDialog.contains(id) }
     func isAgentWorking(_ id: UUID) -> Bool { existing.contains(id) && busy.contains(id) }
     var ended: Set<UUID> = []
     var unreachable: Set<UUID> = []
@@ -311,6 +314,11 @@ final class SwarmRig {
     /// Tasks a hand-off is moving right now.
     var inHandoff: Set<String> = []
     var resetPatience = SwarmTiming.resetPatience
+    /// Agents that said BLOCKED:.
+    var blocked: Set<UUID> = []
+    /// What each agent's transcript says; `.notStarted` unless scripted.
+    var evidence: [UUID: TurnEvidence] = [:]
+    var mayRetry = true
     /// Runs when the controller asks for catalogs, so a test can act inside `plan`'s await.
     var onCatalogs: (() -> Void)?
     var projectURL: URL { URL(fileURLWithPath: SwarmFixtures.project, isDirectory: true) }
@@ -331,7 +339,10 @@ final class SwarmRig {
                      allocator: allocator, capacity: capacity,
                      catalogs: { [weak self] in self?.onCatalogs?(); return catalogs }, pools: pools,
                      inHandoff: { [weak self] in self?.inHandoff.contains($0) ?? false },
-                     locks: { [locks] in locks }, resetPatience: resetPatience)
+                     locks: { [locks] in locks }, resetPatience: resetPatience,
+                     waitsOnPerson: { [weak self] in self?.blocked.contains($0) ?? false },
+                     turnEvidence: { [weak self] id, _ in self?.evidence[id] ?? .notStarted },
+                     mayRetry: { [weak self] in self?.mayRetry ?? true })
     }
 
     @discardableResult

@@ -114,6 +114,22 @@ final class SwarmFullStatusTests: XCTestCase {
         XCTAssertNil(i.r.reconciler.view(intake: i.ref.id)?.unstaffedSince)
     }
 
+    /// After launches failed, it starts one agent and waits to see it work before the next.
+    func testASwarmThatTriesOneLaunchAtATime() async {
+        let i = await Intake(["a1", "a2", "a3"], ready: ["a1"], cap: 3)
+        XCTAssertEqual(i.working, ["a1"])
+        i.r.rig.launcher.createResults = Array(repeating: .failure(.launchFailed("no login")), count: 3)
+        i.r.ready(["a2", "a3"])
+        await i.run(60)
+        XCTAssertEqual(i.controller.record.state, .paused)
+        await i.run(SwarmTiming.launchRetryWaits[0])
+        XCTAssertEqual(i.working, ["a1", "a2"])
+        await i.run(400)
+        XCTAssertEqual(i.working, ["a1", "a2"])
+        XCTAssertEqual(i.wire, executing)
+        XCTAssertFalse(i.why("a3").countsAsUnstaffed)
+    }
+
     /// Its only agent is being given its next task, and that takes long.
     func testEverySlotStarting() async {
         let i = await Intake(["a1", "a2", "a3"], cap: 1)

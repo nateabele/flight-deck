@@ -33,6 +33,9 @@ enum UITestHarness {
     static let askThread = "askThread"
     /// The real intake screen on a 66-task released plan with a blocked agent and a gate, for `ReleasedRedesignUITests`.
     static let releasedRedesign = "releasedRedesign"
+    /// The composer alone, with slash commands to complete, lifted by the keyboard as the
+    /// conversation screen lifts it, for `ComposerCompletionKeyboardUITests`.
+    static let composerCompletions = "composerCompletions"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -61,6 +64,8 @@ enum UITestHarness {
             AskThreadHarness()
         case releasedRedesign:
             ReleasedRedesignHarness()
+        case composerCompletions:
+            ComposerCompletionsHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")
@@ -186,6 +191,47 @@ private struct PromptKeyboardHarness: View {
                                onAbortBlocked: {}, fromSubagent: nil,
                                onHidesComposerChange: { typing = $0 })
                     if !typing { PromptComposer(session: session, model: model) }
+                }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .navigationTitle("Harness")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+/// The bottom of `SessionTimelineScreen` with no dialog up: a long `List` and the composer in
+/// the same `KeyboardLiftedInset`, with the same keyboard modifiers, seeded with enough slash
+/// commands that a `/c` fills the completion list.
+private struct ComposerCompletionsHarness: View {
+    @State private var model = SessionTimelineModel(sessionID: UUID(), fleet: PromptKeyboardHarness.NoFleet())
+    private let session = WireSession(id: UUID(), title: "Harness", agent: "claude", activity: "idle")
+    private let commands: [WireSlashCommand] = [
+        .init(name: "clear", summary: "Start a new conversation in this tab"),
+        .init(name: "compact", summary: "Summarize the conversation to free up context. Optional instructions."),
+        .init(name: "context", summary: "Show what is using the context window"),
+        .init(name: "cost", summary: "Show this session's cost and duration"),
+        .init(name: "claude-api", summary: "Reference for the Claude API / Anthropic SDK", source: WireSlashCommand.skill),
+        .init(name: "claude-approvals", summary: "Use BEFORE creating, changing, cleaning up or explaining a policy", source: WireSlashCommand.skill),
+        .init(name: "help", summary: "Show help"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List(0..<40, id: \.self) { row in
+                Text("Conversation row \(row)")
+            }
+            .listStyle(.plain)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                KeyboardLiftedInset {
+                    // `-UITestTall YES`: something tall that is not the list, because the defect
+                    // was the inset's and not the list's.
+                    if UserDefaults.standard.bool(forKey: "UITestTall"), model.draft.hasPrefix("x") {
+                        Color.gray.frame(height: 290)
+                    }
+                    PromptComposer(session: session, model: model, commands: commands,
+                                   uploadImage: { _ in .success("/tmp/x.png") })
                 }
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)

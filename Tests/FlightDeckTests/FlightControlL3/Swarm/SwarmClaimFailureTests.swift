@@ -13,6 +13,7 @@ final class SwarmClaimFailureTests: XCTestCase {
         rig.leases("codex-subs", 9)
         rig.backend.ready = ready.map { task($0) }
         rig.backend.claimResults["fx-1"] = outcome
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
         return (rig, rig.controller(rig.record(cap: cap)))
     }
 
@@ -172,6 +173,7 @@ final class SwarmClaimFailureTests: XCTestCase {
         let agent = rig.agent("BlueLake", lease: lease)
         rig.backend.ready = [task("fx-1")]
         rig.backend.claimResults["fx-1"] = outcome
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
         let c = rig.controller(rig.record(cap: 1, agents: [agent]))
         _ = await run(10, rig, c)
         XCTAssertEqual(rig.backend.claims.map(\.actor), ["BlueLake"], "precondition")
@@ -191,6 +193,7 @@ final class SwarmClaimFailureTests: XCTestCase {
             XCTAssertEqual(rig.launcher.created.count, 0, "\(outcome)")
 
             rig.backend.claimResults = [:]
+            rig.evidence[session] = .started
             let before = rig.log.entries.count
             _ = await run(700, rig, c)
             let did = rig.log.entries.dropFirst(before).filter { !$0.hasPrefix("free ") }

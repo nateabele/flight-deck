@@ -20,6 +20,7 @@ final class SwarmUnpromptedAgentTests: XCTestCase {
         }
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         rig.backend.claimResults["fx-1"] = outcome
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
         return (rig, rig.controller(rig.record(cap: 3)))
     }
 

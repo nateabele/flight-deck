@@ -75,13 +75,14 @@ enum SwarmAnnotations {
 
     /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
     static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0) -> SwarmHeaderSummary {
-        let counts = "\(record.activeCount)/\(record.cap)"
+        let counts = "\(record.slotsUsed)/\(record.cap)"
         let stalled = record.stalledOn
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if let first = stalled.first {
             parts = ["swarm stalled on \(first)\(stalled.count > 1 ? " and \(stalled.count - 1) more" : "") · \(counts)"]
         }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
+        if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
         if let needsSegment { parts.append(needsSegment) }
         if contested > 0 { parts.append("\(contested) contested") }
@@ -95,10 +96,10 @@ enum SwarmAnnotations {
     }
 
     /// The project's line for all its swarms: one swarm's own header text, or "2 swarms · 7/12 agents"
-    /// (active agents over the summed caps) for several. Empty for none.
+    /// (agents in slots over the summed caps) for several. Empty for none.
     static func projectSummary(_ headers: [(record: SwarmRecord, header: SwarmHeaderSummary)]) -> String {
         guard headers.count > 1 else { return headers.first?.header.text ?? "" }
-        let active = headers.reduce(0) { $0 + $1.record.activeCount }
+        let active = headers.reduce(0) { $0 + $1.record.slotsUsed }
         let cap = headers.reduce(0) { $0 + $1.record.cap }
         return "\(headers.count) swarms · \(active)/\(cap) agents"
     }

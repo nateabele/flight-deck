@@ -9,6 +9,12 @@ enum SwarmTiming {
     static let resetPatience: TimeInterval = 30
     /// Spec §10: three spawn failures in a row on one config pause the swarm.
     static let spawnFailureLimit = 3
+    /// How long after its prompt was typed an idle agent that has not started is taken to have
+    /// never got it. A turn starts within seconds.
+    static let lostPromptAfter: TimeInterval = 300
+    /// How long a swarm that paused itself waits before it tries again: after the first pause, the
+    /// second, and so on; the last repeats.
+    static let launchRetryWaits: [TimeInterval] = [300, 900, 1_800, 3_600]
 }
 
 enum ResetOutcome {
@@ -30,6 +36,8 @@ protocol SwarmAgentLauncher: AnyObject {
     /// False when the tab's kind of agent can never be reset.
     func canReset(_ session: UUID) -> Bool
     func resetContext(_ session: UUID) async -> ResetOutcome
+    /// Closes a tab that never took a prompt.
+    func close(_ session: UUID)
 }
 
 /// Waits for a composer by asking the same gate a phone prompt goes through: `submitPrompt`
@@ -166,6 +174,8 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError> {
         await delivery.deliver(prompt, to: session)
     }
+
+    func close(_ session: UUID) { discard(session) }
 
     func canReset(_ id: UUID) -> Bool {
         lookupSession(id).flatMap { registry.capabilities(for: $0.agent) }?.resetsContext ?? true

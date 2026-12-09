@@ -86,6 +86,8 @@ final class SwarmService: ObservableObject {
     /// The tab's transcript, read once after a relaunch for the block its agent last declared
     /// (the watchers start at a transcript's end). Wired by `SessionStore.useSwarmService`.
     var transcriptURL: (UUID) -> URL? = { _ in nil }
+    /// What the tab's transcript says about a turn since a date. Wired by `SessionStore.useSwarmService`.
+    var turnEvidence: (UUID, Date) -> TurnEvidence = { _, _ in .unknown }
     /// Brings a tab forward (a blocked card's Open Tab). Wired by `SessionStore.useSwarmService`.
     var openSession: (UUID) -> Void = { _ in }
     /// Sessions whose transcript has been read for a block, or is being read.
@@ -122,6 +124,9 @@ final class SwarmService: ObservableObject {
     /// True from init until `resumeRestored()` runs: restored swarms keep the restart banner until
     /// the reconciler's first pass says what each intake owns.
     private(set) var awaitingFirstPass = true
+    /// The swarms on disk when this service was built, the only ones that first pass is about: a
+    /// service built after the reconciler's first pass is never told of one.
+    private let restored: Set<UUID>
     private var lastClockTick = Date.distantPast
     /// Keyed so each task can drop itself when it finishes: one starts per throttled tick and per
     /// projection change, and a list only `settle()` pruned grew without bound in a long-running app.
@@ -135,7 +140,9 @@ final class SwarmService: ObservableObject {
          host: SwarmHost, registry: RoutingCapabilityRegistry, clock: WatchClock?, now: @escaping () -> Date = Date.init) {
         self.store = store; self.backend = backend; self.launcher = launcher; self.spawner = spawner
         self.host = host; self.registry = registry; self.clock = clock; self.now = now
-        for record in store.restore() { records[record.id] = record }
+        let saved = store.restore()
+        restored = Set(saved.map(\.id))
+        for record in saved { records[record.id] = record }
         let stoppedDuplicates = stopOlderDuplicates()
         for record in records.values where record.state != .stopped { needsReconcile.insert(record.id) }
         if stoppedDuplicates { persist() }
@@ -256,7 +263,10 @@ final class SwarmService: ObservableObject {
             // Another try at a claim that failed is not a start yet.
             starting.subtract(record.claimFailures.keys)
             // Asked here, not noted by the controller, which reads nothing while every slot is in use.
-            let isFull = (controllers[record.id]?.freeSlots ?? record.cap - record.activeCount) <= 0
+            let isFull = (controllers[record.id]?.freeSlots ?? record.cap - record.slotsUsed) <= 0
+            let isTrying = record.state == .running && (controllers[record.id]?.launchesAllowed ?? 1) <= 0
+            let full = isFull ? "the swarm is at its cap of \(record.cap) agent\(record.cap == 1 ? "" : "s")"
+                : isTrying ? "launches failed, so the swarm tries one at a time" : nil
             var waiting = Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first }
             for task in record.held { waiting[task] = TaskReturns.reason }
             return ReconcileSwarm(
@@ -265,7 +275,7 @@ final class SwarmService: ObservableObject {
                 working: working, starting: starting,
                 waiting: waiting,
                 unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first },
-                full: isFull ? "the swarm is at its cap of \(record.cap) agent\(record.cap == 1 ? "" : "s")" : nil)
+                full: full)
         }
     }
 
@@ -505,7 +515,13 @@ final class SwarmService: ObservableObject {
                         catalogs: deps.catalogs ?? { await registry.catalogs(enabled: Set(registry.agents)) }, pools: deps.pools,
                         inHandoff: { [weak self] task in self?.handoffTasks[key]?.contains(task) ?? false },
                         ownedByIntake: { [weak self] task in self?.isOwnedByIntake(project: key, task: task) ?? false },
-                        locks: { [weak self] in self?.locks }),
+                        locks: { [weak self] in self?.locks },
+                        waitsOnPerson: { [weak self] in self?.waitsOnPerson($0) ?? false },
+                        turnEvidence: { [weak self] in self?.turnEvidence($0, $1) ?? .unknown },
+                        mayRetry: { [weak self, id = record.id] in
+                            guard let self else { return false }
+                            return !(self.awaitingFirstPass && self.restored.contains(id))
+                        }),
             now: now)
         // A rebuild orphans the old controller, which may still have launches in flight; only
         // the controller the service currently owns may write the record.
@@ -620,6 +636,7 @@ extension SwarmService {
     func agentActivityChanged(_ session: UUID, busy: Bool) {
         if busy {
             onAgentBusy?(session)
+            for controller in controllers.values { controller.turnStarted(session) }
             blockEpoch[session, default: 0] += 1
             seeded.insert(session)
             if signals[session]?.blocked != nil { clearBlock(session) }
@@ -668,6 +685,14 @@ extension SwarmService {
                                     form: signal.blockerForm, since: signal.blockedAt)
         }
         return out
+    }
+
+    /// The agent said BLOCKED: and sits idle since, so it waits on a person. Starts the one-time
+    /// transcript read (`seedBlock`) for an agent not read yet.
+    func waitsOnPerson(_ session: UUID) -> Bool {
+        guard host?.isAgentIdle(session) == true else { return false }
+        seedBlock(session)
+        return signals[session]?.blocked != nil
     }
 
     /// Sends a card's reply to the blocked agent; the block clears once it is on its way.
