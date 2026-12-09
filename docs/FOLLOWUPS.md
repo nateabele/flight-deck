@@ -5,6 +5,19 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Status files left under a recycled pid (2026-12-08)
+
+`2898117a0` stopped a leaked `sessions/<pid>.json` from hiding a live agent. Left:
+
+- **The full unit gate did not run.** The UI-test Mac was offline. 1,079 window-free app tests in
+  the 84 classes around the status registry passed here. The run owed below covers this commit too.
+- **Two more checks still trust a bare pid.** `SessionStore.injectableReadiness` and
+  `demoteComposerReadiness` ask only whether the anchor's pid is alive, so an agent that dies and
+  has its pid reused at once reads as alive, and text could be typed into its shell. Compare the
+  start time there too.
+- **Reopening a tab has no test for this.** `duplicateResumePids` is safe because the watcher drops
+  the row. Nothing pins that a leaked file cannot get another tab's agent killed on reopen.
+
 ## Phone composer and the keyboard on iOS 18 (2026-12-08)
 
 The slash-command list threw the composer 136 pt off the keyboard on iOS 18. `KeyboardLiftedInset`
