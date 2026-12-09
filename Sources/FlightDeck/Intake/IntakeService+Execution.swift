@@ -2,26 +2,18 @@ import Foundation
 import IntakeKit
 
 /// Where a released intake's tasks stand: br's status for each, by task id (nil until a read has
-/// landed), the ones a swarm agent declared itself blocked on, and whether its project's swarm is
-/// paused (nil when the project has no swarm, or none is paused). `waiting` are the tasks with a
+/// landed), and the ones a swarm agent declared itself blocked on. `waiting` are the tasks with a
 /// `blocks` dependency that is not closed, and `waitingOn` the titles of those dependencies that
-/// are outside the intake.
+/// are outside the intake. `swarm` is what the intake's own swarm is doing (`SwarmReconciler.view`;
+/// nil before the reconciler's first pass over its project), and `needTasks` its open tasks an
+/// unmet need blocks.
 struct ExecutionRead: Equatable {
     var statuses: [String: String]?
     var blocked: Set<String>
-    var swarmPause: SwarmPause? = nil
     var waiting: Set<String> = []
     var waitingOn: [String] = []
-}
-
-/// Why a project's swarm is paused. The swarm pauses itself, with a banner saying why, when the
-/// app restarts (`SwarmStore.restartBanner`) or launches keep failing: nobody chose that, so it
-/// wants the human. A pause the human made carries no banner; it is their own choice and only
-/// reads as Paused.
-enum SwarmPause: Equatable {
-    /// Paused by the swarm itself; the banner says why.
-    case unasked(String)
-    case byHand
+    var swarm: IntakeSwarmView? = nil
+    var needTasks: Set<String> = []
 }
 
 /// The watcher keeping one project's released tasks live, and the ids it was started for.
@@ -33,10 +25,9 @@ struct ExecutionWatch {
 /// A distinct owner for the execution reads' beat on `WatchClock` (see `IntakeService.executionBeat`).
 final class ExecutionBeat {}
 
-/// A released intake's display status (`IntakeDisplayStatus`): Executing while any of its tasks is
-/// running or ready, Blocked when one is stuck, Waiting when nothing runs and every open task waits
-/// on a prerequisite that is not closed (one outside the intake included), Paused while its
-/// project's swarm is paused, Completed only when every one is closed. Release only
+/// A released intake's display status (`IntakeDisplayStatus`), read from its tasks and its OWN
+/// swarm (never the project's): Executing, Starting, Blocked, Waiting on you, Stalled, Unstaffed,
+/// Waiting on gate, Paused or Completed (see `derive` for the precedence). Release only
 /// means planning finished, so the status follows the tasks, and the list, rail and phone show
 /// it whether or not anyone has the intake open. `IntakeState` itself is untouched.
 ///
@@ -50,21 +41,15 @@ extension IntakeService {
     func displayStatus(_ i: Intake) -> IntakeDisplayStatus {
         let read = executionReads[i.id]
         return IntakeDisplayStatus.derive(i, taskStatuses: read?.statuses, blockedTasks: read?.blocked ?? [],
-                                          swarmPaused: read?.swarmPause != nil, waitingTasks: read?.waiting ?? [],
-                                          waitingOn: read?.waitingOn ?? [])
-    }
-
-    /// A released intake whose open tasks wait on a swarm that paused itself (a restart, failing
-    /// launches): nothing will run until someone presses Resume, and nobody chose that, so it needs
-    /// the human like any stopped plan.
-    func swarmPausedUnasked(_ i: Intake) -> Bool {
-        guard case .unasked = executionReads[i.id]?.swarmPause else { return false }
-        return displayStatus(i).execution == .paused
+                                          waitingTasks: read?.waiting ?? [], waitingOn: read?.waitingOn ?? [],
+                                          needTasks: read?.needTasks ?? [], swarm: read?.swarm, now: now())
     }
 
     /// One clock beat: starts, replaces and stops the project watchers to match the released
-    /// intakes, then folds what they last read and the swarm's blocks into `executionReads`,
-    /// published only when something moved.
+    /// intakes, then folds what they last read, the swarm's blocks, each intake's swarm view and
+    /// the project's needs into `executionReads`, published only when something moved. A beat that
+    /// moved nothing still publishes when an intake crossed an attention deadline (Unstaffed after
+    /// 300 s, a system pause after 30 minutes), which only the clock changes.
     func syncExecution() {
         let released = intakes.filter {
             ($0.state == .released || $0.state == .partiallyReleased) && !archived.contains($0.id)
@@ -84,16 +69,41 @@ extension IntakeService {
         for (key, group) in byProject {
             let snapshots = executionWatches[key]?.watcher.snapshots
             let blockers = phoneBlockers(group[0].projectPath)
-            let pause = swarmPause(group[0].projectPath)
+            let needs = needTasks(group[0].projectPath)
             for i in group {
                 let ids = Set(i.release?.idMap.values.map { $0 } ?? [])
                 let (waiting, waitingOn) = Self.waiting(ids, in: snapshots)
                 reads[i.id] = ExecutionRead(statuses: snapshots?.mapValues(\.status).filter { ids.contains($0.key) },
-                                            blocked: ids.filter { blockers[$0] != nil }, swarmPause: pause,
-                                            waiting: waiting, waitingOn: waitingOn)
+                                            blocked: ids.filter { blockers[$0] != nil }, waiting: waiting,
+                                            waitingOn: waitingOn, swarm: swarmView(i.id), needTasks: needs.intersection(ids))
             }
         }
-        if reads != executionReads { executionReads = reads }
+        let moved = reads != executionReads
+        if moved { executionReads = reads }
+        let at = now()
+        let attention = Set(released.filter { displayStatus($0).needsAttention(now: at) }.map(\.id))
+        if attention != executionAttention {
+            executionAttention = attention
+            if !moved { objectWillChange.send() }
+        }
+        if moved { onExecutionChanged?() }
+    }
+
+    /// The whole task graph of the project's last execution read (every task, not only released
+    /// ones); nil until a read has landed, or when no released intake there is watched.
+    func projectGraph(_ projectPath: String) -> GraphSnapshot? {
+        executionWatches[Self.projectKey(projectPath)]?.watcher.graph
+    }
+
+    /// The intakes the swarm reconciler runs: released (wholly or in part) with tasks, not
+    /// archived, in a project with Flight Control on. Projects are keyed by `projectKey`.
+    func reconcileIntakes() -> [ReleasedIntakeRef] {
+        intakes.compactMap { i in
+            guard i.state == .released || i.state == .partiallyReleased, !archived.contains(i.id),
+                  let release = i.release, !release.idMap.isEmpty, isFlightControlOn(i.projectPath) else { return nil }
+            return ReleasedIntakeRef(id: i.id, project: Self.projectKey(i.projectPath), releasedAt: release.releasedAt,
+                                     idMap: release.idMap)
+        }
     }
 
     /// The tasks among `ids` with a `blocks` dependency (a plan edge, or one added in br after

@@ -23,6 +23,8 @@ final class SwarmController {
         /// open in br for a moment; it is not "back to open", not claimable, and its old agent's
         /// tab closing does not give it back.
         var inHandoff: (String) -> Bool = { _ in false }
+        /// Whether a live released intake owns this task. A swarm with no intake never claims one.
+        var ownedByIntake: (String) -> Bool = { _ in false }
     }
 
     enum LaunchPlan: Equatable {
@@ -43,6 +45,9 @@ final class SwarmController {
     /// Spawns whose agent record does not exist yet, per pool — they hold a slot and pool load.
     private var pendingSpawns: [PoolID: Int] = [:]
     private var isTicking = false
+    /// While `adopt(from:)` runs, ticks wait: a slot filled before the adopted agents count would
+    /// put the swarm over its cap.
+    private var adopting = false
     /// Restored agents whose claim could not be read or reopened; every tick retries exactly these.
     private var unreconciled: Set<UUID> = []
     /// Agents a need release is filing for right now; a second call for one returns at once.
@@ -65,7 +70,7 @@ final class SwarmController {
     }
 
     func tick() async {
-        guard !isTicking else { return }
+        guard !isTicking, !adopting else { return }
         isTicking = true
         defer { isTicking = false }
         await retryUnreconciled()
@@ -74,7 +79,7 @@ final class SwarmController {
         switch record.state {
         case .running: await fillSlots()
         case .draining: finishDrainIfIdle()
-        case .paused, .stopped: break
+        case .paused, .idle, .stopped: break
         }
         changed()
     }
@@ -155,7 +160,7 @@ final class SwarmController {
             .union(record.agents.compactMap(\.pendingClaim))
             .union(inFlightTasks)
         let candidates = SwarmPlanner.candidates(ready, filter: record.filter, excluding: taken)
-            .filter { !deps.inHandoff($0.id) }
+            .filter { !deps.inHandoff($0.id) && (record.filter.intakeID != nil || !deps.ownedByIntake($0.id)) }
         var waiting: [WaitingTask] = []
         var unroutable: [WaitingTask] = []
         for task in candidates {
@@ -184,13 +189,60 @@ final class SwarmController {
         if record.state == .running, SwarmPlanner.isFinished(claimable: claimable, waiting: waiting.count,
                                                               active: record.activeCount,
                                                               launching: launches.count + pendingSpawnCount) {
-            stop(reason: "nothing left to do")
+            let members = record.filter.intakeTasks
+            // Ready work an intake swarm cannot start right now (no routable block, or moving
+            // between agents in a hand-off) is not a gate to wait behind: a parked swarm never
+            // reads its blocks again, and the reconciler, seeing the work ready, would wake it
+            // only for it to park again. It keeps running and tries that work each tick, but its
+            // idle agents leave as a park lets them, so their leases go back to the pool. That
+            // work is open, so the swarm is not finished either: no status read is needed.
+            if members != nil,
+               !unroutable.isEmpty || ready.contains(where: { record.filter.admits($0.id) && deps.inHandoff($0.id) }) {
+                retireIdleAgents(marker: "nothing it can start")
+                return
+            }
+            let statuses = members == nil ? nil : await deps.backend.taskStatuses(project: project)
+            // stop() or a pause may have landed during the read.
+            guard record.state == .running else { return }
+            switch SwarmPlanner.ending(members: members, statuses: statuses) {
+            case .finish:
+                stop(reason: members == nil ? "nothing left to do" : "every task is closed", cause: .finished)
+            case .park: park()
+            case .keepGoing: break
+            }
         }
+    }
+
+    /// Admitted work waits on a gate: nothing to start, but the swarm is not done. Idle agents
+    /// leave (their leases go back); tabs stay. It wakes on demand (`wake`).
+    func park() {
+        guard record.state == .running else { return }
+        record.state = .idle
+        retireIdleAgents(marker: "swarm idle")
+        log(.park)
+        changed()
+    }
+
+    /// Idle agents leave the swarm: their leases go back and they are done; their tabs stay.
+    private func retireIdleAgents(marker: String) {
+        for agent in record.agents where agent.state == .idle {
+            if let lease = agent.lease { deps.allocator.release(lease.lease) }
+            record.update(agent.session) { $0.state = .done; $0.marker = marker; $0.stateSince = now() }
+        }
+    }
+
+    /// A parked swarm has work again.
+    func wake() async {
+        guard record.state == .idle else { return }
+        record.state = .running
+        log(.wake)
+        changed()
+        await tick()
     }
 
     /// No new claims or spawns; running agents continue (spec §4).
     func pause() {
-        guard record.state == .running || record.state == .draining else { return }
+        guard record.state == .running || record.state == .draining || record.state == .idle else { return }
         record.state = .paused
         log(.pause)
         changed()
@@ -206,19 +258,21 @@ final class SwarmController {
         await tick()
     }
 
-    /// Widens an intake-filtered swarm to also claim `tasks`: another intake released into a
-    /// project whose swarm runs only an earlier one. False when nothing changed, because the filter
-    /// admits every ready task already or names each of these. An auto swarm's cap rises to
-    /// `autoCap` (the widest wave of what was admitted), so the wider work is not squeezed through
-    /// the narrower one's slots; a cap set by hand stays.
+    /// Replaces an intake swarm's task list and what it waits on; the intake id stays. False when
+    /// the swarm runs no intake, or nothing changed. An auto swarm's cap rises to `autoCap` (the
+    /// widest wave of its work), so wider work is not squeezed through narrower slots; a cap set
+    /// by hand stays.
     @discardableResult
-    func admit(_ tasks: [String], autoCap: Int? = nil) -> Bool {
+    func setMembers(_ tasks: [String], waitingOn: [String], autoCap: Int?) -> Bool {
         guard case .intake(let id, let current) = record.filter else { return false }
-        let added = tasks.filter { !current.contains($0) }
-        guard !added.isEmpty else { return false }
-        record.filter = .intake(id: id, tasks: current + added)
-        log(.launch, detail: "admitted \(added.count) released task\(added.count == 1 ? "" : "s")")
-        if let autoCap, record.raiseAutoCap(to: autoCap) { log(.launch, detail: "cap \(record.cap) (auto)") }
+        let raised = autoCap.map { record.raiseAutoCap(to: $0) } ?? false
+        guard current != tasks || record.waitingOn != waitingOn || raised else { return false }
+        if current != tasks {
+            record.filter = .intake(id: id, tasks: tasks)
+            log(.launch, detail: "now runs \(tasks.count) task\(tasks.count == 1 ? "" : "s")")
+        }
+        record.waitingOn = waitingOn
+        if raised { log(.launch, detail: "cap \(record.cap) (auto)") }
         changed()
         return true
     }
@@ -236,9 +290,11 @@ final class SwarmController {
     /// open, and their claims stay with them — turning Flight Control off is what returns claims.
     /// An agent already `.done` (its tab was closed) had its lease released then; the record keeps
     /// the lease for history, so releasing it again here would double-free the account.
-    func stop(reason: String) {
+    /// `cause` is recorded as the record's `stopCause`; a call that names none is by hand.
+    func stop(reason: String, cause: SwarmStopCause = .byHand) {
         guard record.state != .stopped else { return }
         record.state = .stopped
+        record.stopCause = cause
         for agent in record.agents where agent.state != .done && agent.state != .handedOff {
             retire(agent)
         }
@@ -510,7 +566,7 @@ final class SwarmController {
         switch record.state {
         case .running: break
         case .stopped: retire(agent); return
-        case .paused, .draining: becomeIdle(session); return
+        case .paused, .idle, .draining: becomeIdle(session); return
         }
         // Saved BEFORE the claim runs (Review Focus: a crash mid-claim).
         record.update(session) { $0.pendingClaim = task.id }
@@ -602,6 +658,41 @@ final class SwarmController {
         record.state = .paused
         record.banner = "Paused: \(count) launches in a row failed for \(key) — \(Self.describe(error))"
         log(.pause, detail: record.banner ?? "")
+    }
+
+    /// Agents of `previous` (the stopped record this launch replaces) still holding a claim become
+    /// this swarm's working agents (marker "adopted", a lease from the allocator when one is free,
+    /// else excludedFromReuse). Returns adopted task ids.
+    ///
+    /// Stop keeps claims with their agents, and the launch drops the stopped record, so without
+    /// this a stop → relaunch left every such claim held by an agent no swarm tracks. Only a claim
+    /// br still shows under that agent's name is adopted; a closed task, or one someone else holds
+    /// now, is not. A status that cannot be read adopts: `taskSetChanged` frees the agent once br
+    /// answers otherwise. A tab that is gone is left to the next sweep, which gives the claim back.
+    func adopt(from previous: SwarmRecord) async -> [String] {
+        adopting = true
+        defer { adopting = false }
+        var adopted: [String] = []
+        for agent in previous.agents where agent.state == .done && agent.marker != "tab closed" {
+            guard let task = agent.task, record.agent(agent.session) == nil,
+                  !record.agents.contains(where: { $0.task == task }) else { continue }
+            if let reading = await deps.backend.status(task, project: project),
+               reading.status != "in_progress" || reading.assignee != agent.agentName { continue }
+            // Re-checked after the read: a stop() meanwhile still records the claim (as a stopped
+            // swarm's agent keeps it), so it is never dropped from every record.
+            guard record.agent(agent.session) == nil, !record.agents.contains(where: { $0.task == task }) else { continue }
+            let live = record.state != .stopped
+            let lease = live ? leaseIfRoom(agent.block.block.pool) : nil
+            var next = SwarmAgentRecord(session: agent.session, agentName: agent.agentName, block: agent.block.block,
+                                        lease: lease, task: task, state: live ? .working : .done, stateSince: now())
+            next.marker = "adopted"
+            next.excludedFromReuse = lease == nil
+            record.agents.append(next)
+            adopted.append(task)
+            log(.adopt, task: task, session: agent.session, detail: "\(agent.agentName) kept \(task) from the stopped swarm")
+        }
+        if !adopted.isEmpty { changed() }
+        return adopted
     }
 
     /// Run once for a swarm restored from disk (`SwarmService` calls it). A `starting` agent or one

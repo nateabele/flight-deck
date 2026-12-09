@@ -10,6 +10,7 @@ enum FleetEventTag: String, Codable {
     case projectsReordered = "projects.reordered"
     case projectIntakes = "project.intakes"
     case projectSwarm = "project.swarm"
+    case projectSwarms = "project.swarms"
     case sessionAdded = "session.added"
     case sessionRemoved = "session.removed"
     case sessionMoved = "session.moved"
@@ -35,7 +36,7 @@ extension FleetEvent: Codable {
         case openPromptCall
         case apiError
         case answerless
-        case intakes, swarm
+        case intakes, swarm, swarms
         case subagents, openPromptAgent
         case openPrompt
         case cloud, moving
@@ -150,6 +151,10 @@ extension FleetEvent: Codable {
             try c.encode(project, forKey: .project)
             // Absent, not `null`, for nil — the `projectIntakes` rule.
             try c.encodeIfPresent(swarm, forKey: .swarm)
+        case .projectSwarms(let project, let swarms):
+            try c.encode(FleetEventTag.projectSwarms, forKey: .t)
+            try c.encode(project, forKey: .project)
+            try c.encode(swarms, forKey: .swarms)
         case .hostChanged(let host):
             try c.encode(FleetEventTag.hostChanged, forKey: .t)
             try c.encode(host, forKey: .host)
@@ -173,6 +178,9 @@ extension FleetEvent: Codable {
         case .projectSwarm:
             self = .projectSwarm(project: try c.decode(UUID.self, forKey: .project),
                                  swarm: try c.decodeIfPresent(WireSwarm.self, forKey: .swarm))
+        case .projectSwarms:
+            self = .projectSwarms(project: try c.decode(UUID.self, forKey: .project),
+                                  swarms: try c.decode([WireSwarm].self, forKey: .swarms))
         case .projectsReordered:
             self = .projectsReordered(order: try c.decode([UUID].self, forKey: .order))
         case .sessionAdded:

@@ -10,9 +10,11 @@ import XCTest
 @MainActor
 final class FlightControlSidebarStatusTests: XCTestCase {
     private func row(_ title: String, _ state: IntakeState, attention: Bool = false, now: String? = nil,
-                     run: RunnerStatus? = nil, id: UUID = UUID()) -> WireIntakeSummary {
+                     run: RunnerStatus? = nil, id: UUID = UUID(),
+                     execution: IntakeDisplayStatus.Execution? = nil) -> WireIntakeSummary {
         WireIntakeSummary(id: id, title: title, state: state.rawValue, needsAttention: attention, now: now,
-                          runStatus: run?.rawValue, createdAt: Date(timeIntervalSinceReferenceDate: 0))
+                          runStatus: run?.rawValue, createdAt: Date(timeIntervalSinceReferenceDate: 0),
+                          execution: execution?.rawValue)
     }
 
     // MARK: idle
@@ -64,7 +66,12 @@ final class FlightControlSidebarStatusTests: XCTestCase {
             (row("P", .parked, attention: true, now: "Ready"), "P: choose a fidelity"),
             (row("P", .review, attention: true, now: "Review"), "P: review the plan"),
             (row("P", .partiallyReleased, attention: true), "P: finish the release"),
-            (row("P", .released, attention: true, now: "Review"), "P: swarm paused, resume it"),
+            (row("P", .released, attention: true, now: "Review", execution: .blocked), "P: a task is blocked"),
+            (row("P", .released, attention: true, now: "Review", execution: .waitingOnYou), "P: answer its needs"),
+            (row("P", .released, attention: true, now: "Review", execution: .stalled), "P: an agent stopped making progress"),
+            (row("P", .released, attention: true, now: "Review", execution: .unstaffed), "P: no agent took its ready work"),
+            (row("P", .released, attention: true, now: "Review", execution: .waiting), "P: waiting on a gate for a day"),
+            (row("P", .released, attention: true, now: "Review", execution: .paused), "P: its swarm paused itself, resume it"),
             (row("P", .failed, attention: true), "P: failed"),
             (row("P", .interrupted, attention: true), "P: interrupted"),
             (row("P", .shaping, attention: true, now: "Refine 2", run: .paused), "P: paused at Refine 2"),

@@ -1,9 +1,55 @@
 import Foundation
 
-/// One swarm's lifecycle. `paused` and `draining` both stop new claims; `draining` additionally
-/// becomes `stopped` when the last working agent goes idle. A swarm restored after a relaunch is
-/// always `paused` (spec §2) — FD never resumes claiming on its own.
-public enum SwarmState: String, Codable, Sendable, Equatable { case running, paused, draining, stopped }
+/// One swarm's lifecycle. `paused`, `idle` and `draining` all stop new claims; `draining`
+/// additionally becomes `stopped` when the last working agent goes idle. `idle` is a swarm that
+/// has nothing to claim for now and holds its identity until work arrives. A swarm saved as
+/// `running` comes back `paused` after a relaunch (`SwarmStore.restore`) until its restart
+/// reconcile has handed back the claims the restart cut off; `SwarmService` then resumes it.
+public enum SwarmState: String, Codable, Sendable, Equatable { case running, paused, draining, idle, stopped }
+
+/// Why a swarm stopped: the user stopped it, its work ran out, or Turn Off ended it.
+public enum SwarmStopCause: String, Codable, Sendable { case byHand, finished, turnedOff }
+
+/// Where a swarm's agents work. Encoded as `{"main":true}` or `{"branch":"fc/…","worktree":"/…"}`;
+/// any other shape is refused.
+public enum SwarmLane: Equatable, Sendable {
+    case main
+    case branch(name: String, worktree: String)
+}
+
+extension SwarmLane: Codable {
+    private enum Keys: String, CodingKey { case main, branch, worktree }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if try c.decodeIfPresent(Bool.self, forKey: .main) == true {
+            self = .main
+        } else if let name = try c.decodeIfPresent(String.self, forKey: .branch),
+                  let worktree = try c.decodeIfPresent(String.self, forKey: .worktree) {
+            self = .branch(name: name, worktree: worktree)
+        } else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "lane is neither main nor a branch with a worktree"))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .main: try c.encode(true, forKey: .main)
+        case .branch(let name, let worktree):
+            try c.encode(name, forKey: .branch)
+            try c.encode(worktree, forKey: .worktree)
+        }
+    }
+}
+
+/// A swarm's identity: at most one live swarm per key. `intake` is nil for an all-ready swarm.
+public struct SwarmKey: Hashable, Sendable {
+    public let project: String
+    public let intake: UUID?
+    public init(project: String, intake: UUID?) { self.project = project; self.intake = intake }
+}
 
 /// `done` is an agent that has left the swarm for good (its tab closed, or the swarm stopped);
 /// `handedOff` is one whose work moved to a fresh agent (L3-U).
@@ -20,6 +66,15 @@ public enum SwarmFilter: Equatable, Sendable {
         case .allReady: true
         case .intake(_, let tasks): tasks.contains(task)
         }
+    }
+}
+
+extension SwarmFilter {
+    public var intakeID: UUID? {
+        if case .intake(let id, _) = self { id } else { nil }
+    }
+    public var intakeTasks: [String]? {
+        if case .intake(_, let tasks) = self { tasks } else { nil }
     }
 }
 
@@ -141,7 +196,7 @@ public struct WaitingTask: Codable, Equatable, Sendable {
     public init(task: String, reason: String) { self.task = task; self.reason = reason }
 }
 
-/// At most one per project (spec §2).
+/// At most one live swarm per `key` (project and intake).
 public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     /// The standardized project path (`FlywheelObserveService.key`).
@@ -169,6 +224,15 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// `cap` was left on auto (`SwarmAutoCap`): it holds the resolved number, which the controller
     /// reads as any other, and a release that widens the swarm raises it. A cap set by hand is not.
     public var autoCap: Bool = false
+    /// Where this swarm's agents work. Phase 1 always writes `.main`.
+    public var lane: SwarmLane = .main
+    /// The titles of the tasks or gates this swarm's intake is parked behind (the reconciler's
+    /// `ReconcilePlanner` writes titles, not ids); empty when it waits on nothing.
+    public var waitingOn: [String] = []
+    /// Why the swarm last stopped; nil while it has not.
+    public var stopCause: SwarmStopCause? = nil
+    public var intake: UUID? { filter.intakeID }
+    public var key: SwarmKey { SwarmKey(project: project, intake: intake) }
 
     public init(id: UUID, project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter,
                 state: SwarmState, agents: [SwarmAgentRecord], createdAt: Date, autoCap: Bool = false) {
@@ -197,6 +261,9 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         spawnFailures = try c.decode([String: Int].self, forKey: .spawnFailures)
         ranking = try c.decodeIfPresent([String].self, forKey: .ranking) ?? []
         autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
+        lane = try c.decodeIfPresent(SwarmLane.self, forKey: .lane) ?? .main
+        waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
+        stopCause = try c.decodeIfPresent(SwarmStopCause.self, forKey: .stopCause)
     }
 
     /// An auto swarm that now runs wider work: `cap` goes up to `auto`, never down (agents may be
@@ -233,6 +300,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case close, reopen, released, handoff, spill, pause, resume, drain, stop, error, reestimate
         /// An agent's turn ended on a need: the task now depends on it and the agent left the swarm.
         case need
+        /// A swarm parked behind other work, woken when it clears, or adopted from another swarm.
+        case park, wake, adopt
     }
     public var at: Date
     public var kind: Kind

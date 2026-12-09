@@ -607,7 +607,7 @@ final class IntakeService: ObservableObject {
     /// re-route (L3-S) routes them then.
     var encodeRouting: () -> (any EncodeRoutingProviding)? = { nil }
     /// Called with an intake whose release created tasks, once its record is saved. `SessionStore`
-    /// makes sure a swarm will claim them (`SwarmWireStarter.staffRelease`).
+    /// has the reconciler pass at once (`SwarmReconciler.trigger`), which gives them a swarm.
     var onReleased: (UUID) -> Void = { _ in }
     /// The deferred launch recovery, so tests (and nothing else) can await it.
     private(set) var launchRecovery: Task<Void, Never>?
@@ -803,8 +803,11 @@ final class IntakeService: ObservableObject {
 
     /// The ONE attention rule — the sidebar's count, the phone's badge and banner all read it,
     /// so an intake cannot need you on one surface and not the other.
+    /// A released intake needs you by its display status's attention rules (Blocked, Waiting on
+    /// you, Stalled and Unstaffed now; a pause its swarm chose after 30 minutes; Waiting on gate
+    /// after a day).
     func needsAttention(_ i: Intake) -> Bool {
-        i.state.needsAttention || shapingNeedsAttention(i) || swarmPausedUnasked(i)
+        i.state.needsAttention || shapingNeedsAttention(i) || displayStatus(i).needsAttention(now: now())
     }
 
     /// `project`'s selected intake, or nil when nothing is selected there OR the selection
@@ -1542,9 +1545,22 @@ final class IntakeService: ObservableObject {
     /// swarm knows of no block and sends nothing.
     var phoneBlockers: (_ project: String) -> [String: TaskBlocker] = { _ in [:] }
     var phoneSendBlockerReply: (_ text: String, _ session: UUID) -> String? = { _, _ in "No swarm is running on this Mac." }
-    /// Whether a project's swarm is paused, and why (`SwarmPause`); nil when it has none or it is not
-    /// paused. Handed in by `SessionStore`, which owns the swarm; a service with no swarm knows of no pause.
-    var swarmPause: (_ project: String) -> SwarmPause? = { _ in nil }
+    /// What an intake's own swarm is doing (`SwarmReconciler.view(intake:)`); nil before the
+    /// reconciler's first pass over its project. Handed in by `SessionStore`, which owns the
+    /// reconciler; a service with none reads every released intake by its tasks alone.
+    var swarmView: (UUID) -> IntakeSwarmView? = { _ in nil }
+    /// A project's open tasks that an unmet need blocks (`SwarmService.needBlockers`' dependents).
+    var needTasks: (_ project: String) -> Set<String> = { _ in [] }
+    /// The released intakes that need the human, as of the last execution beat. A deadline crossing
+    /// publishes even when no read moved (`syncExecution`), so the rail and the detail header read
+    /// this rather than a clock in their bodies, which an Equatable view would never re-run.
+    var executionAttention: Set<UUID> = []
+    /// Whether Flight Control is on for a project (`ProjectSettings.flywheelEnabled`). Handed in by
+    /// `SessionStore`, which owns preferences; a service with none runs no intake's swarm.
+    var isFlightControlOn: (_ project: String) -> Bool = { _ in false }
+    /// Called after `executionReads` changed: a task closed, blocked or started somewhere, which is
+    /// the reconciler's cue to pass (`SwarmReconciler.trigger`).
+    var onExecutionChanged: (() -> Void)?
     /// The ETA coordinator's snapshot for a released intake (`ETACoordinator.snapshots`), handed in by
     /// `SessionStore`, which owns the coordinator; a service with none knows of no ETA.
     var etaSnapshot: (UUID) -> ETASnapshot? = { _ in nil }
@@ -2914,7 +2930,7 @@ final class IntakeService: ObservableObject {
         // Routing suspends, and the guard above ran before it: a release discarded or retried
         // while the router was working would otherwise still write its tasks.
         guard !Task.isCancelled else { return }
-        let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug)
+        let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug, stampIntake: id)
             .apply(steps, project: i.projectPath, agentContexts: contexts)
 
         // What landed is recorded even when the release stopped partway. A failed history write

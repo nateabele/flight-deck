@@ -82,4 +82,23 @@ final class SwarmControlWireTests: XCTestCase {
         XCTAssertEqual(json["autoCap"] as? Bool, true)
         XCTAssertEqual(try JSONDecoder().decode(WireSwarmOptions.self, from: JSONEncoder().encode(options)), options)
     }
+
+    func testSwarmWhyRoundTrips() throws {
+        let request = FleetRequest.swarmWhy(project: project, task: "fd-1")
+        let json = try object(request)
+        XCTAssertEqual(json["op"] as? String, "swarm.why")
+        XCTAssertEqual(Set(json.keys), ["op", "project", "task"])
+        XCTAssertEqual(try JSONDecoder().decode(FleetRequest.self, from: JSONEncoder().encode(request)), request)
+
+        let swarm = UUID()
+        for why in [WireSwarmWhy(task: "fd-1", reason: "running: claude is on it", intake: intake, swarm: swarm),
+                    WireSwarmWhy(task: "fd-2", reason: "no live intake admits it", intake: nil, swarm: nil)] {
+            let frame = ServerFrame.swarmWhy(cid: 4, why)
+            XCTAssertEqual(frame.correlationID, 4)
+            XCTAssertFalse(frame.continuesStream)
+            XCTAssertEqual(try JSONDecoder().decode(ServerFrame.self, from: JSONEncoder().encode(frame)), frame)
+        }
+        XCTAssertEqual(Set(try object(WireSwarmWhy(task: "fd-2", reason: "r", intake: nil, swarm: nil)).keys), ["task", "reason"],
+                       "an intake and swarm the task has none of are left out")
+    }
 }

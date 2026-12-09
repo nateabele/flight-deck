@@ -1,0 +1,213 @@
+import Foundation
+
+/// One swarm, as the planner sees it: its state plus what the controller says about each member.
+public struct ReconcileSwarm: Equatable, Sendable {
+    public var id: UUID
+    public var intake: UUID?
+    public var state: SwarmState
+    public var stopCause: SwarmStopCause?
+    public var banner: String?
+    public var members: [String]
+    public var waitingOn: [String]
+    /// Task → agent name, for live working agents.
+    public var working: [String: String]
+    /// Tasks with a pending claim, an in-flight launch or a starting agent.
+    public var starting: Set<String>
+    /// Task → the controller's reason it waits (a cap, a full pool).
+    public var waiting: [String: String]
+    public var unroutable: [String: String]
+
+    public init(id: UUID, intake: UUID?, state: SwarmState, stopCause: SwarmStopCause? = nil,
+                banner: String? = nil, members: [String] = [], waitingOn: [String] = [],
+                working: [String: String] = [:], starting: Set<String> = [],
+                waiting: [String: String] = [:], unroutable: [String: String] = [:]) {
+        self.id = id; self.intake = intake; self.state = state; self.stopCause = stopCause
+        self.banner = banner; self.members = members; self.waitingOn = waitingOn
+        self.working = working; self.starting = starting; self.waiting = waiting
+        self.unroutable = unroutable
+    }
+}
+
+public enum ReconcileAction: Equatable, Sendable {
+    case launch(intake: UUID, members: [String])
+    case setMembers(swarm: UUID, members: [String], waitingOn: [String])
+    case wake(swarm: UUID)
+}
+
+/// Why a task is not (yet) being worked on, or what is working on it.
+public enum TaskWhy: Equatable, Sendable {
+    case running(agent: String)
+    case starting
+    case closed
+    case waitingOnGate(id: String, title: String)
+    case waitingOnTask(id: String, title: String)
+    case heldOutside(assignee: String)
+    case noSwarm(String)
+    case swarmPaused(byHand: Bool, banner: String?)
+    case swarmIdle
+    case waiting(String)
+    case unroutable(String)
+    case unstaffed
+    case notAdmitted
+
+    public var line: String {
+        switch self {
+        case .running(let agent): return "running: \(agent) is on it"
+        case .starting: return "starting: an agent is being started for it"
+        case .closed: return "closed"
+        case .waitingOnGate(let id, let title): return "waiting on gate \(id) (\(title))"
+        case .waitingOnTask(let id, let title): return "waiting on \(id) (\(title)) to close"
+        case .heldOutside(let assignee): return "claimed by \(assignee), which no swarm runs"
+        case .noSwarm(let reason): return "no swarm: \(reason)"
+        case .swarmPaused(let byHand, let banner):
+            return byHand ? "its swarm is paused" : "its swarm paused itself: \(banner ?? "")"
+        case .swarmIdle: return "its swarm is idle and wakes on the next pass"
+        case .waiting(let reason): return "waiting: \(reason)"
+        case .unroutable(let reason): return "cannot be routed: \(reason)"
+        case .unstaffed: return "ready with no agent and no reason; shown as Unstaffed after 5 minutes"
+        case .notAdmitted: return "no live intake admits it"
+        }
+    }
+
+    /// `noSwarm`'s reason for an intake whose newest swarm was stopped by hand.
+    public static let stoppedByHand = "stopped by hand"
+    /// `noSwarm`'s reason for an intake whose newest swarm Turn Off stopped.
+    public static let turnedOff = "Flight Control turned off"
+
+    /// Ready work nobody is doing and nothing explains. A hand stop, Turn Off, a pause and a cap
+    /// explain it.
+    public var countsAsUnstaffed: Bool {
+        switch self {
+        case .unstaffed, .unroutable, .swarmIdle: return true
+        case .noSwarm(let reason): return reason != Self.stoppedByHand && reason != Self.turnedOff
+        default: return false
+        }
+    }
+}
+
+public struct ReconcilePlan: Equatable, Sendable {
+    public var actions: [ReconcileAction]
+    public var why: [String: TaskWhy]
+    /// Intake → titles holding it; present only when nothing of the intake can start.
+    public var waitingOn: [UUID: [String]]
+    public var unstaffed: [UUID: Set<String>]
+    public var members: [UUID: Set<String>]
+}
+
+public enum ReconcilePlanner {
+    /// Status `open`, not a gate, every dependency closed or tombstoned. A dependency missing from
+    /// the graph holds nothing.
+    public static func isReady(_ id: String, in graph: GraphSnapshot) -> Bool {
+        guard let bead = graph.beads[id], bead.status == "open", !TaskGate.isGate(bead) else { return false }
+        return openDependencies(of: id, in: graph).isEmpty
+    }
+
+    /// `swarms` must be oldest first (createdAt order): the last stopped swarm of an intake is read as its newest.
+    public static func plan(intakes: [ReleasedIntakeRef], graph: GraphSnapshot, swarms: [ReconcileSwarm],
+                            refusals: [UUID: String]) -> ReconcilePlan {
+        let resolved = SwarmMembership.resolve(intakes, graph: graph)
+        let owner = SwarmMembership.owners(intakes, graph: graph)
+        let ordered = intakes.sorted { ($0.releasedAt, $0.id.uuidString) < ($1.releasedAt, $1.id.uuidString) }
+        let working = swarms.reduce(into: [String: String]()) { $0.merge($1.working) { a, _ in a } }
+        let starting = swarms.reduce(into: Set<String>()) { $0.formUnion($1.starting) }
+
+        var actions: [ReconcileAction] = []
+        var why: [String: TaskWhy] = [:]
+        var waitingOn: [UUID: [String]] = [:]
+        var unstaffed: [UUID: Set<String>] = [:]
+
+        for intake in ordered {
+            let members = resolved[intake.id] ?? []
+            let sortedMembers = members.sorted()
+            let live = swarms.first { $0.intake == intake.id && $0.state != .stopped }
+            let newestStopped = swarms.last { $0.intake == intake.id && $0.state == .stopped }
+            let anyReady = members.contains { isReady($0, in: graph) }
+            let anyActive = members.contains { graph.beads[$0]?.status == "in_progress" || starting.contains($0) }
+            let titles = (anyReady || anyActive) ? [] : holdingTitles(members, graph: graph)
+            if !titles.isEmpty { waitingOn[intake.id] = titles }
+
+            var noSwarmReason: String?
+            if let live {
+                if live.members.sorted() != sortedMembers || live.waitingOn.sorted() != titles {
+                    actions.append(.setMembers(swarm: live.id, members: sortedMembers, waitingOn: titles))
+                }
+                if live.state == .idle && anyReady { actions.append(.wake(swarm: live.id)) }
+            } else if anyReady {
+                if newestStopped?.stopCause == .byHand {
+                    noSwarmReason = TaskWhy.stoppedByHand
+                } else if newestStopped?.stopCause == .turnedOff {
+                    // Turn Off stops every swarm before it reopens their claims; a relaunch would
+                    // take them back. It stays stopped until the project is turned on again
+                    // (`SwarmService.flightControlTurnedOn`).
+                    noSwarmReason = TaskWhy.turnedOff
+                } else {
+                    actions.append(.launch(intake: intake.id, members: sortedMembers))
+                    noSwarmReason = refusals[intake.id] ?? "launching"
+                }
+            }
+
+            var own = Set<String>()
+            for id in sortedMembers {
+                let why1 = whyFor(id, graph: graph, live: live, noSwarmReason: noSwarmReason,
+                                  working: working, starting: starting)
+                why[id] = why1
+                if why1.countsAsUnstaffed { own.insert(id) }
+            }
+            unstaffed[intake.id] = own
+        }
+
+        for (id, bead) in graph.beads where why[id] == nil {
+            if IntakeDisplayStatus.isClosed(bead.status) {
+                if owner[id] != nil { why[id] = .closed }
+            } else {
+                why[id] = .notAdmitted
+            }
+        }
+        return ReconcilePlan(actions: actions, why: why, waitingOn: waitingOn, unstaffed: unstaffed,
+                             members: resolved)
+    }
+
+    private static func openDependencies(of id: String, in graph: GraphSnapshot) -> [String] {
+        graph.edges.filter { $0.dependent == id }.map(\.dependency).filter { dep in
+            guard let bead = graph.beads[dep] else { return false }
+            return !IntakeDisplayStatus.isClosed(bead.status)
+        }.sorted()
+    }
+
+    private static func holdingTitles(_ members: Set<String>, graph: GraphSnapshot) -> [String] {
+        var titles = Set<String>()
+        for id in members where graph.beads[id]?.status == "open" {
+            for dep in openDependencies(of: id, in: graph) { titles.insert(graph.beads[dep]?.title ?? dep) }
+        }
+        return titles.sorted()
+    }
+
+    private static func whyFor(_ id: String, graph: GraphSnapshot, live: ReconcileSwarm?,
+                               noSwarmReason: String?, working: [String: String],
+                               starting: Set<String>) -> TaskWhy {
+        guard let bead = graph.beads[id] else { return .notAdmitted }
+        if IntakeDisplayStatus.isClosed(bead.status) { return .closed }
+        if let agent = working[id] { return .running(agent: agent) }
+        if starting.contains(id) { return .starting }
+        if bead.status == "open" {
+            let deps = openDependencies(of: id, in: graph)
+            if let gate = deps.first(where: { graph.beads[$0].map(TaskGate.isGate) ?? false }) {
+                return .waitingOnGate(id: gate, title: graph.beads[gate]?.title ?? gate)
+            }
+            if let dep = deps.first { return .waitingOnTask(id: dep, title: graph.beads[dep]?.title ?? dep) }
+        }
+        if bead.status == "in_progress" { return .heldOutside(assignee: bead.assignee ?? "someone") }
+        let ready = isReady(id, in: graph)
+        if let noSwarmReason, ready { return .noSwarm(noSwarmReason) }
+        if let live {
+            if live.state == .paused {
+                let byHand = live.banner == nil
+                return .swarmPaused(byHand: byHand, banner: live.banner)
+            }
+            if live.state == .idle && ready { return .swarmIdle }
+            if let reason = live.waiting[id] { return .waiting(reason) }
+            if let reason = live.unroutable[id] { return .unroutable(reason) }
+        }
+        return ready ? .unstaffed : .waiting("status is \(bead.status)")
+    }
+}

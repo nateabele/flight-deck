@@ -63,6 +63,21 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         XCTAssertEqual(watcher.liveEdges, [DepEdge(dependent: "a", dependency: "n"), DepEdge(dependent: "a", dependency: "plain")])
     }
 
+    /// The reconciler plans over the whole project, so the watcher keeps the read whole beside
+    /// the slice it publishes.
+    func testTheWholeGraphOfTheLastReadIsKept() async throws {
+        let (dir, _) = try project()
+        let reads = Reads()
+        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open"), "other": bead("other", "open")],
+                                       edges: [DepEdge(dependent: "other", dependency: "a")])
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
+        XCTAssertNil(watcher.graph, "nothing read yet")
+        await watcher.drain()
+        XCTAssertEqual(Set(watcher.live.keys), ["a"])
+        XCTAssertEqual(watcher.graph?.beads.keys.sorted(), ["a", "other"], "a task outside the watched ids is kept")
+        XCTAssertEqual(watcher.graph?.edges, [DepEdge(dependent: "other", dependency: "a")])
+    }
+
     /// What a watched task waits on is read with it, whatever it is: its status is what decides
     /// whether the task can run. The task's snapshot carries the ids it waits on.
     func testWatchesTheStatusOfEveryDependencyAndStampsWhatATaskWaitsOn() async throws {

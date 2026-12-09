@@ -95,8 +95,8 @@ struct IntakeStatePill: View {
     static func tint(for status: IntakeDisplayStatus) -> Color {
         guard let execution = status.execution, !status.isPartial else { return tint(for: status.state) }
         switch execution {
-        case .executing: return .accentColor
-        case .blocked, .paused: return .orange
+        case .executing, .starting: return .accentColor
+        case .blocked, .waitingOnYou, .stalled, .unstaffed, .paused: return .orange
         case .waiting: return .secondary
         case .completed: return .green
         }

@@ -7,6 +7,8 @@ protocol SwarmHost: AnyObject {
     /// The tab's agent is idle right now. Reuse requires it: a `/clear` typed into a running turn
     /// queues behind work that was supposed to be finished (Review Focus: human-closed task).
     func isAgentIdle(_ id: UUID) -> Bool
+    /// The tab's agent is mid-turn, or has subagents or background work running.
+    func isAgentWorking(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
     func lastActiveAt(for id: UUID) -> Date?
     /// Every tab in `project` (a standardized path) that booted an Agent Mail identity.
@@ -15,6 +17,11 @@ protocol SwarmHost: AnyObject {
 
 extension SessionStore: SwarmHost {
     func isAgentIdle(_ id: UUID) -> Bool { status(for: id)?.activity == .idle }
+
+    func isAgentWorking(_ id: UUID) -> Bool {
+        guard let status = status(for: id) else { return false }
+        return status.activity == .busy || status.subagentCount > 0 || backgroundWorkSessions.contains(id)
+    }
 
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
         let key = FlywheelObserveService.key(project)

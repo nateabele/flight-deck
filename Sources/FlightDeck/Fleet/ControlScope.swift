@@ -134,8 +134,8 @@ enum ControlScope {
              .intakeReviewEdit(let id, _, _, _, _, _), .intakeDiscard(let id, _), .intakeArchive(let id, _, _), .intakeUnarchive(let id, _),
              .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
             return .intake(id)
-        case .intakeCreate(_, _, let project, _, _), .swarmPause(let project), .swarmResume(let project),
-             .swarmStart(let project, _, _, _, _), .swarmStop(let project), .setFlightControl(let project, _):
+        case .intakeCreate(_, _, let project, _, _), .swarmPause(let project, _), .swarmResume(let project, _),
+             .swarmStart(let project, _, _, _, _), .swarmStop(let project, _), .setFlightControl(let project, _):
             // A new intake has no project yet; the one it is created in is the target.
             return .project(project)
         case .handoffConfirm(let session), .handoffDecline(let session):
@@ -235,7 +235,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .slashCommands, .imageUpload:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .slashCommands, .imageUpload:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -276,8 +276,9 @@ enum ControlScope {
         case .fileRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.
             return true
-        case .swarmOptions:
-            // Reads what the launch sheet shows; the start it informs is a command and scoped as one.
+        case .swarmOptions, .swarmWhy:
+            // Reads what the launch sheet shows, or the reconciler's line for one task; the start
+            // or stop either informs is a command and scoped as one.
             return true
         case .hostList, .hostInfo:
             // Reads too: `host.info` crosses to the host, but asks it only for facts and

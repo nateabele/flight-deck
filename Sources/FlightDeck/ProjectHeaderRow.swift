@@ -276,23 +276,26 @@ struct ProjectHeaderRow: View {
                     store.requestSwarmLaunch(project: repo.url.standardizedFileURL.path, filter: .allReady,
                                              title: repo.displayName)
                 }
-                if let summary = swarmSummary {
+                if let header = projectSwarmHeader {
+                    let service = store.swarmService
+                    let project = repo.url.standardizedFileURL.path
+                    // One live swarm: the plain labels, acting on its id. Several: every swarm in the project.
+                    let only = header.isSeveral ? nil : header.headers[0].record.id
+                    let label = header.isSeveral ? " All Swarms" : " Swarm"
                     Button("Swarm Details…") { showingSwarmPopover = true }
-                    if summary.needsSegment != nil {
+                    if header.summary.needsSegment != nil {
                         Button("Needs Waiting…") { showingNeedsPopover = true }
                     }
-                    if summary.canPause {
-                        Button("Pause Swarm") { store.swarmService.pause(project: repo.url.standardizedFileURL.path) }
+                    if header.canPause {
+                        Button("Pause" + label) { if let only { service.pause(swarm: only) } else { service.pause(project: project) } }
                     }
-                    if summary.canResume {
-                        Button("Resume Swarm") { store.swarmService.resume(project: repo.url.standardizedFileURL.path) }
+                    if header.canResume {
+                        Button("Resume" + label) { if let only { service.resume(swarm: only) } else { service.resume(project: project) } }
                     }
-                    if summary.state == .running || summary.state == .paused {
-                        Button("Drain Swarm") { store.swarmService.drain(project: repo.url.standardizedFileURL.path) }
+                    if header.canDrain {
+                        Button("Drain" + label) { if let only { service.drain(swarm: only) } else { service.drain(project: project) } }
                     }
-                    if summary.state != .stopped {
-                        Button("Stop Swarm") { store.swarmService.stop(project: repo.url.standardizedFileURL.path) }
-                    }
+                    Button("Stop" + label) { if let only { service.stop(swarm: only) } else { service.stop(project: project) } }
                 }
                 Button("Turn Off Flight Control…") { showingTurnOff = true }
             } else if flywheelStatus.isFlywheelProject {
@@ -325,15 +328,23 @@ struct ProjectHeaderRow: View {
             showingSetupConfirmation: $showingFlywheelSetupConfirmation
         )
         .popover(isPresented: $showingSwarmPopover, arrowEdge: .trailing) {
-            if let service = store.swarmServiceIfBuilt,
-               let record = service.record(forProject: repo.url.standardizedFileURL.path),
-               let summary = swarmSummary {
-                SwarmPopover(record: record,
-                             pools: { ledger, now in service.meterPools(forProject: record.project, ledger: ledger, now: now) },
-                             summary: summary,
-                             eta: swarmETA(record),
-                             onPause: { service.pause(project: record.project) },
-                             onResume: { service.resume(project: record.project) })
+            if let service = store.swarmServiceIfBuilt, let header = projectSwarmHeader {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(header.headers, id: \.record.id) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            if header.isSeveral {
+                                Text(swarmTitle(entry.record)).font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 12).padding(.top, 8)
+                            }
+                            SwarmPopover(record: entry.record,
+                                         pools: { ledger, now in service.meterPools(swarm: entry.record.id, ledger: ledger, now: now) },
+                                         summary: entry.header,
+                                         eta: swarmETA(entry.record),
+                                         onPause: { service.pause(swarm: entry.record.id) },
+                                         onResume: { service.resume(swarm: entry.record.id) })
+                        }
+                    }
+                }
             }
         }
         .confirmationDialog("Turn off Flight Control for \(repo.displayName)?", isPresented: $showingTurnOff) {
@@ -379,9 +390,17 @@ struct ProjectHeaderRow: View {
         store.setCollapsed(!repo.isCollapsed, forProjectAt: repo.id)
     }
 
-    private var swarmSummary: SwarmHeaderSummary? {
-        store.swarmServiceIfBuilt?.summary(forProject: repo.url.standardizedFileURL.path,
-                                           eta: { store.etaCoordinator.snapshots[$0] })
+    private var projectSwarmHeader: ProjectSwarmHeader? {
+        store.swarmServiceIfBuilt?.projectHeader(project: repo.url.standardizedFileURL.path,
+                                                 eta: { store.etaCoordinator.snapshots[$0] })
+    }
+
+    private var swarmSummary: SwarmHeaderSummary? { projectSwarmHeader?.summary }
+
+    /// The popover's heading for a swarm: its intake's title, or "Ready tasks" for the project's own.
+    private func swarmTitle(_ record: SwarmRecord) -> String {
+        guard let id = record.intake, let intake = store.intakeService.intake(id) else { return "Ready tasks" }
+        return intake.title ?? IntakeTitle(intake: intake).title
     }
 
     /// The ETA of the intake the swarm runs for; nil for any other swarm.

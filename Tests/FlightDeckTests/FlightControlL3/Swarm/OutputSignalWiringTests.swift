@@ -67,7 +67,7 @@ final class OutputSignalWiringTests: XCTestCase {
         XCTAssertEqual(service.signals[a.session]?.guardBlock, block)
         XCTAssertEqual(service.contest(for: a.session)?.holder, "GreenFox")
         XCTAssertEqual(service.annotation(for: a.session, now: rig.now)?.contested, true)
-        XCTAssertTrue(service.summary(forProject: SwarmFixtures.project)?.text.contains("1 contested") == true)
+        XCTAssertTrue(service.headerSummary(project: SwarmFixtures.project)?.text.contains("1 contested") == true)
         let lines = try XCTUnwrap(service.assignment(for: a.session, now: rig.now)).lines
         XCTAssertTrue(lines.contains("waits on Sources/Foo.swift, held by GreenFox · 6 min"))
         XCTAssertTrue(lines.contains("“\(msg)”"))

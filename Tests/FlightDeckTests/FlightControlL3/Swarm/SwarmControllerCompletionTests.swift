@@ -119,4 +119,140 @@ final class SwarmControllerCompletionTests: XCTestCase {
         XCTAssertTrue(rig.backend.returned.isEmpty)
         XCTAssertEqual(c.record.agent(a)?.state, .done)
     }
+
+    // MARK: Parking
+
+    private func intakeSwarm(_ rig: SwarmRig, agents: [SwarmAgentRecord] = []) -> SwarmController {
+        rig.backend.ready = []
+        return rig.controller(rig.record(filter: .intake(id: UUID(), tasks: ["t1", "t2"]), agents: agents))
+    }
+
+    private func kinds(_ rig: SwarmRig, _ c: SwarmController) -> [SwarmLogEntry.Kind] {
+        rig.store.log(swarm: c.record.id).map(\.kind)
+    }
+
+    func testASwarmWhoseWorkWaitsOnAGateParksInsteadOfStopping() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "open", assignee: nil)
+        rig.backend.statuses["t2"] = TaskStatusReading(status: "closed", assignee: nil)
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .idle)
+        XCTAssertNil(c.record.stopCause)
+        XCTAssertTrue(kinds(rig, c).contains(.park))
+        XCTAssertFalse(kinds(rig, c).contains(.stop))
+    }
+
+    /// Ready work with no routable block is not a gate: parked, the swarm would never read the
+    /// block again, and the reconciler would wake it only for it to park again.
+    func testASwarmWithReadyWorkItCannotRouteDoesNotPark() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.ready = [SwarmFixtures.task("t1", nil)]
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "open", assignee: nil)
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertEqual(c.record.unroutable.map(\.task), ["t1"])
+        XCTAssertFalse(kinds(rig, c).contains(.park))
+    }
+
+    func testASwarmWhoseOnlyReadyWorkIsInAHandoffDoesNotPark() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.ready = [SwarmFixtures.task("t1", SwarmFixtures.block())]
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "open", assignee: nil)
+        rig.inHandoff = ["t1"]
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertFalse(kinds(rig, c).contains(.park))
+    }
+
+    /// Held running by work it cannot route, the swarm still lets its idle agents go as a park
+    /// does: a lease kept for work nobody can start would starve another swarm in the pool.
+    func testAHeldSwarmFreesItsIdleAgentsLeases() async {
+        let rig = SwarmRig()
+        let lease = SwarmFixtures.lease("codex-subs", "Acct 1")
+        let idle = rig.agent("BlueLake", lease: lease, state: .idle)
+        let c = intakeSwarm(rig, agents: [idle])
+        rig.backend.ready = [SwarmFixtures.task("t2", nil)]
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertEqual(rig.allocator.released, [lease])
+        XCTAssertEqual(c.record.agent(idle.session)?.state, .done)
+        XCTAssertEqual(c.record.agent(idle.session)?.marker, "nothing it can start")
+        XCTAssertFalse(kinds(rig, c).contains(.park))
+        XCTAssertFalse(kinds(rig, c).contains(.wake))
+        await rig.run(c)
+        XCTAssertEqual(rig.allocator.released, [lease], "released once")
+    }
+
+    /// The held work is open, so the swarm cannot be finished: no `br list --all` per tick.
+    func testAHeldSwarmSkipsTheStatusRead() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.ready = [SwarmFixtures.task("t1", nil)]
+        rig.backend.statusListFails = true
+        for _ in 0..<3 { await rig.run(c) }
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertEqual(rig.backend.statusListCalls, 0)
+    }
+
+    func testParkingRetiresOnlyIdleAgents() async {
+        let rig = SwarmRig()
+        let lease = SwarmFixtures.lease("codex-subs", "Acct 1")
+        let idle = rig.agent("BlueLake", lease: lease, state: .idle)
+        let busy = rig.agent("GreenFox", state: .working, task: "t1")
+        let c = intakeSwarm(rig, agents: [idle, busy])
+        c.park()
+        XCTAssertEqual(c.record.state, .idle)
+        XCTAssertEqual(c.record.agent(idle.session)?.state, .done)
+        XCTAssertEqual(c.record.agent(idle.session)?.marker, "swarm idle")
+        XCTAssertEqual(rig.allocator.released, [lease])
+        XCTAssertEqual(c.record.agent(busy.session)?.state, .working)
+        XCTAssertEqual(c.record.agent(busy.session)?.task, "t1")
+    }
+
+    func testAParkedSwarmWakesAndClaims() async {
+        let rig = SwarmRig(); rig.leases("codex-subs", 1)
+        let c = rig.controller(rig.record(filter: .intake(id: UUID(), tasks: ["t1"]), state: .idle))
+        rig.backend.ready = [SwarmFixtures.task("t1", SwarmFixtures.block())]
+        await c.wake()
+        await c.settle()
+        XCTAssertEqual(rig.backend.claims.map(\.task), ["t1"])
+        XCTAssertEqual(c.record.state, .running)
+        XCTAssertTrue(kinds(rig, c).contains(.wake))
+    }
+
+    func testItStopsOnlyWhenEveryMemberIsClosed() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.statuses["t1"] = TaskStatusReading(status: "closed", assignee: nil)
+        rig.backend.statuses["t2"] = TaskStatusReading(status: "tombstone", assignee: nil)
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .stopped)
+        XCTAssertEqual(c.record.stopCause, .finished)
+    }
+
+    func testAnUnreadableStatusNeitherParksNorStops() async {
+        let rig = SwarmRig()
+        let c = intakeSwarm(rig)
+        rig.backend.statusListFails = true
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .running)
+    }
+
+    func testAStopFromTheMenuIsByHand() async {
+        let rig = SwarmRig()
+        // No lease, so the task waits and the swarm stays running until the menu stops it.
+        rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+        let service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher,
+                                   spawner: FakeSwarmSpawner(), host: rig.host,
+                                   registry: RoutingCapabilityRegistry([]), clock: nil, now: { [unowned rig] in rig.now })
+        service.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
+                                                 allocator: rig.allocator, capacity: rig.capacity)
+        let record = service.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady)
+        await service.settle()
+        XCTAssertTrue(service.stop(swarm: record!.id))
+        XCTAssertEqual(service.record(id: record!.id)?.stopCause, .byHand)
+    }
 }

@@ -52,7 +52,11 @@ enum IntakeRowStyle {
         case "released":
             switch s.execution {
             case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
+            case "starting": IntakeGlyph(symbol: "airplane", tone: .live)
             case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
+            case "unstaffed": IntakeGlyph(symbol: "exclamationmark", tone: .attention)
+            case "stalled": IntakeGlyph(symbol: "exclamationmark.triangle.fill", tone: .attention)
+            case "waitingOnYou": IntakeGlyph(symbol: "person.fill.questionmark", tone: .attention)
             case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
             // Not an error and nothing for you to do: it waits on something else closing.
             case "waiting": IntakeGlyph(symbol: "hourglass", tone: .quiet)
@@ -112,7 +116,8 @@ enum IntakeRowStyle {
             case ("completed", _?): return count == 1 ? "1 task done" : "All \(tasks) done"
             case ("waiting", let done?):
                 return "\(done) of \(tasks) done" + (s.waitingOn.map { " · waits on \($0)" } ?? "")
-            case ("executing", let done?), ("blocked", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
+            case ("executing", let done?), ("starting", let done?), ("blocked", let done?), ("waitingOnYou", let done?),
+                 ("stalled", let done?), ("unstaffed", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
             default: return "Released \(tasks)"
             }
         case "shaping":

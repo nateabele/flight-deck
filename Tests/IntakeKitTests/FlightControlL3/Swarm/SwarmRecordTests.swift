@@ -112,4 +112,72 @@ final class SwarmRecordTests: XCTestCase {
         record.update(UUID()) { $0.task = "nope" }   // unknown session: a no-op, not a crash
         XCTAssertEqual(record.agents.count, 1)
     }
+
+    // MARK: identity (lane, intake, key, idle, stop cause)
+
+    private func enc() -> JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
+    private func dec() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
+    private func plain(filter: SwarmFilter = .allReady, state: SwarmState = .running) -> SwarmRecord {
+        SwarmRecord(id: UUID(), project: "/p", cap: 1, poolCaps: [:], filter: filter, state: state,
+                    agents: [], createdAt: at)
+    }
+
+    func testARecordWrittenBeforeLanesDecodesAsMain() throws {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: enc().encode(plain())) as? [String: Any])
+        for key in ["lane", "waitingOn", "stopCause"] { object[key] = nil }
+        let old = try dec().decode(SwarmRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(old.lane, .main)
+        XCTAssertEqual(old.waitingOn, [])
+        XCTAssertNil(old.stopCause)
+    }
+
+    func testABranchLaneRoundTrips() throws {
+        var record = plain()
+        record.lane = .branch(name: "fc/history-6f1c2b9a", worktree: "/r/repo.fc/history")
+        record.waitingOn = ["a", "b"]
+        let back = try dec().decode(SwarmRecord.self, from: enc().encode(record))
+        XCTAssertEqual(back, record)
+        XCTAssertEqual(back.lane, .branch(name: "fc/history-6f1c2b9a", worktree: "/r/repo.fc/history"))
+        let mainJSON = String(decoding: try enc().encode(SwarmLane.main), as: UTF8.self)
+        XCTAssertEqual(mainJSON, #"{"main":true}"#)
+    }
+
+    func testAnUnknownLaneShapeIsRefused() {
+        XCTAssertThrowsError(try dec().decode(SwarmLane.self, from: Data(#"{"weird":1}"#.utf8)))
+        XCTAssertThrowsError(try dec().decode(SwarmLane.self, from: Data(#"{"main":false}"#.utf8)))
+        XCTAssertThrowsError(try dec().decode(SwarmLane.self, from: Data(#"{"branch":"fc/x"}"#.utf8)))
+    }
+
+    func testIntakeAndKeyComeFromTheFilter() {
+        let a = UUID()
+        let intake = plain(filter: .intake(id: a, tasks: ["t"]))
+        XCTAssertEqual(intake.intake, a)
+        XCTAssertEqual(intake.key, SwarmKey(project: "/p", intake: a))
+        XCTAssertEqual(SwarmFilter.intake(id: a, tasks: ["t"]).intakeID, a)
+        XCTAssertEqual(SwarmFilter.intake(id: a, tasks: ["t"]).intakeTasks, ["t"])
+        let all = plain(filter: .allReady)
+        XCTAssertNil(all.intake)
+        XCTAssertEqual(all.key, SwarmKey(project: "/p", intake: nil))
+        XCTAssertNil(SwarmFilter.allReady.intakeID)
+        XCTAssertNil(SwarmFilter.allReady.intakeTasks)
+    }
+
+    func testIdleAndStopCauseRoundTrip() throws {
+        var record = plain(state: .idle)
+        record.stopCause = .finished
+        let back = try dec().decode(SwarmRecord.self, from: enc().encode(record))
+        XCTAssertEqual(back.state, .idle)
+        XCTAssertEqual(back.stopCause, .finished)
+        XCTAssertEqual(SwarmState.idle.rawValue, "idle")
+        for cause in [SwarmStopCause.byHand, .finished, .turnedOff] {
+            XCTAssertEqual(try dec().decode(SwarmStopCause.self, from: enc().encode(cause)), cause)
+        }
+    }
+
+    func testNewLogKindsRoundTrip() throws {
+        for kind in [SwarmLogEntry.Kind.park, .wake, .adopt] {
+            let entry = SwarmLogEntry(at: at, kind: kind)
+            XCTAssertEqual(try dec().decode(SwarmLogEntry.self, from: enc().encode(entry)).kind, kind)
+        }
+    }
 }

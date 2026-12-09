@@ -17,8 +17,12 @@ struct FlightControlOff {
     let stopObserving: (String) -> Void
     let setEnabled: (String, Bool) -> Void
 
+    /// The setting goes off first: every stop below is an event the swarm reconciler passes on,
+    /// and a pass that still saw the project on would relaunch a swarm that takes back the claims
+    /// this is reopening (`IntakeService.reconcileIntakes` hands in only projects that are on).
     func run(project: String) async -> Report {
         let key = FlywheelObserveService.key(project)
+        setEnabled(key, false)
         let reopened = await swarm?.turnOff(project: key) ?? []
         var released: [String] = []
         for (_, name) in agents(key) {
@@ -27,7 +31,6 @@ struct FlightControlOff {
             }
         }
         stopObserving(key)
-        setEnabled(key, false)
         return Report(reopened: reopened, released: released)
     }
 }

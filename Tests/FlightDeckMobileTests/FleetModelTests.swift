@@ -494,6 +494,26 @@ final class FleetModelSwarmCommandTests: XCTestCase {
         return m
     }
 
+    func testPausingOneSwarmSendsItsId() {
+        let m = model(); let project = UUID(); let swarm = UUID()
+        m.setSwarmPaused(true, project: project, swarm: swarm)
+        XCTAssertEqual(sent, [.swarmPause(project: project, swarm: swarm)])
+        m.setSwarmPaused(false, project: project, swarm: swarm)
+        XCTAssertEqual(sent.count, 1, "its own pause is still pending")
+        pending.removeFirst()(.success(()))
+        m.setSwarmPaused(false, project: project, swarm: swarm)
+        XCTAssertEqual(sent.last, .swarmResume(project: project, swarm: swarm))
+    }
+
+    func testInFlightIsPerSwarm() {
+        let m = model(); let project = UUID(); let a = UUID(); let b = UUID()
+        m.setSwarmPaused(true, project: project, swarm: a)
+        XCTAssertTrue(m.swarmInFlight.contains(a))
+        XCTAssertFalse(m.swarmInFlight.contains(b))
+        m.setSwarmPaused(true, project: project, swarm: b)
+        XCTAssertEqual(sent, [.swarmPause(project: project, swarm: a), .swarmPause(project: project, swarm: b)])
+    }
+
     func testPauseAndResumeSendTheirCommandsAndAckClears() {
         let m = model(); let project = UUID()
         m.setSwarmPaused(true, project: project)

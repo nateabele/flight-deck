@@ -61,7 +61,8 @@ final class IntakeRailTests: XCTestCase {
     }
 
     private func mark(_ i: Intake, _ live: [String: String]?, blocked: Set<String> = []) -> IntakeRailMark {
-        .mark(for: IntakeDisplayStatus.derive(i, taskStatuses: live, blockedTasks: blocked))
+        let status = IntakeDisplayStatus.derive(i, taskStatuses: live, blockedTasks: blocked)
+        return .mark(for: status, needsYou: status.needsAttention(now: Date()))
     }
 
     func testOnlyACompletedIntakeGetsTheCheckmark() {
@@ -86,9 +87,33 @@ final class IntakeRailTests: XCTestCase {
         XCTAssertNotEqual(blocked.symbol, "checkmark")
     }
 
+    /// Every state that needs the human is a solid disc, not only Blocked.
+    func testEveryHonestStateThatNeedsYouIsASolidDisc() {
+        let now = Date()
+        let live = ["bd-1": "open", "bd-2": "open"]
+        let views: [(IntakeSwarmView, Set<String>)] = [
+            (IntakeSwarmView(runnable: true), ["bd-1"]),                                  // waiting on you
+            (IntakeSwarmView(stalled: ["bd-1"], runnable: true), []),                     // stalled
+            (IntakeSwarmView(runnable: true, unstaffedSince: now - 300), []),             // unstaffed
+            (IntakeSwarmView(pause: .system(banner: "x", since: now - 1_800), runnable: true), []),
+        ]
+        for (view, needs) in views {
+            let status = IntakeDisplayStatus.derive(released(), taskStatuses: live, needTasks: needs, swarm: view, now: now)
+            XCTAssertTrue(status.needsAttention(now: now), "\(String(describing: status.execution))")
+            XCTAssertTrue(IntakeRailMark.mark(for: status, needsYou: true).filled)
+        }
+        let quiet = IntakeDisplayStatus.derive(released(), taskStatuses: live, swarm: IntakeSwarmView(active: ["bd-1"]), now: now)
+        XCTAssertFalse(quiet.needsAttention(now: now))
+        XCTAssertFalse(IntakeRailMark.mark(for: quiet, needsYou: false).filled)
+        // The disc follows the service's needs-you answer, not a clock read in the view's body.
+        let paused = IntakeDisplayStatus.derive(released(), taskStatuses: live,
+                                                swarm: IntakeSwarmView(pause: .system(banner: "x", since: now), runnable: true), now: now)
+        XCTAssertNotEqual(IntakeRailMark.mark(for: paused, needsYou: false), IntakeRailMark.mark(for: paused, needsYou: true))
+    }
+
     func testWaitingIsAQuietHourglassNotADisc() {
         let waiting = IntakeRailMark.mark(for: IntakeDisplayStatus.derive(
-            released(), taskStatuses: ["bd-1": "closed", "bd-2": "open"], waitingTasks: ["bd-2"]))
+            released(), taskStatuses: ["bd-1": "closed", "bd-2": "open"], waitingTasks: ["bd-2"]), needsYou: false)
         XCTAssertEqual(waiting.symbol, "hourglass")
         XCTAssertEqual(waiting.tint, .secondary)
         XCTAssertFalse(waiting.filled)

@@ -28,6 +28,10 @@ public enum FleetEvent: Equatable, Sendable {
     /// One project's swarm, replacing the previous one (nil: no swarm, or it stopped). Sent only
     /// to peers that advertise `FleetCapability.swarm`, for the reason `projectIntakes` gives.
     case projectSwarm(project: UUID, swarm: WireSwarm?)
+    /// Every live swarm in one project, oldest first, replacing the previous list (`[]`: none).
+    /// Sent only to peers that advertise `FleetCapability.swarms`; every change to it is followed
+    /// by a `projectSwarm` carrying the list summed into one, for older phones.
+    case projectSwarms(project: UUID, swarms: [WireSwarm])
 
     case sessionAdded(WireSession, project: UUID, at: Int)
     case sessionRemoved(id: UUID)
@@ -136,7 +140,7 @@ extension FleetEvent {
              .sessionCloudChanged(let id, _), .sessionMovingChanged(let id, _):
             return id
         case .projectAdded, .projectRemoved, .projectCollapsed,
-             .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm, .hostChanged:
+             .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm, .projectSwarms, .hostChanged:
             return nil
         }
     }
@@ -146,7 +150,8 @@ extension FleetEvent {
         switch self {
         case .projectAdded(let p, _): return p.id
         case .projectRemoved(let id), .projectCollapsed(let id, _),
-             .sessionsReordered(let id, _), .projectIntakes(let id, _), .projectSwarm(let id, _):
+             .sessionsReordered(let id, _), .projectIntakes(let id, _), .projectSwarm(let id, _),
+             .projectSwarms(let id, _):
             return id
         case .sessionAdded, .sessionRemoved, .sessionMoved, .projectsReordered,
              .renamed, .activityChanged, .unreadChanged, .planGateChanged, .promptExpired,

@@ -389,17 +389,29 @@ final class CLIRunner {
         case .intake(let command):
             let runner = flightControlRunner()
             runner.start(command)
-        case .swarmControl(let project, let pause):
+        case .swarmControl(let project, let intake, let pause):
             let runner = flightControlRunner()
-            runner.swarm(project: project, pause: pause)
+            runner.swarm(project: project, intake: intake, pause: pause)
         case .swarm(let command):
-            guard let id = project(command.project) else { return }
+            if case .ls(let project) = command { return flightControlRunner().swarmList(project: project) }
+            guard let token = command.project, let id = project(token) else { return }
             var intake: UUID?
             if let name = command.intake {
                 guard let resolved = intakeID(name) else { return }
                 intake = resolved
             }
-            swarm(command.wire(project: id, intake: intake))
+            // `stop --intake` names the intake's swarm, which the snapshot carries; with none
+            // there is nothing to stop, and the Mac is not asked.
+            var swarmID: UUID?
+            if case .stop = command, let intake {
+                guard let live = fleet.projects.first(where: { $0.id == id })?.liveSwarm(of: intake)?.id else {
+                    let title = fleet.projects.lazy.flatMap { $0.intakes ?? [] }.first { $0.id == intake }?.title
+                    return fail("no_swarm", askedForJSON ? nil : "\(title ?? command.intake ?? "") has no swarm.")
+                }
+                swarmID = live
+            }
+            guard let wire = command.wire(project: id, intake: intake, swarm: swarmID) else { return }
+            swarm(wire)
         case .intakeEdit(let command):
             guard let id = intakeID(command.intake) else { return }
             let runner = IntakeEditRunner(
@@ -789,8 +801,9 @@ final class CLIRunner {
         }
     }
 
-    /// `swarm start|stop|options`: the Mac's refusal in a sentence for a person, and the bare code
-    /// for `--json` (like `open`'s). `start` answers once the swarm has started, so exit 0 means it runs.
+    /// `swarm start|stop|options|why`: the Mac's refusal in a sentence for a person, and the bare
+    /// code for `--json` (like `open`'s). `start` answers once the swarm has started, so exit 0
+    /// means it runs.
     private func swarm(_ wire: SwarmStartCommand.Wire) {
         let cid: Int
         switch wire {
@@ -803,6 +816,9 @@ final class CLIRunner {
                 self.fail(code, self.askedForJSON ? message : IntakeRefusal.sentence(code: code, message: message))
             case .swarmOptions(_, let options):
                 self.out(self.askedForJSON ? CLIOutput.json(options) : SwarmStartOutput.options(options))
+                self.finish(0)
+            case .swarmWhy(_, let why):
+                self.out(self.askedForJSON ? CLIOutput.json(why) : why.reason)
                 self.finish(0)
             default: self.finish(0)
             }
@@ -825,6 +841,7 @@ final class CLIRunner {
                 }
                 return self.fail(code, repo == nil ? message : nil)
             case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
+            case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
             case .page(_, let page): self.out(CLIOutput.json(page))

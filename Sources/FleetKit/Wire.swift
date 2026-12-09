@@ -33,6 +33,9 @@ public struct WireProject: Codable, Equatable, Sendable, Identifiable {
     /// This project's swarm (L3-S §8), or nil when it has none. Optional so a snapshot from a Mac
     /// that predates it decodes.
     public var swarm: WireSwarm?
+    /// Every live swarm in the project, oldest first; `swarm` is this list summed into one for an
+    /// older phone. Nil from a Mac that predates per-intake swarms.
+    public var swarms: [WireSwarm]?
     /// True from a Mac that handles `intake.create`. It is the licence to send that op, which
     /// has no intake to carry a flag on (the per-intake flags ride the detail): an older Mac
     /// drops the socket on an unknown op. Set for every project, never per project, so it cannot
@@ -43,7 +46,7 @@ public struct WireProject: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: UUID, name: String, path: String, isCollapsed: Bool = false,
         sessions: [WireSession] = [], intakes: [WireIntakeSummary]? = nil,
-        swarm: WireSwarm? = nil, canCreateIntake: Bool? = nil
+        swarm: WireSwarm? = nil, swarms: [WireSwarm]? = nil, canCreateIntake: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -52,6 +55,7 @@ public struct WireProject: Codable, Equatable, Sendable, Identifiable {
         self.sessions = sessions
         self.intakes = intakes
         self.swarm = swarm
+        self.swarms = swarms
         self.canCreateIntake = canCreateIntake
     }
 }

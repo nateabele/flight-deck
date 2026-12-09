@@ -21,6 +21,47 @@ final class SwarmHeaderTests: XCTestCase {
         return record
     }
 
+    private func record(cap: Int, active: Int, intake: UUID) -> SwarmRecord {
+        var record = SwarmRecord(id: UUID(), project: "/p", cap: cap, poolCaps: [:], filter: .intake(id: intake, tasks: ["t"]),
+                                 state: .running, agents: [], createdAt: Date(timeIntervalSince1970: 1_790_000_000))
+        record.agents = (0..<active).map { SwarmAgentRecord(session: UUID(), agentName: "a\($0)", block: SwarmFixtures.block(), lease: nil,
+                                                             task: "t\($0)", state: .working, stateSince: SwarmFixtures.at) }
+        return record
+    }
+
+    private func headers(_ records: [SwarmRecord]) -> [(record: SwarmRecord, header: SwarmHeaderSummary)] {
+        records.map { ($0, SwarmAnnotations.header($0, contested: 0)) }
+    }
+
+    func testTwoSwarmsSumInTheProjectHeader() throws {
+        let both = headers([record(cap: 5, active: 3, intake: UUID()), record(cap: 7, active: 4, intake: UUID())])
+        XCTAssertEqual(SwarmAnnotations.projectSummary(both), "2 swarms · 7/12 agents")
+        let header = try XCTUnwrap(ProjectSwarmHeader(both))
+        XCTAssertEqual(header.summary.text, "2 swarms · 7/12 agents")
+        XCTAssertTrue(header.isSeveral)
+    }
+
+    func testOneSwarmKeepsItsOwnHeader() throws {
+        let one = record(cap: 5, active: 3, intake: UUID())
+        let header = try XCTUnwrap(ProjectSwarmHeader(headers([one])))
+        XCTAssertEqual(header.summary.text, SwarmAnnotations.header(one, contested: 0).text)
+        XCTAssertFalse(header.isSeveral)
+        XCTAssertNil(ProjectSwarmHeader([]))
+    }
+
+    func testTheServiceHeaderCoversEveryLiveSwarmInTheProject() async throws {
+        let rig = SwarmRig()
+        let s = service(rig)
+        XCTAssertNil(s.projectHeader(project: SwarmFixtures.project))
+        XCTAssertNotNil(s.launch(project: SwarmFixtures.project, cap: 2, poolCaps: [:], filter: .intake(id: UUID(), tasks: ["t1"])))
+        XCTAssertNotNil(s.launch(project: SwarmFixtures.project, cap: 3, poolCaps: [:], filter: .intake(id: UUID(), tasks: ["t2"])))
+        let header = try XCTUnwrap(s.projectHeader(project: SwarmFixtures.project))
+        XCTAssertEqual(header.count, 2)
+        XCTAssertTrue(header.summary.text.hasPrefix("2 swarms · "))
+        XCTAssertTrue(header.summary.text.hasSuffix("/5 agents"))
+        await s.settle()
+    }
+
     func testHeaderShowsNeedsWaiting() {
         XCTAssertEqual(SwarmAnnotations.header(record(), contested: 0, needsWaiting: 2).text, "swarm 0/5 · 2 needs waiting")
         XCTAssertEqual(SwarmAnnotations.header(record(waiting: 1), contested: 1, needsWaiting: 2).text,
@@ -62,7 +103,7 @@ final class SwarmHeaderTests: XCTestCase {
         let s = service(rig)
         XCTAssertNotNil(s.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady))
         await s.settle()
-        XCTAssertTrue(s.summary(forProject: SwarmFixtures.project)?.text.hasSuffix("2 needs waiting") == true)
+        XCTAssertTrue(s.headerSummary(project: SwarmFixtures.project)?.text.hasSuffix("2 needs waiting") == true)
     }
 
     func testOnlyNeedsWithAnOpenDependentCount() async throws {
@@ -75,7 +116,7 @@ final class SwarmHeaderTests: XCTestCase {
         // fx-1 (open) waits on n1; only a closed task waits on n2; nothing waits on n3.
         await s.applyProjections([key: projection([("fx-1", "fx-n1"), ("fx-closed", "fx-n2")])])
         XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n1": ["fx-1"]])
-        XCTAssertTrue(s.summary(forProject: SwarmFixtures.project)?.text.hasSuffix("1 need waiting") == true)
+        XCTAssertTrue(s.headerSummary(project: SwarmFixtures.project)?.text.hasSuffix("1 need waiting") == true)
     }
 
     func testARefreshReadsStatusesOnceHoweverManyDependentsAndNotAtAllWithoutNeeds() async throws {
@@ -109,7 +150,7 @@ final class SwarmHeaderTests: XCTestCase {
         rig.backend.needs = needs("fx-n1")
         rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
         let s = service(rig)
-        XCTAssertNil(s.record(forProject: SwarmFixtures.project))
+        XCTAssertNil(s.newestRecord(project: SwarmFixtures.project))
         await s.applyProjections([key: projection([("fx-1", "fx-n1")])])
         XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n1": ["fx-1"]])
     }
@@ -127,12 +168,12 @@ final class SwarmHeaderTests: XCTestCase {
         let items = s.needItems(forProject: SwarmFixtures.project)
         XCTAssertEqual(items.map(\.title), ["OpenAI key"])
         XCTAssertEqual(items.first?.blocks, ["fx-1"])
-        XCTAssertEqual(s.summary(forProject: SwarmFixtures.project)?.needsSegment, "1 need waiting")
+        XCTAssertEqual(s.headerSummary(project: SwarmFixtures.project)?.needsSegment, "1 need waiting")
 
         s.needSettled("fx-n1", project: SwarmFixtures.project)
         XCTAssertEqual(s.needItems(forProject: SwarmFixtures.project), [])
         XCTAssertEqual(s.needsWaiting(forProject: SwarmFixtures.project), 0)
-        XCTAssertNil(s.summary(forProject: SwarmFixtures.project)?.needsSegment)
+        XCTAssertNil(s.headerSummary(project: SwarmFixtures.project)?.needsSegment)
         await s.settle()
     }
 

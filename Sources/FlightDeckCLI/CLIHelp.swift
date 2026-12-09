@@ -915,16 +915,42 @@ public enum CLIHelp {
                     arguments: [intakeArg, ("THREAD", "as for intake thread"), ("DIFF", "a diff's full id or 4+ leading characters")]
                 ),
                 Page(
-                    name: "swarm pause", summary: "pause a project's swarm",
-                    usage: ["flightdeck swarm pause P"],
-                    about: "Pauses the project's swarm, as its Pause button does. Pausing a paused swarm does nothing.",
-                    arguments: [projectArg]
+                    name: "swarm ls", summary: "a project's swarms, one per line",
+                    usage: ["flightdeck swarm ls [P] [--json]"],
+                    about: """
+                    Lists every swarm, or one project's: the project, the intake it runs (ready tasks \
+                    for a swarm with no intake), its state and summary, where its agents work, and the \
+                    first 8 characters of its id. --json gives each swarm in full with its project's id. \
+                    A Flight Deck too old to list swarms one by one shows none.
+                    """,
+                    arguments: [("P", "a project: its name, id, or a path inside it; default every project")],
+                    examples: ["flightdeck swarm ls", "flightdeck swarm ls myapp --json"]
                 ),
                 Page(
-                    name: "swarm resume", summary: "resume a project's swarm",
-                    usage: ["flightdeck swarm resume P"],
-                    about: "Lets the project's paused swarm take tasks again.",
-                    arguments: [projectArg]
+                    name: "swarm why", summary: "why a task is not running",
+                    usage: ["flightdeck swarm why P TASK [--json]"],
+                    about: """
+                    Says in one line why a task is not being worked on, or what is working on it: \
+                    waiting on another task or a gate, its swarm paused or stopped, no agent for it yet, \
+                    and so on. The answer is Flight Control's from its last check, at most 20 seconds \
+                    old. --json adds the intake that owns the task and that intake's swarm.
+                    """,
+                    arguments: [projectArg, ("TASK", "the task's id, as intake tasks lists it")],
+                    examples: ["flightdeck swarm why myapp fd-12"]
+                ),
+                Page(
+                    name: "swarm pause", summary: "pause a project's swarms",
+                    usage: ["flightdeck swarm pause P [--intake I]"],
+                    about: "Pauses the project's swarms, or one intake's, as the Pause button does. Pausing a paused swarm does nothing.",
+                    arguments: [projectArg],
+                    options: [("--intake I", "pause only this intake's swarm (named as for intake show)")]
+                ),
+                Page(
+                    name: "swarm resume", summary: "resume a project's swarms",
+                    usage: ["flightdeck swarm resume P [--intake I]"],
+                    about: "Lets the project's paused swarms, or one intake's, take tasks again.",
+                    arguments: [projectArg],
+                    options: [("--intake I", "resume only this intake's swarm (named as for intake show)")]
                 ),
                 Page(
                     name: "intake tasks", summary: "an intake's tasks, as the Tasks view shows them",
@@ -960,10 +986,11 @@ public enum CLIHelp {
                     examples: ["flightdeck swarm start myapp --cap 4", "flightdeck swarm start myapp --intake 3F2A --pool-cap pool-1=2"]
                 ),
                 Page(
-                    name: "swarm stop", summary: "stop a project's swarm",
-                    usage: ["flightdeck swarm stop P"],
-                    about: "Stops the project's swarm, as Stop Swarm does: its agents are retired. Stopping a stopped swarm does nothing.",
-                    arguments: [projectArg]
+                    name: "swarm stop", summary: "stop a project's swarms",
+                    usage: ["flightdeck swarm stop P [--intake I]"],
+                    about: "Stops the project's swarms, or one intake's, as Stop Swarm does: their agents are retired. Stopping a stopped swarm does nothing.",
+                    arguments: [projectArg],
+                    options: [("--intake I", "stop only this intake's swarm (named as for intake show)")]
                 ),
                 Page(
                     name: "swarm options", summary: "what the Run Tasks sheet offers",
@@ -1217,7 +1244,7 @@ public enum CLIHelp {
                about: "Visual providers draw the visuals Flight Control planning shows. Check one before you use it."),
         Family(name: "intake", summary: "drive Flight Control intakes",
                about: "Start, follow, steer, edit, release and archive Flight Control intakes. intake run and intake threads are plumbing (see Plumbing)."),
-        Family(name: "swarm", summary: "start, stop, pause and resume a project's swarm",
+        Family(name: "swarm", summary: "list, start, stop, pause and resume a project's swarms, and say why a task is not running",
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
         Family(name: "project", summary: "per-project settings",
                about: "Settings of a project open in Flight Deck: whether Flight Control is on."),
@@ -1334,7 +1361,8 @@ public enum CLIHelp {
     static func render(_ family: Family) -> String {
         let subs = pages.filter { $0.name.hasPrefix(family.name + " ") }
         let width = subs.map(\.name.count).max() ?? 0
-        var lines = ["flightdeck \(family.name) — \(family.summary)", "", wrap(family.about, indent: ""), "", "Commands:"]
+        // The head line wrapped too: a family's summary names every verb, and can outrun 80 columns.
+        var lines = [wrap("flightdeck \(family.name) — \(family.summary)", indent: ""), "", wrap(family.about, indent: ""), "", "Commands:"]
         lines += subs.map { "  " + $0.name.padding(toLength: width + 2, withPad: " ", startingAt: 0) + $0.summary }
         lines += ["", "Run flightdeck help \(family.name) SUBCOMMAND for details."]
         return lines.joined(separator: "\n")

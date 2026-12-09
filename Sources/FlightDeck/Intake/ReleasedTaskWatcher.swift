@@ -41,6 +41,9 @@ final class ReleasedTaskWatcher: ObservableObject {
         var edges: Set<DepEdge> = []
     }
     @Published private var feed = Feed()
+    /// The whole graph of the last read that landed, every task and edge in the project, not only
+    /// the watched slice: the reconciler plans the project over it. Nil until a read lands.
+    private(set) var graph: GraphSnapshot?
 
     private let watchPaths: [URL]
     private let ids: Set<String>
@@ -167,6 +170,7 @@ final class ReleasedTaskWatcher: ObservableObject {
             failures = 0
             retryAt = nil
             guard !stopped else { continue }
+            graph = snapshot
             let edges = snapshot.edges.filter { ids.contains($0.dependent) || ids.contains($0.dependency) }
             // What a watched task waits on is watched even when the release never named it: a need
             // the swarm files mid-run, or a task outside the intake (an external gate, say) that

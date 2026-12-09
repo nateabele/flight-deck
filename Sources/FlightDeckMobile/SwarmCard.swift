@@ -9,9 +9,15 @@ struct SwarmCard: View {
     let onPause: () -> Void
     let onResume: () -> Void
     var message: String?
+    /// Names a swarm with no intake ("Ready tasks"); nil leaves the summary as the only line.
+    var title: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let title {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("swarm-card-name")
+            }
             Text(SwarmStyle.cardTitle(swarm))
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("swarm-card-title")

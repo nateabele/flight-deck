@@ -879,7 +879,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         connector.send(command, then: completion)
     }
 
-    /// Projects with a pause/resume on the way, so the card cannot send a second one before the
+    /// Swarms (or, from an older Mac, projects) with a pause/resume on the way, so the card cannot send a second one before the
     /// Mac answers the first.
     private(set) var swarmInFlight: Set<UUID> = []
     /// Why the last pause/resume on a project failed, for the card to show; cleared by the next try.
@@ -895,25 +895,29 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// The Mac's ack clears the in-flight mark. A failure clears it with `CommandCopy`'s message,
     /// and so does silence past `swarmTimeout`: without a deadline an ack that never comes would
     /// leave the card disabled for good.
-    func setSwarmPaused(_ paused: Bool, project: UUID) {
-        guard !swarmInFlight.contains(project) else { return }
-        swarmInFlight.insert(project)
-        swarmMessages[project] = nil
+    ///
+    /// In flight and messages are keyed by `swarm ?? project`. `swarm` must be nil unless the card's
+    /// `WireSwarm.id` is non-nil: an older Mac ignores the key and would act on every swarm.
+    func setSwarmPaused(_ paused: Bool, project: UUID, swarm: UUID? = nil) {
+        let key = swarm ?? project
+        guard !swarmInFlight.contains(key) else { return }
+        swarmInFlight.insert(key)
+        swarmMessages[key] = nil
         let send = UUID()
-        swarmSends[project] = send
+        swarmSends[key] = send
         let finish: (String?) -> Void = { [weak self] message in
-            guard let self, self.swarmSends[project] == send else { return }
-            self.swarmSends[project] = nil
-            self.swarmDeadlines.removeValue(forKey: project)?.cancel()
-            self.swarmInFlight.remove(project)
-            self.swarmMessages[project] = message
+            guard let self, self.swarmSends[key] == send else { return }
+            self.swarmSends[key] = nil
+            self.swarmDeadlines.removeValue(forKey: key)?.cancel()
+            self.swarmInFlight.remove(key)
+            self.swarmMessages[key] = message
         }
-        swarmDeadlines[project] = Task { [weak self, timeout = swarmTimeout] in
+        swarmDeadlines[key] = Task { [weak self, timeout = swarmTimeout] in
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled, self != nil else { return }
             finish(CommandCopy.message(for: nil))
         }
-        let command: FleetCommand = paused ? .swarmPause(project: project) : .swarmResume(project: project)
+        let command: FleetCommand = paused ? .swarmPause(project: project, swarm: swarm) : .swarmResume(project: project, swarm: swarm)
         (swarmSender ?? sendIntake)(command) { result in
             switch result {
             case .success: finish(nil)

@@ -80,7 +80,7 @@ final class IntakeDisplayStatusTests: XCTestCase {
 
     func testOpenTasksAllWaitingOnAnOutsidePrerequisiteIsWaiting() {
         XCTAssertEqual(derive(statuses("closed", "open", "open"), waiting: ["bd-2", "bd-3"]), .waiting)
-        XCTAssertEqual(IntakeDisplayStatus.Execution.waiting.word, "Waiting")
+        XCTAssertEqual(IntakeDisplayStatus.Execution.waiting.word, "Waiting on gate")
     }
 
     func testADeferredTaskInTheIntakeIsNotRunnable() {
@@ -183,8 +183,109 @@ final class IntakeDisplayStatusTests: XCTestCase {
     }
 
     func testTheWordsAreOneVocabulary() {
-        XCTAssertEqual(IntakeDisplayStatus.Execution.executing.word, "Executing")
-        XCTAssertEqual(IntakeDisplayStatus.Execution.blocked.word, "Blocked")
-        XCTAssertEqual(IntakeDisplayStatus.Execution.completed.word, "Completed")
+        let words = ["Executing", "Starting", "Blocked", "Waiting on you", "Stalled", "Unstaffed",
+                     "Waiting on gate", "Paused", "Completed"]
+        let all: [IntakeDisplayStatus.Execution] = [.executing, .starting, .blocked, .waitingOnYou, .stalled,
+                                                    .unstaffed, .waiting, .paused, .completed]
+        XCTAssertEqual(all.map(\.word), words)
+        XCTAssertEqual(IntakeDisplayStatus.Execution.waitingOnYou.rawValue, "waitingOnYou")
+        XCTAssertEqual(IntakeDisplayStatus.Execution.waiting.rawValue, "waiting")
+    }
+
+    // MARK: - Honest states (swarm view)
+
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+
+    private func honest(_ live: [String: String]? = nil, swarm: IntakeSwarmView?, waiting: Set<String> = [],
+                        needs: Set<String> = []) -> IntakeDisplayStatus {
+        IntakeDisplayStatus.derive(released(), taskStatuses: live ?? statuses("open", "open", "open"),
+                                   waitingTasks: waiting, needTasks: needs, swarm: swarm, now: now)
+    }
+
+    func testAReadyTaskWithNoAgentIsStartingNotExecuting() {
+        let s = honest(swarm: IntakeSwarmView(runnable: true, unstaffedSince: now - 60))
+        XCTAssertEqual(s.execution, .starting)
+        XCTAssertFalse(s.needsAttention(now: now))
+    }
+
+    func testUnstaffedAfterFiveMinutes() {
+        let s = honest(swarm: IntakeSwarmView(runnable: true, unstaffedSince: now - 300))
+        XCTAssertEqual(s.execution, .unstaffed)
+        XCTAssertTrue(s.needsAttention(now: now))
+        XCTAssertEqual(honest(swarm: IntakeSwarmView(runnable: true, unstaffedSince: now - 299)).execution, .starting)
+    }
+
+    func testExecutingNeedsALiveBusyAgent() {
+        XCTAssertEqual(honest(swarm: IntakeSwarmView(active: ["bd-1"], runnable: true)).execution, .executing)
+    }
+
+    func testAStalledHolderBeatsUnstaffedAndExecuting() {
+        let s = honest(swarm: IntakeSwarmView(active: ["bd-2"], stalled: ["bd-1"], runnable: true, unstaffedSince: now - 900))
+        XCTAssertEqual(s.execution, .stalled)
+        XCTAssertTrue(s.needsAttention(now: now))
+    }
+
+    /// A stalled id the view still carries for a task that has since closed stalls nothing.
+    func testAStalledIdForAClosedTaskIsNotStalled() {
+        let s = honest(statuses("closed", "open", "open"), swarm: IntakeSwarmView(active: ["bd-2"], stalled: ["bd-1"], runnable: true))
+        XCTAssertEqual(s.execution, .executing)
+        XCTAssertFalse(s.needsAttention(now: now))
+    }
+
+    /// A member the intake owns beyond its own tasks (an open prerequisite) whose holder stalled
+    /// stalls the intake, even while its own tasks only wait on it.
+    func testAStalledPrerequisiteOutsideTheIdMapStallsTheIntake() {
+        let all: Set<String> = ["bd-1", "bd-2", "bd-3"]
+        let s = honest(swarm: IntakeSwarmView(stalled: ["p9"]), waiting: all)
+        XCTAssertEqual(s.execution, .stalled)
+        XCTAssertTrue(s.needsAttention(now: now))
+    }
+
+    func testAnOpenNeedIsWaitingOnYou() {
+        let s = honest(swarm: IntakeSwarmView(active: ["bd-2"], runnable: true), needs: ["bd-1"])
+        XCTAssertEqual(s.execution, .waitingOnYou)
+        XCTAssertEqual(s.execution?.word, "Waiting on you")
+        XCTAssertTrue(s.needsAttention(now: now))
+    }
+
+    func testABlockedTaskBeatsAnOpenNeed() {
+        let s = IntakeDisplayStatus.derive(released(), taskStatuses: statuses("blocked", "open", "open"),
+                                           needTasks: ["bd-2"], swarm: IntakeSwarmView(), now: now)
+        XCTAssertEqual(s.execution, .blocked)
+        XCTAssertTrue(s.needsAttention(now: now))
+    }
+
+    func testWaitingOnGateNeedsYouOnlyAfter24Hours() {
+        let all: Set<String> = ["bd-1", "bd-2", "bd-3"]
+        let early = honest(swarm: IntakeSwarmView(waitingSince: now - 86_399), waiting: all)
+        XCTAssertEqual(early.execution, .waiting)
+        XCTAssertEqual(early.execution?.word, "Waiting on gate")
+        XCTAssertFalse(early.needsAttention(now: now))
+        XCTAssertTrue(honest(swarm: IntakeSwarmView(waitingSince: now - 86_400), waiting: all).needsAttention(now: now))
+        XCTAssertFalse(honest(swarm: IntakeSwarmView(), waiting: all).needsAttention(now: now), "no waitingSince, never")
+    }
+
+    func testASystemPauseAlertsAfter30Minutes() {
+        func paused(_ p: IntakeSwarmView.Pause) -> IntakeDisplayStatus {
+            honest(swarm: IntakeSwarmView(pause: p, runnable: true))
+        }
+        let early = paused(.system(banner: "x", since: now - 1_799))
+        XCTAssertEqual(early.execution, .paused)
+        XCTAssertFalse(early.needsAttention(now: now))
+        XCTAssertTrue(paused(.system(banner: "x", since: now - 1_800)).needsAttention(now: now))
+        let hand = paused(.byHand)
+        XCTAssertEqual(hand.execution, .paused)
+        XCTAssertFalse(hand.needsAttention(now: now + 1_000_000))
+    }
+
+    func testWorkOnAnAdmittedPrerequisiteIsExecutingNotWaiting() {
+        let s = honest(swarm: IntakeSwarmView(active: ["p1"]), waiting: ["bd-1", "bd-2", "bd-3"])
+        XCTAssertEqual(s.execution, .executing)
+    }
+
+    func testWithoutASwarmViewTheOldRulesHold() {
+        let s = honest(swarm: nil)
+        XCTAssertEqual(s.execution, .executing)
+        XCTAssertFalse(s.needsAttention(now: now))
     }
 }

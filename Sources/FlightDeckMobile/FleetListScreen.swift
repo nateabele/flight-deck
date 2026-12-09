@@ -69,18 +69,18 @@ struct FleetListScreen: View {
                     }
                     ForEach(model.fleet.projects) { project in
                         Section {
-                            if let swarm = project.swarm {
-                                SwarmCard(swarm: swarm, inFlight: model.swarmInFlight.contains(project.id),
-                                          onPause: { model.setSwarmPaused(true, project: project.id) },
-                                          onResume: { model.setSwarmPaused(false, project: project.id) },
-                                          message: model.swarmMessages[project.id])
-                                    .listRowInsets(Self.rowInsets)
+                            let cards = Self.swarmCards(project)
+                            ForEach(cards.unattached) { card in
+                                swarmCard(card.swarm, project: project, title: card.title)
                             }
                             ForEach(Self.intakeRows(project)) { intake in
                                 NavigationLink(value: IntakeRoute.intake(intake.id)) {
                                     IntakeRow(summary: intake, offset: model.flightControl.macClockOffset, frozenAt: frozenAt)
                                 }
                                 .listRowInsets(Self.rowInsets)
+                                if let swarm = cards.byIntake[intake.id] {
+                                    swarmCard(swarm, project: project, title: nil)
+                                }
                             }
                             // Keyed on the session's tab id, never its conversation id — the
                             // latter is not stable across a re-pin and, for codex, differs
@@ -386,6 +386,57 @@ struct FleetListScreen: View {
                 return "\(macName) couldn't open that conversation."
             }
         }
+    }
+
+    /// A swarm card shown on top of a project's section, with the title it carries.
+    struct TopSwarmCard: Identifiable, Equatable {
+        /// The swarm's id; a stable stand-in for a swarm that has none (an older Mac's summed one).
+        let id: String
+        let swarm: WireSwarm
+        /// Nil for an older Mac's one summed swarm, which needs none.
+        let title: String?
+    }
+
+    /// A project's swarms split for the list: one card under its intake's row when that row is
+    /// shown, every other on top — a card whose intake has no row (the project is collapsed, the
+    /// intake is archived or not listed) must not vanish with its Pause control. A card on top is
+    /// titled with its intake's title when the phone knows it, else "Ready tasks". `swarms` is nil
+    /// from an older Mac, whose one summed `swarm` is then the only card.
+    static func swarmCards(_ project: WireProject) -> (unattached: [TopSwarmCard], byIntake: [UUID: WireSwarm]) {
+        guard let swarms = project.swarms else {
+            return (project.swarm.map { [TopSwarmCard(id: project.id.uuidString, swarm: $0, title: nil)] } ?? [], [:])
+        }
+        let rendered = Set(intakeRows(project).map(\.id))
+        let titles = Dictionary((project.intakes ?? []).map { ($0.id, $0.title) }) { first, _ in first }
+        var byIntake: [UUID: WireSwarm] = [:]
+        var unattached: [TopSwarmCard] = []
+        var unnamed = 0
+        for swarm in swarms {
+            if let intake = swarm.intake, rendered.contains(intake), byIntake[intake] == nil {
+                byIntake[intake] = swarm
+                continue
+            }
+            let id: String
+            if let swarmID = swarm.id {
+                id = swarmID.uuidString
+            } else {
+                id = "\(project.id.uuidString)/\(swarm.intake?.uuidString ?? "ready")/\(unnamed)"
+                unnamed += 1
+            }
+            unattached.append(TopSwarmCard(id: id, swarm: swarm, title: swarm.intake.flatMap { titles[$0] } ?? "Ready tasks"))
+        }
+        return (unattached, byIntake)
+    }
+
+    /// Pause and Resume name the swarm only when it has an id: an older Mac ignores the key and
+    /// would act on every swarm in the project.
+    private func swarmCard(_ swarm: WireSwarm, project: WireProject, title: String?) -> some View {
+        let key = swarm.id ?? project.id
+        return SwarmCard(swarm: swarm, inFlight: model.swarmInFlight.contains(key),
+                         onPause: { model.setSwarmPaused(true, project: project.id, swarm: swarm.id) },
+                         onResume: { model.setSwarmPaused(false, project: project.id, swarm: swarm.id) },
+                         message: model.swarmMessages[key], title: title)
+            .listRowInsets(Self.rowInsets)
     }
 
     /// Ordered intakes for a project's section; empty when collapsed or when there are none.

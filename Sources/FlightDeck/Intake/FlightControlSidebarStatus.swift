@@ -90,8 +90,18 @@ struct FlightControlSidebarStatus: Equatable {
         case IntakeState.awaitingChoice.rawValue, IntakeState.parked.rawValue: return "choose a fidelity"
         case IntakeState.review.rawValue: return "review the plan"
         case IntakeState.partiallyReleased.rawValue: return "finish the release"
-        // A released plan needs you only when its swarm paused itself (`IntakeService.swarmPausedUnasked`).
-        case IntakeState.released.rawValue: return "swarm paused, resume it"
+        // A released plan needs you by its display status (`IntakeDisplayStatus.attentionAt`).
+        case IntakeState.released.rawValue:
+            switch s.execution.flatMap(IntakeDisplayStatus.Execution.init(rawValue:)) {
+            case .blocked: return "a task is blocked"
+            case .waitingOnYou: return "answer its needs"
+            case .stalled: return "an agent stopped making progress"
+            case .unstaffed: return "no agent took its ready work"
+            case .waiting: return "waiting on a gate for a day"
+            // A pause by hand never needs you, so a paused plan that does paused itself.
+            case .paused: return "its swarm paused itself, resume it"
+            default: return "check its tasks"
+            }
         case IntakeState.failed.rawValue: return "failed"
         case IntakeState.interrupted.rawValue: return "interrupted"
         default:
@@ -148,7 +158,8 @@ final class FlightControlSidebarModel: ObservableObject {
     static func read(_ service: IntakeService, path: String) -> FlightControlSidebarStatus {
         .derive(service.intakes(forProject: path)
             .filter(IntakeSummaryProjection.isListed)
-            .map { IntakeSummaryProjection.summary($0, tape: service.tapes[$0.id], seats: nil, needsAttention: service.needsAttention($0)) })
+            .map { IntakeSummaryProjection.summary($0, tape: service.tapes[$0.id], seats: nil, needsAttention: service.needsAttention($0),
+                                                   status: service.displayStatus($0)) })
     }
 
     /// The click: the project's own view, with the plan that needs you (else the running one)

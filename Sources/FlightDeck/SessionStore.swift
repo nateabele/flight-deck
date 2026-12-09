@@ -2918,12 +2918,8 @@ final class SessionStore: ObservableObject {
 
     var swarmServiceIfBuilt: SwarmService? { swarmServiceStorage }
 
-    /// Starts or widens a swarm for each release (`IntakeService.onReleased`), the way Run Tasks
-    /// would with its defaults. Built on the first release, which builds the swarm service too.
-    private lazy var releaseStaffer = swarmWireStarter()
-
-    /// The starter every wire-driven launch uses (`swarm.start`, `swarm.options`, a release's
-    /// staffing): the launch sheet without a window, auto sized by the intake's task set.
+    /// The starter every wire-driven launch uses (`swarm.start`, `swarm.options`, the reconciler's
+    /// launches): the launch sheet without a window, auto sized by the intake's task set.
     func swarmWireStarter() -> SwarmWireStarter {
         SwarmWireStarter(
             service: swarmService,
@@ -2938,21 +2934,61 @@ final class SessionStore: ObservableObject {
         intakeService.launchPlan(intake, only: only, known: { [weak self] in self?.etaCoordinator.snapshots[intake]?.set })
     }
 
-    /// Makes sure a released intake's tasks have agents. When none can be found, the release
-    /// says so in its warnings, so the tasks never sit unclaimed in silence.
-    func staffRelease(_ id: UUID) async {
-        let outcome = await releaseStaffer.staffRelease(id)
-        guard let warning = Self.releaseStaffingWarning(outcome) else { return }
-        intakeService.appendReleaseWarning(id, warning)
+    /// The app-owned swarm supervisor: every released intake with ready work gets a swarm, live
+    /// ones follow what their intake owns, parked ones wake (`SwarmReconciler`). Built and started
+    /// by `startSwarmReconciler()`; until then events reach nothing. Its timers live in
+    /// `reconciler.json` beside `swarms.json`.
+    private(set) lazy var swarmReconciler: SwarmReconciler = {
+        // The launches' starter, built on the first launch (which builds the swarm service too).
+        var starter: SwarmWireStarter?
+        let reconciler = SwarmReconciler(
+            inputs: .init(
+                intakes: { [weak self] in self?.intakeService.reconcileIntakes() ?? [] },
+                graph: { [weak self] project in self?.intakeService.projectGraph(project) },
+                service: { [weak self] in self?.swarmService },
+                launch: { [weak self] intake, members in
+                    guard let self else { return "not_ready" }
+                    let start = starter ?? self.swarmWireStarter()
+                    starter = start
+                    // Asked again right before the swarm starts: Turn Off may have run since the pass planned it.
+                    return await start.start(project: intake.project, token: UUID(), intake: intake.id, cap: nil,
+                                             poolCaps: nil, requireReady: false, members: members,
+                                             mayLaunch: { [weak self] in
+                                                 self?.preferences?.projectSettings(intake.project).flywheelEnabled == true
+                                             })
+                },
+                waveWidth: { [weak self] intake, tasks in self?.launchPlan(intake, only: tasks).autoCap() },
+                backfill: { [weak self] project, graph in
+                    guard let self else { return }
+                    let service = self.intakeService
+                    let mine = service.intakes.filter {
+                        IntakeService.projectKey($0.projectPath) == IntakeService.projectKey(project) && $0.release != nil
+                    }
+                    _ = await IntakeStampWriter(runner: service.processRunner, brPath: service.brPath)
+                        .backfill(mine, graph: graph, project: project)
+                },
+                serviceIfBuilt: { [weak self] in self?.swarmServiceIfBuilt }),
+            store: ReconcilerStateStore(root: resolvedSwarmsRoot), clock: clock, now: { [weak self] in self?.now() ?? Date() })
+        return reconciler
+    }()
+    private var swarmReconcilerStarted = false
+    /// The reconciler once `startSwarmReconciler()` has run (`swarm.why` reads its plans); nil
+    /// before, so a read never builds one, which would start it ticking on the store's clock.
+    var swarmReconcilerIfStarted: SwarmReconciler? { swarmReconcilerStarted ? swarmReconciler : nil }
+
+    /// Starts the reconciler: its first pass now, then every 20 s and on events. Called once by
+    /// `FlightDeckApp` after Flight Control is installed; a store a test builds never starts one.
+    func startSwarmReconciler() {
+        guard !swarmReconcilerStarted else { return }
+        swarmReconcilerStarted = true
+        let reconciler = swarmReconciler
+        Task { await reconciler.pass() }
     }
 
-    nonisolated static func releaseStaffingWarning(_ outcome: SwarmWireStarter.ReleaseStaffing) -> String? {
-        switch outcome {
-        case .started, .admitted, .alreadyCovered: nil
-        case .held(let state): "The project's swarm is \(state.rawValue), so no agent claims these tasks until it is resumed."
-        case .refused("not_ready"): "No swarm started: Flight Control's routing is not ready on this Mac. Use Run Tasks."
-        case .refused(let code): "No swarm started for these tasks (\(code)). Use Run Tasks."
-        }
+    /// An event the reconciler passes on (coalesced); nothing before it is started.
+    private func triggerSwarmReconciler() {
+        guard swarmReconcilerStarted else { return }
+        swarmReconciler.trigger()
     }
 
     /// The real Level 3 graph (`FlightControlComposition.install`). Held here, strongly, because
@@ -2976,6 +3012,7 @@ final class SessionStore: ObservableObject {
         service.onChange = { [weak self] in
             self?.scheduleSwarmRefresh()
             self?.syncETAs()
+            self?.triggerSwarmReconciler()
         }
         service.sendText = { [weak self] text, session in
             guard let self else { return "Flight Deck is shutting down." }
@@ -3124,18 +3161,20 @@ final class SessionStore: ObservableObject {
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
-        // Released tasks get agents at once: no live swarm starts one, a narrower one is widened.
-        service.onReleased = { [weak self] id in
-            Task { @MainActor in await self?.staffRelease(id) }
-        }
+        // Released tasks get agents at once: the reconciler passes now and gives the intake a swarm.
+        service.onReleased = { [weak self] _ in self?.triggerSwarmReconciler() }
+        service.onExecutionChanged = { [weak self] in self?.triggerSwarmReconciler() }
+        service.isFlightControlOn = { [weak self] path in self?.preferences?.projectSettings(path).flywheelEnabled == true }
         // The phone's live released tasks read the swarm's blocks and answer them (`phoneBlockerReply`).
         // Resolved at each call, like `encodeRouting`: the swarm is lazy too, and wiring these from
         // `useSwarmService` instead would build this service on every Mac that runs a swarm.
         service.phoneBlockers = { [weak self] project in self?.swarmServiceIfBuilt?.blockers(project: project) ?? [:] }
         service.etaSnapshot = { [weak self] id in self?.etaCoordinator.snapshots[id] }
-        service.swarmPause = { [weak self] project in
-            guard let record = self?.swarmServiceIfBuilt?.record(forProject: project), record.state == .paused else { return nil }
-            return record.banner.map(SwarmPause.unasked) ?? .byHand
+        // Each intake reads its own swarm, as the reconciler's last pass saw it, and the project's
+        // unmet needs; nothing before the reconciler starts or while no swarm service is built.
+        service.swarmView = { [weak self] id in self?.swarmReconcilerIfStarted?.view(intake: id) }
+        service.needTasks = { [weak self] project in
+            (self?.swarmServiceIfBuilt?.needBlockers(forProject: project).values).map { Set($0.joined()) } ?? []
         }
         service.phoneSendBlockerReply = { [weak self] text, session in
             SwarmService.sendBlockerReply(text, to: session, via: self?.swarmServiceIfBuilt, missing: "No swarm is running on this Mac.")
@@ -3311,22 +3350,46 @@ final class SessionStore: ObservableObject {
 
     /// The swarm summaries last RECORDED on the fleet wire, per project — the `intakeSummaries`
     /// rule: `FleetProjection` reads this cache, never the service, so a swarm change that reached
-    /// the projection without an event cannot exist.
-    private(set) var swarmSummaries: [Repo.ID: WireSwarm?] = [:]
+    /// the projection without an event cannot exist. Each project's live swarms, oldest first.
+    private(set) var swarmSummaries: [Repo.ID: [WireSwarm]] = [:]
+    /// The project line (`SwarmAnnotations.projectSummary`) last recorded with each list: the summary
+    /// `SwarmWireProjection.legacy` puts on an older phone's `project.swarm`.
+    private(set) var swarmProjectSummaries: [Repo.ID: String] = [:]
     private var swarmSummariesStarted = false
     private var swarmRefreshScheduled = false
 
+    /// An older phone's `project.swarm`, as recorded: the list summed under its recorded line.
+    func legacySwarm(_ repo: Repo.ID) -> WireSwarm? {
+        SwarmWireProjection.legacy(swarmSummaries[repo] ?? [], summary: swarmProjectSummaries[repo] ?? "")
+    }
+
     func refreshSwarmSummaries() {
-        var next: [Repo.ID: WireSwarm?] = [:]
+        var next: [Repo.ID: [WireSwarm]] = [:]
+        var lines: [Repo.ID: String] = [:]
         for repo in repos {
-            next[repo.id] = swarmServiceStorage.flatMap { service in
-                service.record(forProject: repo.url.path).flatMap {
-                    SwarmWireProjection.wire($0, service: service, eta: { self.etaCoordinator.snapshots[$0] })
-                }
+            guard let service = swarmServiceStorage else { next[repo.id] = []; continue }
+            var wired: [WireSwarm] = []
+            var headers: [(record: SwarmRecord, header: SwarmHeaderSummary)] = []
+            for record in service.liveRecords(forProject: repo.url.path) {
+                guard let wire = SwarmWireProjection.wire(record, service: service, eta: { self.etaCoordinator.snapshots[$0] }),
+                      let header = service.summary(swarm: record.id) else { continue }
+                wired.append(wire)
+                headers.append((record, header))
             }
+            next[repo.id] = wired
+            lines[repo.id] = SwarmAnnotations.projectSummary(headers)
         }
-        let events = SwarmWireProjection.changes(from: swarmSummaries, to: next)
+        var legacy: [Repo.ID: WireSwarm?] = [:]
+        for (id, list) in next { legacy[id] = SwarmWireProjection.legacy(list, summary: lines[id] ?? "") }
+        var events = SwarmWireProjection.changes(from: swarmSummaries, to: next, legacy: legacy)
+        // Several swarms whose caps moved and nothing else: the list is unchanged, but the summed
+        // line an older phone shows is not.
+        for id in next.keys.sorted(by: { $0.uuidString < $1.uuidString }) where next[id] == (swarmSummaries[id] ?? []) {
+            let after = legacy[id] ?? nil
+            if after != legacySwarm(id) { events.append(.projectSwarm(project: id, swarm: after)) }
+        }
         swarmSummaries = next
+        swarmProjectSummaries = lines
         emit(events)
     }
 
@@ -4615,6 +4678,7 @@ final class SessionStore: ObservableObject {
             var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
             settings.flywheelEnabled = true
             preferences?.setProjectSettings(repo.path, settings)
+            swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
             startObserving(project: repo.path)
             return nil
         } catch {
@@ -4667,6 +4731,7 @@ final class SessionStore: ObservableObject {
             var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
             settings.flywheelEnabled = true
             preferences?.setProjectSettings(repo.path, settings)
+            swarmServiceStorage?.flightControlTurnedOn(project: repo.path)
             startObserving(project: repo.path)
             return nil
         } catch {

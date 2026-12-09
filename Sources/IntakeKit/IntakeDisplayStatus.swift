@@ -1,5 +1,37 @@
 import Foundation
 
+/// How long a state lasts before it needs the human (seconds).
+public enum HonestStateTiming {
+    public static let unstaffedAfter: TimeInterval = 300
+    public static let idleHolderAfter: TimeInterval = 600
+    public static let silentHolderAfter: TimeInterval = 1_800
+    public static let systemPauseAlertAfter: TimeInterval = 1_800
+    public static let waitingAttentionAfter: TimeInterval = 86_400
+}
+
+/// What the intake's swarm is doing right now, as the reconciler last saw it. nil before its first
+/// pass, and `derive` then keeps the rules that need no swarm view.
+public struct IntakeSwarmView: Equatable, Sendable {
+    public enum Pause: Equatable, Sendable { case none, byHand, system(banner: String, since: Date) }
+    public var pause: Pause
+    /// Tasks an agent is working on now.
+    public var active: Set<String>
+    /// Tasks an agent holds but has not started on.
+    public var starting: Set<String>
+    /// Tasks whose holder is stalled.
+    public var stalled: Set<String>
+    /// Work is ready for the swarm to admit.
+    public var runnable: Bool
+    public var unstaffedSince: Date?
+    public var waitingSince: Date?
+
+    public init(pause: Pause = .none, active: Set<String> = [], starting: Set<String> = [], stalled: Set<String> = [],
+                runnable: Bool = false, unstaffedSince: Date? = nil, waitingSince: Date? = nil) {
+        self.pause = pause; self.active = active; self.starting = starting; self.stalled = stalled
+        self.runnable = runnable; self.unstaffedSince = unstaffedSince; self.waitingSince = waitingSince
+    }
+}
+
 /// What an intake's status shows once its tasks are live. `IntakeState.released` only says
 /// planning finished and the task graph was written; the tasks go on running after it, so the
 /// status of a released intake follows them: Executing while any is running or ready, Blocked when
@@ -11,14 +43,18 @@ import Foundation
 /// (`released`, `partiallyReleased`) are on disk and on the wire and do not change.
 public struct IntakeDisplayStatus: Equatable, Sendable {
     public enum Execution: String, Sendable {
-        case executing, blocked, waiting, paused, completed
+        case executing, starting, blocked, waitingOnYou, stalled, unstaffed, waiting, paused, completed
 
         /// The one word every surface (Mac pill, rail, phone, CLI) uses for it.
         public var word: String {
             switch self {
             case .executing: "Executing"
+            case .starting: "Starting"
             case .blocked: "Blocked"
-            case .waiting: "Waiting"
+            case .waitingOnYou: "Waiting on you"
+            case .stalled: "Stalled"
+            case .unstaffed: "Unstaffed"
+            case .waiting: "Waiting on gate"
             case .paused: "Paused"
             case .completed: "Completed"
             }
@@ -35,14 +71,18 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
     public let total: Int?
     /// Waiting only: the titles of the tasks outside the intake it waits on, when it does.
     public let waitingOn: [String]
+    /// When this state starts needing the human: `.distantPast` is now, nil is never.
+    public let attentionAt: Date?
+
+    public func needsAttention(now: Date) -> Bool { attentionAt.map { $0 <= now } ?? false }
 
     /// A partial release stays a warning whatever its tasks do.
     public var isPartial: Bool { state == .partiallyReleased }
 
     public init(state: IntakeState, execution: Execution? = nil, done: Int? = nil, total: Int? = nil,
-                waitingOn: [String] = []) {
+                waitingOn: [String] = [], attentionAt: Date? = nil) {
         self.state = state; self.execution = execution; self.done = done; self.total = total
-        self.waitingOn = waitingOn
+        self.waitingOn = waitingOn; self.attentionAt = attentionAt
     }
 
     /// `taskStatuses` is br's status for the intake's released tasks (`release.idMap.values`), by
@@ -63,19 +103,26 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
     /// 4. Executing: otherwise.
     /// Completed (every task closed) comes before all of these.
     ///
+    /// With a `swarm` view (nil keeps the rules above), open tasks follow, first match wins:
+    /// Blocked; Waiting on you (an open task in `needTasks`); Stalled (a holder is stalled);
+    /// Unstaffed (ready work with no agent for 300 s); Paused (a pause, with work running or ready);
+    /// Waiting on gate (nothing can start); Executing (an agent is busy); otherwise Starting.
+    ///
     /// Before a read lands (`taskStatuses` nil) nothing is known to wait, so it is Blocked, Paused or
     /// Executing as before.
     public static func derive(_ intake: Intake, taskStatuses: [String: String]?,
                               blockedTasks: Set<String> = [], swarmPaused: Bool = false,
-                              waitingTasks: Set<String> = [], waitingOn: [String] = []) -> IntakeDisplayStatus {
+                              waitingTasks: Set<String> = [], waitingOn: [String] = [],
+                              needTasks: Set<String> = [], swarm: IntakeSwarmView? = nil,
+                              now: Date = Date()) -> IntakeDisplayStatus {
         guard intake.state == .released || intake.state == .partiallyReleased,
               let ids = intake.release.map({ Set($0.idMap.values) }), !ids.isEmpty else {
             return IntakeDisplayStatus(state: intake.state)
         }
         guard let taskStatuses else {
-            return IntakeDisplayStatus(state: intake.state,
-                                       execution: !ids.isDisjoint(with: blockedTasks) ? .blocked : swarmPaused ? .paused : .executing,
-                                       total: ids.count)
+            let execution: Execution = !ids.isDisjoint(with: blockedTasks) ? .blocked : swarmPaused ? .paused : .executing
+            return IntakeDisplayStatus(state: intake.state, execution: execution, total: ids.count,
+                                       attentionAt: execution == .blocked ? .distantPast : nil)
         }
         let open = ids.filter { !isClosed(taskStatuses[$0]) }
         let blocked = open.contains { taskStatuses[$0] == "blocked" || blockedTasks.contains($0) }
@@ -84,10 +131,38 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         let canRun = open.contains {
             taskStatuses[$0] == "in_progress" || (taskStatuses[$0] != "deferred" && !waitingTasks.contains($0))
         }
-        let execution: Execution = open.isEmpty ? .completed : blocked ? .blocked : !canRun ? .waiting
-            : swarmPaused ? .paused : .executing
+        var attentionAt: Date?
+        let execution: Execution
+        if open.isEmpty {
+            execution = .completed
+        } else if blocked {
+            execution = .blocked
+        } else if let swarm {
+            if !open.isDisjoint(with: needTasks) {
+                execution = .waitingOnYou
+            } else if !swarm.stalled.subtracting(ids.subtracting(open)).isEmpty {
+                // Any stalled member but the intake's own closed tasks: a prerequisite the intake
+                // owns beyond its idMap stalls it too.
+                execution = .stalled
+            } else if let since = swarm.unstaffedSince, now.timeIntervalSince(since) >= HonestStateTiming.unstaffedAfter {
+                execution = .unstaffed
+            } else if swarm.pause != .none, canRun {
+                execution = .paused
+                if case .system(_, let since) = swarm.pause {
+                    attentionAt = since.addingTimeInterval(HonestStateTiming.systemPauseAlertAfter)
+                }
+            } else if !swarm.runnable, swarm.active.isEmpty, swarm.starting.isEmpty, !canRun {
+                execution = .waiting
+                attentionAt = swarm.waitingSince?.addingTimeInterval(HonestStateTiming.waitingAttentionAfter)
+            } else {
+                execution = swarm.active.isEmpty ? .starting : .executing
+            }
+        } else {
+            execution = !canRun ? .waiting : swarmPaused ? .paused : .executing
+        }
+        if [.blocked, .waitingOnYou, .stalled, .unstaffed].contains(execution) { attentionAt = .distantPast }
         return IntakeDisplayStatus(state: intake.state, execution: execution, done: ids.count - open.count, total: ids.count,
-                                   waitingOn: execution == .waiting ? waitingOn : [])
+                                   waitingOn: execution == .waiting ? waitingOn : [], attentionAt: attentionAt)
     }
 
     /// br's `tombstone` is a deleted task: it will never run, so it does not hold the intake open.

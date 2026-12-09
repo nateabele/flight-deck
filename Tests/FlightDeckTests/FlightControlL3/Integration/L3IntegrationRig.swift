@@ -274,7 +274,7 @@ final class L3IntegrationRig {
     }
 
     func waitingReason(task: String) -> String? {
-        swarm.record(forProject: project)?.waiting.first { $0.task == task }?.reason
+        swarm.newestRecord(project: project)?.waiting.first { $0.task == task }?.reason
     }
 
     func isHandedOff(_ session: SessionRef) -> Bool {

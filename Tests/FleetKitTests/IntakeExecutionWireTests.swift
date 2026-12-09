@@ -67,7 +67,12 @@ final class IntakeExecutionWireTests: XCTestCase {
         XCTAssertEqual(WireIntakeSummary.executionWord("executing"), "Executing")
         XCTAssertEqual(WireIntakeSummary.executionWord("blocked"), "Blocked")
         XCTAssertEqual(WireIntakeSummary.executionWord("completed"), "Completed")
-        XCTAssertEqual(WireIntakeSummary.executionWord("waiting"), "Waiting")
+        XCTAssertEqual(WireIntakeSummary.executionWord("waiting"), "Waiting on gate")
+        XCTAssertEqual(WireIntakeSummary.executionWord("unstaffed"), "Unstaffed")
+        XCTAssertEqual(WireIntakeSummary.executionWord("stalled"), "Stalled")
+        XCTAssertEqual(WireIntakeSummary.executionWord("starting"), "Starting")
+        XCTAssertEqual(WireIntakeSummary.executionWord("waitingOnYou"), "Waiting on you")
+        XCTAssertEqual(WireIntakeSummary.executionWord("paused"), "Paused")
         XCTAssertNil(WireIntakeSummary.executionWord("someFutureStatus"))
         XCTAssertNil(WireIntakeSummary.executionWord(nil))
     }

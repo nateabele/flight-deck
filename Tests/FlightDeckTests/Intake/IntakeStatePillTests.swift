@@ -110,9 +110,9 @@ extension IntakeStatePillTests {
         let i = released()
         let s = IntakeDisplayStatus.derive(i, taskStatuses: ["bd-1": "closed", "bd-2": "open", "bd-3": "open"],
                                            waitingTasks: ["bd-2", "bd-3"], waitingOn: ["Sign-off"])
-        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Waiting · 1 of 3")
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Waiting on gate · 1 of 3")
         XCTAssertEqual(IntakeStatePill.tint(for: s), .secondary)
-        XCTAssertEqual(IntakeStatePill.stateName(s), "Waiting")
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Waiting on gate")
         XCTAssertEqual(s.waitingOn, ["Sign-off"])
         let running = IntakeDisplayStatus.derive(i, taskStatuses: ["bd-1": "closed", "bd-2": "in_progress", "bd-3": "open"],
                                                  waitingTasks: ["bd-3"], waitingOn: ["Sign-off"])

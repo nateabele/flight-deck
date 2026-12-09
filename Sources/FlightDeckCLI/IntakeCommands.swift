@@ -19,7 +19,7 @@ struct IntakeRunnerHooks {
     var readFile: (String) -> Data? = { FileManager.default.contents(atPath: $0) }
 }
 
-/// One `flightdeck intake` verb, or `swarm pause|resume`, from request to exit.
+/// One `flightdeck intake` verb, or `swarm pause|resume|ls`, from request to exit.
 ///
 /// Exit statuses: 0 done; 1 refused by Flight Deck, one sentence on stderr (and the code in the
 /// JSON on stdout under `--json`); 2 a usage error, which includes a name that matches nothing
@@ -75,10 +75,36 @@ final class IntakeCommandRunner {
 
     /// `swarm pause P` / `swarm resume P`. Sent only for a project whose snapshot carries a
     /// swarm: an older Mac, which never sends one, would drop the socket on the unknown op.
-    func swarm(project token: String, pause: Bool) {
+    /// With `--intake`, only that intake's swarm, named by the id the snapshot's `swarms` carry;
+    /// an intake with no live swarm there is refused here, without asking the Mac.
+    func swarm(project token: String, intake name: String?, pause: Bool) {
         guard let project = project(token) else { return }
-        guard project.swarm != nil else { return fail("\(project.name) has no swarm to \(pause ? "pause" : "resume").", code: "no_swarm") }
-        act(pause ? .swarmPause(project: project.id) : .swarmResume(project: project.id))
+        guard let name else {
+            guard project.swarm != nil else { return fail("\(project.name) has no swarm to \(pause ? "pause" : "resume").", code: "no_swarm") }
+            return act(pause ? .swarmPause(project: project.id) : .swarmResume(project: project.id))
+        }
+        guard let id = intake(name) else { return }
+        guard let swarm = project.liveSwarm(of: id)?.id else {
+            return fail("\(summary(id)?.title ?? name) has no swarm.", code: "no_swarm")
+        }
+        act(pause ? .swarmPause(project: project.id, swarm: swarm) : .swarmResume(project: project.id, swarm: swarm))
+    }
+
+    /// `swarm ls [P]`: one row per swarm in the snapshot's `swarms`, which a Mac from before
+    /// per-intake swarms does not send.
+    func swarmList(project token: String?) {
+        var projects = hooks.fleet().projects
+        if let token {
+            guard let project = project(token) else { return }
+            projects = projects.filter { $0.id == project.id }
+        }
+        let rows = projects.flatMap { project in (project.swarms ?? []).map { (project, $0) } }
+        if wantsJSON {
+            hooks.out(CLIOutput.json(rows.map { SwarmStartOutput.Row(project: $0.0.id, swarm: $0.1) }))
+        } else {
+            hooks.out(SwarmStartOutput.list(rows))
+        }
+        finish(0)
     }
 
     // MARK: Reads

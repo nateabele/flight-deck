@@ -140,8 +140,8 @@ final class IntakeArgumentsTests: XCTestCase {
     }
 
     func testSwarmPauseAndResume() throws {
-        XCTAssertEqual(try parse("swarm", "pause", "app").command, .swarmControl(project: "app", pause: true))
-        XCTAssertEqual(try parse("swarm", "resume", ".").command, .swarmControl(project: ".", pause: false))
+        XCTAssertEqual(try parse("swarm", "pause", "app").command, .swarmControl(project: "app", intake: nil, pause: true))
+        XCTAssertEqual(try parse("swarm", "resume", ".").command, .swarmControl(project: ".", intake: nil, pause: false))
         XCTAssertThrowsError(try parse("swarm", "pause"))
         XCTAssertThrowsError(try parse("swarm", "launch", "app"))
     }
@@ -154,8 +154,9 @@ final class IntakeArgumentsTests: XCTestCase {
     }
 
     func testOnlyFlightControlVerbsClaimTheCapabilities() throws {
-        XCTAssertEqual(try parse("intake", "ls").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths], "intake create is one of them")
-        XCTAssertEqual(try parse("swarm", "pause", "p").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm])
+        XCTAssertEqual(try parse("intake", "ls").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths, FleetCapability.executionStates], "intake create is one of them")
+        XCTAssertEqual(try parse("swarm", "pause", "p").command.advertisedCaps,
+                       [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.executionStates])
         XCTAssertEqual(try parse("tail").command.advertisedCaps, [])
         XCTAssertEqual(try parse("wait", "S", "--for", "idle").command.advertisedCaps, [])
     }

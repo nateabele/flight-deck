@@ -5192,10 +5192,13 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   The same rename pattern remains in agy's mid-turn token renewal (`AgentTokenRenewal.place`). Fix it the same way.
 - **A schema-repair turn starts before the failed turn's teardown**, so it never finds its conversation
   (3 of 3 container repairs). Run cleanup first (`RoundExecutor.swift` `attempt`).
-- **Released work is staffed only at release.** A swarm that stops with "nothing left to do" while tasks wait
+- ~~**Released work is staffed only at release.**~~ **Resolved 2026-12-07 (branch `feat/fc-parallel-intakes`,
+  Flight Control parallel intakes phase 1):** the swarm reconciler (`SwarmReconciler`) launches a swarm for every
+  released intake with ready work and none running, wakes a parked one, and keeps one live swarm per intake,
+  so a later release no longer takes another's slot. Ready work with no agent and no reason reads Unstaffed
+  after 5 minutes. Kept for the finding: a swarm that stops with "nothing left to do" while tasks wait
   on a gate is never restarted. A later release then takes the project's one swarm slot, filtered to that
-  release only. The intake reads "Executing" with nothing running. Interim fix: in the execution refresh, call
-  the idempotent `staffRelease` when no live swarm admits a ready task. Show that state as unstaffed.
+  release only. The intake reads "Executing" with nothing running.
 - **The full audit** (five reports, census, root causes and a five-pillar plan: a reconciler, leases,
   a typed retry policy, honest states, a journal) is outside the repo, in the sibling folder
   `flight-deck-audits/2026-12-04-flight-control-reliability/`. It names private projects, so it stays out of git.
@@ -5215,3 +5218,25 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   That stalled every `xcodebuild` at CreateBuildDescription until GitX quit. A 'Pipe Leak' tab is fixing
   it in `~/Projects/OpenSource/gitx` on a branch and writes `docs/pipe-leak-analysis.md` there.
   Nothing goes upstream unless asked. Read its result. Until it is fixed, do not leave GitX open for days.
+
+## Flight Control parallel intakes, phase 1 (2026-12-07)
+
+Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the integrator, the coordinator) are in
+`docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`. Each needs its own plan.
+
+- **Turning a project on while its Turn Off still runs** leaves it on but unwatched until the app relaunches
+  (`FlightControlDisable.run` flips the setting first and calls `stopObserving` last). Keep a per-project
+  "turning off" mark that Turn On waits for, or re-check the setting before `stopObserving`.
+- **A swarm paused by hand before Turn Off comes back running** after Turn On.
+- **`swarm.start` and the launch sheet do not re-check Flight Control at launch.** Only the reconciler does.
+- **A full cap or pool reads "Starting" with no time limit.** It is a stated reason, so it is never Unstaffed.
+- **The reconciler's cost is not measured.** Every controller tick (5 s a live swarm) triggers a pass, and a pass
+  resolves membership about three times. Measure it live with several intakes and a large graph.
+- **Claims can be lost if the app quits during a relaunch's adoption.** `SwarmService.launch` persists without the
+  stopped record before `adopt(from:)` ends. The intake then reads Stalled after 10 minutes; nothing reclaims.
+- **Stopped swarm records are never pruned**, one for each intake ever run, and each tick rewrites `swarms.json`.
+- **An adopted agent can lease a different account in its pool** than the one its tab runs on.
+- **An archived intake's swarm is titled "Ready tasks" on the phone**; the Mac does not send archived titles.
+- **The Mac header no longer shows a stopped swarm's banner.** It lists live swarms only.
+- **The Flight Control UI test could not run.** The UI-test Mac had a Dropbox sign-in window and a Tailscale
+  password prompt over the launch sheet, and master failed the same way. Its new restart assertion is only built.

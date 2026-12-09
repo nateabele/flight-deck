@@ -21,6 +21,21 @@ final class IntakeStyleTests: XCTestCase {
         XCTAssertEqual(IntakeRowStyle.pill(s("released", execution: "executing")), "Executing")
     }
 
+    func testNewExecutionGlyphs() {
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "starting")), IntakeGlyph(symbol: "airplane", tone: .live))
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "unstaffed")), IntakeGlyph(symbol: "exclamationmark", tone: .attention))
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "stalled")),
+                       IntakeGlyph(symbol: "exclamationmark.triangle.fill", tone: .attention))
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "waitingOnYou")),
+                       IntakeGlyph(symbol: "person.fill.questionmark", tone: .attention))
+        XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "waiting")), IntakeGlyph(symbol: "hourglass", tone: .quiet))
+        for (execution, word) in [("starting", "Starting"), ("unstaffed", "Unstaffed"), ("stalled", "Stalled"),
+                                  ("waitingOnYou", "Waiting on you")] {
+            XCTAssertEqual(IntakeRowStyle.pill(s("released", execution: execution)), word)
+        }
+        XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 4, execution: "stalled", tasksDone: 1), clock: nil), "1 of 4 tasks done")
+    }
+
     func testOnlyCompletedGetsTheCheckmark() {
         XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "completed")), IntakeGlyph(symbol: "checkmark", tone: .quiet))
         XCTAssertNotEqual(IntakeRowStyle.glyph(s("released", execution: "executing")).symbol, "checkmark")
@@ -36,8 +51,8 @@ final class IntakeStyleTests: XCTestCase {
 
     /// Waiting is not an error: a quiet hourglass, never the checkmark, and the fact names what it waits on.
     func testWaitingIsAQuietHourglassThatNamesWhatItWaitsOn() {
-        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "waiting")), "Waiting")
-        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "waiting")), "Partly released · Waiting")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "waiting")), "Waiting on gate")
+        XCTAssertEqual(IntakeRowStyle.stateWord(s("partiallyReleased", execution: "waiting")), "Partly released · Waiting on gate")
         XCTAssertEqual(IntakeRowStyle.glyph(s("released", execution: "waiting")), IntakeGlyph(symbol: "hourglass", tone: .quiet))
         XCTAssertEqual(IntakeRowStyle.fact(s("released", released: 43, execution: "waiting", tasksDone: 29), clock: nil),
                        "29 of 43 tasks done")

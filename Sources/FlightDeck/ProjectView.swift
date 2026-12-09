@@ -293,6 +293,7 @@ struct ProjectView: View {
             if collapsed {
                 IntakeRail(intakes: intakes, tapes: intakeService.tapes,
                            statuses: Dictionary(uniqueKeysWithValues: intakes.map { ($0.id, intakeService.displayStatus($0)) }),
+                           needsYou: intakeService.executionAttention,
                            selection: selectionBinding,
                            intent: $intent, onTriage: { triage() }, onExpand: { composerExpanded = true })
                     .transition(.opacity)

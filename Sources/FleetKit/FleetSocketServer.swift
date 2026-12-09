@@ -661,11 +661,15 @@ public final class FleetSocketServer: @unchecked Sendable {
     /// `requiring`: only connections whose `hello` claimed that capability get the frame. An
     /// older phone throws on an event tag it does not know and drops the socket, so a new
     /// event must never reach one; the phone does not check `seq` gaps, so skipping is safe.
-    public func broadcast(_ frame: ServerFrame, requiring capability: String? = nil) {
+    ///
+    /// `adapt` rewrites the frame for one connection's capabilities (an older peer gets values it
+    /// knows); nil sends every connection the same frame.
+    public func broadcast(_ frame: ServerFrame, requiring capability: String? = nil,
+                          adapt: ((ServerFrame, Set<String>) -> ServerFrame)? = nil) {
         dispatchPrecondition(condition: .onQueue(queue))
         for (id, connection) in attached {
             if let capability, caps[id]?.contains(capability) != true { continue }
-            FleetSocket.send(frame, over: connection)
+            FleetSocket.send(adapt.map { $0(frame, caps[id] ?? []) } ?? frame, over: connection)
         }
     }
 
@@ -1107,7 +1111,7 @@ public extension ServerFrame {
              .hostInfo, .delegateExit, .delegateRuns, .delegatePatch, .delegateApplied, .recipes,
              .recipeCheck, .hostDisk, .infraMachine, .infraList, .infraDoctor, .infraDone,
              .infraBudget, .infraSeedKey, .accountChoices, .accountSwitched, .projectMoved,
-             .swarmOptions, .slashCommands, .imageSaved:
+             .swarmOptions, .swarmWhy, .slashCommands, .imageSaved:
             return false
         }
     }

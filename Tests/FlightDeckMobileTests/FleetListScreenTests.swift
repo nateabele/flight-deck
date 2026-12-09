@@ -318,6 +318,72 @@ final class FleetListScreenTests: XCTestCase {
         )
     ])
 
+    private static func swarm(_ id: UUID?, intake: UUID?) -> WireSwarm {
+        WireSwarm(state: "running", summary: "s", banner: nil, agents: [], meters: [], waiting: 0, id: id, intake: intake)
+    }
+
+    private static func intake(_ id: UUID, _ title: String) -> WireIntakeSummary {
+        WireIntakeSummary(id: id, title: title, state: "released", needsAttention: false, preset: nil, createdAt: Date())
+    }
+
+    func testSwarmCardsAttachToTheirIntakes() {
+        let a = UUID(), intakeA = UUID()
+        let aSwarm = Self.swarm(a, intake: intakeA), r = Self.swarm(UUID(), intake: nil)
+        let project = WireProject(id: UUID(), name: "p", path: "/p", intakes: [Self.intake(intakeA, "Plan A")],
+                                  swarms: [aSwarm, r])
+        let cards = FleetListScreen.swarmCards(project)
+        XCTAssertEqual(cards.byIntake[intakeA]?.id, a)
+        XCTAssertEqual(cards.unattached.map(\.swarm.id), [r.id])
+        XCTAssertEqual(cards.unattached.map(\.title), ["Ready tasks"])
+        XCTAssertEqual(cards.unattached.map(\.id), [r.id!.uuidString])
+    }
+
+    /// Final review I3: a collapsed project renders no intake rows, so a card keyed to an intake
+    /// goes on top, titled with the intake — its Pause control must not vanish.
+    func testACollapsedProjectStillShowsEverySwarmCard() {
+        let a = UUID(), intakeA = UUID()
+        let aSwarm = Self.swarm(a, intake: intakeA)
+        var project = WireProject(id: UUID(), name: "p", path: "/p", intakes: [Self.intake(intakeA, "Plan A")],
+                                  swarms: [aSwarm])
+        project.isCollapsed = true
+        let cards = FleetListScreen.swarmCards(project)
+        XCTAssertTrue(cards.byIntake.isEmpty)
+        XCTAssertEqual(cards.unattached.map(\.swarm.id), [a])
+        XCTAssertEqual(cards.unattached.map(\.title), ["Plan A"])
+    }
+
+    /// Final review I3: an archived (unlisted) intake's swarm can still run; its card goes on top,
+    /// titled "Ready tasks" when the phone does not know the intake's title.
+    func testASwarmOfAnUnlistedIntakeIsShownOnTop() {
+        let a = UUID(), b = UUID(), listed = UUID(), archived = UUID()
+        let project = WireProject(id: UUID(), name: "p", path: "/p", intakes: [Self.intake(listed, "Listed")],
+                                  swarms: [Self.swarm(a, intake: archived), Self.swarm(b, intake: listed)])
+        let cards = FleetListScreen.swarmCards(project)
+        XCTAssertEqual(cards.byIntake[listed]?.id, b)
+        XCTAssertEqual(cards.unattached.map(\.swarm.id), [a])
+        XCTAssertEqual(cards.unattached.map(\.title), ["Ready tasks"])
+    }
+
+    /// Two cards with no id still get distinct, stable keys.
+    func testCardsWithoutIdsHaveDistinctKeys() {
+        let project = WireProject(id: UUID(), name: "p", path: "/p",
+                                  swarms: [Self.swarm(nil, intake: nil), Self.swarm(nil, intake: nil)])
+        let ids = FleetListScreen.swarmCards(project).unattached.map(\.id)
+        XCTAssertEqual(Set(ids).count, 2)
+        XCTAssertEqual(ids, FleetListScreen.swarmCards(project).unattached.map(\.id))
+    }
+
+    func testAnOlderMacsSingleSwarmIsUnattached() {
+        let only = Self.swarm(nil, intake: nil)
+        let project = WireProject(id: UUID(), name: "p", path: "/p", swarm: only)
+        let cards = FleetListScreen.swarmCards(project)
+        XCTAssertEqual(cards.unattached.map(\.swarm), [only])
+        XCTAssertEqual(cards.unattached.map(\.title), [nil])
+        XCTAssertEqual(cards.unattached.map(\.id), [project.id.uuidString])
+        XCTAssertTrue(cards.byIntake.isEmpty)
+        XCTAssertTrue(FleetListScreen.swarmCards(WireProject(id: UUID(), name: "p", path: "/p")).unattached.isEmpty)
+    }
+
     private static let closed = [
         WireClosedSession(id: UUID(), title: "fix the pager",
                           agent: "claude", projectPath: "/Users/me")

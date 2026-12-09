@@ -579,8 +579,8 @@ final class FleetService: ObservableObject {
                 socketLog.log.apply(batch)
                 for entry in batch {
                     let needed = Self.requiredCapability(for: entry.event)
-                    server.broadcast(.event(seq: entry.seq, entry.event), requiring: needed)
-                    localServer.broadcast(.event(seq: entry.seq, entry.event), requiring: needed)
+                    server.broadcast(.event(seq: entry.seq, entry.event), requiring: needed, adapt: Self.adapted)
+                    localServer.broadcast(.event(seq: entry.seq, entry.event), requiring: needed, adapt: Self.adapted)
                 }
             }
             // Recorded here, in step with the store, once the sends are queued: the sends are
@@ -638,7 +638,9 @@ final class FleetService: ObservableObject {
                 }
             }
             server.onRequest = { [weak self] client, cid, request, reply in
-                let reply = Self.onSocketQueue(reply)
+                // Each reply as this peer can read it (`adapted`).
+                let send = Self.onSocketQueue(reply), caps = client.caps
+                let reply: (ServerFrame) -> Void = { send(Self.adapted($0, caps: caps)) }
                 // Taken here, synchronously inside `onRequest`, the only place it is valid.
                 let cancellation = Self.onMainQueue(server.replyCancellation(for: client, cid: cid))
                 DispatchQueue.main.async {
@@ -727,10 +729,57 @@ final class FleetService: ObservableObject {
     nonisolated static func requiredCapability(for event: FleetEvent) -> String? {
         if case .projectIntakes = event { return FleetCapability.flightControl }
         if case .projectSwarm = event { return FleetCapability.swarm }
+        if case .projectSwarms = event { return FleetCapability.swarms }
         if case .sessionCloudChanged = event { return FleetCapability.cloud }
         if case .sessionMovingChanged = event { return FleetCapability.moving }
         if case .hostChanged = event { return FleetCapability.hosts }
         return nil
+    }
+
+    /// `frame` as a peer with `caps` can read it. A peer without `FleetCapability.executionStates`
+    /// draws an intake `execution` value it does not know as a quiet "done" checkmark, so it gets
+    /// `blocked` for Unstaffed, Stalled and Waiting on you (each needs attention) and `executing`
+    /// for Starting, in every frame that carries one: the intake list (event, snapshot, a project
+    /// added) and the intake detail, review and tasks replies.
+    nonisolated static func adapted(_ frame: ServerFrame, caps: Set<String>) -> ServerFrame {
+        guard !caps.contains(FleetCapability.executionStates) else { return frame }
+        func summary(_ s: WireIntakeSummary) -> WireIntakeSummary {
+            var s = s; s.execution = legacyExecution(s.execution); return s
+        }
+        func project(_ p: WireProject) -> WireProject {
+            var p = p; p.intakes = p.intakes?.map(summary); return p
+        }
+        switch frame {
+        case .event(let seq, .projectIntakes(let id, let intakes)):
+            return .event(seq: seq, .projectIntakes(project: id, intakes: intakes?.map(summary)))
+        case .event(let seq, .projectAdded(let p, let at)):
+            return .event(seq: seq, .projectAdded(project(p), at: at))
+        case .snapshot(let seq, var fleet, let reason, let epoch):
+            fleet.projects = fleet.projects.map(project)
+            return .snapshot(seq: seq, fleet: fleet, reason: reason, epoch: epoch)
+        case .intakeDetail(let cid, var detail?):
+            detail.summary = summary(detail.summary)
+            return .intakeDetail(cid: cid, detail)
+        case .intakeReview(let cid, var review):
+            review.execution = legacyExecution(review.execution)
+            return .intakeReview(cid: cid, review)
+        case .intakeTasks(let cid, var tasks):
+            tasks.review.execution = legacyExecution(tasks.review.execution)
+            return .intakeTasks(cid: cid, tasks)
+        default:
+            return frame
+        }
+    }
+
+    /// The `execution` value a peer without `executionStates` knows (`adapted`).
+    nonisolated static func legacyExecution(_ raw: String?) -> String? {
+        switch raw {
+        case IntakeDisplayStatus.Execution.starting.rawValue: IntakeDisplayStatus.Execution.executing.rawValue
+        case IntakeDisplayStatus.Execution.unstaffed.rawValue, IntakeDisplayStatus.Execution.stalled.rawValue,
+             IntakeDisplayStatus.Execution.waitingOnYou.rawValue:
+            IntakeDisplayStatus.Execution.blocked.rawValue
+        default: raw
+        }
     }
 
     /// `hello` replies with the capability filter applied — a resume replay must not hand an
@@ -739,7 +788,7 @@ final class FleetService: ObservableObject {
         frames.filter { frame in
             guard case .event(_, let event) = frame, let needed = requiredCapability(for: event) else { return true }
             return caps.contains(needed)
-        }
+        }.map { adapted($0, caps: caps) }
     }
 
     /// Who a local client is, from its `hello`'s caller. A command a codex thread ran is
@@ -1237,6 +1286,12 @@ final class FleetService: ObservableObject {
             Task { @MainActor in
                 reply(.swarmOptions(cid: cid, await self.swarmStarter.options(project: path, intake: intake)))
             }
+        case .swarmWhy(let project, let task):
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            reply(.swarmWhy(cid: cid, swarmWhy(task: task, project: path)))
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
@@ -1795,6 +1850,38 @@ final class FleetService: ObservableObject {
         }
     }
 
+    /// `swarm.pause/resume/stop`: with a swarm id, that one swarm, refused as `no_swarm` unless it
+    /// is one of `project`'s; without one, every live swarm in the project (an older phone's form).
+    /// The refusal code, or nil once it is done.
+    private func swarmControl(
+        _ project: UUID, _ swarm: UUID?,
+        one: (SwarmService, UUID) -> Bool, all: (SwarmService, String) -> Bool
+    ) -> String? {
+        guard let path = store.projectPath(project) else { return "unknown_project" }
+        guard let service = store.swarmServiceIfBuilt else { return "no_swarm" }
+        guard let swarm else { return all(service, path) ? nil : "no_swarm" }
+        guard service.records(forProject: path).contains(where: { $0.id == swarm }), one(service, swarm) else {
+            return "no_swarm"
+        }
+        return nil
+    }
+
+    /// `swarm.why`'s answer: the reconciler's line from its last pass, the intake whose members
+    /// include the task, and that intake's live swarm. With no reconciler running, no plan names
+    /// the task, which is the reconciler's own answer for a task no plan names.
+    private func swarmWhy(task: String, project path: String) -> WireSwarmWhy {
+        guard let reconciler = store.swarmReconcilerIfStarted else {
+            return WireSwarmWhy(task: task, reason: TaskWhy.notAdmitted.line, intake: nil, swarm: nil)
+        }
+        // Membership gives a task one owner; the smallest id only makes a tie impossible to flap.
+        let intake = reconciler.plans[SwarmService.key(path)]?.members
+            .filter { $0.value.contains(task) }.keys.min { $0.uuidString < $1.uuidString }
+        let swarm = intake.flatMap { intake in
+            store.swarmServiceIfBuilt?.records(forProject: path).last { $0.intake == intake && $0.state != .stopped }?.id
+        }
+        return WireSwarmWhy(task: task, reason: reconciler.why(task: task, project: path).line, intake: intake, swarm: swarm)
+    }
+
     private func apply(
         _ command: FleetCommand, from client: FleetAttachment, cid: Int
     ) -> ServerFrame {
@@ -1971,19 +2058,22 @@ final class FleetService: ObservableObject {
             // Routed to `handleCommand`'s own arm before `apply` is ever reached.
             assertionFailure("project.flightControl is answered by handleCommand")
             return .err(cid: cid, code: "unhandled")
-        case .swarmPause(let project):
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.swarmServiceIfBuilt?.pause(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
-        case .swarmResume(let project):
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.swarmServiceIfBuilt?.resume(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
+        case .swarmPause(let project, let swarm):
+            if let code = swarmControl(project, swarm, one: { $0.pause(swarm: $1) }, all: { $0.pause(project: $1) }) {
+                return .err(cid: cid, code: code)
+            }
+        case .swarmResume(let project, let swarm):
+            if let code = swarmControl(project, swarm, one: { $0.resume(swarm: $1) }, all: { $0.resume(project: $1) }) {
+                return .err(cid: cid, code: code)
+            }
         case .swarmStart:
             // Routed to `handleCommand`'s own arm before `apply` is ever reached.
             assertionFailure("swarm.start is answered by handleCommand")
             return .err(cid: cid, code: "unhandled")
-        case .swarmStop(let project):
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.swarmServiceIfBuilt?.stop(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
+        case .swarmStop(let project, let swarm):
+            if let code = swarmControl(project, swarm, one: { $0.stop(swarm: $1) }, all: { $0.stop(project: $1) }) {
+                return .err(cid: cid, code: code)
+            }
         case .handoffConfirm(let id):
             guard store.swarmServiceIfBuilt?.confirmHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
         case .handoffDecline(let id):

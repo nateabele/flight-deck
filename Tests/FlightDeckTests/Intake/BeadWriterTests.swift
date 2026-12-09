@@ -28,6 +28,39 @@ final class BeadWriterTests: XCTestCase {
         XCTAssertNil(out.error); XCTAssertEqual(out.applied, 2); XCTAssertEqual(out.idMap, ["n1": "b9"])
         XCTAssertEqual(r.calls[1], ["br", "dep", "add", "b9", "b1", "--type", "blocks", "--actor", "flightdeck-intake:X"])
     }
+    private let stampID = UUID(uuidString: "6F1C2B9A-0000-4000-8000-000000000001")!
+
+    func testCreateCarriesTheIntakeStamp() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a", stampIntake: stampID)
+        _ = await w.apply([.create(NewBead(tempId: "n1", title: "T", description: "d"))], project: "/p")
+        let args = r.calls[0]
+        let flag = args.firstIndex(of: "--external-ref")
+        XCTAssertNotNil(flag)
+        XCTAssertEqual(flag.map { args[$0 + 1] }, "fd:\(stampID.uuidString):n1")
+    }
+    func testNoStampWithoutAnIntake() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        _ = await w.apply([.create(NewBead(tempId: "n1", title: "T", description: "d"))], project: "/p")
+        XCTAssertFalse(r.calls[0].contains("--external-ref"))
+    }
+    func testADuplicateStampReusesTheExistingTask() async {
+        let ref = "fd:\(stampID.uuidString):n1"
+        let reply = "{\n  \"error\": {\n    \"code\": \"CONFIG_ERROR\",\n    \"message\": \"Configuration error: External reference '\(ref)' already exists on issue fd-abc\"\n  }\n}"
+        let r = RecordingRunner(replies: ["br create": (reply, 7), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a", stampIntake: stampID)
+        let out = await w.apply([.create(NewBead(tempId: "n1", title: "T", description: "d"))], project: "/p")
+        XCTAssertNil(out.error)
+        XCTAssertEqual(out.idMap, ["n1": "fd-abc"])
+    }
+    func testAnotherCreateFailureStillFails() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"error":{"message":"database is locked"}}"#, 7)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a", stampIntake: stampID)
+        let out = await w.apply([.create(NewBead(tempId: "n1", title: "T", description: "d"))], project: "/p")
+        XCTAssertNotNil(out.error)
+        XCTAssertTrue(out.idMap.isEmpty)
+    }
     func testACreateWithAnEstimatePassesDashE() async {
         let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
         let w = BeadWriter(runner: r, brPath: "br", actor: "a")

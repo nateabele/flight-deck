@@ -113,9 +113,9 @@ struct ReleasedNowModel: Equatable {
     /// The Mac's `execution` when it sent one; else what the tasks say.
     static func pill(execution: String?, index: ReleasedTaskIndex) -> Pill {
         switch execution {
-        case "executing": return .running
+        case "executing", "starting": return .running
         case "waiting": return .waiting
-        case "blocked": return .blocked
+        case "blocked", "waitingOnYou", "stalled", "unstaffed": return .blocked
         case "paused": return .paused
         case "completed": return .done
         default: break
@@ -155,7 +155,8 @@ struct ReleasedNowModel: Equatable {
             return state == "released" ? "RELEASED" : "PARTLY RELEASED"
         }
         switch execution {
-        case "waiting": return waitingOn.map { "\(word) ON \($0.uppercased())" } ?? word
+        case "waiting": return waitingOn.map { "WAITING ON \($0.uppercased())" } ?? word
+        // Only "blocked" lacks a word that already says whose move it is.
         case "blocked": return "\(word) · YOUR TURN"
         default: return word
         }

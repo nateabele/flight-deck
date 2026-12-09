@@ -7,13 +7,16 @@ import Foundation
 //     swarm.options   {project, intake?}                         swarmOptions {swarmOptions:{WireSwarmOptions}}
 //     swarm.start     {project, token, intake?, cap?, poolCaps?} ack, or err
 //                     (no `cap` is auto: the biggest wave of the work the swarm runs)
-//     swarm.stop      {project}                                  ack, or err
+//     swarm.stop      {project, swarm?}                          ack, or err
+//     swarm.why       {project, task}                            swarmWhy {swarmWhy:{WireSwarmWhy}}
 //
 // Refusal codes of `swarm.start`: `unknown_project`, `no_flight_control`, `unknown_intake`,
 // `not_released` (the intake has no tasks yet), `bad_option` (a cap outside `minCap...maxCap`, or
 // a pool the Mac does not list), `already_running` (the project's swarm is not stopped),
 // `not_ready` (routing is not connected yet), `tasks_unreadable`, `no_tasks` (none of the tasks
-// routes) and `launch_failed`. `swarm.stop`: `unknown_project`, `no_swarm`.
+// routes) and `launch_failed`. `swarm.stop`: `unknown_project`, `no_swarm`. `swarm.why`:
+// `unknown_project`, `no_flight_control`. `swarm.why` is a newer op: a Mac from before it drops
+// the socket on it, which the CLI reports as it does any lost connection.
 //
 // The launch sheet has no model option: a model is part of one task's routing (its Override), so
 // it is not an option here either — `agents` lists the models each agent offers for reading only.
@@ -102,5 +105,19 @@ public struct WireSwarmOptions: Codable, Equatable, Sendable {
         existing = try c.decodeIfPresent(String.self, forKey: .existing)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
+    }
+}
+
+/// Why one task is or is not being worked on (`flightdeck swarm why`): the Flight Control
+/// reconciler's one line, and the intake that owns the task and that intake's live swarm, each
+/// nil when there is none.
+public struct WireSwarmWhy: Codable, Equatable, Sendable {
+    public var task: String
+    public var reason: String
+    public var intake: UUID?
+    public var swarm: UUID?
+
+    public init(task: String, reason: String, intake: UUID?, swarm: UUID?) {
+        self.task = task; self.reason = reason; self.intake = intake; self.swarm = swarm
     }
 }

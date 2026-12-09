@@ -298,6 +298,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// Answered with `WireSwarmOptions`; reads only. **A request rather than snapshot state**, for
     /// the reason `newSessionOptions` records. Only the local CLI asks.
     case swarmOptions(project: UUID, intake: UUID?)
+    /// Why task `task` of project `project` is or is not being worked on (`flightdeck swarm why`):
+    /// the Flight Control reconciler's line from its last pass, answered with `WireSwarmWhy`.
+    /// Reads only. Only the local CLI asks; a Mac from before it drops the socket on the op.
+    case swarmWhy(project: UUID, task: String)
     /// The slash commands tab `session`'s agent takes, for the phone composer's completion
     /// list: the agent's built-ins plus, for claude, the skills its transcript last listed.
     /// Answered with `ServerFrame.slashCommands`; reads only. A request rather than snapshot
@@ -320,6 +324,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case threadID, since, fresh
         case visualID, revision, part
         case data, format
+        case task
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -350,6 +355,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case sessionMove = "session.move"
         case fileRead = "file.read"
         case swarmOptions = "swarm.options"
+        case swarmWhy = "swarm.why"
         case slashCommands = "session.commands"
         case imageUpload = "session.image"
     }
@@ -454,6 +460,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.swarmOptions, forKey: .op)
             try c.encode(project, forKey: .project)
             try c.encodeIfPresent(intake, forKey: .intake)
+        case .swarmWhy(let project, let task):
+            try c.encode(Op.swarmWhy, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encode(task, forKey: .task)
         case .slashCommands(let session):
             try c.encode(Op.slashCommands, forKey: .op)
             try c.encode(session, forKey: .session)
@@ -573,6 +583,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .swarmOptions:
             self = .swarmOptions(project: try c.decode(UUID.self, forKey: .project),
                                  intake: try c.decodeIfPresent(UUID.self, forKey: .intake))
+        case .swarmWhy:
+            self = .swarmWhy(project: try c.decode(UUID.self, forKey: .project),
+                             task: try c.decode(String.self, forKey: .task))
         case .slashCommands:
             self = .slashCommands(session: try c.decode(UUID.self, forKey: .session))
         case .imageUpload:

@@ -23,14 +23,23 @@ public struct WireSwarm: Codable, Equatable, Sendable {
     public var reestimating: Bool?
     /// Open tasks outside the swarm with no estimate, counted as finishing now.
     public var waitingOutside: Int?
+    /// The swarm's own id, the one `swarm.pause/resume/stop` name. Nil from a Mac that keys swarms
+    /// by project, and on the summed `project.swarm` view a Mac builds for an older phone.
+    public var id: UUID?
+    /// The intake the swarm runs; nil for a swarm with no intake.
+    public var intake: UUID?
+    /// Where its agents work: "main", or the branch name.
+    public var lane: String?
     public init(state: String, summary: String, banner: String?, agents: [WireSwarmAgent], meters: [WireSwarmMeter], waiting: Int,
                 etaMinutes: Int? = nil, etaAt: Date? = nil, currentWave: Int? = nil, waveCount: Int? = nil,
-                reestimatedAfterWave: Int? = nil, reestimating: Bool? = nil, waitingOutside: Int? = nil) {
+                reestimatedAfterWave: Int? = nil, reestimating: Bool? = nil, waitingOutside: Int? = nil,
+                id: UUID? = nil, intake: UUID? = nil, lane: String? = nil) {
         self.state = state; self.summary = summary; self.banner = banner; self.agents = agents
         self.meters = meters; self.waiting = waiting
         self.etaMinutes = etaMinutes; self.etaAt = etaAt; self.currentWave = currentWave; self.waveCount = waveCount
         self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
         self.waitingOutside = waitingOutside
+        self.id = id; self.intake = intake; self.lane = lane
     }
 }
 

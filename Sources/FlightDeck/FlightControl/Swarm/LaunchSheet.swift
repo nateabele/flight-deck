@@ -99,6 +99,9 @@ final class LaunchSheetModel: ObservableObject {
     private var serviceChanges: AnyCancellable?
     /// Called with the record once `launch()` started a swarm, so the intake it ran for can remember it.
     private let onLaunched: (SwarmRecord) -> Void
+    /// Asked right before the swarm starts, after the routing writes: false launches nothing (the
+    /// reconciler's launch, when Flight Control went off while it ran). Nil always launches.
+    var mayLaunch: (() -> Bool)?
     /// The intake's tasks simulated at a cap (`IntakeService.launchETA`); nil for every ready task.
     var eta: ((Int) -> ETAResult?)?
     /// The widest wave of the intake's tasks (`IntakeService.launchPlan`); nil for every ready task,
@@ -135,13 +138,20 @@ final class LaunchSheetModel: ObservableObject {
         etaLine = etaByCap[effective] ?? nil
     }
 
-    /// The project's swarm that is not stopped. The service runs one swarm per project, so while
-    /// it exists Launch cannot start another: the sheet says so instead of doing nothing.
+    /// This request's own swarm, the live one for its intake (or the project's no-intake swarm).
+    /// The service runs one per key, so while it exists Launch cannot start another: the sheet
+    /// says so instead of doing nothing. Another intake's swarm does not block this sheet.
     var existing: SwarmRecord? {
-        service.record(forProject: request.project).flatMap { $0.state == .stopped ? nil : $0 }
+        service.liveRecord(project: request.project, intake: request.filter.intakeID)
     }
 
-    var canResumeExisting: Bool { existing.map { $0.state == .paused || $0.state == .draining } ?? false }
+    var canResumeExisting: Bool {
+        switch existing?.state {
+        case .paused, .draining: true
+        case .idle: false      // parked on a gate: it wakes on its own
+        case .running, .stopped, nil: false
+        }
+    }
 
     var existingNotice: String? {
         guard let existing else { return nil }
@@ -150,8 +160,8 @@ final class LaunchSheetModel: ObservableObject {
             : "\(request.title) already has a \(existing.state.rawValue) swarm. Stop it to launch a new one."
     }
 
-    func resumeExisting() { service.resume(project: request.project) }
-    func stopExisting() { service.stop(project: request.project) }
+    func resumeExisting() { if let id = existing?.id { service.resume(swarm: id) } }
+    func stopExisting() { if let id = existing?.id { service.stop(swarm: id) } }
 
     /// The pools the Override picker offers for `harness`; empty means the sheet falls back to free text.
     func poolOptions(for agent: AgentID) -> [PoolSummary] { directory?.pools().filter { $0.agent == agent } ?? [] }
@@ -199,7 +209,11 @@ final class LaunchSheetModel: ObservableObject {
         let kinds = (try? deps.kinds.kinds(project: projectURL)) ?? []
         let catalogs = await (deps.catalogs ?? { await self.registry.catalogs(enabled: Set(self.registry.agents)) })()
         agents = catalogs.order.filter { catalogs.byAgent[$0]?.enabled == true }
-        rows = tasks.filter { request.filter.admits($0.id) }
+        // Run Ready Tasks lists what its swarm would claim: work a live intake owns is the intake's.
+        rows = tasks.filter {
+            request.filter.admits($0.id)
+                && (request.filter.intakeID != nil || !service.isOwnedByIntake(project: request.project, task: $0.id))
+        }
             .map { route($0, router: router, kinds: kinds, catalogs: catalogs) }
         // Spec §3: a local pool (every slot has no account) defaults to its own slot count.
         for pool in pools where poolCaps[pool] == nil {
@@ -282,6 +296,7 @@ final class LaunchSheetModel: ObservableObject {
             return nil
         }
         let notice = existingNotice
+        if let mayLaunch, !mayLaunch() { return nil }
         guard let record = service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter,
                                           autoCap: isAuto) else {
             error = notice ?? "Flight Control could not start the swarm."
