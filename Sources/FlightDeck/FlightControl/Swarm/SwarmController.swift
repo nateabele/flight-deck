@@ -25,6 +25,12 @@ final class SwarmController {
         var inHandoff: (String) -> Bool = { _ in false }
         /// Whether a live released intake owns this task. A swarm with no intake never claims one.
         var ownedByIntake: (String) -> Bool = { _ in false }
+        /// Whether the agent said BLOCKED: and sits idle since.
+        var waitsOnPerson: (UUID) -> Bool = { _ in false }
+        /// What the agent's transcript says about a turn since `Date`.
+        var turnEvidence: (UUID, Date) -> TurnEvidence = { _, _ in .unknown }
+        /// Whether a swarm that paused itself may try again yet.
+        var mayRetry: () -> Bool = { true }
     }
 
     enum LaunchPlan: Equatable {
@@ -62,7 +68,14 @@ final class SwarmController {
 
     var project: URL { URL(fileURLWithPath: record.project, isDirectory: true) }
     private var pendingSpawnCount: Int { pendingSpawns.values.reduce(0, +) }
-    var freeSlots: Int { max(0, record.cap - record.activeCount - pendingSpawnCount) }
+    var freeSlots: Int { max(0, record.cap - record.slotsUsed - pendingSpawnCount) }
+    /// How many launches may start now: every free slot, or while the swarm tries again after it
+    /// paused itself, one at a time until an agent it launched starts work.
+    private var launchesAllowed: Int {
+        guard let retry = record.launchRetry else { return freeSlots }
+        let unproven = record.agents.filter { $0.state == .working && $0.turnSeen != true && $0.stateSince >= retry.at }.count
+        return min(freeSlots, max(0, 1 - launches.count - unproven))
+    }
     var inFlightTasks: Set<String> { Set(launches.keys) }
 
     func settle() async {
@@ -76,6 +89,9 @@ final class SwarmController {
         await retryUnreconciled()
         await retryUnreturned()
         await sweepClosedTabs()
+        await returnLostTasks()
+        noteWaits()
+        retryLaunches()
         switch record.state {
         case .running: await fillSlots()
         case .draining: finishDrainIfIdle()
@@ -99,6 +115,7 @@ final class SwarmController {
                   current.state == .working, current.task == task, !deps.inHandoff(task) else { continue }
             if reading.status == "closed" {
                 record.update(agent.session) { $0.state = .idle; $0.lastTask = task; $0.task = nil; $0.stateSince = now() }
+                launchWorked(agent.config)
                 log(.close, task: task, session: agent.session, detail: agent.agentName)
                 freed = true
             } else if reading.status == "in_progress", reading.assignee == agent.agentName {
@@ -145,7 +162,7 @@ final class SwarmController {
     }
 
     private func fillSlots() async {
-        guard freeSlots > 0 else { return }
+        guard launchesAllowed > 0 else { return }
         let ready: [ReadyTask]
         switch await deps.backend.readyTasks(project: project) {
         case .success(let tasks): ready = tasks
@@ -175,7 +192,7 @@ final class SwarmController {
             }
             // Out of slots: keep classifying (a block-less task must still be listed as
             // unroutable) but stop starting launches, and never lease for one we cannot start.
-            guard freeSlots > 0 else { continue }
+            guard launchesAllowed > 0 else { continue }
             let plan = await plan(task, block: block)
             if case .waiting(let reason) = plan {
                 waiting.append(WaitingTask(task: task.id, reason: reason))
@@ -240,10 +257,16 @@ final class SwarmController {
         await tick()
     }
 
-    /// No new claims or spawns; running agents continue (spec §4).
+    /// No new claims or spawns; running agents continue (spec §4). A swarm that paused itself and
+    /// would try again stays paused.
     func pause() {
-        guard record.state == .running || record.state == .draining || record.state == .idle else { return }
+        if record.state == .paused, record.launchRetry != nil {
+            record.banner = nil
+        } else {
+            guard record.state == .running || record.state == .draining || record.state == .idle else { return }
+        }
         record.state = .paused
+        record.launchRetry = nil
         log(.pause)
         changed()
     }
@@ -253,6 +276,7 @@ final class SwarmController {
         record.state = .running
         record.banner = nil
         record.spawnFailures = [:]
+        record.launchRetry = nil
         log(.resume)
         changed()
         await tick()
@@ -319,6 +343,7 @@ final class SwarmController {
         var next = SwarmAgentRecord(session: new.id, agentName: newName, block: block, lease: lease,
                                     task: previous.task, state: .working, stateSince: now())
         next.handedOffFrom = old
+        next.turnSeen = true
         record.agents.append(next)
         log(.handoff, task: previous.task, session: new.id, detail: "\(previous.agentName) → \(newName)")
         changed()
@@ -592,9 +617,23 @@ final class SwarmController {
             log(.conflict, task: task.id, session: session, detail: "claimed elsewhere; the next tick takes another task")
             return
         case .failed(let why):
-            becomeIdle(session)
-            log(.error, task: task.id, session: session, detail: "claim failed: \(why)")
-            return
+            // br may have made the claim before it failed to say so (it hung, or was killed).
+            let reading = await deps.backend.status(task.id, project: project)
+            guard isLive(session) else { return }
+            switch reading {
+            case let reading? where reading.status == "in_progress" && reading.assignee == agent.agentName:
+                record.update(session) { $0.pendingClaim = nil; $0.task = task.id }
+                log(.claim, task: task.id, session: session, detail: "\(agent.agentName), though the claim said: \(why)")
+            case nil:
+                // Nothing is known. `pendingClaim` stays, and each tick asks again until br answers.
+                unreconciled.insert(session)
+                log(.error, task: task.id, session: session, detail: "claim failed: \(why); checking whether it landed")
+                return
+            default:
+                becomeIdle(session)
+                log(.error, task: task.id, session: session, detail: "claim failed: \(why)")
+                return
+            }
         }
         let detail = await deps.backend.taskDetail(task.id, project: project)
             ?? TaskDetail(id: task.id, title: task.title, description: "", acceptance: "",
@@ -610,9 +649,12 @@ final class SwarmController {
             }
             return
         }
+        // From here a turn it starts is this task's.
+        record.update(session) { $0.turnSeen = nil; $0.waitsOnPerson = nil }
         switch await deps.launcher.deliver(TaskPrompt.text(for: detail), to: session) {
         case .success:
-            record.spawnFailures[agent.config.rawValue] = nil
+            // The failure count is not reset yet: a prompt that was typed may still be lost.
+            // `turnStarted` resets it.
             // A prompt typed into an agent stop() retired meanwhile has been sent; the agent
             // keeps its claim (stop never returns claims) but stays retired.
             guard isLive(session) else { return }
@@ -632,6 +674,9 @@ final class SwarmController {
         guard isLive(session) else { return }
         exclude(session, marker: error == .composerTimeout ? "stuck at start" : "prompt failed")
         log(error == .composerTimeout ? .stuck : .error, task: task, session: session, detail: Self.describe(error))
+        // The tabs that made the swarm pause stay open to show why. One more from every trial after
+        // that would bury the sidebar.
+        if record.launchRetry != nil { deps.launcher.close(session) }
         // A tab that never took its prompt is a failed launch (spec §10). Counted, so a config
         // that is stuck every time pauses the swarm after three instead of opening a fresh tab
         // per slot every two minutes forever.
@@ -655,9 +700,87 @@ final class SwarmController {
         // Agent Mail does not chew through every ready task. Only a running swarm pauses: a
         // launch that fails after stop() must not resurrect the swarm as paused.
         guard count >= SwarmTiming.spawnFailureLimit, record.state == .running else { return }
+        let pauses = (record.launchRetry?.pauses ?? 0) + 1
+        let waits = SwarmTiming.launchRetryWaits
+        let at = now().addingTimeInterval(waits[min(pauses, waits.count) - 1])
         record.state = .paused
-        record.banner = "Paused: \(count) launches in a row failed for \(key) — \(Self.describe(error))"
+        record.launchRetry = LaunchRetry(config: key.rawValue, pauses: pauses, at: at)
+        record.banner = "Paused: \(count)\(Self.launchPauseMark)\(key) — \(Self.describe(error))"
+            + " · Tries again at \(at.formatted(date: .omitted, time: .shortened))"
         log(.pause, detail: record.banner ?? "")
+    }
+
+    /// In the banner of every pause over failing launches, and in no other.
+    private static let launchPauseMark = " launches in a row failed for "
+
+    /// A swarm that paused itself starts again once its wait is up, one launch at a time
+    /// (`launchesAllowed`). Its failure counts stay, so one more failure pauses it again, for
+    /// longer. A pause saved before swarms retried has waited long enough.
+    private func retryLaunches() {
+        guard record.state == .paused, record.banner?.contains(Self.launchPauseMark) == true, deps.mayRetry() else { return }
+        let failing = record.spawnFailures.max { $0.value < $1.value }?.key ?? ""
+        var retry = record.launchRetry ?? LaunchRetry(config: failing, pauses: 1, at: now())
+        guard now() >= retry.at else { return }
+        retry.at = now()
+        record.launchRetry = retry
+        record.state = .running
+        record.banner = nil
+        log(.resume, detail: "trying again after failed launches")
+    }
+
+    /// The agent started a turn: if it holds a task, its prompt arrived.
+    func turnStarted(_ session: UUID) {
+        guard isLive(session), let agent = record.agent(session), agent.task != nil, agent.turnSeen != true else { return }
+        record.update(session) { $0.turnSeen = true }
+        launchWorked(agent.config)
+        changed()
+    }
+
+    private func launchWorked(_ config: ConfigKey) {
+        record.spawnFailures[config.rawValue] = nil
+        if let retry = record.launchRetry, retry.config.isEmpty || retry.config == config.rawValue { record.launchRetry = nil }
+    }
+
+    /// Agents that wait on a person fill no slot, until they work again.
+    private func noteWaits() {
+        for agent in record.agents where agent.state == .working {
+            let waits = deps.waitsOnPerson(agent.session)
+            if waits != (agent.waitsOnPerson ?? false) { record.update(agent.session) { $0.waitsOnPerson = waits } }
+        }
+    }
+
+    /// A prompt that was typed may never have arrived (a screen that was not ready for it), and
+    /// then nothing else ever happens: the agent sits idle holding a task it was never told about.
+    /// Such a task goes back to open, and the agent is never used again.
+    ///
+    /// Only on proof that no turn began: the agent is idle, no turn of it was ever seen, and its
+    /// transcript shows none. An agent that may have started keeps its task.
+    private func returnLostTasks() async {
+        for agent in record.agents where agent.state == .working && agent.turnSeen != true {
+            if deps.host.isAgentWorking(agent.session) { turnStarted(agent.session); continue }
+            guard let task = agent.task, now().timeIntervalSince(agent.stateSince) >= SwarmTiming.lostPromptAfter,
+                  isLost(agent) else { continue }
+            guard let reading = await deps.backend.status(task, project: project), reading.status == "in_progress",
+                  reading.assignee == agent.agentName else { continue }
+            // Every wait may have been long enough for it to start, or to leave the swarm.
+            guard isLive(agent.session), let current = record.agent(agent.session), isLost(current), current.task == task,
+                  await deps.backend.returnToOpen(task, project: project) else { continue }
+            guard isLive(agent.session), record.agent(agent.session)?.task == task else { continue }
+            exclude(agent.session, marker: "never started")
+            log(.stuck, task: task, session: agent.session, detail: "\(agent.agentName) never started; the task is open again")
+            if record.launchRetry != nil { deps.launcher.close(agent.session) }
+            noteSpawnFailure(agent.config, error: .launchFailed("the agent never started on its prompt"))
+        }
+    }
+
+    private func isLost(_ agent: SwarmAgentRecord) -> Bool {
+        guard agent.state == .working, agent.turnSeen != true, let task = agent.task, !deps.inHandoff(task),
+              deps.host.sessionExists(agent.session), deps.host.isAgentIdle(agent.session) else { return false }
+        switch deps.turnEvidence(agent.session, agent.stateSince) {
+        case .notStarted: return true
+        case .started: turnStarted(agent.session); return false
+        case .unknown: return false
+        }
     }
 
     /// Agents of `previous` (the stopped record this launch replaces) still holding a claim become
@@ -686,6 +809,7 @@ final class SwarmController {
             var next = SwarmAgentRecord(session: agent.session, agentName: agent.agentName, block: agent.block.block,
                                         lease: lease, task: task, state: live ? .working : .done, stateSince: now())
             next.marker = "adopted"
+            next.turnSeen = true
             next.excludedFromReuse = lease == nil
             record.agents.append(next)
             adopted.append(task)
@@ -740,7 +864,7 @@ final class SwarmController {
     }
 
     private func reconcileRestored(_ agent: SwarmAgentRecord) async {
-        let settled = await giveBackHeldTasks(of: agent, detail: "claimed before a restart but never prompted") {
+        let settled = await giveBackHeldTasks(of: agent, detail: "claimed but never prompted") {
             $0.status == "in_progress" && $0.assignee == agent.agentName
         }
         guard settled else { unreconciled.insert(agent.session); return }
@@ -791,6 +915,9 @@ final class SwarmController {
 
     private func changed() { onChange(record) }
 }
+
+/// What an agent's transcript says about whether it has started a turn since it was prompted.
+enum TurnEvidence: Equatable { case started, notStarted, unknown }
 
 extension CapacityReader {
     /// The headroom row for the account a lease holds, or nil when the reader does not list it.

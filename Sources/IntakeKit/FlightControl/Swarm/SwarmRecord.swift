@@ -178,6 +178,14 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     public var stateSince: Date
     public var handedOffFrom: UUID?
     public var handedOffTo: UUID?
+    /// The agent was seen starting a turn on `task`. Until then its prompt was typed, which is not
+    /// proof that it arrived. Nil also in a record saved before this was watched.
+    public var turnSeen: Bool? = nil
+    /// The agent said BLOCKED: and waits on a person. It keeps its task, and fills no slot.
+    public var waitsOnPerson: Bool? = nil
+
+    /// A blocked agent may wait for days; the swarm goes on without its slot meanwhile.
+    public var fillsSlot: Bool { state == .starting || (state == .working && waitsOnPerson != true) }
 
     public init(session: UUID, agentName: String, block: ExecutionBlock, lease: AccountLease?,
                 task: String?, state: SwarmAgentState, stateSince: Date) {
@@ -194,6 +202,18 @@ public struct WaitingTask: Codable, Equatable, Sendable {
     public var task: String
     public var reason: String
     public init(task: String, reason: String) { self.task = task; self.reason = reason }
+}
+
+/// A swarm that paused itself over failing launches, and when it tries again.
+public struct LaunchRetry: Codable, Equatable, Sendable {
+    /// The config (`ConfigKey`) that failed; empty when that is not known. One of its agents
+    /// starting work ends the trial.
+    public var config: String
+    /// How many times in a row the swarm has paused itself, which sets how long it waits.
+    public var pauses: Int
+    /// While paused, when it tries again; while running, when this trial began.
+    public var at: Date
+    public init(config: String, pauses: Int, at: Date) { self.config = config; self.pauses = pauses; self.at = at }
 }
 
 /// At most one live swarm per `key` (project and intake).
@@ -231,6 +251,9 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var waitingOn: [String] = []
     /// Why the swarm last stopped; nil while it has not.
     public var stopCause: SwarmStopCause? = nil
+    /// Set while the swarm waits to try launching again after it paused itself, and while it tries;
+    /// nil once a launch works, or a person pauses or resumes it.
+    public var launchRetry: LaunchRetry? = nil
     public var intake: UUID? { filter.intakeID }
     public var key: SwarmKey { SwarmKey(project: project, intake: intake) }
 
@@ -264,6 +287,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         lane = try c.decodeIfPresent(SwarmLane.self, forKey: .lane) ?? .main
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
         stopCause = try c.decodeIfPresent(SwarmStopCause.self, forKey: .stopCause)
+        launchRetry = try c.decodeIfPresent(LaunchRetry.self, forKey: .launchRetry)
     }
 
     /// An auto swarm that now runs wider work: `cap` goes up to `auto`, never down (agents may be
@@ -283,12 +307,14 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         change(&agents[i])
     }
 
-    /// Agents that fill a slot: the spec's free-slot count is `cap` minus these.
+    /// Agents on a task, those that wait on a person included: while there is one, the swarm has
+    /// not finished.
     public var activeCount: Int { agents.filter { $0.state == .starting || $0.state == .working }.count }
 
-    public func load(of pool: PoolID) -> Int {
-        agents.filter { ($0.state == .starting || $0.state == .working) && $0.block.block.pool == pool }.count
-    }
+    /// Agents that fill a slot: the free-slot count is `cap` minus these.
+    public var slotsUsed: Int { agents.filter(\.fillsSlot).count }
+
+    public func load(of pool: PoolID) -> Int { agents.filter { $0.fillsSlot && $0.block.block.pool == pool }.count }
 
     public func poolCap(_ pool: PoolID) -> Int? { poolCaps[pool.rawValue] }
 }

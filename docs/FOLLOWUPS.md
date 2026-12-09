@@ -5199,6 +5199,10 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   after 5 minutes. Kept for the finding: a swarm that stops with "nothing left to do" while tasks wait
   on a gate is never restarted. A later release then takes the project's one swarm slot, filtered to that
   release only. The intake reads "Executing" with nothing running.
+- ~~**A swarm that pauses itself over failed launches stays paused**, a hung `br` freezes its swarm, a lost prompt strands its
+  task, and an agent that asks a question holds its slot.~~ **Resolved 2026-12-08 (branch `fix/fc-stalls`):** see
+  ARCHITECTURE.md, "Launches that fail". Left: only claude agents can be found lost; a task added after a release has no
+  execution block, so no swarm takes it.
 - **The full audit** (five reports, census, root causes and a five-pillar plan: a reconciler, leases,
   a typed retry policy, honest states, a journal) is outside the repo, in the sibling folder
   `flight-deck-audits/2026-12-04-flight-control-reliability/`. It names private projects, so it stays out of git.

@@ -3025,6 +3025,9 @@ final class SessionStore: ObservableObject {
             else { return nil }
             return URL(fileURLWithPath: path)
         }
+        service.turnEvidence = { [weak self, weak service] session, since in
+            self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
+        }
         // The hand-off spawn claims through the same backend the swarm does. Captured by value:
         // the service owns the spawner, so capturing the service here would be a retain cycle.
         if let spawner = service.spawner as? StoreSwarmSpawner, spawner.claim == nil {
@@ -4583,9 +4586,8 @@ final class SessionStore: ObservableObject {
     ///
     /// This is a real wall-clock bound, including against a truly hung `am`: the race below
     /// cancels the boot child task on timeout, and `SystemFlywheelProcessRunner.run` is
-    /// cancellation-aware (`withTaskCancellationHandler` calls `process.terminate()`), so a
-    /// blocked `readDataToEndOfFile()`/`waitUntilExit()` pair is interrupted promptly instead of
-    /// waiting the child out. The spawn also runs off the main actor (`group.addTask`'s child
+    /// cancellation-aware (it fails at once and kills the child behind the caller's back), so a
+    /// hung child is never waited out. The spawn also runs off the main actor (`group.addTask`'s child
     /// tasks are unstructured, not main-actor-isolated), so neither a slow nor a hung `am`
     /// freezes the UI, and flywheel is opt-in per project, so this is scoped to projects that
     /// turned it on.
@@ -12322,6 +12324,20 @@ final class SessionStore: ObservableObject {
     }
 
     func lastActiveAt(for id: UUID) -> Date? { lastActiveAtByID[id] }
+
+    /// Whether tab `id`'s agent has started a turn since `since`. Only an agent with a status
+    /// registry (claude) can be said not to have: its "idle" is its own report, and it writes its
+    /// transcript at its first turn. Others read idle until Flight Deck hears otherwise.
+    func turnEvidence(for id: UUID, transcript: URL?, since: Date) -> TurnEvidence {
+        guard let session = session(for: id) else { return .unknown }
+        let reports = session.agent.hasStatusRegistry
+        let files = [transcript, reports ? expectedTranscriptURL(for: session, cwd: session.transcriptDirectory) : nil].compactMap { $0 }
+        let wrote = files.contains { url in
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            return modified.map { $0 >= since } ?? false
+        }
+        return wrote ? .started : reports ? .notStarted : .unknown
+    }
 
     /// The single writer of `statuses`, and the one place a status change turns into its
     /// consequences.
