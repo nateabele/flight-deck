@@ -22,6 +22,9 @@ now has a zero minimum height, which fixes it. Left:
   `ComposerTextView.updateUIView` calls `reloadInputViews()` inside a SwiftUI update. Defer that
   call before trying a scrolling list again.
 - **The full iOS suite was not run** for this change.
+- **The full unit gate did not run.** The UI-test Mac was offline (2026-12-08, last seen a day
+  earlier). The logic lane passed (2,692), and so did 194 window-free app tests for `1568eba5e`
+  (Auto model), run here. Run `./scripts/test-unit.sh` on master once that Mac is back.
 
 ## Phone slash commands: what is left (2026-12-03)
 
