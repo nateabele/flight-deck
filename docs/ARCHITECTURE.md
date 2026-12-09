@@ -4280,8 +4280,8 @@ transcript growth resets them, except the failing clock. The first match wins:
 
 **A task that two agents lost goes on hold** (`TaskReturns`): a third would most likely go the same way.
 Counted: a task returned by the lease, one whose agent's tab closed, and a prompt that was never taken or
-never started on. That last is the task's fault only if its config launches other agents, so it counts
-once one of them starts work, and not at all if the swarm pauses over that config. A person or a release
+never started on. That last may be its config's fault, so it counts only once another agent on the config
+starts or finishes a task, and not at all if the swarm pauses over that config. A person or a release
 taking the task back is not counted. One notification names the task. While the swarm runs
 and the task is ready, its intake reads Stalled, and the swarm's header names it too.
 - A change to the task in `br` lifts the hold. So does a person's Resume of a paused or draining swarm, and

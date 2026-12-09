@@ -5255,6 +5255,8 @@ Each needs its own plan.
 Flight Deck's own file locks, leases and commit guard replace Agent Mail (ARCHITECTURE.md, "Flight Control locks").
 A to E are the five projects that had Flight Control on. Left:
 
+- **An agent that exits before its first turn is not counted as a failed launch.** Its lease returns the task after two
+  minutes, so a swarm that tries again after failed launches does not wait longer, and two of these hold the task.
 - **For whoever merges: until this branch lands, master's test suite runs the user's real `grok`, `agy` and
   `opencode`** for their sign-in checks (`models` commands with the user's logins, no model turns). Any test that
   builds an `IntakeService` can do it, through `SignInProbe.system`. Here that check runs nothing in a test that has

@@ -130,6 +130,17 @@ final class SwarmFullStatusTests: XCTestCase {
         XCTAssertFalse(i.why("a3").countsAsUnstaffed)
     }
 
+    /// br did not say whether it made the claim, and cannot be asked.
+    func testAClaimThatMayHaveLandedIsStarting() async {
+        let i = await Intake(["a1", "a2"], ready: ["a1"], cap: 2)
+        i.r.rig.backend.claimResults["a2"] = .failed("br hung")
+        i.r.rig.backend.statuses["a2"] = nil
+        i.r.ready(["a2"])
+        await i.run(0)
+        XCTAssertNotNil(i.controller.record.claimFailures["a2"])
+        XCTAssertEqual(i.r.service.reconcileSnapshots(forProject: i.r.project).first?.starting, ["a2"])
+    }
+
     /// Its only agent is being given its next task, and that takes long.
     func testEverySlotStarting() async {
         let i = await Intake(["a1", "a2", "a3"], cap: 1)

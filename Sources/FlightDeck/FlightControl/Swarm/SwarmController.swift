@@ -77,7 +77,8 @@ final class SwarmController {
     /// Tasks going on hold, which we may still write to ourselves.
     private var goingOnHold: Set<String> = []
     /// Config → the tasks whose agents never took their prompts. Whether that was the config's fault or
-    /// the task's is not known until the config is seen to launch (`blameFailedLaunches`), or not to.
+    /// the task's is not known until an agent on that config gets to work (`blameFailedLaunches`), or three
+    /// in a row do not.
     private var failedLaunches: [String: [(task: String, session: UUID)]] = [:]
 
     init(record: SwarmRecord, store: SwarmStore, deps: Dependencies, now: @escaping () -> Date = Date.init) {
@@ -97,6 +98,8 @@ final class SwarmController {
         return min(freeSlots, max(0, 1 - launches.count - unproven))
     }
     var inFlightTasks: Set<String> { Set(launches.keys) }
+    /// Tasks whose claim failed, or may have landed: br has not said yet.
+    var unsettledClaims: Set<String> { Set(record.agents.filter { unreconciled.contains($0.session) }.compactMap(\.pendingClaim)) }
 
     func settle() async {
         while let next = launches.values.first { await next.value }
@@ -787,8 +790,8 @@ final class SwarmController {
 
     private func reuse(_ session: UUID, for task: ReadyTask) async {
         guard let agent = record.agent(session) else { return }
-        // One never prompted is still on its first launch.
-        if agent.neverPrompted != true { record.update(session) { $0.freshSince = nil } }
+        // Even one that was never prompted: a person may have used its tab since it opened.
+        record.update(session) { $0.freshSince = nil }
         // Not for each try at a claim that keeps failing.
         if record.claimFailures[task.id] == nil { log(.reuse, task: task.id, session: session, detail: agent.agentName) }
         // A launch runs after the tick that planned it, and stop() may have retired this agent (lease
@@ -1082,9 +1085,11 @@ final class SwarmController {
     /// current trial launched says so: one from before it, or a reused one, opened no new tab.
     private func launchWorked(_ agent: SwarmAgentRecord) {
         let config = agent.config.rawValue
+        // On whichever config it was tried before.
+        failedLaunches = failedLaunches.mapValues { $0.filter { $0.task != agent.task } }
         guard let retry = record.launchRetry else {
             record.spawnFailures[config] = nil
-            blameFailedLaunches(config, not: agent.task)
+            blameFailedLaunches(config)
             return
         }
         guard isTrialLaunch(agent) else { return }
@@ -1092,9 +1097,11 @@ final class SwarmController {
         if retry.config.isEmpty || retry.config == config { record.launchRetry = nil }
     }
 
-    /// The config launches, so a task whose agent on it never took its prompt lost that agent itself.
-    private func blameFailedLaunches(_ config: String, not started: String?) {
-        for failed in failedLaunches.removeValue(forKey: config) ?? [] where failed.task != started {
+    /// Agents on the config get to work, so a task whose agent on it never took its prompt lost that agent
+    /// itself. That may be wrong (agents at work for long, while no new one starts), but failures then never
+    /// come three in a row, and nothing else ends the tabs. A task that is not ready any more is let be.
+    private func blameFailedLaunches(_ config: String) {
+        for failed in failedLaunches.removeValue(forKey: config) ?? [] where record.ranking.contains(failed.task) {
             let isTaken = inFlightTasks.contains(failed.task)
                 || record.agents.contains { $0.task == failed.task || $0.pendingClaim == failed.task }
             // Another agent is trying it: not before that is over.

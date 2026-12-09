@@ -113,6 +113,21 @@ final class SwarmHeldTaskTests: XCTestCase {
         XCTAssertTrue(rig.host.alerts.isEmpty)
     }
 
+    /// Its prompts were never taken, and then it was done some other way.
+    func testATaskThatIsNotReadyAnyMoreIsNotHeld() async {
+        let (rig, c) = swarm()
+        rig.launcher.duringDeliver = { [unowned rig] in rig.launcher.deliverFailures[$0] = .composerTimeout }
+        for _ in 0..<2 { await rig.run(c); rig.now += 5 }
+        XCTAssertEqual(claims(rig), 2)
+        rig.launcher.duringDeliver = nil
+        rig.backend.ready = [SwarmFixtures.task("fx-2", SwarmFixtures.block())]
+        await rig.run(c)
+        guard let session = Self.holder(c, "fx-2") else { return XCTFail("the other task is started") }
+        c.turnStarted(session)
+        XCTAssertEqual(c.record.returns, [:])
+        XCTAssertTrue(rig.host.alerts.isEmpty)
+    }
+
     func testTheSecondReturnIsWhatHoldsIt() async {
         let (rig, c) = swarm()
         await run(1, rig, c)

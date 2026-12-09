@@ -262,6 +262,7 @@ final class SwarmService: ObservableObject {
             }
             // Another try at a claim that failed is not a start yet.
             starting.subtract(record.claimFailures.keys)
+            starting.formUnion(controllers[record.id]?.unsettledClaims ?? [])
             // Asked here, not noted by the controller, which reads nothing while every slot is in use.
             let isFull = (controllers[record.id]?.freeSlots ?? record.cap - record.slotsUsed) <= 0
             let isTrying = record.state == .running && (controllers[record.id]?.launchesAllowed ?? 1) <= 0
