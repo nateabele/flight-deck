@@ -77,8 +77,7 @@ enum SwarmAnnotations {
         let counts = "\(record.slotsUsed)/\(record.cap)"
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
-        let blocked = record.activeCount - record.slotsUsed
-        if blocked > 0 { parts.append("\(blocked) waiting on you") }
+        if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
         if let needsSegment { parts.append(needsSegment) }
         if contested > 0 { parts.append("\(contested) contested") }

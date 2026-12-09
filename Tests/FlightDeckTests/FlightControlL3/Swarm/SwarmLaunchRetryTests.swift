@@ -162,4 +162,99 @@ final class SwarmLaunchRetryTests: XCTestCase {
         XCTAssertEqual(rig.launcher.discarded, [ref.id])
         XCTAssertEqual(c.record.state, .paused)
     }
+
+    // MARK: review follow-ups
+
+    /// An agent from before the failures says nothing about new launches: its finishing a task must
+    /// not cut the wait short.
+    func testAnOlderAgentFinishingItsTaskDoesNotEndTheWait() async {
+        let rig = SwarmRig(); rig.leases("codex-subs", 6)
+        let old = rig.agent("BlueLake", state: .working, task: "fx-0")
+        rig.launcher.createResults = Array(repeating: .failure(failure), count: 3)
+        rig.backend.ready = ["fx-1", "fx-2", "fx-3"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
+        let c = rig.controller(rig.record(cap: 4, agents: [old]))
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .paused)
+        let retry = c.record.launchRetry
+        c.turnStarted(old.session)
+        rig.backend.statuses["fx-0"] = TaskStatusReading(status: "closed", assignee: "BlueLake")
+        await c.taskSetChanged(inProgress: [])
+        XCTAssertEqual(c.record.state, .paused)
+        XCTAssertEqual(c.record.launchRetry, retry)
+    }
+
+    /// In a trial, a reused agent working is no proof that a new tab launches.
+    func testAReusedAgentDoesNotEndTheTrial() async {
+        let rig = SwarmRig()
+        let c = await selfPaused(rig)
+        let old = rig.agent("BlueLake", lease: SwarmFixtures.lease("codex-subs", "A"))
+        var record = c.record
+        record.agents.append(old)
+        let next = rig.controller(record)
+        rig.now += SwarmTiming.launchRetryWaits[0]
+        await rig.run(next)
+        XCTAssertEqual(next.record.agent(old.session)?.state, .working)
+        next.turnStarted(old.session)
+        XCTAssertNotNil(next.record.launchRetry)
+    }
+
+    func testAReusedTabIsNeverClosedByATrial() async {
+        let rig = SwarmRig()
+        let c = await selfPaused(rig)
+        let old = rig.agent("BlueLake", lease: SwarmFixtures.lease("codex-subs", "A"))
+        rig.launcher.deliverFailures[old.session] = .composerTimeout
+        var record = c.record
+        record.agents.append(old)
+        let next = rig.controller(record)
+        rig.now += SwarmTiming.launchRetryWaits[0]
+        await rig.run(next)
+        XCTAssertEqual(next.record.agent(old.session)?.marker, "stuck at start")
+        XCTAssertTrue(rig.launcher.discarded.isEmpty)
+    }
+
+    func testATrialTabSomeoneIsUsingIsNotClosed() async {
+        let rig = SwarmRig()
+        let c = await selfPaused(rig)
+        let ref = SessionRef(id: UUID(), agentName: "BlueLake")
+        rig.launcher.createResults = [.success(ref)]
+        rig.launcher.deliverFailures[ref.id] = .composerTimeout
+        rig.launcher.onDeliver = { [host = rig.host] in host.busy.insert(ref.id) }
+        rig.now += SwarmTiming.launchRetryWaits[0]
+        await rig.run(c)
+        XCTAssertTrue(rig.launcher.discarded.isEmpty)
+    }
+
+    func testDrainThenPauseStaysPaused() async {
+        let rig = SwarmRig()
+        let old = rig.agent("BlueLake", state: .working, task: "fx-0")
+        rig.leases("codex-subs", 6)
+        rig.launcher.createResults = Array(repeating: .failure(failure), count: 3)
+        rig.backend.ready = ["fx-1", "fx-2", "fx-3"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
+        rig.evidence[old.session] = .unknown
+        let c = rig.controller(rig.record(cap: 4, agents: [old]))
+        await rig.run(c)
+        c.drain()
+        c.pause()
+        rig.now += 86_400
+        await rig.run(c)
+        XCTAssertEqual(c.record.state, .paused)
+    }
+
+    /// Its process ended with the tab open: never idle, never working. The swarm goes on without it.
+    func testATrialAgentNothingIsKnownAboutDoesNotHoldTheSwarmForever() async {
+        let rig = SwarmRig()
+        let c = await selfPaused(rig)
+        let ref = SessionRef(id: UUID(), agentName: "BlueLake")
+        rig.launcher.createResults = [.success(ref)]
+        rig.now += SwarmTiming.launchRetryWaits[0]
+        await rig.run(c)
+        rig.host.atDialog.insert(ref.id)
+        let launched = rig.launcher.created.count
+        rig.now += 2 * SwarmTiming.lostPromptAfter
+        await rig.run(c)
+        XCTAssertEqual(rig.launcher.created.count, launched, "still waited for")
+        rig.now += 1
+        await rig.run(c)
+        XCTAssertEqual(rig.launcher.created.count, launched + 1)
+    }
 }

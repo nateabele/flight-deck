@@ -120,6 +120,19 @@ final class SwarmLostLaunchTests: XCTestCase {
         XCTAssertTrue(rig.backend.returned.isEmpty)
     }
 
+    /// The turn begins while br is opening the task: the agent is working, so the task is its own.
+    func testAnAgentThatStartsWhileTheTaskGoesBackTakesItAgain() async {
+        let rig = SwarmRig()
+        let (c, ref, _) = await prompted(rig)
+        later(rig)
+        rig.backend.onReturnToOpen = { _ in c.turnStarted(ref.id) }
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.claims.map(\.actor), ["BlueLake", "BlueLake"])
+        XCTAssertEqual(c.record.agent(ref.id)?.state, .working)
+        XCTAssertEqual(c.record.agent(ref.id)?.task, "fx-1")
+        XCTAssertEqual(c.record.agent(ref.id)?.excludedFromReuse, false)
+    }
+
     func testAGiveBackThatFailsIsTriedAgain() async {
         let rig = SwarmRig()
         let (c, ref, _) = await prompted(rig)
@@ -193,6 +206,20 @@ final class SwarmLostLaunchTests: XCTestCase {
         XCTAssertEqual(c.record.agent(ref.id)?.state, .working)
         XCTAssertEqual(c.record.agent(ref.id)?.task, "fx-1")
         XCTAssertEqual(rig.launcher.delivered.count, 1)
+    }
+
+    func testAClaimThatLandedForAnAgentStopRetiredGoesBack() async {
+        let rig = SwarmRig()
+        rig.leases("codex-subs", 1)
+        rig.launcher.createResults = [.success(SessionRef(id: UUID(), agentName: "BlueLake"))]
+        rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+        rig.backend.claimResults["fx-1"] = .failed("br did not run")
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        let c = rig.controller(rig.record(cap: 1))
+        rig.backend.onStatus = { _ in c.stop(reason: "stopped from the menu") }
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.returned, ["fx-1"])
+        XCTAssertTrue(rig.launcher.delivered.isEmpty)
     }
 
     func testAClaimNobodyCanReadIsSettledOnceBrAnswers() async {

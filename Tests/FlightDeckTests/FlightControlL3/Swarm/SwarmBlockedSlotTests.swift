@@ -72,6 +72,20 @@ final class SwarmBlockedSlotTests: XCTestCase {
         XCTAssertEqual(SwarmAnnotations.header(c.record, contested: 0).text, "swarm 1/1 · 1 waiting on you")
     }
 
+    /// One cause that blocks every agent must not open a tab for every ready task.
+    func testBlockedAgentsFreeAtMostTheCap() async {
+        let rig = SwarmRig()
+        rig.leases("codex-subs", 9)
+        rig.backend.ready = (1...9).map { SwarmFixtures.task("fx-\($0)", SwarmFixtures.block()) }
+        let c = rig.controller(rig.record(cap: 2))
+        for _ in 1...6 {
+            await rig.run(c)
+            rig.blocked = Set(c.record.agents.map(\.session))
+        }
+        XCTAssertEqual(rig.launcher.created.count, 4)
+        XCTAssertEqual(SwarmAnnotations.header(c.record, contested: 0).text, "swarm 2/2 · 4 waiting on you")
+    }
+
     // MARK: what counts as blocked
 
     private func service(_ rig: SwarmRig, agents: [SwarmAgentRecord]) -> SwarmService {

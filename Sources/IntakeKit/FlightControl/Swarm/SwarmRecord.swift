@@ -183,6 +183,9 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     public var turnSeen: Bool? = nil
     /// The agent said BLOCKED: and waits on a person. It keeps its task, and fills no slot.
     public var waitsOnPerson: Bool? = nil
+    /// When the agent's tab was opened; nil once the agent is reused, so an agent that has it is on
+    /// its first launch.
+    public var freshSince: Date? = nil
 
     /// A blocked agent may wait for days; the swarm goes on without its slot meanwhile.
     public var fillsSlot: Bool { state == .starting || (state == .working && waitsOnPerson != true) }
@@ -311,8 +314,13 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// not finished.
     public var activeCount: Int { agents.filter { $0.state == .starting || $0.state == .working }.count }
 
-    /// Agents that fill a slot: the free-slot count is `cap` minus these.
-    public var slotsUsed: Int { agents.filter(\.fillsSlot).count }
+    /// Agents on a task that wait on a person.
+    public var blockedCount: Int { agents.filter { $0.state == .working && $0.waitsOnPerson == true }.count }
+
+    /// Slots in use: the free-slot count is `cap` minus this. At most `cap` blocked agents go
+    /// uncounted, so one cause that blocks every agent (an expired login) does not open a tab for
+    /// each ready task.
+    public var slotsUsed: Int { activeCount - min(blockedCount, cap) }
 
     public func load(of pool: PoolID) -> Int { agents.filter { $0.fillsSlot && $0.block.block.pool == pool }.count }
 

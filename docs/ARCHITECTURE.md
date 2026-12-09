@@ -4118,7 +4118,7 @@ The prompt tells agents never to ask for a secret value as a field.
 
 - A blocked agent keeps its task, tab and account, and fills no slot: each tick sets `SwarmAgentRecord.waitsOnPerson`
   (`SwarmService.waitsOnPerson`), and `fillsSlot` counts against the swarm's cap and its pools' caps. `activeCount` still counts
-  it, so a swarm with a blocked agent has not finished. Once answered it may put the swarm over its cap; nothing new starts
+  it, so a swarm with a blocked agent has not finished. At most `cap` blocked agents free their slots (`slotsUsed`). Once answered it may put the swarm over its cap; nothing new starts
   until it is under again. In a local pool its lease still holds one of the pool's own places. A `BLOCKED: need …` line releases the task instead (`releaseForNeed`).
 
 ### Launches that fail (`SwarmController`, `FlywheelProcessRunner`)
@@ -4135,8 +4135,8 @@ The prompt tells agents never to ask for a secret value as a field.
   the prompt is typed, so three lost in a row pause the swarm.
 - *A swarm that paused itself tries again* after 5, 15, 30, then every 60 minutes (`launchRetry`, saved with the swarm): one
   launch at a time until an agent starts work. One more failure pauses it for longer. The banner says when it tries next. A
-  hand pause or resume ends the retrying. After a relaunch it waits for the reconciler's first pass. A stuck tab from a trial is
-  closed; the three that caused the pause stay open.
+  hand pause or resume ends the retrying. After a relaunch it waits for the reconciler's first pass. Only an agent the trial launched ends
+  it (`freshSince`), and only such a tab, stuck, is closed; the three that caused the pause stay open.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 

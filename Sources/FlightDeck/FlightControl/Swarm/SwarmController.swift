@@ -70,10 +70,12 @@ final class SwarmController {
     private var pendingSpawnCount: Int { pendingSpawns.values.reduce(0, +) }
     var freeSlots: Int { max(0, record.cap - record.slotsUsed - pendingSpawnCount) }
     /// How many launches may start now: every free slot, or while the swarm tries again after it
-    /// paused itself, one at a time until an agent it launched starts work.
+    /// paused itself, one at a time until an agent it launched starts work. An agent nothing can be
+    /// told about (its process ended) is not waited for past twice the time a lost prompt takes.
     private var launchesAllowed: Int {
         guard let retry = record.launchRetry else { return freeSlots }
-        let unproven = record.agents.filter { $0.state == .working && $0.turnSeen != true && $0.stateSince >= retry.at }.count
+        let since = max(retry.at, now().addingTimeInterval(-2 * SwarmTiming.lostPromptAfter))
+        let unproven = record.agents.filter { $0.state == .working && $0.turnSeen != true && $0.stateSince >= since }.count
         return min(freeSlots, max(0, 1 - launches.count - unproven))
     }
     var inFlightTasks: Set<String> { Set(launches.keys) }
@@ -115,7 +117,7 @@ final class SwarmController {
                   current.state == .working, current.task == task, !deps.inHandoff(task) else { continue }
             if reading.status == "closed" {
                 record.update(agent.session) { $0.state = .idle; $0.lastTask = task; $0.task = nil; $0.stateSince = now() }
-                launchWorked(agent.config)
+                launchWorked(agent)
                 log(.close, task: task, session: agent.session, detail: agent.agentName)
                 freed = true
             } else if reading.status == "in_progress", reading.assignee == agent.agentName {
@@ -260,12 +262,11 @@ final class SwarmController {
     /// No new claims or spawns; running agents continue (spec §4). A swarm that paused itself and
     /// would try again stays paused.
     func pause() {
-        if record.state == .paused, record.launchRetry != nil {
-            record.banner = nil
-        } else {
-            guard record.state == .running || record.state == .draining || record.state == .idle else { return }
-        }
+        guard record.state == .running || record.state == .draining || record.state == .idle
+                || (record.state == .paused && record.launchRetry != nil) else { return }
         record.state = .paused
+        // Both, always: a banner left from a pause of its own would have it try again.
+        record.banner = nil
         record.launchRetry = nil
         log(.pause)
         changed()
@@ -305,6 +306,8 @@ final class SwarmController {
     func drain() {
         guard record.state == .running || record.state == .paused else { return }
         record.state = .draining
+        record.banner = nil
+        record.launchRetry = nil
         log(.drain)
         finishDrainIfIdle()
         changed()
@@ -541,8 +544,10 @@ final class SwarmController {
             // The failure count is NOT reset here: a tab that opens but never shows a composer
             // is a failed launch too (spec §10), and resetting on the tab alone let a stuck
             // config open a fresh tab every two minutes forever. The prompt landing resets it.
-            record.agents.append(SwarmAgentRecord(session: ref.id, agentName: name, block: block,
-                                                  lease: lease, task: nil, state: .starting, stateSince: now()))
+            var agent = SwarmAgentRecord(session: ref.id, agentName: name, block: block,
+                                         lease: lease, task: nil, state: .starting, stateSince: now())
+            agent.freshSince = now()
+            record.agents.append(agent)
             log(.spawn, task: task.id, session: ref.id, detail: "\(name) on \(key)")
             await claimAndPrompt(task, session: ref.id)
         }
@@ -551,6 +556,7 @@ final class SwarmController {
     private func reuse(_ session: UUID, for task: ReadyTask) async {
         guard let agent = record.agent(session) else { return }
         log(.reuse, task: task.id, session: session, detail: agent.agentName)
+        record.update(session) { $0.freshSince = nil }
         // Reservations first (Review Focus): a reused agent still holds its last task's files, and
         // would block every other agent's commit on them.
         if !(await deps.backend.releaseReservations(agent: agent.agentName, project: project)) {
@@ -619,9 +625,17 @@ final class SwarmController {
         case .failed(let why):
             // br may have made the claim before it failed to say so (it hung, or was killed).
             let reading = await deps.backend.status(task.id, project: project)
-            guard isLive(session) else { return }
+            let landed = reading?.status == "in_progress" && reading?.assignee == agent.agentName
+            // As above: a claim that landed for an agent that has left is given back.
+            guard isLive(session) else {
+                if landed, await deps.backend.returnToOpen(task.id, project: project) {
+                    log(.released, task: task.id, session: session, detail: "claimed after \(agent.agentName) left the swarm")
+                }
+                record.update(session) { $0.pendingClaim = nil }
+                return
+            }
             switch reading {
-            case let reading? where reading.status == "in_progress" && reading.assignee == agent.agentName:
+            case _ where landed:
                 record.update(session) { $0.pendingClaim = nil; $0.task = task.id }
                 log(.claim, task: task.id, session: session, detail: "\(agent.agentName), though the claim said: \(why)")
             case nil:
@@ -674,9 +688,7 @@ final class SwarmController {
         guard isLive(session) else { return }
         exclude(session, marker: error == .composerTimeout ? "stuck at start" : "prompt failed")
         log(error == .composerTimeout ? .stuck : .error, task: task, session: session, detail: Self.describe(error))
-        // The tabs that made the swarm pause stay open to show why. One more from every trial after
-        // that would bury the sidebar.
-        if record.launchRetry != nil { deps.launcher.close(session) }
+        closeTrialTab(session)
         // A tab that never took its prompt is a failed launch (spec §10). Counted, so a config
         // that is stuck every time pauses the swarm after three instead of opening a fresh tab
         // per slot every two minutes forever.
@@ -732,13 +744,32 @@ final class SwarmController {
     func turnStarted(_ session: UUID) {
         guard isLive(session), let agent = record.agent(session), agent.task != nil, agent.turnSeen != true else { return }
         record.update(session) { $0.turnSeen = true }
-        launchWorked(agent.config)
+        launchWorked(agent)
         changed()
     }
 
-    private func launchWorked(_ config: ConfigKey) {
-        record.spawnFailures[config.rawValue] = nil
-        if let retry = record.launchRetry, retry.config.isEmpty || retry.config == config.rawValue { record.launchRetry = nil }
+    /// The agent works, so its config launches. While launches have been failing, only an agent the
+    /// current trial launched says so: one from before it, or a reused one, opened no new tab.
+    private func launchWorked(_ agent: SwarmAgentRecord) {
+        let config = agent.config.rawValue
+        guard let retry = record.launchRetry else { record.spawnFailures[config] = nil; return }
+        guard isTrialLaunch(agent) else { return }
+        record.spawnFailures[config] = nil
+        if retry.config.isEmpty || retry.config == config { record.launchRetry = nil }
+    }
+
+    private func isTrialLaunch(_ agent: SwarmAgentRecord) -> Bool {
+        guard record.state == .running, let retry = record.launchRetry, let fresh = agent.freshSince else { return false }
+        return fresh >= retry.at
+    }
+
+    /// Closes the tab of a trial launch that never took its prompt. The tabs that made the swarm
+    /// pause stay open to show why; one more from every trial would bury the sidebar. Never a tab
+    /// that has worked, or that someone has started something in.
+    private func closeTrialTab(_ session: UUID) {
+        guard let agent = record.agent(session), agent.turnSeen != true, isTrialLaunch(agent),
+              !deps.host.isAgentWorking(session) else { return }
+        deps.launcher.close(session)
     }
 
     /// Agents that wait on a person fill no slot, until they work again.
@@ -766,9 +797,16 @@ final class SwarmController {
             guard isLive(agent.session), let current = record.agent(agent.session), isLost(current), current.task == task,
                   await deps.backend.returnToOpen(task, project: project) else { continue }
             guard isLive(agent.session), record.agent(agent.session)?.task == task else { continue }
+            // It started after all, while the task was being given back: the task is its own again.
+            if record.agent(agent.session)?.turnSeen == true || deps.host.isAgentWorking(agent.session),
+               await deps.backend.claim(task, actor: agent.agentName, project: project) == .claimed {
+                turnStarted(agent.session)
+                continue
+            }
+            guard isLive(agent.session), record.agent(agent.session)?.task == task else { continue }
             exclude(agent.session, marker: "never started")
             log(.stuck, task: task, session: agent.session, detail: "\(agent.agentName) never started; the task is open again")
-            if record.launchRetry != nil { deps.launcher.close(agent.session) }
+            closeTrialTab(agent.session)
             noteSpawnFailure(agent.config, error: .launchFailed("the agent never started on its prompt"))
         }
     }
