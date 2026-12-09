@@ -1360,6 +1360,11 @@ struct KeyboardLiftedInset<Content: View>: View {
             content
         }
         .padding(.bottom, settled)
+        // Takes less than it wants when offered less, so its minimum height is zero. On iOS 18 a
+        // bottom inset that cannot shrink, and is taller than the room above the keyboard, is
+        // placed too high although it fits: the slash-command list threw the field 136pt off the
+        // keyboard on an iPhone 15 Pro (18.3.1). iOS 26 places it right either way.
+        .frame(minHeight: 0, alignment: .bottom)
         .offset(y: settled - live)
         .background {
             KeyboardOverlapReader { overlap, isSettled in
