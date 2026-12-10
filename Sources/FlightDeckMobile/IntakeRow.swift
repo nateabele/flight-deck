@@ -7,6 +7,15 @@ struct IntakeRow: View {
     /// Mac clock − phone clock, the last one an intake screen learned (`FlightControlModel`).
     let offset: TimeInterval
     let frozenAt: Date?
+    /// Set while the intake's session group is closed: how many sessions it hides and the loudest
+    /// thing they are doing, drawn before the ask badge so a closed group never hides a session
+    /// that needs you.
+    var collapsed: Collapsed? = nil
+
+    struct Collapsed: Equatable {
+        let count: Int
+        let status: IntakeGroupStatus?
+    }
 
     /// Only a row with a clock redraws on a timer, and on `ClockSchedule`'s: once a second while
     /// the intake works, once a minute once an idle one is past a minute. A plain 1 s periodic
@@ -43,6 +52,24 @@ struct IntakeRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if let collapsed {
+                HStack(spacing: 5) {
+                    Text("\(collapsed.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(collapsed.status == nil ? Color.secondary : Color.accentColor)
+                    switch collapsed.status {
+                    case .waiting:
+                        Image(systemName: "questionmark.circle.fill").font(.caption).foregroundStyle(.orange)
+                    case .busy:
+                        ProgressView().controlSize(.mini)
+                    case nil:
+                        EmptyView()
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.collapsedLabel(collapsed))
+                .accessibilityIdentifier("intake-group-collapsed")
+            }
             // Ask threads waiting on the person: a count, so a closed project's header badge and
             // this row agree on why the intake is asking.
             if let badge = IntakeRowStyle.threadsBadge(summary), let n = summary.threadsNeedingYou {
@@ -54,6 +81,15 @@ struct IntakeRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    static func collapsedLabel(_ c: Collapsed) -> String {
+        let sessions = "\(c.count) session\(c.count == 1 ? "" : "s") hidden"
+        switch c.status {
+        case .waiting: return sessions + ", one needs you"
+        case .busy: return sessions + ", working"
+        case nil: return sessions
+        }
     }
 
     static func color(_ tone: IntakeTone) -> Color {

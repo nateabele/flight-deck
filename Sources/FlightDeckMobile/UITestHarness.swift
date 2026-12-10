@@ -36,6 +36,9 @@ enum UITestHarness {
     /// The composer alone, with slash commands to complete, lifted by the keyboard as the
     /// conversation screen lifts it, for `ComposerCompletionKeyboardUITests`.
     static let composerCompletions = "composerCompletions"
+    /// The real Sessions list over a cached fixture fleet whose swarm agents group under their
+    /// intakes. `-collapsedIntakeGroups <ids>` closes groups (`IntakeGroupsHarness.blocked` …).
+    static let intakeGroups = "intakeGroups"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -66,6 +69,8 @@ enum UITestHarness {
             ReleasedRedesignHarness()
         case composerCompletions:
             ComposerCompletionsHarness()
+        case intakeGroups:
+            IntakeGroupsHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")
@@ -321,5 +326,78 @@ private struct PlanDiagramHarness: View {
             .navigationTitle("Plan")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+/// `FleetListScreen` itself, over a fleet restored from a seeded `PhoneCache`: the path a cold
+/// launch takes, so no Mac is needed. The pairing has no endpoints, so nothing ever connects and
+/// the list stays on the cached copy.
+private struct IntakeGroupsHarness: View {
+    static let executing = UUID(uuidString: "00000000-0000-0000-0000-00000000E001")!
+    static let blocked = UUID(uuidString: "00000000-0000-0000-0000-00000000E002")!
+    static let done = UUID(uuidString: "00000000-0000-0000-0000-00000000E003")!
+
+    @State private var model: FleetModel = {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("intake-groups-harness")
+        try? FileManager.default.removeItem(at: directory)
+        let cache = PhoneCache(directory: directory)
+        let mac = PairedMac(key: .mint(), macName: "MacBook Pro", serviceName: "intake-groups-harness", endpoints: [])
+        cache.save(CachedFleet(mac: mac.serviceName, epoch: "harness", seq: 1, fleet: fleet, savedAt: Date()))
+        let store = InMemoryPairedMacStore()
+        store.save(mac)
+        return FleetModel(store: store, cache: cache)
+    }()
+
+    var body: some View { FleetListScreen(model: model) }
+
+    private static func session(_ title: String, _ activity: String?, unread: Bool = false, waiting: String? = nil,
+                                subagents: Int = 0) -> WireSession {
+        WireSession(id: UUID(), title: title, agent: "claude", activity: activity, waitingFor: waiting,
+                    subagentCount: subagents, isUnread: unread)
+    }
+
+    private static func agent(_ s: WireSession, _ task: String, _ kind: String = "claude", marker: String? = nil) -> WireSwarmAgent {
+        WireSwarmAgent(session: s.id, task: task, kind: kind, model: "opus", accountName: "Work", state: "working",
+                       marker: marker, contested: false, handoffPending: false)
+    }
+
+    private static func intake(_ id: UUID, _ title: String, execution: String, done: Int, of total: Int,
+                               attention: Bool = false, asks: Int? = nil) -> WireIntakeSummary {
+        var s = WireIntakeSummary(id: id, title: title, state: "released", needsAttention: attention,
+                                  createdAt: Date(), threadsNeedingYou: asks)
+        s.execution = execution
+        s.releasedTaskCount = total
+        s.releasedTasksDone = done
+        return s
+    }
+
+    static var fleet: FleetSnapshot {
+        let g1 = session("sidebar-intake-groups", "busy", subagents: 2), g2 = session("phone-disclosure-row", "busy"),
+            g3 = session("intake-ui-state", "waiting", waiting: "Approve edit to SidebarRow.swift?")
+        let b1 = session("fc-locks-hooks", "busy"), b2 = session("lease-reclaim", "busy"),
+            b3 = session("intake-queue-ui", "idle"), b4 = session("dry-run-hooks", "idle", unread: true)
+        let d1 = session("voice-clear-button", "idle")
+        let loose = [session("Task Sessions", "busy"), session("release swap", "idle", unread: true),
+                     session("scrub unpushed", "idle")]
+        func swarm(_ intake: UUID, _ summary: String, _ agents: [WireSwarmAgent], _ use: Double) -> WireSwarm {
+            WireSwarm(state: "running", summary: summary, banner: nil, agents: agents,
+                      meters: [WireSwarmMeter(pool: "claude", accountName: "Work", utilization: use, state: "underSoft")],
+                      waiting: 0, id: UUID(), intake: intake)
+        }
+        let flightDeck = WireProject(
+            id: UUID(), name: "flight-deck", path: "/p/flight-deck",
+            sessions: [loose[0], g1, b1, g2, loose[1], b2, g3, b3, d1, b4, loose[2]],
+            intakes: [intake(executing, "Task sessions under intakes", execution: "executing", done: 1, of: 4),
+                      intake(blocked, "FC parallel intakes, phase 2", execution: "blocked", done: 2, of: 6,
+                             attention: true, asks: 1),
+                      intake(done, "Phone voice mode follow-ups", execution: "completed", done: 3, of: 3)],
+            swarms: [swarm(executing, "swarm 3/3", [agent(g1, "fd-7k2"), agent(g2, "fd-7k4"), agent(g3, "fd-7k5", "codex")], 0.62),
+                     swarm(blocked, "swarm 3/4 · 1 waiting", [agent(b1, "fd-5r1"), agent(b2, "fd-5r3"),
+                                                               agent(b3, "fd-5r6", "codex", marker: "waiting"),
+                                                               agent(b4, "fd-5r2", marker: "done fd-5r2")], 0.91),
+                     swarm(done, "swarm idle", [agent(d1, "fd-6q1", marker: "done")], 0.2)])
+        let quarry = WireProject(id: UUID(), name: "quarry", path: "/p/quarry",
+                                 sessions: [session("docs pass", "idle"), session("perf trace", "idle")])
+        return FleetSnapshot(projects: [flightDeck, quarry])
     }
 }

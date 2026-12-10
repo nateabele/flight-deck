@@ -49,6 +49,11 @@ struct FleetListScreen: View {
     @Environment(VoiceSession.self) private var voice: VoiceSession?
     @State private var showsVoiceSettings = false
 
+    /// The intake groups this phone has closed, by intake id (`IntakeGroupStyle.encode`). The
+    /// phone's own: the Mac keeps its sidebar's separately, and nothing here goes on the wire.
+    @AppStorage(IntakeGroupStyle.storageKey) private var collapsedIntakesRaw = ""
+    private var collapsedIntakes: Set<UUID> { IntakeGroupStyle.decode(collapsedIntakesRaw) }
+
 
     var body: some View {
         NavigationStack(path: Bindable(model).path) {
@@ -73,13 +78,27 @@ struct FleetListScreen: View {
                             ForEach(cards.unattached) { card in
                                 swarmCard(card.swarm, project: project, title: card.title)
                             }
-                            ForEach(Self.intakeRows(project)) { intake in
-                                NavigationLink(value: IntakeRoute.intake(intake.id)) {
-                                    IntakeRow(summary: intake, offset: model.flightControl.macClockOffset, frozenAt: frozenAt)
+                            let intakes = Self.intakeRows(project)
+                            // A swarm's agents sit under their intake's row (`IntakeGroupStyle`);
+                            // every other session stays loose below, as before.
+                            let groups = IntakeGroupStyle.layout(project, intakeRows: intakes)
+                            ForEach(intakes) { intake in
+                                let members = groups.byIntake[intake.id] ?? []
+                                let isOpen = members.isEmpty || !collapsedIntakes.contains(intake.id)
+                                let swarm = cards.byIntake[intake.id]
+                                intakeRow(intake, members: members, isOpen: isOpen, swarm: swarm, project: project)
+                                // Inside the group, above its agents, so Pause stays with the work
+                                // it pauses. A closed group hides it; its row's long press keeps
+                                // Pause and Resume.
+                                if let swarm, isOpen {
+                                    swarmCard(swarm, project: project, title: nil,
+                                              insets: members.isEmpty ? Self.rowInsets : Self.groupCardInsets)
                                 }
-                                .listRowInsets(Self.rowInsets)
-                                if let swarm = cards.byIntake[intake.id] {
-                                    swarmCard(swarm, project: project, title: nil)
+                                if isOpen {
+                                    ForEach(members) { session in
+                                        sessionRow(session, swarm: SwarmStyle.agent(for: session.id, in: project),
+                                                   insets: Self.groupSessionInsets)
+                                    }
                                 }
                             }
                             // Keyed on the session's tab id, never its conversation id — the
@@ -90,7 +109,7 @@ struct FleetListScreen: View {
                             // so a phone keeping its own copy would disagree with the desk
                             // the moment either end toggled.
                             if !project.isCollapsed {
-                                ForEach(project.sessions) { session in
+                                ForEach(groups.loose) { session in
                                     sessionRow(session, swarm: SwarmStyle.agent(for: session.id, in: project))
                                 }
                             }
@@ -430,14 +449,92 @@ struct FleetListScreen: View {
 
     /// Pause and Resume name the swarm only when it has an id: an older Mac ignores the key and
     /// would act on every swarm in the project.
-    private func swarmCard(_ swarm: WireSwarm, project: WireProject, title: String?) -> some View {
+    private func swarmCard(_ swarm: WireSwarm, project: WireProject, title: String?,
+                           insets: EdgeInsets = Self.rowInsets) -> some View {
         let key = swarm.id ?? project.id
         return SwarmCard(swarm: swarm, inFlight: model.swarmInFlight.contains(key),
                          onPause: { model.setSwarmPaused(true, project: project.id, swarm: swarm.id) },
                          onResume: { model.setSwarmPaused(false, project: project.id, swarm: swarm.id) },
                          message: model.swarmMessages[key], title: title)
-            .listRowInsets(Self.rowInsets)
+            .listRowInsets(insets)
     }
+
+    /// An intake's row: a leading chevron that opens and closes its session group, then the row
+    /// that pushes the intake's screen.
+    ///
+    /// The chevron is a `.borderless` button inside the link's label, which is what gives it its
+    /// own tap: a borderless button in a list row takes the touches on itself and leaves the rest
+    /// of the row to the link. Leading, not trailing — the trailing edge already carries the
+    /// link's `›`, and a second chevron beside it would read as the same thing. Every intake row
+    /// reserves the column, so titles line up whether or not a row has a group to open.
+    private func intakeRow(_ intake: WireIntakeSummary, members: [WireSession], isOpen: Bool,
+                           swarm: WireSwarm?, project: WireProject) -> some View {
+        NavigationLink(value: IntakeRoute.intake(intake.id)) {
+            HStack(spacing: 0) {
+                if members.isEmpty {
+                    Color.clear.frame(width: Self.chevronColumn, height: 1)
+                } else {
+                    Button {
+                        toggleIntakeGroup(intake.id)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.secondary)
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .frame(width: Self.chevronColumn, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    // A borderless button tints its label with the accent; the project header's
+                    // chevron is plain secondary, and this one matches it.
+                    .tint(Color.secondary)
+                    .accessibilityLabel(isOpen ? "Collapse \(intake.title)" : "Expand \(intake.title)")
+                    .accessibilityIdentifier("intake-group-toggle")
+                }
+                IntakeRow(summary: intake, offset: model.flightControl.macClockOffset, frozenAt: frozenAt,
+                          collapsed: isOpen ? nil : .init(count: members.count, status: IntakeGroupStyle.status(members)))
+            }
+        }
+        .listRowInsets(Self.intakeInsets)
+        .contextMenu {
+            // A closed group hides its swarm card, so its controls move here.
+            if !isOpen, let swarm {
+                let key = swarm.id ?? project.id
+                if SwarmStyle.canPause(swarm) {
+                    Button {
+                        model.setSwarmPaused(true, project: project.id, swarm: swarm.id)
+                    } label: { Label("Pause Swarm", systemImage: "pause") }
+                    .disabled(model.swarmInFlight.contains(key))
+                }
+                if SwarmStyle.canResume(swarm) {
+                    Button {
+                        model.setSwarmPaused(false, project: project.id, swarm: swarm.id)
+                    } label: { Label("Resume Swarm", systemImage: "play") }
+                    .disabled(model.swarmInFlight.contains(key))
+                }
+            }
+        }
+    }
+
+    /// Flips one intake's group, springing its rows in or out. Prunes ids no project lists any
+    /// more, but only while connected: a cached fleet cannot say an intake is gone.
+    private func toggleIntakeGroup(_ id: UUID) {
+        let listed: Set<UUID>? = isConnected
+            ? Set(model.fleet.projects.flatMap { $0.intakes ?? [] }.map(\.id)) : nil
+        let next = IntakeGroupStyle.toggling(id, in: collapsedIntakes, listed: listed)
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            collapsedIntakesRaw = IntakeGroupStyle.encode(next)
+        }
+    }
+
+    /// The chevron's column: also the whole of the row's leading inset, so the chevron's tap
+    /// target runs from the list's edge to the intake tile.
+    static let chevronColumn: CGFloat = 36
+    static let intakeInsets = EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 16)
+    /// A grouped session's status glyph (18pt wide) centred under the intake's 26pt tile.
+    static let groupSessionInsets = EdgeInsets(top: 6, leading: chevronColumn + 4, bottom: 6, trailing: 16)
+    /// A grouped swarm card starts where its sessions' titles do.
+    static let groupCardInsets = EdgeInsets(top: 6, leading: chevronColumn + 4 + 18 + 8, bottom: 6, trailing: 16)
 
     /// Ordered intakes for a project's section; empty when collapsed or when there are none.
     static func intakeRows(_ project: WireProject) -> [WireIntakeSummary] {
@@ -688,11 +785,12 @@ struct FleetListScreen: View {
             : UnreadAction(title: "Unread", systemImage: "circle.fill", marksUnread: true)
     }
 
-    private func sessionRow(_ session: WireSession, swarm: WireSwarmAgent? = nil) -> some View {
+    private func sessionRow(_ session: WireSession, swarm: WireSwarmAgent? = nil,
+                            insets: EdgeInsets = Self.rowInsets) -> some View {
         NavigationLink(value: session.id) {
             Self.row(session, swarm: swarm, onCloud: { model.path.append(CloudRoute(session: session.id)) })
         }
-        .listRowInsets(Self.rowInsets)
+        .listRowInsets(insets)
         // `allowsFullSwipe: true`, the mirror image of the trailing lane's `false` below —
         // and for the mirror-image reason. Unread/read is a fact, and the same flick that set
         // it puts it back, so the deliberateness a required tap buys the destructive lane is
