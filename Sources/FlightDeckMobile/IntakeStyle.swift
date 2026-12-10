@@ -1,9 +1,6 @@
 import FleetKit
 import Foundation
 
-enum IntakeTone: Equatable { case live, attention, failure, quiet }
-struct IntakeGlyph: Equatable { let symbol: String; let tone: IntakeTone }
-
 /// The Sessions list's intake rows, as decisions (MOBILE-UI: a decision reachable without
 /// SwiftUI is one a test can run). Words follow spec §3: tasks, agents, Flight Control.
 enum IntakeRowStyle {
@@ -43,31 +40,8 @@ enum IntakeRowStyle {
         }
     }
 
-    static func glyph(_ s: WireIntakeSummary) -> IntakeGlyph {
-        switch s.state {
-        case "failed", "interrupted": IntakeGlyph(symbol: "exclamationmark", tone: .failure)
-        case "needsAnswers": IntakeGlyph(symbol: "questionmark", tone: .attention)
-        case "awaitingChoice", "review", "partiallyReleased": IntakeGlyph(symbol: "diamond", tone: .attention)
-        // Release only means planning finished: a checkmark waits for every task to be closed.
-        case "released":
-            switch s.execution {
-            case "executing": IntakeGlyph(symbol: "bolt.fill", tone: .live)
-            case "starting": IntakeGlyph(symbol: "airplane", tone: .live)
-            case "blocked": IntakeGlyph(symbol: "hand.raised.fill", tone: .attention)
-            case "unstaffed": IntakeGlyph(symbol: "exclamationmark", tone: .attention)
-            case "stalled": IntakeGlyph(symbol: "exclamationmark.triangle.fill", tone: .attention)
-            case "waitingOnYou": IntakeGlyph(symbol: "person.fill.questionmark", tone: .attention)
-            case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
-            // Not an error and nothing for you to do: it waits on something else closing.
-            case "waiting": IntakeGlyph(symbol: "hourglass", tone: .quiet)
-            default: IntakeGlyph(symbol: "checkmark", tone: .quiet)
-            }
-        default:
-            if s.needsAttention { IntakeGlyph(symbol: "pause.fill", tone: .attention) }
-            else if s.runStatus == "running" || s.state == "triaging" { IntakeGlyph(symbol: "airplane", tone: .live) }
-            else { IntakeGlyph(symbol: "pause.fill", tone: .quiet) }
-        }
-    }
+    /// FleetKit's rule (`WireIntakeSummary.glyph`), which the Mac's sidebar draws too.
+    static func glyph(_ s: WireIntakeSummary) -> IntakeGlyph { s.glyph }
 
     /// Whether a row's clock may drop to once a minute (`ClockPolicy.tickInterval`): only an
     /// intake that is working — a running round, or triage — needs a second hand.
