@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Intake session groups — desktop &amp; phone mockups</title>
+<style>
+/* ───────────────────────── tokens ───────────────────────── */
+:root {
+  --page: #141416;
+  --page-ink: rgba(255,255,255,.88);
+  --page-ink2: rgba(255,255,255,.55);
+  --page-rule: rgba(255,255,255,.08);
+
+  /* macOS dark */
+  --mac-wall: radial-gradient(120% 90% at 15% 10%, #3b3f6b 0%, #23263f 38%, #14151f 70%), #14151f;
+  --mac-sidebar: rgba(38,38,44,.62);
+  --mac-ink: rgba(255,255,255,.86);
+  --mac-ink2: rgba(255,255,255,.52);
+  --mac-ink3: rgba(255,255,255,.26);
+  --mac-ink4: rgba(255,255,255,.10);
+  --mac-sel: rgba(255,255,255,.10);
+  --mac-chrome: #2a2a2e;
+  --mac-rule: rgba(0,0,0,.55);
+  --mac-rule2: rgba(255,255,255,.07);
+  --mac-accent: #0a84ff;
+  --mac-orange: #ff9f0a;
+  --mac-green: #32d74b;
+  --mac-btn: rgba(255,255,255,.11);
+  --mac-btn-ink: rgba(255,255,255,.86);
+
+  /* iOS dark */
+  --ios-bg: #000;
+  --ios-cell: #1c1c1e;
+  --ios-fill: rgba(118,118,128,.24);
+  --ios-ink: #fff;
+  --ios-ink2: rgba(235,235,245,.6);
+  --ios-ink3: rgba(235,235,245,.3);
+  --ios-sep: rgba(84,84,88,.65);
+  --ios-accent: #0a84ff;
+  --ios-orange: #ff9f0a;
+  --ios-green: #30d158;
+  --ios-red: #ff453a;
+  --ios-bar: rgba(22,22,24,.82);
+  --ios-highlight: #2c2c2e;
+}
+body.light {
+  --page: #e9e9ee;
+  --page-ink: rgba(0,0,0,.85);
+  --page-ink2: rgba(0,0,0,.5);
+  --page-rule: rgba(0,0,0,.08);
+
+  --mac-wall: radial-gradient(120% 90% at 15% 10%, #c9d4ff 0%, #a8b6e8 40%, #8796c8 75%), #8796c8;
+  --mac-sidebar: rgba(236,236,240,.72);
+  --mac-ink: rgba(0,0,0,.85);
+  --mac-ink2: rgba(0,0,0,.50);
+  --mac-ink3: rgba(0,0,0,.25);
+  --mac-ink4: rgba(0,0,0,.10);
+  --mac-sel: rgba(0,0,0,.085);
+  --mac-chrome: #ececec;
+  --mac-rule: rgba(0,0,0,.14);
+  --mac-rule2: rgba(0,0,0,.08);
+  --mac-accent: #007aff;
+  --mac-orange: #ff9500;
+  --mac-green: #28cd41;
+  --mac-btn: rgba(0,0,0,.06);
+  --mac-btn-ink: rgba(0,0,0,.85);
+
+  --ios-bg: #f2f2f7;
+  --ios-cell: #fff;
+  --ios-fill: rgba(118,118,128,.12);
+  --ios-ink: #000;
+  --ios-ink2: rgba(60,60,67,.6);
+  --ios-ink3: rgba(60,60,67,.3);
+  --ios-sep: rgba(60,60,67,.29);
+  --ios-accent: #007aff;
+  --ios-orange: #ff9500;
+  --ios-green: #34c759;
+  --ios-red: #ff3b30;
+  --ios-bar: rgba(249,249,249,.86);
+  --ios-highlight: #e5e5ea;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page);
+  color: var(--page-ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background .3s;
+}
+.mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+svg { display: block; }
+
+/* ───────────────────────── page chrome ───────────────────────── */
+header.page {
+  display: flex; align-items: center; gap: 16px;
+  padding: 22px 40px 18px; border-bottom: 1px solid var(--page-rule);
+  position: sticky; top: 0; z-index: 10; background: var(--page);
+}
+header.page h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+header.page .sub { color: var(--page-ink2); font-size: 13px; }
+header.page .spacer { flex: 1; }
+.seg { display: inline-flex; background: var(--page-rule); border-radius: 8px; padding: 2px; }
+.seg button {
+  border: 0; background: transparent; color: var(--page-ink2); font: inherit; font-size: 12px;
+  padding: 4px 12px; border-radius: 6px; cursor: pointer;
+}
+.seg button.on { background: var(--page-ink); color: var(--page); }
+.chk { font-size: 12px; color: var(--page-ink2); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+main { padding: 34px 40px 80px; display: grid; gap: 64px; }
+.stage { display: grid; grid-template-columns: auto minmax(280px, 380px); gap: 40px; align-items: start; }
+.stage h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--page-ink2); margin: 0 0 14px; font-weight: 600; }
+.notes { font-size: 13px; color: var(--page-ink); }
+.notes h3 { font-size: 13px; margin: 18px 0 6px; font-weight: 600; }
+.notes h3:first-child { margin-top: 34px; }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes li { margin: 4px 0; color: var(--page-ink); }
+.notes li span.k { color: var(--page-ink2); }
+.notes .hint { color: var(--page-ink2); font-size: 12px; margin-top: 18px; border-top: 1px solid var(--page-rule); padding-top: 12px; }
+.notes code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; background: var(--page-rule); padding: 1px 4px; border-radius: 4px; }
+
+/* ───────────────────────── macOS window ───────────────────────── */
+.wall {
+  background: var(--mac-wall);
+  padding: 46px 54px 54px; border-radius: 14px;
+  width: 1076px;
+}
+.win {
+  width: 968px; height: 664px; border-radius: 12px; overflow: hidden; position: relative;
+  display: flex;
+  box-shadow: 0 0 0 .5px rgba(0,0,0,.7), 0 0 0 1px rgba(255,255,255,.06) inset, 0 30px 80px rgba(0,0,0,.55), 0 8px 24px rgba(0,0,0,.35);
+}
+body.light .win { box-shadow: 0 0 0 .5px rgba(0,0,0,.25), 0 30px 80px rgba(20,30,80,.35), 0 8px 24px rgba(0,0,0,.15); }
+
+.sidebar {
+  width: 312px; flex: none; position: relative;
+  background: var(--mac-sidebar);
+  backdrop-filter: blur(40px) saturate(1.6); -webkit-backdrop-filter: blur(40px) saturate(1.6);
+  display: flex; flex-direction: column;
+  border-right: 1px solid var(--mac-rule);
+  color: var(--mac-ink);
+  font-size: 13px;
+}
+.lights { display: flex; gap: 8px; padding: 18px 0 0 18px; height: 52px; flex: none; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.2); }
+.lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+
+.slist { flex: 1; overflow: hidden; padding: 0 10px; }
+.mrow {
+  height: 28px; display: flex; align-items: center; gap: 4px;
+  padding: 0 8px; border-radius: 6px; position: relative; white-space: nowrap;
+  cursor: default; user-select: none;
+}
+.mrow.sel { background: var(--mac-sel); }
+.mrow .col { width: 16px; flex: none; display: flex; align-items: center; justify-content: center; }
+.mrow .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mrow .sp { flex: 1; min-width: 4px; }
+.mrow .trail { display: flex; align-items: center; gap: 6px; flex: none; color: var(--mac-ink2); }
+.mrow .count { font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--mac-ink2); }
+
+.chev { color: var(--mac-ink2); transition: transform .22s cubic-bezier(.4,0,.2,1); cursor: pointer; }
+.open > .mrow .chev, .open > .prow .chev { transform: rotate(90deg); }
+.mrow.project .t { font-weight: 600; color: var(--mac-ink2); }
+.mrow.project { margin-top: 6px; }
+
+/* intake header row (new) */
+.mrow.intake .t { font-weight: 500; }
+.itile {
+  width: 16px; height: 16px; border-radius: 4.5px; flex: none; display: flex; align-items: center; justify-content: center;
+  margin-right: 3px;
+}
+.itile.live { background: color-mix(in srgb, var(--mac-accent) 22%, transparent); color: var(--mac-accent); }
+.itile.attn { background: var(--mac-orange); color: #000; }
+.itile.quiet { background: var(--mac-ink4); color: var(--mac-ink2); }
+.kids { overflow: hidden; }
+.kids > .inner { transition: transform .26s cubic-bezier(.4,0,.2,1), opacity .2s ease; }
+.group:not(.open) > .kids > .inner { transform: translateY(-10px); opacity: 0; }
+.group:not(.open) > .kids { height: 0; }
+.kids.anim { transition: height .26s cubic-bezier(.4,0,.2,1); }
+.indent > .inner > .mrow { padding-left: 28px; }
+.collapsed-only { display: none; }
+.group:not(.open) > .mrow .collapsed-only { display: flex; }
+.group:not(.open) > .prow .collapsed-only { display: inline-flex; }
+
+/* chips */
+.chip {
+  font: 10px "SF Mono", ui-monospace, Menlo, monospace; color: var(--mac-ink2);
+  background: var(--mac-ink4); border-radius: 99px; padding: 1px 5px; margin-left: 5px; flex: none;
+}
+.chip.orange { background: color-mix(in srgb, var(--mac-orange) 25%, transparent); color: var(--mac-orange); }
+.needs {
+  display: inline-flex; align-items: center; gap: 2px; color: var(--mac-orange);
+  background: color-mix(in srgb, var(--mac-orange) 22%, transparent); border-radius: 99px; padding: 1px 4px;
+  font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.subn { font-size: 10.5px; color: var(--mac-ink2); font-variant-numeric: tabular-nums; }
+.marker { font-size: 10px; color: var(--mac-ink2); margin-left: 5px; }
+
+/* status glyphs */
+.dot-idle { color: var(--mac-ink); opacity: .12; }
+.dot-unread { color: var(--mac-accent); }
+.q { color: var(--mac-orange); }
+.spin { width: 12px; height: 12px; animation: spin 1s steps(8) infinite; color: var(--mac-ink); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pulse { animation: pulse 1.6s ease-in-out infinite; color: var(--mac-green); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.newbar {
+  flex: none; padding: 8px; border-top: 1px solid var(--mac-rule2);
+  background: var(--mac-chrome);
+}
+.newbtn {
+  height: 24px; border-radius: 6px; background: var(--mac-btn); color: var(--mac-btn-ink);
+  display: flex; align-items: center; font-size: 13px; padding-left: 8px; gap: 5px;
+  box-shadow: 0 .5px 0 rgba(255,255,255,.08) inset, 0 0 0 .5px rgba(0,0,0,.2);
+}
+.newbtn .k { color: var(--mac-ink2); margin-left: auto; padding-right: 8px; }
+.newbtn .dd { width: 20px; height: 24px; border-left: 1px solid var(--mac-rule2); display: flex; align-items: center; justify-content: center; color: var(--mac-ink2); }
+
+/* right pane: terminal */
+.pane { flex: 1; display: flex; flex-direction: column; background: #1b1b1d; min-width: 0; }
+.pane .tb {
+  height: 52px; flex: none; display: flex; align-items: center; padding: 0 16px; gap: 10px;
+  background: #232326; border-bottom: 1px solid rgba(0,0,0,.6); color: rgba(255,255,255,.86);
+}
+body.light .pane .tb { background: #f6f6f6; color: rgba(0,0,0,.85); border-bottom-color: rgba(0,0,0,.12); }
+.pane .tb .ttl { font-weight: 600; font-size: 13px; }
+.pane .tb .tsub { font-size: 11px; color: rgba(255,255,255,.5); }
+body.light .pane .tb .tsub { color: rgba(0,0,0,.45); }
+.term { flex: 1; padding: 14px 18px; font: 12px/1.55 "SF Mono", ui-monospace, Menlo, monospace; color: #d8d8dc; overflow: hidden; }
+.term .dim { color: #8a8a93; } .term .acc { color: #e3a675; } .term .grn { color: #8fd18a; } .term .blu { color: #8ab4ff; }
+.term .box { border: 1px solid #3a3a40; border-radius: 6px; padding: 8px 10px; margin-top: 12px; color: #9a9aa3; }
+
+/* ───────────────────────── iPhone ───────────────────────── */
+.phone-wrap { display: flex; gap: 40px; align-items: flex-start; }
+.phone {
+  width: 393px; height: 852px; border-radius: 58px; position: relative; flex: none;
+  background: #0c0c0e; padding: 11px;
+  box-shadow: 0 0 0 1.5px #3a3a3e, 0 0 0 3px #1a1a1c, 0 40px 90px rgba(0,0,0,.55);
+}
+body.light .phone { box-shadow: 0 0 0 1.5px #b9b9be, 0 0 0 3px #d7d7dc, 0 40px 90px rgba(30,30,60,.25); }
+.screen {
+  width: 100%; height: 100%; border-radius: 48px; overflow: hidden; position: relative;
+  background: var(--ios-bg); color: var(--ios-ink);
+  font-family: -apple-system, "SF Pro Text", sans-serif;
+}
+.island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 124px; height: 36px; border-radius: 20px; background: #000; z-index: 5; }
+.sbar { position: absolute; top: 0; left: 0; right: 0; height: 54px; display: flex; align-items: center; justify-content: space-between; padding: 0 34px 0 44px; font-weight: 600; font-size: 16px; z-index: 4; }
+.sbar .r { display: flex; gap: 6px; align-items: center; }
+.navbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 3; padding-top: 54px;
+  background: var(--ios-bar); backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  border-bottom: .5px solid var(--ios-sep);
+}
+.navrow { height: 44px; display: flex; align-items: center; justify-content: center; position: relative; }
+.navrow .ttl { text-align: center; line-height: 1.15; }
+.navrow .ttl b { display: block; font-size: 17px; font-weight: 600; }
+.navrow .ttl span { font-size: 12px; color: var(--ios-ink2); }
+.navrow .tools { position: absolute; right: 16px; display: flex; gap: 18px; color: var(--ios-accent); }
+.search { margin: 2px 16px 10px; height: 36px; border-radius: 10px; background: var(--ios-fill); display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--ios-ink2); font-size: 17px; }
+.ilist { position: absolute; inset: 0; overflow-y: auto; padding: 152px 0 40px; scrollbar-width: none; }
+.ilist::-webkit-scrollbar { display: none; }
+.ihdr {
+  display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px 36px; color: var(--ios-ink2);
+  font-size: 13px; user-select: none;
+}
+.ihdr .nm { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.ihdr .nm .mono { color: var(--ios-ink2); }
+.ihdr .sp { flex: 1; }
+.ihdr .badge { background: var(--ios-orange); color: #000; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; }
+.ihdr .cnt { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ihdr .plus { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; color: var(--ios-accent); }
+.ichev { color: var(--ios-ink2); transition: transform .34s cubic-bezier(.32,.72,0,1); }
+.open > .ihdr .ichev, .open > .irow .ichev { transform: rotate(90deg); }
+.card { margin: 0 16px; background: var(--ios-cell); border-radius: 10px; overflow: hidden; }
+.sec:not(.open) > .card { display: none; }
+
+.irow {
+  min-height: 52px; display: flex; align-items: center; gap: 8px; padding: 6px 16px; position: relative;
+  user-select: none; cursor: default;
+}
+.irow::after { content: ""; position: absolute; left: var(--sep, 16px); right: 0; bottom: 0; border-bottom: .5px solid var(--ios-sep); }
+.card > :last-child > .irow:last-child::after, .card > .irow:last-child::after { display: none; }
+.irow:active { background: var(--ios-highlight); }
+.irow .disc { color: var(--ios-ink3); margin-left: 4px; flex: none; }
+.irow .stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.irow .ttl { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow .ttl.mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 16px; letter-spacing: -.01em; }
+.irow .meta { display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: var(--ios-ink2); white-space: nowrap; overflow: hidden; }
+.irow .pill { font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.irow .pill.live { color: var(--ios-accent); } .irow .pill.attn { color: var(--ios-orange); } .irow .pill.quiet { color: var(--ios-ink2); }
+.irow .ichip { font: 11px "SF Mono", ui-monospace, Menlo, monospace; color: var(--ios-ink); }
+.irow .ichip + .mk { font-size: 11px; color: var(--ios-ink2); }
+.irow .tr { display: flex; align-items: center; gap: 6px; flex: none; }
+.tile { width: 26px; height: 26px; border-radius: 7px; flex: none; display: flex; align-items: center; justify-content: center; }
+.tile.live { background: color-mix(in srgb, var(--ios-accent) 15%, transparent); color: var(--ios-accent); }
+.tile.attn { background: var(--ios-orange); color: #000; }
+.tile.quiet { background: color-mix(in srgb, var(--ios-ink2) 15%, transparent); color: var(--ios-ink2); }
+.ask { background: var(--ios-orange); color: #000; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; }
+.ctap { width: 22px; height: 40px; margin: -6px -4px -6px -6px; display: flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+.glyph { width: 20px; flex: none; display: flex; justify-content: center; }
+.i-idle { color: var(--ios-ink3); } .i-q { color: var(--ios-orange); } .i-unread { color: var(--ios-accent); }
+.ispin { width: 14px; height: 14px; animation: spin 1s steps(8) infinite; color: var(--ios-ink2); }
+.isub { font-size: 11px; color: var(--ios-accent); font-variant-numeric: tabular-nums; }
+.isub.attn { color: var(--ios-orange); }
+.ikids.indent .irow { padding-left: 39px; }
+.ikids.indent .irow::after { left: 67px; }
+.swarm { padding: 10px 16px 12px 67px; position: relative; }
+.swarm::after { content: ""; position: absolute; left: 67px; right: 0; bottom: 0; border-bottom: .5px solid var(--ios-sep); }
+.swarm .t1 { font-size: 15px; font-weight: 600; }
+.swarm .m { font-size: 12px; color: var(--ios-ink2); font-variant-numeric: tabular-nums; margin-top: 4px; }
+.swarm .m.o { color: var(--ios-orange); }
+.swarm .b { margin-top: 8px; display: inline-block; background: color-mix(in srgb, var(--ios-accent) 15%, transparent); color: var(--ios-accent); font-size: 15px; font-weight: 500; padding: 6px 14px; border-radius: 99px; }
+.ihome { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: 134px; height: 5px; border-radius: 3px; background: var(--ios-ink); z-index: 4; }
+.ikids { overflow: hidden; }
+.ikids > .inner { transition: transform .36s cubic-bezier(.32,.72,0,1), opacity .24s ease; }
+.group:not(.open) > .ikids > .inner { transform: translateY(-14px); opacity: 0; }
+.group:not(.open) > .ikids { height: 0; }
+.ikids.anim { transition: height .36s cubic-bezier(.32,.72,0,1); }
+.group.open > .irow::after { left: 70px; }
+.irow .collapsed-only { display: none; }
+.group:not(.open) > .irow .collapsed-only { display: flex; }
+
+body.reduce * { transition-duration: 0s !important; animation-duration: 0s !important; }
+body.slow .kids.anim, body.slow .ikids.anim, body.slow .kids > .inner, body.slow .ikids > .inner, body.slow .chev, body.slow .ichev { transition-duration: 1.4s !important; }
+
+.legend { display: flex; gap: 22px; font-size: 12px; color: var(--page-ink2); margin-top: 16px; }
+.legend b { color: var(--page-ink); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<header class="page">
+  <div>
+    <h1>Agent sessions grouped under their Flight Control intake</h1>
+    <div class="sub">Mockups only — nothing shipped. Click any chevron to collapse or expand. Each intake keeps its own open/closed state, separately on each device.</div>
+  </div>
+  <div class="spacer"></div>
+  <label class="chk"><input type="checkbox" id="slow"> Slow motion</label>
+  <div class="seg" id="theme"><button class="on" data-v="dark">Dark</button><button data-v="light">Light</button></div>
+</header>
+
+<main>
+
+<!-- ═════════════════════════ DESKTOP ═════════════════════════ -->
+<section class="stage">
+  <div>
+    <h2>Desktop · sidebar</h2>
+    <div class="wall">
+      <div class="win">
+        <aside class="sidebar">
+          <div class="lights"><i></i><i></i><i></i></div>
+          <div class="slist" id="mac-list">
+
+            <!-- flight-deck -->
+            <div class="group open" data-key="mac:flight-deck">
+              <div class="mrow project">
+                <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                <span class="t">flight-deck</span>
+                <span class="sp"></span>
+                <span class="trail">
+                  <span class="chip" style="margin:0">4 agents · <span style="color:var(--mac-orange)">1 needs</span></span>
+                  <span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">9</span><span class="q" data-i="q"></span></span>
+                  <span class="needs"><span data-i="clip"></span></span>
+                </span>
+              </div>
+              <div class="kids"><div class="inner">
+
+                <!-- intake: executing, expanded -->
+                <div class="group open" data-key="mac:intake:task-sessions">
+                  <div class="mrow intake" title="Click the title to open the intake · click the chevron to collapse">
+                    <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                    <span class="itile live" data-i="bolt"></span>
+                    <span class="t">Task sessions under intakes</span>
+                    <span class="sp"></span>
+                    <span class="trail">
+                      <span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">3</span><span class="q" data-i="q"></span></span>
+                    </span>
+                  </div>
+                  <div class="kids indent"><div class="inner">
+                    <div class="mrow"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">sidebar-intake-groups</span><span class="chip">fd-7k2 · claude</span><span class="sp"></span><span class="trail"><span class="subn">2</span></span></div>
+                    <div class="mrow"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">phone-disclosure-row</span><span class="chip">fd-7k4 · claude</span><span class="sp"></span></div>
+                    <div class="mrow"><span class="col"><span class="q" data-i="q"></span></span><span class="t">intake-ui-state</span><span class="chip">fd-7k5 · codex</span><span class="sp"></span></div>
+                  </div></div>
+                </div>
+
+                <!-- intake: blocked, collapsed -->
+                <div class="group" data-key="mac:intake:fc-phase2">
+                  <div class="mrow intake">
+                    <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                    <span class="itile attn" data-i="hand"></span>
+                    <span class="t">FC parallel intakes, phase 2</span>
+                    <span class="sp"></span>
+                    <span class="trail">
+                      <span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">4</span><span class="spin" data-i="spin"></span></span>
+                      <span class="needs"><span data-i="clip"></span></span>
+                    </span>
+                  </div>
+                  <div class="kids indent"><div class="inner">
+                    <div class="mrow"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">fc-locks-hooks</span><span class="chip">fd-5r1 · claude</span><span class="sp"></span></div>
+                    <div class="mrow"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">lease-reclaim</span><span class="chip">fd-5r3 · claude</span><span class="sp"></span></div>
+                    <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">intake-queue-ui</span><span class="chip">fd-5r6 · codex</span><span class="marker">waiting</span><span class="sp"></span></div>
+                    <div class="mrow"><span class="col"><span class="dot-unread" data-i="dot"></span></span><span class="t">dry-run-hooks</span><span class="chip">fd-5r2 · claude</span><span class="marker">done</span><span class="sp"></span></div>
+                  </div></div>
+                </div>
+
+                <!-- intake: completed, expanded, one session -->
+                <div class="group open" data-key="mac:intake:voice">
+                  <div class="mrow intake">
+                    <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                    <span class="itile quiet" data-i="check"></span>
+                    <span class="t">Phone voice mode follow-ups</span>
+                    <span class="sp"></span>
+                    <span class="trail"><span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">1</span></span></span>
+                  </div>
+                  <div class="kids indent"><div class="inner">
+                    <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">voice-clear-button</span><span class="chip">fd-6q1 · claude</span><span class="marker">done</span><span class="sp"></span></div>
+                  </div></div>
+                </div>
+
+                <!-- loose sessions stay where they are -->
+                <div class="mrow sel"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">Task Sessions</span><span class="sp"></span></div>
+                <div class="mrow"><span class="col"><span class="dot-unread" data-i="dot"></span></span><span class="t">release swap</span><span class="sp"></span></div>
+                <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">scrub unpushed</span><span class="sp"></span></div>
+              </div></div>
+            </div>
+
+            <!-- tessera -->
+            <div class="group open" data-key="mac:tessera">
+              <div class="mrow project">
+                <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                <span class="t">tessera</span>
+                <span class="sp"></span>
+                <span class="trail">
+                  <span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">4</span><span class="spin" data-i="spin"></span></span>
+                  <span class="pulse" data-i="plane"></span>
+                </span>
+              </div>
+              <div class="kids"><div class="inner">
+                <div class="group" data-key="mac:intake:elm">
+                  <div class="mrow intake">
+                    <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                    <span class="itile live" data-i="bolt"></span>
+                    <span class="t">Elm 0.19.2 migration</span>
+                    <span class="sp"></span>
+                    <span class="trail"><span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">2</span><span class="spin" data-i="spin"></span></span></span>
+                  </div>
+                  <div class="kids indent"><div class="inner">
+                    <div class="mrow"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">router-decoders</span><span class="chip">ar-2m1 · claude</span><span class="sp"></span></div>
+                    <div class="mrow"><span class="col"><span class="spin" data-i="spin"></span></span><span class="t">port-codecs</span><span class="chip">ar-2m4 · claude</span><span class="sp"></span></div>
+                  </div></div>
+                </div>
+                <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">docs pass</span><span class="sp"></span></div>
+                <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">perf trace</span><span class="sp"></span></div>
+              </div></div>
+            </div>
+
+            <!-- quarry (collapsed project, unchanged behaviour) -->
+            <div class="group" data-key="mac:quarry">
+              <div class="mrow project">
+                <span class="col"><span class="chev" data-toggle data-i="chev"></span></span>
+                <span class="t">quarry</span>
+                <span class="sp"></span>
+                <span class="trail"><span class="collapsed-only" style="gap:6px;align-items:center"><span class="count">3</span><span class="dot-unread" data-i="dot"></span></span></span>
+              </div>
+              <div class="kids"><div class="inner">
+                <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">ingest</span><span class="sp"></span></div>
+                <div class="mrow"><span class="col"><span class="dot-unread" data-i="dot"></span></span><span class="t">schema review</span><span class="sp"></span></div>
+                <div class="mrow"><span class="col"><span class="dot-idle" data-i="dot"></span></span><span class="t">fixtures</span><span class="sp"></span></div>
+              </div></div>
+            </div>
+
+          </div>
+          <div class="newbar">
+            <div class="newbtn"><span data-i="plus"></span>New Claude Session<span class="k">⌘N</span><span class="dd" data-i="chevdown"></span></div>
+          </div>
+        </aside>
+
+        <section class="pane">
+          <div class="tb"><div><div class="ttl">Task Sessions</div><div class="tsub">flight-deck · Claude · Work</div></div></div>
+          <div class="term">
+            <div><span class="acc">✻</span> Building the mockups for intake session groups…</div>
+            <div class="dim">  ⎿ Read SessionSidebar.swift (785 lines)</div>
+            <div class="dim">  ⎿ Read FleetListScreen.swift (975 lines)</div>
+            <div class="dim">  ⎿ Read IntakeRow.swift, IntakeStyle.swift, SwarmStyle.swift</div>
+            <br>
+            <div><span class="grn">●</span> A session belongs to an intake when it is an agent of a swarm</div>
+            <div>  whose <span class="blu">record.intake</span> is set. That is the grouping key on both</div>
+            <div>  devices; sessions with no intake stay where they are today.</div>
+            <br>
+            <div><span class="grn">●</span> Write(docs/superpowers/mockups/2026-12-09-intake-session-groups.html)</div>
+            <div class="dim">  ⎿ Wrote 612 lines</div>
+            <div class="box">&gt; <span style="color:#d8d8dc">▍</span></div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="legend">
+      <span><b>New row</b> — intake header (tile · title · trailing summary when closed)</span>
+      <span><b>Indented</b> — its agent sessions</span>
+      <span><b>Unchanged</b> — project headers, loose sessions</span>
+    </div>
+  </div>
+
+  <div class="notes">
+    <h3>What the desktop row does</h3>
+    <ul>
+      <li>A new <b>intake row</b> sits under its project, above the project's loose sessions. It has a chevron, the phone's intake glyph as a 16&nbsp;pt tile, and the intake title.</li>
+      <li>The <b>chevron</b> turns 90°, and the child rows slide out from under the header while the rows below move down. This is the standard <code>NSOutlineView</code> motion, 0.26&nbsp;s.</li>
+      <li>A click on the <b>title</b> opens the intake in the project view. A click on the chevron, or ←/→ on the selected row, toggles it. The project header already works this way.</li>
+      <li>A <b>closed</b> intake shows the same summary a closed project shows: a session count and the loudest child status. Nothing that needs you is hidden.</li>
+      <li>The <b>needs-you clipboard</b> moves down to the intake that needs you. The project header keeps the total.</li>
+      <li>Child rows are normal session rows, indented one level. They keep the task chip, so <code>fd-7k2</code> still tells siblings apart.</li>
+    </ul>
+    <h3>Rules both devices share</h3>
+    <ul>
+      <li><span class="k">Grouping key:</span> a session is in an intake when it is an agent of a swarm whose <code>record.intake</code> is set. Run Ready Tasks agents and sessions you open yourself stay loose.</li>
+      <li><span class="k">Which intakes get a row:</span> only intakes that have at least one open session. On the phone, the intake rows it already shows are kept.</li>
+      <li><span class="k">State:</span> open/closed is stored per intake id, on each device separately. It defaults to open, and it is forgotten when the intake is archived.</li>
+      <li><span class="k">Selection:</span> if you close an intake that holds the selected session, the selection moves to the intake row, as Finder does.</li>
+      <li><span class="k">Drag:</span> you can reorder sessions inside an intake, but you cannot drag a session into or out of one. Membership comes from the swarm, not from where the row sits.</li>
+    </ul>
+    <div class="hint">Turn on Slow motion to see the slide. Dark/Light switches both mockups.</div>
+  </div>
+</section>
+
+<!-- ═════════════════════════ PHONE ═════════════════════════ -->
+<section class="stage">
+  <div>
+    <h2>Phone · Sessions list</h2>
+    <div class="phone-wrap">
+      <div class="phone"><div class="screen">
+        <div class="island"></div>
+        <div class="sbar"><span>9:41</span><span class="r"><span data-i="signal"></span><span data-i="wifi"></span><span data-i="batt"></span></span></div>
+        <div class="navbar">
+          <div class="navrow">
+            <div class="ttl"><b>Sessions</b><span>MacBook Pro</span></div>
+            <div class="tools"><span data-i="wave"></span><span data-i="ellipsis"></span></div>
+          </div>
+          <div class="search"><span data-i="mag"></span>Search sessions and history</div>
+        </div>
+
+        <div class="ilist">
+          <!-- flight-deck -->
+          <div class="sec group open" data-key="ios:flight-deck">
+            <div class="ihdr">
+              <span class="nm" data-toggle><span class="ichev" data-i="chev-s"></span><span class="mono">flight-deck</span></span>
+              <span class="sp"></span>
+              <span class="badge">1 needs you</span>
+              <span class="cnt mono">9</span>
+              <span class="plus" data-i="plus-ios"></span>
+            </div>
+            <div class="card">
+
+              <!-- intake, executing, open -->
+              <div class="group open" data-key="ios:intake:task-sessions">
+                <div class="irow" style="--sep:70px">
+                  <span class="ctap" data-toggle><span class="ichev" data-i="chev-m"></span></span>
+                  <span class="tile live" data-i="bolt-l"></span>
+                  <span class="stack">
+                    <span class="ttl">Task sessions under intakes</span>
+                    <span class="meta"><span class="pill live">EXECUTING</span><span>1 of 4 tasks done</span></span>
+                  </span>
+                  <span class="tr">
+                    <span class="collapsed-only" style="gap:5px;align-items:center"><span class="isub">3</span><span class="i-q" data-i="q-l"></span></span>
+                  </span>
+                  <span class="disc" data-i="disc"></span>
+                </div>
+                <div class="ikids indent"><div class="inner">
+                  <div class="swarm">
+                    <div class="t1">Running · 3 agents</div>
+                    <div class="m">claude · Work · 62%</div>
+                    <span class="b">Pause</span>
+                  </div>
+                  <div class="irow"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">sidebar-intake-groups</span><span class="meta"><span class="ichip">fd-7k2 · claude</span></span></span><span class="tr"><span class="isub">2</span></span><span class="disc" data-i="disc"></span></div>
+                  <div class="irow"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">phone-disclosure-row</span><span class="meta"><span class="ichip">fd-7k4 · claude</span></span></span><span class="disc" data-i="disc"></span></div>
+                  <div class="irow"><span class="glyph"><span class="i-q" data-i="q-l"></span></span><span class="stack"><span class="ttl mono">intake-ui-state</span><span class="meta" style="color:var(--ios-orange)">Approve edit to SidebarRow.swift?</span><span class="meta"><span class="ichip">fd-7k5 · codex</span></span></span><span class="disc" data-i="disc"></span></div>
+                </div></div>
+              </div>
+
+              <!-- intake, blocked, closed -->
+              <div class="group" data-key="ios:intake:fc-phase2">
+                <div class="irow" style="--sep:70px">
+                  <span class="ctap" data-toggle><span class="ichev" data-i="chev-m"></span></span>
+                  <span class="tile attn" data-i="hand-l"></span>
+                  <span class="stack">
+                    <span class="ttl">FC parallel intakes, phase 2</span>
+                    <span class="meta"><span class="pill attn">BLOCKED</span><span>2 of 6 tasks done</span></span>
+                  </span>
+                  <span class="tr">
+                    <span class="collapsed-only" style="gap:5px;align-items:center"><span class="isub">4</span><span class="ispin" data-i="spin"></span></span>
+                    <span class="ask">✦ 1</span>
+                  </span>
+                  <span class="disc" data-i="disc"></span>
+                </div>
+                <div class="ikids indent"><div class="inner">
+                  <div class="swarm">
+                    <div class="t1">Running · 3 agents · 1 need waiting</div>
+                    <div class="m o">claude · Work · 91%</div>
+                    <span class="b">Pause</span>
+                  </div>
+                  <div class="irow"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">fc-locks-hooks</span><span class="meta"><span class="ichip">fd-5r1 · claude</span></span></span><span class="disc" data-i="disc"></span></div>
+                  <div class="irow"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">lease-reclaim</span><span class="meta"><span class="ichip">fd-5r3 · claude</span></span></span><span class="disc" data-i="disc"></span></div>
+                  <div class="irow"><span class="glyph"><span class="i-idle" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">intake-queue-ui</span><span class="meta"><span class="ichip">fd-5r6 · codex</span><span class="mk">waiting</span></span></span><span class="disc" data-i="disc"></span></div>
+                  <div class="irow"><span class="glyph"><span class="i-unread" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">dry-run-hooks</span><span class="meta"><span class="ichip">fd-5r2 · claude</span><span class="mk">done fd-5r2</span></span></span><span class="disc" data-i="disc"></span></div>
+                </div></div>
+              </div>
+
+              <!-- intake, completed, open -->
+              <div class="group open" data-key="ios:intake:voice">
+                <div class="irow" style="--sep:70px">
+                  <span class="ctap" data-toggle><span class="ichev" data-i="chev-m"></span></span>
+                  <span class="tile quiet" data-i="check-l"></span>
+                  <span class="stack">
+                    <span class="ttl">Phone voice mode follow-ups</span>
+                    <span class="meta"><span class="pill quiet">COMPLETED</span><span>All 3 tasks done</span></span>
+                  </span>
+                  <span class="tr"><span class="collapsed-only" style="gap:5px;align-items:center"><span class="isub" style="color:var(--ios-ink2)">1</span></span></span>
+                  <span class="disc" data-i="disc"></span>
+                </div>
+                <div class="ikids indent"><div class="inner">
+                  <div class="irow"><span class="glyph"><span class="i-idle" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">voice-clear-button</span><span class="meta"><span class="ichip">fd-6q1 · claude</span><span class="mk">done</span></span></span><span class="disc" data-i="disc"></span></div>
+                </div></div>
+              </div>
+
+              <!-- loose sessions -->
+              <div class="irow" style="--sep:44px"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">Task Sessions</span></span><span class="disc" data-i="disc"></span></div>
+              <div class="irow" style="--sep:44px"><span class="glyph"><span class="i-unread" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">release swap</span></span><span class="disc" data-i="disc"></span></div>
+              <div class="irow" style="--sep:44px"><span class="glyph"><span class="i-idle" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">scrub unpushed</span></span><span class="disc" data-i="disc"></span></div>
+            </div>
+          </div>
+
+          <!-- tessera -->
+          <div class="sec group open" data-key="ios:tessera">
+            <div class="ihdr">
+              <span class="nm" data-toggle><span class="ichev" data-i="chev-s"></span><span class="mono">tessera</span></span>
+              <span class="sp"></span>
+              <span class="cnt mono">4</span>
+              <span class="plus" data-i="plus-ios"></span>
+            </div>
+            <div class="card">
+              <div class="group" data-key="ios:intake:elm">
+                <div class="irow" style="--sep:70px">
+                  <span class="ctap" data-toggle><span class="ichev" data-i="chev-m"></span></span>
+                  <span class="tile live" data-i="bolt-l"></span>
+                  <span class="stack">
+                    <span class="ttl">Elm 0.19.2 migration</span>
+                    <span class="meta"><span class="pill live">EXECUTING</span><span>3 of 9 tasks done</span></span>
+                  </span>
+                  <span class="tr"><span class="collapsed-only" style="gap:5px;align-items:center"><span class="isub">2</span><span class="ispin" data-i="spin"></span></span></span>
+                  <span class="disc" data-i="disc"></span>
+                </div>
+                <div class="ikids indent"><div class="inner">
+                  <div class="swarm"><div class="t1">Running · 2 agents</div><div class="m">claude · Personal · 40%</div><span class="b">Pause</span></div>
+                  <div class="irow"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">router-decoders</span><span class="meta"><span class="ichip">ar-2m1 · claude</span></span></span><span class="disc" data-i="disc"></span></div>
+                  <div class="irow"><span class="glyph"><span class="ispin" data-i="spin"></span></span><span class="stack"><span class="ttl mono">port-codecs</span><span class="meta"><span class="ichip">ar-2m4 · claude</span></span></span><span class="disc" data-i="disc"></span></div>
+                </div></div>
+              </div>
+              <div class="irow" style="--sep:44px"><span class="glyph"><span class="i-idle" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">docs pass</span></span><span class="disc" data-i="disc"></span></div>
+              <div class="irow" style="--sep:44px"><span class="glyph"><span class="i-idle" data-i="dot-l"></span></span><span class="stack"><span class="ttl mono">perf trace</span></span><span class="disc" data-i="disc"></span></div>
+            </div>
+          </div>
+
+          <!-- quarry collapsed -->
+          <div class="sec group" data-key="ios:quarry">
+            <div class="ihdr">
+              <span class="nm" data-toggle><span class="ichev" data-i="chev-s"></span><span class="mono">quarry</span></span>
+              <span class="sp"></span>
+              <span class="cnt mono">3</span>
+              <span class="plus" data-i="plus-ios"></span>
+            </div>
+            <div class="card"></div>
+          </div>
+        </div>
+        <div class="ihome"></div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <h3>What the phone row does</h3>
+    <ul>
+      <li>The intake row the phone already shows gets a <b>leading chevron</b>. This is the same glyph and rotation as the project header above it, so the list has one disclosure idiom.</li>
+      <li>The chevron has its own 44&nbsp;pt tap zone. The rest of the row still pushes the intake screen, and the trailing <code>›</code> still means "opens". A trailing disclosure chevron would sit beside that <code>›</code> and the two would look alike, so the chevron is not on the trailing side.</li>
+      <li>The <b>swarm card</b> moves inside the group, above its agents, so Pause stays with the work it pauses. When the intake is closed, Pause and Resume are in the row's long-press menu.</li>
+      <li>A <b>closed</b> intake shows the session count and the loudest child status (spinner, or orange <code>?</code>) before the ask badge. You can see that something needs you without opening it.</li>
+      <li>Child sessions are indented so their status glyph lines up under the intake tile. They keep their swipe actions and context menu.</li>
+      <li>The motion is an iOS spring of about 0.36&nbsp;s. Rows below slide up, and the children fade as they tuck under the header.</li>
+    </ul>
+    <h3>State</h3>
+    <ul>
+      <li>Open/closed is stored on the phone, keyed by intake id, and it is <b>not</b> sent to the Mac. Project collapse stays Mac-owned and synced, as it is today.</li>
+      <li>A closed intake does not prevent the in-app banner when one of its sessions starts waiting.</li>
+    </ul>
+    <div class="hint">On the phone, tap the chevron to toggle. Tapping the rest of the row would push the intake screen, so in this mockup it does nothing.</div>
+  </div>
+</section>
+
+</main>
+
+<script>
+/* ───────────── SF-Symbol-ish glyphs ───────────── */
+const I = {
+  chev: `<svg width="9" height="9" viewBox="0 0 10 10"><path d="M3.4 1.6 7 5 3.4 8.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  "chev-s": `<svg width="9" height="9" viewBox="0 0 10 10"><path d="M3.4 1.4 7.2 5 3.4 8.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  "chev-m": `<svg width="11" height="11" viewBox="0 0 10 10"><path d="M3.4 1.4 7.2 5 3.4 8.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  chevdown: `<svg width="9" height="9" viewBox="0 0 10 10"><path d="M1.8 3.6 5 6.8l3.2-3.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  disc: `<svg width="8" height="13" viewBox="0 0 8 13"><path d="M1.5 1.5 6.5 6.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  dot: `<svg width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.2" fill="currentColor"/></svg>`,
+  "dot-l": `<svg width="11" height="11" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.4" fill="currentColor"/></svg>`,
+  q: `<svg width="12" height="12" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.2" fill="currentColor" opacity=".32"/><path d="M5.9 6.1c0-1.25 1-2.05 2.15-2.05 1.2 0 2.1.78 2.1 1.88 0 .95-.6 1.38-1.18 1.75-.5.32-.8.58-.8 1.12v.28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8.15" cy="11.5" r="1" fill="currentColor"/></svg>`,
+  "q-l": `<svg width="15" height="15" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.4" fill="currentColor"/><path d="M5.9 6.1c0-1.25 1-2.05 2.15-2.05 1.2 0 2.1.78 2.1 1.88 0 .95-.6 1.38-1.18 1.75-.5.32-.8.58-.8 1.12v.28" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/><circle cx="8.15" cy="11.5" r="1" fill="#000"/></svg>`,
+  spin: `<svg viewBox="0 0 16 16" width="100%" height="100%">${Array.from({length:8},(_,i)=>`<rect x="7.1" y="1" width="1.8" height="4.2" rx=".9" fill="currentColor" opacity="${(0.2+0.8*(i/7)).toFixed(2)}" transform="rotate(${i*45} 8 8)"/>`).join("")}</svg>`,
+  bolt: `<svg width="10" height="10" viewBox="0 0 16 16"><path d="M9.6 1 3 9.2h4.2L6.3 15 13 6.7H8.8z" fill="currentColor"/></svg>`,
+  "bolt-l": `<svg width="13" height="13" viewBox="0 0 16 16"><path d="M9.6 1 3 9.2h4.2L6.3 15 13 6.7H8.8z" fill="currentColor"/></svg>`,
+  hand: `<svg width="10" height="10" viewBox="0 0 16 16"><path d="M4.6 8.4V4.3a1 1 0 0 1 2 0v3.4V2.6a1 1 0 0 1 2 0v5.1-4.4a1 1 0 0 1 2 0v4.9-2.9a1 1 0 0 1 2 0V10c0 2.9-2 5-4.6 5-1.7 0-2.8-.7-3.8-2.1L2.4 9.6a1 1 0 0 1 1.6-1.2z" fill="currentColor"/></svg>`,
+  "hand-l": `<svg width="14" height="14" viewBox="0 0 16 16"><path d="M4.6 8.4V4.3a1 1 0 0 1 2 0v3.4V2.6a1 1 0 0 1 2 0v5.1-4.4a1 1 0 0 1 2 0v4.9-2.9a1 1 0 0 1 2 0V10c0 2.9-2 5-4.6 5-1.7 0-2.8-.7-3.8-2.1L2.4 9.6a1 1 0 0 1 1.6-1.2z" fill="currentColor"/></svg>`,
+  check: `<svg width="10" height="10" viewBox="0 0 16 16"><path d="M3 8.6 6.4 12 13 4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  "check-l": `<svg width="13" height="13" viewBox="0 0 16 16"><path d="M3 8.6 6.4 12 13 4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  clip: `<svg width="11" height="11" viewBox="0 0 16 16"><rect x="2.6" y="2.6" width="10.8" height="12.4" rx="2" fill="currentColor"/><rect x="5.4" y="1" width="5.2" height="3.2" rx="1" fill="currentColor" stroke="var(--mac-sidebar)" stroke-width=".8"/><g stroke="#000" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"><path d="M5 7.2h.01M7 7.2h4M5 9.7h.01M7 9.7h4M5 12.2h.01M7 12.2h4"/></g></svg>`,
+  plane: `<svg width="13" height="13" viewBox="0 0 16 16"><path d="M1 13.6h14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M2.2 9.2 3.6 8.4l1.6 1 2.3-1.3-3.3-3.4 1.4-.8 4.7 2.4 2.6-1.5c.8-.4 1.6-.3 1.8.1.2.4-.2 1-1 1.5L4.6 11.1c-.5.3-1.1.2-1.5-.2z" fill="currentColor"/></svg>`,
+  plus: `<svg width="11" height="11" viewBox="0 0 12 12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  "plus-ios": `<svg width="15" height="15" viewBox="0 0 12 12"><path d="M6 1.2v9.6M1.2 6h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  mag: `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m10.4 10.4 4 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`,
+  wave: `<svg width="22" height="22" viewBox="0 0 22 22"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 9v4M7 6v10M11 3v16M15 7v8M19 9.5v3"/></g></svg>`,
+  ellipsis: `<svg width="23" height="23" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.3" fill="none" stroke="currentColor" stroke-width="1.6"/><g fill="currentColor"><circle cx="6.8" cy="11" r="1.3"/><circle cx="11" cy="11" r="1.3"/><circle cx="15.2" cy="11" r="1.3"/></g></svg>`,
+  signal: `<svg width="18" height="12" viewBox="0 0 18 12"><g fill="currentColor"><rect x="0" y="8" width="3" height="4" rx=".8"/><rect x="5" y="5.5" width="3" height="6.5" rx=".8"/><rect x="10" y="3" width="3" height="9" rx=".8"/><rect x="15" y=".5" width="3" height="11.5" rx=".8"/></g></svg>`,
+  wifi: `<svg width="17" height="12" viewBox="0 0 17 12"><path d="M8.5 11.5 6.2 9.1a3.3 3.3 0 0 1 4.6 0zM3.9 6.8a6.6 6.6 0 0 1 9.2 0l1.6-1.6a8.9 8.9 0 0 0-12.4 0zM.7 3.6a11 11 0 0 1 15.6 0L16.9 3A12 12 0 0 0 .1 3z" fill="currentColor"/></svg>`,
+  batt: `<svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="9" rx="2.4" fill="currentColor"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2z" fill="currentColor" opacity=".45"/></svg>`,
+};
+document.querySelectorAll("[data-i]").forEach(el => { el.innerHTML = I[el.dataset.i] || ""; });
+
+/* ───────────── per-row UI state (each device, each intake) ───────────── */
+const STORE = "fd-intake-mockup-state";
+const saved = JSON.parse(localStorage.getItem(STORE) || "{}");
+document.querySelectorAll(".group[data-key]").forEach(g => {
+  if (g.dataset.key in saved) g.classList.toggle("open", saved[g.dataset.key]);
+});
+
+function kidsOf(g) { return g.querySelector(":scope > .kids, :scope > .ikids, :scope > .card"); }
+
+function toggle(g) {
+  const kids = kidsOf(g);
+  const opening = !g.classList.contains("open");
+  saved[g.dataset.key] = opening;
+  localStorage.setItem(STORE, JSON.stringify(saved));
+  if (!kids || kids.classList.contains("card")) { g.classList.toggle("open"); return; }
+
+  const from = opening ? 0 : kids.scrollHeight;
+  kids.classList.remove("anim");
+  kids.style.height = from + "px";
+  if (opening) g.classList.add("open");
+  const to = opening ? kids.scrollHeight : 0;
+  void kids.offsetHeight;
+  kids.classList.add("anim");
+  kids.style.height = to + "px";
+  if (!opening) g.classList.remove("open");
+  const done = e => {
+    if (e.target !== kids || e.propertyName !== "height") return;
+    kids.removeEventListener("transitionend", done);
+    kids.classList.remove("anim");
+    kids.style.height = "";
+  };
+  kids.addEventListener("transitionend", done);
+}
+
+document.querySelectorAll("[data-toggle]").forEach(t => {
+  t.addEventListener("click", e => {
+    e.stopPropagation();
+    toggle(t.closest(".group"));
+  });
+});
+
+/* test hook: ?toggle=key,key toggles rows after load */
+const q = new URLSearchParams(location.search).get("toggle");
+if (new URLSearchParams(location.search).get("theme") === "light") document.body.classList.add("light");
+if (q) { localStorage.removeItem(STORE); q.split(",").forEach(k => { const g = document.querySelector(`.group[data-key="${k}"]`); if (g) toggle(g); }); }
+
+/* ───────────── page controls ───────────── */
+document.querySelectorAll("#theme button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#theme button").forEach(x => x.classList.toggle("on", x === b));
+  document.body.classList.toggle("light", b.dataset.v === "light");
+}));
+document.getElementById("slow").addEventListener("change", e => document.body.classList.toggle("slow", e.target.checked));
+</script>
+</body>
+</html>

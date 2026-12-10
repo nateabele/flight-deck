@@ -5275,3 +5275,18 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
   logic lane passed (2752 tests); the phone suites for the change passed on a simulator.
 - **Tessera `docs/FOUNDATION-OPEN-DECISIONS.md` line 71** is a stray line without a leading pipe. It joins the two
   section A tables into one, on the Mac as well as the phone.
+
+## Agent sessions grouped under their intake (2026-12-10)
+- **The phone's single status row is designed, not built.** The swarm card under an intake goes away; the intake
+  row's own line is the only status, with a 30pt pause/play button before the ›. Mockup:
+  `docs/superpowers/mockups/2026-12-10-phone-intake-status-row.html`. Waiting on the user's sign-off.
+- **A tab is stamped with its intake from swarm records and logs** (`Session.intake`). A task tab that no swarm
+  record or log names (opened by hand for an intake's task) stays loose; there is no way to set the stamp by hand.
+- **Stamps are never cleared**, so a tab reused for another intake's task keeps its first intake.
+- **The sidebar recomputes intake groups on every render** (`SessionStore.intakeGroups(for:)`, which sorts the
+  swarm records per project). Not measured; measure it with many projects and swarms before adding more to it.
+- **Mobile3 was locked at deploy**: the Release build is installed but did not relaunch.
+- **The full app suite ran on this Mac**, because m3 (100.99.221.108) has been offline since 2026-12-08.
+  12 tests fail on master too: `RouteShimShellTests` (5), `IntakeThreadServiceTests` (2, "starts the thread
+  runner" sees it started twice) and `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`.
+  `NeedProbeRunnerTests`, `PortForwarderTests` and `OpenCodeRuntimeTests` each failed once and passed on a rerun.

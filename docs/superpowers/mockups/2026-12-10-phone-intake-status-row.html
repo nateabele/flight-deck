@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone · one status row per intake</title>
+<style>
+:root {
+  --page: #141416; --page-ink: rgba(255,255,255,.88); --page-ink2: rgba(255,255,255,.55); --page-rule: rgba(255,255,255,.08);
+  --ios-bg: #000; --ios-cell: #1c1c1e; --ios-ink: #fff; --ios-ink2: rgba(235,235,245,.6); --ios-ink3: rgba(235,235,245,.3);
+  --ios-sep: rgba(84,84,88,.65); --ios-accent: #0a84ff; --ios-orange: #ff9f0a; --ios-green: #30d158; --ios-red: #ff453a;
+  --ios-bar: rgba(22,22,24,.82);
+}
+body.light {
+  --page: #e9e9ee; --page-ink: rgba(0,0,0,.85); --page-ink2: rgba(0,0,0,.5); --page-rule: rgba(0,0,0,.08);
+  --ios-bg: #f2f2f7; --ios-cell: #fff; --ios-ink: #000; --ios-ink2: rgba(60,60,67,.6); --ios-ink3: rgba(60,60,67,.3);
+  --ios-sep: rgba(60,60,67,.29); --ios-accent: #007aff; --ios-orange: #ff9500; --ios-green: #34c759; --ios-red: #ff3b30;
+  --ios-bar: rgba(249,249,249,.86);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--page-ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; -webkit-font-smoothing: antialiased; }
+svg { display: block; }
+header.page { display: flex; align-items: center; gap: 16px; padding: 22px 40px 18px; border-bottom: 1px solid var(--page-rule); position: sticky; top: 0; z-index: 10; background: var(--page); }
+header.page h1 { font-size: 17px; font-weight: 600; margin: 0; }
+header.page .sub { color: var(--page-ink2); font-size: 13px; }
+header.page .spacer { flex: 1; }
+.seg { display: inline-flex; background: var(--page-rule); border-radius: 8px; padding: 2px; }
+.seg button { border: 0; background: transparent; color: var(--page-ink2); font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+.seg button.on { background: var(--page-ink); color: var(--page); }
+main { padding: 30px 40px 80px; display: grid; grid-template-columns: 393px 1fr; gap: 48px; align-items: start; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--page-ink2); margin: 0 0 14px; font-weight: 600; }
+
+.phone { width: 393px; height: 852px; border-radius: 58px; position: relative; background: #0c0c0e; padding: 11px; box-shadow: 0 0 0 1.5px #3a3a3e, 0 0 0 3px #1a1a1c, 0 30px 70px rgba(0,0,0,.5); }
+body.light .phone { box-shadow: 0 0 0 1.5px #b9b9be, 0 0 0 3px #d7d7dc, 0 30px 70px rgba(30,30,60,.2); }
+.screen { width: 100%; height: 100%; border-radius: 48px; overflow: hidden; position: relative; background: var(--ios-bg); color: var(--ios-ink); }
+.island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 124px; height: 36px; border-radius: 20px; background: #000; z-index: 5; }
+.sbar { position: absolute; top: 0; left: 0; right: 0; height: 54px; display: flex; align-items: center; padding: 0 44px; font-weight: 600; font-size: 16px; z-index: 4; }
+.navbar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; padding-top: 54px; background: var(--ios-bar); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-bottom: .5px solid var(--ios-sep); }
+.navrow { height: 44px; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.15; }
+.navrow b { display: block; font-size: 17px; }
+.navrow span { font-size: 12px; color: var(--ios-ink2); }
+.ilist { position: absolute; inset: 0; overflow: hidden; padding: 104px 0 0; }
+.ihdr { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px 36px; color: var(--ios-ink2); font-size: 13px; }
+.ihdr .sp { flex: 1; }
+.mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+.badge { background: var(--ios-orange); color: #000; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; }
+.card { margin: 0 16px; background: var(--ios-cell); border-radius: 10px; overflow: hidden; }
+.irow { min-height: 52px; display: flex; align-items: center; gap: 8px; padding: 6px 16px; position: relative; }
+.irow::after { content: ""; position: absolute; left: var(--sep, 70px); right: 0; bottom: 0; border-bottom: .5px solid var(--ios-sep); }
+.card > :last-child::after { display: none; }
+.stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ttl { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ttl.mono { font-size: 16px; }
+.meta { display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: var(--ios-ink2); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+.meta .fact { overflow: hidden; text-overflow: ellipsis; }
+.pill { font-size: 11px; font-weight: 700; letter-spacing: .02em; flex: none; }
+.live { color: var(--ios-accent); } .attn { color: var(--ios-orange); } .quiet { color: var(--ios-ink2); } .fail { color: var(--ios-red); }
+.o { color: var(--ios-orange); }
+.ichip { font: 11px "SF Mono", ui-monospace, Menlo, monospace; color: var(--ios-ink); }
+.tile { width: 26px; height: 26px; border-radius: 7px; flex: none; display: flex; align-items: center; justify-content: center; }
+.tile.live { background: color-mix(in srgb, var(--ios-accent) 15%, transparent); }
+.tile.attn { background: var(--ios-orange); color: #000; }
+.tile.quiet { background: color-mix(in srgb, var(--ios-ink2) 15%, transparent); }
+.chev { width: 12px; flex: none; color: var(--ios-ink2); display: flex; justify-content: center; }
+.chev.open { transform: rotate(90deg); }
+.chev.none { visibility: hidden; }
+.disc { color: var(--ios-ink3); margin-left: 2px; flex: none; }
+.glyph { width: 20px; flex: none; display: flex; justify-content: center; }
+.ispin { width: 14px; height: 14px; animation: spin 1s steps(8) infinite; color: var(--ios-ink2); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.kid { padding-left: 39px; --sep: 67px; }
+.ask { background: var(--ios-orange); color: #000; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; flex: none; }
+.cnt { font-size: 11px; color: var(--ios-accent); flex: none; }
+/* the one control */
+.ctl { width: 30px; height: 30px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; position: relative;
+  background: color-mix(in srgb, var(--ios-ink2) 16%, transparent); color: var(--ios-ink); margin-left: 2px; }
+.ctl::before { content: ""; position: absolute; inset: -7px; }
+.ctl.play { background: color-mix(in srgb, var(--ios-green) 20%, transparent); color: var(--ios-green); }
+.ctl.busy { opacity: .35; }
+
+.side h3 { font-size: 14px; margin: 0 0 8px; }
+.side p, .side li { font-size: 13px; }
+.side ul { margin: 0 0 22px; padding-left: 18px; }
+.side li { margin: 5px 0; }
+.side code { font: 11.5px "SF Mono", ui-monospace, Menlo, monospace; background: var(--page-rule); padding: 1px 4px; border-radius: 4px; }
+.matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(393px, 1fr)); gap: 18px 36px; margin: 6px 0 30px; }
+.cell .lbl { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.cell .lbl span { color: var(--page-ink2); font-weight: 400; }
+.strip { background: var(--ios-bg); border-radius: 14px; padding: 10px 0; width: 393px; }
+.removed { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; margin: 0 0 22px; }
+.removed s { color: var(--page-ink2); }
+</style>
+</head>
+<body>
+<header class="page">
+  <div>
+    <h1>Phone · one status row per intake</h1>
+    <div class="sub">The swarm card and its line are gone. The intake row's own line is the only status, and its one control is the pause button. Nothing on it repeats what the rows below already show.</div>
+  </div>
+  <div class="spacer"></div>
+  <div class="seg" id="theme"><button class="on" data-v="dark">Dark</button><button data-v="light">Light</button></div>
+</header>
+<main>
+  <div>
+    <h2>Sessions list</h2>
+    <div class="phone"><div class="screen"><div class="island"></div>
+      <div class="sbar">9:41</div>
+      <div class="navbar"><div class="navrow"><div><b>Sessions</b><span>MacBook Pro</span></div></div></div>
+      <div class="ilist" id="list"></div>
+    </div></div>
+  </div>
+
+  <div class="side">
+    <h2>What changed</h2>
+    <div class="removed">
+      <s>Running · 3 agents</s><span>A second state word next to EXECUTING, and a count of the rows directly below it.</span>
+      <s>claude · Work · 62%</s><span>Pool meters. When a limit is the reason the swarm stopped, the banner says so (see Paused below).</span>
+      <s>wave 2/3</s><span>Plan detail. It is on the intake screen.</span>
+      <s>[ Pause ] button row</s><span>Now a 30pt icon on the intake row itself, with a 44pt tap area.</span>
+    </div>
+
+    <h3>One row, three parts</h3>
+    <ul>
+      <li><b>State</b>: the pill the row already had, the intake's execution word (EXECUTING, PAUSED, BLOCKED, WAITING ON YOU…). The swarm's state does not get a word of its own. A paused swarm already makes the intake read PAUSED. Draining is the one swarm state the intake cannot express, so it replaces the pill.</li>
+      <li><b>Progress</b>: "1 of 4 done" and the time left, "~40m". Time left is omitted while paused or when there is no estimate. If the swarm has a banner, the banner replaces this part in orange: it is the reason, and the reason is what you need.</li>
+      <li><b>Control</b>: pause while the swarm can pause, play while it is paused or draining, nothing once the intake has no live swarm. It dims while the Mac answers. A refused command turns the progress part red for that update.</li>
+    </ul>
+    <h3>Unchanged</h3>
+    <ul>
+      <li>The ✦ badge still counts asks that wait on you.</li>
+      <li>A closed group still shows its hidden session count and its busiest child.</li>
+      <li>The rest of the row opens the intake; › still means "opens".</li>
+    </ul>
+
+    <h2>Every state</h2>
+    <div class="matrix" id="matrix"></div>
+  </div>
+</main>
+
+<script>
+const I = {
+  chev: `<svg width="11" height="11" viewBox="0 0 10 10"><path d="M3.4 1.4 7.2 5 3.4 8.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  disc: `<svg width="8" height="13" viewBox="0 0 8 13"><path d="M1.5 1.5 6.5 6.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  bolt: `<svg width="13" height="13" viewBox="0 0 16 16"><path d="M9.6 1 3 9.2h4.2L6.3 15 13 6.7H8.8z" fill="currentColor"/></svg>`,
+  pausef: `<svg width="13" height="13" viewBox="0 0 16 16"><rect x="3.5" y="2.5" width="3.4" height="11" rx="1" fill="currentColor"/><rect x="9.1" y="2.5" width="3.4" height="11" rx="1" fill="currentColor"/></svg>`,
+  hand: `<svg width="14" height="14" viewBox="0 0 16 16"><path d="M4.6 8.4V4.3a1 1 0 0 1 2 0v3.4V2.6a1 1 0 0 1 2 0v5.1-4.4a1 1 0 0 1 2 0v4.9-2.9a1 1 0 0 1 2 0V10c0 2.9-2 5-4.6 5-1.7 0-2.8-.7-3.8-2.1L2.4 9.6a1 1 0 0 1 1.6-1.2z" fill="currentColor"/></svg>`,
+  check: `<svg width="13" height="13" viewBox="0 0 16 16"><path d="M3 8.6 6.4 12 13 4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  pq: `<svg width="15" height="15" viewBox="0 0 16 16"><circle cx="6" cy="4.5" r="2.6" fill="currentColor"/><path d="M1.5 13c0-2.7 2-4.5 4.5-4.5S10.5 10.3 10.5 13z" fill="currentColor"/><text x="12.4" y="9" font-size="7" font-weight="800" fill="currentColor" text-anchor="middle">?</text></svg>`,
+  pause: `<svg width="11" height="11" viewBox="0 0 12 12"><rect x="2" y="1.5" width="3" height="9" rx="1" fill="currentColor"/><rect x="7" y="1.5" width="3" height="9" rx="1" fill="currentColor"/></svg>`,
+  play: `<svg width="11" height="11" viewBox="0 0 12 12"><path d="M3 1.8v8.4c0 .6.6.9 1.1.6l6.6-4.2c.5-.3.5-.9 0-1.2L4.1 1.2C3.6.9 3 1.2 3 1.8z" fill="currentColor"/></svg>`,
+  q: `<svg width="15" height="15" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.4" fill="currentColor"/><path d="M5.9 6.1c0-1.25 1-2.05 2.15-2.05 1.2 0 2.1.78 2.1 1.88 0 .95-.6 1.38-1.18 1.75-.5.32-.8.58-.8 1.12v.28" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/><circle cx="8.15" cy="11.5" r="1" fill="#000"/></svg>`,
+  dot: `<svg width="11" height="11" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.4" fill="currentColor"/></svg>`,
+  spin: `<svg viewBox="0 0 16 16" width="100%" height="100%">${Array.from({length:8},(_,i)=>`<rect x="7.1" y="1" width="1.8" height="4.2" rx=".9" fill="currentColor" opacity="${(0.2+0.8*(i/7)).toFixed(2)}" transform="rotate(${i*45} 8 8)"/>`).join("")}</svg>`,
+};
+const tileGlyph = { live: [I.bolt, "live", "var(--ios-accent)"], attn: [I.hand, "attn", "#000"], pause: [I.pausef, "attn", "#000"],
+                    quiet: [I.check, "quiet", "var(--ios-ink2)"], you: [I.pq, "attn", "#000"] };
+
+function intake({ title, tile = "live", pill, tone = "live", fact = "", ctl = "pause", busy = false, open = true, ask = 0, closed = null, chev = true }) {
+  const [g, cls, col] = tileGlyph[tile];
+  const c = ctl ? `<span class="ctl ${ctl === "play" ? "play" : ""} ${busy ? "busy" : ""}">${I[ctl]}</span>` : "";
+  const sum = !open && closed ? `<span class="cnt">${closed[0]}</span>${closed[1] ? `<span class="glyph" style="width:16px">${closed[1]}</span>` : ""}` : "";
+  return `<div class="irow"><span class="chev ${open ? "open" : ""} ${chev ? "" : "none"}">${I.chev}</span>
+    <span class="tile ${cls}" style="color:${col}">${g}</span>
+    <span class="stack"><span class="ttl">${title}</span><span class="meta"><span class="pill ${tone}">${pill}</span><span class="fact">${fact}</span></span></span>
+    ${sum}${ask ? `<span class="ask">✦ ${ask}</span>` : ""}${c}<span class="disc">${I.disc}</span></div>`;
+}
+const kid = (t, chip, st = "spin") => `<div class="irow kid"><span class="glyph">${
+  st === "spin" ? `<span class="ispin">${I.spin}</span>` : st === "q" ? `<span style="color:var(--ios-orange)">${I.q}</span>` : `<span style="color:var(--ios-ink3)">${I.dot}</span>`
+}</span><span class="stack"><span class="ttl mono">${t}</span><span class="meta"><span class="ichip">${chip}</span></span></span><span class="disc">${I.disc}</span></div>`;
+const loose = (t, st) => `<div class="irow" style="--sep:44px"><span class="glyph">${st === "spin" ? `<span class="ispin">${I.spin}</span>` : `<span style="color:${st}">${I.dot}</span>`}</span><span class="stack"><span class="ttl mono">${t}</span></span><span class="disc">${I.disc}</span></div>`;
+
+document.getElementById("list").innerHTML = `
+  <div class="ihdr"><span class="chev open">${I.chev}</span><span class="mono">flight-deck</span><span class="sp"></span><span class="badge">1 needs you</span><span class="mono" style="font-size:12px">9</span></div>
+  <div class="card">
+    ${intake({ title: "Task sessions under intakes", pill: "EXECUTING", fact: "1 of 4 done · ~40m" })}
+    ${kid("sidebar-intake-groups", "fd-7k2 · claude")}${kid("phone-disclosure-row", "fd-7k4 · claude")}${kid("intake-ui-state", "fd-7k5 · codex", "q")}
+    ${intake({ title: "FC parallel intakes, phase 2", tile: "pause", pill: "PAUSED", tone: "attn", fact: `<span class="o">Work hit its limit</span>`, ctl: "play", open: false, ask: 1, closed: [4, ""] })}
+    ${intake({ title: "Phone voice mode follow-ups", tile: "quiet", pill: "COMPLETED", tone: "quiet", fact: "All 3 done", ctl: null })}
+    ${kid("voice-clear-button", "fd-6q1 · claude", "idle")}
+    ${loose("Task Sessions", "spin")}${loose("release swap", "var(--ios-accent)")}${loose("scrub unpushed", "var(--ios-ink3)")}
+  </div>
+  <div class="ihdr"><span class="chev open">${I.chev}</span><span class="mono">tessera</span><span class="sp"></span><span class="mono" style="font-size:12px">4</span></div>
+  <div class="card">
+    ${intake({ title: "Elm 0.19.2 migration", pill: "EXECUTING", fact: "3 of 9 done · ~2h 15m", open: false, closed: [2, `<span class="ispin">${I.spin}</span>`] })}
+    ${loose("docs pass", "var(--ios-ink3)")}${loose("perf trace", "var(--ios-ink3)")}
+  </div>`;
+
+const S = [
+  ["Executing", "with an estimate", { pill: "EXECUTING", fact: "1 of 4 done · ~40m" }],
+  ["Executing", "no estimate yet", { pill: "EXECUTING", fact: "1 of 4 done" }],
+  ["Pause sent", "dims until the Mac answers", { pill: "EXECUTING", fact: "1 of 4 done · ~40m", busy: true }],
+  ["Paused", "by hand", { tile: "pause", pill: "PAUSED", tone: "attn", fact: "1 of 4 done", ctl: "play" }],
+  ["Paused", "by itself: the banner is the reason", { tile: "pause", pill: "PAUSED", tone: "attn", fact: `<span class="o">Work hit its limit, resumes 2:40 PM</span>`, ctl: "play" }],
+  ["Draining", "finishing current tasks, then stops", { pill: "DRAINING", tone: "quiet", fact: "1 of 4 done", ctl: "play" }],
+  ["Waiting on you", "a need blocks a task", { tile: "you", pill: "WAITING ON YOU", tone: "attn", fact: "1 of 4 done", ask: 1 }],
+  ["Blocked", "a task can't proceed", { tile: "attn", pill: "BLOCKED", tone: "attn", fact: "2 of 6 done · ~1h 15m" }],
+  ["Completed", "no live swarm: no control", { tile: "quiet", pill: "COMPLETED", tone: "quiet", fact: "All 4 done", ctl: null }],
+  ["Refused", "the command didn't reach the Mac", { pill: "EXECUTING", fact: `<span style="color:var(--ios-red)">Couldn't pause: no answer from MacBook Pro</span>` }],
+];
+document.getElementById("matrix").innerHTML = S.map(([a, b, o]) => `
+  <div class="cell"><div class="lbl">${a} <span>· ${b}</span></div>
+  <div class="strip"><div class="card">${intake({ title: "Task sessions under intakes", ...o })}${kid("sidebar-intake-groups", "fd-7k2 · claude")}</div></div></div>`).join("");
+
+document.querySelectorAll("#theme button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#theme button").forEach(x => x.classList.toggle("on", x === b));
+  document.body.classList.toggle("light", b.dataset.v === "light");
+}));
+</script>
+</body>
+</html>
