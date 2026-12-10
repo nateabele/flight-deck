@@ -5265,3 +5265,13 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
 - **The Mac header no longer shows a stopped swarm's banner.** It lists live swarms only.
 - **The Flight Control UI test could not run.** The UI-test Mac had a Dropbox sign-in window and a Tailscale
   password prompt over the launch sheet, and master failed the same way. Its new restart assertion is only built.
+
+## Phone file viewer froze on a long table (2026-12-09)
+- **Fixed in the file viewer only** (a56cde8a8): a long table is drawn in pieces of 12 rows or 8 KB. The plan
+  reader and the timeline still draw a table whole, as one row of their lazy stacks. A plan or message with a
+  table of a few hundred KB would freeze them the same way (1.2–5.7 s measured on the simulator for 404 KB).
+- **Each piece sizes its own columns**, so widths can shift a little between pieces of one table.
+- **The UI lane of `test-unit.sh` did not run.** The UI-test host 100.99.221.108 was unreachable over ssh. The
+  logic lane passed (2752 tests); the phone suites for the change passed on a simulator.
+- **Tessera `docs/FOUNDATION-OPEN-DECISIONS.md` line 71** is a stray line without a leading pipe. It joins the two
+  section A tables into one, on the Mac as well as the phone.
