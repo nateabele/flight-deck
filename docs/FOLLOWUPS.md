@@ -5,6 +5,20 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## ⌘K dates: what is left (2026-12-10)
+
+`966c8c64d` dates every ⌘K row by its conversation's newest message, read from the index, instead
+of a stat under `~/.claude/projects`. Left:
+
+- **The full unit gate did not run.** The UI-test Mac (100.99.221.108) was offline, last seen two
+  days earlier. The logic lane passed (2,758), as did 345 window-free app tests in the 19 classes
+  that touch search. The run owed below covers this commit too.
+- **Not checked in the ⌘K window or on the phone.** The query was replayed over the live index: 122
+  of 135 open tabs had no date before, 3 after. Those 3 have no dated message in the index, so they
+  fall back to the stat, which still guesses the default account's home.
+- **hostd is rebuilt and passed `INSTALL PASS`, but it is not published.** It picks up the intake
+  glyph and wire changes in FleetKit. The build still names `hostd-v0.3.4`; see the entry below.
+
 ## Phone voice mode: sentences, Clear, composer, misheard words (2026-12-09)
 
 `c1f777c43` keeps every sentence of a listen, adds Clear to the voice bar and hides the composer
