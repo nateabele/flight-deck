@@ -343,6 +343,21 @@ final class SessionTimelineScreenTests: XCTestCase {
         XCTAssertNil(SessionTimelineScreen.retryBannerText(for: nil, at: Date()))
     }
 
+    // MARK: The composer
+
+    /// Voice mode replaces the composer: the voice bar is the input, with or without a card.
+    func testVoiceModeHidesTheComposer() {
+        XCTAssertFalse(SessionTimelineScreen.showsComposer(voiceOn: true, promptHidesComposer: false, hasBlockedPrompt: false))
+        XCTAssertFalse(SessionTimelineScreen.showsComposer(voiceOn: true, promptHidesComposer: false, hasBlockedPrompt: true))
+    }
+
+    /// With voice off, only an expanded question that is actually up hides the composer.
+    func testComposerShowsWithVoiceOffUnlessAnExpandedCardIsUp() {
+        XCTAssertTrue(SessionTimelineScreen.showsComposer(voiceOn: false, promptHidesComposer: false, hasBlockedPrompt: true))
+        XCTAssertTrue(SessionTimelineScreen.showsComposer(voiceOn: false, promptHidesComposer: true, hasBlockedPrompt: false))
+        XCTAssertFalse(SessionTimelineScreen.showsComposer(voiceOn: false, promptHidesComposer: true, hasBlockedPrompt: true))
+    }
+
     // MARK: One row per thing that happened
 
     /// **A command and its output are one thing, and the feed carries them as two records.**

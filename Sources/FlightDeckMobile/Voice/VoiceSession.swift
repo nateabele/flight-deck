@@ -236,6 +236,20 @@ final class VoiceSession {
         startListening(.tap)
     }
 
+    /// The bar's Clear: throw away what has been heard and keep listening, in the same mode,
+    /// so the person can say it again (asked for 2026-12-09). Lines held for the mic stay held:
+    /// the mic never closes in between. A listener that will not open again ends the listen
+    /// as any failed start does.
+    func clearHeard() {
+        guard let mode = listenMode, let old = listener else { return }
+        giveUpTimer?.cancel()
+        giveUpTimer = nil
+        old.cancel()
+        listener = nil
+        startListening(mode)
+        if listener == nil { endListening() }
+    }
+
     // MARK: Target (§4.3)
 
     /// How many screens on top belong to each session: its timeline, and the screens pushed

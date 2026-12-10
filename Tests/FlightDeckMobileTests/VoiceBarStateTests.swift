@@ -55,6 +55,16 @@ final class VoiceBarStateTests: XCTestCase {
         XCTAssertNil(state.targetID)
     }
 
+    func testShowsClearOnlyOnceWordsAreHeard() {
+        XCTAssertFalse(state.showsClear)
+        voice.tap()
+        XCTAssertFalse(state.showsClear, "an open mic with nothing heard has nothing to clear")
+        listeners.last?.say("open the")
+        XCTAssertTrue(state.showsClear)
+        voice.clearHeard()
+        XCTAssertFalse(state.showsClear)
+    }
+
     func testShowsUndoDuringPendingUndo() {
         voice.focusedSession = seed
         XCTAssertFalse(state.showsUndo)

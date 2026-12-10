@@ -147,6 +147,35 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertEqual(voice.phase, .idle)
     }
 
+    /// Clear drops what was heard and keeps the mic open in the same mode; the next tap sends
+    /// only what was said after it.
+    func testClearDiscardsWhatWasHeardAndKeepsListening() async throws {
+        try await turnedOn()
+        var heard: [String] = []
+        voice.onUtterance = { heard.append($0) }
+
+        voice.tap()
+        listener?.say("open the wrong tab")
+        let first = listener
+        voice.clearHeard()
+        XCTAssertEqual(first?.cancelled, true)
+        XCTAssertEqual(listeners.count, 2, "a fresh listener takes over")
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+        XCTAssertTrue(voice.queue.isHeld, "the mic never closed, so held lines stay held")
+
+        listener?.say("open the API tab")
+        voice.tap()
+        XCTAssertEqual(heard, ["open the API tab"])
+    }
+
+    /// With the mic closed there is nothing to clear.
+    func testClearDoesNothingWhileNotListening() async throws {
+        try await turnedOn()
+        voice.clearHeard()
+        XCTAssertTrue(listeners.isEmpty)
+        XCTAssertEqual(voice.phase, .idle)
+    }
+
     /// Nothing the phone says, and no tone, cuts in while the person is talking, however long
     /// they talk: every line waits for the mic to close.
     func testNothingSpeaksWhileListening() async throws {
