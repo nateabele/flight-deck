@@ -13,7 +13,8 @@ enum SidebarReorder {
         to repos: [Repo],
         rows: [SidebarRow],
         from source: IndexSet,
-        to destination: Int
+        to destination: Int,
+        intakeOf: (Session.ID) -> UUID? = { _ in nil }
     ) -> [Repo]? {
         // The sidebar drags exactly one row; a multi-row move is not a gesture we model.
         guard source.count == 1, let from = source.first else { return nil }
@@ -22,8 +23,8 @@ enum SidebarReorder {
         guard destination >= 0, destination <= rows.count else { return nil }
 
         switch rows[from] {
-        case .empty:
-            // A placeholder is a label, not a thing.
+        case .empty, .intake:
+            // A placeholder is a label, not a thing; an intake's place is decided by its swarm.
             return nil
 
         case .project(let projectID):
@@ -40,32 +41,45 @@ enum SidebarReorder {
             return updated
 
         case .session(let sessionID, let projectID):
-            guard
-                let projectIndex = repos.firstIndex(where: { $0.id == projectID }),
-                let headerRow = rows.firstIndex(of: .project(projectID)),
-                let sessionIndex = repos[projectIndex].sessions
-                    .firstIndex(where: { $0.id == sessionID })
+            guard let projectIndex = repos.firstIndex(where: { $0.id == projectID }),
+                  repos[projectIndex].sessions.contains(where: { $0.id == sessionID })
             else { return nil }
 
-            // A session may be inserted anywhere inside its own project's block, including
-            // the slot just past its last session — which is the flat index of the *next*
-            // project's header. That position is not ambiguous for a session drag: inserting
-            // before the next header is what "move to the end of this project" means, and
-            // rejecting it would make it impossible to drag a project's first session to
-            // last. Anything beyond it belongs to another project and is refused.
-            //
-            // Refused rather than clamped, deliberately: clamping would silently turn "drag
-            // into the project below" into "drop at the bottom of this one", which reads as
-            // the app ignoring the gesture it was given.
-            let firstSlot = headerRow + 1
-            let lastSlot = firstSlot + repos[projectIndex].sessions.count
-            guard destination >= firstSlot, destination <= lastSlot else { return nil }
+            // A session moves only inside its run: the unbroken stretch of session rows of the
+            // same intake (`intakeOf`, nil for the project's loose sessions) it sits in. Any other
+            // row ends a run, and so does a session of another intake — the last intake's sessions
+            // and the loose ones that follow them have no row between them. The slot just past the run's last row is legal — it is
+            // "move to the end of this run" — and anything else is refused, never clamped:
+            // clamping would turn "drag into the project (or intake) below" into "drop at the
+            // bottom of this one", which reads as the app ignoring the gesture it was given.
+            let owner = intakeOf(sessionID)
+            func isSession(_ index: Int) -> Bool {
+                if case .session(let id, _) = rows[index] { return intakeOf(id) == owner }
+                return false
+            }
+            var first = from
+            while first > rows.startIndex, isSession(first - 1) { first -= 1 }
+            var end = from + 1
+            while end < rows.endIndex, isSession(end) { end += 1 }
+            guard destination >= first, destination <= end else { return nil }
 
+            var run: [Session.ID] = rows[first..<end].compactMap { row in
+                if case .session(let id, _) = row { return id }
+                return nil
+            }
+            run.move(fromOffsets: IndexSet(integer: from - first), toOffset: destination - first)
+
+            // The run's sessions keep the slots they hold in the project's order and trade places
+            // among themselves, so sessions in other runs (and in a collapsed intake, which draws
+            // no rows) never move. With no intake rows the run is the whole project, as before.
             var updated = repos
-            updated[projectIndex].sessions.move(
-                fromOffsets: IndexSet(integer: sessionIndex),
-                toOffset: destination - firstSlot
-            )
+            let members = Set(run)
+            let slots = updated[projectIndex].sessions.indices.filter { members.contains(updated[projectIndex].sessions[$0].id) }
+            let byID = Dictionary(uniqueKeysWithValues: updated[projectIndex].sessions.map { ($0.id, $0) })
+            for (slot, id) in zip(slots, run) {
+                guard let session = byID[id] else { return nil }
+                updated[projectIndex].sessions[slot] = session
+            }
             return updated
         }
     }

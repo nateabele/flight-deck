@@ -60,6 +60,18 @@ final class SessionStore: ObservableObject {
     /// `recordSessionClouds`, in the same call that records the events.
     @Published private(set) var sessionClouds: [UUID: WireSessionCloud] = [:]
 
+    /// Intakes whose sidebar group is collapsed (`SessionStore+IntakeGroups`). This Mac's own UI
+    /// state: the phone keeps its own and neither sends it. Default open, so only closed ones are
+    /// stored, under `Self.collapsedIntakesKey` in `intakeCollapseDefaults`.
+    @Published private(set) var collapsedIntakes: Set<UUID> = SessionStore.loadCollapsedIntakes()
+    /// Where `collapsedIntakes` is saved. Nil saves nothing, which is what a test that toggles
+    /// intakes sets so it never writes the user's own preferences.
+    var intakeCollapseDefaults: UserDefaults? = .standard
+    /// Test seams for rendering the sidebar without a swarm or an intake on disk
+    /// (`IntakeGroupSidebarRenderTests`). Production never sets them.
+    var intakeGroupsOverride: ((Repo) -> [IntakeSessionGrouping.Group])?
+    var intakeSummaryOverrides: [UUID: WireIntakeSummary] = [:]
+
     /// When each tab last changed activity. Beside `statuses`, not inside `SessionStatus`: that
     /// type is compared for equality in `commitStatuses`' change diff and across the suite, and a
     /// timestamp in it would make every tick a change. Plain, not `@Published` — every write
@@ -6567,10 +6579,13 @@ final class SessionStore: ObservableObject {
     /// stop instead of moving one row from where the user actually is. An unknown position (no
     /// selection at all) lands on the first stop going forward and the last going backward.
     private func cycleSelection(forward: Bool) {
+        // Intake rows are kept here only as positions: a selected session hidden in a collapsed
+        // intake is "at" its intake row, so the cycle moves one row from there. They are never
+        // destinations — an intake row is not selectable.
         let stops: [SidebarRow] = sidebarRows.filter {
             if case .empty = $0 { return false } else { return true }
         }
-        guard !stops.isEmpty else { return }
+        guard stops.contains(where: { if case .intake = $0 { return false } else { return true } }) else { return }
 
         #if DEBUG
         selectionChangeReason = "cycleSelection(forward: \(forward))"
@@ -6584,18 +6599,31 @@ final class SessionStore: ObservableObject {
         // direction re-selects that same header and opens its project view. That is intended,
         // not a wrap-in-place bug: the hidden session has no row of its own, so stepping onto
         // the header standing in for it is the only visible move left.
+        let collapsedIntakeHome: UUID? = {
+            guard selectedProjectID == nil, collapsedHomeID == nil, let sid = selectedSessionID,
+                  let group = intakeGroup(containing: sid)?.group, collapsedIntakes.contains(group.intake)
+            else { return nil }
+            return group.intake
+        }()
         let index = stops.firstIndex { row in
             switch row {
             case .project(let id): return selectedProjectID == id || collapsedHomeID == id
             case .session(let id, _): return selectedProjectID == nil && selectedSessionID == id
+            case .intake(let id, _): return collapsedIntakeHome == id
             case .empty: return false
             }
         }
-        let destination: SidebarRow
-        if let index {
-            destination = stops[forward ? stops.indexWrapping(after: index) : stops.indexWrapping(before: index)]
+        func isDestination(_ row: SidebarRow) -> Bool {
+            if case .intake = row { return false } else { return true }
+        }
+        var destination: SidebarRow
+        if var at = index {
+            repeat {
+                at = forward ? stops.indexWrapping(after: at) : stops.indexWrapping(before: at)
+                destination = stops[at]
+            } while !isDestination(destination)
         } else {
-            destination = forward ? stops.first! : stops.last!
+            destination = (forward ? stops.first(where: isDestination) : stops.last(where: isDestination))!
         }
         switch destination {
         case .project(let id):
@@ -6608,7 +6636,7 @@ final class SessionStore: ObservableObject {
             selectionChangeReason = "unknown"
             #endif
         case .session(let id, _): selectedSessionID = id
-        case .empty: break
+        case .empty, .intake: break
         }
     }
 
@@ -8126,7 +8154,9 @@ final class SessionStore: ObservableObject {
 
     /// The sidebar's rendering order, flattened. Computed rather than stored so it cannot
     /// drift from `repos`; it is cheap, and `repos` is already `@Published`.
-    var sidebarRows: [SidebarRow] { SidebarRow.rows(for: repos) }
+    var sidebarRows: [SidebarRow] {
+        SidebarRow.rows(for: repos, groups: { self.intakeGroups(for: $0) }, collapsedIntakes: collapsedIntakes)
+    }
 
     /// Open a new session in a project named by id rather than by URL.
     ///
@@ -8165,6 +8195,13 @@ final class SessionStore: ObservableObject {
         return sessionExists(session.id) ? .success(session.id) : .failure(NewTabRefusal(error: nil))
     }
 
+    /// The one writer of `collapsedIntakes`; `SessionStore+IntakeGroups` decides when.
+    func storeCollapsedIntakes(_ next: Set<UUID>) {
+        guard next != collapsedIntakes else { return }
+        collapsedIntakes = next
+        intakeCollapseDefaults?.set(next.map(\.uuidString).sorted(), forKey: Self.collapsedIntakesKey)
+    }
+
     func setCollapsed(_ isCollapsed: Bool, forProjectAt id: Repo.ID) {
         guard let index = repos.firstIndex(where: { $0.id == id }),
               repos[index].isCollapsed != isCollapsed else { return }
@@ -8188,8 +8225,12 @@ final class SessionStore: ObservableObject {
     /// The sidebar's single `.onMove` target. The policy — what may move where — lives in
     /// `SidebarReorder`, which is tested without a store; this only applies the result.
     func moveSidebarRows(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var owner: [Session.ID: UUID] = [:]
+        for repo in repos {
+            for group in intakeGroups(for: repo) { for id in group.sessions { owner[id] = group.intake } }
+        }
         guard let updated = SidebarReorder.apply(
-            to: repos, rows: sidebarRows, from: source, to: destination
+            to: repos, rows: sidebarRows, from: source, to: destination, intakeOf: { owner[$0] }
         ) else { return }
         let before = repos
         repos = updated
@@ -8233,13 +8274,7 @@ final class SessionStore: ObservableObject {
     /// own indicator at the row's trailing edge (`FlightControlSidebarIndicator`).
     func collapsedStatus(forProjectAt id: Repo.ID) -> SessionStatus? {
         guard let repo = repos.first(where: { $0.id == id }) else { return nil }
-        guard var best = repo.sessions
-            .compactMap({ statuses[$0.id] })
-            .filter({ $0.activity != .idle })
-            .max(by: { $0.activity.summaryRank < $1.activity.summaryRank })
-        else { return nil }
-        best.subagentCount = 0
-        return best
+        return collapsedStatus(forSessions: repo.sessions.map(\.id))
     }
 
     /// Whether any session in this project is running a background task — the collapsed
