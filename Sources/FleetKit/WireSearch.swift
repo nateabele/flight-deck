@@ -31,9 +31,10 @@ public struct WireConversation: Codable, Equatable, Sendable, Identifiable {
     public let branch: String?
     /// See `TranscriptHit.cloudState`.
     public let cloudState: String?
-    /// A cloud session's last update — its recency on the phone, which has no other. nil for
-    /// a local conversation, whose recency the Mac does not know either (see
-    /// `SearchCandidates.build`). A bare `Date` under the same no-strategy caveat as
+    /// The conversation's last update — its recency on the phone, which has no other. A cloud
+    /// session's `updatedAt`; for a local conversation, its newest message as the Mac's index
+    /// records it (`SearchIndex.conversationActivity()`), nil when the index has no dated
+    /// message for it. A bare `Date` under the same no-strategy caveat as
     /// `WireConversationCatalogue.sessionActivity`.
     public let updatedAt: Date?
 

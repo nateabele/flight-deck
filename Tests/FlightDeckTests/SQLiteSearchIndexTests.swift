@@ -581,4 +581,27 @@ final class SQLiteSearchIndexTests: XCTestCase {
         // Capped in place, not rebuilt: the indexed text survives.
         XCTAssertEqual(try reopened.search(#""history"*"#, projects: ["/w/fd"], limit: 10).count, 1)
     }
+
+    /// ⌘K's dates come from here: each conversation's newest message, wherever its file is.
+    /// Not the file's mtime: a resumed tab appends bookkeeping at every app launch, so a
+    /// long-idle conversation's file can be far newer than anything said in it.
+    func testConversationActivityIsEachConversationsNewestMessage() throws {
+        func stamped(_ url: URL, conversation: String) -> TranscriptRef {
+            TranscriptRef(
+                url: url, projectPath: "/w/fd", accountHome: directory, workingDirectory: "/w/fd",
+                conversationID: conversation, agent: .claude, provenance: nil, indexedName: nil,
+                modified: Date(timeIntervalSince1970: 1_900_000_000)
+            )
+        }
+        try index.ingest([message("early", conversation: "c1", at: 10, offset: 1),
+                          message("late", conversation: "c1", at: 300, offset: 2)],
+                         for: stamped(source("a/c1.jsonl"), conversation: "c1"), offset: 5)
+        try index.ingest([message("two", conversation: "c2", at: 200)],
+                         for: stamped(source("b/c2.jsonl"), conversation: "c2"), offset: 5)
+
+        let activity = try index.conversationActivity()
+
+        XCTAssertEqual(activity["c1"], Date(timeIntervalSince1970: 1_800_000_300))
+        XCTAssertEqual(activity["c2"], Date(timeIntervalSince1970: 1_800_000_200))
+    }
 }

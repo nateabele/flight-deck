@@ -144,6 +144,39 @@ final class SearchCandidatesTests: XCTestCase {
         XCTAssertEqual(candidates.first { $0.kind == .project }?.lastActivity, now)
     }
 
+    /// The regression: a tab on a second account (or any non-claude agent) has no transcript
+    /// under `~/.claude/projects`, so the stat found nothing and ⌘K dated it to year 1. The
+    /// index knows where every transcript lives, so its answer wins over the stat.
+    func testAnOpenTabsRecencyComesFromTheIndexWhenItKnowsTheConversation() {
+        let session = Session(title: "elsewhere", workingDirectory: "/w/fd")
+        let conversation = session.pinnedConversationID.uuidString.lowercased()
+        let stamp = now.addingTimeInterval(-60)
+
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd", sessions: [session])],
+            conversations: [:],
+            activity: [conversation: stamp],
+            modified: { _ in .distantPast }
+        )
+
+        XCTAssertEqual(candidates.first { $0.kind == .session(session.id) }?.lastActivity, stamp)
+        XCTAssertEqual(candidates.first { $0.kind == .project }?.lastActivity, stamp)
+    }
+
+    /// A past conversation is dated by the index too, rather than left at `.distantPast`.
+    func testAPastConversationsRecencyComesFromTheIndex() {
+        let stamp = now.addingTimeInterval(-86_400)
+
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd")],
+            conversations: ["c1": IndexedConversation(name: "mobile-ui", projectPath: "/w/fd", agent: "codex")],
+            activity: ["c1": stamp],
+            modified: { _ in self.now }
+        )
+
+        XCTAssertEqual(candidates.first { $0.kind == .conversation("c1") }?.lastActivity, stamp)
+    }
+
     // MARK: Cloud sessions
 
     private func cloud(

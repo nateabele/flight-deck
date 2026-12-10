@@ -132,6 +132,12 @@ protocol SearchIndex: AnyObject {
     /// `finishCloudListing` removes them.
     func prune(keepingSources: Set<URL>, projects: Set<String>) throws
 
+    /// Conversation id → when it last said something: its newest indexed message, whichever
+    /// account home or agent wrote it. ⌘K dates its rows with this, because a stat of a guessed
+    /// path cannot know a tab's account or agent, and a file's mtime moves whenever a resumed
+    /// tab appends bookkeeping. A conversation with no dated message is absent.
+    func conversationActivity() throws -> [String: Date]
+
     /// Shown in a name-match row when known. Cheap enough to call per visible row.
     func messageCount(forConversation id: String) throws -> Int
 
@@ -219,4 +225,5 @@ extension SearchIndex {
     func currentTranscript(forConversation id: String) throws -> IndexedTranscript? { nil }
     func recordMove(_ move: TranscriptMove, files: [MovedTranscript]) throws {}
     func moves(forConversation id: String) throws -> [TranscriptMove] { [] }
+    func conversationActivity() throws -> [String: Date] { [:] }
 }

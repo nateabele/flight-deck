@@ -470,6 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             conversations: (try? searchIndex?.conversationNames()) ?? [:],
             cloud: (try? searchIndex?.cloudSessions()) ?? [],
             listedOwners: store.cloudOwnersListed,
+            activity: (try? searchIndex?.conversationActivity()) ?? [:],
             modified: { url in
                 (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
                     .contentModificationDate ?? .distantPast

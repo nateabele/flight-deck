@@ -342,11 +342,15 @@ final class FleetService: ObservableObject {
         // `conversationNames()` lists cloud sessions too; they come from `cloud` instead, with
         // their flags, so they are dropped from the local half here exactly as on the desk.
         let cloudIDs = Set(cloud.map(\.summary.id.rawValue))
+        // Dates every local conversation and tab, from wherever its transcript actually lives
+        // — see `SearchIndex.conversationActivity()`. The phone reads a local conversation's
+        // `updatedAt` as its recency exactly as it does a cloud one's.
+        let activity = (try? index.conversationActivity()) ?? [:]
         let local = known
             .filter { !cloudIDs.contains($0.key) && open.contains($0.value.projectPath) }
             .map { WireConversation(
                 id: $0.key, name: $0.value.name, projectPath: $0.value.projectPath,
-                agent: $0.value.agent
+                agent: $0.value.agent, updatedAt: activity[$0.key]
             ) }
         let sessionConversations = Self.sessionConversations(store.repos.flatMap(\.sessions))
         // The same visibility the desk judges by: a tab pinned to the linked conversation, or
@@ -365,7 +369,10 @@ final class FleetService: ObservableObject {
             ) }
         let conversations = (local + remote).sorted { $0.id < $1.id }
         let sessionActivity = Dictionary(
-            store.repos.flatMap(\.sessions).map { ($0.id.uuidString, transcriptModified($0)) },
+            store.repos.flatMap(\.sessions).map { session in
+                let conversation = session.pinnedConversationID.uuidString.lowercased()
+                return (session.id.uuidString, activity[conversation] ?? transcriptModified(session))
+            },
             uniquingKeysWith: { first, _ in first }
         )
         return WireConversationCatalogue(
