@@ -22,7 +22,8 @@ enum IntakeGroupStyle {
 
     static func layout(_ project: WireProject, intakeRows: [WireIntakeSummary]) -> Layout {
         guard !project.isCollapsed else { return Layout() }
-        let owner = IntakeSessionGrouping.intakeBySession(project.swarms ?? project.swarm.map { [$0] } ?? [])
+        let owner = IntakeSessionGrouping.intakeBySession(project.swarms ?? project.swarm.map { [$0] } ?? [],
+                                                          intakes: project.intakes ?? [])
         let result = IntakeSessionGrouping.group(sessions: project.sessions.map(\.id), intakes: intakeRows.map(\.id),
                                                  intakeOf: { owner[$0] })
         let byID = Dictionary(project.sessions.map { ($0.id, $0) }) { first, _ in first }

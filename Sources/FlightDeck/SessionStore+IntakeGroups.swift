@@ -18,19 +18,23 @@ extension SessionStore {
     }
 
     /// The project's intake groups in the order they draw: newest intake first, as the Intakes list
-    /// orders them. Empty when Flight Control has no swarm here, without building any service.
+    /// orders them. A tab's own stamp (`Session.intake`) decides first, so a done agent and a
+    /// stopped swarm's agents stay under their intake; a live swarm's agent not stamped yet is
+    /// grouped by its swarm. Empty, without building any service, when neither names an intake.
     func intakeGroups(for repo: Repo) -> [IntakeSessionGrouping.Group] {
         if let override = intakeGroupsOverride { return override(repo) }
-        guard !repo.sessions.isEmpty, let swarms = swarmServiceIfBuilt else { return [] }
-        // Newest first, so an agent named by two swarms belongs to the newer one.
-        let records = swarms.liveRecords(forProject: repo.url.standardizedFileURL.path).reversed()
+        guard !repo.sessions.isEmpty else { return [] }
         var owner: [UUID: UUID] = [:]
-        for record in records {
-            guard let intake = record.intake else { continue }
-            for agent in record.agents where agent.state != .done && owner[agent.session] == nil {
-                owner[agent.session] = intake
+        if let swarms = swarmServiceIfBuilt {
+            // Newest first, so an agent named by two swarms belongs to the newer one.
+            for record in swarms.liveRecords(forProject: repo.url.standardizedFileURL.path).reversed() {
+                guard let intake = record.intake else { continue }
+                for agent in record.agents where agent.state != .done && owner[agent.session] == nil {
+                    owner[agent.session] = intake
+                }
             }
         }
+        for session in repo.sessions { if let intake = session.intake { owner[session.id] = intake } }
         guard !owner.isEmpty else { return [] }
         let intakes = Set(owner.values)
             .compactMap { id in intakeService.intake(id).map { (id: id, created: $0.createdAt) } }
@@ -38,6 +42,56 @@ extension SessionStore {
             .map(\.id)
         return IntakeSessionGrouping.group(sessions: repo.sessions.map(\.id), intakes: intakes,
                                            intakeOf: { owner[$0] }).groups
+    }
+
+    /// Stamps every open tab that is an agent of an intake's swarm, in any state, with that intake.
+    /// Runs after each swarm change; a tab already stamped keeps its stamp.
+    func stampSessionIntakes() {
+        guard let swarms = swarmServiceIfBuilt else { return }
+        setSessionIntakes(Self.intakeStamps(records: swarms.allRecords, logs: [:], taskIntakes: [:]))
+    }
+
+    /// The one-time pass for tabs from before stamps, or from a swarm whose record a newer one
+    /// replaced: the swarm records, then every swarm log's spawns, claims and reuses — by the log's
+    /// own swarm when its record names an intake, else by the task, through the intakes' releases.
+    func backfillSessionIntakes() {
+        guard let swarms = swarmServiceIfBuilt,
+              repos.contains(where: { $0.sessions.contains { $0.intake == nil } }) else { return }
+        let store = SwarmStore(root: resolvedSwarmsRoot)
+        let files = (try? FileManager.default.contentsOfDirectory(at: store.logDirectory, includingPropertiesForKeys: nil)) ?? []
+        var logs: [UUID: [SwarmLogEntry]] = [:]
+        for file in files where file.pathExtension == "jsonl" {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { continue }
+            logs[id] = store.log(swarm: id)
+        }
+        var taskIntakes: [String: UUID] = [:]
+        for intake in intakeService.intakes {
+            guard let tasks = intake.release?.idMap.values else { continue }
+            for task in tasks { taskIntakes[task] = intake.id }
+        }
+        setSessionIntakes(Self.intakeStamps(records: swarms.allRecords, logs: logs, taskIntakes: taskIntakes))
+    }
+
+    /// Session → intake from swarm records and logs. Pure, for the tests. A record's own agents win
+    /// over a log; a log entry is placed by its swarm's record when that names an intake, else by
+    /// its task's release.
+    static func intakeStamps(records: [SwarmRecord], logs: [UUID: [SwarmLogEntry]],
+                             taskIntakes: [String: UUID]) -> [UUID: UUID] {
+        var stamps: [UUID: UUID] = [:]
+        let byID = Dictionary(records.map { ($0.id, $0) }) { first, _ in first }
+        for (swarm, entries) in logs {
+            let swarmIntake = byID[swarm]?.intake
+            for entry in entries where [.spawn, .claim, .reuse].contains(entry.kind) {
+                guard let session = entry.session, stamps[session] == nil,
+                      let intake = swarmIntake ?? entry.task.flatMap({ taskIntakes[$0] }) else { continue }
+                stamps[session] = intake
+            }
+        }
+        for record in records {
+            guard let intake = record.intake else { continue }
+            for agent in record.agents { stamps[agent.session] = intake }
+        }
+        return stamps
     }
 
     /// The group a session is drawn in, if any.

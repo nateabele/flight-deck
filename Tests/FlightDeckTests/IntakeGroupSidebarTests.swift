@@ -1,4 +1,5 @@
 import FleetKit
+import IntakeKit
 import XCTest
 @testable import FlightDeck
 
@@ -142,5 +143,52 @@ final class IntakeGroupSidebarTests: XCTestCase {
         XCTAssertEqual(SessionStore.loadCollapsedIntakes(defaults), [intake1])
         store.storeCollapsedIntakes([])
         XCTAssertEqual(SessionStore.loadCollapsedIntakes(defaults), [])
+    }
+
+    // MARK: Stamps
+
+    private func agent(_ session: UUID, _ state: SwarmAgentState) -> SwarmAgentRecord {
+        SwarmAgentRecord(session: session, agentName: "A", block: SwarmFixtures.block(), lease: nil, task: "t",
+                         state: state, stateSince: Date())
+    }
+
+    func testEveryAgentOfAnIntakeSwarmIsStampedEvenWhenDoneOrStopped() {
+        let working = UUID(), done = UUID(), ready = UUID()
+        let stopped = SwarmRecord(id: UUID(), project: "/p", cap: 3, poolCaps: [:], filter: .intake(id: intake1, tasks: []),
+                                  state: .stopped, agents: [agent(working, .working), agent(done, .done)], createdAt: Date())
+        let readyTasks = SwarmRecord(id: UUID(), project: "/p", cap: 3, poolCaps: [:], filter: .allReady,
+                                     state: .running, agents: [agent(ready, .working)], createdAt: Date())
+        XCTAssertEqual(SessionStore.intakeStamps(records: [stopped, readyTasks], logs: [:], taskIntakes: [:]),
+                       [working: intake1, done: intake1])
+    }
+
+    /// A swarm whose record a newer one replaced still has its log: its spawns are placed by the
+    /// task each agent claimed, through the intakes' releases.
+    func testALogWithoutARecordIsPlacedByItsTasks() {
+        let orphan = UUID(), other = UUID(), unknown = UUID()
+        let log = [SwarmLogEntry(at: Date(), kind: .launch, detail: "cap 9"),
+                   SwarmLogEntry(at: Date(), kind: .spawn, task: "ar-87h", session: orphan),
+                   SwarmLogEntry(at: Date(), kind: .claim, task: "ar-b6x", session: other),
+                   SwarmLogEntry(at: Date(), kind: .spawn, task: "ar-zzz", session: unknown)]
+        XCTAssertEqual(SessionStore.intakeStamps(records: [], logs: [UUID(): log],
+                                                 taskIntakes: ["ar-87h": intake2, "ar-b6x": intake1]),
+                       [orphan: intake2, other: intake1])
+    }
+
+    func testALogWithARecordUsesTheRecordsIntake() {
+        let swarm = UUID(), session = UUID()
+        let record = SwarmRecord(id: swarm, project: "/p", cap: 3, poolCaps: [:], filter: .intake(id: intake1, tasks: []),
+                                 state: .stopped, agents: [], createdAt: Date())
+        let log = [SwarmLogEntry(at: Date(), kind: .spawn, task: "ar-87h", session: session)]
+        XCTAssertEqual(SessionStore.intakeStamps(records: [record], logs: [swarm: log], taskIntakes: ["ar-87h": intake2]),
+                       [session: intake1])
+    }
+
+    func testAStampNeverOverwritesOne() {
+        let store = SessionStore(provider: nil, persistence: SessionPersistenceTests.FakePersistence())
+        let tab = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
+        store.setSessionIntakes([tab.id: intake1])
+        store.setSessionIntakes([tab.id: intake2])
+        XCTAssertEqual(store.repos.first?.sessions.first?.intake, intake1)
     }
 }

@@ -3046,7 +3046,14 @@ final class SessionStore: ObservableObject {
             let backend = service.backend
             spawner.claim = { task, name in await backend.claim(task.id, actor: name, project: task.project) }
         }
-        swarmChangeForward = service.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        swarmChangeForward = service.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            // On the next turn: `objectWillChange` fires before the change lands.
+            DispatchQueue.main.async { self?.stampSessionIntakes() }
+        }
+        // Tabs from before session stamps (or from a swarm whose record was replaced) learn their
+        // intake from the swarm records and logs, once.
+        DispatchQueue.main.async { [weak self] in self?.backfillSessionIntakes() }
         // The service is lazy and usually built after the graph is installed (first launch,
         // restore, or the sidebar), so the hand-off half of the graph attaches here.
         flightControlGraph?.attach(swarm: service)
@@ -3462,7 +3469,14 @@ final class SessionStore: ObservableObject {
                 next[repo.id] = .some(nil); continue
             }
             let intakes = intakeService.intakes(forProject: repo.url.path)
-            next[repo.id] = IntakeSummaryProjection.summaries(for: intakes, service: intakeService)
+            // The tabs each intake's stamp groups under it, so the phone groups what the sidebar does.
+            var stamped: [UUID: [UUID]] = [:]
+            for session in repo.sessions { if let intake = session.intake { stamped[intake, default: []].append(session.id) } }
+            next[repo.id] = IntakeSummaryProjection.summaries(for: intakes, service: intakeService).map {
+                var summary = $0
+                summary.sessions = stamped[$0.id]
+                return summary
+            }
         }
         let events = IntakeSummaryProjection.changes(from: intakeSummaries, to: next)
         intakeSummaries = next
@@ -5691,6 +5705,7 @@ final class SessionStore: ObservableObject {
                 cloudSessionID: entry.cloudSessionID.map(CloudSessionID.init(rawValue:))
             )
             session.launchOverrides = entry.launchOverrides
+            session.intake = entry.intake
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6429,7 +6444,8 @@ final class SessionStore: ObservableObject {
                     transcriptPath: $0.transcriptPath,
                     flywheelAgentName: $0.flywheelIdentity?.agentName,
                     cloudSessionID: $0.cloudSessionID?.rawValue,
-                    launchOverrides: $0.launchOverrides
+                    launchOverrides: $0.launchOverrides,
+                    intake: $0.intake
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -8193,6 +8209,25 @@ final class SessionStore: ObservableObject {
         // reason to the user itself and does not return it.
         let session = newSession(in: url, selecting: false, transcriptDirectory: transcriptDirectory)
         return sessionExists(session.id) ? .success(session.id) : .failure(NewTabRefusal(error: nil))
+    }
+
+    /// Stamps open tabs with their intake (`Session.intake`), never overwriting one. The one writer
+    /// of the field; `SessionStore+IntakeGroups` decides which tabs and intakes.
+    func setSessionIntakes(_ stamps: [UUID: UUID]) {
+        guard !stamps.isEmpty else { return }
+        var updated = repos
+        var changed = false
+        for r in updated.indices {
+            for s in updated[r].sessions.indices {
+                let id = updated[r].sessions[s].id
+                guard updated[r].sessions[s].intake == nil, let intake = stamps[id] else { continue }
+                updated[r].sessions[s].intake = intake
+                changed = true
+            }
+        }
+        guard changed else { return }
+        repos = updated
+        persist()
     }
 
     /// The one writer of `collapsedIntakes`; `SessionStore+IntakeGroups` decides when.

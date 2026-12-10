@@ -58,6 +58,11 @@ struct Session: Identifiable, Equatable {
     /// relaunch of the tab — a reopen, an app restart, a resume after its agent exited — starts
     /// it on the same model. Persisted via `SessionSnapshot.Entry.launchOverrides`.
     var launchOverrides: LaunchOverrides?
+    /// The Flight Control intake this tab works for: set once it is seen as an agent of that
+    /// intake's swarm (`SessionStore.stampSessionIntakes`), and kept after the agent is done or the
+    /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
+    /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
+    var intake: UUID?
 
     init(
         id: UUID = UUID(),

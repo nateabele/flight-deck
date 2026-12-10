@@ -41,4 +41,22 @@ final class IntakeSessionGroupingTests: XCTestCase {
         s.execution = "blocked"
         XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "hand.raised.fill", tone: .attention))
     }
+
+    func testTheMacsStampsWinOverTheLiveSwarm() {
+        var summary = WireIntakeSummary(id: intake2, title: "t", state: "released", needsAttention: false, createdAt: Date())
+        summary.sessions = [a, c]
+        let live = WireSwarm(state: "running", summary: "", banner: nil,
+                             agents: [WireSwarmAgent(session: b, task: nil, kind: "k", model: "m", accountName: nil,
+                                                     state: "working", marker: nil, contested: false, handoffPending: false),
+                                      WireSwarmAgent(session: c, task: nil, kind: "k", model: "m", accountName: nil,
+                                                     state: "working", marker: nil, contested: false, handoffPending: false)],
+                             meters: [], waiting: 0, id: UUID(), intake: intake1)
+        XCTAssertEqual(IntakeSessionGrouping.intakeBySession([live], intakes: [summary]), [a: intake2, b: intake1, c: intake2])
+    }
+
+    func testAnOlderMacsSummaryWithoutSessionsStillDecodes() throws {
+        let summary = WireIntakeSummary(id: intake1, title: "t", state: "released", needsAttention: false, createdAt: Date())
+        let decoded = try JSONDecoder().decode(WireIntakeSummary.self, from: JSONEncoder().encode(summary))
+        XCTAssertNil(decoded.sessions)
+    }
 }

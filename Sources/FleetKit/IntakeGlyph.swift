@@ -79,6 +79,16 @@ public enum IntakeSessionGrouping {
         return (groups, loose)
     }
 
+    /// Session → intake: the Mac's stamps (`WireIntakeSummary.sessions`) first, then the live
+    /// swarms' agents for a tab not stamped yet (or from a Mac that sends no stamps).
+    public static func intakeBySession(_ swarms: [WireSwarm], intakes: [WireIntakeSummary]) -> [UUID: UUID] {
+        var map = intakeBySession(swarms)
+        for intake in intakes {
+            for session in intake.sessions ?? [] { map[session] = intake.id }
+        }
+        return map
+    }
+
     /// Session → intake, from a project's swarms. The first swarm naming a session wins, so a
     /// caller passes its swarms newest first when an agent could appear in two.
     public static func intakeBySession(_ swarms: [WireSwarm]) -> [UUID: UUID] {
