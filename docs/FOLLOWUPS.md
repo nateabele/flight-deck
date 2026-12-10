@@ -5,6 +5,27 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone voice mode: sentences, Clear, composer, misheard words (2026-12-09)
+
+`c1f777c43` keeps every sentence of a listen, adds Clear to the voice bar and hides the composer
+while voice mode is on. `c7277106f` tells the agent a spoken turn may hold misheard words. Left:
+
+- **Not confirmed on the phone.** Mobile3 (iOS 18.3.1) has the build, but it was locked, so the
+  app was not relaunched. Speak three sentences with pauses and check that all three are sent.
+- **The fix assumes how the iOS 18 recognizer marks a pause.** `SFSpeechListener` takes a result
+  with `speechRecognitionMetadata` as a segment end, and strips the earlier text if a later result
+  repeats it. If the phone does neither, a short partial that starts on a new word is the only
+  fallback (`SpeechTranscript.startedOver`). Read the phone log if sentences still go missing.
+- **A recognition task that ends is replaced, up to 3 times in a row with nothing heard.** After
+  that the mic stays open but hears nothing until the next tap. Not seen on a device yet.
+- **The full unit gate did not run.** The UI-test Mac (100.99.221.108) was offline. The logic lane
+  passed (2,752), as did the 152 phone tests for voice and the timeline and `VoiceTurnHookTests`.
+- **hostd is rebuilt and passed `INSTALL PASS`, but it is not published.** The FleetKit changes
+  from the parallel-intakes merge were not in the build from 2026-12-08. The build still names
+  `hostd-v0.3.4`, which was published 2026-11-10, so the installed app's installer digest no longer
+  matches that release's assets. Bump the version or replace the assets, by hand
+  (docs/HANDOFF.md, "Releasing the Linux host").
+
 ## Status files left under a recycled pid (2026-12-08)
 
 `2898117a0` stopped a leaked `sessions/<pid>.json` from hiding a live agent. Left:
