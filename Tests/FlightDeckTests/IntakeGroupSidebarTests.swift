@@ -191,4 +191,28 @@ final class IntakeGroupSidebarTests: XCTestCase {
         store.setSessionIntakes([tab.id: intake2])
         XCTAssertEqual(store.repos.first?.sessions.first?.intake, intake1)
     }
+
+    // MARK: The Intakes list's selection
+
+    func testTheSelectionMovesToTheIntakesRowWhenItHasOne() {
+        XCTAssertEqual(SessionStore.selectedIntakeRow(projectCollapsed: false, rows: [intake1, intake2],
+                                                      listSelection: intake2), intake2)
+    }
+
+    func testTheHeaderKeepsTheSelectionWhenTheIntakeHasNoRow() {
+        // No sessions here, so no row: nothing selected, the project's header is.
+        XCTAssertNil(SessionStore.selectedIntakeRow(projectCollapsed: false, rows: [intake1], listSelection: intake2))
+        XCTAssertNil(SessionStore.selectedIntakeRow(projectCollapsed: false, rows: [intake1], listSelection: nil))
+        // A collapsed project draws no intake rows.
+        XCTAssertNil(SessionStore.selectedIntakeRow(projectCollapsed: true, rows: [intake1], listSelection: intake1))
+    }
+
+    func testWithNoIntakeGroupsNothingMovesOffTheHeader() {
+        let store = SessionStore(provider: nil, persistence: SessionPersistenceTests.FakePersistence())
+        store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
+        let repo = try! XCTUnwrap(store.repos.first)
+        store.selectProject(repo.id)
+        XCTAssertNil(store.selectedIntakeRow(in: repo))
+        XCTAssertNil(store.selectedIntakeRow())
+    }
 }

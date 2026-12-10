@@ -35,9 +35,12 @@ struct IntakeGroupRow: View {
         return sessions.contains(selectedSession)
     }
 
+    /// Selected two ways: it stands in for a selected session it hides, or its project's view has
+    /// this intake selected in the Intakes list (`SessionStore.selectedIntakeRow(in:)`).
     private var isSelected: Bool {
         Self.standsInForSelection(isCollapsed: isCollapsed, sessions: sessions,
                                   selectedSession: store.selectedSessionID, selectedProject: store.selectedProjectID)
+            || store.selectedIntakeRow(in: repo) == intake
     }
 
     var body: some View {

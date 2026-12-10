@@ -48,6 +48,13 @@ final class IntakeGroupSidebarRenderTests: XCTestCase {
         try render(SessionSidebar(store: store), appearance: .darkAqua, to: out.appendingPathComponent("sidebar-one-closed.png"))
         store.selectedSessionID = ids[3]
         try render(SessionSidebar(store: store), appearance: .aqua, to: out.appendingPathComponent("sidebar-light-selection-in-closed.png"))
+        // The project's view is up with an intake selected: its row draws the selection, not the header.
+        let repo = try XCTUnwrap(store.repos.first)
+        store.selectProject(repo.id)
+        store.intakeListSelectionOverrides = [repo.id: executing]
+        try render(SessionSidebar(store: store), appearance: .darkAqua, to: out.appendingPathComponent("sidebar-intake-selected.png"))
+        store.intakeListSelectionOverrides = [repo.id: UUID()]
+        try render(SessionSidebar(store: store), appearance: .darkAqua, to: out.appendingPathComponent("sidebar-intake-without-row.png"))
     }
 
     private func render(_ view: some View, appearance: NSAppearance.Name, to url: URL) throws {

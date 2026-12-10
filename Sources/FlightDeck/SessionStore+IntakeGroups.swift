@@ -119,10 +119,40 @@ extension SessionStore {
     /// sidebar's (a session in a group was selected), not whether anything changed.
     @discardableResult
     func setSelectedIntakeCollapsed(_ collapsed: Bool) -> Bool {
+        if let selected = selectedIntakeRow() {
+            setIntakeCollapsed(collapsed, intake: selected)
+            return true
+        }
         guard selectedProjectID == nil, let session = selectedSessionID,
               let (_, group) = intakeGroup(containing: session) else { return false }
         setIntakeCollapsed(collapsed, intake: group.intake)
         return true
+    }
+
+    /// The intake whose sidebar row draws as selected in place of its project's header: the
+    /// project's view is up, its Intakes list has that intake selected, and the intake has a row
+    /// (it has sessions here and the project is open). Nil otherwise, and the header stays
+    /// selected — an intake with no row has nowhere else to show it.
+    func selectedIntakeRow(in repo: Repo) -> UUID? {
+        guard selectedProjectID == repo.id else { return nil }
+        let groups = intakeGroups(for: repo)
+        guard !groups.isEmpty else { return nil }
+        return Self.selectedIntakeRow(
+            projectCollapsed: repo.isCollapsed, rows: groups.map(\.intake),
+            listSelection: intakeListSelectionOverrides.map { $0[repo.id] }
+                ?? intakeService.selectedIntake[IntakeService.projectKey(repo.url.path)])
+    }
+
+    /// The selected project's `selectedIntakeRow(in:)`, if a project is selected.
+    func selectedIntakeRow() -> UUID? {
+        guard let id = selectedProjectID, let repo = repos.first(where: { $0.id == id }) else { return nil }
+        return selectedIntakeRow(in: repo)
+    }
+
+    /// Pure, for the tests: the Intakes list's selection when it has a visible row.
+    static func selectedIntakeRow(projectCollapsed: Bool, rows: [UUID], listSelection: UUID?) -> UUID? {
+        guard !projectCollapsed, let listSelection, rows.contains(listSelection) else { return nil }
+        return listSelection
     }
 
     /// A closed intake row stands in for its sessions the way a closed project's header does: the

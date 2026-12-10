@@ -71,6 +71,9 @@ final class SessionStore: ObservableObject {
     /// (`IntakeGroupSidebarRenderTests`). Production never sets them.
     var intakeGroupsOverride: ((Repo) -> [IntakeSessionGrouping.Group])?
     var intakeSummaryOverrides: [UUID: WireIntakeSummary] = [:]
+    /// The Intakes list's selection per project, in place of `IntakeService.selectedIntake` (which
+    /// writes the user's defaults).
+    var intakeListSelectionOverrides: [Repo.ID: UUID]?
 
     /// When each tab last changed activity. Beside `statuses`, not inside `SessionStatus`: that
     /// type is compared for equality in `commitStatuses`' change diff and across the suite, and a
@@ -6615,6 +6618,8 @@ final class SessionStore: ObservableObject {
         // direction re-selects that same header and opens its project view. That is intended,
         // not a wrap-in-place bug: the hidden session has no row of its own, so stepping onto
         // the header standing in for it is the only visible move left.
+        // The project's view is up with an intake selected that has a row: the cycle starts there.
+        let selectedIntakeRowID = selectedIntakeRow()
         let collapsedIntakeHome: UUID? = {
             guard selectedProjectID == nil, collapsedHomeID == nil, let sid = selectedSessionID,
                   let group = intakeGroup(containing: sid)?.group, collapsedIntakes.contains(group.intake)
@@ -6623,9 +6628,9 @@ final class SessionStore: ObservableObject {
         }()
         let index = stops.firstIndex { row in
             switch row {
-            case .project(let id): return selectedProjectID == id || collapsedHomeID == id
+            case .project(let id): return (selectedProjectID == id && selectedIntakeRowID == nil) || collapsedHomeID == id
             case .session(let id, _): return selectedProjectID == nil && selectedSessionID == id
-            case .intake(let id, _): return collapsedIntakeHome == id
+            case .intake(let id, _): return collapsedIntakeHome == id || selectedIntakeRowID == id
             case .empty: return false
             }
         }
@@ -8253,6 +8258,8 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func setSelectedProjectCollapsed(_ isCollapsed: Bool) -> Bool {
         guard let id = selectedProjectID, repos.contains(where: { $0.id == id }) else { return false }
+        // The selection is on an intake's row, not the header: its arrows open and close the intake.
+        guard selectedIntakeRow() == nil else { return false }
         setCollapsed(isCollapsed, forProjectAt: id)
         return true
     }
