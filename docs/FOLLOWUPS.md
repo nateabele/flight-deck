@@ -20,6 +20,10 @@ instead of expiring ("Give me a network url", tab 1A8A371D). Left:
 - **The re-attach is lazy.** It runs in `injector(for:)`, so a detached tab shows a frozen screen
   on the Mac until something types into it. Not checked: whether every other screen reader (dialog
   detection for the phone, for example) goes through `injector(for:)`.
+- **libghostty never reported the dead children.** About 138 surfaces lost their `fd-abduco -a`
+  child, but no close reached Flight Deck and nothing was logged, so the tabs stayed open on dead
+  terminals. Flight Deck never calls `ghostty_surface_process_exited`. Find out why the exit was
+  not reported, and react to it.
 
 ## ⌘K dates: what is left (2026-12-10)
 
