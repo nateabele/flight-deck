@@ -5,6 +5,22 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Lost phone message to a detached tab: what is left (2026-12-12)
+
+`d896ab134` re-attaches a tab whose fd-abduco client is gone, so a phone prompt to it is typed
+instead of expiring ("Give me a network url", tab 1A8A371D). Left:
+
+- **One lost message started two investigating agents.** The phone reported the same token twice,
+  `neverDelivered` at 18:46 and `failed` at 19:01. `LostMessageService.decide` keys its cooldown on
+  session and stage, so a later stage of the same message dispatches again. Key it on the report's
+  `messageToken` as well.
+- **Why every attach client died at 10:09:01 is not known.** Chrome and Cursor helpers died in the
+  same second, so the cause is probably outside Flight Deck. If it happens again, every tab detaches
+  again; the fix recovers from that but does not prevent it.
+- **The re-attach is lazy.** It runs in `injector(for:)`, so a detached tab shows a frozen screen
+  on the Mac until something types into it. Not checked: whether every other screen reader (dialog
+  detection for the phone, for example) goes through `injector(for:)`.
+
 ## ⌘K dates: what is left (2026-12-10)
 
 `966c8c64d` dates every ⌘K row by its conversation's newest message, read from the index, instead
