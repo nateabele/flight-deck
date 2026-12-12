@@ -21,6 +21,19 @@ protocol DaemonControlling {
     /// semantics.
     func isLive(socketPath: String) -> Bool
 
+    /// Whether any client is attached to the session's daemon right now, or nil when that
+    /// cannot be told (no socket file, or one this build cannot read).
+    ///
+    /// fd-abduco keeps the answer on its socket's mode: the owner-execute bit is set while a
+    /// client is attached and cleared when the last one leaves (`server_mark_socket_exec` in
+    /// `vendor/fd-abduco/server.c`). It is a `stat`, not a connection, so asking does not
+    /// itself attach a client the way `isLive` briefly does. Ask this BEFORE `isLive`: that
+    /// probe's own connection sets the bit until the daemon notices it has gone.
+    ///
+    /// `SessionStore` asks it to find a tab whose surface lost its attach client (see
+    /// `SessionStore.reattachIfDetached`).
+    func hasAttachedClient(_ id: UUID) -> Bool?
+
     /// The daemon's own pid, from its pidfile — but only if that pid is still alive. `nil`
     /// covers both "never ran" and "pidfile is stale", so a caller never has to `kill(pid, 0)`
     /// this a second time itself.
@@ -67,6 +80,11 @@ protocol DaemonControlling {
     func cont(_ id: UUID)
 }
 
+extension DaemonControlling {
+    /// "Cannot tell", so a fake that does not model attachment never looks detached.
+    func hasAttachedClient(_ id: UUID) -> Bool? { nil }
+}
+
 /// The real `DaemonControlling`, talking to `fd-abduco` over its `AF_UNIX` control socket and
 /// its `<socket>.pid` sidecar (see Phase 1's `server_write_pidfile`/`server_remove_pidfile` in
 /// `vendor/fd-abduco/server.c`).
@@ -110,6 +128,13 @@ struct PosixDaemonControl: DaemonControlling {
 
     func isLive(_ id: UUID) -> Bool {
         isLive(socketPath: daemon.socketPath(for: id))
+    }
+
+    func hasAttachedClient(_ id: UUID) -> Bool? {
+        var info = stat()
+        guard stat(daemon.socketPath(for: id), &info) == 0,
+              info.st_mode & S_IFMT == S_IFSOCK else { return nil }
+        return info.st_mode & S_IXUSR != 0
     }
 
     func isLive(socketPath path: String) -> Bool {

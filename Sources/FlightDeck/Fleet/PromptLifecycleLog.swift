@@ -150,7 +150,8 @@ struct PromptLifecycleRecord: Equatable {
         case aborted(code: String?, sent: Bool, probe: AbortProbe)
         /// Observability for the phone-prompt *typing* path (the submitPrompt→inject funnel),
         /// which previously logged nothing. `composer` classifies what `readViewport()` returned:
-        /// `noInjector` / `viewportNil` / `viewportEmpty` / `boxEmpty(vp=N)` / `boxNonEmpty(vp=N)`.
+        /// `noInjector` / `detached` (its surface lost its daemon client and is being rebuilt) /
+        /// `viewportNil` / `viewportEmpty` / `boxEmpty(vp=N)` / `boxNonEmpty(vp=N)`.
         case typing(stage: String, activity: String?, selected: Bool, injector: Bool, composer: String)
     }
 

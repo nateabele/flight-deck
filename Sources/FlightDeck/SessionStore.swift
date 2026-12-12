@@ -3696,6 +3696,7 @@ final class SessionStore: ObservableObject {
         // Queued whether or not the surface comes up: it only ever types into a live composer,
         // and otherwise expires unsent.
         if teleport != nil { queueTeleportRename(id) }
+        surfaceBuiltAt[id] = now()
         guard let surface = processRegistry.record(for: id, around: { provider?.makeSurface(config) })
         else { return nil }
         surfaces[id] = surface
@@ -5544,6 +5545,7 @@ final class SessionStore: ObservableObject {
         // Wrapped so the registry can identify the shell libghostty forks for this surface;
         // libghostty exposes no pid of its own. The identification finishes asynchronously,
         // after `makeSurface` returns — see `SurfaceProcessRegistry`.
+        surfaceBuiltAt[session.id] = now()
         let created = processRegistry.record(for: session.id) { provider?.makeSurface(config) }
         if let surface = created {
             surfaces[session.id] = surface
@@ -6712,6 +6714,8 @@ final class SessionStore: ObservableObject {
             surface.removeFromSuperview()
             parkedSurfaces[id] = surface
         }
+        surfaceBuiltAt[id] = nil
+        reattachingSurfaces.remove(id)
         // Read, don't remove: the record has to survive until `reapSession` below has
         // actually confirmed the process is gone. See `reapSession`'s doc comment for why
         // forgetting it here — before the reap has even started — is the bug.
@@ -8959,7 +8963,9 @@ final class SessionStore: ObservableObject {
         // would be RUN rather than read", which was simply wrong — Claude Code writes it for
         // `idle && hasBackgroundTasks`, so it meant the turn had *finished*. Background work
         // is a decoration now and is deliberately not consulted.
-        guard status(for: id)?.activity != nil, injector(for: id) != nil
+        // `reattaching: false`: a tab whose surface lost its client is queued for, not refused;
+        // the flush below rebuilds the surface and types once it has attached.
+        guard status(for: id)?.activity != nil, injector(for: id, reattaching: false) != nil
         else { return .notRunning }
 
         remember(token, for: id)
@@ -9003,7 +9009,9 @@ final class SessionStore: ObservableObject {
     /// Classifies what the tab's live surface reads as, for the typing-path instrumentation.
     /// A pure read (no fleet-state mutation), same contract as `viewport(of:)`.
     func promptTypingComposerState(for id: UUID) -> String {
-        guard let inj = injector(for: id) else { return "noInjector" }
+        guard let inj = injector(for: id) else {
+            return reattachingSurfaces.contains(id) ? "detached" : "noInjector"
+        }
         guard let vp = inj.readViewport() else { return "viewportNil" }
         if vp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "viewportEmpty" }
         let empty = session(for: id)?.agent.textChannel?.isComposerEmpty(inj) ?? false
@@ -13103,14 +13111,74 @@ final class SessionStore: ObservableObject {
             tree, blocked: openPromptAgents[id], call: openPromptCalls[id])
     }
 
-    private func injector(for id: UUID) -> TextInjecting? {
+    /// `reattaching: false` only asks whether the tab has a surface at all, as `submitPrompt`
+    /// does before it queues: a detached surface is a reason to wait, not to refuse.
+    private func injector(for id: UUID, reattaching: Bool = true) -> TextInjecting? {
         wakeIfAsleep(id)   // rebuilds the surface (+ SIGCONT) if this session was asleep
         // Mid-rollover the agent on screen (if any) is the one being replaced: anything typed
         // now would land in a process about to be killed. nil defers every caller to a later
         // tick, which finds the resumed agent.
         guard moving[id] == nil else { return nil }
+        // A surface with no client behind it shows a frozen screen and swallows what is typed.
+        // nil defers every caller until the rebuilt one has attached.
+        if reattaching, reattachIfDetached(id) { return nil }
         return injectorOverride ?? surfaces[id]
     }
+
+    /// How long a surface is given to attach to its daemon before a missing client means it
+    /// is detached. A new surface's client connects within milliseconds; this is slack.
+    static let detachedSurfaceGrace: TimeInterval = 5
+
+    /// When each tab's current surface was built (or a build was tried). See
+    /// `reattachIfDetached`.
+    private var surfaceBuiltAt: [UUID: Date] = [:]
+
+    /// Tabs whose surface `reattachIfDetached` rebuilt and whose daemon has not yet shown a
+    /// client attached again.
+    private var reattachingSurfaces: Set<UUID> = []
+
+    /// Rebuilds the surface of a tab whose daemon is live but has no client attached, and says
+    /// whether the tab's surface is detached (true: nothing should be typed into it now).
+    ///
+    /// **Why (2026-12-12).** At 10:09:01 every fd-abduco attach client on the Mac died at once.
+    /// The daemons and their agents kept running and libghostty closed none of the surfaces, so
+    /// every tab stayed open on a terminal with nothing behind it: its screen frozen on its last
+    /// frame, everything typed into it lost. A phone prompt to such a tab was read against the
+    /// frozen screen, refused on every tick for `phonePromptWindow`, and reported
+    /// `neverDelivered`. Nothing on Flight Deck's side noticed; only the daemon knew, and it
+    /// says so on its socket (`DaemonControlling.hasAttachedClient`).
+    ///
+    /// The rebuild is the one the sleep controller's wake does: a new attach surface, whose
+    /// daemon replays the screen. Asked only after `detachedSurfaceGrace` from the surface's
+    /// build, so a surface still connecting is never mistaken for a detached one, and so a
+    /// rebuild that does not attach is retried once per grace rather than on every tick.
+    private func reattachIfDetached(_ id: UUID) -> Bool {
+        guard surfaces[id] != nil || injectorOverride != nil else { return false }
+        // The socket first: `isLive` connects, and its own connection marks a client attached.
+        guard daemonControl.hasAttachedClient(id) == false, daemonControl.isLive(id) else {
+            reattachingSurfaces.remove(id)
+            return false
+        }
+        let t = now()
+        if let built = surfaceBuiltAt[id], t.timeIntervalSince(built) < Self.detachedSurfaceGrace {
+            return reattachingSurfaces.contains(id)
+        }
+        // A terminal needs a drawable, and one built without it is inert. Without one, wait:
+        // the old surface is no better to type into.
+        guard ensureTerminalCreatable() else { return true }
+        Self.surfaceLogger.notice("tab \(id.uuidString, privacy: .public) has no client attached to its live daemon; rebuilding its surface")
+        surfaces[id] = nil
+        _ = processRegistry.forget(id)
+        reattachingSurfaces.insert(id)
+        if makeAttachSurface(id: id) != nil {
+            report(terminalSize, to: id)
+            provider?.tick()
+        }
+        surfaceBuiltAt[id] = t
+        return true
+    }
+
+    private static let surfaceLogger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "surface")
 
     /// Escape into a tab whose agent is mid-turn: both claude's and codex's TUIs stop the turn on
     /// it. Flight Control's hand-off deadline uses it (L3-U §5.1).
