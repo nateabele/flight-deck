@@ -9763,6 +9763,27 @@ final class SessionStore: ObservableObject {
                     settleRetries: 9
                 )
             }
+            // A framed panel (`/chrome` in 2.1.346) has unnumbered rows too, so the same holds:
+            // its own reader carries the cursor and the labels, checked before any key and again
+            // after the arrows. Asked only when the call is the panel's, so a numbered menu on
+            // the same screen keeps the path below.
+            if agent == .claude, let panel = ScreenPromptReader.panel(inViewport: viewport),
+               panel.prompt.callID == call {
+                guard panel.rows.indices.contains(index), panel.rows[index].label == label else {
+                    recordScreenAbort(.screenRowMismatch, focused: panel.focused, viewport: viewport)
+                    return .unreadableScreen
+                }
+                return drive(
+                    from: panel.focused, to: index,
+                    confirm: {
+                        guard let landed = ScreenPromptReader.panel(inViewport: $0) else { return false }
+                        return landed.focused == index && landed.rows.indices.contains(index)
+                            && landed.rows[index].label == label && landed.prompt.callID == call
+                    },
+                    driver: driver, injector: injector, id: id, token: token,
+                    settleRetries: 9
+                )
+            }
             // The client's label against the Mac's own reading of this very screen — the same
             // check `.option` makes against a transcript, with the screen as the copy.
             guard question.options.indices.contains(index),

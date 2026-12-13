@@ -1,0 +1,16 @@
+{
+  "files": [
+    "chrome-panel-menu-346.captured.txt"
+  ],
+  "isVerbatimCapturedOutput": true,
+  "claudeVersion": "2.1.346 (Claude Code)",
+  "capturedOn": "2026-12-13",
+  "method": "A Flight Deck claude tab opened for this probe (`flightdeck new . --agent claude`), with `/chrome` typed by `flightdeck send`. Its abduco session was attached read-only (`fd-abduco -r -a <sock>`) from a 60x181 pty, the tab's own size. The bytes abduco replayed were rendered with the same small VT renderer as chrome-panel-346. This build of Flight Deck read no card from this screen; it is the capture that showed the hint can start with `↑/↓ to navigate`.",
+  "screens": {
+    "chrome-panel-menu-346.captured.txt": "claude's /chrome panel at its top level: the same frame, title, prose and status lines as chrome-panel-346, then FOUR unnumbered action rows (`❯ Choose browser`, `Manage permissions`, `Reconnect extension`, `Turn on by default`) with no heading above them, wrapped prose, and the hint `↑/↓ to navigate · enter to select · esc to close`. The bottom rule carries the tab's name, `Chrome panel probe`."
+  },
+  "sha256": {
+    "chrome-panel-menu-346.captured.txt": "ca24d70b0f0c8c2aa432858def67819fac19b29657ba9ece0bb339abaf946eec"
+  },
+  "sanitized": "Trimmed to the rows from the `❯ /chrome` echo to the bottom rule. The rows above it were claude's launch command line and banner, which name local paths. Trailing spaces on each row were removed. Nothing inside the kept rows was changed."
+}

@@ -240,11 +240,19 @@ struct ClaudeTextChannel: AgentTextChannel {
         ChoiceDialog.hasNumberedRowAtMarker(inViewport: viewport, marker: ChoiceDialog.claudeMarker)
     }
 
-    /// Either recognised dialog shape is enough. The two are independent on purpose: the
-    /// footer is copy claude can reword in any release, the row shape is layout it can restyle,
-    /// and a screen only has to trip one of them to be refused.
+    /// Any recognised dialog shape is enough. They are independent on purpose: the footer is
+    /// copy claude can reword in any release, the row shape is layout it can restyle, and a
+    /// screen only has to trip one of them to be refused.
+    ///
+    /// **The third shape is 2.1.346's framed panel** (`/chrome`, `chrome-panel-346.captured`),
+    /// which has neither: its hint is `↑/↓ to navigate · enter to select · esc to close` and
+    /// its rows are unnumbered. It is matched by `ScreenPromptReader.panel`'s whole reading (the hint with a
+    /// rule under it and no `❯` below, one cursor inside the frame), never by the hint's words
+    /// alone. Those words can appear in scrollback, and a veto that fires on scrollback refuses
+    /// every injection for as long as they stay on screen.
     static func isKnownNonComposer(_ viewport: String) -> Bool {
         viewport.contains(dialogFooterToken) || hasNumberedMarkerRow(viewport)
+            || ScreenPromptReader.panel(inViewport: viewport) != nil
     }
 
     /// Unreadable screen means *no veto*, not a veto — the fail-open direction

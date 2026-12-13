@@ -6,11 +6,15 @@ import Foundation
 /// how a phone is told.
 ///
 /// Pure over a viewport string, so every rule here is testable against a capture
-/// (`Fixtures/Claude/login-*.captured.txt`). Two shapes, tried in this order because they cannot
-/// both be on one screen and the sign-in's is the more specific:
+/// (`Fixtures/Claude/login-*.captured.txt`). These shapes are tried in this order, most specific
+/// first (the folder-trust screen, between the sign-in and the menu, is documented at
+/// `workspaceTrust`):
 ///
 /// - **A sign-in** — the browser-did-not-open screen of claude's OAuth login.
 /// - **A menu** — a numbered select list (`ChoiceDialog.menu`).
+/// - **A panel** — an unnumbered select list in a full-width rule box with an `enter to
+///   select` hint (2.1.346's `/chrome`). Tried after the menu, and it refuses numbered rows, so
+///   no screen the menu reads changes.
 ///
 /// Anything else is `nil`, which is "Waiting for you", unchanged from before this existed.
 /// **Both fail toward nothing**: a screen this cannot read produces no card, never a guess.
@@ -26,7 +30,7 @@ enum ScreenPromptReader {
 
     static func read(inViewport viewport: String) -> OpenPrompt? {
         signIn(inViewport: viewport) ?? workspaceTrust(inViewport: viewport)?.prompt
-            ?? menu(inViewport: viewport)
+            ?? menu(inViewport: viewport) ?? panel(inViewport: viewport)?.prompt
     }
 
     // MARK: Folder trust
@@ -145,6 +149,169 @@ enum ScreenPromptReader {
             callID: ScreenPromptID.menu(prompt: menu.prompt, labels: menu.rows.map(\.label)),
             [question]
         )
+    }
+
+    // MARK: Panel
+
+    /// The key hint a panel draws on its last line, matched as one whole ` · `-separated segment
+    /// of it, lowercased. 2.1.346 draws `↑/↓ to navigate · enter to select · esc to close` on
+    /// `/chrome`'s top level and `enter to select · esc to go back` on its browser picker.
+    static let panelHintSegment = "enter to select"
+
+    /// Whether `line` is a panel's key hint: `·`-separated segments, one of them exactly
+    /// `panelHintSegment`. Whole segments, so prose that mentions the words does not count.
+    static func isPanelHint(_ line: String) -> Bool {
+        line.split(separator: "·").contains {
+            $0.trimmingCharacters(in: .whitespaces).lowercased() == panelHintSegment
+        }
+    }
+
+    /// claude's framed panel, read: an unnumbered select list inside a full-width rule box.
+    struct Panel {
+        /// The panel's first line (`Claude in Chrome`).
+        var title: String
+        /// The rows top to bottom: the text before the first run of two or more spaces is the
+        /// label, and whatever follows is the detail (`Browser 1` / `macOS`).
+        var rows: [PromptQuestion.Option]
+        /// Which of `rows` the cursor is on.
+        var focused: Int
+        var prompt: OpenPrompt
+    }
+
+    /// claude's framed panel (2.1.346's `/chrome`): a rule above and below, a title, prose and
+    /// status lines, then one unnumbered select list with the cursor on a row, and the hint
+    /// `enter to select · esc to go back` (`chrome-panel-346.captured.txt`).
+    ///
+    /// `ChoiceDialog.menu` refuses an unnumbered list by design, because without numbers an
+    /// indented line of prose looks like a row. This reader makes up for having no numbers
+    /// with the panel's frame. Each condition below fails toward no card:
+    ///
+    /// - the key hint (`isPanelHint`) is on screen, and no `❯` line is under it (a composer below the panel would
+    ///   make the panel scrollback);
+    /// - the first non-blank line under the hint is a rule, and there is a rule above it. The
+    ///   panel is what lies between them;
+    /// - exactly one `❯` line inside the panel, and its text is not numbered (a numbered list
+    ///   is `menu`'s, which `read` tries first);
+    /// - the rows are the lines next to the cursor's row whose text starts in the cursor row's
+    ///   text column, and the run has a blank line or a less-indented line on each side.
+    ///   A wrapped row or a stray line makes the run fail, not grow.
+    ///
+    /// The question is the nearest line above the rows when it is a heading, ending in `:`
+    /// (`One browser is connected:`), with the title in the header. Otherwise the line above is
+    /// a status line (`By default:  ◯ off` on the top level) and the title is the question,
+    /// with no header. The id hashes both with the labels, so a
+    /// status line changing (`By default: ◯ off`) does not retire the card, and the cursor moving
+    /// does not either.
+    static func panel(inViewport viewport: String) -> Panel? {
+        let lines = viewport.components(separatedBy: "\n")
+        guard let hint = lines.lastIndex(where: isPanelHint),
+              !lines[(hint + 1)...].contains(where: isMarkerLine),
+              let below = lines[(hint + 1)...].firstIndex(where: { !isBlank($0) }),
+              isRule(lines[below]),
+              let top = lines[..<hint].lastIndex(where: isRule)
+        else { return nil }
+
+        let inside = (top + 1)..<hint
+        let markers = inside.filter { isMarkerLine(lines[$0]) }
+        guard markers.count == 1, let cursor = markers.first,
+              let column = panelRowColumn(lines[cursor])
+        else { return nil }
+
+        func rowText(_ index: Int) -> String? {
+            guard inside.contains(index) else { return nil }
+            let chars = Array(lines[index])
+            if index == cursor { return String(chars[column...]) }
+            guard chars.count > column, chars[..<column].allSatisfy(\.isWhitespace),
+                  !chars[column].isWhitespace else { return nil }
+            return String(chars[column...])
+        }
+        func closesRun(_ index: Int) -> Bool {
+            guard inside.contains(index) else { return true }
+            let line = lines[index]
+            return isBlank(line) || line.prefix(while: \.isWhitespace).count < column
+        }
+
+        var first = cursor
+        while rowText(first - 1) != nil { first -= 1 }
+        var last = cursor
+        while rowText(last + 1) != nil { last += 1 }
+        guard closesRun(first - 1), closesRun(last + 1) else { return nil }
+
+        var rows: [PromptQuestion.Option] = []
+        for index in first...last {
+            guard let text = rowText(index), let row = panelRow(text) else { return nil }
+            rows.append(row)
+        }
+
+        guard let titleLine = inside.first(where: { !isBlank(lines[$0]) }), titleLine < first
+        else { return nil }
+        let title = collapsed(lines[titleLine])
+        var question = title
+        var above = first - 1
+        while above > titleLine, isBlank(lines[above]) { above -= 1 }
+        if above > titleLine, collapsed(lines[above]).hasSuffix(":") {
+            question = collapsed(lines[above])
+        }
+        let header = question == title ? nil : title
+
+        let labels = rows.map(\.label)
+        let open = OpenPrompt.question(
+            callID: ScreenPromptID.menu(prompt: [header, question].compactMap { $0 }.joined(separator: "\n"),
+                                        labels: labels),
+            [PromptQuestion(header: header, question: question, options: rows)]
+        )
+        return Panel(title: title, rows: rows, focused: cursor - first, prompt: open)
+    }
+
+    /// The column a panel's row text starts at, from the cursor's line: past the `❯` and the
+    /// separator after it, which claude draws as U+00A0 on some screens. nil for a numbered
+    /// row (`❯ 1. …`), which is `menu`'s to read.
+    private static func panelRowColumn(_ line: String) -> Int? {
+        let chars = Array(line)
+        guard let marker = chars.firstIndex(of: ChoiceDialog.claudeMarker),
+              chars[..<marker].allSatisfy(\.isWhitespace)
+        else { return nil }
+        var column = marker + 1
+        while column < chars.count, chars[column].isWhitespace { column += 1 }
+        guard column < chars.count else { return nil }
+        let digits = chars[column...].prefix(while: \.isNumber)
+        if !digits.isEmpty, column + digits.count < chars.count, chars[column + digits.count] == "." {
+            return nil
+        }
+        return column
+    }
+
+    /// One row's text split at its first run of two or more spaces into label and detail.
+    private static func panelRow(_ text: String) -> PromptQuestion.Option? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        guard let gap = trimmed.range(of: #"\s{2,}"#, options: .regularExpression) else {
+            return PromptQuestion.Option(label: collapsed(trimmed))
+        }
+        let detail = collapsed(trimmed[gap.upperBound...])
+        return PromptQuestion.Option(label: collapsed(trimmed[..<gap.lowerBound]),
+                                     detail: detail.isEmpty ? nil : detail)
+    }
+
+    private static func isBlank(_ line: String) -> Bool {
+        line.allSatisfy(\.isWhitespace)
+    }
+
+    private static func isMarkerLine(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).first == ChoiceDialog.claudeMarker
+    }
+
+    /// A full-width box edge: a line that starts with at least 20 `─`. Not "nothing but `─`",
+    /// because the panel's bottom edge is the composer's border, and claude draws the session's
+    /// name into its right end (`──── 🤖 <name> ─`).
+    private static func isRule(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).hasPrefix(panelRuleRun)
+    }
+
+    private static let panelRuleRun = String(repeating: "─", count: 20)
+
+    private static func collapsed<S: StringProtocol>(_ text: S) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     // MARK: Sign-in

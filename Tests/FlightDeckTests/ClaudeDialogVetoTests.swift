@@ -22,7 +22,9 @@ final class ClaudeDialogVetoTests: XCTestCase {
     /// Twenty-two of these twenty-five carry `Esc to cancel`. The two review screens,
     /// `question-two-review` and `question-typed-checkbox-review`, do not — their footer is
     /// `❯ 1. Submit answers` / `  2. Cancel`, caught only by the marker-plus-numbered-row rule. See `ClaudeTextChannel.hasNumberedMarkerRow`.
-    /// Nor does `login-method` (claude 2.1.296's `/login` menu): it ends on its last row.
+    /// Nor does `login-method` (claude 2.1.296's `/login` menu): it ends on its last row. Nor does
+    /// `chrome-panel-346` (claude 2.1.346's framed `/chrome` panel), caught by
+    /// `ScreenPromptReader.panel` alone.
     ///
     /// **Internal rather than private** so `ClaudeComposerDetectorTests` can hold the *other*
     /// predicate to the same twenty-five screens — see its `testEveryDialogCaptureIsRefused`. One
@@ -47,6 +49,9 @@ final class ClaudeDialogVetoTests: XCTestCase {
         // claude 2.1.296's usage-limit menu, opened as `/rate-limit-options` —
         // `rate-limit.captured.provenance.json`.
         "rate-limit-options",
+        // claude 2.1.346's framed `/chrome` panel: no `Esc to cancel` and no numbered row, so
+        // caught by the panel reading alone — `chrome-panel-346.captured.provenance.json`.
+        "chrome-panel-346", "chrome-panel-menu-346",
     ]
 
     /// Screens that are neither a dialog the veto must catch nor a composer it must pass: claude's
@@ -119,6 +124,16 @@ final class ClaudeDialogVetoTests: XCTestCase {
                 "\(name) draws no input box — injection here must be refused by the composer gate"
             )
         }
+    }
+
+    /// The panel's hint in SCROLLBACK, above a live composer, must not veto: the veto reads the
+    /// panel's whole frame, and a composer under the hint is the frame failing. Authored: a
+    /// captured composer with the closed panel's last two lines pasted above it.
+    func testAPanelHintLeftInScrollbackDoesNotVeto() throws {
+        let rule = String(repeating: "─", count: 80)
+        let screen = "  enter to select · esc to go back\n" + rule + "\n\n" + (try viewport("idle-empty-box"))
+        XCTAssertNil(ScreenPromptReader.panel(inViewport: screen))
+        XCTAssertFalse(ClaudeTextChannel.isKnownNonComposer(screen))
     }
 
     func testEveryDialogCaptureVetoes() throws {
