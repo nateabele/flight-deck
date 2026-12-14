@@ -5324,3 +5324,22 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
   12 tests fail on master too: `RouteShimShellTests` (5), `IntakeThreadServiceTests` (2, "starts the thread
   runner" sees it started twice) and `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`.
   `NeedProbeRunnerTests`, `PortForwarderTests` and `OpenCodeRuntimeTests` each failed once and passed on a rerun.
+
+## Claude's framed /chrome panel on the phone (2026-12-14)
+- **A panel with no rows gets no card.** The browser picker with no browser connected ("No browsers are
+  connected", hint `esc to go back` only) has nothing to select, so the phone cannot close it, and
+  `flightdeck abort` returns `abort_disabled` on it. It needs a dismiss-only card (Escape) or abort support.
+- **The `Install Chrome extension` state of `/chrome` is not captured.** The two captures are the browser picker
+  (`chrome-panel-346`) and the top level (`chrome-panel-menu-346`).
+- **Escape on a panel is unit-tested only.** `flightdeck answer` refuses `deny` for a question card, so closing a
+  panel was never driven live. No panel card was answered from a physical phone; `flightdeck answer` uses the same
+  route.
+- **The phone's lost-message report came 2h25m late.** `LostMessageDetector` (FleetKit) reported the Anchor
+  Robotics `neverApplied` at 23:36:04Z for a prompt typed at 21:11:04Z. Check whether the detector runs only while
+  the phone app is in the foreground, or whether its `neverApplied` deadline is wrong. Observed by session 915,
+  not investigated.
+- **Release swaps came up suspended twice** on 2026-12-13 (process state `T`); `kill -CONT` fixed each.
+- **Full gate on this Mac before the merge** (m3 still offline): 9232 tests, failing as recorded on master
+  (`RouteShimShellTests` ×9, `IntakeThreadServiceTests` ×2, `ProviderSandboxTests.testOpenCannotLaunchAnApp`,
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`), plus
+  `ProjectViewPlanScrollLiveTests.testTheSameLineAtANewWidth`, which passed alone (6/6): flaky under the sharded load.
