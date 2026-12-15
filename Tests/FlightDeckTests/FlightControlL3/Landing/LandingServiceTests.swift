@@ -121,9 +121,48 @@ final class LandingServiceTests: XCTestCase {
         XCTAssertEqual(r.ran.count, 1)
     }
 
-    func testItLandsOnceTheAgentHasCommittedAnotherFile() async throws {
+    /// Its commit is in our files, so the merge with it is another one and is tested again.
+    func testItLandsAfterTheAgentsCommitWithBothChanges() async throws {
+        let (a, b) = try await r.two(b: ["b1"])
+        let lines = (1...30).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        try await commitOnMain("shared.swift", lines)
+        try await r.lane.git("merge", "-q", "main", in: try r.lane.swarm(b).checkout)
+        _ = try await r.edit("shared.swift", by: a)
+        let theirs = lines.replacingOccurrences(of: "line 30\n", with: "the agent's\n")
+        try r.write(theirs, to: "shared.swift")
+        try await r.finish("b1", in: b, file: "shared", text: lines.replacingOccurrences(of: "line 1\n", with: "the branch's\n"))
+        try await r.passes(until: "it waits for main") { try r.stage(b) == "waitingForMain" }
+        await r.pass()
+        XCTAssertEqual(r.read("shared.swift"), theirs)
+        try await r.lane.git("commit", "-q", "-am", "a1", in: r.project)
+        for _ in 0..<3 { r.lane.rig.now += 121; await r.locks.sweep() }
+        let both = theirs.replacingOccurrences(of: "line 1\n", with: "the branch's\n")
+        try await r.passes(until: "it lands") { r.read("shared.swift") == both }
+        let tip = try await r.tip()
+        XCTAssertEqual(r.ran.count, 2)
+        XCTAssertEqual(r.ran.last, tip)
+    }
+
+    /// Git can stop in the middle of writing main's files. Nothing tells them from an agent's then.
+    func testAPartOfALandingInMainIsToldToThePerson() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.write("from the branch", to: "first.swift", in: try r.lane.swarm(b).checkout)
+        let stuck = r.project + "/first.swift"
+        XCTAssertEqual(chflags(stuck, UInt32(UF_IMMUTABLE)), 0)
+        defer { chflags(stuck, 0) }
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        let line = try XCTUnwrap(try r.line(b))
+        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway. The main checkout has a part of this branch in "), line)
+        XCTAssertTrue(line.contains("b1.swift"), line)
+        XCTAssertEqual(r.alerts.count, 1)
+        XCTAssertEqual(r.messages.count, 0, "no agent is asked to commit it")
+        let merges = try await r.merges()
+        XCTAssertEqual(merges, 0)
+    }
+
+    func testItLandsOnceTheAgentHasPutTheFileBack() async throws {
         let (a, b) = try await r.two()
-        // The agent has the file open, and puts it back as it was.
         _ = try await r.edit("first.swift", by: a)
         try await r.finish("b1", in: b, file: "first", text: "from the branch")
         try await r.passes(until: "it waits for main") { try r.stage(b) == "waitingForMain" }
@@ -459,6 +498,35 @@ final class LandingServiceTests: XCTestCase {
         try await landed(b, "made-1.swift")
     }
 
+    func testTestsThatAreCutOffTwiceStopTheLanding() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate("sleep 60")
+        try await r.finish("b1", in: b)
+        for n in 1...2 {
+            try await r.passes(until: "test \(n) runs") { r.ran.count == n && !r.gates.unfinished(in: r.folder).isEmpty }
+            r.gates.unfinished(in: r.folder).forEach(r.gates.cancel)
+        }
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        XCTAssertEqual(try r.line(b), "Landing stopped: the tests were cut off twice")
+        XCTAssertNil(r.read("b1.swift"))
+        try r.gate("exit 0")
+        _ = await r.request(Op.retry, b)
+        try await landed(b, "b1.swift")
+        XCTAssertEqual(r.ran.count, 3)
+    }
+
+    func testTestsThatNeverEndStopTheLanding() async throws {
+        r.gateLimit = 1
+        r.relaunch(swarms: false)
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate("sleep 60")
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        XCTAssertEqual(try r.line(b), "Landing stopped: the tests took longer than 3 hours")
+        XCTAssertEqual(r.ran.count, 1)
+        XCTAssertNil(r.read("b1.swift"))
+    }
+
     func testTestsThatDidNotRunStopTheLanding() async throws {
         let (_, b) = try await r.two()
         try r.gate("echo 'Flight Deck: the tests did not run, because of a test.'; exit 125")
@@ -781,6 +849,22 @@ final class LandingServiceTests: XCTestCase {
 
         r.lane.readiness = .ready(r.settings)
         _ = await r.request(Op.retry, b)
+        try await landed(b, "b1.swift")
+    }
+
+    /// What is committed on another branch is not on ours, and would never land.
+    func testAFolderOnAnotherBranchStopsTheLanding() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        try await r.lane.git("checkout", "-q", "-b", "aside", in: swarm.checkout)
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "it says so") { try r.view(b)?.needsYou == true }
+        let line = try XCTUnwrap(try r.line(b))
+        XCTAssertTrue(line.contains("aside"), line)
+        XCTAssertEqual(r.ran, [])
+        try await r.lane.git("branch", "-f", swarm.laneRef!.branch, "aside", in: r.project)
+        try await r.lane.git("checkout", "-q", swarm.laneRef!.branch, in: swarm.checkout)
+        if try r.lane.swarm(b).state == .paused { r.lane.service.resume(swarm: swarm.id) } else { _ = await r.request(Op.retry, b) }
         try await landed(b, "b1.swift")
     }
 

@@ -54,6 +54,7 @@ final class LandingServiceRig {
     var root: String { lane.root.path }
     var project: String { lane.project }
     var folder: String { project + ".fc/_landing" }
+    var gateLimit: TimeInterval = 10_800
     var stateRoot: URL { lane.rig.store.root }
 
     init() throws { lane = try LaneRig() }
@@ -98,7 +99,7 @@ final class LandingServiceRig {
             lanes: { [weak service] in service?.lanes(project: $0) ?? [] }, taskClosed: { _, _ in false }, denied: { _, _ in },
             isLanding: { [unowned self] in landing?.usesStack($0) ?? false }),
             store: LockStore(root: rig.store.root), git: checkout, clock: nil, now: { rig.now })
-        gates = GateRunner(root: rig.store.root.appendingPathComponent("gates"), shell: "/bin/sh", killGrace: 1)
+        gates = GateRunner(root: rig.store.root.appendingPathComponent("gates"), shell: "/bin/sh", limit: gateLimit, killGrace: 1)
         let base = ["PATH": environment["PATH"] ?? "/usr/bin:/bin", "HOME": root + "/home", "GIT_CONFIG_NOSYSTEM": "1"]
         landing = LandingService(
             swarms: service,

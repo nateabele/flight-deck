@@ -147,7 +147,11 @@ extension ProjectLandings {
             guard let lane = record.laneRef, inputs.graph(project) != nil, openTasks(record).isEmpty else { continue }
             let standing = await standing(record)
             // It moved on while git was asked.
-            guard standing != .landed, run(for: record) == nil, let now = swarms?.record(id: record.id), now.keepsLane else { continue }
+            guard run(for: record) == nil, let now = swarms?.record(id: record.id), now.keepsLane else { continue }
+            // With nothing new on its branch it is done, unless it stopped itself: the work can be on another
+            // branch of its folder.
+            let stoppedItself = now.state == .paused && now.banner != nil
+            guard standing != .landed || stoppedItself else { continue }
             let line: String
             var needsYou = true
             switch now.state {
