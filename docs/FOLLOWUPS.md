@@ -9,9 +9,11 @@ carried forward on trust.
 
 A report's free text keeps only words Flight Deck knows (ARCHITECTURE.md, "Bug reports"). Left:
 
-- **Ordinary words pass.** A name the app has never seen that is made only of ordinary words ("Blue
-  Harbor", for a client that is no project, account or machine here) stays in an app sentence that
-  quotes it. The vocabulary has about 15,000 words, agents' names such as `Robin` among them.
+- **A sentence the app never wrote is masked.** A tool's message that is not in `KNOWN_ERRORS`
+  (`scripts/bug-report-vocabulary.py`) arrives as `<word> <word> failed: <word>`. Add the ones that
+  turn out to matter there.
+- **A value the app fills in as one ordinary word is masked**, unless it stands after `=`: "released
+  merge:main" arrives as "released <word>:<word>". Log values as `name=value`.
 - **Prose has only the pattern rules.** In the plan, the round notes and a conversation that was
   turned on, the name of a person or a company the app does not know is left as written.
 - **A common project name costs readability.** With a project called `app` or `minutes`, the word is

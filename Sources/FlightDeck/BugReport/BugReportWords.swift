@@ -75,7 +75,7 @@ enum BugReportWords {
     static func namesStay(_ texts: [String]) -> String? {
         guard let last = texts.last else { return nil }
         let list = texts.count == 1 ? last : texts.dropLast().joined(separator: ", ") + " and " + last
-        return "Names or private details inside \(list) may remain, because Flight Deck removes only those it recognizes."
+        return "Names or private details inside \(list), and in your own title and description, may remain, because Flight Deck removes only those it recognizes."
     }
 
     /// A stretch of the text that goes out. `isReplaced` marks what the redactor put in.

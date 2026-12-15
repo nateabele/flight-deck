@@ -61,7 +61,7 @@ final class BugReportFindingsTests: XCTestCase {
         let files = try await files(log: [said])
         for (name, text) in files { assertGone(["harbor", "orchard", "lantern", "meadow", "orange", account], from: text, name) }
         let log = try XCTUnwrap(files["app-log.jsonl"])
-        XCTAssertNotNil(log.range(of: #"account account-\d in pool pool-\d ran on host-\d, not on host-\d, from worktree worktree-\d"#, options: .regularExpression), log)
+        XCTAssertNotNil(log.range(of: #"account-\d in <word> pool-\d <word> on host-\d, not on host-\d, from <word> worktree-\d"#, options: .regularExpression), log)
         XCTAssertTrue(files["hosts.json"]?.contains("host-") == true)
     }
 

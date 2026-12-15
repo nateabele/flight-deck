@@ -12,9 +12,10 @@ import Foundation
 /// Mac needs.
 enum SecretRedaction {
     /// Where a key can start: not inside a word, but right after an escape, as the output of a tool is
-    /// often JSON in a string and there the `n` of `\n` stands before a line's first character.
+    /// often JSON in a string and there the `n` of `\n` stands before a line's first character. And
+    /// right after a colour, whose `[32m` ends in a letter.
     /// Each rule asks for its prefix before this, which is much slower to look for at every character.
-    private static let edge = #"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"#
+    private static let edge = #"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2})|(?<=\[[0-9;]{1,12}m))"#
 
     /// Each pattern with its replacement: a pattern that keeps a prefix (`Bearer `, `password=`)
     /// captures it as group 1 and puts it back, so only the value goes.
@@ -28,10 +29,10 @@ enum SecretRedaction {
         (try! NSRegularExpression(pattern: "(?=gh[pousr]_)" + edge + "gh[pousr]_[A-Za-z0-9]{30,}"), "[redacted]"),
         (try! NSRegularExpression(pattern: "(?=AKIA|ASIA)" + edge + "(?:AKIA|ASIA)[0-9A-Z]{16}"), "[redacted]"),
         // The services whose keys have a prefix of their own: Slack, Google, GitLab, GitHub, npm, xAI,
-        // Stripe, Hugging Face, SendGrid, Shopify, Groq, DigitalOcean, PyPI, Linear.
-        (try! NSRegularExpression(pattern: #"(?=xox|AIza|ya29|glpat|github_|npm_|xai-|[srp]k_|whsec|hf_|SG\.|shp|gsk_|do[opr]_|pypi|lin_)"# + edge + #"(?:xox[abeoprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|ya29\.[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=_-]{16,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9._-]{20,}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|do[opr]_v1_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{16,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,})"#), "[redacted]"),
+        // Stripe, Hugging Face, SendGrid, Shopify, Groq, DigitalOcean, PyPI, Linear, Supabase, Docker, age.
+        (try! NSRegularExpression(pattern: #"(?=xox|AIza|ya29|glpat|github_|npm_|xai-|[srp]k_|whsec|hf_|SG\.|shp|gsk_|do[opr]_|pypi|lin_|sbp_|dckr_|AGE-)"# + edge + #"(?:xox[abeoprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|ya29\.[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=_-]{16,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9._-]{20,}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|do[opr]_v1_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{16,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{16,}|dckr_(?:pat|oat)_[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Za-z0-9]{16,})"#), "[redacted]"),
         (try! NSRegularExpression(pattern: #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)"#), "[redacted]"),
-        (try! NSRegularExpression(pattern: "eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "[redacted]"),
+        (try! NSRegularExpression(pattern: "(?=eyJ)" + edge + "eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "[redacted]"),
         // Before the generic assignment below, whose `secret` would stop short of this key's name.
         (try! NSRegularExpression(pattern: "(?i)(aws_secret_access_key[\"']?\\s*[=:]\\s*[\"']?)[A-Za-z0-9/+=]{40}"), "$1[redacted]"),
         (try! NSRegularExpression(pattern: "(?i)(\\bBearer\\s+)[A-Za-z0-9._~+/=-]+"), "$1[redacted]"),

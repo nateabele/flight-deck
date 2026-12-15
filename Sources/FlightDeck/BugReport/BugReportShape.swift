@@ -23,6 +23,10 @@ indirect enum BugReportShape: Sendable {
     case task, host, account, pool
     /// What the app or a tool wrote, through the vocabulary, cut at the limit.
     case text(Int)
+    /// What an agent or its program printed: the errors in it that are known beforehand, and its length.
+    case error
+    /// The name of a function in a crash, and a line of a report of a hang.
+    case symbol, hang
     /// What a person or a model wrote, and the report is about: its secrets and names taken out, the
     /// words kept. Only for a planning request's notes and the report's own title and description.
     case prose(Int)
@@ -44,7 +48,7 @@ indirect enum BugReportShape: Sendable {
     static let text = BugReportShape.text(4000)
 
     /// Nil when there is nothing of that shape there, and when time is up: the caller drops the file.
-    func cut(_ value: Any?, by redactor: BugReportRedactor, isLate: () -> Bool = { false }) -> Any? {
+    func cut(_ value: Any?, by redactor: BugReportRedactor, isLate: @escaping @Sendable () -> Bool = { false }) -> Any? {
         guard let value, !(value is NSNull), !isLate() else { return nil }
         let string = value as? String
         switch self {
@@ -52,7 +56,7 @@ indirect enum BugReportShape: Sendable {
         case .date:
             guard let string else { return value is NSNumber ? value : nil }
             return string.range(of: #"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d{1,9})?)?( ?[+-]\d\d:?\d\d|Z)?$"#, options: .regularExpression) == nil ? nil : string
-        case .length: return string.map { Self.isLength($0) ? $0 : "<\($0.count) characters>" }
+        case .length: return string.map { Self.isLength($0) ? $0 : Self.length($0) }
         case .count: return (value as? [Any])?.count ?? (value as? [String: Any])?.count ?? (value as? NSNumber)
         case .list(let shape): return (value as? [Any]).map { BugReportRedactor.joined($0).compactMap { shape.cut($0, by: redactor, isLate: isLate) } }
         case .map(let key, let shape):
@@ -81,14 +85,18 @@ indirect enum BugReportShape: Sendable {
         case .host: redactor.host(string)
         case .account: redactor.account(string)
         case .pool: redactor.pool(string)
-        case .text(let limit): redactor.line(string, limit: limit)
+        case .text(let limit): redactor.line(string, limit: limit, isValue: !string.contains(where: \.isWhitespace), isLate: isLate)
+        case .error: redactor.error(string, isLate: isLate)
+        case .symbol: redactor.symbol(string)
+        case .hang: redactor.hang(string)
         case .prose(let limit): Self.clipped(redactor.text(string), limit)
         default: nil
         }
     }
 
     /// A file the person edited passes here a second time.
-    private static func isLength(_ text: String) -> Bool { text.range(of: #"^<\d+ characters>$"#, options: .regularExpression) != nil }
+    static func length(_ text: String) -> String { "<\(text.count) characters>" }
+    static func isLength(_ text: String) -> Bool { text.range(of: #"^<\d+ characters>$"#, options: .regularExpression) != nil }
 
     static func clipped(_ string: String, _ limit: Int) -> String {
         guard string.count > limit, string.range(of: #" <\d+ more characters>$"#, options: .regularExpression) == nil else { return string }
@@ -229,7 +237,7 @@ extension BugReportShape {
     static let seatConfig = all(each(.code, "persona", "effort", "harness", "model"), ["choice": modelChoice, "fallback": modelChoice])
     static let intake = all(
         each(.id, "id"), each(.place, "projectPath"), each(.date, "createdAt"), each(.code, "state", "recommended", "chosenPreset", "estimateBasis"), each(.number, "lastReestimatedWave"),
-        each(.length, "title", "intent", "recommendationReason"), each(.text(20_000), "failure", "rawFailureOutput"),
+        each(.length, "title", "intent", "recommendationReason"), each(.error, "failure", "rawFailureOutput"),
         ["triage": all(each(.id, "sessionID"), each(.code, "harness", "model", "effort")),
          "exchanges": .list(all(each(.list(.length), "questions", "answers"), ["structured": .list(all(each(.reference, "id"), each(.code, "kind"), each(.length, "text"), each(.count, "options"))),
                                  "structuredAnswers": .list(all(each(.reference, "questionID"), each(.count, "selected"), each(.length, "other")))])),
@@ -238,10 +246,10 @@ extension BugReportShape {
             each(seatConfig, "synthesizer", "reviewer", "crossReviewer", "integrator", "polisher", "encoder")),
          "changeSet": all(each(.date, "graphObservedAt"), ["ops": .list(op)]),
          "reviewPatch": all(["remove": .list(.number), "replace": .list(all(each(.number, "index"))), "add": .list(all(each(.code, "op"), each(.reference, "tempId")))]),
-         "release": all(each(.date, "releasedAt"), each(.number, "appliedSteps"), ["idMap": .map(.reference, .task), "error": .text(20_000), "warnings": .list(.text), "untold": .list(.task)]),
+         "release": all(each(.date, "releasedAt"), each(.number, "appliedSteps"), ["idMap": .map(.reference, .task), "error": .text, "warnings": .list(.text), "untold": .list(.task)]),
          "swarmIDs": .list(.id), "reestimatedWaves": .list(.number)])
 
-    static let diagnosis = all(each(.code, "category"), ["action": .text, "detail": .text(20_000)])
+    static let diagnosis = all(each(.code, "category"), ["action": .text, "detail": .error])
     static let tape = all(
         each(.code, "target", "status"), each(.number, "ackedCommandSeq", "extraRefinement", "extraPolish", "runnerPID"), each(.date, "heartbeat", "roundStartedAt", "failedAt"),
         ["pauseDiagnosis": diagnosis, "roundInProgress": all(each(.code, "stage"), each(.number, "round")),
@@ -253,13 +261,13 @@ extension BugReportShape {
                  "slots": .list(all(each(.code, "role", "persona", "status"), each(.id, "sessionID"), ["requested": modelChoice, "used": modelChoice, "diagnosis": diagnosis]))])]))])
 
     static let seats = all([
-        "seats": .list(all(each(.code, "name"), each(.number, "outputBytes", "resultBytes"), each(.text(2000), "stderr"), [
+        "seats": .list(all(each(.code, "name"), each(.number, "outputBytes", "resultBytes"), each(.error, "stderr"), [
             "run": all(each(.number, "pid", "exitCode"), each(.id, "sessionID"), each(.date, "started", "finished"), each(.code, "confinement"), each(.text, "confinementNote")),
             "activity": all(
                 each(.code, "harness", "rateLimitStatus"), each(.date, "startedAt", "lastEventAt", "rateLimitedAt", "rateLimitResetsAt"), each(.account, "account", "accountID"), each(.id, "conversation", "conversationID"),
-                each(.number, "finished", "actionCount", "inputTokens", "outputTokens", "costUSD"), ["error": .text, "rateLimitWindows": .list(all(each(.code, "name"), each(.number, "utilization"), each(.date, "resetsAt")))]),
+                each(.number, "finished", "actionCount", "inputTokens", "outputTokens", "costUSD"), ["error": .error, "rateLimitWindows": .list(all(each(.code, "name"), each(.number, "utilization"), each(.date, "resetsAt")))]),
             // The end of an agent's output says why a run ended; everything before it is the user's code.
-            "lastEvents": .list(all(each(.code, "type", "subtype", "stop_reason"), each(.number, "is_error", "duration_ms", "num_turns", "exit_code"), each(.text(2000), "result", "error"))),
+            "lastEvents": .list(all(each(.code, "type", "subtype", "stop_reason"), each(.number, "is_error", "duration_ms", "num_turns", "exit_code"), each(.error, "result", "error"))),
          ])),
         "files": .map(.code, all(each(.number, "bytes"), each(.date, "modified"))),
         "accounts": all(["agents": .map(.code, all(each(.account, "accountID"), ["lease": lease]))]),
@@ -271,7 +279,7 @@ extension BugReportShape {
 
     // MARK: Crashes
 
-    static let frame = all(each(.number, "imageIndex", "imageOffset", "symbolLocation", "sourceLine"), each(.text, "symbol"))
+    static let frame = all(each(.number, "imageIndex", "imageOffset", "symbolLocation", "sourceLine"), each(.symbol, "symbol"))
     static let crash = all(
         each(.code, "procName", "modelCode", "cpuType", "parentProc"), each(.date, "captureTime", "procLaunch"), each(.number, "uptime", "faultingThread", "pid", "version"),
         ["exception": all(each(.code, "type", "signal"), each(.text, "codes", "subtype")),
@@ -279,8 +287,8 @@ extension BugReportShape {
          "osVersion": all(each(.code, "train", "build")), "asi": .map(.text, .list(.text)), "bundleInfo": all(each(.code, "CFBundleShortVersionString", "CFBundleVersion")),
          "lastExceptionBacktrace": .list(frame), "threads": .list(all(each(.number, "id", "triggered"), each(.text, "name", "queue"), ["frames": .list(frame)])),
          // With the base and the uuid, the offsets above are enough to name any function.
-         "usedImages": .list(all(each(.text, "name"), each(.code, "uuid", "arch"), each(.number, "base", "size")))])
+         "usedImages": .list(all(each(.symbol, "name"), each(.code, "uuid", "arch"), each(.number, "base", "size")))])
     static let crashReport = all(
-        each(.code, "process", "kind"), each(.date, "date"), ["text": .list(.text(400)), "crash": crash,
+        each(.code, "process", "kind"), each(.date, "date"), ["text": .list(.hang), "crash": crash,
         "header": all(each(.code, "app_version", "build_version", "bug_type", "os_version"), each(.date, "timestamp"))])
 }

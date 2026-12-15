@@ -42,19 +42,20 @@ final class BugReportCollectorTests: XCTestCase {
 
     func testTheFactsThatDiagnoseSurviveRedaction() async throws {
         let files = try unzipped(try await fixture.collector().collect(BugReportFixture.draft(transcript: true)))
+        let said = BugReportFixture.said
         let expected: [String: [String]] = [
             "report.json": ["KEEP-title", "KEEP-description"],
-            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "project-1-1aa", "project-2-2bb", "\"project-2\"", "\"turnSeen\"", "account-1", "pool-1"],
-            "swarm-log.jsonl": ["KEEP-spawn", "\"need\""],
+            "swarms.json": [said["banner"]!, said["claim"]!, said["waiting"]!, "project-1-1aa", "project-2-2bb", "\"project-2\"", "\"turnSeen\"", "account-1", "pool-1"],
+            "swarm-log.jsonl": [said["spawn"]!, "\"need\""],
             "task-leases.json": ["23400", "project-2|project-2-2bb"],
-            "lost-messages.jsonl": ["neverDelivered"],
+            "lost-messages.jsonl": [said["detail"]!, "neverDelivered"],
             "live-state.json": ["\"account-1\""],
-            "hosts.json": ["KEEP-infra-failure", "host-1", "Linux", "\"exited\""],
-            "app-log.jsonl": ["KEEP-log-0", "KEEP-denied BlueLake"],
-            "crashes.json": ["KEEP-symbol", "KEEP-fatal-error", "EXC_BREAKPOINT", "start_wqthread", "hang"],
-            "intake.json": ["KEEP-failure", "KEEP-raw", "KEEP-release", "characters>"],
-            "intake-rounds.json": ["KEEP-note", "KEEP-diagnosis"],
-            "intake-seats.json": ["KEEP-seat-error", "KEEP-stderr", "KEEP-result", "KEEP-confinement", "\"exitCode\""],
+            "hosts.json": [said["infra"]!, "host-1", "Linux", "\"exited\""],
+            "app-log.jsonl": ["fleet listener bound to port 0", "denied CopperDuck an edit of"],
+            "crashes.json": [said["symbol"]!, said["asi"]!, "EXC_BREAKPOINT", "start_wqthread", "hang"],
+            "intake.json": [said["failure"]!, said["release"]!, "characters>"],
+            "intake-rounds.json": ["KEEP-note", said["diagnosis"]!],
+            "intake-seats.json": [said["seat"]!, said["stderr"]!, said["result"]!, said["confinement"]!, "\"exitCode\""],
             "intake-plan.md": ["KEEP-plan"],
             "saved-tabs.json": ["overloaded", BugReportFixture.otherTab.uuidString],
             "transcript.jsonl": ["KEEP-transcript"],
@@ -71,7 +72,7 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertTrue(files.keys.filter { $0.hasPrefix("intake") }.isEmpty)
         XCTAssertNil(files["swarm-log.jsonl"])
         XCTAssertNotNil(files["swarms.json"])
-        XCTAssertFalse(files.values.joined().contains("KEEP-failure"))
+        XCTAssertFalse(files.values.joined().contains(BugReportFixture.said["release"]!))
     }
 
     func testTheTranscriptNeedsThePersonsYesAndKeepsItsEnd() async throws {
@@ -138,8 +139,8 @@ final class BugReportCollectorTests: XCTestCase {
         let bundle = try await fixture.collector(log: log, sizeLimit: 400_000).collect(BugReportFixture.draft())
         XCTAssertLessThanOrEqual(bundle.files.reduce(0) { $0 + $1.bytes }, 400_000)
         let files = try unzipped(bundle)
-        XCTAssertTrue(files["app-log.jsonl"]?.contains("KEEP-log-1999") == true)
-        XCTAssertFalse(files["app-log.jsonl"]?.contains("KEEP-log-0 ") == true)
+        XCTAssertTrue(files["app-log.jsonl"]?.contains("bound to port 1999") == true)
+        XCTAssertFalse(files["app-log.jsonl"]?.contains("bound to port 0 ") == true)
         let trimmed = try XCTUnwrap(try object(files["report.json"])["trimmed"] as? [String])
         XCTAssertTrue(trimmed.contains { $0.contains("app-log.jsonl") }, "\(trimmed)")
     }
@@ -283,7 +284,7 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertFalse(collector.wasChanged(first))
         try FileManager.default.removeItem(at: first.directory.appendingPathComponent("intake-plan.md"))
         try FileManager.default.removeItem(at: first.directory.appendingPathComponent("transcript.jsonl"))
-        try Data("{\"swarms\":[{\"banner\":\"KEEP-edited \(BugReportFixture.poison.prefix(60))\"}]}".utf8).write(to: first.directory.appendingPathComponent("swarms.json"))
+        try Data("{\"swarms\":[{\"banner\":\"Connection reset by peer \(BugReportFixture.poison.prefix(60))\"}]}".utf8).write(to: first.directory.appendingPathComponent("swarms.json"))
         try Data("Finder's own".utf8).write(to: first.directory.appendingPathComponent(".DS_Store"))
         XCTAssertTrue(collector.wasChanged(first))
         collector.discard(first)
@@ -295,8 +296,8 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertNil(files["transcript.jsonl"])
         XCTAssertNil(files[".DS_Store"])
         XCTAssertFalse(files.values.joined().contains("KEEP-plan"))
-        XCTAssertTrue(files["swarms.json"]?.contains("KEEP-edited") == true)
-        XCTAssertFalse(files["swarms.json"]?.contains("KEEP-banner") == true)
+        XCTAssertTrue(files["swarms.json"]?.contains("Connection reset by peer") == true)
+        XCTAssertFalse(files["swarms.json"]?.contains(BugReportFixture.said["banner"]!) == true)
         let report = try object(files["report.json"])
         XCTAssertTrue((report["leftOut"] as? [String])?.contains("intake-plan.md: the person removed it.") == true)
         XCTAssertTrue((report["trimmed"] as? [String])?.contains("swarms.json: the person edited it.") == true)
@@ -314,7 +315,7 @@ final class BugReportCollectorTests: XCTestCase {
     }
 
     /// The sheet's sentence about names is read off these, so they must be all the files where anyone's
-    /// own words stay. The fixture's `KEEP-` words are in every field; in the others they are the app's.
+    /// own words stay. In the others only the app's sentences do.
     /// Neither may leave the sheet with a Try again that can never work.
     func testAChangedArchiveOrADeletedFolderIsGatheredAfresh() async throws {
         let log = BugReportFixture.Log(), collector = fixture.collector(log: log), draft = BugReportFixture.draft()
@@ -341,7 +342,7 @@ final class BugReportCollectorTests: XCTestCase {
         let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
         let quotes = Dictionary(uniqueKeysWithValues: bundle.files.compactMap { file in file.quotes.map { (file.name, $0) } })
         XCTAssertEqual(quotes, ["intake-plan.md": "the plan", "intake-rounds.json": "the planning notes", "transcript.jsonl": "the conversation"])
-        XCTAssertEqual(BugReportWords.namesStay(bundle.files.compactMap(\.quotes))?.hasPrefix("Names or private details inside the planning notes, the plan and the conversation may remain"), true)
+        XCTAssertEqual(BugReportWords.namesStay(bundle.files.compactMap(\.quotes))?.hasPrefix("Names or private details inside the planning notes, the plan and the conversation, and in your own title and description, may remain"), true)
         // What was asked for, the answers and the tasks' texts are only counted.
         let intake = try XCTUnwrap(try contents(bundle)["intake.json"]).map { $0 }
         for word in ["KEEP-intent", "KEEP-question", "KEEP-answer", "KEEP-op", "KEEP-description"] { XCTAssertNil(Data(intake).range(of: Data(word.utf8)), word) }
@@ -380,7 +381,7 @@ final class BugReportCollectorTests: XCTestCase {
 
     /// A program that writes a line and then hangs, as `log show` does over a large store.
     private func slowTool() throws -> String {
-        let line = #"{"eventMessage":"KEEP-line","category":"c"}"#
+        let line = #"{"eventMessage":"fleet listener bound to port 7","category":"c"}"#
         try fixture.raw("slow-log", "#!/bin/sh\necho '\(line)'\nexec sleep 30\n")
         let path = fixture.root.appendingPathComponent("slow-log").path
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
@@ -393,7 +394,7 @@ final class BugReportCollectorTests: XCTestCase {
         let bundle = try await fixture.collector(log: log).collect(BugReportFixture.draft())
         XCTAssertLessThan(Date().timeIntervalSince(start), 6)
         let files = try unzipped(bundle)
-        XCTAssertTrue(files["app-log.jsonl"]?.contains("KEEP-line") == true, "what was read by then is kept")
+        XCTAssertTrue(files["app-log.jsonl"]?.contains("bound to port 7") == true, "what was read by then is kept")
         let trimmed = try XCTUnwrap(try object(files["report.json"])["trimmed"] as? [String])
         XCTAssertTrue(trimmed.contains("app-log.jsonl: reading the log took longer than 1 seconds, so the part from 1 to 0 hours ago is incomplete."), "\(trimmed)")
     }

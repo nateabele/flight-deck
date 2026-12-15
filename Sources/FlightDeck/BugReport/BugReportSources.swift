@@ -40,11 +40,11 @@ struct BugReportSources: Sendable {
 
     func intakeRecord() throws -> Item {
         guard let intake else { throw Missing(why: "the planning request was not found on this Mac") }
-        return try json("intake.json", "The planning request this report is about: its state, its settings, how its tasks depend on each other, and any error. What you asked for, the answers and the tasks' texts are only counted.", intake)
+        return try json("intake.json", "The planning request this report is about: its state, its settings, how its tasks depend on each other, and any known error. What you asked for, the answers, the tasks' texts and what the planning agent printed are only counted.", intake)
     }
 
     func rounds() throws -> Item {
-        try json("intake-rounds.json", "How each planning round went: which models ran, what failed, the round's notes, and where the runner is now.", try known("tape.json"))
+        try json("intake-rounds.json", "How each planning round went: which models ran, what failed, the planning notes with private details replaced, and where the runner is now.", try known("tape.json"))
     }
 
     func plan() throws -> Item {
@@ -54,7 +54,7 @@ struct BugReportSources: Sendable {
         let latest = Self.names(in: checkpoints, of: folder).compactMap(Int.init).max()
         let candidates = [latest.map { checkpoints.appendingPathComponent("\($0)/plan.md") }, folder.appendingPathComponent("work/plan.md")].compactMap { $0 }
         guard let data = candidates.lazy.compactMap({ Self.read($0, in: folder, first: 1_500_000) }).first else { throw Missing(why: "this planning request has no plan yet") }
-        return Item(name: "intake-plan.md", why: "The plan as it stands.", data: data)
+        return Item(name: "intake-plan.md", why: "The plan, with the private details Flight Deck recognizes replaced.", data: data)
     }
 
     /// One entry per agent run of the request: how it ended and its last words, not its output,
@@ -89,7 +89,7 @@ struct BugReportSources: Sendable {
         for (key, name) in [("commands", "commands.jsonl"), ("threadCommands", "threads/commands.jsonl")] {
             out[key] = Self.read(folder.appendingPathComponent(name), in: folder, last: 200_000).map(Self.objects)
         }
-        return try json("intake-seats.json", "Each agent run of the planning request: start, end, exit code, error and the end of its error output. No code and no conversation.", out)
+        return try json("intake-seats.json", "Each agent run of the planning request: start, end, exit code and any known error. What it printed is only counted: no code and no conversation.", out)
     }
 
     func estimates() throws -> Item {
@@ -153,7 +153,7 @@ struct BugReportSources: Sendable {
         let machines = (try? state("infra.json", ""))?["machines"] as? [[String: Any]] ?? []
         let runs = (try? state("delegation.json", ""))?["runs"] as? [[String: Any]] ?? []
         guard !paired.isEmpty || !machines.isEmpty || !runs.isEmpty else { throw Missing(why: "no other machine is paired") }
-        return try json("hosts.json", "Your other machines by number and kind, and how the last commands run on them ended. No names, addresses or commands.",
+        return try json("hosts.json", "Your other machines: a number in place of each name, the kind, the cloud and its region, the cost and any failure, and how the last commands run on them ended. Addresses and commands are left out.",
                         ["hosts": paired, "machines": machines, "runs": Array(runs.suffix(30))])
     }
 

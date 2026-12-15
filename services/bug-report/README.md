@@ -149,8 +149,13 @@ amounts taken off.
   daily limit it keeps a hash of the IP address, made with a secret that changes every day. Both
   the secret and the hash are deleted just after midnight UTC, though Cloudflare keeps a 30-day
   recovery history of that database.
-- The email is plain text with no attachment. Everything the sender wrote is on quoted lines, with
-  control, invisible and text-direction characters removed.
+- The email is plain text with no attachment. The sender's title is in the subject, and everything they
+  wrote, the title too, is on quoted lines. Both have control, invisible and text-direction characters
+  removed.
+- The app takes out what it recognizes before it sends, and shows the files first. A person's or a
+  company's name that it does not know can remain where people's own words are kept: in the plan, the
+  planning notes, the conversation when the sender turned it on, and the sender's title and
+  description.
 
 ## Memory and plan
 

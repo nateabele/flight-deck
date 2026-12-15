@@ -299,7 +299,7 @@ final class BugReportCollector: BugReportCollecting {
                 // this bundle, is the one the server has it under.
                 object["draft"] = (object["draft"] as? [String: Any] ?? [:]).merging(["id": draft.id.uuidString.lowercased(), "title": title, "description": description]) { $1 }
                 let report = BugReportRedactor.encode(object, pretty: true)
-                contents.items.insert(Item(name: "report.json", why: "Your words, the versions of Flight Deck and macOS, and a list of what this report holds and what was left out.", data: report), at: 0)
+                contents.items.insert(Item(name: "report.json", why: "Your words, the versions of Flight Deck and macOS, this Mac's model, processors and memory, and a list of what this report holds and what was left out.", data: report), at: 0)
             }
             guard !contents.items.isEmpty else { throw BugReportCollector.nothingLeft }
             var bundle = try await write(contents.items, in: reports)
@@ -320,7 +320,7 @@ final class BugReportCollector: BugReportCollecting {
                 "v": 1, "collectedAt": BugReportSources.stamp(at), "app": app, "draft": about,
                 "files": contents.items.map { ["name": $0.name, "bytes": $0.data.count, "why": $0.why] as [String: Any] },
                 "trimmed": contents.trimmed, "leftOut": contents.leftOut,
-                "redaction": "In what Flight Deck wrote, words it does not know were replaced. Secrets, environment values, names, e-mail addresses, addresses of machines and file paths were replaced where Flight Deck recognized them. Other projects, accounts and machines appear as project-2, account-1, host-1 and so on; project-1 is the one this report is about.",
+                "redaction": "In what Flight Deck wrote, all but its own sentences and known values were replaced. What agents printed and people wrote was only counted, except in the files that say otherwise. Secrets, environment values, names, e-mail addresses, addresses of machines and file paths were replaced where Flight Deck recognized them. Other projects, accounts and machines appear as project-2, account-1, host-1 and so on; project-1 is the one this report is about.",
             ]
         }
 
