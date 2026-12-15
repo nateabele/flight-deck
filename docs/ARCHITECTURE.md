@@ -1677,7 +1677,11 @@ it after the press, and `SidebarClickIntent.inChevronZone` is everything left of
 name, measured from the row's cell view (`SidebarInputMonitor.contentLeadingX`), not from the
 `NSTableRowView`. The two differ by 10pt on macOS 14/15, where the row view starts at the window
 edge; measuring from the row edge left only the glyph clickable there. A click right of the
-zone selects the project.
+zone selects the project. Every toggle made in the sidebar (chevron, context menu, ← and →), of a project or an
+intake's group, slides its rows through `SidebarRowSlide`. `withAnimation` does not do it: SwiftUI's
+`List` gives the table's row inserts and removals no animation, so the helper applies the change at
+once and then moves the row layers from where they were. A change from elsewhere (the phone, a tab
+opened in a collapsed project) is not animated.
 
 A rename field and the terminal compete for focus when the row menu renames a row that was not
 selected: the selection change re-parents that row's terminal, and `TerminalPane` normally hands

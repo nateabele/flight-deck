@@ -129,6 +129,16 @@ extension SessionStore {
         return true
     }
 
+    /// The row ← and → open and close: what `setSelectedProjectCollapsed` and then
+    /// `setSelectedIntakeCollapsed` act on.
+    var selectedDisclosureRow: SidebarRow? {
+        if let project = selectedProjectID {
+            return selectedIntakeRow().map { .intake($0, project: project) } ?? .project(project)
+        }
+        guard let session = selectedSessionID, let (project, group) = intakeGroup(containing: session) else { return nil }
+        return .intake(group.intake, project: project)
+    }
+
     /// The intake whose sidebar row draws as selected in place of its project's header: the
     /// project's view is up, its Intakes list has that intake selected, and the intake has a row
     /// (it has sessions here and the project is open). Nil otherwise, and the header stays

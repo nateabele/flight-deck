@@ -408,8 +408,40 @@ struct SessionSidebar: View {
         NewSessionAffordance.resolve(modifiers.flags, in: agentsForCurrentProject)
     }
 
-    /// The motion an intake's group opens and closes with: the outline view's own slide.
-    static let intakeDisclosure = Animation.easeInOut(duration: 0.26)
+    /// The motion a disclosure row's own content (the chevron, the count) changes with, in step
+    /// with the rows `SidebarRowSlide` moves. Nil, so an instant change, under Reduce Motion.
+    static var disclosure: Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? nil : .easeInOut(duration: SidebarRowSlide.duration)
+    }
+
+    /// Opens or closes a project from its row: the chevron and the context menu both land here.
+    static func toggleProject(_ id: Repo.ID, in store: SessionStore, table: NSTableView? = nil) {
+        guard let repo = store.repos.first(where: { $0.id == id }) else { return }
+        slide(below: .project(id), in: store, table: table) {
+            store.setCollapsed(!repo.isCollapsed, forProjectAt: id)
+        }
+    }
+
+    /// `toggleProject`, for an intake's group.
+    static func toggleIntake(_ id: UUID, project: Repo.ID, in store: SessionStore, table: NSTableView? = nil) {
+        slide(below: .intake(id, project: project), in: store, table: table) { store.toggleIntakeCollapsed(id) }
+    }
+
+    /// Makes `change`, which opens or closes `header`, and slides the rows it adds or removes.
+    /// `table` is the sidebar's own unless a test passes one. With no table showing these rows, or
+    /// under Reduce Motion, the change is simply made.
+    private static func slide(below header: SidebarRow?, in store: SessionStore, table: NSTableView? = nil,
+                              change: () -> Void) {
+        let rows = store.sidebarRows
+        // An intake with sessions in two projects has two rows, and both groups change at once.
+        let matches = rows.indices.filter { rows[$0].id == header?.id }
+        guard matches.count == 1, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let table = table ?? SidebarInputMonitor.sidebarTable, table.numberOfRows == rows.count
+        else { return change() }
+        SidebarRowSlide.run(in: table, header: matches[0], change: change)
+    }
+
     /// One level in: the width of the status column and its spacing, so a grouped session's
     /// status glyph sits under its intake's tile.
     static let intakeIndent: CGFloat = 20
@@ -582,10 +614,9 @@ struct SessionSidebar: View {
                 guard index >= 0, index < rows.count else { return }
                 switch rows[index] {
                 case .project(let id):
-                    store.setCollapsed(!(store.repos.first { $0.id == id }?.isCollapsed ?? false),
-                                       forProjectAt: id)
-                case .intake(let id, _):
-                    withAnimation(Self.intakeDisclosure) { store.toggleIntakeCollapsed(id) }
+                    Self.toggleProject(id, in: store)
+                case .intake(let id, let project):
+                    Self.toggleIntake(id, project: project, in: store)
                 case .session, .empty:
                     return
                 }
@@ -614,8 +645,11 @@ struct SessionSidebar: View {
             // arrow for the table and the terminal.
             // A selected session in an intake's group: ← and → close and open the group.
             setSelectedProjectCollapsed: { collapse in
-                store.setSelectedProjectCollapsed(collapse)
-                    || withAnimation(Self.intakeDisclosure) { store.setSelectedIntakeCollapsed(collapse) }
+                var handled = false
+                Self.slide(below: store.selectedDisclosureRow, in: store) {
+                    handled = store.setSelectedProjectCollapsed(collapse) || store.setSelectedIntakeCollapsed(collapse)
+                }
+                return handled
             },
             // How the monitor proves the row it decides about is the row that was pressed. A
             // session closing in another project removes a row, and every index below it shifts;
