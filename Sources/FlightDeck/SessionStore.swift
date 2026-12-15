@@ -792,12 +792,16 @@ final class SessionStore: ObservableObject {
     /// work instead of polling for it. `reopenLastClosed` reuses it for the same reason.
     private(set) var codexRestoreTask: Task<Void, Never>?
 
-    /// Why a tab has no terminal, for a tab that Flight Deck will not start: a lane's tab whose
-    /// worktree is gone. Its pane shows this. Forgotten with the tab, or once the tab starts.
+    /// Why a tab has no terminal, for a lane's tab that Flight Deck will not start (`readyInLane`).
+    /// Its pane shows this. Forgotten with the tab, or once the tab starts.
     @Published private(set) var notStarted: [UUID: String] = [:]
 
     /// Test seam: whether a lane's worktree is still on disk.
     var laneWorktreeExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+
+    /// The live lane whose worktree has this folder in it. A conversation opened from search has no
+    /// record of its lane, and this gives it back. Nil until something keeps a list of live lanes.
+    var liveLane: (String) -> LaneRef? = { _ in nil }
 
     /// What ⌘⇧T walks back through. Not `@Published` and never persisted: nothing renders it,
     /// and a relaunch already restores the deck you left — a stack that survived one would
@@ -1701,6 +1705,8 @@ final class SessionStore: ObservableObject {
         var updated = repos[at.repo].sessions[at.session]
         updated.accountID = account.id
         updated.transcriptPath = moved.transcriptPath
+        // Before the command is built. A refusal comes again from `makeAttachSurface`, which shows it.
+        updated = readyInLane(updated, directoryExists: laneWorktreeExists).session
         repos[at.repo].sessions[at.session] = updated
         dropRetiredStatus(id)
         // The anchor named the retired process. Kept, it is followed for as long as that pid's
@@ -3780,6 +3786,18 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func makeAttachSurface(id: UUID, typed override: String? = nil) -> Ghostty.SurfaceView? {
         guard let at = locate(id) else { return nil }
+        let live = daemonControl.isLive(id)
+        // Every way to start a lane's agent again that is not a restore or a reopen: an account
+        // switch, a wake that finds no daemon, Restart Terminal.
+        if !live, repos[at.repo].sessions[at.session].lane != nil {
+            let ready = readyInLane(repos[at.repo].sessions[at.session], directoryExists: laneWorktreeExists)
+            if let why = ready.refusal {
+                notStarted[id] = why
+                return nil
+            }
+            if repos[at.repo].sessions[at.session] != ready.session { repos[at.repo].sessions[at.session] = ready.session }
+        }
+        if notStarted[id] != nil { notStarted[id] = nil }
         let session = repos[at.repo].sessions[at.session]
 
         var config = Ghostty.SurfaceConfiguration()
@@ -3793,12 +3811,6 @@ final class SessionStore: ObservableObject {
         let adapter = adapter(for: instance(for: session))
         let options = options(for: session, project: session.workingDirectory)
         let shell = preferences?.resolvedShell() ?? ShellResolver.resolve()
-        let live = daemonControl.isLive(session.id)
-        if !live, laneIsGone(session, directoryExists: laneWorktreeExists) {
-            notStarted[id] = Self.laneGone
-            return nil
-        }
-        if notStarted[id] != nil { notStarted[id] = nil }
         // A teleport tab with no transcript yet must teleport again: the launch command would
         // start an empty conversation under its pinned id, and the queued `/rename` would then
         // materialise that instead of the cloud session. See `teleportRelaunchCommand`.
@@ -3937,28 +3949,20 @@ final class SessionStore: ObservableObject {
             return .respawned
         }
 
-        // A lane's tab that did not start: its worktree may be back.
-        var resume: String?
-        if let lane = session.lane, !daemonControl.isLive(id) {
-            guard laneWorktreeExists(lane.worktree) else {
-                notStarted[id] = Self.laneGone
-                launchFailureReporter.report(Self.laneGoneError(lane.branch))
+        // A lane's tab may never have started, or its agent may have been anywhere: a reopen's rules,
+        // and its settling of a codex thread. `makeAttachSurface` alone types a launch.
+        if session.lane != nil, !daemonControl.isLive(id) {
+            let settles = resumeExisting(session, inProjectAt: repos[at.repo].url.path, at: nil,
+                                         directoryExists: laneWorktreeExists, inPlace: true)
+            settleReopen(settles ? [id] : [])
+            guard surfaces[id] != nil else {
+                if notStarted[id] == nil { launchFailureReporter.report(.terminalUnavailable(displayAsleep: false)) }
                 return .failed
             }
-            if notStarted[id] != nil {
-                // Its folder inside the worktree may not be.
-                if !laneWorktreeExists(session.transcriptDirectory) {
-                    repos[at.repo].sessions[at.session].transcriptDirectory = lane.worktree
-                }
-                let current = repos[at.repo].sessions[at.session]
-                let adapter = adapter(for: instance(for: current))
-                // Not the launch command, which would name claude's conversation as a new one.
-                resume = adapter.resumeCommand(adapter.binding(for: current), current,
-                                               options(for: current, project: current.workingDirectory))
-            }
+            return .respawned
         }
 
-        guard makeAttachSurface(id: id, typed: resume) != nil else {
+        guard makeAttachSurface(id: id) != nil else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: false))
             return .failed
         }
@@ -3976,15 +3980,68 @@ final class SessionStore: ObservableObject {
 
     /// What `notStarted` says of a lane's tab.
     static let laneGone = "its worktree is gone"
+    static let laneTranscriptStuck = "its conversation could not be moved to its worktree"
 
-    private static func laneGoneError(_ branch: String) -> AgentLaunchError {
-        .flightControl(what: "Could not start an agent.", why: "It works on the branch \(branch), and \(laneGone).")
+    private static func laneError(_ branch: String, _ why: String) -> AgentLaunchError {
+        .flightControl(what: "Could not start an agent.", why: "It works on the branch \(branch), and \(why).")
     }
 
-    /// Whether the tab works in a lane whose worktree is gone. It then starts nowhere: in the main
-    /// checkout, the only other folder it has, it would edit and commit among the agents of main.
-    private func laneIsGone(_ session: Session, directoryExists: (String) -> Bool) -> Bool {
-        session.lane.map { !directoryExists($0.worktree) } ?? false
+    /// Where a lane tab's agent starts: the folder it was last in, if that is in the lane's worktree,
+    /// and the worktree otherwise. The tab follows its agent's `cd` (`retarget`), so that folder can
+    /// be anywhere, the main checkout included.
+    private func laneStart(_ session: Session, in lane: LaneRef, directoryExists: (String) -> Bool) -> String {
+        let last = Self.comparablePath(session.transcriptDirectory), worktree = Self.comparablePath(lane.worktree)
+        let isInside = last == worktree || last.hasPrefix(worktree + "/")
+        return isInside && directoryExists(session.transcriptDirectory) ? session.transcriptDirectory : lane.worktree
+    }
+
+    /// A lane's tab, ready for its agent to start again, or why it must not. Any other tab as it is.
+    /// Only for an agent that does not run.
+    ///
+    /// Without its worktree it starts nowhere: in the main checkout, the only other folder it has, it
+    /// would edit and commit among the agents of main.
+    ///
+    /// claude files a conversation by the folder it runs in, and where it finds none, the resume
+    /// command's second half starts an empty one under the same id. So a transcript filed under any
+    /// other folder goes along, as in `beginProjectMove`, and the tab does not start when it cannot. A
+    /// claude of 2.1.347 finds it anyway (measured), but the tab's own watcher does not. A transcript
+    /// that is in the right place is never replaced: that claude leaves it there when its agent
+    /// changes folder.
+    ///
+    /// `movesTranscript` is false while the tab's last agent may still write. A tab that will not be
+    /// resumed, its login gone or changed, gets its folder and no more.
+    private func readyInLane(
+        _ session: Session, directoryExists: (String) -> Bool, movesTranscript: Bool = true
+    ) -> (session: Session, refusal: String?) {
+        guard let lane = session.lane else { return (session, nil) }
+        guard directoryExists(lane.worktree) else { return (session, Self.laneGone) }
+        var ready = session
+        ready.transcriptDirectory = laneStart(session, in: lane, directoryExists: directoryExists)
+        guard movesTranscript, session.agent == .claude, !accountIsMissing(for: session), !accountIsMismatched(for: session)
+        else { return (ready, nil) }
+        let root = transcriptsRoot(forAccount: session.accountID)
+        let target = expectedTranscriptURL(for: ready, cwd: ready.transcriptDirectory)
+        guard !TransferFiles.exists(target),
+              let source = [session.transcriptPath.map { URL(fileURLWithPath: $0) },
+                            expectedTranscriptURL(for: session, cwd: session.transcriptDirectory)]
+                  .compactMap({ $0 }).first(where: TransferFiles.exists)
+                  ?? ClaudeConversationTransfer.find(target.lastPathComponent, under: root)
+        else { return (ready, nil) }
+        do {
+            try TransferFiles.relocate(source, to: target)
+            let sidecar = ClaudeConversationTransfer.sidecar(of: source, session)
+            if TransferFiles.exists(sidecar) {
+                try TransferFiles.relocate(sidecar, to: ClaudeConversationTransfer.sidecar(of: target, session))
+            }
+        } catch {
+            Self.surfaceLogger.error("tab \(session.id.uuidString, privacy: .public): its transcript did not move to its lane: \(error.localizedDescription, privacy: .public)")
+            return (session, Self.laneTranscriptStuck)
+        }
+        if ready.transcriptPath != nil { ready.transcriptPath = target.path }
+        let home = root.deletingLastPathComponent()
+        recordTranscriptMove(conversationID: session.pinnedConversationID.uuidString, agent: session.agent, from: home, to: home,
+                             files: [MovedTranscript(from: source.path, to: target.path)], reason: "lane")
+        return (ready, nil)
     }
 
     /// Drops the attach-client surface for a session without touching its daemon — the sleep
@@ -4594,7 +4651,7 @@ final class SessionStore: ObservableObject {
         }
         let url = URL(fileURLWithPath: directory, isDirectory: true)
         if let lane, !laneWorktreeExists(lane.worktree) {
-            let error = Self.laneGoneError(lane.branch)
+            let error = Self.laneError(lane.branch, Self.laneGone)
             launchFailureReporter.report(error)
             return .failure(error)
         }
@@ -5775,8 +5832,8 @@ final class SessionStore: ObservableObject {
         // below: one sheet for them, not one per tab, for the reason above.
         var guardedAccounts: Set<UUID> = []
 
-        // The branches whose worktree is gone, for one alert each.
-        var goneLanes: Set<String> = []
+        // The branches with a tab that will not start, and why, for one alert each.
+        var refusedLanes: [String: String] = [:]
 
         // Re-read every login before a single tab is resumed on one: a `/login` as somebody
         // else may have happened while Flight Deck was not running.
@@ -5818,8 +5875,7 @@ final class SessionStore: ObservableObject {
             // leave the tab without titles or sub-agent counts until the first registry
             // tick happened to retarget it.
             //
-            // A lane's tab goes back to its own worktree instead, and starts nowhere when that has gone
-            // too (`laneGone` below).
+            // A lane's tab has only its worktree to go back to, and no other folder (`readyInLane` below).
             let transcriptDirectory = directoryExists(recorded) ? recorded : entry.lane?.worktree ?? entry.workingDirectory
             var session = Session(
                 id: entry.id,
@@ -5882,15 +5938,19 @@ final class SessionStore: ObservableObject {
             if guarded, let id = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) {
                 guardedAccounts.insert(id)
             }
-            // An agent that still runs keeps its terminal, gone folder or not.
-            let laneGone = !isLive && laneIsGone(session, directoryExists: directoryExists)
-            if laneGone, let lane = session.lane {
-                // The folder it was in, for when the worktree is back.
+            // An agent that still runs stays where it is, gone folder or not.
+            var isRefused = false
+            if !isLive, let lane = session.lane {
                 session.transcriptDirectory = recorded
-                notStarted[session.id] = Self.laneGone
-                goneLanes.insert(lane.branch)
+                let ready = readyInLane(session, directoryExists: directoryExists)
+                session = ready.session
+                if let why = ready.refusal {
+                    isRefused = true
+                    notStarted[session.id] = why
+                    refusedLanes[lane.branch] = why
+                }
             }
-            if deferred, !orphaned, !guarded, !laneGone { deferredCodexResumes.append(session.id) }
+            if deferred, !orphaned, !guarded, !isRefused { deferredCodexResumes.append(session.id) }
             // `--plugin-dir` is claude's alone; codex picks its skill up from `CODEX_HOME`,
             // which `CodexDelegateSkill` keeps current without a command.
             if isLive, !orphaned, session.agent == .claude { adoptedClaudeTabs.insert(entry.id) }
@@ -5914,7 +5974,7 @@ final class SessionStore: ObservableObject {
                 ? nil : teleportRelaunchCommand(for: session)
             let reteleport = isLive ? nil : unmaterialised
             let initialInput: String
-            if orphaned || guarded || deferred || isLive || rebuildsWorktree || laneGone {
+            if orphaned || guarded || deferred || isLive || rebuildsWorktree || isRefused {
                 initialInput = ""
             } else if let reteleport {
                 initialInput = reteleport
@@ -5937,7 +5997,7 @@ final class SessionStore: ObservableObject {
                     options(for: session, project: entry.workingDirectory)
                 )
             }
-            insertSession(session, in: url, initialInput: initialInput, deferSurface: rebuildsWorktree || laneGone)
+            insertSession(session, in: url, initialInput: initialInput, deferSurface: rebuildsWorktree || isRefused)
             if rebuildsWorktree { rebuildLostTeleportWorktree(session.id) }
             if unmaterialised != nil { queueTeleportRename(session.id) }
             // Seeded here rather than after the loop so it covers exactly the sessions that
@@ -6009,7 +6069,7 @@ final class SessionStore: ObservableObject {
             // `teleportTranscriptExists`: a teleport tab with no transcript is owed exactly one
             // line, its `/rename`, and "Keep going" would start a model turn nobody asked for —
             // in the main checkout, when its worktree has gone.
-            if autoResume, !orphaned, !guarded, !isLive, !laneGone, teleportTranscriptExists(session),
+            if autoResume, !orphaned, !guarded, !isLive, !isRefused, teleportTranscriptExists(session),
                session.agent.textChannel != nil,
                let activity = restored.activity,
                Self.isResumable(activity: activity, hasBackgroundWork: hasBackgroundWork) {
@@ -6025,7 +6085,9 @@ final class SessionStore: ObservableObject {
         for agent in AgentID.allCases where orphanedAgents.contains(agent) {
             launchFailureReporter.report(.accountMissing(agent.displayName))
         }
-        for branch in goneLanes.sorted() { launchFailureReporter.report(Self.laneGoneError(branch)) }
+        for (branch, why) in refusedLanes.sorted(by: { $0.key < $1.key }) {
+            launchFailureReporter.report(Self.laneError(branch, why))
+        }
         presentResumeRefusal(forAccounts: guardedAccounts)
 
         let restoredIDs = repos.flatMap(\.sessions).map(\.id)
@@ -7451,25 +7513,45 @@ final class SessionStore: ObservableObject {
     /// a `Session` for it — so `deferred` below, `negotiatesIdentity`, can answer true from any
     /// of the three.
     ///
+    /// `inPlace` is Restart Terminal on a lane's tab: the tab is in its project already and gets its
+    /// terminal there, by the same rules.
+    ///
     /// Returns true when it is a codex tab whose resume text still has to be settled.
     @discardableResult
     private func resumeExisting(
         _ session: Session,
         inProjectAt projectPath: String,
         at index: Int?,
-        directoryExists: (String) -> Bool
+        directoryExists: (String) -> Bool,
+        inPlace: Bool = false
     ) -> Bool {
         var session = session
-        // As in `restore`: a lane whose worktree has gone has no other folder to start in.
-        if let lane = session.lane, laneIsGone(session, directoryExists: directoryExists) {
+        func place(_ session: Session, typed: String, deferSurface: Bool = false) {
+            guard inPlace else {
+                insertSession(session, in: URL(fileURLWithPath: projectPath, isDirectory: true), initialInput: typed,
+                              at: index, deferSurface: deferSurface)
+                return
+            }
+            guard let at = locate(session.id) else { return }
+            repos[at.repo].sessions[at.session] = session
+            // The rest as `respawnSurface` does it for any other tab.
+            guard !deferSurface, makeAttachSurface(id: session.id, typed: typed) != nil else { return }
+            updatePluginReload { $0.forget(session.id) }
+            report(terminalSize, to: session.id)
+            provider?.tick()
+            if !accountIsMissing(for: session) { startWatching(tabID: session.id) }
+        }
+        func refuse(_ lane: LaneRef, _ why: String) -> Bool {
             // A reopened project can bring back several of its tabs: one alert, as in `restore`.
-            let isKnown = repos.flatMap(\.sessions).contains { $0.lane?.worktree == lane.worktree && notStarted[$0.id] != nil }
-            notStarted[session.id] = Self.laneGone
-            insertSession(session, in: URL(fileURLWithPath: projectPath, isDirectory: true), initialInput: "",
-                          at: index, deferSurface: true)
-            if !isKnown { launchFailureReporter.report(Self.laneGoneError(lane.branch)) }
+            let isKnown = !inPlace && repos.flatMap(\.sessions).contains { $0.lane?.worktree == lane.worktree && notStarted[$0.id] != nil }
+            notStarted[session.id] = why
+            place(session, typed: "", deferSurface: true)
+            if !isKnown { launchFailureReporter.report(Self.laneError(lane.branch, why)) }
             return false
         }
+        // As in `restore`: a lane whose worktree has gone has no other folder to start in.
+        // Asked before the login, whose sheet is no help to a tab that cannot start on any.
+        if let lane = session.lane, !directoryExists(lane.worktree) { return refuse(lane, Self.laneGone) }
         let orphaned = accountIsMissing(for: session)
         // As in `restore`: a tab on a login whose folder is signed in as someone else is
         // reopened, not resumed, and the sheet says why. Re-read first — this is a launch.
@@ -7489,8 +7571,14 @@ final class SessionStore: ObservableObject {
             rebuildLostTeleportWorktree(session.id)
             return false
         }
-        if !directoryExists(session.transcriptDirectory) {
-            session.transcriptDirectory = session.lane?.worktree ?? session.workingDirectory
+        if let lane = session.lane {
+            // A closed tab's agent may still be ending. Then its transcript moves once it has, when
+            // `insertSession` builds the terminal.
+            let ready = readyInLane(session, directoryExists: directoryExists, movesTranscript: pendingTeardowns[session.id] == nil)
+            if let why = ready.refusal { return refuse(lane, why) }
+            session = ready.session
+        } else if !directoryExists(session.transcriptDirectory) {
+            session.transcriptDirectory = session.workingDirectory
         }
 
         let deferred = session.agent.negotiatesIdentity
@@ -7538,12 +7626,7 @@ final class SessionStore: ObservableObject {
             }
         }
 
-        insertSession(
-            session,
-            in: URL(fileURLWithPath: projectPath, isDirectory: true),
-            initialInput: initialInput,
-            at: index
-        )
+        place(session, typed: initialInput)
         if reteleport != nil { queueTeleportRename(session.id) }
         return deferred && !orphaned && !guarded
     }
@@ -8052,6 +8135,7 @@ final class SessionStore: ObservableObject {
             transcriptPath: transcriptPath.isEmpty ? nil : transcriptPath,
             cloudSessionID: cloudSessionID
         )
+        session.lane = liveLane(session.transcriptDirectory)
         if let move = pendingMove {
             switch performResumeMove(move, of: session, conversationID: conversationID) {
             case .moved(let moved):
@@ -13167,8 +13251,8 @@ final class SessionStore: ObservableObject {
 
     /// Answers a tab's folder-trust screen with yes when another claude account already trusts
     /// **exactly** that folder, or, for a lane's worktree, the project itself (`ClaudeFolderTrust`).
-    /// claude then records the trust under this account itself. Runs after `commitStatuses`, because `answerScreenPrompt` refuses a tab
-    /// that is not `waiting`.
+    /// claude then records the trust under this account itself. Runs after `commitStatuses`, because
+    /// `answerScreenPrompt` refuses a tab that is not `waiting`.
     private func answerTrustScreensTrustedElsewhere() {
         let stamp = now()
         var seen: Set<UUID> = []

@@ -23,6 +23,8 @@ final class SessionPersistenceTests: XCTestCase {
     }
 
     private let allDirsExist: (String) -> Bool = { _ in true }
+    /// A lane's tab looks for its transcript before it starts, and must not look in the user's own.
+    private let noTranscripts = FileManager.default.temporaryDirectory.appendingPathComponent("no-transcripts-\(UUID().uuidString)")
 
     /// v1 snapshots predate the field. Decoding must not throw, or the first launch after
     /// this change wipes every tab.
@@ -71,6 +73,7 @@ final class SessionPersistenceTests: XCTestCase {
         let persistence = FakePersistence(), provider = CapturingProvider(), reporter = Reporter()
         persistence.stored = SessionSnapshot(sessions: entries, selectedSessionID: entries[0].id, sessionCounter: 4)
         let store = SessionStore(provider: provider, persistence: persistence)
+        store.transcriptsRootOverride = noTranscripts
         store.launchFailureReporter = reporter
         var gone = true
         store.laneWorktreeExists = { _ in !gone }
@@ -114,6 +117,7 @@ final class SessionPersistenceTests: XCTestCase {
         persistence.stored = SessionSnapshot(sessions: [.init(id: id, title: "a", workingDirectory: "/w",
                                                               transcriptDirectory: lane.worktree + "/sub", lane: lane)], sessionCounter: 1)
         let store = SessionStore(provider: provider, persistence: persistence)
+        store.transcriptsRootOverride = noTranscripts
         let exists: (String) -> Bool = { $0 == "/w" || $0 == lane.worktree }
         XCTAssertTrue(store.restore(directoryExists: exists))
         XCTAssertEqual(provider.configs.map(\.workingDirectory), [lane.worktree])
@@ -126,6 +130,7 @@ final class SessionPersistenceTests: XCTestCase {
     /// The project decides a lane's task store, so the tab stays with it.
     func testALaneTabStaysInItsProject() async throws {
         let store = SessionStore(provider: nil, persistence: FakePersistence())
+        store.transcriptsRootOverride = noTranscripts
         store.laneWorktreeExists = { _ in true }
         let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: "/w.fc/a-1a2b3c4d", index: 1)
         let id = try await store.createSession(agent: .claude, in: "/w", selecting: false, lane: lane).get()

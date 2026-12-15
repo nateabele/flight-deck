@@ -52,7 +52,7 @@ public enum TaskPrompt {
             """
         let rules = [
             lane.map(rule),
-            stack.map { "Before you use the \($0) stack, run `flightdeck lock add stack:\($0)`, and release it when you are done." },
+            stack.map(LockText.shown).map { "Before you use the \($0) stack, run `flightdeck lock add stack:\($0)`, and release it when you are done." },
         ].compactMap { $0 }
         var description = clean(task.description).trimmingCharacters(in: .whitespacesAndNewlines)
         var acceptance = clean(task.acceptance).trimmingCharacters(in: .whitespacesAndNewlines)

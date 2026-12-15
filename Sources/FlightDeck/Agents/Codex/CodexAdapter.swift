@@ -450,16 +450,20 @@ struct CodexAdapter: AgentAdapter {
     }
 
     /// What a tab in a lane may write beyond its checkout; nothing for any other tab. Only for a
-    /// workspace-write sandbox: a read-only or full-access choice stands, whether it was made in
-    /// Preferences or, where those say nothing, in the account's own `config.toml`.
+    /// workspace-write sandbox: another choice stands, whether it was made in Preferences or, where
+    /// those say nothing, in the account's `config.toml` or the project's `.codex/config.toml`. The
+    /// lane has its own copy of the last one.
     private func laneFolders(_ options: AgentOptions, _ session: Session) -> [String] {
         guard let lane = session.lane else { return [] }
         switch threadOptions(options).sandbox {
         case "workspace-write": break
-        case nil: guard configDirectory.map(CodexUserConfig.leavesWorkspaceWrite(configDirectory:)) ?? true else { return [] }
+        case nil:
+            let configs = [session.workingDirectory, lane.worktree].map { URL(fileURLWithPath: $0 + "/.codex", isDirectory: true) }
+                + [configDirectory].compactMap { $0 }
+            guard configs.allSatisfy(CodexUserConfig.leavesWorkspaceWrite(configDirectory:)) else { return [] }
         default: return []
         }
-        return CodexLaneAccess.folders(for: lane, project: session.workingDirectory)
+        return CodexLaneAccess.folders(project: session.workingDirectory)
     }
 
     /// `thread/start`/`thread/resume` params carrying this tab's settings, permissions

@@ -78,8 +78,9 @@ final class TaskPromptTests: XCTestCase {
     func testAWorktreePathWithAControlCharacterPassesThePromptsGate() {
         let lane = LaneRef(branch: "fc/a", worktree: "/w/a\u{1B}pp.fc/a", index: 1)
         let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: "", acceptance: "",
-                                                   status: "open", assignee: nil), lane: lane)
+                                                   status: "open", assignee: nil), lane: lane, stack: "d\u{1B}b\n")
         XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.contains("Before you use the d?b? stack, run `flightdeck lock add stack:d?b?`"), text)
     }
 
     func testPromptStillWithinBudget() {

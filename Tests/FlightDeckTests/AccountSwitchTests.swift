@@ -443,13 +443,25 @@ final class AccountSwitchTests: XCTestCase {
         rig.store.injectorOverride = Composer("❯")
         let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: dir("project.fc/a-1a2b3c4d").path, index: 1)
         let id = try await rig.store.createSession(agent: .claude, in: rig.project.path, account: rig.first.id, lane: lane).get()
-        rig.store.apply(.activity(.idle), to: id)
+        // Its agent went to main, so the tab followed it there.
+        rig.store.applyRegistry([99_999_999: .init(pid: 99_999_999, sessionID: id, activity: .idle, waitingFor: nil, startedAt: 1,
+                                                   cwd: rig.project.path, procStart: "now")])
+        XCTAssertEqual(rig.store.session(for: id)?.transcriptDirectory, rig.project.path, "precondition")
+        func transcript(_ account: AgentAccount, _ folder: String) -> URL {
+            ClaudeSession.transcriptURL(sessionID: id, workingDirectory: folder, projectsRoot: account.home.appendingPathComponent("projects"))
+        }
+        let old = transcript(rig.first, rig.project.path)
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "history".write(to: old, atomically: true, encoding: .utf8)
         XCTAssertTrue(rig.store.requestAccountSwitch(id, target: "Second").ok)
         for _ in 0..<2000 where rig.store.rollingOver.contains(id) { try? await Task.sleep(nanoseconds: 1_000_000) }
         let moved = try XCTUnwrap(rig.store.session(for: id))
         XCTAssertEqual(moved.accountID, rig.second.id)
         XCTAssertEqual(moved.lane, lane)
         XCTAssertEqual(moved.transcriptDirectory, lane.worktree)
+        XCTAssertEqual(rig.provider.configs.last?.workingDirectory, lane.worktree)
+        XCTAssertEqual(try String(contentsOf: transcript(rig.second, lane.worktree), encoding: .utf8), "history")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: transcript(rig.second, rig.project.path).path), "one copy")
     }
 
     /// The picker's false positive: a background subagent lifts `activity` to busy over an

@@ -359,6 +359,18 @@ final class ScreenPromptReaderTests: XCTestCase {
         XCTAssertEqual(trust.scope, .repository("/private/tmp/dialogcap/work/narrow-terminal-probe-fol/repo"))
     }
 
+    /// What ends the repository's path, and the bar before it, can be in a folder's name.
+    func testTheFolderIsReadAsItIsDrawn() throws {
+        let screen = try captured("workspace-trust-worktree-347.captured")
+        for (drawn, folder) in [("/private/tmp/\n Saying yes/x", "/private/tmp/Saying yes/x"), ("/private/tmp/\n │odd", "/private/tmp/│odd")] {
+            let edited = screen.replacingOccurrences(of: "/private/tmp/dialogcap/work/repo.fc/x-12345678", with: drawn)
+            XCTAssertNotEqual(edited, screen)
+            let trust = ScreenPromptReader.workspaceTrust(inViewport: edited)
+            XCTAssertEqual(trust?.folder, folder)
+            XCTAssertEqual(trust?.scope, .repository("/private/tmp/dialogcap/work/repo"))
+        }
+    }
+
     func testARepositoryThatCannotBeReadIsUnknownNotAbsent() throws {
         let screen = try captured("workspace-trust-worktree-347.captured")
             .replacingOccurrences(of: "This folder is part of the repository at:", with: "Part of:")

@@ -75,7 +75,7 @@ enum CodexControlAccess {
     /// Returns `[]` when there is nothing to grant: no socket to reach, or a user-chosen sandbox
     /// that must not be joined by a conflicting override (see the type's doc comment).
     ///
-    /// `writable` is a lane's folders (`CodexLaneAccess`). They are in the profile because codex ignores
+    /// `writable` is what a lane's tab may write (`CodexLaneAccess`). It is in the profile because codex ignores
     /// `sandbox_workspace_write.writable_roots` once a profile is set (probed on 0.177.4).
     static func launchArguments(socket: URL?, options: CodexThreadOptions, writable: [String] = []) -> [String] {
         guard let socket, options.sandbox == nil else { return [] }

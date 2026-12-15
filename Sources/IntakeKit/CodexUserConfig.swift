@@ -29,13 +29,15 @@ public enum CodexUserConfig {
     }
 
     /// Whether the config leaves the sandbox at workspace-write, or does not say. A value this cannot
-    /// read counts as another choice: what asks is about to make more folders writable.
+    /// read counts as another choice, and so does a `profile`, which may choose a sandbox in its own
+    /// table: what asks is about to make a folder writable.
     public static func leavesWorkspaceWrite(configDirectory: URL) -> Bool {
         func isUnset(_ key: String, or allowed: String) -> Bool {
             guard let value = topLevel(key, configDirectory: configDirectory) else { return true }
             return value == "\"\(allowed)\"" || value == "'\(allowed)'"
         }
-        return isUnset("sandbox_mode", or: "workspace-write") && isUnset("default_permissions", or: ":workspace")
+        return topLevel("profile", configDirectory: configDirectory) == nil
+            && isUnset("sandbox_mode", or: "workspace-write") && isUnset("default_permissions", or: ":workspace")
     }
 
     /// The value of a top-level key as it is written, quotes included and without a comment.

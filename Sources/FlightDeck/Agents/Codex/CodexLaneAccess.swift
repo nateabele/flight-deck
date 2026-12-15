@@ -1,50 +1,21 @@
 import Foundation
-import IntakeKit
 
-/// The folders outside its checkout that a codex tab in a lane may write.
+/// The one folder outside its checkout that a codex tab in a lane may write: the main checkout's task
+/// store. Codex's workspace-write sandbox stops at the checkout, so without it `br` could neither
+/// claim nor close the agent's task.
 ///
-/// Codex's workspace-write sandbox stops at the checkout. In a lane that leaves out the main
-/// checkout's `.beads`, so `br` could not claim or close the agent's task, and everything that
-/// `git commit` writes, because a worktree's index, objects and branch are in the main checkout's
-/// git folder. Probed with `codex sandbox` on codex-cli 0.177.4
-/// (`docs/superpowers/notes/2026-12-15-lane-probes.md`): each folder below was needed, and the whole
-/// git folder was not enough, because codex keeps the worktree's own part of it read-only unless
-/// that part is named. Not among them: the git config, the hooks, and main's branch.
+/// Not what `git commit` needs, though a worktree's commits are written in the main checkout too. One
+/// of those folders is the worktree's own part of the git folder, which codex protects on purpose: an
+/// agent that can write it can have git run what it likes outside the sandbox. So codex asks before
+/// it commits, as it does on main. `docs/superpowers/notes/2026-12-15-lane-probes.md` has the folders.
 enum CodexLaneAccess {
-    /// Real paths, always. Codex runs no command at all when a writable folder's path has a link in it.
-    static func folders(for lane: LaneRef, project: String) -> [String] {
-        let tasks = real(project + "/.beads").map { [$0] } ?? []
-        return tasks + gitFolders(for: lane, project: project)
-    }
-
-    private static func gitFolders(for lane: LaneRef, project: String) -> [String] {
-        // The branches' own folder (`fc`), so that a commit can move no branch outside it.
-        let parts = lane.branch.split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count > 1, !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") }),
-              let git = commonGitFolder(of: project), let own = pointer(in: lane.worktree),
-              // The file that names it can be edited, so it must be a worktree of this repository.
-              (own as NSString).deletingLastPathComponent == git + "/worktrees"
-        else { return [] }
-        let space = parts.dropLast().joined(separator: "/")
-        return [own, git + "/objects", git + "/refs/heads/" + space, git + "/logs/refs/heads/" + space]
-    }
-
-    /// The git folder that a checkout shares with its worktrees. The project can be a worktree or a
-    /// submodule itself.
-    private static func commonGitFolder(of checkout: String) -> String? {
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: checkout + "/.git", isDirectory: &isFolder) else { return nil }
-        if isFolder.boolValue { return real(checkout + "/.git") }
-        guard let own = pointer(in: checkout) else { return nil }
-        let parent = (own as NSString).deletingLastPathComponent
-        return (parent as NSString).lastPathComponent == "worktrees" ? (parent as NSString).deletingLastPathComponent : own
-    }
-
-    /// Where a checkout's `.git` file points.
-    private static func pointer(in checkout: String) -> String? {
-        guard let text = try? String(contentsOfFile: checkout + "/.git", encoding: .utf8), text.hasPrefix("gitdir: ") else { return nil }
-        let path = text.dropFirst("gitdir: ".count).trimmingCharacters(in: .newlines)
-        return real(path.hasPrefix("/") ? path : checkout + "/" + path)
+    /// A real path, always: codex runs no command at all when a writable folder's path has a link in it.
+    ///
+    /// Nothing when `.beads` is a link itself. An agent in the main checkout can make one, and the
+    /// folder it names would become writable from every lane.
+    static func folders(project: String) -> [String] {
+        guard let checkout = real(project), let tasks = real(project + "/.beads"), tasks == checkout + "/.beads" else { return [] }
+        return [tasks]
     }
 
     /// `realpath(3)`, because `resolvingSymlinksInPath` takes `/private` off again.

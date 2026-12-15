@@ -125,7 +125,7 @@ enum ScreenPromptReader {
         let labels = rows.map(\.label)
         let marker = lines[next..<rows[0].line].firstIndex { $0.trimmingCharacters(in: .whitespaces) == repositoryMarker }
         let scope: WorkspaceTrust.Scope = marker == nil && labels[accept] == trustFolderLabel
-            ? .folder : .repository(marker.flatMap { path(under: $0, in: lines)?.path })
+            ? .folder : .repository(marker.flatMap { repositoryPath(under: $0, in: lines) })
         // What a phone shows must say what a yes trusts.
         var text = "Trust \(folder)? Claude will be able to read, edit, and execute files here."
         if case .repository(let repository) = scope {
@@ -148,13 +148,19 @@ enum ScreenPromptReader {
         var next = header + 1
         while next < lines.count, isBlank(lines[next]) { next += 1 }
         while next < lines.count, !isBlank(lines[next]) {
-            var piece = lines[next].trimmingCharacters(in: .whitespaces)
-            if piece.hasPrefix(repositoryTextPrefix) { break }
-            if piece.first == "│" { piece = piece.dropFirst().trimmingCharacters(in: .whitespaces) }
-            path += piece
+            path += lines[next].trimmingCharacters(in: .whitespaces)
             next += 1
         }
         return path.hasPrefix("/") ? (path, next) : nil
+    }
+
+    /// The same for the repository: text follows with no blank line, and a wrapped path has bars. A
+    /// path that looks like either comes out wrong, and then it is not the project's, so no yes is carried.
+    private static func repositoryPath(under header: Int, in lines: [String]) -> String? {
+        let pieces = lines[(header + 1)...].map { $0.trimmingCharacters(in: .whitespaces) }
+            .prefix { !$0.hasPrefix(repositoryTextPrefix) }
+            .map { $0.first == "│" ? $0.dropFirst().trimmingCharacters(in: .whitespaces) : $0 }
+        return path(under: 0, in: [""] + pieces)?.path
     }
 
     /// One trust-screen row: an optional `❯`, an optional `N.`, then one of the known labels.

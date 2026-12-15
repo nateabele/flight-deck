@@ -146,6 +146,12 @@ Main's branch, the git config, the hooks, the main checkout's files and the work
 stay read-only. Git may print `Unable to create '…/packed-refs.lock'` after a commit that worked. That
 is its housekeeping.
 
+**Decided: Flight Deck adds none of these four**, only the main `.beads`. Codex protects the first one on
+purpose: an agent that can write it can point the worktree at a git config of its own, and git run there
+outside the sandbox would obey it (reasoned, not tried). So a Codex agent in that sandbox asks before it
+commits, on a branch as on main. The main `.beads` is added only where it is a real folder of the main
+checkout: an agent there could make it a link, and any folder would become writable.
+
 **`writable_roots` is ignored once a permission profile is set** (VERIFIED with `codex sandbox`, and in
 what `thread/start` answers). Flight Deck sets one, `CodexControlAccess`, for each tab whose sandbox is not
 chosen in Preferences. The folders must then be in `permissions.<profile>.filesystem`.
@@ -159,6 +165,21 @@ about branches.
 
 (The probe repositories were in a temporary folder, which that sandbox lets Codex write by default. The
 runs above excluded it, `excludeSlashTmp` and `excludeTmpdirEnvVar`.)
+
+## Where claude keeps a conversation
+
+Probed by Task 10 (VERIFIED, claude 2.1.347, `claude -p` against a scripted server on this Mac, no login and
+no real model turn).
+
+| What was done | Result |
+|---|---|
+| An agent in a worktree ran `cd <main checkout>` | Its records say the new folder, and the **file stays** under the worktree's folder in `projects/` |
+| `claude --resume <id>` in the worktree, after that | The whole conversation, in the same file |
+| The same, with the file filed only under the main checkout, or only under an unrelated folder | Resumed too, and the file stays where it is |
+
+So this claude finds a conversation wherever it is filed. Flight Deck's own watcher looks only under the
+tab's folder, and older claudes did too (READ, from Flight Deck's code). When a branch's tab starts again,
+its transcript therefore goes to the folder the tab starts in, if none is there yet.
 
 ## The SwarmUITests failures
 
