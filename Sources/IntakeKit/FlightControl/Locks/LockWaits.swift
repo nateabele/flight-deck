@@ -24,7 +24,8 @@ public struct LockWaits: Sendable {
 
     /// A circle of waits that the caller would close.
     public struct Circle: Equatable, Sendable {
-        /// The caller's own entries that the chain is waiting for, in any lane, or of its task's last agent.
+        /// The entries of the caller, or of its task's last agent, that the chain is waiting for, in any
+        /// lane: a lane agent can have locked a file in main.
         public var mine: [LockEntry]
         /// A landing that the chain goes through on the way to them.
         public var landing: LandingHold?
@@ -42,7 +43,7 @@ public struct LockWaits: Sendable {
         var queue = waitedFor(by: caller, on: resources, through: nil)
         while !queue.isEmpty {
             let (e, landing) = queue.removeFirst()
-            if e.holder.session == caller.session || LockTable.owns(caller, e) {
+            if e.holder.session == caller.session || (caller.task != nil && e.holder.task == caller.task) {
                 if !circle.mine.contains(e) { circle.mine.append(e); circle.landing = circle.landing ?? landing }
                 continue
             }

@@ -54,7 +54,7 @@ final class FakeGit: CommandRunner, @unchecked Sendable {
             return answer(CheckoutPath.real(lock.withLock { tops[cwd.path] } ?? cwd.path).map { $0 + "\n" })
         }
         if arguments.contains("config") { return answer(exempt.map { $0 + "\0" }.joined()) }
-        guard arguments.contains("status") else { return answer(nil) }
+        guard arguments.contains("status"), FileManager.default.fileExists(atPath: cwd.path) else { return answer(nil) }
         let (now, call) = lock.withLock { () -> ([String]?, Int) in
             asked.append(arguments)
             if holdsNext { heldCalls.insert(asked.count); holdsNext = false }
@@ -1173,6 +1173,23 @@ final class LockServiceTests: XCTestCase {
         rig.now += 10                                         // b stopped polling
         let third = await rig.ask(Op.wait, "b.swift", as: a)
         XCTAssertEqual(third.status, "held")
+    }
+
+    /// It did what the refusal said. Its lock goes 5 s after git first shows that, so the wait does end.
+    func testAnAgentThatCommittedItsFileIsNotRefusedAgain() async {
+        rig.git.dirty = ["a.swift", "b.swift"]
+        await rig.edit("a.swift", as: a)
+        await rig.edit("b.swift", as: b)
+        _ = await rig.ask(Op.wait, "a.swift", as: b)
+        let circle = await rig.ask(Op.wait, "b.swift", as: a)
+        XCTAssertEqual(circle.status, "deadlock")
+        rig.git.dirty = ["b.swift"]
+        for _ in 0..<4 {
+            let again = await rig.ask(Op.wait, "b.swift", as: a)
+            XCTAssertEqual(again.status, "held")
+            rig.now += 2
+        }
+        XCTAssertEqual(rig.held, ["b.swift BlueLake"])
     }
 
     func testAWaitTakesTheFileOnceItIsFree() async {

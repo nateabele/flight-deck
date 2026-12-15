@@ -101,6 +101,24 @@ final class LockTextTests: XCTestCase {
         }
     }
 
+    /// `lock wait` answers only an agent with a task, so nobody else is told to run it.
+    func testACallerThatCannotWaitIsNotToldTo() {
+        func without(_ text: String) -> String {
+            text.components(separatedBy: "\n").filter { !$0.contains("lock wait") }.joined(separator: "\n")
+        }
+        let e = entry("a.swift"), closed = { (_: UUID) in false }
+        XCTAssertEqual(LockText.denied(e, canWait: false), without(LockText.denied(e)))
+        XCTAssertEqual(LockText.denied(e, canWait: false, isOpen: closed), without(LockText.denied(e, isOpen: closed)))
+        XCTAssertEqual(LockText.refusedCommit([e], canWait: false), without(LockText.refusedCommit([e])))
+        XCTAssertEqual(LockText.refusedCommit([e], canWait: false, isOpen: closed), without(LockText.refusedCommit([e], isOpen: closed)))
+        XCTAssertEqual(LockText.landing(landing, path: "a.swift", canWait: false), """
+        Flight Deck: a.swift is about to change on main: the branch fc/search-1a2b3c4d is landing.
+        Do one of these:
+        - Commit your own finished work now, naming only your files.
+        - Work in another file.
+        """)
+    }
+
     func testRefusedCommitListsAtMostTenThenTheRest() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let lines = LockText.refusedCommit(held).components(separatedBy: "\n")

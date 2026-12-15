@@ -249,6 +249,52 @@ final class LockLaneTests: XCTestCase {
         XCTAssertEqual(locks, [])
     }
 
+    /// The files are gone, so their locks protect nothing. A token is not in the worktree.
+    func testTheLocksOfAWorktreeThatIsGoneGo() async throws {
+        rig.git.dirty = ["a.swift"]
+        await rig.edit("a.swift", inLane, as: c)
+        _ = await rig.ask(Op.add, ["stack:db", lane.root + "/Sources/**"], as: .session(c))
+        await rig.sweeps(for: 20)
+        let before = locks
+        // Away for one reading only, as while a worktree is moved or made again.
+        try FileManager.default.removeItem(atPath: lane.root)
+        await rig.sweeps(for: 20)
+        try FileManager.default.createDirectory(atPath: lane.root, withIntermediateDirectories: true)
+        await rig.sweeps(for: 20)
+        try FileManager.default.removeItem(atPath: lane.root)
+        await rig.sweeps(for: 20)
+        XCTAssertEqual(locks, before)
+        rig.now += 4
+        await rig.service.sweep()
+        XCTAssertEqual(locks, before, "two readings as far apart as those that free a clean file")
+        await rig.sweeps(for: 20)
+        XCTAssertEqual(locks, ["fc/search-1a2b3c4d stack:db RedFox", "main a.swift RedFox"])
+    }
+
+    func testTheLocksOfAWorktreeThatGitCannotReadStay() async throws {
+        rig.git.dirty = ["a.swift"]
+        await rig.edit(inLane, as: c)
+        await rig.sweeps(for: 20)
+        rig.git.dirty = nil
+        await rig.sweeps(for: 200)
+        XCTAssertEqual(locks, ["fc/search-1a2b3c4d a.swift RedFox"])
+        // A volume that is away takes the project's own checkout with it.
+        let project = rig.project, away = project + "-away"
+        try FileManager.default.moveItem(atPath: project, toPath: away)
+        try FileManager.default.moveItem(atPath: lane.root, toPath: lane.root + "-away")
+        await rig.sweeps(for: 200)
+        XCTAssertEqual(locks, ["fc/search-1a2b3c4d a.swift RedFox"])
+    }
+
+    /// As a hand-off and a returned task name them, to a reader in the agent's own checkout.
+    func testFilesHeldInAnotherCheckoutAreNamedInFull() async {
+        await rig.edit("a.swift", "b.swift", inLane, as: c)
+        _ = await rig.ask(Op.add, "stack:db", as: c)
+        await rig.edit("m.swift", lane.root + "/m.swift", as: a)
+        XCTAssertEqual(rig.service.paths(heldBy: c), [mainRoot + "/a.swift", mainRoot + "/b.swift", "a.swift"])
+        XCTAssertEqual(rig.service.paths(heldBy: a), [laneRoot + "/m.swift", "m.swift"])
+    }
+
     // MARK: The guard
 
     func testTheGuardJudgesACommitInItsOwnLane() async {
@@ -384,6 +430,30 @@ final class LockLaneTests: XCTestCase {
         XCTAssertEqual(locks, [])
     }
 
+    /// `lock wait` would refuse them at once: an agent with no task, and a tab of the user's own.
+    func testOnlyACallerThatCanWaitIsToldTo() async {
+        rig.git.dirty = ["a.swift"]
+        await rig.edit("a.swift", as: a)
+        land(["b.swift"])
+        let hand = rig.tab("Hand")
+        func texts(_ session: UUID, _ op: String) async -> [String?] {
+            [await rig.ask(op, "a.swift", as: session).text, await rig.ask(op, "b.swift", as: session).text]
+        }
+        let claimed = await texts(b, Op.edit) + [await rig.commit("a.swift", as: .session(b)).text]
+        rig.managed[b]?.holder.task = nil
+        let former = await texts(b, Op.edit) + [await rig.commit("a.swift", as: .session(b)).text]
+        let byHand = await texts(hand, Op.add) + [await rig.ask(Op.release, "a.swift", as: hand).text]
+        XCTAssertEqual(claimed.count, 3)
+        for text in claimed { XCTAssertTrue((text ?? "").contains("\n- Wait for it: flightdeck lock wait "), text ?? "nil") }
+        for text in former + byHand {
+            XCTAssertFalse((text ?? "wait").contains("wait"), text ?? "nil")
+            XCTAssertTrue((text ?? "").contains("your own f"), text ?? "nil")
+        }
+        for text in [former[0], former[2], byHand[0], byHand[2]] {
+            XCTAssertTrue((text ?? "").contains("\n- Ask CopperDuck: flightdeck peer send "), text ?? "nil")
+        }
+    }
+
     func testAWaitOnAPatternWaitsForALandingInIt() async {
         let run = land(["Sources/a.swift"])
         let held = await wait("Sources/**", as: a), other = await wait("Tests/**", as: a)
@@ -405,7 +475,7 @@ final class LockLaneTests: XCTestCase {
         // The other way round: the agent was there first, and its spelling stands.
         await rig.edit("README.md", as: a)
         let second = land(["Readme.md"])
-        XCTAssertEqual(rig.service.inTheWay(of: second, project: rig.project).map(\.holder.agentName), ["CopperDuck"])
+        XCTAssertEqual(rig.service.inTheWay(of: second, project: rig.project)?.map(\.holder.agentName), ["CopperDuck"])
         let own = await rig.edit("readme.MD", as: a)
         XCTAssertEqual(own.status, "ok", "the landing waits for it, so it must be able to finish")
         rig.service.releaseAll(session: a, reason: "test")
@@ -432,17 +502,17 @@ final class LockLaneTests: XCTestCase {
         await rig.edit("b.swift", as: c)
         await rig.edit(inLane, as: d)
         let run = land(["a.swift", "b.swift", "c.swift"])
-        XCTAssertEqual(rig.service.inTheWay(of: run, project: rig.project).map { "\($0.resource) \($0.holder.agentName)" },
+        XCTAssertEqual(rig.service.inTheWay(of: run, project: rig.project)?.map { "\($0.resource) \($0.holder.agentName)" },
                        ["a.swift CopperDuck", "b.swift RedFox"])
         XCTAssertEqual(rig.service.inTheWay(of: UUID(), project: rig.project), [])
-        XCTAssertEqual(rig.service.holds(project: rig.project).map(\.run), [run])
+        XCTAssertEqual(rig.service.holds(project: rig.project)?.map(\.run), [run])
     }
 
     func testAHoldSurvivesARestart() async {
         let run = land(["a.swift"])
         await rig.service.settle()
         await rig.start()
-        XCTAssertEqual(rig.service.holds(project: rig.project).map(\.run), [run])
+        XCTAssertEqual(rig.service.holds(project: rig.project)?.map(\.run), [run])
         let reply = await rig.edit("a.swift", as: a)
         XCTAssertEqual(reply.status, "held")
         rig.service.endHold(run: run, project: rig.project)
@@ -458,14 +528,16 @@ final class LockLaneTests: XCTestCase {
         _ = await rig.ask(Op.release, "b.swift", as: a)
         await rig.sweeps(for: 200)
         XCTAssertEqual(locks, [])
-        XCTAssertEqual(rig.service.holds(project: rig.project).map(\.run), [run])
+        XCTAssertEqual(rig.service.holds(project: rig.project)?.map(\.run), [run])
     }
 
     func testAHoldMadeBeforeThisInstanceIsTheWriterTakesEffect() async {
         let second = rig.make()
         let hold = LandingHold(run: UUID(), branch: "fc/x", paths: ["a.swift"], since: rig.now)
         second.hold(hold, project: rig.project)
-        XCTAssertEqual(second.holds(project: rig.project), [])
+        XCTAssertFalse(second.isReady)
+        XCTAssertNil(second.holds(project: rig.project), "not known, which is not none")
+        XCTAssertNil(second.inTheWay(of: hold.run, project: rig.project))
         await rig.service.settle()
         rig.service = nil
         rig.now += 20
@@ -526,6 +598,30 @@ final class LockLaneTests: XCTestCase {
             rig.service.endHold(run: run, project: rig.project)
         }
         XCTAssertEqual(locks, [])
+    }
+
+    /// The new agent of a task may not know of the lock that its last one left in main.
+    func testALockThatTheTasksLastAgentLeftInMainIsInACircle() async {
+        rig.git.dirty = ["a.swift", "b.swift"]
+        await rig.edit("a.swift", as: rig.agent("OldFox", task: "t3", lane: lane))
+        await rig.edit(lane.root + "/b.swift", as: d)
+        let other = await wait("a.swift", as: d)
+        XCTAssertEqual(other.status, "held")
+        let reply = await wait(lane.root + "/b.swift", as: c)
+        XCTAssertEqual(reply.status, "deadlock")
+        XCTAssertEqual(reply.text, "Waiting would never end: GreenElk is waiting for \(mainRoot)/a.swift, which you hold. Commit those files first, then wait again.")
+    }
+
+    /// A wait it has given up, in the other checkout, says nothing of what it waits for now.
+    func testANewWaitReplacesTheOneInTheOtherCheckout() async {
+        rig.git.dirty = ["a.swift", "b.swift", "m.swift"]
+        await rig.edit("m.swift", as: c)
+        await rig.edit("a.swift", as: a)
+        await rig.edit(lane.root + "/b.swift", as: d)
+        _ = await wait("a.swift", as: c)
+        _ = await wait(lane.root + "/b.swift", as: c)
+        let main = await wait("m.swift", as: a), branch = await wait("m.swift", as: d)
+        XCTAssertEqual([main.status, branch.status], ["held", "deadlock"])
     }
 
     /// One wait for files in two checkouts waits in both.

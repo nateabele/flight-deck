@@ -122,6 +122,8 @@ final class LockService {
     private var projects: Set<String> = []
     /// Project → branch lane → its worktree: the live ones, and any other where a lock is left.
     private var branches: [String: [String: String]] = [:]
+    /// Worktree → when a sweep first found it gone.
+    private var goneSince: [String: Date] = [:]
 
     private var lastSweep: Date?
     /// Project → its sweep under way. One each, so that a project whose reads hang holds up no other.
@@ -193,7 +195,8 @@ final class LockService {
         let path = wanted.first { $0.lane == LockHolder.mainLane }?.resources.first { resource in
             table(me.scope.project).landing(blocking: [resource], by: me.holder.working(in: LockHolder.mainLane))?.run == hold.run
         }
-        return WireLockReply(status: Status.held, text: LockText.landing(hold, path: path ?? "", top: me.scope.top(of: LockHolder.mainLane)))
+        return WireLockReply(status: Status.held, text: LockText.landing(hold, path: path ?? "", top: me.scope.top(of: LockHolder.mainLane),
+                                                                          canWait: me.scope.canWait))
     }
 
     /// The pre-commit guard: takes no lock, and refuses only a managed caller. A commit is judged in the
@@ -218,7 +221,7 @@ final class LockService {
                 return Self.ok
             }
             if await freedByACommit(blockers, in: me.scope, &check) { continue }
-            let text = LockText.refusedCommit(blockers, top: me.scope.top(of: lane.name), isOpen: isOpen)
+            let text = LockText.refusedCommit(blockers, top: me.scope.top(of: lane.name), canWait: me.scope.canWait, isOpen: isOpen)
             refuse(me, [files], by: blockers[0], text, byCommit: true)
             log("refused \(LockText.shownName(me.holder.agentName)) a commit of \(Self.names(blockers))")
             return WireLockReply(status: Status.held, text: text, locks: wire(blockers, project))
@@ -258,13 +261,13 @@ final class LockService {
                 return WireLockReply(status: Status.ok, locks: wire(taken, project))
             }
             let circles = wanted.map { (wanted: $0, circle: waits.circle(caller: me.holder.working(in: $0.lane), on: $0.resources, table: table(project), now: now())) }
-            // What a landing waits for the caller to commit may be committed, with nobody asking about it.
-            let awaited = circles.flatMap { $0.circle.map { $0.landing == nil ? [] : $0.mine } ?? [] }
+            // What the caller is to commit first may be committed, with nobody asking git about it.
+            let awaited = circles.flatMap { $0.circle?.mine ?? [] }
             if await freedByACommit(blockers + awaited, in: me.scope, &check) { continue }
             for (wanted, circle) in circles {
                 guard let circle else { continue }
                 // A file that reads clean is freed soon with nothing more done, so that wait does end.
-                let mine = circle.landing == nil ? circle.mine : circle.mine.filter { $0.cleanSince == nil }
+                let mine = circle.mine.filter { $0.cleanSince == nil }
                 guard !mine.isEmpty else { continue }
                 let top = { (entry: LockEntry) in me.scope.top(of: entry.holder.lane) }
                 let other = blocking([wanted], by: me.holder, in: project).first?.holder.agentName ?? "another agent"
@@ -272,6 +275,8 @@ final class LockService {
                 waits.clear(session)
                 return WireLockReply(status: Status.deadlock, text: text, locks: wire(mine, project))
             }
+            // One it has given up, in another lane, must close no circle.
+            waits.clear(session)
             for wanted in wanted { waits.wait(me.holder.working(in: wanted.lane), on: wanted.resources, until: now() + LockTiming.waiter) }
             if let landing { return stopped(by: landing, wanted, me) }
             let text = denial(blockers[0], to: me.scope)
@@ -445,10 +450,21 @@ final class LockService {
         return waiters
     }
 
-    /// The files `session` holds, tokens such as `stack:db` left out. One it holds in two checkouts is named once.
+    /// The files `session` holds, tokens such as `stack:db` left out. One in a checkout other than its own
+    /// is named in full, or its reader would look for it in the wrong one.
     func paths(heldBy session: UUID) -> [String] {
         guard isWriter() else { return [] }
-        return Set(tables.values.flatMap(\.entries).filter { $0.holder.session == session && !Self.isToken($0.resource) }.map(\.resource)).sorted()
+        let own = inputs.managed(session)?.holder.lane ?? LockHolder.mainLane
+        var paths: Set<String> = []
+        for (project, table) in tables {
+            let held = table.entries.filter { $0.holder.session == session && !Self.isToken($0.resource) }
+            let lanes = held.allSatisfy { $0.holder.lane == own } ? [] : lanes(of: project)
+            for entry in held {
+                let top = entry.holder.lane == own ? nil : lanes.first { $0.name == entry.holder.lane }?.checkout.root
+                paths.insert((top.map { $0 + "/" } ?? "") + entry.resource)
+            }
+        }
+        return paths.sorted()
     }
 
     /// Whether `session` has a `lock wait` polling.
@@ -499,10 +515,11 @@ final class LockService {
         asWriter { service, _ in service.change(key) { $0.endHold(run: run) } == nil ? 0 : 1 }
     }
 
-    /// The locks that this landing waits for.
-    func inTheWay(of run: UUID, project: String) -> [LockEntry] { isWriter() ? table(Self.key(project)).inTheWay(of: run) : [] }
+    /// The locks that this landing waits for. Nil while they are not known, until `isReady`: that is not "none".
+    func inTheWay(of run: UUID, project: String) -> [LockEntry]? { isWriter() ? table(Self.key(project)).inTheWay(of: run) : nil }
 
-    func holds(project: String) -> [LandingHold] { isWriter() ? table(Self.key(project)).holds : [] }
+    /// Nil while they are not known, until `isReady`: that is not "none".
+    func holds(project: String) -> [LandingHold]? { isWriter() ? table(Self.key(project)).holds : nil }
 
     /// Does it now, or, before this instance is the writer, once it is: then only to the locks as old as
     /// the call (the date handed over), because the writer before it went on granting them.
@@ -590,11 +607,36 @@ final class LockService {
     private func sweepCommits(_ project: String) async {
         let held = Set(table(project).entries.map(\.holder.lane))
         for (lane, folder) in folders(of: project) where held.contains(lane) {
+            if lane != LockHolder.mainLane, isGone(folder, of: project) {
+                freeFiles(in: lane, at: folder, of: project)
+                continue
+            }
+            goneSince[folder] = nil
             guard let checkout = await readCheckout(folder, isLane: lane != LockHolder.mainLane) else { continue }
             if let exempt = await git.readExemptGlobs(in: checkout.root) { checkouts[folder]?.exempt = exempt }
             await settle(table(project).entries.filter { $0.holder.lane == lane }, in: project, Lane(name: lane, checkout: checkout),
                          within: CheckoutGit.patience)
         }
+    }
+
+    /// Whether a lane's worktree is surely gone: there is no such folder, whatever git says. While the
+    /// project's own is missing too, the volume they are on may only be away.
+    private func isGone(_ folder: String, of project: String) -> Bool {
+        func isMissing(_ path: String) -> Bool {
+            var info = stat()
+            return stat(path, &info) != 0 && (errno == ENOENT || errno == ENOTDIR)
+        }
+        return isMissing(folder) && !isMissing(project)
+    }
+
+    /// A lock on a file of a worktree that is gone protects nothing. Freed once that is seen twice, as far
+    /// apart as the readings that free a clean file, with no edit since. A token is no file there, and stays.
+    private func freeFiles(in lane: String, at folder: String, of project: String) {
+        let files = table(project).entries.filter { $0.holder.lane == lane && !Self.isToken($0.resource) }
+        guard let first = goneSince[folder], files.allSatisfy({ $0.touchedAt <= first }) else { goneSince[folder] = now(); return }
+        guard now().timeIntervalSince(first) >= LockTable.cleanGap else { return }
+        let freed = drop(files, from: project)
+        if !freed.isEmpty { log("freed \(Self.names(freed)): the worktree \(LockText.shown(folder)) is gone") }
     }
 
     private func sweepClosedTasks(_ project: String) async {
@@ -772,6 +814,8 @@ final class LockService {
         var project: String
         var lanes: [Lane]
         var own: Lane
+        /// Whether the caller may `lock wait`: it has a task.
+        var canWait: Bool
 
         /// The lane that works in `checkout`, nil when none does. With none given, the request's own.
         func lane(at checkout: String?) -> Lane? {
@@ -824,14 +868,16 @@ final class LockService {
     /// Nil when the checkout it works in is not known.
     private func scope(of home: Managed) -> Scope? {
         let lanes = lanes(of: home.project)
-        return lanes.first { $0.name == home.holder.lane }.map { Scope(project: home.project, lanes: lanes, own: $0) }
+        return lanes.first { $0.name == home.holder.lane }
+            .map { Scope(project: home.project, lanes: lanes, own: $0, canWait: home.holder.task != nil) }
     }
 
     /// A project as seen from the checkout at `root`, nil when none of its lanes works there. With no
     /// `root`, as seen from its first.
     private func scope(of project: String, at root: String?) -> Scope? {
         let lanes = lanes(of: project)
-        return lanes.first { root == nil || $0.checkout.root == root }.map { Scope(project: project, lanes: lanes, own: $0) }
+        return lanes.first { root == nil || $0.checkout.root == root }
+            .map { Scope(project: project, lanes: lanes, own: $0, canWait: false) }
     }
 
     /// The caller's claim and where it works; nil = unmanaged. `orTab` also takes a tab with no claim.
@@ -899,7 +945,7 @@ final class LockService {
     }
 
     private func denial(_ entry: LockEntry, to scope: Scope) -> String {
-        LockText.denied(entry, top: scope.top(of: entry.holder.lane), isOpen: isOpen)
+        LockText.denied(entry, top: scope.top(of: entry.holder.lane), canWait: scope.canWait, isOpen: isOpen)
     }
 
     private func isOpen(_ session: UUID) -> Bool { inputs.tab(session) != nil }

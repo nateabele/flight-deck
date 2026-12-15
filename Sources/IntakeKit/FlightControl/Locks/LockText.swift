@@ -46,18 +46,17 @@ public enum LockText {
     /// "<path> is being edited by <agent> (task <id>)", with no full stop.
     public static func editing(_ e: LockEntry) -> String { "\(shown(e.resource)) is being edited by \(who(e))" }
 
-    // `top`, in each of these, is the top of the checkout a lock is in, where that is not the reader's own.
+    // In each of these, `top` is the top of the checkout a lock is in, where that is not the reader's own, and
+    // `canWait` is whether `lock wait` would let the reader wait: only an agent with a task may.
 
     /// `isOpen`: whether a holder's tab is, so that it can be asked.
-    public static func denied(_ e: LockEntry, top: String? = nil, isOpen: (UUID) -> Bool = { _ in true }) -> String {
-        """
-        Flight Deck: \(editing(e)), who has not committed it yet.
-        Do one of these:
-        - Commit your own finished work now, naming only your files.
-        - Work in another file.
-        \(commands(e, top, isOpen).joined(separator: "\n"))
-        """
+    public static func denied(_ e: LockEntry, top: String? = nil, canWait: Bool = true, isOpen: (UUID) -> Bool = { _ in true }) -> String {
+        let lines = ["Flight Deck: \(editing(e)), who has not committed it yet."] + ownWork + commands(e, top, canWait, isOpen)
+        return lines.joined(separator: "\n")
     }
+
+    /// What anyone can do who may not edit a file now.
+    private static let ownWork = ["Do one of these:", "- Commit your own finished work now, naming only your files.", "- Work in another file."]
 
     /// A resource as `flightdeck lock` takes it. `:/` is the top of the checkout that the agent is in,
     /// whatever its folder, so a file in another checkout needs its whole path.
@@ -67,18 +66,18 @@ public enum LockText {
 
     /// How to ask the holder, and how to wait. `peer send` finds a tab by its title or id, and a holder's
     /// title need not be its name, so it is given the id.
-    private static func commands(_ e: LockEntry, _ top: String?, _ isOpen: (UUID) -> Bool) -> [String] {
+    private static func commands(_ e: LockEntry, _ top: String?, _ canWait: Bool, _ isOpen: (UUID) -> Bool) -> [String] {
         let session = e.holder.session
         let file = argument(e.resource, top)
         let ask = "- Ask \(shownName(e.holder.agentName)): flightdeck peer send \(quoted(session.uuidString.lowercased())) '<your message>'"
-        return (isOpen(session) ? [ask] : []) + ["- Wait for it: flightdeck lock wait \(quoted(file))"]
+        return (isOpen(session) ? [ask] : []) + (canWait ? ["- Wait for it: flightdeck lock wait \(quoted(file))"] : [])
     }
 
-    public static func refusedCommit(_ held: [LockEntry], top: String? = nil, isOpen: (UUID) -> Bool = { _ in true }) -> String {
+    public static func refusedCommit(_ held: [LockEntry], top: String? = nil, canWait: Bool = true, isOpen: (UUID) -> Bool = { _ in true }) -> String {
         var lines = held.prefix(10).map { "Flight Deck refused this commit: \(editing($0))." }
         if held.count > 10 { lines.append("+\(held.count - 10) more") }
         lines.append("Commit only your own files: git commit -m '…' -- <your files>")
-        if let first = held.first { lines += commands(first, top, isOpen) }
+        if let first = held.first { lines += commands(first, top, canWait, isOpen) }
         return lines.joined(separator: "\n")
     }
 
@@ -108,14 +107,10 @@ public enum LockText {
     }
 
     /// To an agent that a landing stops. There is nobody to ask: the landing ends on its own.
-    public static func landing(_ hold: LandingHold, path: String, top: String? = nil) -> String {
-        """
-        Flight Deck: \(shown(path)) is about to change on main: the branch \(shown(hold.branch)) is landing.
-        Do one of these:
-        - Commit your own finished work now, naming only your files.
-        - Work in another file.
-        - Wait for it: flightdeck lock wait \(doubleQuoted(argument(path, top)))
-        """
+    public static func landing(_ hold: LandingHold, path: String, top: String? = nil, canWait: Bool = true) -> String {
+        let lines = ["Flight Deck: \(shown(path)) is about to change on main: the branch \(shown(hold.branch)) is landing."] + ownWork
+            + (canWait ? ["- Wait for it: flightdeck lock wait \(doubleQuoted(argument(path, top)))"] : [])
+        return lines.joined(separator: "\n")
     }
 
     /// To an agent whose task was taken back, or handed to another agent.

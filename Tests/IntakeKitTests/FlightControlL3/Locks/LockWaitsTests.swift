@@ -126,7 +126,8 @@ final class LockWaitsTests: XCTestCase {
         XCTAssertFalse(w.isWaiting(b.session, now: t0))
     }
 
-    /// As in the table: an agent that took a task over owns what the task's last agent left in its lane.
+    /// An agent that took a task over owns what the task's last agent left, in either checkout: that one
+    /// may have been in a lane and have edited main.
     func testALockOfTheCallersTaskIsItsOwn() {
         let next = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")
         let t = LockTable([entry("a", a), entry("b", b)])
@@ -134,6 +135,6 @@ final class LockWaitsTests: XCTestCase {
         w.wait(b, on: ["a"], until: t0 + 90)
         XCTAssertEqual(w.deadlock(caller: next, on: ["b"], table: t, now: t0), [entry("a", a)])
         w.wait(inLane(b), on: ["a"], until: t0 + 90)
-        XCTAssertNil(w.deadlock(caller: next, on: ["b"], table: LockTable([entry("a", inLane(a)), entry("b", b)]), now: t0), "not one in another lane")
+        XCTAssertEqual(w.deadlock(caller: next, on: ["b"], table: LockTable([entry("a", inLane(a)), entry("b", b)]), now: t0), [entry("a", inLane(a))])
     }
 }
