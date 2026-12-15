@@ -44,4 +44,12 @@ final class ProjectSettingsTests: XCTestCase {
         )
         XCTAssertEqual(merged.addDirs, ["/p"])
     }
+
+    func testTheApprovalSurvivesARoundTrip() throws {
+        let settings = ProjectSettings(laneCommandsApproved: "abc123")
+        XCTAssertFalse(settings.isEmpty, "an approval is a stored choice")
+        let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(back.laneCommandsApproved, "abc123")
+        XCTAssertNil(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(ProjectSettings())).laneCommandsApproved)
+    }
 }
