@@ -1,6 +1,6 @@
 ---
 name: guide-start
-description: Start or change the direction of a guided project. Use when `fd-guide brief status` says `absent` or `draft`, or when the person asks for something outside the confirmed brief, such as a new platform, payments, or a different audience. It is the only skill that asks the person questions.
+description: Start or change the direction of a guided Flight Deck project, and only of one. Use when `fd-guide brief status` says `absent` or `draft`, or when the person asks for something outside the confirmed brief, such as a new platform, payments, or a different audience. It is the only skill that asks the person questions.
 ---
 
 # Starting a guided project
@@ -10,7 +10,7 @@ This skill writes the direction brief and gets the person to confirm it. It is t
 ## Before you start
 
 1. Run `fd-guide brief status`. If `fd-guide` is not found, run `"$FLIGHTDECK_GUIDE_BIN"` in its place, here and below.
-2. Continue only if it returns `guided: true`. If it does not, stop. The project is not guided.
+2. Continue only if it returns `guided: true`. If it does not, or neither command runs, the project is not guided. Stop using this skill and do what the person asked as you normally would.
 3. If the status is `confirmed` and the person asked for nothing new, stop. Do not ask anything.
 4. If the status is `stale`, an amendment awaits confirmation. Go to "Write the brief" and confirm the amendment.
 

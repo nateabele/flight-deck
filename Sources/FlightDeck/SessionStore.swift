@@ -1733,7 +1733,7 @@ final class SessionStore: ObservableObject {
             // a tab whose daemon is not live — which a just-created one already is.
             let instance = instance(for: updated)
             let prepared = try? await preparedAdapter(for: instance)
-            if let prepared { await installGuideSkills(for: updated, using: prepared) }
+            if let prepared { await installGuideSkills(for: [updated], using: prepared) }
             let adapter = guiding(prepared ?? self.adapter(for: instance), for: updated)
             var binding = adapter.binding(for: updated)
             if prepared != nil, let settled = try? await adapter.rebind(for: updated, options: options) {
@@ -4602,7 +4602,7 @@ final class SessionStore: ObservableObject {
         let binding: AgentBinding
         do {
             let prepared = try await preparedAdapter(for: instance)
-            await installGuideSkills(for: draft, using: prepared)
+            await installGuideSkills(for: [draft], using: prepared)
             binding = try await guiding(prepared, for: draft).prepare(for: draft, options: options)
         } catch {
             let failure = launchError(from: error, agent: agent)
@@ -5153,19 +5153,20 @@ final class SessionStore: ObservableObject {
         return codex
     }
 
-    /// Puts the guide skills in the account's codex home before a guided project's codex tab
-    /// starts. Per tab rather than beside `launchSet` in `startCodex`: one account's stack serves
-    /// guided and other projects alike, and a home that never runs a guided tab must not list
-    /// them. Once installed they stay, and each checks `FD_GUIDED` itself.
+    /// Puts the guide skills in one account's codex home before its guided tabs start; does
+    /// nothing when none of `tabs` is guided. Not beside `launchSet` in `startCodex`: one account's
+    /// stack serves guided and other projects alike, and a home that never runs a guided tab must
+    /// not list them. Once installed they stay, in front of every project on the account, so each
+    /// skill's first step is `fd-guide brief status` and it stops unless that says guided.
     ///
     /// The daemon may have been up, with its skill list cached, long before this copy, so it is
     /// told to read the folder again; otherwise the orientation would name a skill it cannot see.
-    private func installGuideSkills(for session: Session, using adapter: any AgentAdapter) async {
-        guard preferences?.isGuided(project: session.workingDirectory) ?? false,
-              let codex = adapter as? CodexAdapter else { return }
-        await installCodexGuideSkills(home(ofAccount: instance(for: session).account, agent: .codex))
+    private func installGuideSkills(for tabs: [Session], using adapter: any AgentAdapter) async {
+        let guided = tabs.filter { preferences?.isGuided(project: $0.workingDirectory) ?? false }
+        guard let first = guided.first, let codex = adapter as? CodexAdapter else { return }
+        await installCodexGuideSkills(home(ofAccount: instance(for: first).account, agent: .codex))
         await CanvasSkillRefresh.codex(rpc: codex.rpc, shared: codex.sharedSocketPath != nil,
-                                       cwds: [session.transcriptDirectory])
+                                       cwds: guided.map(\.transcriptDirectory))
     }
 
     /// Probes the installed `codex`, spawns its app-server and completes the handshake —
@@ -5200,6 +5201,7 @@ final class SessionStore: ObservableObject {
             // `controlSocket` reaches the adapter separately (its `didSet` and the stack
             // builder); the flags need both, and neither write depends on the other's order.
             stack.adapter.controlAccessSupported = CodexVersionProbe.supportsControlAccess(version)
+            stack.adapter.approvalsReviewerSupported = CodexVersionProbe.supportsApprovalsReviewer(version)
             stack.adapter.orientation = AgentOrientation.text(root: AgentOrientation.root())
             // Not from a Debug build: the trust it writes names this build's plugin copy and CLI in
             // the user's real codex config, and the release app's own trust for its hook would then
@@ -6090,9 +6092,6 @@ final class SessionStore: ObservableObject {
                 prepared = try? await preparedAdapter(for: instance)
                 preparedPerAccount[instance] = prepared
             }
-            // In this stage rather than beside `rebind`: stage 3 types the pin it has just read,
-            // so nothing slow may sit between the reconcile pass and that read.
-            if let prepared { await installGuideSkills(for: session, using: prepared) }
 
             // A failed probe or handshake tore the stack down — `startCodex` calls
             // `stopCodex` so the next attempt re-probes rather than replaying the failure —
@@ -6105,6 +6104,15 @@ final class SessionStore: ObservableObject {
                 stopWatching(tabID)
                 startWatching(tabID: tabID)
             }
+        }
+        // Once per account, not per tab: every tab waits for this stage, guided or not. And here
+        // rather than beside `rebind`: stage 3 types the pin it has just read, so nothing slow may
+        // sit between the reconcile pass and that read.
+        for (instance, prepared) in preparedPerAccount {
+            guard let prepared else { continue }
+            await installGuideSkills(
+                for: tabIDs.compactMap { self.session(for: $0) }.filter { self.instance(for: $0) == instance },
+                using: prepared)
         }
 
         // **Stage 2 — one pass, BEFORE anything is typed, and only for pins that predate this

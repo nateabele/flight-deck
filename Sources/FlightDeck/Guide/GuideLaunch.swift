@@ -53,12 +53,26 @@ enum GuideLaunch {
     /// explicit one makes `CodexControlAccess` drop the grant that lets the tab reach `flightdeck`.
     ///
     /// All or nothing. Once the person or project chose any of the three, all three stay theirs,
-    /// because a profile mixed from their choice and ours is one nobody picked.
+    /// because a profile mixed from their choice and ours is one nobody picked. "Chose" means in
+    /// Flight Deck's settings: a choice in the user's own codex `config.toml` is not seen here, so
+    /// in a guided project this profile overrides it.
     static func codexOptions(_ o: CodexThreadOptions, guided: Bool) -> CodexThreadOptions {
         guard guided, o.approvalPolicy == nil, o.sandbox == nil, o.approvalsReviewer == nil else { return o }
         var options = o
-        options.approvalPolicy = "on-request"
-        options.approvalsReviewer = "auto_review"
+        options.approvalPolicy = codexPolicy
+        options.approvalsReviewer = codexReviewer
+        return options
+    }
+
+    private static let codexPolicy = "on-request", codexReviewer = "auto_review"
+
+    /// `o` without the profile `codexOptions` gave it, for a codex too old to have the reviewer
+    /// (`CodexAdapter.approvalsReviewerSupported`). Anything else in `o` is a choice and is kept.
+    static func withoutCodexProfile(_ o: CodexThreadOptions) -> CodexThreadOptions {
+        guard o.approvalPolicy == codexPolicy, o.approvalsReviewer == codexReviewer, o.sandbox == nil else { return o }
+        var options = o
+        options.approvalPolicy = nil
+        options.approvalsReviewer = nil
         return options
     }
 

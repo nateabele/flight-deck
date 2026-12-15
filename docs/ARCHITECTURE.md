@@ -588,13 +588,17 @@ tab's extra tools and passes them again on every `.flightdeck/` change. `FD_GUID
 
 A guided codex tab also gets `CodexBundledSkill.guideSet`, copied from `Resources/GuidePlugin` into its
 account's codex home when the tab starts (not with `launchSet`, so an account that never runs a guided
-tab never lists them; once there they stay, and check `FD_GUIDED` themselves). A new thread gets the
+tab never lists them). Once there they stay, listed in that account's other projects too, so each
+skill's first step is `fd-guide brief status`, and it stops unless that says the project is guided. A
+restore installs once per account and names every guided folder in one `skills/list`. A new thread gets the
 pack's `context/guided-start.md` as a second developer message after the normal orientation.
 
 *Permissions.* `GuideLaunch.codexOptions` gives it codex's equivalent of claude's `auto` mode:
 `approvalPolicy: on-request` with `approvalsReviewer: auto_review`, so codex's own reviewer answers and
 no dialog waits. It names no sandbox, so the control-socket grant (`CodexControlAccess`) still applies.
-If the person or project chose any of approval, sandbox or reviewer, all three stay as they are.
+If the person or project chose any of approval, sandbox or reviewer in Flight Deck, all three stay as
+they are; a choice in the user's own `config.toml` is not seen, and is overridden. Below codex 0.147.0
+(`CodexVersionProbe.approvalsReviewerMinimumVersion`) the profile is left off.
 
 *Variables.* On the shared daemon a thread's commands run in the app-server's environment, not the
 tab's, so `CodexAdapter.sessionParams` also sends the variables above as `shell_environment_policy.set`

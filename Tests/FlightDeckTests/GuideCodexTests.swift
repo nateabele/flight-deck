@@ -17,6 +17,20 @@ final class GuideCodexTests: XCTestCase {
         func save(_ snapshot: SessionSnapshot) { stored = snapshot }
     }
 
+    /// No daemon exists, so retiring a moved tab's agent has nothing real to stop.
+    private final class NoDaemons: DaemonControlling {
+        func isLive(_ id: UUID) -> Bool { false }
+        func isLive(socketPath: String) -> Bool { false }
+        func daemonPID(_ id: UUID) -> pid_t? { nil }
+        func daemonPID(socketPath: String) -> pid_t? { nil }
+        func terminate(_ id: UUID) {}
+        func terminate(socketPath: String) {}
+        func peerPID(socketPath: String) -> pid_t? { nil }
+        func terminate(pid: pid_t, socketPath: String) {}
+        func stop(_ id: UUID) {}
+        func cont(_ id: UUID) {}
+    }
+
     private struct SilentReporter: AgentLaunchFailureReporting {
         func report(_ error: AgentLaunchError) {}
     }
@@ -26,7 +40,7 @@ final class GuideCodexTests: XCTestCase {
 
     override func setUpWithError() throws {
         temp = FileManager.default.temporaryDirectory.appendingPathComponent("guide codex \(UUID().uuidString)")
-        for project in ["guided", "plain"] {
+        for project in ["guided", "guided two", "plain"] {
             try FileManager.default.createDirectory(
                 at: temp.appendingPathComponent(project), withIntermediateDirectories: true)
         }
@@ -96,13 +110,15 @@ final class GuideCodexTests: XCTestCase {
         return (config?["shell_environment_policy"] as? [String: Any])?["set"] as? [String: String]
     }
 
-    /// One codex tab of the guided project, as a previous run saved it.
-    private func restoring() -> FakePersistence {
-        let tab = UUID(), persistence = FakePersistence()
+    /// One codex tab per project named, as a previous run saved them.
+    private func restoring(_ projects: [String] = ["guided"]) -> FakePersistence {
+        let persistence = FakePersistence()
         persistence.stored = SessionSnapshot(
-            sessions: [.init(id: tab, title: "t", workingDirectory: project("guided"), pinnedConversationID: UUID(),
-                             agent: .codex, transcriptPath: "/r/old.jsonl")],
-            selectedSessionID: tab, sessionCounter: 1)
+            sessions: projects.map {
+                .init(id: UUID(), title: "t", workingDirectory: project($0), pinnedConversationID: UUID(),
+                      agent: .codex, transcriptPath: "/r/old.jsonl")
+            },
+            selectedSessionID: nil, sessionCounter: projects.count)
         return persistence
     }
 
@@ -114,7 +130,8 @@ final class GuideCodexTests: XCTestCase {
 
     /// A store whose `guided` project is guided and whose `plain` one is not, on one codex account.
     private func makeStore(persistence: SessionPersisting? = nil) -> SessionStore {
-        let store = SessionStore(provider: nil, persistence: persistence, preferences: preferences)
+        let store = SessionStore(provider: nil, persistence: persistence, preferences: preferences,
+                                 daemonControl: NoDaemons())
         store.transcriptsRootOverride = temp
         // Never the user's real `~/.codex/session_index.jsonl`: these tests create codex tabs.
         store.codexIndexURLOverride = temp.appendingPathComponent("session_index.jsonl")
@@ -122,12 +139,20 @@ final class GuideCodexTests: XCTestCase {
         store.guidePack = { [bundle] in GuidePluginLocation.directory(bundle: bundle) }
         store.guideBinary = { URL(fileURLWithPath: "/Fake.app/fd-guide") }
         store.installCodexGuideSkills = { [weak self] in self?.installs.append($0) }
+        store.overrideAdapter(adapter(over: transport), for: .codex, account: account)
+        for name in ["guided", "guided two"] {
+            preferences.setProjectSettings(project(name), ProjectSettings(guided: true))
+        }
+        return store
+    }
+
+    /// An account's adapter as `startCodex` leaves it on a current codex.
+    private func adapter(over transport: CodexTransport) -> CodexAdapter {
         var adapter = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
         adapter.orientation = "normal"
         adapter.sharedSocketPath = "/tmp/codex.sock"
-        store.overrideAdapter(adapter, for: .codex, account: account)
-        preferences.setProjectSettings(project("guided"), ProjectSettings(guided: true))
-        return store
+        adapter.approvalsReviewerSupported = true
+        return adapter
     }
 
     /// One account's adapter serves both projects, so the second thread proves that nothing the
@@ -173,6 +198,76 @@ final class GuideCodexTests: XCTestCase {
                           try XCTUnwrap(transport.methods.firstIndex(of: "thread/read")))
     }
 
+    /// Every tab waits for this before it is typed at, guided or not, so its cost must not grow
+    /// with the number of guided tabs.
+    func testARestoreInstallsOncePerAccountAndNamesEveryGuidedFolder() async throws {
+        let store = makeStore(persistence: restoring(["guided", "plain", "guided two", "guided"]))
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertEqual(installs.count, 1)
+        XCTAssertEqual(transport.methods.filter { $0 == "skills/list" }.count, 1)
+        XCTAssertEqual(transport.lastParams["skills/list"]?["cwds"] as? [String], [project("guided"), project("guided two")])
+    }
+
+    func testARestoreWithNoGuidedTabInstallsNothing() async {
+        let store = makeStore(persistence: restoring(["plain"]))
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertEqual(installs, [])
+        XCTAssertFalse(transport.methods.contains("skills/list"))
+    }
+
+    /// The new account's home may never have held the skills, and its server never saw the thread.
+    func testAGuidedTabMovedToAnotherAccountIsGuidedThere() async throws {
+        let first = AgentAccount(agent: .codex, displayName: "First", home: temp.appendingPathComponent("first"))
+        let second = AgentAccount(agent: .codex, displayName: "Second", home: temp.appendingPathComponent("second"))
+        for account in [first, second] {
+            try FileManager.default.createDirectory(at: account.home, withIntermediateDirectories: true)
+        }
+        preferences.preferences.accountList = AccountList(entries: [.account(first), .account(second)])
+        let store = makeStore()
+        store.accountResolver = AccountResolver(preferences: preferences, ledger: CapacityLedger(now: Date.init))
+        (store.accountSwitchDelay, store.accountSwitchGrace, store.accountSwitchWindDownLimit) = (.zero, .zero, .zero)
+        let there = CodexResumeTests.ScriptedTransport()
+        store.overrideAdapter(adapter(over: transport), for: .codex, account: first.id)
+        store.overrideAdapter(adapter(over: there), for: .codex, account: second.id)
+        let tab = try await store.createSession(agent: .codex, in: project("guided"), account: first.id).get()
+        XCTAssertEqual(installs, [first.home])
+
+        let answer = store.requestAccountSwitch(tab, target: "Second")
+        XCTAssertTrue(answer.ok, answer.message)
+        for _ in 0..<2000 where store.rollingOver.contains(tab) { try await Task.sleep(nanoseconds: 1_000_000) }
+
+        XCTAssertEqual(store.session(for: tab)?.accountID, second.id)
+        XCTAssertEqual(installs, [first.home, second.home])
+        XCTAssertEqual(there.lastParams["skills/list"]?["cwds"] as? [String], [project("guided")])
+        let resume = try XCTUnwrap(there.lastParams["thread/resume"])
+        XCTAssertEqual(resume["approvalsReviewer"] as? String, "auto_review")
+        let policy = (resume["config"] as? [String: Any])?["shell_environment_policy"] as? [String: Any]
+        XCTAssertEqual(policy?["set"] as? [String: String], Self.guideEnvironment)
+    }
+
+    /// Below the floor codex may not know the reviewer. Asking on request without one would put
+    /// the approvals in front of a person, so neither half is sent; a person's own choice still is.
+    func testAnOlderCodexGetsNoGuidedPermissionProfile() {
+        var adapter = adapter(over: transport)
+        let session = Session(title: "t", workingDirectory: "/p", agent: .codex)
+        let guided = AgentOptions.codex(GuideLaunch.codexOptions(.init(model: "m"), guided: true))
+        let own = AgentOptions.codex(CodexThreadOptions(approvalPolicy: "on-request"))
+        XCTAssertEqual(adapter.sessionParams(guided, cwd: "/p")["approvalsReviewer"] as? String, "auto_review")
+
+        adapter.approvalsReviewerSupported = false
+        XCTAssertEqual(Set(adapter.sessionParams(guided, cwd: "/p").keys), ["cwd", "model"])
+        XCTAssertEqual(adapter.sessionParams(own, cwd: "/p")["approvalPolicy"] as? String, "on-request")
+        adapter.sharedSocketPath = nil
+        let command = adapter.launchCommand(adapter.binding(for: session), session, guided)
+        XCTAssertTrue(command.hasSuffix(" --model 'm'\n"), command)
+
+        for (version, supported) in [("0.142.4", false), ("0.146.9", false), ("0.147.0", true), ("0.177.4", true)] {
+            XCTAssertEqual(CodexVersionProbe.supportsApprovalsReviewer(version), supported, version)
+        }
+    }
+
     /// The daemon's own environment names whichever tab started it, so a restored thread needs the
     /// variables on `thread/resume` as much as a new one does on `thread/start`.
     func testAResumedGuidedThreadIsSentTheVariables() async throws {
@@ -207,11 +302,27 @@ final class GuideCodexTests: XCTestCase {
     }
 
     /// `PATH` is not sent to the daemon, so an agent there finds the command only by this variable.
-    func testTheGuideSaysHowToRunTheCommandWhenItIsNotOnPath() throws {
-        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
-        for file in ["context/guided-start.md", "skills/guide-start/SKILL.md"] {
-            let text = try String(contentsOf: pack.appendingPathComponent(file), encoding: .utf8)
-            XCTAssertTrue(text.contains(#""$\#(GuideLaunch.binKey)""#), file)
+    private static let fallback = #"If `fd-guide` is not found, run `"$\#(GuideLaunch.binKey)"` in its place"#
+
+    func testTheOrientationSaysHowToRunTheCommandWhenItIsNotOnPath() throws {
+        let text = try XCTUnwrap(GuideLaunch.orientationText(guidePack: GuidePluginLocation.directory(bundle: bundle)))
+        XCTAssertTrue(text.contains(Self.fallback))
+    }
+
+    /// The skills stay in a codex home that other projects share, where nothing but their own text
+    /// keeps them out of an ordinary question such as "why did you choose this?".
+    func testEveryGuideSkillStopsOutsideAGuidedProject() throws {
+        for skill in CodexBundledSkill.guideSet {
+            let folder = try XCTUnwrap(skill.bundledSource(bundle: bundle))
+            let lines = try String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8)
+                .components(separatedBy: "\n")
+            let description = try XCTUnwrap(lines.first { $0.hasPrefix("description: ") })
+            XCTAssertTrue(description.contains("guided Flight Deck project"), skill.name)
+            let first = try XCTUnwrap(lines.first { $0.hasPrefix("1. ") }), second = try XCTUnwrap(lines.first { $0.hasPrefix("2. ") })
+            XCTAssertTrue(first.hasPrefix("1. Run `fd-guide brief status`."), skill.name)
+            XCTAssertTrue(first.contains(Self.fallback), skill.name)
+            XCTAssertTrue(second.hasPrefix("2. Continue only if it returns `guided: true`."), skill.name)
+            XCTAssertTrue(second.contains("neither command runs"), skill.name)
         }
     }
 

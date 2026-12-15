@@ -140,6 +140,16 @@ enum CodexVersionProbe {
         isAtLeast(version, minimum: controlAccessMinimumVersion)
     }
 
+    /// The floor for a guided project's permission profile (`GuideLaunch.codexOptions`). 0.147.0 is
+    /// the oldest codex whose schema is known to have `approvalsReviewer` on `thread/start` (the
+    /// pinned fixture, see `historyModeMinimumVersion`); what an older one does with it was never probed.
+    static let approvalsReviewerMinimumVersion = "0.147.0"
+
+    /// Whether `version` is new enough to have approvals answered by codex's own reviewer.
+    static func supportsApprovalsReviewer(_ version: String) -> Bool {
+        isAtLeast(version, minimum: approvalsReviewerMinimumVersion)
+    }
+
     /// How long any single step of the probe may take before it is treated as a failure.
     ///
     /// Matches `CodexProcessTransport.verifyHandshake`'s default, and for the same reason:

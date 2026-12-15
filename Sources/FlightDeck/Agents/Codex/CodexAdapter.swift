@@ -191,6 +191,11 @@ struct CodexAdapter: AgentAdapter {
     /// `CodexVersionProbe.controlAccessMinimumVersion`.
     var controlAccessSupported = false
 
+    /// Set with `controlAccessSupported`, from the probed codex version. Until then, and on a codex
+    /// below `CodexVersionProbe.approvalsReviewerMinimumVersion`, the guided permission profile is
+    /// left off: without a reviewer its `on-request` would put every approval before a person.
+    var approvalsReviewerSupported = false
+
     /// Flight Deck's session-start orientation (`AgentOrientation`), given to every thread this
     /// adapter starts. Set by `SessionStore` with `historyMode`; `nil` (tests, a missing plugin)
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
@@ -694,7 +699,7 @@ struct CodexAdapter: AgentAdapter {
     /// A claude payload here is a programming error, not a runtime condition: the store
     /// picks the adapter and the options together. Degrade to defaults rather than trap.
     private func threadOptions(_ options: AgentOptions) -> CodexThreadOptions {
-        if case .codex(let o) = options { return o }
-        return CodexThreadOptions()
+        guard case .codex(let o) = options else { return CodexThreadOptions() }
+        return approvalsReviewerSupported ? o : GuideLaunch.withoutCodexProfile(o)
     }
 }
