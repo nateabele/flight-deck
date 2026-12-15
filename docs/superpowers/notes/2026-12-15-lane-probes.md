@@ -23,9 +23,13 @@ comes before its trust screen, so it was asked with `grok inspect`.
 | Question | Claude, Grok, agy | Codex | OpenCode 1.18.34 |
 |---|---|---|---|
 | Does a command the agent runs see the tab's `BEADS_DB`? | Yes: they run in the tab's shell (READ) | **No** (VERIFIED) | **No** (VERIFIED) |
-| Does `br` find the main store without it? | Yes (VERIFIED) | Yes (VERIFIED) | Yes (VERIFIED) |
+| Does `br` find the main store without it? | Not always: see below (VERIFIED with `br` alone) | The same | The same |
 
-So `BEADS_DB` is not needed for any agent, and no fallback is needed. But see "Codex's sandbox".
+**Corrected the same day, by Task 10:** `br` finds the main store by itself only where nothing nearer
+wins. In a project that **ignores** `.beads`, a worktree has no `.beads`, and `br` then takes the first
+`.beads` in a folder above the worktree, such as one in the user's home, before the main checkout's. The
+first probes ran in `/private/tmp`, with no `.beads` above them. `BEADS_DB` stops it for Claude, Grok and
+agy. Commands of Codex and OpenCode do not see that variable: see "The task store".
 
 ## Folder trust
 
@@ -56,6 +60,9 @@ trust", and the carry from another account never answers. **Task 10's carry need
 both in the reader and in `answerTrustScreensTrustedElsewhere`, which looks for the short one. The
 case is an account that has not trusted the project itself, such as one a pool leases.
 
+**Added by Task 10:** the reader knows both labels and reads the repository that a yes trusts. The carry
+answers only for a lane's worktree whose repository is the tab's project.
+
 **Codex.** An untrusted worktree's screen says "You're in a subdirectory of a Git project. Trusting
 will apply to the repository root", and a yes writes `[projects."<repo>"]`. `thread/start` in an
 untrusted worktree gives a read-only sandbox, and no screen. With an explicit `sandbox` it records
@@ -74,6 +81,10 @@ agy's text channel knows the screen only to avoid typing into it, so the tab doe
 folder trust". A swarm's prompt waits for a composer until `SwarmTiming.composerTimeout` (2 min), and
 the launch then counts as failed.
 
+**Added by Task 10:** agy has a reader too, so the tab says "waiting: folder trust". Flight Deck offers no
+card and presses no key there. The 2 minutes are unchanged, so a person has that long to answer. The
+screen's words are in agy 1.5.31's binary; the screen itself was last captured from 1.3.1.
+
 ## The task store
 
 **`br where` in a worktree** names the main checkout's `.beads` (VERIFIED, br 0.6.0), with nothing
@@ -83,6 +94,18 @@ set. It does so:
   it is ignored, so the worktree has no `.beads` at all;
 - from a subfolder, and from a detached worktree;
 - where the main checkout has no `beads.db` yet: it is made there, not in the worktree.
+
+**It does not where a folder above has a `.beads`** (VERIFIED, br 0.6.0, in a worktree under a home that
+has one), unless the worktree has a `.beads` of its own:
+
+| In the worktree | `br where` names |
+|---|---|
+| No `.beads` (the project ignores it) | **The home's `.beads`** |
+| No `.beads`, with `BEADS_DB` set | The main checkout's |
+| A tracked `.beads`, without a `beads.db` | The main checkout's |
+| An **empty** `.beads` folder | The main checkout's, and git shows nothing new |
+
+So an empty `.beads` folder, made with the worktree, would be right for every agent.
 
 A claim made in the worktree changed main's store and main's `issues.jsonl`. The worktree stayed
 clean. **One thing breaks it:** a `beads.db` in the worktree's own `.beads` wins, silently. That is the
@@ -106,12 +129,57 @@ writable, `br update` (VERIFIED with `command/exec`):
 
 So a Codex agent on a branch in that sandbox cannot claim or close its task unless the user approves
 each call. `CodexThreadOptions.addDirs` already becomes `sandbox_workspace_write.writable_roots`, so
-the main `.beads` can go there. `git commit` fails in both places, as it does today: Codex keeps the
-git folder read-only, even when it is named in `writable_roots`. A Codex set to full access has neither
-limit. `BEADS_DB` changes nothing here.
+the main `.beads` can go there. `git commit` fails in both places, as it does today. A Codex set to full
+access has neither limit. `BEADS_DB` changes nothing here.
+
+**What a commit in a worktree needs** (VERIFIED by Task 10 with `codex sandbox`, 0.177.4, no model turn).
+The whole git folder in `writable_roots` is not enough: Codex follows the worktree's `.git` file and keeps
+that part read-only, unless that part is named itself. With these four a commit works, also on a packed
+branch, and without any one of them it fails:
+
+- `<repo>/.git/worktrees/<name>`
+- `<repo>/.git/objects`
+- `<repo>/.git/refs/heads/fc`
+- `<repo>/.git/logs/refs/heads/fc`
+
+Main's branch, the git config, the hooks, the main checkout's files and the worktree's own `.git` file
+stay read-only. Git may print `Unable to create '…/packed-refs.lock'` after a commit that worked. That
+is its housekeeping.
+
+**Decided: Flight Deck adds none of these four**, only the main `.beads`. Codex protects the first one on
+purpose: an agent that can write it can point the worktree at a git config of its own, and git run there
+outside the sandbox would obey it (reasoned, not tried). So a Codex agent in that sandbox asks before it
+commits, on a branch as on main. The main `.beads` is added only where it is a real folder of the main
+checkout: an agent there could make it a link, and any folder would become writable.
+
+**`writable_roots` is ignored once a permission profile is set** (VERIFIED with `codex sandbox`, and in
+what `thread/start` answers). Flight Deck sets one, `CodexControlAccess`, for each tab whose sandbox is not
+chosen in Preferences. The folders must then be in `permissions.<profile>.filesystem`.
+
+**A writable folder with a link in its path stops every command** (VERIFIED): "symlinked writable roots are
+not supported". Real paths only.
+
+**That same profile replaces the account's own `sandbox_mode`** (VERIFIED in what `thread/start` answers):
+with `sandbox_mode = "read-only"` in `config.toml`, the thread is workspace-write. This is not new and not
+about branches.
 
 (The probe repositories were in a temporary folder, which that sandbox lets Codex write by default. The
 runs above excluded it, `excludeSlashTmp` and `excludeTmpdirEnvVar`.)
+
+## Where claude keeps a conversation
+
+Probed by Task 10 (VERIFIED, claude 2.1.347, `claude -p` against a scripted server on this Mac, no login and
+no real model turn).
+
+| What was done | Result |
+|---|---|
+| An agent in a worktree ran `cd <main checkout>` | Its records say the new folder, and the **file stays** under the worktree's folder in `projects/` |
+| `claude --resume <id>` in the worktree, after that | The whole conversation, in the same file |
+| The same, with the file filed only under the main checkout, or only under an unrelated folder | Resumed too, and the file stays where it is |
+
+So this claude finds a conversation wherever it is filed. Flight Deck's own watcher looks only under the
+tab's folder, and older claudes did too (READ, from Flight Deck's code). When a branch's tab starts again,
+its transcript therefore goes to the folder the tab starts in, if none is there yet.
 
 ## The SwarmUITests failures
 

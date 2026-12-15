@@ -61,6 +61,11 @@ struct Session: Identifiable, Equatable {
     /// Whether a swarm opened this tab. Its shell then has `FLIGHT_DECK_SWARM=1`, which is what makes
     /// the commit check wait for Flight Deck. Persisted via `SessionSnapshot.Entry.swarmAgent`.
     var swarmAgent = false
+    /// The lane a swarm's tab works in, or nil in the main checkout. The tab is filed under the project
+    /// (`workingDirectory`) and its agent runs in the lane's worktree. It stays with the tab whatever
+    /// relaunches it: an agent that came back in the main checkout would edit and commit there.
+    /// Persisted via `SessionSnapshot.Entry.lane`.
+    var lane: LaneRef?
     /// The Flight Control intake this tab works for: set once it is seen as an agent of that
     /// intake's swarm (`SessionStore.stampSessionIntakes`), and kept after the agent is done or the
     /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via

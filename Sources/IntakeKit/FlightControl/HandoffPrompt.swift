@@ -20,7 +20,11 @@ public enum HandoffPrompt {
             // §7: the hand-off still runs; the prompt says so and points at what is left.
             lines.append("Its transcript is not available. Lean on `git diff` and the task's notes in `br show \(r.task.id)` to understand what was done and decided.")
         }
-        lines.append("Run `git status` and `git diff` before changing anything. The work may be half done.")
+        if let lane = r.task.lane { lines.append(TaskPrompt.rule(of: lane)) }
+        // Only a branch's checkout is named: the agent starts in either one, but it may look for the
+        // work in the main checkout, which its tab is filed under.
+        let place = r.task.lane.map { " in \(LockText.shown($0.worktree))" } ?? ""
+        lines.append("Run `git status` and `git diff`\(place) before changing anything. The work may be half done.")
         if !r.reservedFiles.isEmpty {
             // Every file it edited is here, and a prompt that is too long would never be typed.
             let more = r.reservedFiles.count - maxFiles

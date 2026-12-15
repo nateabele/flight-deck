@@ -289,6 +289,59 @@ final class GeminiAdapterTests: XCTestCase {
                        "a busy composer's footer is not a dialog")
     }
 
+    // MARK: Folder trust
+
+    func testTheTrustScreenReadsAsTheFolderItAsksAbout() throws {
+        let trust = try XCTUnwrap(AgentID.gemini.trustScreen?.read(inViewport: GeminiScreens.trustDialog))
+        XCTAssertEqual(trust.folder, "/tmp/project")
+        XCTAssertEqual(trust.rows, ["Yes, I trust this folder", "No, exit"])
+        XCTAssertEqual(trust.focused, 0)
+        XCTAssertEqual(AgentID.gemini.trustScreen?.isAnswerable, false)
+        XCTAssertEqual(AgentID.claude.trustScreen?.isAnswerable, true)
+        XCTAssertEqual(AgentID.grok.trustScreen?.isAnswerable, true)
+    }
+
+    func testOtherScreensAreNotTheTrustScreen() {
+        let dialog = GeminiScreens.trustDialog
+        for screen in [GeminiScreens.composer(), GeminiScreens.fileDialog, GeminiScreens.commandDialog, GeminiScreens.bareShell,
+                       dialog + "\n" + GeminiScreens.composer(),
+                       dialog.replacingOccurrences(of: "  No, exit", with: ""),
+                       dialog.replacingOccurrences(of: "Do you trust the contents of this project?", with: ""),
+                       dialog.replacingOccurrences(of: "> Yes", with: "  Yes")] {
+            XCTAssertNil(AgentID.gemini.trustScreen?.read(inViewport: screen), screen)
+        }
+    }
+
+    /// agy asks for every new worktree. Nothing it writes says so, and the tab would read idle.
+    /// Flight Deck says what it waits for and leaves the answer to a person at the Mac.
+    func testATabOnTheTrustScreenIsWaitingAndOffersNoAnswer() throws {
+        let store = SessionStore(provider: nil, persistence: nil)
+        store.geminiPaths = GeminiPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.openPromptProbe = { _ in .failure("unsupported_agent") }
+        store.answerAbortSink = { _ in }
+        store.promptLifecycleSink = { _ in }
+        let spy = SpyInjector()
+        store.injectorOverride = spy
+        store.injectionSettle = { $0() }
+        let id = store.newSession(in: URL(fileURLWithPath: "/w/alpha"), agent: .gemini).id
+        spy.viewportOverride = GeminiScreens.trustDialog
+        spy.events.removeAll()
+        store.maintenanceTickForTesting()
+        XCTAssertEqual(store.status(for: id)?.activity, .waiting)
+        XCTAssertEqual(store.status(for: id)?.waitingFor, "folder trust")
+        XCTAssertNil(store.openPromptCalls[id])
+        XCTAssertNil(store.openPromptOffers[id])
+        let call = try XCTUnwrap(AgentID.gemini.trustScreen?.read(inViewport: GeminiScreens.trustDialog)).prompt.callID
+        for answer in [PromptAnswer.option(index: 0, label: "Yes, I trust this folder"), .deny] {
+            XCTAssertEqual(store.answerScreenPrompt(call, with: answer, in: id, token: UUID()), .unsupportedAgent)
+        }
+        XCTAssertEqual(spy.events, [], "no key")
+
+        spy.viewportOverride = GeminiScreens.composer()
+        store.maintenanceTickForTesting()
+        XCTAssertEqual(store.status(for: id)?.activity, .idle)
+    }
+
     func testModePlaceholdersReadAsEmpty() {
         let channel = GeminiTextChannel()
         XCTAssertTrue(channel.isComposerEmpty(AgyScreen()))

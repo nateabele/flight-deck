@@ -16,7 +16,7 @@ final class StoreSwarmSpawnerTests: XCTestCase {
                        source: AssignmentSource(by: .rule, reason: "r", at: at))
     }
 
-    private struct Call: Equatable { let agent: AgentID; let dir: String; let account: UUID?; let overrides: LaunchOverrides }
+    private struct Call: Equatable { let agent: AgentID; let dir: String; let account: UUID?; let overrides: LaunchOverrides; var lane: LaneRef? = nil }
 
     private func spawner(created: Result<UUID, AgentLaunchError>, exists: Bool = true, name: String? = "BlueLake",
                          calls: @escaping (Call) -> Void = { _ in },
@@ -24,7 +24,8 @@ final class StoreSwarmSpawnerTests: XCTestCase {
                          discarded: @escaping (UUID) -> Void = { _ in },
                          renamed: @escaping (UUID, String) -> Void = { _, _ in }) -> StoreSwarmSpawner {
         StoreSwarmSpawner(
-            create: { agent, dir, account, overrides in calls(Call(agent: agent, dir: dir, account: account, overrides: overrides)); return created },
+            create: { agent, dir, account, overrides, lane in
+                calls(Call(agent: agent, dir: dir, account: account, overrides: overrides, lane: lane)); return created },
             exists: { _ in exists }, discard: discarded,
             identity: { id in name.map { FlywheelIdentity(agentName: $0, project: "/p") } },
             rename: renamed,
@@ -44,6 +45,35 @@ final class StoreSwarmSpawnerTests: XCTestCase {
         XCTAssertEqual(ref, SessionRef(id: id, agentName: "BlueLake"))
         XCTAssertEqual(seen, [Call(agent: .claude, dir: "/p", account: account,
                                    overrides: LaunchOverrides(model: "opus", knobs: ["effort": "high"]))])
+    }
+
+    /// The project files the tab; the worktree is where its agent runs.
+    func testALaneAgentOpensInItsWorktreeFiledUnderTheProject() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fd-lane-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("app", isDirectory: true)
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: root.path + "/app.fc/a-1a2b3c4d", index: 1)
+        for path in [project.path, lane.worktree] {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        }
+        var laneTask = TaskRef(id: "fx-a", project: project)
+        laneTask.lane = lane
+        var seen: [Call] = []
+        _ = try await spawner(created: .success(UUID()), calls: { seen.append($0) })
+            .createAgent(task: laneTask, block: block(), lease: nil).get()
+        XCTAssertEqual(seen.map(\.dir), [project.path], "the project, whose settings and accounts the tab has")
+        XCTAssertEqual(seen.map(\.lane), [lane])
+
+        let preferences = PreferencesStore(persistence: PreferencesStoreTests.MemoryPersistence())
+        preferences.setProjectSettings(project.path, ProjectSettings(flywheelEnabled: true))
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences)
+        store.transcriptsRootOverride = root
+        let id = try await StoreSwarmSpawner.live(store: store).createAgent(task: laneTask, block: block(), lease: nil).get().id
+        let session = try XCTUnwrap(store.session(for: id))
+        XCTAssertEqual(session.transcriptDirectory, lane.worktree)
+        XCTAssertEqual(session.workingDirectory, project.path)
+        XCTAssertEqual(session.lane, lane)
+        XCTAssertEqual(store.repos.map(\.url.path), [project.path], "the worktree is not a project of its own")
     }
 
     /// A block naming an agent that cannot run a tab is refused before anything opens. Every
@@ -150,7 +180,7 @@ final class StoreSwarmSpawnerTests: XCTestCase {
     func testResetGoesThroughTheRegistry() async {
         let fake = FakeRoutingCapabilities(); fake.agent = .claude
         let id = UUID()
-        let s = StoreSwarmSpawner(create: { _, _, _, _ in .success(id) }, exists: { _ in true }, discard: { _ in },
+        let s = StoreSwarmSpawner(create: { _, _, _, _, _ in .success(id) }, exists: { _ in true }, discard: { _ in },
                                   identity: { _ in nil }, session: { Session(id: $0, title: "t", workingDirectory: "/p") },
                                   registry: RoutingCapabilityRegistry([fake]),
                                   delivery: PromptDelivery(submit: { _, _, _ in .sent }, pending: { _, _ in false },

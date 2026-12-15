@@ -39,12 +39,26 @@ enum ScreenPromptReader {
     static let accessingWorkspaceMarker = "Accessing workspace:"
     /// The trust screen's accepting row, exactly as claude labels it.
     static let trustFolderLabel = "Yes, I trust this folder"
-    /// The trust screen's two rows. Matched by these exact words because the screen gives
-    /// nothing else to go on: since 2.1.310 they carry no numbers.
-    static let trustRowLabels: Set<String> = [trustFolderLabel, "No, exit"]
+    /// The same row in a linked worktree (2.1.347), where a yes trusts the repository's main checkout
+    /// and with it all of its worktrees.
+    static let trustRepositoryLabel = "Yes, I trust this folder and its repository"
+    static let trustDeclineLabel = "No, exit"
+    /// The rows a trust screen can have: the decline and one of the two others. Matched by these
+    /// exact words because the screen gives nothing else to go on: since 2.1.310 they carry no numbers.
+    static let trustRowLabels: Set<String> = [trustFolderLabel, trustRepositoryLabel, trustDeclineLabel]
+    /// The line above the repository that a yes trusts.
+    static let repositoryMarker = "This folder is part of the repository at:"
+    /// The text right under the repository, with no blank line between them.
+    static let repositoryTextPrefix = "Saying yes"
 
     /// claude's folder-trust screen, read.
     struct WorkspaceTrust {
+        /// What a yes trusts.
+        enum Scope: Equatable {
+            case folder
+            /// The whole repository the folder is in. nil when the screen says so but its path cannot be read.
+            case repository(String?)
+        }
         /// The folder claude is asking about.
         var folder: String
         /// The rows' labels, top to bottom, as the screen orders them.
@@ -52,6 +66,9 @@ enum ScreenPromptReader {
         /// Which of `rows` the cursor is on.
         var focused: Int
         var prompt: OpenPrompt
+        /// Which of `rows` says yes.
+        var acceptRow = 0
+        var scope = Scope.folder
         /// The key each of `rows` prints, when the agent answers by pressing it rather than by
         /// moving a cursor (grok: `y` / `n`). nil for claude, whose rows carry none and whose
         /// answer is arrows and Return.
@@ -75,34 +92,28 @@ enum ScreenPromptReader {
     /// either, and makes up for having no numbers by asking more of everything else:
     ///
     /// - the `Accessing workspace:` header, with the rows below it;
-    /// - exactly the two known labels, once each, on adjacent lines;
+    /// - exactly two rows on adjacent lines: the decline, and a yes this knows;
     /// - exactly one of them carrying the cursor;
     /// - no `❯` line below them — a composer under the rows would make them scrollback.
     ///
     /// The folder is every non-blank line under the header up to the first blank one, joined
-    /// without spaces: a long path wraps at the terminal's width, with no space at the break.
+    /// without spaces: a long path wraps at the terminal's width, with no space at the break. The
+    /// repository's path wraps too, with a bar in front of each piece
+    /// (`workspace-trust-worktree-347-narrow.captured.txt`).
     static func workspaceTrust(inViewport viewport: String) -> WorkspaceTrust? {
         let lines = viewport.components(separatedBy: "\n")
         guard let header = lines.lastIndex(where: {
             $0.trimmingCharacters(in: .whitespaces) == accessingWorkspaceMarker
         }) else { return nil }
 
-        var folder = ""
-        var next = header + 1
-        while next < lines.count, lines[next].trimmingCharacters(in: .whitespaces).isEmpty { next += 1 }
-        while next < lines.count {
-            let piece = lines[next].trimmingCharacters(in: .whitespaces)
-            guard !piece.isEmpty else { break }
-            folder += piece
-            next += 1
-        }
-        guard folder.hasPrefix("/") else { return nil }
+        guard let (folder, next) = path(under: header, in: lines) else { return nil }
 
         var rows: [(label: String, marked: Bool, line: Int)] = []
         for index in next..<lines.count {
             if let row = trustRow(lines[index]) { rows.append((row.label, row.marked, index)) }
         }
-        guard rows.count == 2, Set(rows.map(\.label)) == trustRowLabels,
+        guard rows.count == 2, rows.filter({ $0.label == trustDeclineLabel }).count == 1,
+              let accept = rows.firstIndex(where: { $0.label != trustDeclineLabel }),
               rows[1].line == rows[0].line + 1,
               rows.filter(\.marked).count == 1,
               let focused = rows.firstIndex(where: \.marked),
@@ -112,17 +123,47 @@ enum ScreenPromptReader {
         else { return nil }
 
         let labels = rows.map(\.label)
-        let text = "Trust \(folder)? Claude will be able to read, edit, and execute files here."
+        let marker = lines[next..<rows[0].line].firstIndex { $0.trimmingCharacters(in: .whitespaces) == repositoryMarker }
+        let scope: WorkspaceTrust.Scope = marker == nil && labels[accept] == trustFolderLabel
+            ? .folder : .repository(marker.flatMap { repositoryPath(under: $0, in: lines) })
+        // What a phone shows must say what a yes trusts.
+        var text = "Trust \(folder)? Claude will be able to read, edit, and execute files here."
+        if case .repository(let repository) = scope {
+            text = "Trust \(folder) and its whole repository\(repository.map { " " + $0 } ?? "")? "
+                + "Claude will be able to read, edit, and execute files there, and its settings can run commands."
+        }
         let question = PromptQuestion(
             question: text, options: labels.map { PromptQuestion.Option(label: $0) }
         )
         return WorkspaceTrust(
             folder: folder, rows: labels, focused: focused,
-            prompt: .question(callID: ScreenPromptID.menu(prompt: text, labels: labels), [question])
+            prompt: .question(callID: ScreenPromptID.menu(prompt: text, labels: labels), [question]),
+            acceptRow: accept, scope: scope
         )
     }
 
-    /// One trust-screen row: an optional `❯`, an optional `N.`, then one of the two labels.
+    /// The absolute path under the line `header`, rejoined, and the first line after it.
+    static func path(under header: Int, in lines: [String]) -> (path: String, next: Int)? {
+        var path = ""
+        var next = header + 1
+        while next < lines.count, isBlank(lines[next]) { next += 1 }
+        while next < lines.count, !isBlank(lines[next]) {
+            path += lines[next].trimmingCharacters(in: .whitespaces)
+            next += 1
+        }
+        return path.hasPrefix("/") ? (path, next) : nil
+    }
+
+    /// The same for the repository: text follows with no blank line, and a wrapped path has bars. A
+    /// path that looks like either comes out wrong, and then it is not the project's, so no yes is carried.
+    private static func repositoryPath(under header: Int, in lines: [String]) -> String? {
+        let pieces = lines[(header + 1)...].map { $0.trimmingCharacters(in: .whitespaces) }
+            .prefix { !$0.hasPrefix(repositoryTextPrefix) }
+            .map { $0.first == "│" ? $0.dropFirst().trimmingCharacters(in: .whitespaces) : $0 }
+        return path(under: 0, in: [""] + pieces)?.path
+    }
+
+    /// One trust-screen row: an optional `❯`, an optional `N.`, then one of the known labels.
     private static func trustRow(_ line: String) -> (label: String, marked: Bool)? {
         var rest = Substring(line).drop(while: \.isWhitespace)
         let marked = rest.first == ChoiceDialog.claudeMarker

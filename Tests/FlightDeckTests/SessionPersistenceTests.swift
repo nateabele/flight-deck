@@ -1,3 +1,4 @@
+import IntakeKit
 import XCTest
 @testable import FlightDeck
 
@@ -22,6 +23,8 @@ final class SessionPersistenceTests: XCTestCase {
     }
 
     private let allDirsExist: (String) -> Bool = { _ in true }
+    /// A lane's tab looks for its transcript before it starts, and must not look in the user's own.
+    private let noTranscripts = FileManager.default.temporaryDirectory.appendingPathComponent("no-transcripts-\(UUID().uuidString)")
 
     /// v1 snapshots predate the field. Decoding must not throw, or the first launch after
     /// this change wipes every tab.
@@ -49,6 +52,102 @@ final class SessionPersistenceTests: XCTestCase {
 
         XCTAssertTrue(store.restore(directoryExists: allDirsExist))
         XCTAssertEqual(store.repos.first?.sessions.first?.pinnedConversationID, id)
+    }
+
+    private final class Reporter: AgentLaunchFailureReporting {
+        var errors: [AgentLaunchError] = []
+        func report(_ error: AgentLaunchError) { errors.append(error) }
+    }
+
+    /// Its agents edit and commit in whatever folder they start in. In the main checkout they would
+    /// do a branch's work beside the agents of main.
+    func testALaneTabNeverFallsBackToMain() async throws {
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: "/w.fc/a-1a2b3c4d", index: 1)
+        func entry(_ agent: AgentID, at directory: String) -> SessionSnapshot.Entry {
+            .init(id: UUID(), title: "\(agent)", workingDirectory: "/w", transcriptDirectory: directory, activity: "busy",
+                  agent: agent, swarmAgent: true, lane: lane)
+        }
+        // One agent had gone into a folder of the lane, and one into the main checkout itself.
+        let entries = [entry(.claude, at: lane.worktree), entry(.claude, at: lane.worktree + "/sub"),
+                       entry(.claude, at: "/w"), entry(.codex, at: lane.worktree)]
+        let persistence = FakePersistence(), provider = CapturingProvider(), reporter = Reporter()
+        persistence.stored = SessionSnapshot(sessions: entries, selectedSessionID: entries[0].id, sessionCounter: 4)
+        let store = SessionStore(provider: provider, persistence: persistence)
+        store.transcriptsRootOverride = noTranscripts
+        store.launchFailureReporter = reporter
+        var gone = true
+        store.laneWorktreeExists = { _ in !gone }
+
+        XCTAssertTrue(store.restore(directoryExists: { $0 == "/w" }))
+        XCTAssertEqual(provider.configs.count, 0, "no terminal, so nothing runs anywhere")
+        XCTAssertTrue(store.pendingPrompts.isEmpty, "nothing to continue")
+        XCTAssertEqual(store.repos.flatMap(\.sessions).map(\.transcriptDirectory), entries.map(\.transcriptDirectory),
+                       "the path is kept, for when the worktree is back")
+        for entry in entries { XCTAssertEqual(store.notStarted[entry.id], "its worktree is gone") }
+        XCTAssertEqual(reporter.errors.count, 1, "one alert for the branch, not one for each of its tabs")
+        XCTAssertTrue(reporter.errors.first?.errorDescription?.contains("fc/a-1a2b3c4d") == true)
+
+        XCTAssertEqual(store.respawnSurface(for: entries[0].id), .failed)
+        XCTAssertEqual(provider.configs.count, 0)
+        XCTAssertEqual(reporter.errors.count, 2, "Restart Terminal says why")
+
+        store.closeSession(entries[0].id)
+        XCTAssertNil(store.notStarted[entries[0].id])
+        store.reopenLastClosed(directoryExists: { $0 == "/w" })
+        XCTAssertEqual(provider.configs.count, 0, "a reopen either")
+        XCTAssertEqual(reporter.errors.count, 2, "the branch's other tabs have said it")
+        XCTAssertEqual(store.notStarted[entries[0].id], "its worktree is gone")
+
+        let refused = await store.createSession(agent: .claude, in: "/w", selecting: false, swarmAgent: true, lane: lane)
+        guard case .failure(let error) = refused else { return XCTFail("a new tab either") }
+        XCTAssertTrue(error.errorDescription?.contains("its worktree is gone") == true, "\(error)")
+        XCTAssertEqual(store.repos.flatMap(\.sessions).count, entries.count)
+
+        gone = false
+        _ = store.respawnSurface(for: entries[0].id)
+        XCTAssertEqual(provider.configs.map(\.workingDirectory), [lane.worktree])
+        XCTAssertTrue(provider.configs.first?.initialInput?.contains("--resume") == true, "its conversation, not a new one")
+        XCTAssertNil(store.notStarted[entries[0].id])
+    }
+
+    /// Its own worktree is the folder that is always right for it.
+    func testALaneTabWhoseSubfolderIsGoneRestartsAtItsWorktree() {
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: "/w.fc/a-1a2b3c4d", index: 1)
+        let id = UUID(), persistence = FakePersistence(), provider = CapturingProvider()
+        persistence.stored = SessionSnapshot(sessions: [.init(id: id, title: "a", workingDirectory: "/w",
+                                                              transcriptDirectory: lane.worktree + "/sub", lane: lane)], sessionCounter: 1)
+        let store = SessionStore(provider: provider, persistence: persistence)
+        store.transcriptsRootOverride = noTranscripts
+        let exists: (String) -> Bool = { $0 == "/w" || $0 == lane.worktree }
+        XCTAssertTrue(store.restore(directoryExists: exists))
+        XCTAssertEqual(provider.configs.map(\.workingDirectory), [lane.worktree])
+        store.closeSession(id)
+        store.reopenLastClosed(directoryExists: exists)
+        XCTAssertEqual(store.session(for: id)?.transcriptDirectory, lane.worktree)
+        XCTAssertNil(store.notStarted[id])
+    }
+
+    /// The project decides a lane's task store, so the tab stays with it.
+    func testALaneTabStaysInItsProject() async throws {
+        let store = SessionStore(provider: nil, persistence: FakePersistence())
+        store.transcriptsRootOverride = noTranscripts
+        store.laneWorktreeExists = { _ in true }
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: "/w.fc/a-1a2b3c4d", index: 1)
+        let id = try await store.createSession(agent: .claude, in: "/w", selecting: false, lane: lane).get()
+        XCTAssertFalse(store.requestProjectMove(id, toProjectAt: "/other", directoryExists: { _ in true }).ok)
+        store.newSession(in: URL(fileURLWithPath: "/other"))
+        let pid = getpid()
+        store.applyRegistry([pid: .init(pid: pid, sessionID: id, activity: .idle, waitingFor: nil, startedAt: 1, cwd: "/other",
+                                        procStart: "now")])
+        XCTAssertEqual(store.session(for: id)?.workingDirectory, "/w")
+
+        // `/branch` in claude: the same process, another conversation.
+        store.titleResolver = { _, _, done in done(nil) }
+        let fork = UUID()
+        store.applyRegistry([pid: .init(pid: pid, sessionID: fork, activity: .idle, waitingFor: nil, startedAt: 1,
+                                        cwd: lane.worktree, procStart: "now")])
+        XCTAssertEqual(store.session(for: id)?.pinnedConversationID, fork)
+        XCTAssertEqual(store.session(for: id)?.lane, lane)
     }
 
     func testRestoreRoundTripsAPinnedConversation() {

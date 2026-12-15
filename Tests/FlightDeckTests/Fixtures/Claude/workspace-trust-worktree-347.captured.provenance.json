@@ -1,0 +1,22 @@
+{
+  "files": [
+    "workspace-trust-worktree-347.captured.txt",
+    "workspace-trust-worktree-347-yes-focused.captured.txt",
+    "workspace-trust-worktree-347-narrow.captured.txt"
+  ],
+  "isVerbatimCapturedOutput": true,
+  "claudeVersion": "2.1.347 (Claude Code)",
+  "capturedOn": "2026-12-15",
+  "method": "tmux capture-pane over a real `claude` TUI, started in a linked worktree of a repository it had no trust for. CLAUDE_CONFIG_DIR was a new folder with no login, with a dummy key, an unreachable endpoint and the network denied by sandbox-exec. 140x45 for the first two screens, one Down arrow between them, then the window made 50 columns wide for the third. Nothing was answered.",
+  "screens": {
+    "workspace-trust-worktree-347.captured.txt": "The trust screen in a linked worktree: it names the repository, and the yes row says that it trusts that too.",
+    "workspace-trust-worktree-347-yes-focused.captured.txt": "The same screen after one Down arrow.",
+    "workspace-trust-worktree-347-narrow.captured.txt": "The same at 50 columns: both paths are broken over two lines, and the repository's has a bar in front of each."
+  },
+  "sha256": {
+    "workspace-trust-worktree-347.captured.txt": "79e79b95d4cc71330852e31359a435df2dbac6bbfc6ff09072bb512186648d6a",
+    "workspace-trust-worktree-347-yes-focused.captured.txt": "4446fdeac21a5f192a7da25aff615f4d6156b703481ccdf147e5a423298ce5fb",
+    "workspace-trust-worktree-347-narrow.captured.txt": "bca28be0a3830b5a2db40e7f0991fc442bff81842af79883121a3f886aca72bd"
+  },
+  "sanitized": "The scratch folder in both paths was replaced: with /private/tmp/dialogcap/work at 140 columns, where nothing wrapped, and with a name of the same length at 50 columns, so no break moved."
+}

@@ -165,10 +165,25 @@ public struct TranscriptPointer: Codable, Equatable, Sendable {
     public init(locator: Locator, format: String, howToRead: String) { self.locator = locator; self.format = format; self.howToRead = howToRead }
 }
 
+/// The branch an intake's agents work on, in a worktree of its own (a lane).
+public struct LaneRef: Codable, Equatable, Hashable, Sendable {
+    public var branch: String
+    public var worktree: String
+    /// From 1, and no other live lane of the project has it. A project's scripts can keep lanes
+    /// apart by it, for example by port.
+    public var index: Int
+    public init(branch: String, worktree: String, index: Int) { self.branch = branch; self.worktree = worktree; self.index = index }
+}
+
 public struct TaskRef: Codable, Hashable, Sendable {
     public var id: String
+    /// The main checkout, which has the task store whatever the lane.
     public var project: URL
-    public init(id: String, project: URL) { self.id = id; self.project = project }
+    public var lane: LaneRef?
+    public init(id: String, project: URL, lane: LaneRef? = nil) { self.id = id; self.project = project; self.lane = lane }
+
+    /// Where the task's files are.
+    public var checkout: URL { lane.map { URL(fileURLWithPath: $0.worktree, isDirectory: true) } ?? project }
 }
 
 public struct SessionRef: Codable, Hashable, Sendable {

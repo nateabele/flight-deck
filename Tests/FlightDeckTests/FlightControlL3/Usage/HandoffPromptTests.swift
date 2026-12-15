@@ -58,6 +58,20 @@ final class HandoffPromptTests: XCTestCase {
         """), text)
     }
 
+    /// The work is in the branch's checkout. Looked for in the main one, it seems lost, and is done again there.
+    func testABranchsHandoffNamesItsCheckout() {
+        var r = request(transcript: nil, files: [])
+        XCTAssertEqual(r.task.checkout.path, "/p/proj")
+        r.task.lane = LaneRef(branch: "fc/history-1a2b3c4d", worktree: "/p/proj.fc/history-1a2b3c4d", index: 1)
+        XCTAssertEqual(r.task.checkout.path, "/p/proj.fc/history-1a2b3c4d")
+        let text = HandoffPrompt.render(r)
+        XCTAssertTrue(text.hasSuffix("""
+        You are working on the branch fc/history-1a2b3c4d in /p/proj.fc/history-1a2b3c4d. Commit there; never switch branches, and never edit files in another checkout of this project.
+        Run `git status` and `git diff` in /p/proj.fc/history-1a2b3c4d before changing anything. The work may be half done.
+        Then finish the task as described in `br show fd-3x9`.
+        """), text)
+    }
+
     func testNoPromptNamesAgentMail() {
         for files in [[], ["a.swift"]] {
             let text = HandoffPrompt.render(request(transcript: nil, files: files))

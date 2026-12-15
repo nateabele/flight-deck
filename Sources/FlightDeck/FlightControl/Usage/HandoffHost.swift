@@ -154,7 +154,7 @@ final class StoreHandoffHost: HandoffHost {
     func reassign(task: TaskRef, to agentName: String) async -> String? { await commands.reassign(task: task, to: agentName) }
     func carryLocks(from old: SessionRef, to new: SessionRef, task: TaskRef) {
         let name = new.agentName.flatMap { $0.isEmpty ? nil : $0 } ?? "a new agent"
-        locks()?.carry(from: old.id, to: LockHolder(session: new.id, agentName: name, task: task.id, lane: "main"))
+        locks()?.carry(from: old.id, to: LockHolder(session: new.id, agentName: name, task: task.id, lane: task.lane?.branch ?? "main"))
     }
     func stopAgent(_ session: SessionRef) async -> Bool {
         // `.sent`/`.queued` mean the command was ACCEPTED FOR DELIVERY (a queued one goes out when
