@@ -30,16 +30,18 @@ public struct WireSwarm: Codable, Equatable, Sendable {
     public var intake: UUID?
     /// Where its agents work: "main", or the branch name.
     public var lane: String?
+    /// Its branch on the way to main; nil while nothing lands, and from a Mac that predates landings.
+    public var landing: WireLanding?
     public init(state: String, summary: String, banner: String?, agents: [WireSwarmAgent], meters: [WireSwarmMeter], waiting: Int,
                 etaMinutes: Int? = nil, etaAt: Date? = nil, currentWave: Int? = nil, waveCount: Int? = nil,
                 reestimatedAfterWave: Int? = nil, reestimating: Bool? = nil, waitingOutside: Int? = nil,
-                id: UUID? = nil, intake: UUID? = nil, lane: String? = nil) {
+                id: UUID? = nil, intake: UUID? = nil, lane: String? = nil, landing: WireLanding? = nil) {
         self.state = state; self.summary = summary; self.banner = banner; self.agents = agents
         self.meters = meters; self.waiting = waiting
         self.etaMinutes = etaMinutes; self.etaAt = etaAt; self.currentWave = currentWave; self.waveCount = waveCount
         self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
         self.waitingOutside = waitingOutside
-        self.id = id; self.intake = intake; self.lane = lane
+        self.id = id; self.intake = intake; self.lane = lane; self.landing = landing
     }
 }
 

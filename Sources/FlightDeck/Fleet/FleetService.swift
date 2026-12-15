@@ -753,11 +753,19 @@ final class FleetService: ObservableObject {
     /// draws an intake `execution` value it does not know as a quiet "done" checkmark, so it gets
     /// `blocked` for Unstaffed, Stalled and Waiting on you (each needs attention) and `executing`
     /// for Starting, in every frame that carries one: the intake list (event, snapshot, a project
-    /// added) and the intake detail, review and tasks replies.
+    /// added) and the intake detail, review and tasks replies. `landing` has its own capability,
+    /// because shipped phones claim `executionStates` and draw it as "done" all the same.
     nonisolated static func adapted(_ frame: ServerFrame, caps: Set<String>) -> ServerFrame {
-        guard !caps.contains(FleetCapability.executionStates) else { return frame }
+        guard !caps.isSuperset(of: [FleetCapability.executionStates, FleetCapability.landingState]) else { return frame }
+        func execution(_ raw: String?, needsYou: Bool) -> String? {
+            if raw == "landing" {
+                guard !caps.contains(FleetCapability.landingState) else { return raw }
+                return (needsYou ? IntakeDisplayStatus.Execution.blocked : .executing).rawValue
+            }
+            return caps.contains(FleetCapability.executionStates) ? raw : legacyExecution(raw)
+        }
         func summary(_ s: WireIntakeSummary) -> WireIntakeSummary {
-            var s = s; s.execution = legacyExecution(s.execution); return s
+            var s = s; s.execution = execution(s.execution, needsYou: s.needsAttention); return s
         }
         func project(_ p: WireProject) -> WireProject {
             var p = p; p.intakes = p.intakes?.map(summary); return p
@@ -774,10 +782,12 @@ final class FleetService: ObservableObject {
             detail.summary = summary(detail.summary)
             return .intakeDetail(cid: cid, detail)
         case .intakeReview(let cid, var review):
-            review.execution = legacyExecution(review.execution)
+            // A review does not say whether its landing needs the person. The phone words the intake
+            // from the detail's summary, which does, and uses this one only without it.
+            review.execution = execution(review.execution, needsYou: false)
             return .intakeReview(cid: cid, review)
         case .intakeTasks(let cid, var tasks):
-            tasks.review.execution = legacyExecution(tasks.review.execution)
+            tasks.review.execution = execution(tasks.review.execution, needsYou: false)
             return .intakeTasks(cid: cid, tasks)
         default:
             return frame
@@ -822,10 +832,11 @@ final class FleetService: ObservableObject {
         return .session(owner)
     }
 
-    /// The same for a lock request, which must never act for another tab: it could refuse a person's
-    /// commit as an agent's, or free that agent's locks. So a codex thread is the one tab's that is pinned
-    /// to it, or nobody's, where `controlCaller` falls back to the tab whose token started codex, or to a
-    /// person. The app need not be connected to codex: that says only which tokens to believe.
+    /// The same for a lock or landing request, which must never act for another tab: it could refuse a
+    /// person's commit as an agent's, free that agent's locks, or answer a landing as a person. So a
+    /// codex thread is the one tab's that is pinned to it, or nobody's, where `controlCaller` falls back
+    /// to the tab whose token started codex, or to a person. The app need not be connected to codex:
+    /// that says only which tokens to believe.
     private func lockCaller(_ client: FleetAttachment) -> ControlCaller {
         let hello = ControlCallerHello.split(client.caller)
         guard let thread = hello.codexThread else { return controlCaller(client) }
@@ -999,7 +1010,10 @@ final class FleetService: ObservableObject {
     ) {
         // The same guard `handleCommand` opens with, for the same reason.
         if client.isLocal {
-            let caller = if case .lock = request { lockCaller(client) } else { controlCaller(client) }
+            let caller = switch request {
+            case .lock, .landing: lockCaller(client)
+            default: controlCaller(client)
+            }
             guard ControlScope.permits(request, level: scopeLevel(), caller: caller) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
@@ -1327,6 +1341,10 @@ final class FleetService: ObservableObject {
             // A `Task`, because a refusal first asks git (off the main actor) whether the file was committed.
             let caller = lockCaller(client), locks = store.lockService
             Task { @MainActor in reply(.lock(cid: cid, await locks.handle(request, caller: caller))) }
+        case .landing:
+            // Local only, like `lock`: a phone reads a landing from its swarm.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            reply(.err(cid: cid, code: "not_implemented", message: "landing is not implemented in this Flight Deck yet"))
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.

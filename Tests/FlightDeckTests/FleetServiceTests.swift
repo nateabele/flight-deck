@@ -623,6 +623,87 @@ final class FleetServiceTests: XCTestCase {
         }
     }
 
+    /// `landing.request` is local-only: a phone's gets `out_of_scope` for every op, and the local
+    /// socket's `not_implemented` until the landing service exists.
+    func testALandingRequestIsRefusedToAPhoneAndNotImplementedLocally() async throws {
+        let (_, key, port) = try await standUp()
+        let socket = "/tmp/fdld-\(UUID().uuidString.prefix(8)).sock"
+        try await service?.startLocal(at: URL(fileURLWithPath: socket))
+        let phone = FleetClient(key: key), local = FleetClient(localCaller: nil)
+        self.client = phone
+        defer { local.disconnect() }
+        for (peer, code) in [(phone, "out_of_scope"), (local, "not_implemented")] {
+            var replies: [Int: String] = [:]
+            let ready = expectation(description: "snapshot")
+            let answered = expectation(description: "three replies"); answered.expectedFulfillmentCount = 3
+            peer.onFrame = { frame in
+                if case .snapshot = frame { ready.fulfill() }
+                if case .err(let cid, let code, _) = frame { replies[cid] = code; answered.fulfill() }
+            }
+            if peer === phone {
+                peer.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
+            } else {
+                peer.connect(toLocal: socket, lastSeq: 0)
+            }
+            await fulfillment(of: [ready], timeout: 10)
+            let cids = ["status", "retry", "teleport"].map { peer.send(FleetRequest.landing(WireLandingRequest(op: $0))) }
+            await fulfillment(of: [answered], timeout: 10)
+            XCTAssertEqual(cids.map { replies[$0] }, [code, code, code])
+        }
+    }
+
+    // MARK: - The `landing` execution, for a phone that does not know it
+
+    /// Every frame that carries an intake's `execution`, its summary with `needsAttention`.
+    private func executionFrames(_ execution: String, needsAttention: Bool) -> [ServerFrame] {
+        let project = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, at = Date(timeIntervalSince1970: 0)
+        let summary = WireIntakeSummary(id: project, title: "t", state: "released", needsAttention: needsAttention, createdAt: at,
+                                        execution: execution)
+        let wire = WireProject(id: project, name: "p", path: "/p", intakes: [summary])
+        return [.event(seq: 1, .projectIntakes(project: project, intakes: [summary])), .event(seq: 2, .projectAdded(wire, at: 0)),
+                .snapshot(seq: 3, fleet: FleetSnapshot(projects: [wire]), reason: .initial),
+                .intakeDetail(cid: 4, WireIntakeDetail(etag: "e", project: project, summary: summary, intent: "i", servedAt: at))]
+    }
+
+    private func reviewFrames(_ execution: String) -> [ServerFrame] {
+        let review = WireReleaseReview(state: "released", summary: "s", canRelease: false, releaseButton: "b", confirmation: "c",
+                                       execution: execution)
+        return [.intakeReview(cid: 5, review), .intakeTasks(cid: 6, WireIntakeTasks(review: review))]
+    }
+
+    /// A phone from before either capability, and a shipped one, which claims `executionStates`.
+    private let phonesWithoutLanding: [Set<String>] = [[], Set(FleetCapability.supported)]
+
+    func testAPhoneThatDoesNotKnowLandingSeesExecuting() {
+        let landing = executionFrames("landing", needsAttention: false) + reviewFrames("landing")
+        let executing = executionFrames("executing", needsAttention: false) + reviewFrames("executing")
+        for caps in phonesWithoutLanding {
+            XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, executing, "\(caps)")
+        }
+        for caps: Set<String> in [[FleetCapability.landingState], [FleetCapability.landingState, FleetCapability.executionStates]] {
+            XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, landing, "\(caps)")
+        }
+    }
+
+    func testAPhoneThatDoesNotKnowLandingSeesBlockedWhenItNeedsYou() {
+        let landing = executionFrames("landing", needsAttention: true), blocked = executionFrames("blocked", needsAttention: true)
+        for caps in phonesWithoutLanding {
+            XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, blocked, "\(caps)")
+        }
+        XCTAssertEqual(landing.map { FleetService.adapted($0, caps: [FleetCapability.landingState]) }, landing)
+    }
+
+    /// The two capabilities are independent: neither one stands for the other's values.
+    func testLandingChangesNothingForTheOtherExecutionStates() {
+        for needsAttention in [false, true] {
+            let stalled = executionFrames("stalled", needsAttention: needsAttention)
+            let blocked = executionFrames("blocked", needsAttention: needsAttention)
+            XCTAssertEqual(stalled.map { FleetService.adapted($0, caps: [FleetCapability.executionStates]) }, stalled)
+            XCTAssertEqual(stalled.map { FleetService.adapted($0, caps: [FleetCapability.landingState]) }, blocked)
+            XCTAssertEqual(stalled.map { FleetService.adapted($0, caps: []) }, blocked)
+        }
+    }
+
     // MARK: - The client-selection rule: a command from a client never moves the desk's tab
 
     /// **The reported bug, at the wire.** With the Mac sitting on an unrelated tab, a phone `+`

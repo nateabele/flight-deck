@@ -235,8 +235,8 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .slashCommands, .imageUpload:
-            // `.lock` included: a planning runner holds no locks.
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .landing, .slashCommands, .imageUpload:
+            // `.lock` and `.landing` included: a planning runner holds no locks and lands nothing.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -289,6 +289,17 @@ enum ControlScope {
             // it follows the own-session write rule: a human shell, or a valid session unless
             // the user chose read-only.
             guard !WireLockRequest.Op.readOps.contains(lock.op) else { return true }
+            switch caller {
+            case .human: return true
+            case .session: return level != .readOnly
+            case .invalid, .intakeRunner: return false
+            }
+        case .landing(let landing):
+            // `.lock`'s rule: `status` and `log` are open to every caller, and any other op, one this
+            // build does not know included, is a write. `resolved`, `blame`, `file` and `not-ours` are
+            // only for the project's Integrator tab or a person; which tab that is, the landing
+            // service knows and checks.
+            guard !WireLandingRequest.Op.readOps.contains(landing.op) else { return true }
             switch caller {
             case .human: return true
             case .session: return level != .readOnly

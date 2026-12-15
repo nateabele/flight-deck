@@ -306,6 +306,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// answered with `ServerFrame.lock`. Only the local CLI asks, and the Mac answers a phone
     /// `out_of_scope`; a Mac from before it answers `unsupported`.
     case lock(WireLockRequest)
+    /// A question or an answer about a branch on its way to main (`flightdeck landing …`), answered
+    /// with `ServerFrame.landing`. Only the local CLI asks, and the Mac answers a phone
+    /// `out_of_scope`; a Mac from before it answers `unsupported`.
+    case landing(WireLandingRequest)
     /// The slash commands tab `session`'s agent takes, for the phone composer's completion
     /// list: the agent's built-ins plus, for claude, the skills its transcript last listed.
     /// Answered with `ServerFrame.slashCommands`; reads only. A request rather than snapshot
@@ -328,7 +332,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case threadID, since, fresh
         case visualID, revision, part
         case data, format
-        case task, lock
+        case task, lock, landing
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -361,6 +365,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case swarmOptions = "swarm.options"
         case swarmWhy = "swarm.why"
         case lock = "lock.request"
+        case landing = "landing.request"
         case slashCommands = "session.commands"
         case imageUpload = "session.image"
     }
@@ -472,6 +477,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .lock(let request):
             try c.encode(Op.lock, forKey: .op)
             try c.encode(request, forKey: .lock)
+        case .landing(let request):
+            try c.encode(Op.landing, forKey: .op)
+            try c.encode(request, forKey: .landing)
         case .slashCommands(let session):
             try c.encode(Op.slashCommands, forKey: .op)
             try c.encode(session, forKey: .session)
@@ -596,6 +604,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                              task: try c.decode(String.self, forKey: .task))
         case .lock:
             self = .lock(try c.decode(WireLockRequest.self, forKey: .lock))
+        case .landing:
+            self = .landing(try c.decode(WireLandingRequest.self, forKey: .landing))
         case .slashCommands:
             self = .slashCommands(session: try c.decode(UUID.self, forKey: .session))
         case .imageUpload:
