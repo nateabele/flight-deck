@@ -1,0 +1,45 @@
+import Foundation
+
+/// A project that has opted into guided mode: it holds a `.guide/` folder at its root.
+public struct GuideProject: Equatable, Sendable {
+    public let root: URL
+    public init(root: URL) { self.root = root }
+
+    public var guideDirectory: URL { root.appendingPathComponent(".guide", isDirectory: true) }
+    public var briefURL: URL { guideDirectory.appendingPathComponent("direction.md") }
+    public var confirmationURL: URL { guideDirectory.appendingPathComponent("direction.confirmed.json") }
+    public var decisionsURL: URL { guideDirectory.appendingPathComponent("decisions.md") }
+
+    /// Walks up from `start` to the nearest directory holding `.guide/`; nil if none. An agent's
+    /// cwd is usually a subfolder, so matching only `start` would miss the project from `src/`.
+    public static func locate(from start: URL) -> GuideProject? {
+        var dir = start.standardizedFileURL
+        while true {
+            var isDir: ObjCBool = false
+            let guide = dir.appendingPathComponent(".guide").path
+            if FileManager.default.fileExists(atPath: guide, isDirectory: &isDir), isDir.boolValue {
+                return GuideProject(root: dir)
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path { return nil }
+            dir = parent
+        }
+    }
+}
+
+/// What a hook knows about the tab it runs in, read from the environment the app launched the tab
+/// with. Only the exact values count, so a stray `FD_GUIDED=true` cannot switch guidance on.
+public struct GuideContext: Equatable, Sendable {
+    public let guided: Bool
+    public let explainMore: Bool
+    public let isWorker: Bool
+    public let project: GuideProject?
+
+    public static func current(environment: [String: String], cwd: URL) -> GuideContext {
+        GuideContext(
+            guided: environment["FD_GUIDED"] == "1",
+            explainMore: environment["FD_GUIDE_EXPLAIN"] == "more",
+            isWorker: environment["FD_GUIDE_ROLE"] == "worker",
+            project: GuideProject.locate(from: cwd))
+    }
+}
