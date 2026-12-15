@@ -1,0 +1,22 @@
+❯ /chrome
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Claude in Chrome
+
+  Let Claude use your Chrome browser: open sites, fill forms, take screenshots, and read console logs and network requests.
+
+  Status:      ✔ enabled
+  Extension:   ✔ installed
+  By default:  ◯ off
+
+  One browser is connected:
+
+  ❯ Browser 1   macOS
+
+  For one session, start with claude --chrome or claude --no-chrome. Claude Code asks before Claude acts on a site, unless your permission mode or a rule in /permissions answers for you.
+
+  Learn more: https://code.claude.com/docs/en/chrome
+
+  enter to select · esc to go back
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 🤖 Example Session ─
+

@@ -9,11 +9,13 @@ import IntakeKit
 /// again by the index, so it appears once rather than twice with two different meanings for
 /// Return.
 ///
-/// **Where recency comes from.** The transcript's modification date, for all three. There is
-/// no per-session activity timestamp anywhere in the model, and the file already records
-/// exactly this — a live session appends to it constantly — so introducing one would
-/// duplicate a fact that can then disagree with itself. `modified` is injected so all of this
-/// is testable without touching a filesystem.
+/// **Where recency comes from.** The conversation's newest message, as the index records it
+/// (`activity`, from `SearchIndex.conversationActivity()`), for all three. The index is the one
+/// place that knows where each transcript lives: a stat of `ClaudeSession.transcriptURL`
+/// guesses `~/.claude/projects`, which is wrong for a tab on any other account and for every
+/// non-claude agent, and dated those rows to year 1. `modified` (the transcript's mtime) is
+/// only the fallback for a tab the index has nothing for yet (one opened moments ago). Both
+/// are injected so all of this is testable without touching a filesystem.
 ///
 /// **Cloud sessions are a fourth source**, read from `cloud` rather than `conversations`
 /// (which lists them too, under the same ids — they are skipped there). They are not
@@ -26,6 +28,7 @@ enum SearchCandidates {
         conversations: [String: IndexedConversation],
         cloud: [StoredCloudSession] = [],
         listedOwners: Set<String> = [],
+        activity: [String: Date] = [:],
         modified: (URL) -> Date
     ) -> [NameCandidate] {
         var candidates: [NameCandidate] = []
@@ -36,7 +39,7 @@ enum SearchCandidates {
             for session in repo.sessions {
                 let conversation = session.pinnedConversationID.uuidString.lowercased()
                 claimed.insert(conversation)
-                let stamp = modified(ClaudeSession.transcriptURL(
+                let stamp = activity[conversation] ?? modified(ClaudeSession.transcriptURL(
                     sessionID: session.pinnedConversationID,
                     workingDirectory: session.transcriptDirectory
                 ))
@@ -87,11 +90,10 @@ enum SearchCandidates {
                 name: conversation.name,
                 projectPath: conversation.projectPath,
                 projectName: URL(fileURLWithPath: conversation.projectPath).lastPathComponent,
-                // Unknown without stat-ing every historical transcript, which would put a
-                // filesystem walk on the ⌘K keystroke. Historical conversations therefore
-                // sort last within their tier, which is the right default: anything with a
-                // live tab is more likely to be what you want.
-                lastActivity: .distantPast,
+                // From the index, never a stat: stat-ing every historical transcript would
+                // put a filesystem walk on the ⌘K keystroke. One the index has no file for
+                // sorts last within its tier.
+                lastActivity: activity[id] ?? .distantPast,
                 conversationID: id,
                 agent: conversation.agent
             ))

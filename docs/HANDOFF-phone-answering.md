@@ -328,6 +328,15 @@ fail:
   must be the list's focused row so a numbered list above a live composer is not a card). The
   unnumbered first-run theme picker (`❯ ✔ Dark mode`) makes no card; `ChoiceDialog`'s rules were
   not widened for it.
+- **Framed panels (2026-12-13, claude 2.1.346):** `/chrome` and dialogs like it draw an unnumbered
+  `❯` list inside a rule box whose key hint has an `enter to select` segment.
+  `ScreenPromptReader.panel` reads them after `menu`, using the frame in place of numbers.
+  Question = the heading above the rows when it ends in `:` (header = panel title), else the
+  title. A row's text after two or more spaces = its detail. Answered with the panel's own cursor and labels, like the folder-trust screen.
+  Captures: `chrome-panel-menu-346.captured.txt`, the top level with four actions, and
+  `chrome-panel-346.captured.txt`, the browser picker with one row (`❯ Browser 1   macOS`). The
+  two-browser tests are authored from the second. The extension-not-installed state
+  (`Install Chrome extension`) has not been captured.
 - **Identity:** `ScreenPromptID`. A menu's is a digest of its question and labels (never the
   cursor); a sign-in's is a digest of the OAuth `state`. A change of menu is therefore a wire change.
 - **Answering:** `SessionStore.answerScreenPrompt`. Before any key the screen must still read as the

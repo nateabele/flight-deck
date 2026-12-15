@@ -69,8 +69,12 @@ final class FileViewerRenderHarness: XCTestCase {
             UIColor.systemOrange.setFill(); ctx.fill(CGRect(x: 300, y: 200, width: 600, height: 400))
         }.jpegData(compressionQuality: 0.8)!
 
+        // Longer than `FileViewerModel.tableRowsPerPiece`, so it is drawn as two tables.
+        let longTable = "## Follow-ups\n\n" + (["| # | Owner | Action |", "|---|---|---|"]
+            + (1...16).map { "| F\($0) | Sam | Check |" }).joined(separator: "\n")
         let cases: [(String, String, Reader)] = [
             ("markdown", "skills/SKILL.md", Reader(Data(markdown.utf8))),
+            ("markdown-long-table", "docs/DECISIONS.md", Reader(Data(longTable.utf8))),
             ("code", "Sources/FileViewerModel.swift:42", Reader(Data(swift.utf8))),
             ("code-top", "Sources/FileViewerModel.swift", Reader(Data(swift.utf8))),
             ("text", "build.log", Reader(Data(log.utf8))),

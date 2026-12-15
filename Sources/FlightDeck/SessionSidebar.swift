@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -93,6 +94,9 @@ private struct SessionRow: View {
     /// The swarm annotation when this tab is a swarm agent (L3-S), else nil — non-swarm rows
     /// are unchanged.
     var swarm: SwarmSessionAnnotation? = nil
+    /// Leading inset: one level (`SessionSidebar.intakeIndent`) for a session drawn under its
+    /// intake's row, so its status glyph sits under the intake's tile.
+    var indent: CGFloat = 0
 
     @State private var isEditing = false
     @State private var draft = ""
@@ -230,6 +234,7 @@ private struct SessionRow: View {
                 .accessibilityIdentifier("close-session")
             }
         }
+        .padding(.leading, indent)
         // HISTORICAL, and kept because it still constrains what may be added here. The
         // conflict below was between the row's hit-testing and the title's own *SwiftUI* tap
         // recognizer; that recognizer is gone from the title now (see the note on the title
@@ -403,8 +408,18 @@ struct SessionSidebar: View {
         NewSessionAffordance.resolve(modifiers.flags, in: agentsForCurrentProject)
     }
 
+    /// The motion an intake's group opens and closes with: the outline view's own slide.
+    static let intakeDisclosure = Animation.easeInOut(duration: 0.26)
+    /// One level in: the width of the status column and its spacing, so a grouped session's
+    /// status glyph sits under its intake's tile.
+    static let intakeIndent: CGFloat = 20
+
     var body: some View {
         let conflicted = store.conflictedSessionIDs
+        let rows = store.sidebarRows
+        let groups: [Repo.ID: [IntakeSessionGrouping.Group]] = Dictionary(
+            uniqueKeysWithValues: store.repos.map { ($0.id, store.intakeGroups(for: $0)) })
+        let grouped = Set(groups.values.joined().flatMap(\.sessions))
         let mismatched = store.accountMismatchedSessionIDs
         let loginMismatched = store.loginMismatchedSessionIDs
         // The `List`'s one `UUID?` selection routes to either a project or a session — see
@@ -449,7 +464,7 @@ struct SessionSidebar: View {
             // One flat ForEach rather than a Section per project: `.onMove` is not supported
             // on a ForEach that yields Sections, and this is what lets one gesture reorder
             // both projects and sessions. See `SidebarRow`.
-            ForEach(store.sidebarRows) { row in
+            ForEach(rows) { row in
                 switch row {
                 case .project(let projectID):
                     if let repo = store.repos.first(where: { $0.id == projectID }) {
@@ -474,7 +489,8 @@ struct SessionSidebar: View {
                             isLoginMismatched: loginMismatched.contains(session.id),
                             isPhoneActive: phoneActiveSessions.contains(session.id),
                             hasBackgroundWork: store.backgroundWorkSessions.contains(session.id),
-                            swarm: store.swarmServiceIfBuilt?.annotation(for: session.id)
+                            swarm: store.swarmServiceIfBuilt?.annotation(for: session.id),
+                            indent: grouped.contains(session.id) ? Self.intakeIndent : 0
                         )
                         .tag(session.id)
                         // Animated HERE, on the container, not inside the badge: the badge is
@@ -484,6 +500,20 @@ struct SessionSidebar: View {
                                    value: phoneActiveSessions.contains(session.id))
                         .animation(.spring(response: 0.35, dampingFraction: 0.75),
                                    value: store.backgroundWorkSessions.contains(session.id))
+                    }
+
+                case .intake(let intake, let projectID):
+                    if let repo = store.repos.first(where: { $0.id == projectID }) {
+                        IntakeGroupRow(
+                            store: store, intake: intake, repo: repo,
+                            sessions: groups[projectID]?.first { $0.intake == intake }?.sessions ?? [],
+                            isSidebarFocused: isListFocused
+                        )
+                        // Like a project header: not selectable (its own mouse-down would starve
+                        // the monitor's click-vs-drag decision) and, here, not movable either —
+                        // where an intake's row sits is decided by its swarm.
+                        .selectionDisabled()
+                        .moveDisabled(true)
                     }
 
                 case .empty:
@@ -548,24 +578,45 @@ struct SessionSidebar: View {
             // `SidebarRow.projectID` is total across all three cases, and without the guard a
             // click on a *session* row would collapse its parent out from under itself.
             toggleRow: { index in
-                guard index >= 0, index < store.sidebarRows.count else { return }
-                guard case .project(let id) = store.sidebarRows[index] else { return }
-                store.setCollapsed(!(store.repos.first { $0.id == id }?.isCollapsed ?? false),
-                                   forProjectAt: id)
+                let rows = store.sidebarRows
+                guard index >= 0, index < rows.count else { return }
+                switch rows[index] {
+                case .project(let id):
+                    store.setCollapsed(!(store.repos.first { $0.id == id }?.isCollapsed ?? false),
+                                       forProjectAt: id)
+                case .intake(let id, _):
+                    withAnimation(Self.intakeDisclosure) { store.toggleIntakeCollapsed(id) }
+                case .session, .empty:
+                    return
+                }
             },
             // The ONLY way a project header gets selected — headers are `.selectionDisabled()`
             // above, so `List`'s own selection binding never sees one. `toggleRow`'s guard above
             // and this one both drop anything that is not `case .project`, since a click on a
             // session row is handled by `List`'s own selection binding instead.
             selectRow: { index in
-                guard index >= 0, index < store.sidebarRows.count else { return false }
-                guard case .project(let id) = store.sidebarRows[index] else { return false }
-                store.selectProject(id)
-                return true
+                let rows = store.sidebarRows
+                guard index >= 0, index < rows.count else { return false }
+                switch rows[index] {
+                case .project(let id):
+                    store.selectProject(id)
+                    return true
+                // The intake's title opens it in its project's view, the way the project header's
+                // Flight Control indicator does.
+                case .intake(let id, let project):
+                    store.openIntake(id, inProject: project)
+                    return true
+                case .session, .empty:
+                    return false
+                }
             },
             // ← / → on the highlighted project header. `false` (no project selected) leaves the
             // arrow for the table and the terminal.
-            setSelectedProjectCollapsed: { store.setSelectedProjectCollapsed($0) },
+            // A selected session in an intake's group: ← and → close and open the group.
+            setSelectedProjectCollapsed: { collapse in
+                store.setSelectedProjectCollapsed(collapse)
+                    || withAnimation(Self.intakeDisclosure) { store.setSelectedIntakeCollapsed(collapse) }
+            },
             // How the monitor proves the row it decides about is the row that was pressed. A
             // session closing in another project removes a row, and every index below it shifts;
             // `SidebarRow.identityString` does not move.

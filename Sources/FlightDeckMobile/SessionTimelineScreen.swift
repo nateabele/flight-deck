@@ -211,7 +211,9 @@ struct SessionTimelineScreen: View {
                 // Out of the way while an expanded question is up — see
                 // `PromptCard.hidesComposer(for:minimized:)`. Gated on a card being up as well,
                 // so a card that leaves without reporting cannot strand the composer gone.
-                if !(promptHidesComposer && model.blockedPrompt != nil) {
+                if Self.showsComposer(voiceOn: voice?.isOn ?? false,
+                                      promptHidesComposer: promptHidesComposer,
+                                      hasBlockedPrompt: model.blockedPrompt != nil) {
                     PromptComposer(session: session, model: model, onOpenAccounts: { showsInfo = true },
                                    loadCommands: { await loadCommands(model.sessionID) },
                                    uploadImage: uploadImage.map { upload in
@@ -676,6 +678,17 @@ struct SessionTimelineScreen: View {
     /// call's own 1s granularity) yields a negative remainder, and "next in -3s" is not a
     /// sentence a reader should see — "any moment now" stays true for however long the real
     /// retry actually takes to land.
+    /// Whether the text composer is drawn under the conversation.
+    ///
+    /// **Not while voice mode is on** (reported 2026-12-09): the voice bar is the input then,
+    /// and a second one above it only takes height from the conversation. A prompt card still
+    /// shows, since a dialog the agent is blocked on is answered from it, by voice or by tap.
+    /// An expanded question also hides the composer, but only while a card is up, so a card
+    /// that leaves without reporting cannot strand the composer gone.
+    static func showsComposer(voiceOn: Bool, promptHidesComposer: Bool, hasBlockedPrompt: Bool) -> Bool {
+        !voiceOn && !(promptHidesComposer && hasBlockedPrompt)
+    }
+
     static func retryBannerText(for session: WireSession?, at date: Date) -> String? {
         guard let apiError = session?.apiError,
               let attempt = apiError.retryAttempt,

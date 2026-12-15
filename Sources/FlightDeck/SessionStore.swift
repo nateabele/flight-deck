@@ -60,6 +60,21 @@ final class SessionStore: ObservableObject {
     /// `recordSessionClouds`, in the same call that records the events.
     @Published private(set) var sessionClouds: [UUID: WireSessionCloud] = [:]
 
+    /// Intakes whose sidebar group is collapsed (`SessionStore+IntakeGroups`). This Mac's own UI
+    /// state: the phone keeps its own and neither sends it. Default open, so only closed ones are
+    /// stored, under `Self.collapsedIntakesKey` in `intakeCollapseDefaults`.
+    @Published private(set) var collapsedIntakes: Set<UUID> = SessionStore.loadCollapsedIntakes()
+    /// Where `collapsedIntakes` is saved. Nil saves nothing, which is what a test that toggles
+    /// intakes sets so it never writes the user's own preferences.
+    var intakeCollapseDefaults: UserDefaults? = .standard
+    /// Test seams for rendering the sidebar without a swarm or an intake on disk
+    /// (`IntakeGroupSidebarRenderTests`). Production never sets them.
+    var intakeGroupsOverride: ((Repo) -> [IntakeSessionGrouping.Group])?
+    var intakeSummaryOverrides: [UUID: WireIntakeSummary] = [:]
+    /// The Intakes list's selection per project, in place of `IntakeService.selectedIntake` (which
+    /// writes the user's defaults).
+    var intakeListSelectionOverrides: [Repo.ID: UUID]?
+
     /// When each tab last changed activity. Beside `statuses`, not inside `SessionStatus`: that
     /// type is compared for equality in `commitStatuses`' change diff and across the suite, and a
     /// timestamp in it would make every tick a change. Plain, not `@Published` — every write
@@ -3075,7 +3090,14 @@ final class SessionStore: ObservableObject {
             let backend = service.backend
             spawner.claim = { task, name in await backend.claim(task.id, actor: name, project: task.project) }
         }
-        swarmChangeForward = service.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        swarmChangeForward = service.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            // On the next turn: `objectWillChange` fires before the change lands.
+            DispatchQueue.main.async { self?.stampSessionIntakes() }
+        }
+        // Tabs from before session stamps (or from a swarm whose record was replaced) learn their
+        // intake from the swarm records and logs, once.
+        DispatchQueue.main.async { [weak self] in self?.backfillSessionIntakes() }
         // The service is lazy and usually built after the graph is installed (first launch,
         // restore, or the sidebar), so the hand-off half of the graph attaches here.
         flightControlGraph?.attach(swarm: service)
@@ -3568,7 +3590,14 @@ final class SessionStore: ObservableObject {
                 next[repo.id] = .some(nil); continue
             }
             let intakes = intakeService.intakes(forProject: repo.url.path)
-            next[repo.id] = IntakeSummaryProjection.summaries(for: intakes, service: intakeService)
+            // The tabs each intake's stamp groups under it, so the phone groups what the sidebar does.
+            var stamped: [UUID: [UUID]] = [:]
+            for session in repo.sessions { if let intake = session.intake { stamped[intake, default: []].append(session.id) } }
+            next[repo.id] = IntakeSummaryProjection.summaries(for: intakes, service: intakeService).map {
+                var summary = $0
+                summary.sessions = stamped[$0.id]
+                return summary
+            }
         }
         let events = IntakeSummaryProjection.changes(from: intakeSummaries, to: next)
         intakeSummaries = next
@@ -3785,6 +3814,7 @@ final class SessionStore: ObservableObject {
         // Queued whether or not the surface comes up: it only ever types into a live composer,
         // and otherwise expires unsent.
         if teleport != nil { queueTeleportRename(id) }
+        surfaceBuiltAt[id] = now()
         guard let surface = processRegistry.record(for: id, around: { provider?.makeSurface(config) })
         else { return nil }
         surfaces[id] = surface
@@ -5570,6 +5600,7 @@ final class SessionStore: ObservableObject {
         // Wrapped so the registry can identify the shell libghostty forks for this surface;
         // libghostty exposes no pid of its own. The identification finishes asynchronously,
         // after `makeSurface` returns — see `SurfaceProcessRegistry`.
+        surfaceBuiltAt[session.id] = now()
         let created = processRegistry.record(for: session.id) { provider?.makeSurface(config) }
         if let surface = created {
             surfaces[session.id] = surface
@@ -5737,6 +5768,7 @@ final class SessionStore: ObservableObject {
             )
             session.launchOverrides = entry.launchOverrides
             session.swarmAgent = entry.swarmAgent ?? false
+            session.intake = entry.intake
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6476,7 +6508,8 @@ final class SessionStore: ObservableObject {
                     flywheelAgentName: $0.flywheelIdentity?.agentName,
                     cloudSessionID: $0.cloudSessionID?.rawValue,
                     launchOverrides: $0.launchOverrides,
-                    swarmAgent: $0.swarmAgent ? true : nil
+                    swarmAgent: $0.swarmAgent ? true : nil,
+                    intake: $0.intake
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -6626,10 +6659,13 @@ final class SessionStore: ObservableObject {
     /// stop instead of moving one row from where the user actually is. An unknown position (no
     /// selection at all) lands on the first stop going forward and the last going backward.
     private func cycleSelection(forward: Bool) {
+        // Intake rows are kept here only as positions: a selected session hidden in a collapsed
+        // intake is "at" its intake row, so the cycle moves one row from there. They are never
+        // destinations — an intake row is not selectable.
         let stops: [SidebarRow] = sidebarRows.filter {
             if case .empty = $0 { return false } else { return true }
         }
-        guard !stops.isEmpty else { return }
+        guard stops.contains(where: { if case .intake = $0 { return false } else { return true } }) else { return }
 
         #if DEBUG
         selectionChangeReason = "cycleSelection(forward: \(forward))"
@@ -6643,18 +6679,33 @@ final class SessionStore: ObservableObject {
         // direction re-selects that same header and opens its project view. That is intended,
         // not a wrap-in-place bug: the hidden session has no row of its own, so stepping onto
         // the header standing in for it is the only visible move left.
+        // The project's view is up with an intake selected that has a row: the cycle starts there.
+        let selectedIntakeRowID = selectedIntakeRow()
+        let collapsedIntakeHome: UUID? = {
+            guard selectedProjectID == nil, collapsedHomeID == nil, let sid = selectedSessionID,
+                  let group = intakeGroup(containing: sid)?.group, collapsedIntakes.contains(group.intake)
+            else { return nil }
+            return group.intake
+        }()
         let index = stops.firstIndex { row in
             switch row {
-            case .project(let id): return selectedProjectID == id || collapsedHomeID == id
+            case .project(let id): return (selectedProjectID == id && selectedIntakeRowID == nil) || collapsedHomeID == id
             case .session(let id, _): return selectedProjectID == nil && selectedSessionID == id
+            case .intake(let id, _): return collapsedIntakeHome == id || selectedIntakeRowID == id
             case .empty: return false
             }
         }
-        let destination: SidebarRow
-        if let index {
-            destination = stops[forward ? stops.indexWrapping(after: index) : stops.indexWrapping(before: index)]
+        func isDestination(_ row: SidebarRow) -> Bool {
+            if case .intake = row { return false } else { return true }
+        }
+        var destination: SidebarRow
+        if var at = index {
+            repeat {
+                at = forward ? stops.indexWrapping(after: at) : stops.indexWrapping(before: at)
+                destination = stops[at]
+            } while !isDestination(destination)
         } else {
-            destination = forward ? stops.first! : stops.last!
+            destination = (forward ? stops.first(where: isDestination) : stops.last(where: isDestination))!
         }
         switch destination {
         case .project(let id):
@@ -6667,7 +6718,7 @@ final class SessionStore: ObservableObject {
             selectionChangeReason = "unknown"
             #endif
         case .session(let id, _): selectedSessionID = id
-        case .empty: break
+        case .empty, .intake: break
         }
     }
 
@@ -6722,6 +6773,8 @@ final class SessionStore: ObservableObject {
             surface.removeFromSuperview()
             parkedSurfaces[id] = surface
         }
+        surfaceBuiltAt[id] = nil
+        reattachingSurfaces.remove(id)
         // Read, don't remove: the record has to survive until `reapSession` below has
         // actually confirmed the process is gone. See `reapSession`'s doc comment for why
         // forgetting it here — before the reap has even started — is the bug.
@@ -8189,7 +8242,9 @@ final class SessionStore: ObservableObject {
 
     /// The sidebar's rendering order, flattened. Computed rather than stored so it cannot
     /// drift from `repos`; it is cheap, and `repos` is already `@Published`.
-    var sidebarRows: [SidebarRow] { SidebarRow.rows(for: repos) }
+    var sidebarRows: [SidebarRow] {
+        SidebarRow.rows(for: repos, groups: { self.intakeGroups(for: $0) }, collapsedIntakes: collapsedIntakes)
+    }
 
     /// Open a new session in a project named by id rather than by URL.
     ///
@@ -8228,6 +8283,32 @@ final class SessionStore: ObservableObject {
         return sessionExists(session.id) ? .success(session.id) : .failure(NewTabRefusal(error: nil))
     }
 
+    /// Stamps open tabs with their intake (`Session.intake`), never overwriting one. The one writer
+    /// of the field; `SessionStore+IntakeGroups` decides which tabs and intakes.
+    func setSessionIntakes(_ stamps: [UUID: UUID]) {
+        guard !stamps.isEmpty else { return }
+        var updated = repos
+        var changed = false
+        for r in updated.indices {
+            for s in updated[r].sessions.indices {
+                let id = updated[r].sessions[s].id
+                guard updated[r].sessions[s].intake == nil, let intake = stamps[id] else { continue }
+                updated[r].sessions[s].intake = intake
+                changed = true
+            }
+        }
+        guard changed else { return }
+        repos = updated
+        persist()
+    }
+
+    /// The one writer of `collapsedIntakes`; `SessionStore+IntakeGroups` decides when.
+    func storeCollapsedIntakes(_ next: Set<UUID>) {
+        guard next != collapsedIntakes else { return }
+        collapsedIntakes = next
+        intakeCollapseDefaults?.set(next.map(\.uuidString).sorted(), forKey: Self.collapsedIntakesKey)
+    }
+
     func setCollapsed(_ isCollapsed: Bool, forProjectAt id: Repo.ID) {
         guard let index = repos.firstIndex(where: { $0.id == id }),
               repos[index].isCollapsed != isCollapsed else { return }
@@ -8244,6 +8325,8 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func setSelectedProjectCollapsed(_ isCollapsed: Bool) -> Bool {
         guard let id = selectedProjectID, repos.contains(where: { $0.id == id }) else { return false }
+        // The selection is on an intake's row, not the header: its arrows open and close the intake.
+        guard selectedIntakeRow() == nil else { return false }
         setCollapsed(isCollapsed, forProjectAt: id)
         return true
     }
@@ -8251,8 +8334,12 @@ final class SessionStore: ObservableObject {
     /// The sidebar's single `.onMove` target. The policy — what may move where — lives in
     /// `SidebarReorder`, which is tested without a store; this only applies the result.
     func moveSidebarRows(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var owner: [Session.ID: UUID] = [:]
+        for repo in repos {
+            for group in intakeGroups(for: repo) { for id in group.sessions { owner[id] = group.intake } }
+        }
         guard let updated = SidebarReorder.apply(
-            to: repos, rows: sidebarRows, from: source, to: destination
+            to: repos, rows: sidebarRows, from: source, to: destination, intakeOf: { owner[$0] }
         ) else { return }
         let before = repos
         repos = updated
@@ -8296,13 +8383,7 @@ final class SessionStore: ObservableObject {
     /// own indicator at the row's trailing edge (`FlightControlSidebarIndicator`).
     func collapsedStatus(forProjectAt id: Repo.ID) -> SessionStatus? {
         guard let repo = repos.first(where: { $0.id == id }) else { return nil }
-        guard var best = repo.sessions
-            .compactMap({ statuses[$0.id] })
-            .filter({ $0.activity != .idle })
-            .max(by: { $0.activity.summaryRank < $1.activity.summaryRank })
-        else { return nil }
-        best.subagentCount = 0
-        return best
+        return collapsedStatus(forSessions: repo.sessions.map(\.id))
     }
 
     /// Whether any session in this project is running a background task — the collapsed
@@ -8945,7 +9026,9 @@ final class SessionStore: ObservableObject {
         // would be RUN rather than read", which was simply wrong — Claude Code writes it for
         // `idle && hasBackgroundTasks`, so it meant the turn had *finished*. Background work
         // is a decoration now and is deliberately not consulted.
-        guard status(for: id)?.activity != nil, injector(for: id) != nil
+        // `reattaching: false`: a tab whose surface lost its client is queued for, not refused;
+        // the flush below rebuilds the surface and types once it has attached.
+        guard status(for: id)?.activity != nil, injector(for: id, reattaching: false) != nil
         else { return .notRunning }
 
         remember(token, for: id)
@@ -9013,7 +9096,9 @@ final class SessionStore: ObservableObject {
     /// Classifies what the tab's live surface reads as, for the typing-path instrumentation.
     /// A pure read (no fleet-state mutation), same contract as `viewport(of:)`.
     func promptTypingComposerState(for id: UUID) -> String {
-        guard let inj = injector(for: id) else { return "noInjector" }
+        guard let inj = injector(for: id) else {
+            return reattachingSurfaces.contains(id) ? "detached" : "noInjector"
+        }
         guard let vp = inj.readViewport() else { return "viewportNil" }
         if vp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "viewportEmpty" }
         let empty = session(for: id)?.agent.textChannel?.isComposerEmpty(inj) ?? false
@@ -9765,6 +9850,27 @@ final class SessionStore: ObservableObject {
                     // Re-read for up to ~1 s for the arrow to show, sending nothing more. Both
                     // live misses so far (17:37:50 and 18:31:57 in flight-deck-answer.log) were a
                     // freshly reattached tab whose arrow had not repainted by the first read.
+                    settleRetries: 9
+                )
+            }
+            // A framed panel (`/chrome` in 2.1.346) has unnumbered rows too, so the same holds:
+            // its own reader carries the cursor and the labels, checked before any key and again
+            // after the arrows. Asked only when the call is the panel's, so a numbered menu on
+            // the same screen keeps the path below.
+            if agent == .claude, let panel = ScreenPromptReader.panel(inViewport: viewport),
+               panel.prompt.callID == call {
+                guard panel.rows.indices.contains(index), panel.rows[index].label == label else {
+                    recordScreenAbort(.screenRowMismatch, focused: panel.focused, viewport: viewport)
+                    return .unreadableScreen
+                }
+                return drive(
+                    from: panel.focused, to: index,
+                    confirm: {
+                        guard let landed = ScreenPromptReader.panel(inViewport: $0) else { return false }
+                        return landed.focused == index && landed.rows.indices.contains(index)
+                            && landed.rows[index].label == label && landed.prompt.callID == call
+                    },
+                    driver: driver, injector: injector, id: id, token: token,
                     settleRetries: 9
                 )
             }
@@ -13138,14 +13244,74 @@ final class SessionStore: ObservableObject {
             tree, blocked: openPromptAgents[id], call: openPromptCalls[id])
     }
 
-    private func injector(for id: UUID) -> TextInjecting? {
+    /// `reattaching: false` only asks whether the tab has a surface at all, as `submitPrompt`
+    /// does before it queues: a detached surface is a reason to wait, not to refuse.
+    private func injector(for id: UUID, reattaching: Bool = true) -> TextInjecting? {
         wakeIfAsleep(id)   // rebuilds the surface (+ SIGCONT) if this session was asleep
         // Mid-rollover the agent on screen (if any) is the one being replaced: anything typed
         // now would land in a process about to be killed. nil defers every caller to a later
         // tick, which finds the resumed agent.
         guard moving[id] == nil else { return nil }
+        // A surface with no client behind it shows a frozen screen and swallows what is typed.
+        // nil defers every caller until the rebuilt one has attached.
+        if reattaching, reattachIfDetached(id) { return nil }
         return injectorOverride ?? surfaces[id]
     }
+
+    /// How long a surface is given to attach to its daemon before a missing client means it
+    /// is detached. A new surface's client connects within milliseconds; this is slack.
+    static let detachedSurfaceGrace: TimeInterval = 5
+
+    /// When each tab's current surface was built (or a build was tried). See
+    /// `reattachIfDetached`.
+    private var surfaceBuiltAt: [UUID: Date] = [:]
+
+    /// Tabs whose surface `reattachIfDetached` rebuilt and whose daemon has not yet shown a
+    /// client attached again.
+    private var reattachingSurfaces: Set<UUID> = []
+
+    /// Rebuilds the surface of a tab whose daemon is live but has no client attached, and says
+    /// whether the tab's surface is detached (true: nothing should be typed into it now).
+    ///
+    /// **Why (2026-12-12).** At 10:09:01 every fd-abduco attach client on the Mac died at once.
+    /// The daemons and their agents kept running and libghostty closed none of the surfaces, so
+    /// every tab stayed open on a terminal with nothing behind it: its screen frozen on its last
+    /// frame, everything typed into it lost. A phone prompt to such a tab was read against the
+    /// frozen screen, refused on every tick for `phonePromptWindow`, and reported
+    /// `neverDelivered`. Nothing on Flight Deck's side noticed; only the daemon knew, and it
+    /// says so on its socket (`DaemonControlling.hasAttachedClient`).
+    ///
+    /// The rebuild is the one the sleep controller's wake does: a new attach surface, whose
+    /// daemon replays the screen. Asked only after `detachedSurfaceGrace` from the surface's
+    /// build, so a surface still connecting is never mistaken for a detached one, and so a
+    /// rebuild that does not attach is retried once per grace rather than on every tick.
+    private func reattachIfDetached(_ id: UUID) -> Bool {
+        guard surfaces[id] != nil || injectorOverride != nil else { return false }
+        // The socket first: `isLive` connects, and its own connection marks a client attached.
+        guard daemonControl.hasAttachedClient(id) == false, daemonControl.isLive(id) else {
+            reattachingSurfaces.remove(id)
+            return false
+        }
+        let t = now()
+        if let built = surfaceBuiltAt[id], t.timeIntervalSince(built) < Self.detachedSurfaceGrace {
+            return reattachingSurfaces.contains(id)
+        }
+        // A terminal needs a drawable, and one built without it is inert. Without one, wait:
+        // the old surface is no better to type into.
+        guard ensureTerminalCreatable() else { return true }
+        Self.surfaceLogger.notice("tab \(id.uuidString, privacy: .public) has no client attached to its live daemon; rebuilding its surface")
+        surfaces[id] = nil
+        _ = processRegistry.forget(id)
+        reattachingSurfaces.insert(id)
+        if makeAttachSurface(id: id) != nil {
+            report(terminalSize, to: id)
+            provider?.tick()
+        }
+        surfaceBuiltAt[id] = t
+        return true
+    }
+
+    private static let surfaceLogger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "surface")
 
     /// Escape into a tab whose agent is mid-turn: both claude's and codex's TUIs stop the turn on
     /// it. Flight Control's hand-off deadline uses it (L3-U §5.1).

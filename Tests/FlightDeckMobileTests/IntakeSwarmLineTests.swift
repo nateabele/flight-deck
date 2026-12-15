@@ -1,0 +1,46 @@
+import FleetKit
+import XCTest
+@testable import FlightDeckMobile
+
+/// The intake row's one status: what its swarm adds, and nothing the row or its sessions already say.
+final class IntakeSwarmLineTests: XCTestCase {
+    private func swarm(_ state: String, banner: String? = nil, eta: Int? = nil) -> WireSwarm {
+        WireSwarm(state: state, summary: "swarm 3/4", banner: banner, agents: [],
+                  meters: [WireSwarmMeter(pool: "pool-1", accountName: "Work", utilization: 0.6, state: "underSoft")],
+                  waiting: 0, etaMinutes: eta, id: UUID(), intake: UUID())
+    }
+
+    func testNoSwarmAddsNothing() {
+        XCTAssertNil(IntakeSwarmLine.make(nil, message: nil))
+    }
+
+    func testRunningAddsTheTimeLeftAndPause() {
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("running", eta: 40), message: nil),
+                       IntakeSwarmLine(suffix: "~40m", control: .pause))
+        // No estimate: nothing to add but the control. No agent count, no meters, no second state word.
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("running"), message: nil), IntakeSwarmLine(control: .pause))
+    }
+
+    func testPausedOffersResumeAndNoTimeLeft() {
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("paused", eta: 40), message: nil), IntakeSwarmLine(control: .resume))
+    }
+
+    func testTheBannerIsTheReasonAndReplacesTheFact() {
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("paused", banner: "Work hit its limit", eta: 40), message: nil),
+                       IntakeSwarmLine(fact: "Work hit its limit", tone: .warning, control: .resume))
+    }
+
+    func testDrainingTakesThePillAndResumes() {
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("draining"), message: nil),
+                       IntakeSwarmLine(pill: "Draining", control: .resume))
+    }
+
+    func testACompletedIntakeOffersNoControl() {
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("idle"), message: nil, completed: true), IntakeSwarmLine())
+    }
+
+    func testARefusedCommandShowsInRed() {
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("running", eta: 40), message: "Couldn't pause"),
+                       IntakeSwarmLine(fact: "Couldn't pause", tone: .error, control: .pause))
+    }
+}

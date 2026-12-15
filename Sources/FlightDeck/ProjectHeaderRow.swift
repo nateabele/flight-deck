@@ -47,8 +47,11 @@ struct ProjectHeaderRow: View {
         repoID == selectedProjectID
     }
 
+    /// Not when the project's view has an intake selected that has its own row: that row draws
+    /// the selection instead (`SessionStore.selectedIntakeRow(in:)`).
     private var isSelected: Bool {
         Self.isSelected(repoID: repo.id, selectedProjectID: store.selectedProjectID)
+            && store.selectedIntakeRow(in: repo) == nil
     }
 
     /// Whether the selected highlight should draw accent-filled rather than system gray — the

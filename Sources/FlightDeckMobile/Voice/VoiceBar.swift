@@ -34,6 +34,8 @@ struct VoiceBarState: Equatable {
     let targetTitle: String?
     let transcript: String?
     let showsUndo: Bool
+    /// Words have been heard on an open mic, and Clear would throw them away.
+    let showsClear: Bool
     let confirmHint: String?
     let isListening: Bool
     let tone: Tone
@@ -65,6 +67,7 @@ struct VoiceBarState: Equatable {
         } else {
             isListening = false
         }
+        showsClear = heard != nil
         var spoken: String?
         if case .speaking(let line) = session.phase { spoken = line }
 
@@ -124,6 +127,7 @@ struct VoiceBar: View {
                                          keyboardVisible: keyboardUp),
                     onOpenTarget: { voice.requestedOpen = voice.target },
                     onUndo: { commander?.undo() },
+                    onClear: { voice.clearHeard() },
                     onDismissError: { voice.dismissError() },
                     onTap: { voice.tap() },
                     onPressBegan: { voice.pressBegan() },
@@ -148,6 +152,7 @@ struct VoiceBarContent: View {
     let state: VoiceBarState
     var onOpenTarget: () -> Void = {}
     var onUndo: () -> Void = {}
+    var onClear: () -> Void = {}
     var onDismissError: () -> Void = {}
     var onTap: () -> Void = {}
     var onPressBegan: () -> Void = {}
@@ -159,6 +164,15 @@ struct VoiceBarContent: View {
                 // Off (a refused start), there is nothing to talk to: only the reason shows.
                 if state.isOn { targetChip }
                 Spacer(minLength: 0)
+                if state.showsClear {
+                    // Untinted, as Undo: the mic stays open, and nothing here needs him.
+                    Button("Clear", action: onClear)
+                        .buttonStyle(.bordered)
+                        .tint(.primary)
+                        .controlSize(.small)
+                        .accessibilityHint("Discards what was heard and keeps listening")
+                        .accessibilityIdentifier("voice-clear")
+                }
                 if state.showsUndo {
                     // Untinted: accent means live, and an Undo window is not (mobile spec §3).
                     Button("Undo", action: onUndo)

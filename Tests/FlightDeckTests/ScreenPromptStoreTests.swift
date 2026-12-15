@@ -730,4 +730,82 @@ final class ScreenPromptStoreTests: XCTestCase {
         XCTAssertEqual(spy.events, [])
         XCTAssertNil(aborts.last?.viewport, "the screen under a stale menu tap may be the sign-in's")
     }
+
+    // MARK: - The framed panel (2.1.346 /chrome)
+
+    func testPastTheDebounceTheChromePanelIsOfferedWithItsTitleAsTheHeader() throws {
+        let (store, _, id, call) = try offered(try captured("chrome-panel-346.captured"))
+        XCTAssertTrue(ScreenPromptID.isMenu(call), call)
+        guard case .question(let offeredCall, let questions)? = store.openPromptOffers[id] else {
+            return XCTFail("expected a question offer, got \(String(describing: store.openPromptOffers[id]))")
+        }
+        XCTAssertEqual(offeredCall, call)
+        XCTAssertEqual(questions[0].header, "Claude in Chrome")
+        XCTAssertEqual(questions[0].question, "One browser is connected:")
+        XCTAssertEqual(questions[0].options, [PromptQuestion.Option(label: "Browser 1", detail: "macOS")])
+        XCTAssertFalse(store.status(for: id)?.answerless ?? true)
+    }
+
+    func testThePanelsFocusedRowIsAnsweredWithReturnAlone() throws {
+        let (store, spy, id, call) = try offered(try captured("chrome-panel-346.captured"))
+        XCTAssertEqual(
+            store.answerScreenPrompt(call, with: .option(index: 0, label: "Browser 1"), in: id, token: UUID()),
+            .dispatched)
+        XCTAssertEqual(spy.events, [.ret])
+    }
+
+    func testAPanelRowBelowTheCursorIsReachedByArrowThenReturn() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        let (store, spy, id, call) = try offered(ScreenPromptReaderTests.twoBrowsers(screen, focused: 0))
+        let landed = ScreenPromptReaderTests.twoBrowsers(screen, focused: 1)
+        store.injectionSettle = { spy.viewportOverride = landed; $0() }
+
+        XCTAssertEqual(
+            store.answerScreenPrompt(
+                call, with: .answers([[AnswerSelection(index: 1, label: "Browser 2")]]), in: id, token: UUID()),
+            .dispatched)
+        XCTAssertEqual(spy.events, [.arrow(1), .ret])
+    }
+
+    /// The arrow did not take: the cursor still reads on row 0, so no Return.
+    func testAPanelArrowThatDidNotLandIsNeverPressed() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        let (store, spy, id, call) = try offered(ScreenPromptReaderTests.twoBrowsers(screen, focused: 0))
+
+        _ = store.answerScreenPrompt(call, with: .option(index: 1, label: "Browser 2"), in: id, token: UUID())
+        XCTAssertEqual(spy.events, [.arrow(1)])
+    }
+
+    func testAPanelLabelThatIsNotTheRowsIsRefusedBeforeAnyKey() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        let (store, spy, id, call) = try offered(ScreenPromptReaderTests.twoBrowsers(screen, focused: 0))
+
+        XCTAssertEqual(
+            store.answerScreenPrompt(call, with: .option(index: 1, label: "Browser 1"), in: id, token: UUID()),
+            .unreadableScreen)
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// The top level's third action: two arrows, the landing re-read, then Return. The landed
+    /// screen is authored from the capture (the cursor moved to `Reconnect extension`).
+    func testATopLevelActionIsReachedByTwoArrowsThenReturn() throws {
+        let screen = try captured("chrome-panel-menu-346.captured")
+        let (store, spy, id, call) = try offered(screen)
+        let landed = screen
+            .replacingOccurrences(of: "  ❯ Choose browser", with: "    Choose browser")
+            .replacingOccurrences(of: "    Reconnect extension", with: "  ❯ Reconnect extension")
+        store.injectionSettle = { spy.viewportOverride = landed; $0() }
+
+        XCTAssertEqual(
+            store.answerScreenPrompt(call, with: .option(index: 2, label: "Reconnect extension"), in: id, token: UUID()),
+            .dispatched)
+        XCTAssertEqual(spy.events, [.arrow(1), .arrow(1), .ret])
+    }
+
+    /// "esc to go back": a deny on the panel is one Escape, after the identity check.
+    func testDenyingThePanelPressesEscapeOnce() throws {
+        let (store, spy, id, call) = try offered(try captured("chrome-panel-346.captured"))
+        XCTAssertEqual(store.answerScreenPrompt(call, with: .deny, in: id, token: UUID()), .dispatched)
+        XCTAssertEqual(spy.events, [.escape])
+    }
 }

@@ -1,3 +1,4 @@
+import FleetKit
 import Foundation
 
 /// One row of the sidebar, flattened.
@@ -17,6 +18,10 @@ enum SidebarRow: Identifiable, Hashable {
     /// Stands in for "this project is expanded and has no sessions". Without it, an expanded
     /// empty project is indistinguishable from a collapsed one.
     case empty(Repo.ID)
+    /// A Flight Control intake whose swarm has agent sessions in this project. Its sessions follow
+    /// it as `.session` rows unless it is collapsed; a project's loose sessions come after every
+    /// intake. Not selectable and not movable: membership comes from the swarm.
+    case intake(UUID, project: Repo.ID)
 
     /// What `ForEach` and `List` key a row by. A (kind, UUID) pair rather than the old
     /// `"p:<uuid>"` string: `OutlineListCoordinator`'s diff asks for `id` O(n log n) times per
@@ -28,7 +33,7 @@ enum SidebarRow: Identifiable, Hashable {
     /// used as the id because `.session` also carries its project, and a session dragged to
     /// another project must keep its identity (it is the same row, moved).
     struct ID: Hashable {
-        fileprivate enum Kind: UInt8 { case project, session, empty }
+        fileprivate enum Kind: UInt8 { case project, session, empty, intake }
         fileprivate let kind: Kind
         fileprivate let uuid: UUID
     }
@@ -38,6 +43,7 @@ enum SidebarRow: Identifiable, Hashable {
         case .project(let id): return ID(kind: .project, uuid: id)
         case .session(let id, _): return ID(kind: .session, uuid: id)
         case .empty(let id): return ID(kind: .empty, uuid: id)
+        case .intake(let id, _): return ID(kind: .intake, uuid: id)
         }
     }
 
@@ -49,6 +55,7 @@ enum SidebarRow: Identifiable, Hashable {
         case .project(let id): return "p:\(id.uuidString)"
         case .session(let id, _): return "s:\(id.uuidString)"
         case .empty(let id): return "e:\(id.uuidString)"
+        case .intake(let id, _): return "i:\(id.uuidString)"
         }
     }
 
@@ -56,7 +63,7 @@ enum SidebarRow: Identifiable, Hashable {
     var projectID: Repo.ID {
         switch self {
         case .project(let id), .empty(let id): return id
-        case .session(_, let project): return project
+        case .session(_, let project), .intake(_, let project): return project
         }
     }
 
@@ -69,12 +76,33 @@ enum SidebarRow: Identifiable, Hashable {
         repos.lazy.flatMap(\.sessions).first { $0.id == id }
     }
 
-    static func rows(for repos: [Repo]) -> [SidebarRow] {
+    /// `groups` names, per project, its intakes that have agent sessions here, in the order they
+    /// draw (`SessionStore.intakeGroups(for:)`). Each draws as an `.intake` row followed by its
+    /// sessions, unless its id is in `collapsedIntakes`; the project's other sessions follow.
+    static func rows(
+        for repos: [Repo],
+        groups: (Repo) -> [IntakeSessionGrouping.Group] = { _ in [] },
+        collapsedIntakes: Set<UUID> = []
+    ) -> [SidebarRow] {
         repos.flatMap { repo -> [SidebarRow] in
             let header: SidebarRow = .project(repo.id)
             guard !repo.isCollapsed else { return [header] }
             guard !repo.sessions.isEmpty else { return [header, .empty(repo.id)] }
-            return [header] + repo.sessions.map { .session($0.id, project: repo.id) }
+            let intakeGroups = groups(repo)
+            guard !intakeGroups.isEmpty else {
+                return [header] + repo.sessions.map { .session($0.id, project: repo.id) }
+            }
+            var rows: [SidebarRow] = [header]
+            var grouped = Set<UUID>()
+            for group in intakeGroups {
+                rows.append(.intake(group.intake, project: repo.id))
+                grouped.formUnion(group.sessions)
+                if !collapsedIntakes.contains(group.intake) {
+                    rows += group.sessions.map { .session($0, project: repo.id) }
+                }
+            }
+            rows += repo.sessions.filter { !grouped.contains($0.id) }.map { .session($0.id, project: repo.id) }
+            return rows
         }
     }
 

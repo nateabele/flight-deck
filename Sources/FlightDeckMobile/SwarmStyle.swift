@@ -17,3 +17,43 @@ enum SwarmStyle {
         "\(meter.pool) · \(meter.accountName) · " + (meter.utilization.map { "\(Int(($0 * 100).rounded()))%" } ?? "no reading")
     }
 }
+
+/// What an intake's swarm adds to the intake's own row (the swarm card it replaces stays only for a
+/// swarm whose intake has no row). One status, no repeats: the row's pill is the intake's execution
+/// word, which already reads PAUSED for a paused swarm; agents are the rows beneath it; pool meters
+/// are left out. Pure, so the copy is tested without a simulator screen.
+struct IntakeSwarmLine: Equatable {
+    enum Control: Equatable { case pause, resume }
+    enum Tone: Equatable { case plain, warning, error }
+
+    /// Replaces the pill: only for draining, the one swarm state the intake's own word cannot say.
+    var pill: String?
+    /// Replaces the row's fact when set: a failed command, or the swarm's own banner (its reason).
+    var fact: String?
+    var tone: Tone = .plain
+    /// Appended to the row's fact: the time left, while the swarm is not paused.
+    var suffix: String?
+    var control: Control?
+
+    /// `completed`: every task of the intake is done. Its swarm may still idle, but there is no work
+    /// left for a pause to hold, so the row offers no control.
+    static func make(_ swarm: WireSwarm?, message: String?, completed: Bool = false) -> IntakeSwarmLine? {
+        guard let swarm else { return nil }
+        var line = IntakeSwarmLine()
+        // Draining can do both; play resumes it, and the long press still offers Pause.
+        if completed { line.control = nil }
+        else if SwarmStyle.canResume(swarm) { line.control = .resume }
+        else if SwarmStyle.canPause(swarm) { line.control = .pause }
+        if swarm.state == "draining" { line.pill = "Draining" }
+        if let message {
+            line.fact = message
+            line.tone = .error
+        } else if let banner = swarm.banner, !banner.isEmpty {
+            line.fact = banner
+            line.tone = .warning
+        } else if swarm.state != "paused", let eta = swarm.etaMinutes, eta > 0 {
+            line.suffix = ETAFormat.duration(Double(eta))
+        }
+        return line
+    }
+}

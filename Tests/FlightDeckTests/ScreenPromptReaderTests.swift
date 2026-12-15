@@ -354,4 +354,120 @@ final class ScreenPromptReaderTests: XCTestCase {
         XCTAssertNil(ScreenPromptReader.workspaceTrust(inViewport: try captured("login-method.captured")))
         XCTAssertNil(ScreenPromptReader.workspaceTrust(inViewport: try captured("idle-empty-box.captured")))
     }
+
+    // MARK: - The framed panel (captured: 2.1.346 /chrome)
+
+    /// Two browsers, authored from the capture: the heading reworded and a second row added
+    /// under the first at the same text column, as an unfocused row draws.
+    static func twoBrowsers(_ screen: String, focused: Int) -> String {
+        let rows = focused == 0
+            ? "  ❯ Browser 1   macOS\n    Browser 2   Windows"
+            : "    Browser 1   macOS\n  ❯ Browser 2   Windows"
+        return screen
+            .replacingOccurrences(of: "  One browser is connected:", with: "  Choose which browser to use:")
+            .replacingOccurrences(of: "  ❯ Browser 1   macOS", with: rows)
+    }
+
+    func testTheChromePanelIsReadWithItsRowItsCursorItsTitleAndItsQuestion() throws {
+        let panel = try XCTUnwrap(ScreenPromptReader.panel(inViewport: try captured("chrome-panel-346.captured")))
+        XCTAssertEqual(panel.title, "Claude in Chrome")
+        XCTAssertEqual(panel.rows, [PromptQuestion.Option(label: "Browser 1", detail: "macOS")])
+        XCTAssertEqual(panel.focused, 0)
+        guard case .question(let call, let questions) = panel.prompt else {
+            return XCTFail("a panel is a question, got \(panel.prompt)")
+        }
+        XCTAssertTrue(ScreenPromptID.isMenu(call), call)
+        XCTAssertEqual(questions.count, 1)
+        XCTAssertEqual(questions[0].header, "Claude in Chrome")
+        XCTAssertEqual(questions[0].question, "One browser is connected:")
+        XCTAssertFalse(questions[0].multiSelect)
+        XCTAssertTrue(questions[0].isAnswerable)
+    }
+
+    /// `read` reaches the panel: the numbered menu reads nothing on it, and nothing else does.
+    func testReadOffersThePanelBecauseNoOtherShapeReadsIt() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        XCTAssertNil(menu(screen), "unnumbered rows are not ChoiceDialog's")
+        XCTAssertNil(ScreenPromptReader.workspaceTrust(inViewport: screen))
+        XCTAssertNil(ScreenPromptReader.signIn(inViewport: screen))
+        XCTAssertEqual(ScreenPromptReader.read(inViewport: screen),
+                       ScreenPromptReader.panel(inViewport: screen)?.prompt)
+    }
+
+    func testAPanelWithTwoRowsReadsBothAndFollowsTheCursorUnderOneIdentity() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        let top = try XCTUnwrap(ScreenPromptReader.panel(inViewport: Self.twoBrowsers(screen, focused: 0)))
+        let bottom = try XCTUnwrap(ScreenPromptReader.panel(inViewport: Self.twoBrowsers(screen, focused: 1)))
+        XCTAssertEqual(top.rows.map(\.label), ["Browser 1", "Browser 2"])
+        XCTAssertEqual(top.rows.map(\.detail), ["macOS", "Windows"])
+        XCTAssertEqual([top.focused, bottom.focused], [0, 1])
+        XCTAssertEqual(top.prompt.callID, bottom.prompt.callID, "the cursor is not the identity")
+        XCTAssertNotEqual(top.prompt.callID,
+                          ScreenPromptReader.panel(inViewport: screen)?.prompt.callID,
+                          "different rows are a different dialog")
+    }
+
+    /// A status line changing under an open card must not retire it.
+    func testAStatusLineIsNotPartOfTheIdentity() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        let toggled = screen.replacingOccurrences(of: "By default:  ◯ off", with: "By default:  ◉ on")
+        XCTAssertNotEqual(toggled, screen)
+        XCTAssertEqual(ScreenPromptReader.panel(inViewport: toggled)?.prompt.callID,
+                       ScreenPromptReader.panel(inViewport: screen)?.prompt.callID)
+    }
+
+    func testAnythingShortOfTheWholePanelIsNotAPanel() throws {
+        let screen = try captured("chrome-panel-346.captured")
+        let rule = String(repeating: "─", count: 40)
+        var lines = screen.components(separatedBy: "\n")
+        let lastRule = try XCTUnwrap(lines.lastIndex { $0.hasPrefix("────") })
+        lines[lastRule] = ""
+        let noClosingRule = lines.joined(separator: "\n")
+        let noHint = screen.replacingOccurrences(of: "enter to select · esc to go back", with: "esc to go back")
+        let noCursor = screen.replacingOccurrences(of: "  ❯ Browser 1", with: "    Browser 1")
+        let twoCursors = screen.replacingOccurrences(of: "  ❯ Browser 1   macOS", with: "  ❯ Browser 1   macOS\n  ❯ Browser 2")
+        let numbered = screen.replacingOccurrences(of: "  ❯ Browser 1", with: "  ❯ 1. Browser 1")
+        let composerBelow = screen + "\n" + rule + "\n❯ hello\n" + rule
+        let strayAbutting = screen.replacingOccurrences(of: "  ❯ Browser 1   macOS", with: "  ❯ Browser 1   macOS\n        wrapped detail")
+        for (name, edited) in [("noClosingRule", noClosingRule), ("noHint", noHint), ("noCursor", noCursor),
+                               ("twoCursors", twoCursors), ("numbered", numbered),
+                               ("composerBelow", composerBelow), ("strayAbutting", strayAbutting)] {
+            XCTAssertNotEqual(edited, screen, name)
+            XCTAssertNil(ScreenPromptReader.panel(inViewport: edited), name)
+        }
+    }
+
+    /// The top level: four action rows, no heading over them, and a hint that starts with
+    /// `↑/↓ to navigate`. The line above the rows is a status line, so the title is the question.
+    func testTheChromePanelsTopLevelIsReadWithItsFourActions() throws {
+        let panel = try XCTUnwrap(ScreenPromptReader.panel(
+            inViewport: try captured("chrome-panel-menu-346.captured")))
+        XCTAssertEqual(panel.rows.map(\.label),
+                       ["Choose browser", "Manage permissions", "Reconnect extension", "Turn on by default"])
+        XCTAssertTrue(panel.rows.allSatisfy { $0.detail == nil })
+        XCTAssertEqual(panel.focused, 0)
+        guard case .question(_, let questions) = panel.prompt else {
+            return XCTFail("a panel is a question, got \(panel.prompt)")
+        }
+        XCTAssertNil(questions[0].header, "no heading: the title is the question, not also its header")
+        XCTAssertEqual(questions[0].question, "Claude in Chrome")
+        XCTAssertEqual(ScreenPromptReader.read(inViewport: try captured("chrome-panel-menu-346.captured")),
+                       panel.prompt)
+    }
+
+    func testTheHintIsAWholeSegmentNotWordsInProse() {
+        XCTAssertTrue(ScreenPromptReader.isPanelHint("  ↑/↓ to navigate · enter to select · esc to close"))
+        XCTAssertTrue(ScreenPromptReader.isPanelHint("  enter to select · esc to go back"))
+        XCTAssertFalse(ScreenPromptReader.isPanelHint("  Press enter to select a row, then esc to go back."))
+        XCTAssertFalse(ScreenPromptReader.isPanelHint("  enter to selection · esc"))
+    }
+
+    /// The screens other readers own read nothing here, so none of their cards changes.
+    func testOtherScreensAreNotPanels() throws {
+        for name in ["login-method.captured", "login-theme-picker.captured", "login-paste-code.captured",
+                     "workspace-trust-310.captured", "rate-limit-options.captured", "idle-empty-box.captured",
+                     "question-single.captured", "permission-bash.captured"] {
+            XCTAssertNil(ScreenPromptReader.panel(inViewport: try captured(name)), name)
+        }
+    }
 }

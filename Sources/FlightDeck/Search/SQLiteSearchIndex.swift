@@ -86,6 +86,17 @@ final class SQLiteSearchIndex: SearchIndex {
             for move in carried { try? insertMove(move) }
         }
         try? capOverlongNames()
+        try? addActivityIndex()
+    }
+
+    /// The covering index `conversationActivity()` scans. Added in place on every open rather
+    /// than by bumping `schemaVersion`, for `capOverlongNames`'s reason: a rebuild re-reads
+    /// every transcript, and this is one derived index (about 70ms to build once on a
+    /// 90k-message index). `IF NOT EXISTS` makes every later open a no-op.
+    private func addActivityIndex() throws {
+        try exec(
+            "CREATE INDEX IF NOT EXISTS message_by_conversation_time ON message(conversation_id, timestamp)"
+        )
     }
 
     /// Trims names stored before `SearchIndexBuilder` cut corpus fallbacks with `fallbackName`.
@@ -434,6 +445,24 @@ final class SQLiteSearchIndex: SearchIndex {
         bind(statement, 3, projectPath)
         bind(statement, 4, agent)
         guard sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
+    }
+
+    /// The newest message, not the newest file modification: `claude --resume` appends
+    /// bookkeeping records (`api-request-route`, `data-flow-records`) the moment a tab is
+    /// restored, so after an app launch every open tab's transcript has the launch's mtime
+    /// and ⌘K would date them all alike. Served by `message_by_conversation_time` alone —
+    /// about 10ms on a 90k-message index, cheap enough for the ⌘K keystroke.
+    func conversationActivity() throws -> [String: Date] {
+        let statement = try prepare("""
+            SELECT conversation_id, MAX(timestamp) FROM message
+            WHERE timestamp > 0 GROUP BY conversation_id
+            """)
+        defer { sqlite3_finalize(statement) }
+        var activity: [String: Date] = [:]
+        while sqlite3_step(statement) == SQLITE_ROW {
+            activity[text(statement, 0)] = Date(timeIntervalSince1970: sqlite3_column_double(statement, 1))
+        }
+        return activity
     }
 
     func messageCount(forConversation id: String) throws -> Int {

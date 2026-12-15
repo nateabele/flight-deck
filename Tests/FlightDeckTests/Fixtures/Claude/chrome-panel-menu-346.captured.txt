@@ -1,0 +1,23 @@
+❯ /chrome
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Claude in Chrome
+
+  Let Claude use your Chrome browser: open sites, fill forms, take screenshots, and read console logs and network requests.
+
+  Status:      ✔ enabled
+  Extension:   ✔ installed
+  By default:  ◯ off
+
+  ❯ Choose browser
+    Manage permissions
+    Reconnect extension
+    Turn on by default
+
+  For one session, start with claude --chrome or claude --no-chrome. Claude Code asks before Claude acts on a site, unless your permission mode or a rule in /permissions answers
+  for you.
+
+  Learn more: https://code.claude.com/docs/en/chrome
+
+  ↑/↓ to navigate · enter to select · esc to close
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Chrome panel probe ─

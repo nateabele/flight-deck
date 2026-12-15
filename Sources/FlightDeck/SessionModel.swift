@@ -61,6 +61,11 @@ struct Session: Identifiable, Equatable {
     /// Whether a swarm opened this tab. Its shell then has `FLIGHT_DECK_SWARM=1`, which is what makes
     /// the commit check wait for Flight Deck. Persisted via `SessionSnapshot.Entry.swarmAgent`.
     var swarmAgent = false
+    /// The Flight Control intake this tab works for: set once it is seen as an agent of that
+    /// intake's swarm (`SessionStore.stampSessionIntakes`), and kept after the agent is done or the
+    /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
+    /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
+    var intake: UUID?
 
     init(
         id: UUID = UUID(),

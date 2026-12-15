@@ -140,6 +140,7 @@ The agent writes the spoken reply; only voice-started turns are conditioned.
    - It drops the `say`-for-progress instruction, which would speak on the Mac.
    - It drops "never use click menus". On the phone, `AskUserQuestion` is answerable by voice. The text instead asks for at most four options with short labels.
    - It says the conditioning covers this turn only.
+   - (Added 2026-12-09.) It says the words came from speech recognition: read them for what was meant, trying words that sound alike when one makes no sense, and ask only when two readings would act differently.
 5. **Not touched:** the skill's `/tmp/claude-voice-*` flag and its `say` hooks. If the maintainer has the desktop skill on as well, the Mac also speaks. That is his setup, and nothing here detects it.
 
 ## 6. Phone architecture

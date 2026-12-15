@@ -158,6 +158,50 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(model.blocks.map(\.text), PlanBlocks.split(text).blocks.map(\.text))
     }
 
+    // MARK: Long tables
+
+    private func table(rows: Int, cell: String = "cell") -> String {
+        (["| # | Text |", "|---|---|"] + (1...rows).map { "| \($0) | \(cell) |" }).joined(separator: "\n")
+    }
+
+    /// A long table is drawn as several, each with the header, so the lazy stack lays out only the
+    /// rows on screen: drawn whole, a 400 KB decisions table froze the phone (2026-12-09).
+    func testALongTableIsSplitIntoPiecesThatEachRepeatItsHeader() throws {
+        let text = table(rows: 50)
+        let pieces = FileViewerModel.tablePieces(text, maxRows: 12, maxBytes: 100_000)
+        XCTAssertEqual(pieces.count, 5)
+        for piece in pieces {
+            XCTAssertTrue(piece.hasPrefix("| # | Text |\n|---|---|\n"), piece)
+            XCTAssertNotNil(PipeTable.parse(piece))
+        }
+        let rows = pieces.flatMap { $0.split(separator: "\n").dropFirst(2) }.map(String.init)
+        XCTAssertEqual(rows, text.split(separator: "\n").dropFirst(2).map(String.init))
+    }
+
+    /// The byte budget splits rows of long prose too, but a row larger than the budget is never cut.
+    func testAPieceStopsAtItsByteBudgetAndHoldsAtLeastOneRow() {
+        let text = table(rows: 4, cell: String(repeating: "word ", count: 2_000))
+        let pieces = FileViewerModel.tablePieces(text, maxRows: 12, maxBytes: 8_192)
+        XCTAssertEqual(pieces.count, 4)
+        XCTAssertEqual(pieces.map { $0.split(separator: "\n").count }, [3, 3, 3, 3])
+    }
+
+    func testASmallTableAndTextThatIsNotATableStayWhole() {
+        XCTAssertEqual(FileViewerModel.tablePieces(table(rows: 3), maxRows: 12, maxBytes: 8_192), [table(rows: 3)])
+        XCTAssertEqual(FileViewerModel.tablePieces("- a\n- b", maxRows: 1, maxBytes: 1), ["- a\n- b"])
+    }
+
+    func testTheViewerDrawsALongTableAsPiecesOfOneBlock() {
+        let rows = FileViewerModel.tableRowsPerPiece * 3 + 1
+        let (model, _) = model("a.md", "# Title\n\n" + table(rows: rows) + "\n\nAfter.\n", chunk: 1 << 20)
+        model.start()
+        drain(model)
+        let tables = model.pieces.filter { if case .richBlock = $0.segment { true } else { false } }
+        XCTAssertEqual(tables.count, 4)
+        XCTAssertEqual(model.pieces.map(\.startsBlock), [true, true, false, false, false, true])
+        XCTAssertEqual(Set(model.pieces.map(\.id)).count, model.pieces.count)
+    }
+
     func testFrontMatterBecomesAFence() {
         XCTAssertEqual(FileViewerModel.fencingFrontMatter("---\nname: x\n---\n# Hi"),
                        "```yaml\nname: x\n```\n# Hi")

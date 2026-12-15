@@ -1,0 +1,16 @@
+{
+  "files": [
+    "chrome-panel-346.captured.txt"
+  ],
+  "isVerbatimCapturedOutput": true,
+  "claudeVersion": "2.1.346 (Claude Code)",
+  "capturedOn": "2026-12-13",
+  "method": "A live Flight Deck tab's claude, after the user typed /chrome. Its abduco session was attached read-only (`fd-abduco -r -a <sock>`) from a 97x368 pty, the tab's own size, so nothing was resized. The bytes abduco replayed for 4 s were rendered with a small VT renderer (CUP/CUU/CUD/CUF/CUB/CHA/VPA, EL, ED, alternate screen). A second attach sent Up, Down, Down, Up with no Return: the screen bytes did not change, which is what a one-row list does with arrows.",
+  "screens": {
+    "chrome-panel-346.captured.txt": "claude's /chrome panel as 2.1.346 draws it: a full-width rule above and below, a title, prose, status lines (`Status:`, `Extension:`, `By default:  ◯ off`), a heading (`One browser is connected:`), ONE unnumbered row `❯ Browser 1   macOS` whose label and detail are separated by a run of spaces, more prose, and the hint `enter to select · esc to go back`. The `❯ /chrome` above the panel is the echoed command. The bottom rule is the composer's border, with the session's name drawn into its right end (`──── 🤖 <name> ─`)."
+  },
+  "sha256": {
+    "chrome-panel-346.captured.txt": "ee92a24b5017521d41d22a57fb90fe176a8fe590f4a5efbf2d932e70d5d2c5a7"
+  },
+  "sanitized": "Trimmed to the 22 screen rows from the `❯ /chrome` echo to the bottom of the viewport. The 75 rows above it were the session's own conversation and are not committed. Trailing spaces on each row were removed. The session name in the bottom rule was replaced with `Example Session`, the same width, so no column moved. Nothing else inside the kept rows was changed."
+}

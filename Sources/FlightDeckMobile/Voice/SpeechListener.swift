@@ -28,11 +28,18 @@ enum SpeechListenerError: Error {
 /// `SFSpeechRecognizer`, on-device only (spec §4.5: audio never leaves the phone), fed from an
 /// `AVAudioEngine` input tap.
 ///
-/// **`finish` returns the last partial rather than waiting for the recognizer's final
+/// **It keeps every sentence.** On device the recognizer starts a new segment after a pause,
+/// and from then on its results hold only the words since that pause: a listen of several
+/// sentences sent only the last one (reported 2026-12-09). So results go through a
+/// `SpeechTranscript`, which keeps each segment as it ends. A task that ends on its own (a
+/// final result, or an error such as no speech after a long silence) is replaced by a new one
+/// on the same mic, so the words after it are heard too.
+///
+/// **`finish` returns what has been heard rather than waiting for the recognizer's final
 /// result.** The final result arrives asynchronously after `endAudio()` and is the same text in
-/// practice for short commands; waiting for it would add a round trip to every utterance and
-/// make `finish` async for no gain. The task is cancelled right after, so a late result cannot
-/// call back into a listener that is done.
+/// practice; waiting for it would add a round trip to every utterance and make `finish` async
+/// for no gain. The task is cancelled right after, so a late result cannot call back into a
+/// listener that is done.
 ///
 /// On iOS 26 `AnalyzerListener` below is used instead whenever its model for the language is on
 /// the phone; `ListenerChoice` decides. This one runs on every supported OS.
@@ -45,10 +52,20 @@ final class SFSpeechListener: SpeechListener {
         return recognizer.isAvailable && recognizer.supportsOnDeviceRecognition
     }
 
+    /// Tasks that end having heard nothing are replaced this many times in a row, then no more:
+    /// a recognizer that fails at once would otherwise be restarted without end.
+    static let maxIdleRestarts = 3
+
     private let engine = AVAudioEngine()
+    private let target = RequestTarget()
+    private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private var latest = ""
+    /// Which task's results count: a result from a task that has been replaced is dropped.
+    private var generation = 0
+    private var heardSinceRestart = false
+    private var idleRestarts = 0
+    private var transcript = SpeechTranscript()
     private var onPartial: ((String) -> Void)?
 
     /// `onFailure` is not called: everything that can fail here fails before `start` returns,
@@ -65,12 +82,7 @@ final class SFSpeechListener: SpeechListener {
         // exception no Swift `catch` can stop. Refuse first, as an ordinary error.
         guard format.sampleRate > 0, format.channelCount > 0 else { throw SpeechListenerError.noInput }
 
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        self.request = request
-
-        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.feed(request))
+        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.feed(target))
         engine.prepare()
         do {
             try engine.start()
@@ -79,37 +91,75 @@ final class SFSpeechListener: SpeechListener {
             throw error
         }
 
+        self.recognizer = recognizer
         self.onPartial = onPartial
-        task = recognizer.recognitionTask(with: request, resultHandler: Self.results(to: self))
+        beginTask()
+    }
+
+    /// A new request and task, fed by the tap from now on.
+    private func beginTask() {
+        guard let recognizer else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        self.request = request
+        target.set(request)
+        generation += 1
+        heardSinceRestart = false
+        task = recognizer.recognitionTask(with: request, resultHandler: Self.results(to: self, generation: generation))
     }
 
     // Both callbacks run off the main thread. They are built in `nonisolated` functions because
     // a closure written inside this `@MainActor` class would inherit main-actor isolation, and
     // Swift 6 traps when such a closure is called from the audio or recognition thread.
 
-    /// The input tap: it touches only the request, appending from the audio thread as Apple's
-    /// own live-transcription sample does.
-    private nonisolated static func feed(_ request: SFSpeechAudioBufferRecognitionRequest) -> AVAudioNodeTapBlock {
-        { buffer, _ in request.append(buffer) }
+    /// The input tap: it appends to whichever request is current, from the audio thread as
+    /// Apple's own live-transcription sample does.
+    private nonisolated static func feed(_ target: RequestTarget) -> AVAudioNodeTapBlock {
+        { buffer, _ in target.append(buffer) }
     }
 
     private nonisolated static func results(
-        to listener: SFSpeechListener
+        to listener: SFSpeechListener, generation: Int
     ) -> (SFSpeechRecognitionResult?, (any Error)?) -> Void {
-        { [weak listener] result, _ in
-            guard let text = result?.bestTranscription.formattedString else { return }
-            Task { @MainActor [listener] in listener?.heard(text) }
+        { [weak listener] result, error in
+            let text = result?.bestTranscription.formattedString
+            // Metadata comes with the last result of a segment, when the recognizer has heard
+            // a pause; its next results start over from the words after it.
+            let endsSegment = result.map { $0.isFinal || $0.speechRecognitionMetadata != nil } ?? false
+            let taskEnded = result?.isFinal == true || error != nil
+            Task { @MainActor [listener] in
+                listener?.heard(text, endsSegment: endsSegment, taskEnded: taskEnded, generation: generation)
+            }
         }
     }
 
-    private func heard(_ text: String) {
-        guard request != nil else { return }   // stopped; a late result is not news
-        latest = text
-        onPartial?(text)
+    private func heard(_ text: String?, endsSegment: Bool, taskEnded: Bool, generation: Int) {
+        // Stopped, or from a replaced task: a late result is not news.
+        guard request != nil, generation == self.generation else { return }
+        if let text {
+            if !text.isEmpty { heardSinceRestart = true }
+            transcript.applyRecognizerResult(text, endsSegment: endsSegment || taskEnded)
+            onPartial?(transcript.text)
+        }
+        if taskEnded { replaceTask() }
+    }
+
+    /// The task ended while the mic is still open: start another, so what is said next is
+    /// heard. The ended one's words stay in the transcript.
+    private func replaceTask() {
+        idleRestarts = heardSinceRestart ? 0 : idleRestarts + 1
+        guard idleRestarts <= Self.maxIdleRestarts else { return }
+        let oldRequest = request
+        let oldTask = task
+        transcript.recognizerRestarted()
+        beginTask()
+        oldRequest?.endAudio()
+        oldTask?.cancel()
     }
 
     func finish() -> String {
-        let text = latest
+        let text = transcript.text
         stop()
         return text
     }
@@ -117,6 +167,7 @@ final class SFSpeechListener: SpeechListener {
     func cancel() { stop() }
 
     private func stop() {
+        target.set(nil)
         request?.endAudio()
         request = nil
         onPartial = nil
@@ -124,6 +175,21 @@ final class SFSpeechListener: SpeechListener {
         task = nil
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
+    }
+}
+
+/// The request the input tap feeds. The tap runs on the audio thread and the request is
+/// replaced on the main actor when a task is, so the two meet under a lock.
+private final class RequestTarget: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.withLock { self.request = request }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.withLock { request?.append(buffer) }
     }
 }
 
@@ -219,13 +285,17 @@ final class ListenerChoice {
 
 // MARK: - SpeechAnalyzer (iOS 26)
 
-/// The analyzer's transcript so far. `SpeechTranscriber` sends volatile results (its current
-/// guess for the audio not yet settled, each one replacing the last) and finalized results
-/// (settled segments, each following the one before). The text is the finalized segments in
-/// order, then the latest volatile guess.
-struct AnalyzerTranscript {
+/// A listen's transcript so far, for both listeners. `SpeechTranscriber` sends volatile results
+/// (its current guess for the audio not yet settled, each one replacing the last) and finalized
+/// results (settled segments, each following the one before). The text is the finalized
+/// segments in order, then the latest volatile guess. `SFSpeechRecognizer`'s results come
+/// through `applyRecognizerResult`, which turns them into the same two kinds.
+struct SpeechTranscript {
     private var finalized = ""
     private var volatile = ""
+    /// The recognizer's whole text at its last segment end. Its next results normally start
+    /// over; one that repeats this text first has it taken off, so it is not kept twice.
+    private var recognizerSegmentEnd = ""
 
     var text: String { Self.join(finalized, volatile).trimmingCharacters(in: .whitespaces) }
 
@@ -236,6 +306,36 @@ struct AnalyzerTranscript {
         } else {
             volatile = segment
         }
+    }
+
+    /// One `SFSpeechRecognizer` result: the text since the recognizer last started a segment,
+    /// and whether this result ends one (a pause was heard, or the task is over).
+    ///
+    /// A recognizer that starts over without saying so is caught too: a partial that is under
+    /// half as long as the one it replaces and starts on a different word is a new segment,
+    /// not a revision, so the words before it are kept.
+    mutating func applyRecognizerResult(_ text: String, endsSegment: Bool) {
+        var segment = text
+        if !recognizerSegmentEnd.isEmpty, segment.hasPrefix(recognizerSegmentEnd) {
+            segment = String(segment.dropFirst(recognizerSegmentEnd.count))
+        } else if Self.startedOver(from: volatile, to: segment) {
+            apply(volatile, isFinal: true)
+        }
+        apply(segment, isFinal: endsSegment)
+        if endsSegment { recognizerSegmentEnd = text }
+    }
+
+    /// A new recognition task: its results start from nothing. Words still volatile are kept.
+    mutating func recognizerRestarted() {
+        apply(volatile, isFinal: true)
+        recognizerSegmentEnd = ""
+    }
+
+    private static func startedOver(from previous: String, to next: String) -> Bool {
+        let old = previous.split(whereSeparator: \.isWhitespace)
+        let new = next.split(whereSeparator: \.isWhitespace)
+        guard old.count >= 3, new.count * 2 < old.count else { return false }
+        return new.first?.lowercased() != old.first?.lowercased()
     }
 
     /// One space between two non-empty pieces, unless one of them brings its own.
@@ -281,7 +381,7 @@ final class AnalyzerListener: SpeechListener {
     private var mic: AsyncStream<MicBuffer>.Continuation?
     private var feeding: Task<Void, Never>?
     private var reading: Task<Void, Never>?
-    private var transcript = AnalyzerTranscript()
+    private var transcript = SpeechTranscript()
     private var onPartial: ((String) -> Void)?
     private var onFailure: ((any Error) -> Void)?
     private let onFailed: () -> Void

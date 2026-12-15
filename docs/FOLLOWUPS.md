@@ -5,6 +5,61 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Lost phone message to a detached tab: what is left (2026-12-12)
+
+`d896ab134` re-attaches a tab whose fd-abduco client is gone, so a phone prompt to it is typed
+instead of expiring ("Give me a network url", tab 1A8A371D). Left:
+
+- **One lost message started two investigating agents.** The phone reported the same token twice,
+  `neverDelivered` at 18:46 and `failed` at 19:01. `LostMessageService.decide` keys its cooldown on
+  session and stage, so a later stage of the same message dispatches again. Key it on the report's
+  `messageToken` as well.
+- **Why every attach client died at 10:09:01 is not known.** Chrome and Cursor helpers died in the
+  same second, so the cause is probably outside Flight Deck. If it happens again, every tab detaches
+  again; the fix recovers from that but does not prevent it.
+- **The re-attach is lazy.** It runs in `injector(for:)`, so a detached tab shows a frozen screen
+  on the Mac until something types into it. Not checked: whether every other screen reader (dialog
+  detection for the phone, for example) goes through `injector(for:)`.
+- **libghostty never reported the dead children.** About 138 surfaces lost their `fd-abduco -a`
+  child, but no close reached Flight Deck and nothing was logged, so the tabs stayed open on dead
+  terminals. Flight Deck never calls `ghostty_surface_process_exited`. Find out why the exit was
+  not reported, and react to it.
+
+## ⌘K dates: what is left (2026-12-10)
+
+`966c8c64d` dates every ⌘K row by its conversation's newest message, read from the index, instead
+of a stat under `~/.claude/projects`. Left:
+
+- **The full unit gate did not run.** The UI-test Mac (100.99.221.108) was offline, last seen two
+  days earlier. The logic lane passed (2,758), as did 345 window-free app tests in the 19 classes
+  that touch search. The run owed below covers this commit too.
+- **Not checked in the ⌘K window or on the phone.** The query was replayed over the live index: 122
+  of 135 open tabs had no date before, 3 after. Those 3 have no dated message in the index, so they
+  fall back to the stat, which still guesses the default account's home.
+- **hostd is rebuilt and passed `INSTALL PASS`, but it is not published.** It picks up the intake
+  glyph and wire changes in FleetKit. The build still names `hostd-v0.3.4`; see the entry below.
+
+## Phone voice mode: sentences, Clear, composer, misheard words (2026-12-09)
+
+`c1f777c43` keeps every sentence of a listen, adds Clear to the voice bar and hides the composer
+while voice mode is on. `c7277106f` tells the agent a spoken turn may hold misheard words. Left:
+
+- **Not confirmed on the phone.** Mobile3 (iOS 18.3.1) has the build, but it was locked, so the
+  app was not relaunched. Speak three sentences with pauses and check that all three are sent.
+- **The fix assumes how the iOS 18 recognizer marks a pause.** `SFSpeechListener` takes a result
+  with `speechRecognitionMetadata` as a segment end, and strips the earlier text if a later result
+  repeats it. If the phone does neither, a short partial that starts on a new word is the only
+  fallback (`SpeechTranscript.startedOver`). Read the phone log if sentences still go missing.
+- **A recognition task that ends is replaced, up to 3 times in a row with nothing heard.** After
+  that the mic stays open but hears nothing until the next tap. Not seen on a device yet.
+- **The full unit gate did not run.** The UI-test Mac (100.99.221.108) was offline. The logic lane
+  passed (2,752), as did the 152 phone tests for voice and the timeline and `VoiceTurnHookTests`.
+- **hostd is rebuilt and passed `INSTALL PASS`, but it is not published.** The FleetKit changes
+  from the parallel-intakes merge were not in the build from 2026-12-08. The build still names
+  `hostd-v0.3.4`, which was published 2026-11-10, so the installed app's installer digest no longer
+  matches that release's assets. Bump the version or replace the assets, by hand
+  (docs/HANDOFF.md, "Releasing the Linux host").
+
 ## Status files left under a recycled pid (2026-12-08)
 
 `2898117a0` stopped a leaked `sessions/<pid>.json` from hiding a live agent. Left:
@@ -5363,3 +5418,46 @@ A to E are the five projects that had Flight Control on. Left:
   - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
   - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
   - A notice that a Claude inbox holds for approval more than a second later counts as told.
+
+## Phone file viewer froze on a long table (2026-12-09)
+- **Fixed in the file viewer only** (a56cde8a8): a long table is drawn in pieces of 12 rows or 8 KB. The plan
+  reader and the timeline still draw a table whole, as one row of their lazy stacks. A plan or message with a
+  table of a few hundred KB would freeze them the same way (1.2–5.7 s measured on the simulator for 404 KB).
+- **Each piece sizes its own columns**, so widths can shift a little between pieces of one table.
+- **The UI lane of `test-unit.sh` did not run.** The UI-test host 100.99.221.108 was unreachable over ssh. The
+  logic lane passed (2752 tests); the phone suites for the change passed on a simulator.
+- **Tessera `docs/FOUNDATION-OPEN-DECISIONS.md` line 71** is a stray line without a leading pipe. It joins the two
+  section A tables into one, on the Mac as well as the phone.
+
+## Agent sessions grouped under their intake (2026-12-10)
+- **The phone's single status row shipped** (6e90ca58e): the intake's swarm is its row's pause/play button, its
+  time left and its banner. The fact keeps "N of M tasks done" rather than the mockup's shorter "N of M done".
+- **A tab is stamped with its intake from swarm records and logs** (`Session.intake`). A task tab that no swarm
+  record or log names (opened by hand for an intake's task) stays loose; there is no way to set the stamp by hand.
+- **Stamps are never cleared**, so a tab reused for another intake's task keeps its first intake.
+- **The sidebar recomputes intake groups on every render** (`SessionStore.intakeGroups(for:)`, which sorts the
+  swarm records per project). Not measured; measure it with many projects and swarms before adding more to it.
+- **Mobile3 was locked at deploy**: the Release build is installed but did not relaunch.
+- **The full app suite ran on this Mac**, because m3 (100.99.221.108) has been offline since 2026-12-08.
+  12 tests fail on master too: `RouteShimShellTests` (5), `IntakeThreadServiceTests` (2, "starts the thread
+  runner" sees it started twice) and `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`.
+  `NeedProbeRunnerTests`, `PortForwarderTests` and `OpenCodeRuntimeTests` each failed once and passed on a rerun.
+
+## Claude's framed /chrome panel on the phone (2026-12-14)
+- **A panel with no rows gets no card.** The browser picker with no browser connected ("No browsers are
+  connected", hint `esc to go back` only) has nothing to select, so the phone cannot close it, and
+  `flightdeck abort` returns `abort_disabled` on it. It needs a dismiss-only card (Escape) or abort support.
+- **The `Install Chrome extension` state of `/chrome` is not captured.** The two captures are the browser picker
+  (`chrome-panel-346`) and the top level (`chrome-panel-menu-346`).
+- **Escape on a panel is unit-tested only.** `flightdeck answer` refuses `deny` for a question card, so closing a
+  panel was never driven live. No panel card was answered from a physical phone; `flightdeck answer` uses the same
+  route.
+- **The phone's lost-message report came 2h25m late.** `LostMessageDetector` (FleetKit) reported the Anchor
+  Robotics `neverApplied` at 23:36:04Z for a prompt typed at 21:11:04Z. Check whether the detector runs only while
+  the phone app is in the foreground, or whether its `neverApplied` deadline is wrong. Observed by session 915,
+  not investigated.
+- **Release swaps came up suspended twice** on 2026-12-13 (process state `T`); `kill -CONT` fixed each.
+- **Full gate on this Mac before the merge** (m3 still offline): 9232 tests, failing as recorded on master
+  (`RouteShimShellTests` ×9, `IntakeThreadServiceTests` ×2, `ProviderSandboxTests.testOpenCannotLaunchAnApp`,
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`), plus
+  `ProjectViewPlanScrollLiveTests.testTheSameLineAtANewWidth`, which passed alone (6/6): flaky under the sharded load.

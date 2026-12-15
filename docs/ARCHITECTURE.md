@@ -1951,7 +1951,20 @@ to `SessionStore.answerScreenPrompt`, which re-reads the screen instead of a tra
 move the cursor, confirm it landed and the identity held, then Return. A sign-in's code is the
 wire's existing free-text `AnswerSelection`, pasted with `sendText` and followed by Return only if
 the sign-in is still on screen. Claude only; an unnumbered menu (the first-run theme picker) makes
-no card by design. See `docs/HANDOFF-phone-answering.md`, "Dialogs that exist only on the screen".
+no card by design, with one framed exception. 2.1.346 draws some dialogs (`/chrome`) as a
+**panel**: a full-width rule above and below (the bottom one is the composer's border, with the
+session name in its right end), a title, prose and status lines, one unnumbered `❯` list, and a
+key hint with an `enter to select` segment (`↑/↓ to navigate · enter to select · esc to close`). `ScreenPromptReader.panel` reads it after `menu` and
+refuses numbered rows, so no menu card changes. The frame stands in for the missing numbers. It
+needs the hint with a rule under it, exactly one cursor inside, and a run of rows at the cursor
+row's text column, with a blank or less-indented line on each side. When a heading ending in `:`
+sits above the rows, it is the card's question and the panel title is its header; otherwise the
+title is the question. A row's text after a run of two or
+more spaces is its detail (`Browser 1` / `macOS`). `answerScreenPrompt` drives it like the trust
+screen: the panel's own cursor and labels, checked before the arrows and again before the Return;
+a deny is one Escape (`chrome-panel-menu-346.captured.txt`, `chrome-panel-346.captured.txt`).
+`ClaudeTextChannel.isKnownNonComposer` vetoes typing into it by the same reading. See `docs/HANDOFF-phone-answering.md`,
+"Dialogs that exist only on the screen".
 
 **claude's folder-trust screen is the one exception to both rules above, because it comes before
 everything.** claude shows it in a folder its account has never trusted, before it writes a status

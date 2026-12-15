@@ -55,15 +55,14 @@ struct FileViewerScreen: View {
 
     private var markdown: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: PlanReaderStyle.blockSpacing) {
+            // A row per piece, not per block: a row is laid out whole however little of it is on
+            // screen, so a long table is many rows (`FileViewerModel.tablePieces`), not one.
+            LazyVStack(alignment: .leading, spacing: 0) {
                 header
-                ForEach(model.blocks, id: \.index) { block in
-                    VStack(alignment: .leading, spacing: PlanReaderStyle.segmentSpacing) {
-                        ForEach(Array(PlanReaderStyle.segments(of: block.text).enumerated()), id: \.offset) { _, segment in
-                            PlanSegmentView(segment: segment)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(model.pieces, id: \.id) { piece in
+                    PlanSegmentView(segment: piece.segment)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, piece.startsBlock ? PlanReaderStyle.blockSpacing : PlanReaderStyle.segmentSpacing)
                 }
                 footer
             }

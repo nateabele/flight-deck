@@ -7,6 +7,20 @@ struct IntakeRow: View {
     /// Mac clock − phone clock, the last one an intake screen learned (`FlightControlModel`).
     let offset: TimeInterval
     let frozenAt: Date?
+    /// Set while the intake's session group is closed: how many sessions it hides and the loudest
+    /// thing they are doing, drawn before the ask badge so a closed group never hides a session
+    /// that needs you.
+    var collapsed: Collapsed? = nil
+    /// The intake's swarm, folded into this row (`IntakeSwarmLine`): its pause or resume control,
+    /// its time left, its reason when it stopped. Nil for an intake with no live swarm.
+    var swarm: IntakeSwarmLine? = nil
+    var swarmBusy = false
+    var onSwarmControl: (IntakeSwarmLine.Control) -> Void = { _ in }
+
+    struct Collapsed: Equatable {
+        let count: Int
+        let status: IntakeGroupStatus?
+    }
 
     /// Only a row with a clock redraws on a timer, and on `ClockSchedule`'s: once a second while
     /// the intake works, once a minute once an idle one is past a minute. A plain 1 s periodic
@@ -34,15 +48,37 @@ struct IntakeRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(summary.title).font(.body).lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(IntakeRowStyle.pill(summary).uppercased())
+                    Text((swarm?.pill ?? IntakeRowStyle.pill(summary)).uppercased())
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(Self.color(glyph.tone))
-                    if let fact = IntakeRowStyle.fact(summary, clock: clock) {
+                        .foregroundStyle(swarm?.pill == nil ? Self.color(glyph.tone) : Color.secondary)
+                    if let fact = swarm?.fact {
+                        Text(fact).font(.caption).lineLimit(1)
+                            .foregroundStyle(swarm?.tone == .error ? Color.red : Color.orange)
+                    } else if let fact = [IntakeRowStyle.fact(summary, clock: clock), swarm?.suffix]
+                        .compactMap({ $0 }).joined(separator: " · ").nonEmpty {
                         Text(fact).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
             Spacer(minLength: 0)
+            if let collapsed {
+                HStack(spacing: 5) {
+                    Text("\(collapsed.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(collapsed.status == nil ? Color.secondary : Color.accentColor)
+                    switch collapsed.status {
+                    case .waiting:
+                        Image(systemName: "questionmark.circle.fill").font(.caption).foregroundStyle(.orange)
+                    case .busy:
+                        ProgressView().controlSize(.mini)
+                    case nil:
+                        EmptyView()
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.collapsedLabel(collapsed))
+                .accessibilityIdentifier("intake-group-collapsed")
+            }
             // Ask threads waiting on the person: a count, so a closed project's header badge and
             // this row agree on why the intake is asking.
             if let badge = IntakeRowStyle.threadsBadge(summary), let n = summary.threadsNeedingYou {
@@ -52,8 +88,34 @@ struct IntakeRow: View {
                     .foregroundStyle(.black)
                     .accessibilityLabel(badge)
             }
+            if let control = swarm?.control {
+                // Borderless, like the group chevron: it takes its own tap inside the link's row.
+                Button { onSwarmControl(control) } label: {
+                    Image(systemName: control == .pause ? "pause.fill" : "play.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(control == .pause ? Color.primary : Color.green)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(control == .pause ? Color.secondary.opacity(0.18) : Color.green.opacity(0.2)))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(swarmBusy)
+                .opacity(swarmBusy ? 0.35 : 1)
+                .accessibilityLabel(control == .pause ? "Pause swarm" : "Resume swarm")
+                .accessibilityIdentifier("intake-swarm-control")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+
+    static func collapsedLabel(_ c: Collapsed) -> String {
+        let sessions = "\(c.count) session\(c.count == 1 ? "" : "s") hidden"
+        switch c.status {
+        case .waiting: return sessions + ", one needs you"
+        case .busy: return sessions + ", working"
+        case nil: return sessions
+        }
     }
 
     static func color(_ tone: IntakeTone) -> Color {
@@ -64,4 +126,8 @@ struct IntakeRow: View {
         case .quiet: .secondary
         }
     }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }

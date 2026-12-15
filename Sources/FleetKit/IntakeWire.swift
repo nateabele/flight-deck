@@ -55,6 +55,10 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
     /// nil while nothing is halted and from a Mac that predates halt status.
     public var haltKind: String?
     public var haltReason: String?
+    /// The open tabs that work for this intake (`Session.intake` on the Mac), in the project's
+    /// order, so the phone groups the same tabs the sidebar does, its done agents included. nil
+    /// from a Mac that predates it; the phone then groups by the live swarm's agents alone.
+    public var sessions: [UUID]?
 
     public init(
         id: UUID, title: String, state: String, needsAttention: Bool, preset: String? = nil,

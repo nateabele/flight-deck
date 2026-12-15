@@ -170,9 +170,13 @@ private struct SearchResultRow: View {
                 }
             }
             Spacer(minLength: 8)
-            Text(result.recency, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                .font(.system(size: 10)).foregroundStyle(.tertiary)
-                .padding(.top, 3)
+            // `.distantPast` is the builders' "unknown", not a date: drawn, it reads as
+            // "2025 yr ago".
+            if result.recency != .distantPast {
+                Text(result.recency, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+                    .padding(.top, 3)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
