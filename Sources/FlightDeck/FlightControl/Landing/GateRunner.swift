@@ -122,14 +122,15 @@ final class GateRunner {
     /// Its own stderr goes nowhere: bash reports killed jobs there, and the log is the command's.
     nonisolated static let wrapper = """
         exec 3>&2 2>/dev/null
-        fd_gate_dir=$2 fd_gate_grace=$3 fd_gate_stopped= fd_gate_group=
+        fd_gate_dir=$2 fd_gate_grace=$3 fd_gate_stopped= fd_gate_group= fd_gate_gave_up=
         fd_gate_end() {
-            [ -n "$fd_gate_group" ] || return 0
+            [ -n "$fd_gate_group" ] && [ -z "$fd_gate_gave_up" ] || return 0
             local ticks=0
             kill -TERM -- "-$fd_gate_group" || return 0
-            while kill -0 -- "-$fd_gate_group"; do
+            # A cancel can come while this loop runs, and then the trap runs it too.
+            while [ -z "$fd_gate_gave_up" ] && kill -0 -- "-$fd_gate_group"; do
                 [ "$ticks" -lt "$fd_gate_grace" ] || kill -KILL -- "-$fd_gate_group"
-                [ "$ticks" -lt "$((fd_gate_grace + 50))" ] || return 0
+                [ "$ticks" -lt "$((fd_gate_grace + 50))" ] || fd_gate_gave_up=1
                 ticks=$((ticks + 1))
                 /bin/sleep 0.1
             done
@@ -178,7 +179,7 @@ final class GateRunner {
     private let processes = ProcessTree()
     /// When a run's session was last known to be that run's (see `members`).
     private var lastSeen: [UUID: Date] = [:]
-    /// What got a SIGKILL at the last question, for runs that also have a process that may not get one.
+    /// What got a SIGKILL at the last question, for runs whose wrapper is gone.
     private var killed: [UUID: [ProcessIdentity]] = [:]
 
     init(root: URL, shell: String? = nil, limit: TimeInterval = 10_800, killGrace: TimeInterval = 10,
@@ -249,13 +250,13 @@ final class GateRunner {
             // The wrapper had the grace time for itself first.
             guard uptime() - stop.uptime >= killGrace + (live ? Self.wrapperMargin : 0) else { return .running }
             let blocked = finish(run, left)
-            if !live, !blocked.isEmpty {
+            if !live {
                 // A process that may not be signalled can start others for ever, and each question then
                 // finds a new one. So the others do not have to be gone: it is enough that none of them
                 // is from the last time, when everything that could be ended got its SIGKILL.
                 let others = left.filter { !blocked.contains($0) }
                 let before = killed.updateValue(others, forKey: id)
-                if others.isEmpty || before.map({ !others.contains(where: $0.contains) }) == true {
+                if !blocked.isEmpty, others.isEmpty || before.map({ !others.contains(where: $0.contains) }) == true {
                     giveUp(id, run, blocked)
                     return result(id, run)
                 }
