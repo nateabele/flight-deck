@@ -159,6 +159,10 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
 
     var canTryAgain: Bool { if case .failed = phase { isRead } else { false } }
 
+    /// The sheet is on the window. Until then nobody read anything: the report may have been gathered
+    /// behind another sheet, and the click that closed that one must not find Send already on.
+    func cameUp() { startReading() }
+
     private func startReading() {
         if isRead { isRead = false }
         readingTask?.cancel()
