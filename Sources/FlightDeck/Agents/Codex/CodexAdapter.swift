@@ -196,6 +196,11 @@ struct CodexAdapter: AgentAdapter {
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
     var orientation: String?
 
+    /// The guided orientation (`GuideLaunch.orientationText`), sent after `orientation`. Nil unless
+    /// this copy of the adapter starts a thread for a guided project: the account's adapter is
+    /// shared by projects that are not, so `SessionStore.guiding` sets it on a copy per thread.
+    var guideOrientation: String?
+
     /// The `/switch-account` hook given to every thread on the shared daemon, or nil for none (a
     /// Debug build, a bundle without the plugin, a codex with no shared daemon). Set by
     /// `SessionStore.startCodex` with `orientation`. See `CodexSwitchAccountHook`.
@@ -232,8 +237,9 @@ struct CodexAdapter: AgentAdapter {
     /// the writer lock
     /// `thread/start` took out — see the comment at that call below for why it exists and
     /// must come after naming, not before.
-    /// Adds the orientation to a new thread as one developer message. A developer message is
-    /// additive: `developerInstructions` would REPLACE the user's own `developer_instructions`,
+    /// Adds the orientation to a new thread as one developer message, and in a guided project the
+    /// guided orientation as a second, in the same request so the two cannot arrive apart. A
+    /// developer message is additive: `developerInstructions` would REPLACE the user's own `developer_instructions`,
     /// and a SessionStart hook passed with `-c` is never trusted (codex 0.166 reads hook trust
     /// only from the stored config). Probed on codex-cli 0.166.0 in Flight Deck's own order:
     /// start, name, inject, archive, unarchive, then `thread/resume` from a second app-server;
@@ -242,12 +248,14 @@ struct CodexAdapter: AgentAdapter {
     /// so `rebind` sends nothing. Best effort: a tab without the orientation still works, so a
     /// failure is logged and never fails the launch.
     private func orient(_ threadID: String) async {
-        guard let orientation, !orientation.isEmpty else { return }
+        let texts = [orientation, guideOrientation].compactMap { $0 }.filter { !$0.isEmpty }
+        guard !texts.isEmpty else { return }
         do {
             _ = try await rpc.request("thread/inject_items", [
                 "threadId": threadID,
-                "items": [["type": "message", "role": "developer",
-                           "content": [["type": "input_text", "text": orientation]]]],
+                "items": texts.map { text -> [String: Any] in
+                    ["type": "message", "role": "developer", "content": [["type": "input_text", "text": text]]]
+                },
             ], timeoutSeconds: 10)
         } catch {
             NSLog("[CodexAdapter] could not give thread \(threadID) the session-start orientation: \(error)")

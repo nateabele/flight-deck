@@ -137,6 +137,13 @@ final class CodexBundledSkillTests: XCTestCase {
         }
     }
 
+    /// `launchSet` goes into every codex home. A guide skill in it would be listed to developers
+    /// who never turned guided mode on.
+    func testTheGuideSetIsNotInTheLaunchSet() {
+        XCTAssertFalse(CodexBundledSkill.guideSet.isEmpty)
+        XCTAssertTrue(Set(CodexBundledSkill.guideSet.map(\.name)).isDisjoint(with: CodexBundledSkill.launchSet.map(\.name)))
+    }
+
     func testTheProductionEntryPointInstallsEverySkillItIsGiven() async {
         await CodexBundledSkill.installOffMainActor(
             skills: CodexBundledSkill.launchSet, codexHome: home, bundle: Bundle(for: Self.self), debugBuild: false)

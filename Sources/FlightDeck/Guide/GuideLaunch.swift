@@ -46,6 +46,28 @@ enum GuideLaunch {
         return .claude(flags)
     }
 
+    /// Codex's half of the same permission profile: no approval dialogs, inside codex's own
+    /// workspace sandbox. `never` alone would leave an untrusted folder on codex's read-only
+    /// default, where every edit fails and nothing asks. Each field is filled only when the person
+    /// and the project left it unset, so a stricter or looser choice of theirs stands.
+    static func codexOptions(_ o: CodexThreadOptions, guided: Bool) -> CodexThreadOptions {
+        guard guided else { return o }
+        var options = o
+        options.approvalPolicy = o.approvalPolicy ?? "never"
+        options.sandbox = o.sandbox ?? "workspace-write"
+        return options
+    }
+
+    /// What a guided agent is told when its conversation starts, or nil when the pack carries no
+    /// text. Claude gets the same file from the pack's own SessionStart hook.
+    static func orientationText(guidePack: URL?) -> String? {
+        guard let guidePack,
+              let text = try? String(contentsOf: guidePack.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
+        else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// `Contents/MacOS/fd-guide`, beside the CLI. Nil unless it can run, so a bundle built without
     /// it names no binary instead of one every hook would fail to start.
     static func bundledBinary(bundle: Bundle = .main) -> URL? {

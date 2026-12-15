@@ -2,6 +2,10 @@ import CryptoKit
 import Foundation
 import os
 
+/// Which bundled plugin folder a skill ships in. The guide pack is apart from the Claude plugin so
+/// its skills never load into a claude tab that is not guided (`GuidePluginLocation`).
+enum PackRoot: Sendable, Equatable { case claudePlugin, guidePack }
+
 /// Delivers one of Flight Deck's bundled skills to codex through codex's own skill loader: a copy
 /// of the plugin's `skills/<name>/` FOLDER at `<CODEX_HOME>/skills/flightdeck-<name>/`.
 ///
@@ -52,6 +56,13 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// per tab by `PeerMessagingService`, once the tab can actually be reached.
     static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .switchAccount]
 
+    static let guideStart = CodexBundledSkill(name: "guide-start", root: .guidePack)
+    static let guideExplain = CodexBundledSkill(name: "guide-explain", root: .guidePack)
+    /// Installed only when a guided project's codex tab starts (`SessionStore.installGuideSkills`),
+    /// never with `launchSet`: a codex home is per account, so a developer who does not use guided
+    /// mode would otherwise see guide skills listed in every codex tab.
+    static let guideSet: [CodexBundledSkill] = [.guideStart, .guideExplain]
+
     /// What one `install` did. Each case names a branch a test pins, because the wrong branch
     /// either clobbers a user's edit or resurrects a file they deleted.
     enum Outcome: Equatable {
@@ -69,6 +80,8 @@ struct CodexBundledSkill: Sendable, Equatable {
     }
 
     let name: String
+    /// The bundled folder `sourceFolder` is resolved in.
+    var root: PackRoot = .claudePlugin
     /// The folder of the agent's home the managed folder sits in: `skills` for a skill, or
     /// `plugins` for agy's orientation plugin (`AgyOrientationPlugin`).
     var container = "skills"
@@ -93,10 +106,14 @@ struct CodexBundledSkill: Sendable, Equatable {
         directory(codexHome: codexHome).appendingPathComponent(Self.sidecarName)
     }
 
-    /// The bundled skill folder, or nil when `bundle` does not carry the plugin (under
+    /// The bundled skill folder, or nil when `bundle` does not carry its pack (under
     /// `scripts/test-unit.sh`, `Bundle.main` is the xctest tool, which never does).
     func bundledSource(bundle: Bundle) -> URL? {
-        guard let folder = ClaudePluginLocation.directory(bundle: bundle)?
+        let pack = switch root {
+        case .claudePlugin: ClaudePluginLocation.directory(bundle: bundle)
+        case .guidePack: GuidePluginLocation.directory(bundle: bundle)
+        }
+        guard let folder = pack?
             .appendingPathComponent("\(sourceFolder)/\(name)", isDirectory: true),
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.skillFile).path)
         else { return nil }

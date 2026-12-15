@@ -586,6 +586,14 @@ tab's extra tools and passes them again on every `.flightdeck/` change. `FD_GUID
 `Session.isSwarmWorker` is true: the tab was opened by the swarm's spawner (`openedBySwarm`, saved in
 `sessions.json`), or it has an intake stamp. A tab in a project that is not guided gets none of this.
 
+A guided codex tab also gets `CodexBundledSkill.guideSet`, copied from `Resources/GuidePlugin` into its
+account's codex home when the tab starts (not with `launchSet`, so an account that never runs a guided
+tab never lists them; once there they stay, and check `FD_GUIDED` themselves). A new thread gets the
+pack's `context/guided-start.md` as a second developer message after the normal orientation, and
+`GuideLaunch.codexOptions` runs it with approval policy `never` in the `workspace-write` sandbox unless
+the person or project chose otherwise. An explicit sandbox turns off the control-socket grant
+(`CodexControlAccess`), so a guided codex tab on these defaults cannot reach `flightdeck` from its sandbox.
+
 **Agents learn it from a skill** (spec §9). Claude gets `Resources/ClaudePlugin/skills/delegate/`
 through the plugin it is already launched with (`/flight-deck:delegate`); codex gets the same file
 copied to `$CODEX_HOME/skills/flightdeck-delegate/` (`CodexDelegateSkill`, which leaves a copy the

@@ -609,6 +609,10 @@ final class SessionStore: ObservableObject {
     private func options(for agent: AgentID, project: String) -> AgentOptions {
         let options: AgentOptions
         options = preferences?.resolvedOptions(for: agent, project: project) ?? AgentOptions.empty(for: agent)
+        let guided = preferences?.isGuided(project: project) ?? false
+        // Here, so both of codex's routes carry it: `thread/start`/`thread/resume` params on the
+        // shared daemon, and the flags typed at a TUI that runs its own app-server.
+        if case .codex(let codex) = options { return .codex(GuideLaunch.codexOptions(codex, guided: guided)) }
         // The bundled plugin rides in as an ordinary `--plugin-dir` entry so it serialises,
         // quotes and round-trips exactly like a user's own. Done here rather than in
         // `ClaudeAdapter` so `launchCommand`/`resumeCommand` stay byte-identical
@@ -631,7 +635,6 @@ final class SessionStore: ObservableObject {
         // bundled plugin above. The pack is materialized only for a guided project, so every
         // other tab's status poll does no extra disk work; `applying` above already re-checks
         // its own copy on each call, and `materialize` rewrites nothing that is unchanged.
-        let guided = preferences?.isGuided(project: project) ?? false
         return GuideLaunch.claudeOptions(applied, guided: guided,
                                          guidePack: guided ? GuidePluginLocation.current(bundle: .main) : nil)
     }
@@ -1730,7 +1733,8 @@ final class SessionStore: ObservableObject {
             // a tab whose daemon is not live — which a just-created one already is.
             let instance = instance(for: updated)
             let prepared = try? await preparedAdapter(for: instance)
-            let adapter = prepared ?? self.adapter(for: instance)
+            if let prepared { await installGuideSkills(for: updated, using: prepared) }
+            let adapter = guiding(prepared ?? self.adapter(for: instance), project: updated.workingDirectory)
             var binding = adapter.binding(for: updated)
             if prepared != nil, let settled = try? await adapter.rebind(for: updated, options: options) {
                 binding = settled
@@ -2800,6 +2804,12 @@ final class SessionStore: ObservableObject {
     /// Test seam: the `fd-guide` a guided tab is given. Under `xctest` the main bundle is not the
     /// app. Asked at each launch, so a tab opened after an app update gets that build's own.
     var guideBinary: () -> URL? = { GuideLaunch.bundledBinary() }
+    /// Test seam: the guide pack a guided codex thread's orientation is read from.
+    var guidePack: () -> URL? = { GuidePluginLocation.directory(bundle: .main) }
+    /// Test seam: copies the guide skills into a codex home. A test must never write to the real one.
+    var installCodexGuideSkills: (URL) async -> Void = {
+        await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
+    }
     /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
     var infraHooks: InfraSessionHooks?
 
@@ -4584,7 +4594,9 @@ final class SessionStore: ObservableObject {
 
         let binding: AgentBinding
         do {
-            binding = try await preparedAdapter(for: instance).prepare(for: draft, options: options)
+            let prepared = try await preparedAdapter(for: instance)
+            await installGuideSkills(for: draft, using: prepared)
+            binding = try await guiding(prepared, project: directory).prepare(for: draft, options: options)
         } catch {
             let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
@@ -5121,6 +5133,30 @@ final class SessionStore: ObservableObject {
         }
         try await startCodex(account: instance.account)
         return makeCodexStackIfNeeded(account: instance.account).adapter
+    }
+
+    /// `adapter` as a thread of `project` must be started with: a codex adapter carrying the
+    /// guided orientation when the project is guided, and unchanged otherwise. A copy, because
+    /// the account's own adapter also starts threads for projects that are not guided.
+    private func guiding(_ adapter: any AgentAdapter, project: String) -> any AgentAdapter {
+        guard preferences?.isGuided(project: project) ?? false, var codex = adapter as? CodexAdapter else { return adapter }
+        codex.guideOrientation = GuideLaunch.orientationText(guidePack: guidePack())
+        return codex
+    }
+
+    /// Puts the guide skills in the account's codex home before a guided project's codex tab
+    /// starts. Per tab rather than beside `launchSet` in `startCodex`: one account's stack serves
+    /// guided and other projects alike, and a home that never runs a guided tab must not list
+    /// them. Once installed they stay, and each checks `FD_GUIDED` itself.
+    ///
+    /// The daemon may have been up, with its skill list cached, long before this copy, so it is
+    /// told to read the folder again; otherwise the orientation would name a skill it cannot see.
+    private func installGuideSkills(for session: Session, using adapter: any AgentAdapter) async {
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false,
+              let codex = adapter as? CodexAdapter else { return }
+        await installCodexGuideSkills(home(ofAccount: instance(for: session).account, agent: .codex))
+        await CanvasSkillRefresh.codex(rpc: codex.rpc, shared: codex.sharedSocketPath != nil,
+                                       cwds: [session.transcriptDirectory])
     }
 
     /// Probes the installed `codex`, spawns its app-server and completes the handshake —
@@ -6045,6 +6081,9 @@ final class SessionStore: ObservableObject {
                 prepared = try? await preparedAdapter(for: instance)
                 preparedPerAccount[instance] = prepared
             }
+            // In this stage rather than beside `rebind`: stage 3 types the pin it has just read,
+            // so nothing slow may sit between the reconcile pass and that read.
+            if let prepared { await installGuideSkills(for: session, using: prepared) }
 
             // A failed probe or handshake tore the stack down — `startCodex` calls
             // `stopCodex` so the next attempt re-probes rather than replaying the failure —
@@ -6159,7 +6198,8 @@ final class SessionStore: ObservableObject {
             // Benign, and the same answer either way: no `rebind`, no title read, the pin it
             // already had is typed — the degraded path's own contract.
             let prepared = preparedPerAccount[instance] ?? nil
-            let adapter = prepared ?? self.adapter(for: instance)
+            // Guided for `rebind`'s sake, which starts a fresh thread when the pinned one is gone.
+            let adapter = guiding(prepared ?? self.adapter(for: instance), project: session.workingDirectory)
             // The tab's own agent: codex and OpenCode both restore through here (every agent
             // that negotiates identity does), and OpenCode's `rebind` creates a fresh session
             // with these options when the pinned one was deleted.
