@@ -8,6 +8,14 @@ import Foundation
 enum GuideLaunch {
     static let guidedKey = "FD_GUIDED", explainKey = "FD_GUIDE_EXPLAIN", binKey = "FLIGHTDECK_GUIDE_BIN", roleKey = "FD_GUIDE_ROLE"
 
+    /// What a codex thread that is NOT guided is sent when its account's home holds the guide skills
+    /// (`SessionStore.guiding`). Its commands run in the account's shared daemon, and a bare `codex`
+    /// typed in a guided tab starts that daemon with the tab's whole environment. Every guide skill
+    /// and hook counts only the exact value 1, so this one variable overrules the rest, whichever
+    /// others a guided tab carries. Never sent otherwise: a developer who has not used guided mode
+    /// keeps the thread params they always had.
+    static let standDown = [guidedKey: "0"]
+
     /// Used twice: as the tab's own environment, and as a codex thread's (`CodexAdapter.guideEnvironment`).
     /// Empty for a project that is not guided, so a developer tab's environment is byte-identical to today's.
     ///

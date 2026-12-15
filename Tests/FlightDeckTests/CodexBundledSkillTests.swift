@@ -40,6 +40,24 @@ final class CodexBundledSkillTests: XCTestCase {
         XCTAssertEqual(try skill.install(from: source, codexHome: home), .current)
     }
 
+    /// What codex would load is what counts: an edited copy is still a skill, and a sidecar alone
+    /// is one the person deleted.
+    func testAHomeHoldsASkillWhileItsMarkerFileIsThere() async throws {
+        let other = CodexBundledSkill(name: "other")
+        func holds() async -> Bool { await CodexBundledSkill.anyInstalledOffMainActor([other, skill], codexHome: home) }
+        var held = await holds()
+        XCTAssertFalse(held)
+        _ = try skill.install(from: source, codexHome: home)
+        held = await holds()
+        XCTAssertTrue(held)
+        try put("mine", at: installed("SKILL.md"))
+        held = await holds()
+        XCTAssertTrue(held)
+        try FileManager.default.removeItem(at: installed("SKILL.md"))
+        held = await holds()
+        XCTAssertFalse(held)
+    }
+
     func testAUserEditToAnyFileKeepsTheWholeFolder() throws {
         _ = try skill.install(from: source, codexHome: home)
         try put("my kind", at: installed("templates/kinds/example.md"))
