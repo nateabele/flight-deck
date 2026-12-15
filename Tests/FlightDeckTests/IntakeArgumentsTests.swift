@@ -154,9 +154,9 @@ final class IntakeArgumentsTests: XCTestCase {
     }
 
     func testOnlyFlightControlVerbsClaimTheCapabilities() throws {
-        XCTAssertEqual(try parse("intake", "ls").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths, FleetCapability.executionStates], "intake create is one of them")
+        XCTAssertEqual(try parse("intake", "ls").command.advertisedCaps, [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.namedPaths, FleetCapability.executionStates, FleetCapability.landingState], "intake create is one of them")
         XCTAssertEqual(try parse("swarm", "pause", "p").command.advertisedCaps,
-                       [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.executionStates])
+                       [FleetCapability.flightControl, FleetCapability.swarm, FleetCapability.executionStates, FleetCapability.landingState])
         XCTAssertEqual(try parse("tail").command.advertisedCaps, [])
         XCTAssertEqual(try parse("wait", "S", "--for", "idle").command.advertisedCaps, [])
     }
@@ -315,7 +315,8 @@ final class IntakeArgumentsTests: XCTestCase {
         let verbs = ["intake ls", "intake show", "intake create", "intake wait", "intake release", "intake send-back",
                      "intake drop", "intake restore", "intake confirm", "intake reply", "intake answer", "intake choose",
                      "intake start", "intake rounds", "intake retry", "intake tape", "intake default-play", "intake note",
-                     "intake thread", "intake diff", "swarm pause", "swarm resume", "intake", "swarm", "raw"]
+                     "intake thread", "intake diff", "swarm pause", "swarm resume", "intake", "swarm", "raw",
+                     "landing status", "landing log", "landing retry", "landing integrator", "landing"]
         for verb in verbs {
             XCTAssertEqual(CLIHelp.topic(for: verb.components(separatedBy: " ")), verb)
             let text = CLIHelp.text(for: verb)

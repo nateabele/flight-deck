@@ -114,19 +114,23 @@ final class GateRunner {
     /// - **It ends that group itself,** on SIGTERM and also after a normal end, because the app that
     ///   asked may quit before the grace time is over. It cannot see a process that made its own group:
     ///   the worktree is free only when the session is empty, which `state` looks at.
+    /// - **It stops trying 5 s after the grace time.** A process of another user in that group can start
+    ///   others for ever, and the result would never be written. `state` deals with what is left.
     /// - **After a SIGTERM it writes no `exit`.** A Mac that shuts down sends one to every process, and
     ///   the command's 143 would read as failed tests.
     ///
     /// Its own stderr goes nowhere: bash reports killed jobs there, and the log is the command's.
     nonisolated static let wrapper = """
         exec 3>&2 2>/dev/null
-        fd_gate_dir=$2 fd_gate_grace=$3 fd_gate_stopped= fd_gate_group=
+        fd_gate_dir=$2 fd_gate_grace=$3 fd_gate_stopped= fd_gate_group= fd_gate_gave_up=
         fd_gate_end() {
-            [ -n "$fd_gate_group" ] || return 0
+            [ -n "$fd_gate_group" ] && [ -z "$fd_gate_gave_up" ] || return 0
             local ticks=0
             kill -TERM -- "-$fd_gate_group" || return 0
-            while kill -0 -- "-$fd_gate_group"; do
+            # A cancel can come while this loop runs, and then the trap runs it too.
+            while [ -z "$fd_gate_gave_up" ] && kill -0 -- "-$fd_gate_group"; do
                 [ "$ticks" -lt "$fd_gate_grace" ] || kill -KILL -- "-$fd_gate_group"
+                [ "$ticks" -lt "$((fd_gate_grace + 50))" ] || fd_gate_gave_up=1
                 ticks=$((ticks + 1))
                 /bin/sleep 0.1
             done
@@ -175,6 +179,8 @@ final class GateRunner {
     private let processes = ProcessTree()
     /// When a run's session was last known to be that run's (see `members`).
     private var lastSeen: [UUID: Date] = [:]
+    /// What got a SIGKILL at the last question, for runs whose wrapper is gone.
+    private var killed: [UUID: [ProcessIdentity]] = [:]
 
     init(root: URL, shell: String? = nil, limit: TimeInterval = 10_800, killGrace: TimeInterval = 10,
          now: @escaping () -> Date = Date.init,
@@ -244,9 +250,16 @@ final class GateRunner {
             // The wrapper had the grace time for itself first.
             guard uptime() - stop.uptime >= killGrace + (live ? Self.wrapperMargin : 0) else { return .running }
             let blocked = finish(run, left)
-            if !live, blocked.count == left.count {
-                giveUp(id, run, blocked)
-                return result(id, run)
+            if !live {
+                // A process that may not be signalled can start others for ever, and each question then
+                // finds a new one. So the others do not have to be gone: it is enough that none of them
+                // is from the last time, when everything that could be ended got its SIGKILL.
+                let others = left.filter { !blocked.contains($0) }
+                let before = killed.updateValue(others, forKey: id)
+                if !blocked.isEmpty, others.isEmpty || before.map({ !others.contains(where: $0.contains) }) == true {
+                    giveUp(id, run, blocked)
+                    return result(id, run)
+                }
             }
         } else {
             end(id, run, .leftovers)
@@ -298,6 +311,7 @@ final class GateRunner {
         for (id, _) in newestFirst.dropFirst(Self.keptRuns) where !keeping.contains(id) && state(id) != .running {
             try? FileManager.default.removeItem(at: folder(id))
             lastSeen[id] = nil
+            killed[id] = nil
         }
     }
 
@@ -404,9 +418,11 @@ final class GateRunner {
         return left.filter { !send(SIGKILL, to: $0) }
     }
 
-    /// Only processes of another user are left, a root one for example. Nothing here can end them, and
-    /// waiting for them would hold up every later landing. So the run ends and its log names them.
+    /// Only processes of another user are left, a root one for example, and what they start. Nothing
+    /// here can end them, and waiting for them would hold up every later landing. So the run ends and
+    /// its log names them.
     private func giveUp(_ id: UUID, _ run: Run, _ blocked: [ProcessIdentity]) {
+        killed[id] = nil
         var run = run
         run.outOfReach = blocked.map(\.pid)
         let table = ProcessSnapshot.capture()

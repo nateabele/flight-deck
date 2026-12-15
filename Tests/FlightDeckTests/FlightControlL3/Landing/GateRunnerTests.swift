@@ -555,7 +555,8 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertFalse(isAlive(child))
     }
 
-    /// A root process, for one: no signal of this app reaches it, so waiting would never end.
+    /// A root process, for one: no signal of this app reaches it, so waiting would never end. This one
+    /// also starts a new `sleep` each time the last one is killed, so it is never found alone.
     func testAProcessThatMayNotBeSignalledDoesNotKeepTheRunForEver() async throws {
         var child: pid_t = 0
         var tried = 0
@@ -565,11 +566,14 @@ final class GateRunnerTests: XCTestCase {
             errno = EPERM
             return -1
         }
-        let id = try start("set -m; " + Self.stubborn + "until [ -s child ]; do sleep 0.05; done; exit 5", on: runner)
+        let other = Self.stubborn.replacingOccurrences(of: "> child", with: "> other")
+        let id = try start("set -m; " + Self.stubborn + other + "until [ -s child ] && [ -s other ]; do sleep 0.05; done; exit 5", on: runner)
         child = try await pid(in: "child")
+        let ordinary = try await pid(in: "other")
         XCTAssertEqual(runner.state(id), .running)
         let state = try await end(of: id, on: runner)
         XCTAssertEqual(state, .finished(5))
+        XCTAssertFalse(isAlive(ordinary), "what can be ended is ended first")
         XCTAssertGreaterThan(tried, 0)
         XCTAssertTrue(isAlive(child))
         XCTAssertEqual(self.runner().state(id), .finished(5), "a new app does not start over")
@@ -578,6 +582,112 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertTrue(log.hasSuffix("sh (pid \(child))."), log)
         XCTAssertFalse(log.contains("\n"), "named once: \(log)")
         Darwin.kill(child, SIGKILL)
+    }
+
+    /// A SIGKILL that was sent does not mean that the process is gone: it can be stuck in the kernel.
+    /// Until it is, it can still write to the worktree.
+    func testAProcessThatOutlivesItsSIGKILLKeepsTheRunRunning() async throws {
+        var blocked: pid_t = 0, stuck: pid_t = 0
+        var isStuck = true
+        var kills = 0
+        let runner = runner(killGrace: 0) { pid, signal in
+            if pid == blocked { errno = EPERM; return -1 }
+            guard pid == stuck, isStuck else { return Darwin.kill(pid, signal) }
+            if signal == SIGKILL { kills += 1 }
+            return 0
+        }
+        let other = Self.stubborn.replacingOccurrences(of: "> child", with: "> other")
+        let id = try start("set -m; " + Self.stubborn + other + "until [ -s child ] && [ -s other ]; do sleep 0.05; done; exit 5", on: runner)
+        blocked = try await pid(in: "child")
+        stuck = try await pid(in: "other")
+        defer { [blocked, stuck].forEach { kill($0, SIGKILL) } }
+        let leader = try XCTUnwrap(record(id).pid)
+        try await eventually("the wrapper is gone") { !isAlive(leader) }
+
+        for round in 0..<6 { XCTAssertEqual(runner.state(id), .running, "round \(round)") }
+        XCTAssertGreaterThan(kills, 2, "it was asked again after the first SIGKILL")
+        isStuck = false
+        let state = try await end(of: id, on: runner)
+        XCTAssertEqual(state, .finished(5))
+        XCTAssertFalse(isAlive(stuck))
+    }
+
+    /// A process can get out of reach between two rounds. The round before still counts.
+    func testARoundWithNothingOutOfReachCountsToo() async throws {
+        var child: pid_t = 0
+        var isBlocked = false
+        var killed: [pid_t] = []
+        let runner = runner(killGrace: 0) { pid, signal in
+            guard pid == child else {
+                if signal == SIGKILL { killed.append(pid) }
+                return Darwin.kill(pid, signal)
+            }
+            guard isBlocked else { return 0 }
+            errno = EPERM
+            return -1
+        }
+        // It has another process beside it in every round, as in the test above this one.
+        let id = try start("set -m; " + Self.stubborn + "until [ -s child ]; do sleep 0.05; done; exit 5", on: runner)
+        child = try await pid(in: "child")
+        defer { kill(child, SIGKILL) }
+        let leader = try XCTUnwrap(record(id).pid)
+        try await eventually("the wrapper is gone") { !isAlive(leader) }
+
+        XCTAssertEqual(runner.state(id), .running, "SIGTERM")
+        try await eventually("a round killed its sleep") { _ = runner.state(id); return !killed.isEmpty }
+        isBlocked = true
+        // The sleep of that round is gone and the next one is there.
+        try await eventually("a new sleep") { !isAlive(killed[killed.count - 1]) && !ProcessTree().children(of: child).isEmpty }
+        XCTAssertEqual(runner.state(id), .finished(5))
+    }
+
+    /// The wrapper on a group that it cannot end: its `kill` finds the group, ends nothing and writes
+    /// down what it was asked.
+    private func startWrapperThatCannotKill() async throws -> (process: Process, folder: URL, child: pid_t) {
+        let folder = folder(UUID())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("log"))
+        try GateRunner.prepare(folder, command: Self.stubborn + "until [ -s child ]; do sleep 0.05; done; [ ! -e wait ] || wait; exit 5",
+                               directory: temp.path)
+        var arguments = GateRunner.arguments(shell: "/bin/sh", folder: folder, killGrace: 0.5)
+        let text = try XCTUnwrap(arguments.firstIndex(of: GateRunner.wrapper))
+        arguments[text] = "kill() { echo \"$1\" >>\"$2/kills\"; }\n".replacingOccurrences(of: "$2", with: folder.path) + arguments[text]
+
+        let wrapper = Process()
+        wrapper.executableURL = URL(fileURLWithPath: arguments[0])
+        wrapper.arguments = Array(arguments.dropFirst())
+        wrapper.environment = ["PATH": "/usr/bin:/bin", "HOME": temp.path]
+        wrapper.standardOutput = FileHandle.nullDevice
+        wrapper.standardError = FileHandle.nullDevice
+        let input = Pipe()
+        wrapper.standardInput = input
+        try wrapper.run()
+        try input.fileHandleForWriting.write(contentsOf: Data("go\n".utf8))
+        return (wrapper, folder, try await pid(in: "child"))
+    }
+
+    private func terms(_ folder: URL) throws -> Int {
+        try String(contentsOf: folder.appendingPathComponent("kills"), encoding: .utf8).split(separator: "\n").filter { $0 == "-TERM" }.count
+    }
+
+    /// The same in the command's own group, which the wrapper ends.
+    func testTheWrapperWritesTheResultWhenItCannotEndItsGroup() async throws {
+        let (wrapper, folder, child) = try await startWrapperThatCannotKill()
+        defer { [wrapper.processIdentifier, child].forEach { kill($0, SIGKILL) } }
+        try await eventually("the wrapper ended", within: 60) { !wrapper.isRunning }
+        XCTAssertTrue(isAlive(child))
+        XCTAssertEqual(try? String(contentsOf: folder.appendingPathComponent("exit"), encoding: .utf8), "5\n")
+    }
+
+    func testACancelledWrapperGivesUpOnItsGroupOnce() async throws {
+        try Data().write(to: temp.appendingPathComponent("wait"))
+        let (wrapper, folder, child) = try await startWrapperThatCannotKill()
+        defer { [wrapper.processIdentifier, child].forEach { kill($0, SIGKILL) } }
+        kill(wrapper.processIdentifier, SIGTERM)
+        try await eventually("the wrapper ended", within: 60) { !wrapper.isRunning }
+        XCTAssertTrue(isAlive(child))
+        XCTAssertEqual(try terms(folder), 1, "a second pass would take as long again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("exit").path), "a cancelled run has no result")
     }
 
     private func getppid(of pid: pid_t) -> pid_t {
