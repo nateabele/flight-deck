@@ -30,6 +30,14 @@ public struct ReconcileSwarm: Equatable, Sendable {
     }
 }
 
+/// A closed prerequisite whose code is not known to be in a swarm's checkout.
+public struct HiddenCode: Equatable, Sendable {
+    public var prerequisite: String
+    /// Git could not say, so the code may be there already.
+    public var unsure: Bool
+    public init(prerequisite: String, unsure: Bool = false) { self.prerequisite = prerequisite; self.unsure = unsure }
+}
+
 public enum ReconcileAction: Equatable, Sendable {
     case launch(intake: UUID, members: [String])
     case setMembers(swarm: UUID, members: [String], waitingOn: [String])
@@ -43,6 +51,10 @@ public enum TaskWhy: Equatable, Sendable {
     case closed
     case waitingOnGate(id: String, title: String)
     case waitingOnTask(id: String, title: String)
+    /// The prerequisite is closed, and its code is on another branch.
+    case waitingForCode(id: String, title: String)
+    /// The prerequisite is closed, and git could not say where its code is.
+    case codeUnknown(id: String, title: String)
     case heldOutside(assignee: String)
     case noSwarm(String)
     case swarmPaused(byHand: Bool, banner: String?)
@@ -59,6 +71,8 @@ public enum TaskWhy: Equatable, Sendable {
         case .closed: return "closed"
         case .waitingOnGate(let id, let title): return "waiting on gate \(id) (\(title))"
         case .waitingOnTask(let id, let title): return "waiting on \(id) (\(title)) to close"
+        case .waitingForCode(_, let title): return "waiting for \(title) to reach this branch"
+        case .codeUnknown(_, let title): return "waiting: git could not say whether \(title) has reached this branch"
         case .heldOutside(let assignee): return "claimed by \(assignee), which no swarm runs"
         case .noSwarm(let reason): return "no swarm: \(reason)"
         case .swarmPaused(let byHand, let banner):
@@ -76,8 +90,8 @@ public enum TaskWhy: Equatable, Sendable {
     /// `noSwarm`'s reason for an intake whose newest swarm Turn Off stopped.
     public static let turnedOff = "Flight Control turned off"
 
-    /// Ready work nobody is doing and nothing explains. A hand stop, Turn Off, a pause and a cap
-    /// explain it.
+    /// Ready work nobody is doing and nothing explains. A hand stop, Turn Off, a pause, a cap and
+    /// code that has not arrived explain it.
     public var countsAsUnstaffed: Bool {
         switch self {
         case .unstaffed, .unroutable, .swarmIdle: return true
@@ -98,15 +112,18 @@ public struct ReconcilePlan: Equatable, Sendable {
 
 public enum ReconcilePlanner {
     /// Status `open`, not a gate, every dependency closed or tombstoned. A dependency missing from
-    /// the graph holds nothing.
-    public static func isReady(_ id: String, in graph: GraphSnapshot) -> Bool {
-        guard let bead = graph.beads[id], bead.status == "open", !TaskGate.isGate(bead) else { return false }
+    /// the graph holds nothing. `hidden`: the tasks whose prerequisite's code is not in the checkout.
+    public static func isReady(_ id: String, in graph: GraphSnapshot, hidden: [String: HiddenCode] = [:]) -> Bool {
+        guard let bead = graph.beads[id], bead.status == "open", !TaskGate.isGate(bead), hidden[id] == nil else { return false }
         return openDependencies(of: id, in: graph).isEmpty
     }
 
     /// `swarms` must be oldest first (createdAt order): the last stopped swarm of an intake is read as its newest.
+    /// `hidden` holds, by swarm id, the tasks that wait for code in that swarm's checkout. For an intake with
+    /// no live swarm it is the newest stopped one's id, or the intake's own when it never had a swarm: the
+    /// checkout is then the one a launch would take.
     public static func plan(intakes: [ReleasedIntakeRef], graph: GraphSnapshot, swarms: [ReconcileSwarm],
-                            refusals: [UUID: String]) -> ReconcilePlan {
+                            refusals: [UUID: String], hidden: [UUID: [String: HiddenCode]] = [:]) -> ReconcilePlan {
         let resolved = SwarmMembership.resolve(intakes, graph: graph)
         let owner = SwarmMembership.owners(intakes, graph: graph)
         let ordered = intakes.sorted { ($0.releasedAt, $0.id.uuidString) < ($1.releasedAt, $1.id.uuidString) }
@@ -123,9 +140,10 @@ public enum ReconcilePlanner {
             let sortedMembers = members.sorted()
             let live = swarms.first { $0.intake == intake.id && $0.state != .stopped }
             let newestStopped = swarms.last { $0.intake == intake.id && $0.state == .stopped }
-            let anyReady = members.contains { isReady($0, in: graph) }
+            let hidden = hidden[live?.id ?? newestStopped?.id ?? intake.id] ?? [:]
+            let anyReady = members.contains { isReady($0, in: graph, hidden: hidden) }
             let anyActive = members.contains { graph.beads[$0]?.status == "in_progress" || starting.contains($0) }
-            let titles = (anyReady || anyActive) ? [] : holdingTitles(members, graph: graph)
+            let titles = (anyReady || anyActive) ? [] : holdingTitles(members, graph: graph, hidden: hidden)
             if !titles.isEmpty { waitingOn[intake.id] = titles }
 
             var noSwarmReason: String?
@@ -150,7 +168,7 @@ public enum ReconcilePlanner {
 
             var own = Set<String>()
             for id in sortedMembers {
-                let why1 = whyFor(id, graph: graph, live: live, noSwarmReason: noSwarmReason,
+                let why1 = whyFor(id, graph: graph, hidden: hidden, live: live, noSwarmReason: noSwarmReason,
                                   working: working, starting: starting)
                 why[id] = why1
                 if why1.countsAsUnstaffed, live?.full == nil { own.insert(id) }
@@ -176,15 +194,16 @@ public enum ReconcilePlanner {
         }.sorted()
     }
 
-    private static func holdingTitles(_ members: Set<String>, graph: GraphSnapshot) -> [String] {
+    private static func holdingTitles(_ members: Set<String>, graph: GraphSnapshot, hidden: [String: HiddenCode]) -> [String] {
         var titles = Set<String>()
         for id in members where graph.beads[id]?.status == "open" {
-            for dep in openDependencies(of: id, in: graph) { titles.insert(graph.beads[dep]?.title ?? dep) }
+            let holding = openDependencies(of: id, in: graph) + (hidden[id].map { [$0.prerequisite] } ?? [])
+            for dep in holding { titles.insert(graph.beads[dep]?.title ?? dep) }
         }
         return titles.sorted()
     }
 
-    private static func whyFor(_ id: String, graph: GraphSnapshot, live: ReconcileSwarm?,
+    private static func whyFor(_ id: String, graph: GraphSnapshot, hidden: [String: HiddenCode], live: ReconcileSwarm?,
                                noSwarmReason: String?, working: [String: String],
                                starting: Set<String>) -> TaskWhy {
         guard let bead = graph.beads[id] else { return .notAdmitted }
@@ -197,6 +216,11 @@ public enum ReconcilePlanner {
                 return .waitingOnGate(id: gate, title: graph.beads[gate]?.title ?? gate)
             }
             if let dep = deps.first { return .waitingOnTask(id: dep, title: graph.beads[dep]?.title ?? dep) }
+            if let code = hidden[id] {
+                let title = graph.beads[code.prerequisite]?.title ?? code.prerequisite
+                return code.unsure ? .codeUnknown(id: code.prerequisite, title: title)
+                    : .waitingForCode(id: code.prerequisite, title: title)
+            }
         }
         if bead.status == "in_progress" { return .heldOutside(assignee: bead.assignee ?? "someone") }
         let ready = isReady(id, in: graph)
