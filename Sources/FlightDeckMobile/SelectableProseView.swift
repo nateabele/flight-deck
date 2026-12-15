@@ -20,14 +20,36 @@ struct ProseAction {
 ///
 /// It draws `TimelineProseText.attributed`, which is `TimelineMarkdown.theme` expressed in
 /// attributes — see that file for why one design ends up with two renderers.
+///
+/// **Every block of the timeline is one of these, not only its prose.** A long press used to
+/// lift a code block, a tool card or a command's output out of the list into a context menu
+/// with a single Copy in it. Now each of them is a text view of its own kind (`Content`), so a
+/// long press selects a word where it is, as it does in prose.
 struct SelectableProseView: UIViewRepresentable {
-    let markdown: String
+    let content: SelectableContent
     /// What the edit menu adds for a selection. The view knows nothing about composers or
     /// notes. Empty when nothing is behind the text to act on (a plan the maintainer cannot annotate):
     /// the menu is then the system's own, with no item that does nothing.
     var actions: [ProseAction] = []
-    /// A plan's prose: the reading serif and a looser rhythm. A conversation's keeps the system sans.
-    var serif = false
+
+    /// Prose markdown. A plan's (`serif`) is set in the reading serif with a looser rhythm; a
+    /// conversation's keeps the system sans.
+    init(markdown: String, actions: [ProseAction] = [], serif: Bool = false) {
+        self.content = .markdown(markdown, serif: serif)
+        self.actions = actions
+    }
+
+    /// Machine text — a command, its output, a thinking block — in one face, links kept.
+    init(plain: AttributedString, style: PlainTextStyle, actions: [ProseAction] = []) {
+        self.content = .plain(plain, style)
+        self.actions = actions
+    }
+
+    /// A fenced block's contents, coloured as the Mac's terminal colours them.
+    init(code: String, language: String?, actions: [ProseAction] = []) {
+        self.content = .code(code, language: language)
+        self.actions = actions
+    }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// A `UITextView` opens its links itself and never asks SwiftUI, so the `openURL` a
@@ -57,9 +79,8 @@ struct SelectableProseView: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.actions = actions
-        context.coordinator.serif = serif
         context.coordinator.openURL = openURL
-        context.coordinator.apply(markdown, to: view)
+        context.coordinator.apply(content, to: view)
     }
 
     /// SwiftUI's sizing question, answered by the text view's own layout at the offered width.
@@ -73,40 +94,46 @@ struct SelectableProseView: UIViewRepresentable {
     /// string. The first render of this view measured one line short and clipped its last line
     /// — visible only in a render, which is exactly how a sizing bug ships.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? uiView.bounds.width
-        guard width > 0, width < .greatestFiniteMagnitude else { return nil }
-        context.coordinator.serif = serif
-        context.coordinator.apply(markdown, to: uiView)
+        // No width, or an unbounded one, asks for the text's natural size: as wide as its
+        // longest line. A table's grid asks this of each cell to size its columns.
+        let width = min(proposal.width ?? .infinity, .greatestFiniteMagnitude)
+        guard width > 0 else { return nil }
+        context.coordinator.apply(content, to: uiView)
         if let height = context.coordinator.measured[width] {
             return CGSize(width: width, height: height)
         }
         let start = DispatchTime.now().uptimeNanoseconds
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let height = ceil(size.height)
+        if width == .greatestFiniteMagnitude {
+            // Not cached: the cache holds heights, and this answer's width is its own.
+            return CGSize(width: ceil(size.width), height: height)
+        }
         context.coordinator.measured[width] = height
         let ms = PhoneLog.elapsed(since: start)
         if ms >= 50 {
-            PhoneLog.perfNote("prose measure ms=\(ms) chars=\(markdown.utf16.count) width=\(Int(width))")
+            PhoneLog.perfNote("prose measure ms=\(ms) chars=\(uiView.textStorage.length) width=\(Int(width))")
         }
         return CGSize(width: width, height: height)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(actions: actions, serif: serif) }
+    func makeCoordinator() -> Coordinator { Coordinator(actions: actions) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var actions: [ProseAction]
+        /// The face `apply(_ markdown:to:)` parses in. Only that convenience reads it; a caller
+        /// handing in a `SelectableContent` says the face there.
         var serif: Bool
         var openURL: OpenURLAction?
 
-        /// The last markdown parsed, and what it parsed to. `sizeThatFits` and `updateUIView`
+        /// The last content drawn, and what it drew to. `sizeThatFits` and `updateUIView`
         /// both need the attributed string and SwiftUI calls them in either order and more than
         /// once per change, so without this a scrolling list re-parses the same message
         /// several times a frame.
-        private var cachedMarkdown: String?
+        private var cachedContent: SelectableContent?
         private var cachedAttributed: NSAttributedString?
         /// Invalidates the cache when the text size changes, since the base font is baked in.
         private var cachedCategory: UIContentSizeCategory?
-        private var cachedSerif = false
 
         /// Whether `cachedAttributed` has already been handed to `view`, tracked explicitly
         /// rather than by reading `view.attributedText` back and comparing. `UITextView`
@@ -141,17 +168,26 @@ struct SelectableProseView: UIViewRepresentable {
             self.serif = serif
         }
 
-        /// Put `markdown` into `view`, parsing only when it is genuinely new, and assigning
-        /// only when what would be assigned has not already been.
+        /// Prose markdown in the coordinator's own face — the shape every caller had before
+        /// the timeline's other blocks became selectable too.
         func apply(_ markdown: String, to view: UITextView) {
+            apply(.markdown(markdown, serif: serif), to: view)
+        }
+
+        /// Put `content` into `view`, drawing it only when it is genuinely new, and assigning
+        /// only when what would be assigned has not already been.
+        func apply(_ content: SelectableContent, to view: UITextView) {
             let category = view.traitCollection.preferredContentSizeCategory
-            if cachedMarkdown != markdown || cachedCategory != category || cachedSerif != serif || cachedAttributed == nil {
-                cachedAttributed = TimelineProseText.attributed(markdown, serif: serif)
-                cachedMarkdown = markdown
+            if cachedContent != content || cachedCategory != category || cachedAttributed == nil {
+                cachedAttributed = content.attributed()
+                cachedContent = content
                 cachedCategory = category
-                cachedSerif = serif
                 appliedCachedAttributed = false
                 measured.removeAll()
+                // A line limit is the container's, not the string's: set with the text it
+                // limits, so a row that stops being clamped stops being cut in the same pass.
+                view.textContainer.maximumNumberOfLines = content.maxLines ?? 0
+                view.textContainer.lineBreakMode = content.lineBreakMode
             }
             guard let attributed = cachedAttributed, !appliedCachedAttributed else { return }
             // See `appliedCachedAttributed` above for why this can't be a `view.attributedText
@@ -218,6 +254,28 @@ struct SelectableProseView: UIViewRepresentable {
         override var contentOffset: CGPoint {
             get { super.contentOffset }
             set { super.contentOffset = .zero }
+        }
+
+        /// **A single tap on text with nothing selected is not the text view's.** It does
+        /// nothing there anyway — no caret, no menu — and claiming it is what would stop a tool
+        /// card's tap from reaching the `NavigationLink` around it. A long press, a double tap,
+        /// a drag on a handle, a tap on a link and a tap that clears a selection all stay here.
+        override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            if let tap = gesture as? UITapGestureRecognizer,
+               tap.numberOfTapsRequired == 1, tap.numberOfTouchesRequired == 1,
+               selectedRange.length == 0, !hasLink(at: tap.location(in: self)) {
+                return false
+            }
+            return super.gestureRecognizerShouldBegin(gesture)
+        }
+
+        private func hasLink(at point: CGPoint) -> Bool {
+            guard let position = closestPosition(to: point) else { return false }
+            let index = offset(from: beginningOfDocument, to: position)
+            let length = textStorage.length
+            return [index, index - 1].contains { at in
+                at >= 0 && at < length && textStorage.attribute(.link, at: at, effectiveRange: nil) != nil
+            }
         }
     }
 }
