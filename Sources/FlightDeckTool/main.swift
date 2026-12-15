@@ -237,8 +237,10 @@ let runner = CLIRunner(
     },
     err: { line in writeStderr(line) },
     finish: { code in
-        // CLIRunner itself never prints for 69 or 77 — the comment on `disconnected(_:)` says
-        // the path is main's to supply, so this is the only place either message is printed.
+        // CLIRunner itself never prints the path — the comment on `disconnected(_:)` says it is
+        // main's to supply, so this is the only place either message is printed. Not for a 69 that
+        // came after the app was reached (`guide confirm-brief`'s), which has already said why.
+        if code == 69, runner.reachedMac { exit(code) }
         if code == 69, socketPath.utf8.count > FleetSocketError.maxLocalPathBytes {
             writeStderr("flightdeck: the control socket path is \(socketPath.utf8.count) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")
         } else if code == 69 {

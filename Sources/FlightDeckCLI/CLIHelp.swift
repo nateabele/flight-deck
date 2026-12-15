@@ -1202,6 +1202,34 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Guided mode",
+            blurb: "Projects where Flight Deck guides the agent from a direction brief the person confirms.",
+            pages: [
+                Page(
+                    name: "guide confirm-brief", summary: "ask the person to confirm a project's brief",
+                    usage: ["flightdeck guide confirm-brief --project P [--wait]"],
+                    about: """
+                    Shows a card in Flight Deck with the brief in P/.guide/direction.md and two
+                    buttons: Confirm, and Keep editing, which changes nothing. For an agent with no
+                    plan approval of its own; fd-guide brief request-confirm runs it. P must be open
+                    in Flight Deck and guided.
+
+                    Without --wait it returns once the card is asked for. With --wait it blocks until
+                    the person answers; if it is stopped first, the card goes away.
+
+                    Exits 0 when they confirmed, 1 when they chose Keep editing, 2 when P is not a
+                    guided project open in Flight Deck, 3 when there is no brief, and 69 when Flight
+                    Deck could not be reached or the request ended without an answer.
+                    """,
+                    options: [
+                        ("--project P", "required: the project's folder, or any folder inside it"),
+                        ("--wait", "block until the person answers"),
+                    ],
+                    examples: ["flightdeck guide confirm-brief --project . --wait"]
+                ),
+            ]
+        ),
+        Section(
             title: "Plumbing",
             blurb: "For Flight Deck itself and for scripts that need an operation with no verb yet.",
             pages: [
@@ -1246,6 +1274,8 @@ public enum CLIHelp {
                about: "Start, follow, steer, edit, release and archive Flight Control intakes. intake run and intake threads are plumbing (see Plumbing)."),
         Family(name: "swarm", summary: "list, start, stop, pause and resume a project's swarms, and say why a task is not running",
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
+        Family(name: "guide", summary: "confirm a guided project's direction brief",
+               about: "A guided project is steered by a direction brief, .guide/direction.md, that the person confirms."),
         Family(name: "project", summary: "per-project settings",
                about: "Settings of a project open in Flight Deck: whether Flight Control is on."),
     ]

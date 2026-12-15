@@ -105,6 +105,9 @@ public enum CLICommand: Equatable {
     case swarmControl(project: String, intake: String?, pause: Bool)
     /// `intake edit|link|unlink|undo|redo`: a review edit (`IntakeEditCommands.swift`).
     case intakeEdit(IntakeEditCommand)
+    /// `guide confirm-brief --project P [--wait]`: P as typed. A path, not a project token: the app
+    /// finds the brief at or above it, and a tab's worktree is in no project list.
+    case guideConfirmBrief(project: String, wait: Bool)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -446,6 +449,8 @@ public enum CLIArguments {
             return .help(topic: "index")
         case "account":
             return try parseAccount(&c)
+        case "guide":
+            return try parseGuide(&c)
 
         case "run", "exec", "up", "down", "restart", "sync", "ps", "logs", "stop", "diff", "apply",
              "recipe", "route-exec":
@@ -552,6 +557,22 @@ public enum CLIArguments {
         default:
             throw CLIUsageError("account: unknown subcommand \"\(sub)\"")
         }
+    }
+
+    private static func parseGuide(_ c: inout Cursor) throws -> CLICommand {
+        let sub = try c.requirePositional("guide: missing subcommand")
+        guard sub == "confirm-brief" else { throw CLIUsageError("guide: unknown subcommand \"\(sub)\"") }
+        var project: String?
+        var wait = false
+        while let flag = c.nextFlag() {
+            switch flag {
+            case "--project": project = try c.require(after: flag)
+            case "--wait": wait = true
+            default: throw Cursor.unknownFlag(flag, in: "guide confirm-brief")
+            }
+        }
+        guard let project else { throw CLIUsageError("guide confirm-brief: --project is required") }
+        return .guideConfirmBrief(project: project, wait: wait)
     }
 
     private static func parseProvider(_ c: inout Cursor) throws -> CLICommand {

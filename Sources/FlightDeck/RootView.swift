@@ -125,6 +125,8 @@ struct RootView: View {
         .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
             AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
         }
+        // The direction brief of a guided project whose agent has no plan approval (`guide.confirmBrief`).
+        .modifier(BriefConfirmPresenter(queue: store.briefConfirms, onDismiss: refocusTerminal))
         // Asked once, on a true first launch. Answering is the only exit
         // (`interactiveDismissDisabled`), and the answer sets `firstRunAnswered`.
         .sheet(isPresented: firstRunPresented, onDismiss: refocusTerminal) {

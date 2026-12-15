@@ -449,6 +449,10 @@ final class SessionStore: ObservableObject {
     /// cleared by the sheet. Transient, like the two above.
     @Published var accountGuardRequest: AccountGuardRequest?
 
+    /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
+    /// presents them.
+    let briefConfirms = BriefConfirmQueue()
+
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
     /// keychain or a real home's login files, whatever else it exercises.

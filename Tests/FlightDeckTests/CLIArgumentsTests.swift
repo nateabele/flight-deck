@@ -57,7 +57,7 @@ final class CLIArgumentsTests: XCTestCase {
                      "host info", "host prune", "infra up", "infra down", "infra ls", "infra doctor",
                      "infra extend", "account list", "account switch", "run", "exec", "up", "down", "restart",
                      "sync", "ps", "logs", "stop", "diff", "apply", "recipe ls", "recipe check", "recipe add",
-                     "plan", "host", "infra", "account", "recipe", "intake", "canvas"]
+                     "plan", "host", "infra", "account", "recipe", "intake", "canvas", "guide confirm-brief", "guide"]
         for verb in verbs {
             XCTAssertEqual(CLIHelp.topic(for: verb.components(separatedBy: " ")), verb)
             let text = CLIHelp.text(for: verb)
@@ -67,6 +67,16 @@ final class CLIArgumentsTests: XCTestCase {
             }
         }
         XCTAssertTrue(CLIHelp.text(for: nil).contains("Delegated runs:"))
+    }
+    func testParsesGuideConfirmBrief() throws {
+        XCTAssertEqual(try parse("guide", "confirm-brief", "--project", "/p", "--wait").command,
+                       .guideConfirmBrief(project: "/p", wait: true))
+        XCTAssertEqual(try parse("guide", "confirm-brief", "--project", "/p").command,
+                       .guideConfirmBrief(project: "/p", wait: false))
+        for bad in [["guide"], ["guide", "bogus"], ["guide", "confirm-brief"], ["guide", "confirm-brief", "--project"],
+                    ["guide", "confirm-brief", "--project", "/p", "--bogus"], ["guide", "confirm-brief", "/p", "--project", "/p"]] {
+            XCTAssertThrowsError(try CLIArguments.parse(bad), "\(bad)")
+        }
     }
     func testUsageHintNamesTheVerb() {
         XCTAssertEqual(CLIHelp.hint(for: ["send", "S"]),
