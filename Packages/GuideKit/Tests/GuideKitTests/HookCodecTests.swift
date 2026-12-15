@@ -1,10 +1,10 @@
 import XCTest
 @testable import GuideKit
 
-/// Loads an agent's hook payload. codex's and grok's, and claude's two Stops, were captured from a real
+/// Loads an agent's hook payload. codex's and grok's were captured from a real
 /// turn (`scripts/adapterprobe/hookprobe.py`: claude 2.1.347, codex-cli 0.177.4, grok 1.0.30) with
-/// ids and paths replaced. In claude's two Stops the message text was replaced as well, with the offer
-/// these tests judge. claude's tool calls are written by hand. `cwd` replaces the payload's `"cwd"` so a hook finds a temp project.
+/// ids and paths replaced. Claude's two Stops are synthetic, not captured: the real shape with the message text replaced by the offer
+/// these tests judge, and `stop-active` is `stop` with its flag flipped by hand. claude's tool calls are written by hand too. `cwd` replaces the payload's `"cwd"` so a hook finds a temp project.
 func fixture(_ name: String, agent: HookAgent = .claude, cwd: URL? = nil) -> Data {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("Fixtures/\(agent.rawValue)/\(name).json")

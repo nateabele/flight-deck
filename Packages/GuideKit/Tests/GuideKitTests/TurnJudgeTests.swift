@@ -36,6 +36,15 @@ final class TurnJudgeTests: XCTestCase {
         let long = "Please run it. " + String(repeating: "x", count: 500) + " Done."
         XCTAssertEqual(v(long), .handback)
     }
+    func testAnUnterminatedCodeFenceIsStrippedToTheEnd() {
+        XCTAssertNil(v("Added the check:\n```\nif user?.id == nil {\n  why?"))
+        XCTAssertEqual(v("Added it.\n```\ncode\n```\nWhich do you prefer?"), .question)
+    }
+    func testChecksRunInOrder() {
+        XCTAssertEqual(v("Go to vercel.com and click Sign up. Please run it. Want me to deploy?"), .clickInstruction)
+        XCTAssertEqual(v("Please run it. Want me to deploy?"), .handback)
+        XCTAssertEqual(v("Want me to deploy it?"), .offer)
+    }
     func testVerdictCarriesTheReason() {
         XCTAssertEqual(TurnJudge.judge(finalText: "Say the word.", raisedNeedThisTurn: false)?.reason, TurnJudge.reasons[.offer])
     }

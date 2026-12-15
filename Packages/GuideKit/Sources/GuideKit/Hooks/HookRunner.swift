@@ -29,9 +29,11 @@ public enum HookRunner {
     public static func run(_ hook: HookName, agent: HookAgent, stdin: Data,
                            environment: [String: String], cwd: URL) -> (stdout: Data, exitCode: Int32) {
         let allow: (stdout: Data, exitCode: Int32) = (Data(), 0)
-        let context = GuideContext.current(environment: environment, cwd: cwd)
-        // Workers are guided but not gated: they cannot ask a person, and their `BLOCKED:` route is the way out.
-        guard context.guided, !context.isWorker else { return allow }
+        // Environment first: every unguided tab runs this hook on every tool call, and none should
+        // pay for a directory walk. Workers are guided but not gated: they cannot ask a person,
+        // and their `BLOCKED:` route is the way out.
+        guard GuideContext.isGuided(environment: environment), !GuideContext.isWorker(environment: environment)
+        else { return allow }
         guard let codec = HookCodecs.codec(for: agent) else { return allow }
         let event: HookEvent = hook == .askGate ? .preToolUse : .stop
         guard let input = try? codec.decode(stdin, event: event) else { return allow }
