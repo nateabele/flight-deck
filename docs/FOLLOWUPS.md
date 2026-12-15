@@ -37,6 +37,11 @@ below it belong to it: the hooks that could not be installed, and what is left f
   would choose the first row, so an agy question dialog is not redirected; its turn endings are. agy
   also reports no interrupt, so an Esc after a finished-looking reply with no tool row after it can
   still be gated.
+- **How codex and grok record a blocked stop.** `GuideGate` leaves a person-only step alone when the transcript
+  shows that the agent's own hook already sent it back. Claude's record is from real transcripts; codex's is
+  from its 0.177.4 binary, and grok's is inferred from its record of a refused tool and of hooks that ran. If
+  either differs, the person sees that step stated twice, as before. Check both in the next full-tier
+  `hookprobe.py` run.
 - **codex, through a model:** whether its own shell tool sees the variables that `thread/shellCommand`
   did, whether its reviewer approves what a guided project needs, whether a `--remote` TUI keeps
   `auto_review`, and whether it obeys a guide skill's "stop unless guided" step. Not tried with a real

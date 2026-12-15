@@ -869,7 +869,9 @@ read transcripts. It acts on a person's guided tab only while the brief is `conf
   final reply and asks `TurnJudge`. A failed turn gets one message through the text channel, opening
   with `GuideGate.followUpPrefix` (`Flight Deck guide: `), telling the agent to decide, log it with
   `fd-guide decide` and carry on. On an agent whose hooks already refused the ending, its next stop is
-  clean and there is nothing to do.
+  clean and there is nothing to do, or it is the one line the hook asked for, a step only the person can
+  do. The gate reads in the transcript that the hook spoke since the person's last message
+  (`TurnOrigin.hookAskedForTheStep`) and leaves that line alone.
 - *A question dialog opens.* It is dismissed, and the same message follows, since a dismissal with nothing
   said makes the agent ask again.
 - *A permission dialog opens* on grok, agy or OpenCode. It is answered by the policy below. Claude's and

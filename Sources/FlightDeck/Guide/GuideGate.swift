@@ -9,6 +9,9 @@ struct TurnOrigin: Equatable, Sendable {
     let person: String?
     /// Whether the gate has written to the agent since.
     let hasFollowUp: Bool
+    /// Whether the agent's own stop hook has told it since to state a step only the person can do in one
+    /// line and stop.
+    var hookAskedForTheStep = false
 }
 
 /// The bounds a tab's calls are judged by.
@@ -67,7 +70,7 @@ protocol GuideGateSeams: AnyObject {
 /// `AutoApproval` approves a short list of commands and the project's own files, and the person gets the rest.
 ///
 /// An agent whose own guide hooks already refused the question or the ending leaves nothing here to
-/// do: its next stop is clean.
+/// do: its next stop is clean, or it is the one line the hook asked for (`TurnOrigin.hookAskedForTheStep`).
 @MainActor
 final class GuideGate {
     /// Says who is talking, to the agent and to whoever reads the conversation later.
@@ -78,6 +81,9 @@ final class GuideGate {
     static let policyAnswered: Set<AgentID> = [.grok, .gemini, .opencode]
     /// How often an answer the screen refuses is tried before the dialog is the person's.
     private static let answerAttempts = 3
+
+    /// Endings whose reason tells the agent to say the step in one line if only the person can do it.
+    static let stepRules: Set<TurnVerdict.Rule> = [.clickInstruction, .handback]
 
     /// How often the policy refuses before an agent that keeps trying is the person's to deal with.
     private static let maxDenials = 3
@@ -213,9 +219,12 @@ final class GuideGate {
     }
 
     private func judgeReply(of id: UUID) async {
-        guard briefIsConfirmed(id), await mayRedirect(id), let reply = await seams.lastReply(of: id),
+        guard briefIsConfirmed(id), let origin = await seams.turnOrigin(of: id), mayRedirect(id, origin),
+              let reply = await seams.lastReply(of: id),
               // No Needs queue to ask yet, so no turn counts as having raised one.
               let verdict = TurnJudge.judge(finalText: reply, raisedNeedThisTurn: false),
+              // That line is what the hook asked for. Redirected again, the person would be told twice.
+              !(origin.hookAskedForTheStep && Self.stepRules.contains(verdict.rule)),
               // Asked again: the read was off the main actor, and the person may have typed, queued a
               // message, switched guided mode off or begun amending the brief meanwhile.
               !Task.isCancelled, seams.isIdle(id), seams.isGuidedTab(id), briefIsConfirmed(id)
@@ -226,7 +235,10 @@ final class GuideGate {
     /// Whether the person's last message has not been redirected yet. Unknown counts as no: a redirect
     /// missed costs one question, and one too many never stops.
     private func mayRedirect(_ id: UUID) async -> Bool {
-        guard let origin = await seams.turnOrigin(of: id) else { return false }
+        await seams.turnOrigin(of: id).map { mayRedirect(id, $0) } ?? false
+    }
+
+    private func mayRedirect(_ id: UUID, _ origin: TurnOrigin) -> Bool {
         // The transcript remembers what an app that was restarted does not.
         return !origin.hasFollowUp && !tally(id, origin).redirected
     }

@@ -113,17 +113,42 @@ final class StoreGuideGateSeams: GuideGateSeams {
     }
 
     nonisolated static func origin(in lines: [SourceLine], agent: AgentID) -> TurnOrigin {
-        var hasFollowUp = false
+        var hasFollowUp = false, hookAsked = false, grokStops: Set<String> = []
         for line in lines.reversed() {
+            if !hookAsked { hookAsked = hookAskedForTheStep(in: line.text, agent: agent, grokStops: &grokStops) }
             for item in agent.timelineItems(inLine: line.text, at: line.offset).reversed() where item.kind == .userTurn {
                 if item.body.text.hasPrefix(GuideGate.followUpPrefix) {
                     hasFollowUp = true
                 } else if isThePersons(item.body.text, record: line.text, agent: agent) {
-                    return TurnOrigin(person: item.id, hasFollowUp: hasFollowUp)
+                    return TurnOrigin(person: item.id, hasFollowUp: hasFollowUp, hookAskedForTheStep: hookAsked)
                 }
             }
         }
-        return TurnOrigin(person: nil, hasFollowUp: hasFollowUp)
+        return TurnOrigin(person: nil, hasFollowUp: hasFollowUp, hookAskedForTheStep: hookAsked)
+    }
+
+    /// Whether `record` is the agent's note that its own stop hook (`fd-guide hook stop-gate`) sent a turn
+    /// back for a step. Each agent names the hook in the record, so a reason quoted in a reply or read from
+    /// a file is not one. Claude and codex keep the reason they were given.
+    ///
+    /// grok's stream may hold only that the hook ran. A hook that blocked runs again when the same prompt
+    /// ends, so twice for one prompt is a block, for whatever reason. agy and OpenCode have no such hook.
+    private nonisolated static func hookAskedForTheStep(in record: String, agent: AgentID, grokStops: inout Set<String>) -> Bool {
+        let names: [String]
+        switch agent {
+        case .claude: names = ["Stop hook feedback:", #""hook_blocking_error""#]
+        case .codex: names = ["hook_prompt"]
+        case .grok: names = [#""hook_annotation""#]
+        default: return false
+        }
+        if names.contains(where: record.contains) {
+            return GuideGate.stepRules.contains { TurnJudge.reasons[$0].map(record.contains) ?? false }
+        }
+        guard agent == .grok, record.contains(#""hook_execution""#), record.contains("flightdeck-guide"),
+              let fields = (try? JSONSerialization.jsonObject(with: Data(record.utf8))) as? [String: Any],
+              let update = (fields["params"] as? [String: Any])?["update"] as? [String: Any],
+              update["event_name"] as? String == "stop", let prompt = update["prompt_id"] as? String else { return false }
+        return !grokStops.insert(prompt).inserted
     }
 
     /// Whether a message the agent was given is one the person sent. The timeline calls every one a

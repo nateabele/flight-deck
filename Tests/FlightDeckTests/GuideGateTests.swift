@@ -152,6 +152,26 @@ final class GuideGateTests: XCTestCase {
         XCTAssertEqual(seams.followUps.count, 2, "the person's next turn is gated again")
     }
 
+    /// The agent's own hook told it to say the step in one line and stop, and it did. Only what that
+    /// line may be is let off: the hook never told it to end on an offer.
+    func testTheStepTheAgentsOwnHookAskedForIsNotRedirectedAgain() async {
+        let step = "Go to vercel.com and click Sign up."
+        seams.origin = TurnOrigin(person: "m1", hasFollowUp: false, hookAskedForTheStep: true)
+        for reply in [step, "Please run the installer with your own password."] {
+            seams.reply = reply
+            await observeAndSettle(edge(.busy, .idle))
+            XCTAssertEqual(seams.followUps, [], reply)
+        }
+        seams.reply = "Want me to deploy?"
+        await observeAndSettle(edge(.busy, .idle))
+        XCTAssertEqual(seams.followUps, [Self.offer])
+
+        seams.reply = step
+        personWrites("m2")
+        await observeAndSettle(edge(.busy, .idle))
+        XCTAssertEqual(seams.followUps.count, 2, "no hook spoke since")
+    }
+
     func testACleanEndingAndAnUnreadableOneGetNothing() async {
         seams.reply = "Deployed it."
         await observeAndSettle(edge(.busy, .idle))

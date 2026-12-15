@@ -473,6 +473,57 @@ final class GuideGateWiringTests: XCTestCase {
         }
     }
 
+    /// Each agent's own record of the stop hook sending a turn back. Claude's two are as its transcripts
+    /// hold them. Codex's is as 0.177.4 writes a hook's message. No grok block has been captured, so both
+    /// forms its stream may take are here: the annotation, as for a refused tool, and two runs for one prompt.
+    private static func hookBlocks(_ rule: TurnVerdict.Rule) -> [(AgentID, [String])] {
+        let reason = TurnJudge.reasons[rule]!
+        func grok(_ update: String) -> String { #"{"params":{"update":{\#(update)}}}"# }
+        return [
+            (.claude, [#"{"type":"user","isMeta":true,"message":{"role":"user","content":"Stop hook feedback:\n\#(reason)"}}"#]),
+            (.claude, [#"{"type":"attachment","attachment":{"type":"hook_blocking_error","hookEvent":"Stop","blockingError":{"blockingError":"\#(reason)"}}}"#]),
+            (.codex, [#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hook_prompt hook_run_id=\"r\">\#(reason)</hook_prompt>"}]}}"#]),
+            (.grok, [grok(#""sessionUpdate":"hook_annotation","message":"stop blocked: \#(reason)""#)]),
+        ]
+    }
+
+    private static func grokStop(_ prompt: String, file: String = "flightdeck-guide") -> String {
+        #"{"params":{"update":{"sessionUpdate":"hook_execution","event_name":"stop","prompt_id":"\#(prompt)","runs":[{"name":"global/\#(file):stop[0].hooks[0]","status":{"status":"success"}}]}}}"#
+    }
+
+    func testTheHooksOwnRedirectIsReadFromEachAgentsTranscript() {
+        func asked(_ agent: AgentID, _ records: [String]) -> Bool {
+            StoreGuideGateSeams.origin(in: records.enumerated().map { SourceLine(offset: $0.offset * 1000, text: $0.element) }, agent: agent).hookAskedForTheStep
+        }
+        for rule in [TurnVerdict.Rule.clickInstruction, .handback] {
+            for (agent, records) in Self.hookBlocks(rule) { XCTAssertTrue(asked(agent, records), "\(agent) \(rule)") }
+        }
+        for (agent, records) in Self.hookBlocks(.offer) { XCTAssertFalse(asked(agent, records), "\(agent): it was told to decide") }
+        let reason = TurnJudge.reasons[.clickInstruction]!
+        XCTAssertFalse(asked(.claude, [claudeUser(reason)]), "quoted by the person, not said by the hook")
+
+        XCTAssertTrue(asked(.grok, [Self.grokStop("p1"), Self.grokStop("p1")]))
+        XCTAssertFalse(asked(.grok, [Self.grokStop("p1"), Self.grokStop("p2")]), "two turns, each let go")
+        XCTAssertFalse(asked(.grok, [Self.grokStop("p1", file: "settings"), Self.grokStop("p1", file: "settings")]), "somebody else's hook")
+        let grok = [Self.grokStop("p1"), Self.grokStop("p1"), grokUser("Next")]
+        XCTAssertFalse(asked(.grok, grok), "before the person's last message")
+    }
+
+    /// The whole way round: one line that says what only the person can do is said once.
+    func testAStepTheHookAlreadySentBackIsNotSentBackAgain() async {
+        let step = "Go to vercel.com and click Sign up."
+        for (agent, person, hook) in [(AgentID.claude, claudeUser("Build it"), Self.hookBlocks(.clickInstruction)[0].1),
+                                      (.grok, grokUser("Build it"), [Self.grokStop("p1"), Self.grokStop("p1")])] {
+            for (records, expected) in [([person], 1), ([person] + hook, 0)] {
+                let f = standUp(agent, reply: step)
+                f.seams.transcript = { _ in records.enumerated().map { SourceLine(offset: $0.offset * 1000, text: $0.element) } }
+                await f.commit(.busy)
+                await f.commit(.idle)
+                XCTAssertEqual((f.queue + f.spy.sent).count, expected, "\(agent) \(records.count)")
+            }
+        }
+    }
+
     /// From a real claude 2.1 transcript: both wakes in it are task notifications.
     func testACapturedTaskNotificationIsNotThePerson() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "agent-async-launch.captured", withExtension: "jsonl", subdirectory: "Fixtures/Claude"))
