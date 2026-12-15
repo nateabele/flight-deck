@@ -183,6 +183,16 @@ struct ProjectsSettingsTab: View {
                             }
                         }
 
+                        Section("Guided") {
+                            Picker("Guided", selection: guidedBinding(for: path)) {
+                                Text("Default").tag(Bool?.none)
+                                Text("On").tag(Bool?.some(true))
+                                Text("Off").tag(Bool?.some(false))
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("project-guided-picker")
+                        }
+
                         // One row per agent with a choice to make, not just the agent being
                         // edited: a project can run several agents (planning seats included),
                         // and each bills its own assignment (unify brief R8).
@@ -279,6 +289,18 @@ struct ProjectsSettingsTab: View {
             set: { newValue in
                 var settings = preferences.projectSettings(path)
                 settings.defaultAgent = newValue
+                preferences.setProjectSettings(path, settings)
+            }
+        )
+    }
+
+    /// nil follows the global guided mode; On/Off force it for this project.
+    private func guidedBinding(for path: String) -> Binding<Bool?> {
+        Binding(
+            get: { preferences.projectSettings(path).guided },
+            set: { newValue in
+                var settings = preferences.projectSettings(path)
+                settings.guided = newValue
                 preferences.setProjectSettings(path, settings)
             }
         )

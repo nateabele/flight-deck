@@ -90,6 +90,29 @@ struct ClaudePreferences: Codable, Equatable {
     }
 }
 
+/// How much of the developer surface a tab keeps, answered by "Do you write code?".
+enum GuideMode: String, Codable, CaseIterable {
+    /// "Yes": no guide.
+    case developer
+    /// "No": the guide talks in plain language and gates questions and stops.
+    case guided
+    /// "A little": guided, and the guide explains more as it goes.
+    case guidedExplain
+}
+
+/// Guided mode's global answer. Every field is Optional for the reason `Preferences.confirmations`
+/// is: a blob written before this type has no `"guide"` key, and must go on decoding.
+struct GuidePreferences: Codable, Equatable {
+    var mode: GuideMode?
+    /// Whether the first-run question has been put to the user, so it is asked once.
+    var firstRunAnswered: Bool?
+
+    init(mode: GuideMode? = nil, firstRunAnswered: Bool? = nil) {
+        self.mode = mode
+        self.firstRunAnswered = firstRunAnswered
+    }
+}
+
 /// Everything the Preferences window edits.
 struct Preferences: Codable, Equatable {
     var globalFlags: FlagSet
@@ -184,6 +207,10 @@ struct Preferences: Codable, Equatable {
     /// spec's default budget and each CLI's own default account.
     var cloud: CloudPreferences?
 
+    /// Guided mode (the global answer to "Do you write code?"). Optional for exactly the reason
+    /// `confirmations` is — see that property's comment. `nil` means "never answered": developer.
+    var guide: GuidePreferences?
+
     init(
         globalFlags: FlagSet = FlagSet(),
         projectFlags: [String: FlagSet] = [:],
@@ -202,7 +229,8 @@ struct Preferences: Codable, Equatable {
         flightControlRouting: RoutingPreferences? = nil,
         capacity: CapacityPreferences? = nil,
         cloud: CloudPreferences? = nil,
-        storedAgentAccountDefaults: AgentAccountDefaults? = nil
+        storedAgentAccountDefaults: AgentAccountDefaults? = nil,
+        guide: GuidePreferences? = nil
     ) {
         self.globalFlags = globalFlags
         self.projectFlags = projectFlags
@@ -222,6 +250,7 @@ struct Preferences: Codable, Equatable {
         self.capacity = capacity
         self.cloud = cloud
         self.storedAgentAccountDefaults = storedAgentAccountDefaults
+        self.guide = guide
     }
 
     /// Falls back to claude-then-codex so a `Preferences` that has never been migrated

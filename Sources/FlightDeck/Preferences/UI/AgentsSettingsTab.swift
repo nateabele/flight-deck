@@ -15,6 +15,9 @@ struct AgentsSettingsTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // No General tab exists, so the global guided-mode answer lives at the top of this one.
+            GuidedModeSection(preferences: preferences)
+            Divider()
             panes
             // Stream H: the GPL source offer for the agent VM's kernel, which Flight Deck
             // downloads on first use and never bundles.
@@ -84,6 +87,31 @@ struct AgentsSettingsTab: View {
     private func shortcut(for agent: AgentID) -> String {
         NewSessionAffordance.slots(for: preferences.preferences.agents)
             .first { $0.agent == agent }?.shortcutDisplay ?? ""
+    }
+}
+
+/// "Guided mode": the global answer to "Do you write code?". A project can override it from
+/// Settings → Projects.
+struct GuidedModeSection: View {
+    @ObservedObject var preferences: PreferencesStore
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("Guided mode").font(.headline)
+            Picker("Do you write code?", selection: Binding(
+                get: { preferences.guideMode },
+                set: { preferences.guideMode = $0 }
+            )) {
+                Text("Yes").tag(GuideMode.developer)
+                Text("A little").tag(GuideMode.guidedExplain)
+                Text("No").tag(GuideMode.guided)
+            }
+            .fixedSize()
+            .accessibilityIdentifier("prefs-guide-mode")
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
 

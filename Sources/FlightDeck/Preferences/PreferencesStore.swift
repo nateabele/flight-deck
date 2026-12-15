@@ -635,6 +635,38 @@ final class PreferencesStore: ObservableObject {
         }
     }
 
+    // MARK: Guided mode
+
+    /// The global answer to "Do you write code?"; never answered reads as developer.
+    var guideMode: GuideMode {
+        get { preferences.guide?.mode ?? .developer }
+        set {
+            var guide = preferences.guide ?? GuidePreferences()
+            guide.mode = newValue
+            preferences.guide = guide
+        }
+    }
+
+    /// Whether the first-run question has been answered.
+    var firstRunAnswered: Bool {
+        get { preferences.guide?.firstRunAnswered ?? false }
+        set {
+            var guide = preferences.guide ?? GuidePreferences()
+            guide.firstRunAnswered = newValue
+            preferences.guide = guide
+        }
+    }
+
+    /// A project's own choice wins over the global mode, in either direction.
+    func isGuided(project: String) -> Bool {
+        projectSettings(project).guided ?? (guideMode != .developer)
+    }
+
+    /// The "A little" answer asks for more explanation, but only in a project that is guided.
+    func explainsMore(project: String) -> Bool {
+        isGuided(project: project) && guideMode == .guidedExplain
+    }
+
     // MARK: Tools
 
     /// The configured tools, in overlay order. The single accessor the menu, the overlay and
