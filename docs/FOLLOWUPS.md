@@ -5,6 +5,20 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Bug reports, the closed world: what is left (2026-12-15)
+
+A report's free text keeps only words Flight Deck knows (ARCHITECTURE.md, "Bug reports"). Left:
+
+- **Ordinary words pass.** A name the app has never seen that is made only of ordinary words ("Blue
+  Harbor", for a client that is no project, account or machine here) stays in an app sentence that
+  quotes it. The vocabulary has about 15,000 words, agents' names such as `Robin` among them.
+- **Prose has only the pattern rules.** In the plan, the round notes and a conversation that was
+  turned on, the name of a person or a company the app does not know is left as written.
+- **A common project name costs readability.** With a project called `app` or `minutes`, the word is
+  its label in every sentence. That is the ruling (R32), not an oversight.
+- **A system function's name can be masked in a crash.** The offset and the image's uuid are beside
+  it, which is enough to look it up.
+
 ## Flight Control locks shipped: the Agent Mail cutover (2026-12-15)
 
 Phase 2 (`feat/fc-locks`) was installed at 00:53. The cutover moved all six Flight Control

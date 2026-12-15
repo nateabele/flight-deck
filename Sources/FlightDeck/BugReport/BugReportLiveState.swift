@@ -8,6 +8,9 @@ struct BugReportSnapshot: Sendable {
         var id: UUID
         var transcript: String?
     }
+    struct Pool: Sendable {
+        var id, label: String
+    }
     /// `live-state.json` so far. It names projects by path: the redactor is what knows the labels.
     var live = Data()
     /// Open projects, in sidebar order.
@@ -16,6 +19,9 @@ struct BugReportSnapshot: Sendable {
     /// The conversation of the tab the report is about.
     var transcript: URL?
     var hostNames: [String] = []
+    var accounts: [BugReportRedactor.Account] = []
+    /// Pools by id and by what the user calls them.
+    var pools: [Pool] = []
     /// What is left to look up on disk, off the main actor.
     var tabs: [Tab] = []
 }
@@ -58,7 +64,7 @@ struct BugReportLiveState: Encodable, Sendable {
         var deferred: Prompt?
         var renamePending: Bool
     }
-    struct Account: Encodable, Sendable { var id: UUID; var agent, label: String; var builtInHome, removed, signedInAsAnother: Bool }
+    struct Account: Encodable, Sendable { var id: UUID; var agent: String; var builtInHome, removed, signedInAsAnother: Bool }
     /// A row of an agent's own status registry. Two can name one pid, and one can name a pid that
     /// another program has had since.
     struct StatusFile: Encodable, Sendable {
@@ -149,7 +155,7 @@ extension BugReportSnapshot {
             displayCanDraw: store.display.isDrawable, settings: settings(store.preferences),
             projects: store.repos.map { project($0, store, isSubject: $0.url.path == subjectProject) },
             accounts: (store.preferences?.preferences.accounts ?? []).map { account in
-                Live.Account(id: account.id, agent: account.agent.rawValue, label: account.displayName,
+                Live.Account(id: account.id, agent: account.agent.rawValue,
                              builtInHome: account.home.deletingLastPathComponent().path == NSHomeDirectory() && account.home.lastPathComponent == ".\(account.agent.rawValue)",
                              removed: account.removedAt != nil,
                              signedInAsAnother: account.pinnedIdentity?.loginKey != nil && account.cachedIdentity?.loginKey != nil
@@ -168,7 +174,20 @@ extension BugReportSnapshot {
             live: (try? encoder.encode(state)) ?? Data(), projects: store.repos.map(\.url.path), subjectProject: subjectProject,
             transcript: subjectTab.flatMap { transcript($0, store) },
             hostNames: (hosts?.registry.hosts ?? []).map(\.name) + (fleet?.infra?.registry.machines ?? []).map(\.name),
+            accounts: accounts(store.preferences?.preferences.accounts ?? []),
+            pools: (store.preferences?.effectivePools ?? []).map { Pool(id: $0.id.rawValue, label: $0.label) },
             tabs: sessions.map { Tab(id: $0.id, transcript: transcript($0, store)?.path) })
+    }
+
+    /// Numbered in the order Settings lists them, removed ones too: a tab can still name one.
+    static func accounts(_ accounts: [AgentAccount]) -> [BugReportRedactor.Account] {
+        accounts.enumerated().map { index, account in
+            let identities = [account.pinnedIdentity, account.cachedIdentity, account.observedIdentity]
+            // The address too, whose first half is often a person.
+            let names = Set(([account.displayName] + identities.flatMap { [$0?.organization, $0?.email] })
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+            return .init(id: account.id.uuidString, label: "account-\(index + 1)", names: names.sorted())
+        }
     }
 
     @MainActor private static func transcript(_ session: Session, _ store: SessionStore) -> URL? {
@@ -298,6 +317,7 @@ extension BugReportLiveState {
                 let attributes = try? FileManager.default.attributesOfItem(atPath: path)
                 tab["conversationOnDisk"] = ["exists": attributes != nil, "bytes": attributes?[.size] as? Int ?? 0,
                                              "modified": (attributes?[.modificationDate] as? Date).map(BugReportSources.stamp) ?? ""] as [String: Any]
+                tab["lastRecords"] = lastRecords(URL(fileURLWithPath: path))
             }
             tab["agentAlive"] = (tab["agentPID"] as? Int).map { processes.startTime(of: pid_t($0)) != nil }
             return tab
@@ -312,5 +332,27 @@ extension BugReportLiveState {
             return ["name": processes.comm(of: pid) ?? "", "pid": Int(pid), "seconds": Int(now.timeIntervalSince1970 - Double(started) / 1_000_000)]
         }
         return BugReportRedactor.encode(root, pretty: true)
+    }
+    /// The kind and the time of the last records in a tab's conversation, and nothing they say. A tab
+    /// is "working" until its agent's last record says the turn is over, so which record that was, and
+    /// when, tells an agent that is slow from one that stopped. Every agent keeps one record a line,
+    /// each with its own names for the same three things.
+    static func lastRecords(_ conversation: URL, count: Int = 20) -> [[String: Any]] {
+        func records(_ limit: Int) -> [[String: Any]] { BugReportSources.read(conversation, in: nil, last: limit).map(BugReportSources.objects) ?? [] }
+        var found = records(256_000)
+        // One record can hold a whole file.
+        if found.count < count { found = records(4_000_000) }
+        return found.suffix(count).map { record in
+            let payload = record["payload"] as? [String: Any], update = (record["params"] as? [String: Any])?["update"] as? [String: Any], message = record["message"] as? [String: Any]
+            let parts = (message?["content"] as? [[String: Any]] ?? record["parts"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String }
+            var out: [String: Any] = [:]
+            out["type"] = record["type"] ?? record["method"]
+            out["kind"] = payload?["type"] ?? update?["sessionUpdate"] ?? record["subtype"] ?? (parts.isEmpty ? nil : parts.suffix(6).joined(separator: " "))
+            out["state"] = (payload?["item"] as? [String: Any])?["type"] ?? update?["status"] ?? record["status"] ?? message?["stop_reason"] ?? record["role"]
+            // A number is seconds or, past the year 5000, milliseconds.
+            let at = record["timestamp"] ?? record["created_at"] ?? record["completed"] ?? record["time"]
+            out["at"] = (at as? NSNumber).map { BugReportSources.stamp(Date(timeIntervalSince1970: $0.doubleValue > 1e11 ? $0.doubleValue / 1000 : $0.doubleValue)) } ?? at as? String
+            return out
+        }
     }
 }

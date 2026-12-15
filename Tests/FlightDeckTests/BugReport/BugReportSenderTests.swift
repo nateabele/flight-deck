@@ -53,7 +53,7 @@ final class BugReportSenderTests: XCTestCase {
         XCTAssertEqual(meta["kind"] as? String, "struggle")
         XCTAssertEqual(meta["area"] as? String, "phone")
         XCTAssertEqual(meta["title"] as? String, "It stopped")
-        XCTAssertEqual(meta["description"] as? String, "at ~/<path>.md")
+        XCTAssertEqual(meta["description"] as? String, "at ~/….md")
         XCTAssertEqual(meta["contact"] as? String, "me@example.com")
         XCTAssertEqual(meta["sha256"] as? String, bundle.sha256)
         XCTAssertEqual((meta["files"] as? [[String: Any]])?.first?["bytes"] as? Int, 2)

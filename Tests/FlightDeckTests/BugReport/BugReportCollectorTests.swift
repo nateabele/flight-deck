@@ -44,14 +44,14 @@ final class BugReportCollectorTests: XCTestCase {
         let files = try unzipped(try await fixture.collector().collect(BugReportFixture.draft(transcript: true)))
         let expected: [String: [String]] = [
             "report.json": ["KEEP-title", "KEEP-description"],
-            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "KEEP-gate-title", "zeph-1aa", "project-2-2bb", "\"project-2\"", "\"turnSeen\""],
-            "swarm-log.jsonl": ["KEEP-spawn", "KEEP-need"],
+            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "project-1-1aa", "project-2-2bb", "\"project-2\"", "\"turnSeen\"", "account-1", "pool-1"],
+            "swarm-log.jsonl": ["KEEP-spawn", "\"need\""],
             "task-leases.json": ["23400", "project-2|project-2-2bb"],
             "lost-messages.jsonl": ["neverDelivered"],
             "hosts.json": ["KEEP-infra-failure", "host-1", "Linux", "\"exited\""],
             "app-log.jsonl": ["KEEP-log-0", "KEEP-denied BlueLake"],
             "crashes.json": ["KEEP-symbol", "KEEP-fatal-error", "EXC_BREAKPOINT", "start_wqthread", "hang"],
-            "intake.json": ["KEEP-intent", "KEEP-failure", "KEEP-question", "KEEP-answer", "KEEP-op", "KEEP-release"],
+            "intake.json": ["KEEP-failure", "KEEP-raw", "KEEP-release", "characters>"],
             "intake-rounds.json": ["KEEP-note", "KEEP-diagnosis"],
             "intake-seats.json": ["KEEP-seat-error", "KEEP-stderr", "KEEP-result", "KEEP-confinement", "\"exitCode\""],
             "intake-plan.md": ["KEEP-plan"],
@@ -63,14 +63,6 @@ final class BugReportCollectorTests: XCTestCase {
         }
     }
 
-    /// On a real Mac a project folder called `minutes` turned "30 minutes" into "30 project-15".
-    func testAProjectNamedWithAnOrdinaryWordDoesNotRenameTheWord() {
-        XCTAssertTrue(BugReportCollector.isOrdinary("minutes"))
-        XCTAssertTrue(BugReportCollector.isOrdinary("harbor"))
-        XCTAssertFalse(BugReportCollector.isOrdinary("ostrander"))
-        XCTAssertFalse(BugReportCollector.isOrdinary("ostrander-portal"))
-    }
-
     func testOnlyTheDraftsIntakeIsRead() async throws {
         var draft = BugReportFixture.draft(intake: false)
         draft.session = nil
@@ -78,7 +70,7 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertTrue(files.keys.filter { $0.hasPrefix("intake") }.isEmpty)
         XCTAssertNil(files["swarm-log.jsonl"])
         XCTAssertNotNil(files["swarms.json"])
-        XCTAssertFalse(files.values.joined().contains("KEEP-intent"))
+        XCTAssertFalse(files.values.joined().contains("KEEP-failure"))
     }
 
     func testTheTranscriptNeedsThePersonsYesAndKeepsItsEnd() async throws {
@@ -127,7 +119,8 @@ final class BugReportCollectorTests: XCTestCase {
             XCTAssertEqual(BugReportFolder.entryName(name), safe)
         }
         let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
-        let list = await BugReportCommand.run("/usr/bin/unzip", ["-Z1", bundle.zip.path], seconds: 10)
+        // Qualified: the CLI, compiled into this bundle, has a type of the same name.
+        let list = await FlightDeck.BugReportCommand.run("/usr/bin/unzip", ["-Z1", bundle.zip.path], seconds: 10)
         let entries = String(decoding: list.output, as: UTF8.self).split(separator: "\n").map(String.init)
         XCTAssertEqual(Set(entries), Set(bundle.files.map(\.name)))
         for entry in entries { XCTAssertEqual(BugReportFolder.entryName(entry), entry) }

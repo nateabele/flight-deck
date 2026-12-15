@@ -12,6 +12,10 @@ enum BugReportFolder {
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true, attributes: privately)
         // The attributes above reach only folders this call made.
         for folder in [reports, home, files] { try FileManager.default.setAttributes(privately, ofItemAtPath: folder.path) }
+        // A backup would keep for years what is deleted here after a week.
+        var excluded = URLResourceValues(), kept = reports
+        excluded.isExcludedFromBackup = true
+        try kept.setResourceValues(excluded)
         return (files, home.appendingPathComponent("bundle.zip"))
     }
 
