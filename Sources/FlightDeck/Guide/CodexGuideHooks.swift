@@ -40,12 +40,16 @@ struct CodexGuideHooks: Equatable, Sendable {
     ///
     /// `FD_GUIDE_EXPLAIN` is left out for the same reason. The hooks do not read it, and two projects
     /// that differ in it would keep undoing each other's trust.
+    ///
+    /// The project's folder differs between projects too, so it is given as ".", which `fd-guide` reads
+    /// as the thread's own folder from the payload. Left out, it would be another tab's, or nothing,
+    /// and then a brief in some folder above would refuse a new project its first questions.
     static func resolve(environment: [String: String], debugBuild: Bool = SessionDaemon.isDebugBuild) -> CodexGuideHooks? {
         guard !debugBuild, environment[GuideLaunch.guidedKey] == "1", environment[GuideLaunch.roleKey] == "guide",
               let binary = environment[GuideLaunch.binKey] else { return nil }
         func command(_ hook: HookName) -> String {
             let path = ShellQuote.quoted(binary)
-            return "test ! -x \(path) || \(GuideLaunch.guidedKey)=1 \(GuideLaunch.roleKey)=guide \(path) hook \(hook.rawValue) --agent codex"
+            return "test ! -x \(path) || \(GuideLaunch.guidedKey)=1 \(GuideLaunch.roleKey)=guide \(GuideLaunch.rootKey)=. \(path) hook \(hook.rawValue) --agent codex"
         }
         return CodexGuideHooks(askCommand: command(.askGate), stopCommand: command(.stopGate))
     }

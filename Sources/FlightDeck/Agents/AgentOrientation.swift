@@ -37,8 +37,8 @@ import IntakeKit
 /// - codex and grok: beside the `/switch-account` hook, in the same thread config and the same file.
 /// - Gemini (agy): in the orientation plugin, which carries a copy of the script (`AgyOrientation`).
 ///
-/// A tab in a guided project is also told about the guide (`GuideLaunch.orientationText`) and can see
-/// its skills (`CodexBundledSkill.guideSet`), and no other tab's launch changes:
+/// A tab in a guided project is also told about the guide (`GuideLaunch.orientation`) and can see
+/// its skills (`CodexBundledSkill.guideSet`); a swarm worker has its own text. No other tab's launch changes:
 /// - grok: the same `--rules`, reading a second file (`GrokAdapter.guideFile`), and the guide's gates
 ///   as hooks (`GrokHomeFiles.installGuideHooks`).
 /// - Gemini (agy): the same plugin, which prints the longer text only under `FD_GUIDED=1`.

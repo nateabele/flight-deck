@@ -104,6 +104,11 @@ final class GuideCodexTests: XCTestCase {
     private static let guideEnvironment = GuideLaunch.environment(
         guided: true, explainMore: false, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"))
 
+    /// The same, for a tab of `name`: each project's thread is told its own folder.
+    private func guideEnvironment(_ name: String) -> [String: String] {
+        Self.guideEnvironment.merging([GuideLaunch.rootKey: project(name)]) { $1 }
+    }
+
     /// What the last `method` request set in the thread's shell environment.
     private func sentEnvironment(_ method: String) -> [String: String]? {
         let config = transport.lastParams[method]?["config"] as? [String: Any]
@@ -162,11 +167,11 @@ final class GuideCodexTests: XCTestCase {
         let guided = project("guided"), plain = project("plain")
 
         _ = try await store.createSession(agent: .codex, in: guided).get()
-        XCTAssertEqual(injected(), ["normal", try XCTUnwrap(GuideLaunch.orientationText(guidePack: store.guidePack()))])
+        XCTAssertEqual(injected(), ["normal", try XCTUnwrap(GuideLaunch.orientation(guidePack: store.guidePack(), worker: false))])
         XCTAssertEqual(transport.lastParams["thread/start"]?["approvalPolicy"] as? String, "on-request")
         XCTAssertEqual(transport.lastParams["thread/start"]?["approvalsReviewer"] as? String, "auto_review")
         XCTAssertNil(transport.lastParams["thread/start"]?["sandbox"])
-        XCTAssertEqual(sentEnvironment("thread/start"), Self.guideEnvironment)
+        XCTAssertEqual(sentEnvironment("thread/start"), guideEnvironment("guided"))
         XCTAssertEqual(installs, [account.flatMap { preferences.account(id: $0)?.home } ?? AgentID.codex.builtInHome])
         // The running daemon is told about the new skills before the thread that needs them starts.
         XCTAssertEqual(transport.lastParams["skills/list"]?["cwds"] as? [String], [guided])
@@ -181,6 +186,24 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertEqual(transport.methods.filter { $0 == "skills/list" }.count, 1)
     }
 
+    /// The skills a person deleted from the account's home stay deleted, so a later guided thread is
+    /// told where to read them instead.
+    func testAGuidedThreadIsToldWhereTheSkillsAre() async throws {
+        let store = makeStore(), pack = try XCTUnwrap(store.guidePack())
+        _ = try await store.createSession(agent: .codex, in: project("guided")).get()
+        for skill in CodexBundledSkill.guideSet {
+            XCTAssertTrue(try XCTUnwrap(injected().last).contains("`\(GuidePluginLocation.skillFile(skill.name, in: pack).path)`"))
+        }
+    }
+
+    func testEachThreadIsToldItsOwnProjectsFolder() async throws {
+        let store = makeStore()
+        for name in ["guided", "guided two"] {
+            _ = try await store.createSession(agent: .codex, in: project(name)).get()
+            XCTAssertEqual(sentEnvironment("thread/start")?["FD_GUIDE_ROOT"], project(name))
+        }
+    }
+
     /// A restored guided tab gets the skills before its pin is settled, and a thread that has to be
     /// replaced because the old one is gone starts out guided like any other.
     func testARestoredGuidedTabIsGuidedToo() async throws {
@@ -191,9 +214,9 @@ final class GuideCodexTests: XCTestCase {
         await store.codexRestoreTask?.value
 
         XCTAssertEqual(installs.count, 1)
-        XCTAssertEqual(injected(), ["normal", try XCTUnwrap(GuideLaunch.orientationText(guidePack: store.guidePack()))])
+        XCTAssertEqual(injected(), ["normal", try XCTUnwrap(GuideLaunch.orientation(guidePack: store.guidePack(), worker: false))])
         XCTAssertEqual(transport.lastParams["thread/start"]?["approvalsReviewer"] as? String, "auto_review")
-        XCTAssertEqual(sentEnvironment("thread/start"), Self.guideEnvironment)
+        XCTAssertEqual(sentEnvironment("thread/start"), guideEnvironment("guided"))
         XCTAssertLessThan(try XCTUnwrap(transport.methods.firstIndex(of: "skills/list")),
                           try XCTUnwrap(transport.methods.firstIndex(of: "thread/read")))
     }
@@ -244,7 +267,7 @@ final class GuideCodexTests: XCTestCase {
         let resume = try XCTUnwrap(there.lastParams["thread/resume"])
         XCTAssertEqual(resume["approvalsReviewer"] as? String, "auto_review")
         let policy = (resume["config"] as? [String: Any])?["shell_environment_policy"] as? [String: Any]
-        XCTAssertEqual(policy?["set"] as? [String: String], Self.guideEnvironment)
+        XCTAssertEqual(policy?["set"] as? [String: String], guideEnvironment("guided"))
     }
 
     /// Below the floor codex may not know the reviewer. Asking on request without one would put
@@ -274,7 +297,7 @@ final class GuideCodexTests: XCTestCase {
         let store = makeStore(persistence: restoring())
         XCTAssertTrue(store.restore(directoryExists: { _ in true }))
         await store.codexRestoreTask?.value
-        XCTAssertEqual(sentEnvironment("thread/resume"), Self.guideEnvironment)
+        XCTAssertEqual(sentEnvironment("thread/resume"), guideEnvironment("guided"))
         XCTAssertFalse(transport.methods.contains("thread/start"))
     }
 
@@ -283,6 +306,7 @@ final class GuideCodexTests: XCTestCase {
         let store = makeStore()
         _ = try await store.createSession(agent: .codex, in: project("guided"), swarmAgent: true).get()
         XCTAssertEqual(sentEnvironment("thread/start")?[GuideLaunch.roleKey], "worker")
+        assertIsForAWorker(try XCTUnwrap(injected().last))
     }
 
     /// Merged beside the grant and the user's own settings, and only on the shared daemon: a TUI
@@ -310,7 +334,7 @@ final class GuideCodexTests: XCTestCase {
     /// it, and two guided threads whose commands differed would undo each other's trust.
     func testTheGuideHooksNameTheirVariablesAndTheBinary() throws {
         let hooks = try XCTUnwrap(Self.hooks)
-        let guarded = "test ! -x '/Fake.app/fd-guide' || FD_GUIDED=1 FD_GUIDE_ROLE=guide '/Fake.app/fd-guide'"
+        let guarded = "test ! -x '/Fake.app/fd-guide' || FD_GUIDED=1 FD_GUIDE_ROLE=guide FD_GUIDE_ROOT=. '/Fake.app/fd-guide'"
         XCTAssertEqual(hooks.askCommand, "\(guarded) hook ask-gate --agent codex")
         XCTAssertEqual(hooks.stopCommand, "\(guarded) hook stop-gate --agent codex")
         let more = GuideLaunch.environment(guided: true, explainMore: true, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"))
@@ -351,6 +375,26 @@ final class GuideCodexTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         for shell in shells where FileManager.default.isExecutableFile(atPath: shell) {
             XCTAssertEqual(try output(hooks.stopCommand, shell), "0 1 guide hook stop-gate --agent codex\n", shell)
+        }
+    }
+
+    /// The app-server can have been started by a tab of another guided project. Left in, that tab's
+    /// folder would be the one each of this thread's hooks looks in.
+    func testAGuideHookDoesNotInheritAnotherTabsProject() throws {
+        let hooks = try XCTUnwrap(CodexGuideHooks.resolve(
+            environment: Self.guideEnvironment.merging([GuideLaunch.binKey: "/usr/bin/env"]) { $1 }, debugBuild: false))
+        for shell in ["/bin/sh", "/bin/zsh", "/opt/homebrew/bin/fish"] where FileManager.default.isExecutableFile(atPath: shell) {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: shell)
+            // `env` prints the variables it was given once the hook's own arguments are gone.
+            process.arguments = ["-c", hooks.stopCommand.replacingOccurrences(of: " hook stop-gate --agent codex", with: "")]
+            process.environment = ["PATH": "/usr/bin:/bin", "HOME": temp.path, "FD_GUIDE_ROOT": "/another/project"]
+            process.standardOutput = pipe
+            try process.run()
+            let printed = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            XCTAssertTrue(printed.contains("FD_GUIDE_ROLE=guide"), shell)
+            XCTAssertTrue(printed.contains("FD_GUIDE_ROOT=.\n"), shell)
         }
     }
 

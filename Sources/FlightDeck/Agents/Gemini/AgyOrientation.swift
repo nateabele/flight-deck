@@ -27,7 +27,8 @@ import os
 ///
 /// The guided orientation ships in the same plugin for every tab, and the script prints it only
 /// under `FD_GUIDED=1`. Installing it for guided tabs alone would make the plugin's contents depend
-/// on which tab started last, rewriting it under tabs already running.
+/// on which tab started last, rewriting it under tabs already running. For the same reason a swarm
+/// worker's text is a third file, chosen by `FD_GUIDE_ROLE`.
 enum AgyOrientation {
     static let plugin = CodexBundledSkill(name: "orientation", container: "plugins", marker: "plugin.json")
     static let scriptName = "session-start.sh"
@@ -42,10 +43,10 @@ enum AgyOrientation {
         home.appendingPathComponent("config", isDirectory: true)
     }
 
-    /// The plugin's files for `text`, and for `guide` after it in a guided tab, with the pre-edit hook
-    /// when there is an `editScript` to run. The two texts are one rendered message: agy reads one
-    /// JSON document from the hook.
-    static func pluginEntries(text: String, guide: String? = nil, editScript: Data? = nil) throws -> [CodexBundledSkill.Entry] {
+    /// The plugin's files for `text`, and for `guide` (or `worker`, in a swarm worker's tab) after it
+    /// in a guided tab, with the pre-edit hook when there is an `editScript` to run. The two texts are
+    /// one rendered message: agy reads one JSON document from the hook.
+    static func pluginEntries(text: String, guide: String? = nil, worker: String? = nil, editScript: Data? = nil) throws -> [CodexBundledSkill.Entry] {
         let manifest = try JSONSerialization.data(withJSONObject: ["name": plugin.directoryName], options: [.sortedKeys])
         var events: [String: Any] = ["SessionStart": [["type": "command", "command": "./\(scriptName)", "timeout": 10]]]
         if editScript != nil {
@@ -65,7 +66,11 @@ enum AgyOrientation {
         #!/bin/sh
         # Flight Deck's session-start orientation for agy. Silent outside a Flight Deck tab.
         [ -n "$FLIGHT_DECK_SESSION_ID" ] || exit 0
-        [ "$FD_GUIDED" = 1 ] && cat ./session-start-guided.json 2>/dev/null && exit 0
+        if [ "$FD_GUIDED" = 1 ]; then
+          guide=guided
+          [ "$FD_GUIDE_ROLE" = worker ] && guide=worker
+          cat "./session-start-$guide.json" 2>/dev/null && exit 0
+        fi
         cat ./session-start.json 2>/dev/null
         exit 0
 
@@ -76,8 +81,9 @@ enum AgyOrientation {
             .init(path: "session-start.json", data: try context(text)),
             .init(path: scriptName, data: Data(script.utf8), isExecutable: true),
         ]
-        if let guide {
-            entries.append(.init(path: "session-start-guided.json", data: try context(text + "\n\n" + guide)))
+        for (name, guide) in [("guided", guide), ("worker", worker)] {
+            guard let guide else { continue }
+            entries.append(.init(path: "session-start-\(name).json", data: try context(text + "\n\n" + guide)))
         }
         if let editScript { entries.append(.init(path: editScriptName, data: editScript)) }
         return entries
@@ -85,8 +91,8 @@ enum AgyOrientation {
 
     /// Installs the plugin into `home`. Returns what the install did.
     @discardableResult
-    static func installPlugin(text: String, guide: String? = nil, home: URL, editScript: Data? = nil) throws -> CodexBundledSkill.Outcome {
-        try plugin.install(entries: pluginEntries(text: text, guide: guide, editScript: editScript), codexHome: configRoot(home: home))
+    static func installPlugin(text: String, guide: String? = nil, worker: String? = nil, home: URL, editScript: Data? = nil) throws -> CodexBundledSkill.Outcome {
+        try plugin.install(entries: pluginEntries(text: text, guide: guide, worker: worker, editScript: editScript), codexHome: configRoot(home: home))
     }
 
     /// The production entry point, from `GeminiAdapter.prepare`: skills and plugin, off the main
@@ -108,11 +114,13 @@ enum AgyOrientation {
         guard !debugBuild else { return true }
         guard let text = AgentOrientation.text(root: AgentOrientation.root(bundle: bundle)) else { return false }
         let root = configRoot(home: home)
-        let guide = GuideLaunch.orientationText(guidePack: GuidePluginLocation.directory(bundle: bundle))
+        let pack = GuidePluginLocation.readable(bundle: bundle)
+        let guide = GuideLaunch.orientation(guidePack: pack, worker: false)
+        let worker = GuideLaunch.orientation(guidePack: pack, worker: true)
         let editScript = AgentOrientation.lockEditScript(bundle: bundle)
         return await AgentOrientation.bounded(seconds: 2) {
             do {
-                let outcome = try installPlugin(text: text, guide: guide, home: home,
+                let outcome = try installPlugin(text: text, guide: guide, worker: worker, home: home,
                                                 editScript: editScript.flatMap { try? Data(contentsOf: $0) })
                 logger.info("agy orientation plugin in \(root.path, privacy: .public): \(String(describing: outcome), privacy: .public)")
             } catch {

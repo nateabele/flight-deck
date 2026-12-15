@@ -39,7 +39,7 @@ public enum HookRunner {
         guard let input = try? codec.decode(stdin, event: event) else { return allow }
         // The payload's cwd is where the agent is now; the process cwd may be elsewhere.
         let start = input.cwd.map { URL(fileURLWithPath: $0) } ?? cwd
-        guard let project = GuideProject.locate(from: start) else { return allow }
+        guard let project = GuideProject.locate(from: start, ceiling: GuideProject.ceiling(environment: environment, cwd: start)) else { return allow }
         let brief = Brief.state(in: project)
         let decision: HookDecision
         switch hook {

@@ -164,6 +164,12 @@ final class AgentOrientationTests: XCTestCase {
         await AgentOrientation.installGuideSkills(agent: .gemini, home: home, bundle: Bundle(for: Self.self), debugBuild: false)
         let printed = try startScript(in: home, ["FLIGHT_DECK_SESSION_ID": "ABC", "FD_GUIDED": "1"])
         XCTAssertTrue(try message(printed).contains("This project is guided."), printed)
+        // Deleted from the home, the skills stay deleted, so the text says where to read them.
+        for skill in CodexBundledSkill.guideSet {
+            XCTAssertTrue(try message(printed).contains("/skills/\(skill.name)/SKILL.md`"), printed)
+        }
+        let worker = try startScript(in: home, ["FLIGHT_DECK_SESSION_ID": "ABC", "FD_GUIDED": "1", "FD_GUIDE_ROLE": "worker"])
+        assertIsForAWorker(try message(worker))
     }
 
     // MARK: - agy

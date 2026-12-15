@@ -62,6 +62,46 @@ final class HookRunnerTests: XCTestCase {
         XCTAssertEqual(again.stdout, Data()); XCTAssertEqual(again.exitCode, 0)
     }
 
+    /// The block tells the agent to state the step in one line and stop. The same words must then get
+    /// through, or it could never say what only the person can do.
+    func testAStepOnlyThePersonCanDoIsBlockedOnceThenLetThrough() throws {
+        let p = try confirmedProject(), step = "Go to vercel.com and click Sign up."
+        for agent in [HookAgent.claude, .codex, .grok] {
+            func stop(_ name: String) throws -> Data {
+                var payload = try JSONSerialization.jsonObject(with: fixture(name, agent: agent, cwd: p)) as! [String: Any]
+                payload[agent == .grok ? "lastAssistantMessage" : "last_assistant_message"] = step
+                let stdin = try JSONSerialization.data(withJSONObject: payload)
+                return HookRunner.run(.stopGate, agent: agent, stdin: stdin, environment: guided, cwd: p).stdout
+            }
+            let json = try JSONSerialization.jsonObject(with: stop("stop")) as! [String: String]
+            XCTAssertEqual(json["reason"], TurnJudge.reasons[.clickInstruction], "\(agent)")
+            XCTAssertEqual(try stop("stop-active"), Data(), "\(agent)")
+        }
+    }
+
+    /// A brief above the tab's project is another project's, so it must not close this one's gate.
+    func testABriefAboveTheTabsProjectDoesNotGateIt() throws {
+        let above = try confirmedProject(), project = above.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let env = guided.merging(["FD_GUIDE_ROOT": project.path]) { $1 }
+        let r = HookRunner.run(.askGate, agent: .claude, stdin: fixture("pretooluse-askuserquestion", cwd: project), environment: env, cwd: project)
+        XCTAssertEqual(r.stdout, Data())
+    }
+
+    /// codex's hook command is the same for every project (`CodexGuideHooks`), so it names the folder
+    /// the thread works in as ".". Read as the hook's own folder, it would be the app-server's.
+    func testADotMeansTheFolderInThePayload() throws {
+        let above = try confirmedProject(), project = above.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let env = guided.merging(["FD_GUIDE_ROOT": "."]) { $1 }
+        func ask(in cwd: URL) -> Data {
+            HookRunner.run(.askGate, agent: .codex, stdin: fixture("pretooluse-question", agent: .codex, cwd: cwd),
+                           environment: env, cwd: URL(fileURLWithPath: "/")).stdout
+        }
+        XCTAssertEqual(ask(in: project), Data(), "the brief above is another project's")
+        XCTAssertNotEqual(ask(in: above), Data())
+    }
+
     func testStopAllowsWhileTheBriefIsADraft() throws {
         let p = try makeProject(brief: "# Direction\n")
         let r = HookRunner.run(.stopGate, agent: .claude, stdin: fixture("stop", cwd: p), environment: guided, cwd: p)

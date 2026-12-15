@@ -14,6 +14,41 @@ final class TurnJudgeTests: XCTestCase {
         XCTAssertEqual(v("Go to vercel.com and click Sign up."), .clickInstruction)
         XCTAssertNil(v("Go to vercel.com and click Sign up.", need: true))
     }
+    /// Each sends the person to a page or an app to do something there.
+    func testAStepForThePersonIsCaught() {
+        for text in [
+            "Go to vercel.com and click Sign up.",
+            "Please click the link in your email.",
+            "Open the Vercel dashboard and select the project.",
+            "The build is ready.\n\n2. **Open** the Vercel dashboard, then select the project.",
+            "Deployed the API. Now go to vercel.com and click Sign up. I will do the rest.",
+            "You'll need to open the Vercel dashboard and press Deploy.",
+        ] { XCTAssertEqual(v(text), .clickInstruction, text) }
+    }
+    /// Words such as "visit" and "select" also describe what was built. Blocking one of these reports
+    /// makes the agent rewrite an ending that was right.
+    func testAReportOfWhatPeopleCanDoIsNotAStep() {
+        for text in [
+            "Deployed. Visit https://acme.app to see it. Visitors can now sign in with Google.",
+            "Fixed the menu: it stays open when people tap outside it, and they can now select two items.",
+            "The form now says: please enter your email. Tests pass.",
+            "To sign in to your app, go to https://acme.app and click Sign up.",
+            "The help page reads:\n> Go to Settings and click Sign out.",
+            "Added the steps to the README:\n```\nGo to Settings and click Sign out.\n```",
+        ] { XCTAssertNil(v(text), text) }
+    }
+    /// How the turn ends is what counts, as for an offer.
+    func testAStepFarFromTheEndIsNotCaught() {
+        XCTAssertNil(v("Go to Settings and click Sign out. " + String(repeating: "That path has a test now. ", count: 20)))
+    }
+    /// `flightdeck need` does not exist yet, and an agent told to run it would only fail.
+    func testNoReasonNamesACommandThatDoesNotExist() {
+        for (rule, reason) in TurnJudge.reasons {
+            XCTAssertFalse(reason.contains("flightdeck need"), rule.rawValue)
+            XCTAssertFalse(reason.contains("Needs queue"), rule.rawValue)
+        }
+        XCTAssertTrue(TurnJudge.reasons[.clickInstruction]!.contains("in one line and stop"))
+    }
     func testAReportIsNotGated() { XCTAssertNil(v("Deployed. The site is live at https://acme.vercel.app.")) }
     func testAQuestionEarlierInTheReplyIsNotGated() { XCTAssertNil(v("Why was it slow? The index was missing. Fixed and deployed.")) }
     func testAQuestionMarkInsideACodeFenceIsNotAQuestion() { XCTAssertNil(v("Added the check:\n```\nif user?.id == nil {\n```")) }

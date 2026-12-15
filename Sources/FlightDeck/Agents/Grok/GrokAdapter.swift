@@ -120,6 +120,10 @@ struct GrokAdapter: AgentAdapter {
     /// tab, because this adapter is the account's and starts both kinds.
     var guideFile: (Session) -> URL? = { _ in nil }
 
+    /// Where that tab reads the guide skills if grok does not list them (`GuideLaunch.skillFiles`).
+    /// Its paths differ from Mac to Mac, so it is in no file and has to be typed.
+    var guideNote: (Session) -> String? = { _ in nil }
+
     /// Never reached from a new tab (grok mints its own id, so `createSession` skips it). Flight
     /// Deck's skills reach `$GROK_HOME/skills/flightdeck-<name>/` through
     /// `AgentOrientation.installForLaunch` instead.
@@ -144,7 +148,7 @@ struct GrokAdapter: AgentAdapter {
     }
 
     func launchCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
-        "grok -s \(binding.conversationID.uuidString.lowercased())\(flags(options))\(rulesFlag(guide: guideFile(session)))\n"
+        typed("grok -s \(binding.conversationID.uuidString.lowercased())\(flags(options))", session)
     }
 
     /// ` --rules '<orientation>'`, or nothing. Folded onto one line: the command is typed into
@@ -152,17 +156,27 @@ struct GrokAdapter: AgentAdapter {
     /// Single-quoted by `ShellQuote`, which zsh, bash and fish all read the same way. `guide` joins
     /// the same flag, as a second file for the one `cat`: the guide's text typed inline could push the
     /// line past the limit `orientationFile` describes.
-    func rulesFlag(guide: URL? = nil) -> String {
+    func rulesFlag(guide: URL? = nil, note: String? = nil) -> String {
         if let orientationFile {
             let files = [orientationFile, guide].compactMap { $0 }.map { ClaudeSession.shellQuoted($0.path) }
-            return #" --rules "$(cat "# + files.joined(separator: " ") + #")""#
+            let echo = note.map { "; echo \(ClaudeSession.shellQuoted($0))" } ?? ""
+            return #" --rules "$(cat "# + files.joined(separator: " ") + echo + #")""#
         }
-        let texts = [orientation, guide.flatMap { try? String(contentsOf: $0, encoding: .utf8) }]
+        let texts = [orientation, guide.flatMap { try? String(contentsOf: $0, encoding: .utf8) }, note]
         let line = texts.compactMap { $0 }.joined(separator: "\n").split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
         return line.isEmpty ? "" : " --rules \(ClaudeSession.shellQuoted(line))"
+    }
+
+    /// `command` with this tab's rules, as one line for the tty. The note goes first when the line
+    /// would pass the limit `orientationFile` describes: only a tab without the skills needs it, and
+    /// a line cut off there never starts grok.
+    private func typed(_ command: String, _ session: Session) -> String {
+        let guide = guideFile(session)
+        let line = command + rulesFlag(guide: guide, note: guideNote(session)) + "\n"
+        return line.utf8.count < 1023 ? line : command + rulesFlag(guide: guide) + "\n"
     }
 
     /// **The fallback is in the command, because grok has none of its own.** An unknown id
@@ -179,7 +193,7 @@ struct GrokAdapter: AgentAdapter {
     func resumeCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
         let id = binding.conversationID.uuidString.lowercased()
         let script = #"id=$1; shift; grok -r "$id" "$@" || grok -s "$id" "$@""#
-        return "sh -c '\(script)' sh \(id)\(flags(options))\(rulesFlag(guide: guideFile(session)))\n"
+        return typed("sh -c '\(script)' sh \(id)\(flags(options))", session)
     }
 
     /// The typed `/rename <name>` (`SessionStore.injectPendingRename`, through `textChannel`)

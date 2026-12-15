@@ -1,6 +1,6 @@
 ---
 name: guide-start
-description: Start or change the direction of a guided Flight Deck project, and only of one. Use when `fd-guide brief status` says `absent` or `draft`, or when the person asks for something outside the confirmed brief, such as a new platform, payments, or a different audience. It is the only skill that asks the person questions.
+description: Start or change the direction of a guided Flight Deck project, and only of one. Use when `fd-guide brief status` says `absent`, `draft` or `stale`, or when the person asks for something outside the confirmed brief, such as a new platform, payments, or a different audience. It is the only skill that asks the person questions.
 ---
 
 # Starting a guided project
@@ -11,18 +11,23 @@ This skill writes the direction brief and gets the person to confirm it. It is t
 
 1. Run `fd-guide brief status`. If `fd-guide` is not found, run `"$FLIGHTDECK_GUIDE_BIN"` in its place, here and below.
 2. Continue only if it returns `guided: true`. If it does not, or neither command runs, the project is not guided. Stop using this skill and do what the person asked as you normally would.
-3. If the status is `confirmed` and the person asked for nothing new, stop. Do not ask anything.
-4. If the status is `stale`, an amendment awaits confirmation. Go to "Write the brief" and confirm the amendment.
+3. If `role` is `worker`, stop using this skill. No person answers in your chat. Go on with your task.
+4. The brief is `.guide/direction.md` in the folder that `project` names. Use that folder even when you work in another one.
+5. Go by what `brief` says:
+   - `absent`: go to "Ask".
+   - `draft`: read the brief. Ask only for what is missing. Then confirm it.
+   - `stale`: a change awaits confirmation. Read the brief. Then go to step 2 of "Change the direction later".
+   - `confirmed`: if the person asked for something outside the brief, go to "Change the direction later". If not, stop. Do not ask anything.
 
 ## Ask
 
 Ask what the product is for and who uses it. Ask in plain words. Ask one question at a time. Keep the person's own words. Do not ask about code, tools or hosting. You decide those.
 
-Ask a follow-up only when you cannot write a section without the answer. Stop asking when you can write all five sections.
+Ask a follow-up only when you cannot write a section without the answer. Stop asking when you can write all five sections. Then write the brief, and confirm it.
 
 ## Write the brief
 
-Write `.guide/direction.md` with these five sections:
+Write these five sections. Keep them short. Use plain words.
 
 1. **Product.** What the product is and who it is for, in the person's words.
 2. **Stack.** The chosen stack and why. Until the stack catalog exists, write: "to be chosen from the catalog".
@@ -30,30 +35,33 @@ Write `.guide/direction.md` with these five sections:
 4. **Cost.** Free tiers while you build. Name a monthly ceiling for metered costs. Until `flightdeck need` exists, state each paid upgrade and each new recurring cost in one line in the brief.
 5. **Cares.** Anything the person said they care about: look, tone, platforms.
 
-Keep the brief short. Use plain words. Write it first, before you ask for confirmation.
-
 ## Confirm in claude
 
-Claude's plan mode lets you write only the plan file. Follow this order:
-
-1. Write `.guide/direction.md`.
-2. Call EnterPlanMode.
-3. Put the brief in the plan file.
-4. Call ExitPlanMode. The person approves or changes the plan.
-5. If the person rejects the plan or asks for changes, do NOT run `brief confirm`. Edit `.guide/direction.md`. Then repeat from step 2.
-6. If the person approved with changes, update `.guide/direction.md` to match.
-7. Only after an approval, run `fd-guide brief confirm --via plan-approval`.
+1. Call EnterPlanMode. If the person declines it, do not call it again. Use "Confirm in any other agent".
+2. Write the brief in the plan file. Plan mode lets you write no other file.
+3. Call ExitPlanMode. The person approves the plan or asks for changes.
+4. If they ask for changes, you are still in plan mode. Change the plan file. Then do step 3 again.
+5. After they approve, copy the approved text into `.guide/direction.md`.
+6. Run `fd-guide brief confirm --via plan-approval`. Never run it without an approval. If it fails, tell the person in one line and stop.
+7. Go to "After a confirmation".
 
 ## Confirm in any other agent
 
-Run `fd-guide brief request-confirm`. Flight Deck shows the person one confirm card. Stop after you run it. The person confirms on the card.
+Run `fd-guide brief request-confirm`. Flight Deck shows the person one card. The command ends when they answer, so give it a long time limit. Go by its exit code:
+
+- 0: the brief is confirmed. Go to "After a confirmation".
+- 1: the person wants to keep editing. Ask what to change. Change the brief. Run the command again.
+- 3: there is no brief. Write it. Run the command again.
+- 69, any other code, or no answer in time: run `fd-guide brief status`. If it does not say `confirmed`, tell the person in one line that the brief is not confirmed yet, and stop.
 
 ## Change the direction later
 
-1. Edit `.guide/direction.md`.
-2. Confirm again, the same way as above.
-3. Log the change: `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`.
+1. First write the change the person asked for into `.guide/direction.md`. The brief is then `stale`, and you may ask questions again.
+2. Ask only what you need to finish the change. Update the brief.
+3. Confirm it, the same way as above. If the person drops the change, put the old text back exactly and stop.
 
-## After the brief is confirmed
+## After a confirmation
 
-Do not ask the person anything an agent can do. Decide. Log each decision with `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`. When only a person can do a thing, say it in one line and stop.
+1. If you changed an earlier brief, log the change: `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`.
+2. If the project folder holds `.git`, commit the guide's files and no others. In that folder, run `git add .guide` and then `git commit -m "Confirm the direction" -- .guide`. If that fails, go on.
+3. Start the work in the brief. Do not ask the person anything an agent can do. Decide, and log each decision with `fd-guide decide`. When only a person can do a thing, say it in one line and stop.

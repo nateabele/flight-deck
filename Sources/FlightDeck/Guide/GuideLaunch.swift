@@ -1,4 +1,5 @@
 import Foundation
+import GuideKit
 
 /// What a tab in a guided project is launched with: the variables every guide hook and skill
 /// checks before it does anything, and the `fd-guide` command itself.
@@ -7,13 +8,17 @@ import Foundation
 /// launch path. `SessionStore` is the one caller.
 enum GuideLaunch {
     static let guidedKey = "FD_GUIDED", explainKey = "FD_GUIDE_EXPLAIN", binKey = "FLIGHTDECK_GUIDE_BIN", roleKey = "FD_GUIDE_ROLE"
+    static let rootKey = GuideProject.rootKey
 
     /// Used twice: as the tab's own environment, and as a codex thread's (`CodexAdapter.guideEnvironment`).
     /// Empty for a project that is not guided, so a developer tab's environment is byte-identical to today's.
     ///
     /// `worker` is `Session.isSwarmWorker`. A worker keeps the rails and loses the gates: it has
     /// nobody to answer it, and its `BLOCKED:` line is how the swarm hears that it needs something.
-    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?) -> [String: String] {
+    ///
+    /// `root` is the project's folder, where the search for `.guide/` stops. Without it a brief in a
+    /// folder above, the home folder say, would govern every project below that folder.
+    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?, root: String? = nil) -> [String: String] {
         guard guided else { return [:] }
         var environment = [
             guidedKey: "1",
@@ -21,6 +26,7 @@ enum GuideLaunch {
             roleKey: worker ? "worker" : "guide",
         ]
         if let guideBinary { environment[binKey] = guideBinary.path }
+        if let root { environment[rootKey] = root }
         return environment
     }
 
@@ -78,43 +84,53 @@ enum GuideLaunch {
 
     /// What a guided agent is told when its conversation starts, or nil when the pack carries no
     /// text. Claude gets the same file from the pack's own SessionStart hook.
-    static func orientationText(guidePack: URL?) -> String? {
-        guard let guidePack,
-              let text = try? String(contentsOf: guidePack.appendingPathComponent(orientationPath), encoding: .utf8)
-        else { return nil }
+    ///
+    /// A `worker` has its own: the other one sends the agent to interview the person, and a swarm
+    /// worker has nobody to interview.
+    static func orientationText(guidePack: URL?, worker: Bool = false) -> String? {
+        guard let file = guidePack?.appendingPathComponent(orientationPath(worker: worker)),
+              let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static let orientationPath = "context/guided-start.md"
+    private static func orientationPath(worker: Bool) -> String { "context/guided-\(worker ? "worker" : "start").md" }
 
     /// The file itself, for grok, whose launch command has the shell read it; nil with the text.
-    static func orientationFile(guidePack: URL?) -> URL? {
-        orientationText(guidePack: guidePack) == nil ? nil : guidePack?.appendingPathComponent(orientationPath)
+    static func orientationFile(guidePack: URL?, worker: Bool = false) -> URL? {
+        orientationText(guidePack: guidePack, worker: worker) == nil
+            ? nil : guidePack?.appendingPathComponent(orientationPath(worker: worker))
     }
 
-    /// `orientationText` for an OpenCode session, ending with the command spelled out in full.
+    /// Where to read the guide skills when the agent does not list them, which the orientation then
+    /// tells it to run. A person may have deleted the copies from the account's home, and Flight Deck
+    /// leaves them deleted; an OpenCode server may be older than the project's guided switch. Claude
+    /// loads the pack itself, and a worker runs no guide skill.
+    static func skillFiles(guidePack: URL) -> String {
+        let names = CodexBundledSkill.guideSet.map(\.name)
+        let files = names.map { "`\(GuidePluginLocation.skillFile($0, in: guidePack).path)`" }
+        return "If \(names.map { "`\($0)`" }.joined(separator: " or ")) is not in your skill list, read its file and "
+            + "follow it: \(files.joined(separator: " or "))."
+    }
+
+    /// `orientationText`, and `skillFiles` after it for everyone but a worker.
+    static func orientation(guidePack: URL?, worker: Bool) -> String? {
+        guard let guidePack, let text = orientationText(guidePack: guidePack, worker: worker) else { return nil }
+        return worker ? text : text + "\n\n" + skillFiles(guidePack: guidePack)
+    }
+
+    /// `orientation` for an OpenCode session, ending with the command spelled out in full.
     ///
     /// OpenCode runs a session's commands in its server's environment, and one server serves every
     /// tab of the account, so neither the tab's variables nor its `PATH` reach them. A bare
     /// `fd-guide` is not found there, and one found by path would answer `guided: false`, so each
     /// guide skill would stop at its first step. `environment` is the tab's own (`environment(guided:…)`).
-    ///
-    /// It also names the guide skills' files. A server that was running before the project was guided
-    /// does not list them (`OpenCodeServing.guidePack`), and the text above tells the agent to run one.
     static func openCodeOrientation(guidePack: URL?, environment: [String: String]) -> String? {
-        guard let guidePack, let orientation = orientationText(guidePack: guidePack) else { return nil }
-        let names = CodexBundledSkill.guideSet.map(\.name)
-        let files = names.map { "`\(GuidePluginLocation.skillFile($0, in: guidePack).path)`" }
-        let text = """
-        \(orientation)
-
-        If \(names.map { "`\($0)`" }.joined(separator: " or ")) is not in your skill list, read its file and \
-        follow it: \(files.joined(separator: " or ")).
-        """
+        guard let text = orientation(guidePack: guidePack, worker: environment[roleKey] == "worker") else { return nil }
         guard let binary = environment[binKey] else { return text }
         let variables = environment.filter { $0.key != binKey }.sorted { $0.key < $1.key }
-            .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            // Only the folder can hold a space. The rest stay bare, which reads better to the agent.
+            .map { "\($0.key)=\($0.key == rootKey ? ClaudeSession.shellQuoted($0.value) : $0.value)" }.joined(separator: " ")
         return """
         \(text)
 
