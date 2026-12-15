@@ -60,7 +60,7 @@ public struct LaneSettings: Codable, Equatable, Sendable {
     /// either name (`*`, `**`, `.*`, `.b*`) is refused, with the project's own `Glob`, without
     /// case: APFS is case-insensitive. This is a guard on what is saved, not on what is
     /// copied: the copier must still skip both names at any depth.
-    static func copyProblem(_ entry: String) -> String? {
+    public static func copyProblem(_ entry: String) -> String? {
         if entry.hasPrefix("/") { return "copy entry \(entry) is absolute" }
         if entry.contains("..") { return "copy entry \(entry) leaves the checkout" }
         let parts = entry.split(separator: "/").filter { $0 != "." }.map(String.init)
@@ -75,14 +75,14 @@ public struct LaneSettings: Codable, Equatable, Sendable {
     }
 
     /// 1 to 32 of `[a-z0-9-]`: it goes into an agent's prompt and a lock token.
-    static func validStackName(_ name: String) -> Bool {
+    public static func validStackName(_ name: String) -> Bool {
         (1...32).contains(name.count)
             && name.unicodeScalars.allSatisfy { ($0.value >= 0x61 && $0.value <= 0x7A) || ($0.value >= 0x30 && $0.value <= 0x39) || $0 == "-" }
     }
 
     /// git's own rules for a branch name (`git check-ref-format --branch`): it goes into git's arguments, and
     /// anybody who can change the repository can change it.
-    static func validBranch(_ name: String) -> Bool {
+    public static func validBranch(_ name: String) -> Bool {
         guard !name.isEmpty, name != "@", name != "HEAD", !name.hasPrefix("-"), !name.hasSuffix("."), !name.contains(".."), !name.contains("@{"),
               !name.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F || "~^:?*[\\".unicodeScalars.contains($0) }) else { return false }
         return name.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
@@ -129,7 +129,7 @@ public struct LaneSettingsStore: Sendable {
             if n.intValue > 1 { return .invalid("written by a newer Flight Deck (v\(n.intValue))") }
         }
         guard let settings = try? JSONDecoder().decode(LaneSettings.self, from: data) else {
-            return .invalid("lanes.json is not valid lane settings")
+            return .invalid("lanes.json is not valid")
         }
         if let problem = settings.problem { return .invalid(problem) }
         return .loaded(settings)

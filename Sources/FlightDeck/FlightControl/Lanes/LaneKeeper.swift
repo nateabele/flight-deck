@@ -74,17 +74,25 @@ final class LaneKeeper {
         }
         guard let intake, others.contains(where: { $0.state != .stopped }) else { return .main(note: nil) }
         if let previous, previous.laneRef == nil, previous.agents.contains(where: { $0.task.map(isOpen) ?? false }) {
-            return .main(note: "its agents still have tasks in the main checkout")
+            return .main(note: Self.tasksInMain)
         }
         switch settings(project) {
         case .ready:
             return .branch(name: LaneNames.branch(title: title, intake: intake),
                            worktree: LaneNames.worktree(checkout: project, title: title, intake: intake), index: free)
-        case .notSetUp: return .main(note: "separate branches are not set up for this project")
+        case .notSetUp: return .main(note: "separate branches are not set up")
         case .needsApproval: return .main(note: "the commands for separate branches wait for your approval")
         case .invalid(let why): return .main(note: "the settings for separate branches cannot be used: \(why)")
         }
     }
+
+    static let tasksInMain = "its agents still have tasks in the main checkout"
+
+    /// Whether the project is set up for branches. Reads its settings file.
+    func readiness(_ project: String) -> LaneReadiness { settings(project) }
+
+    /// What a swarm's log says of a branch that has landed and was not removed.
+    static func kept(_ lane: LaneRef, because why: String) -> String { "\(lane.branch) is kept in \(lane.worktree): \(why)" }
 
     /// Whether a worktree is there, and is not being removed.
     func hasWorktree(_ path: String) -> Bool { removing[path] == nil && exists(path) }

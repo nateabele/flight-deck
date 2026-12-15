@@ -58,11 +58,11 @@ public struct SwarmHold: Codable, Equatable, Sendable {
         }
     }
     public var kind: Kind
-    /// As a person reads it: "making its worktree", "landing wave 2".
+    /// As a person reads it: "making its branch", "landing wave 2".
     public var reason: String
     public init(kind: Kind, reason: String) { self.kind = kind; self.reason = reason }
 
-    public static let preparing = SwarmHold(kind: .preparing, reason: "making its worktree")
+    public static let preparing = SwarmHold(kind: .preparing, reason: "making its branch")
     /// Set by the swarm itself when only landing is left. It lifts this one itself too, when there is
     /// work again or nothing left to land; any other landing hold is the landing's own.
     public static let lastWave = SwarmHold(kind: .landing, reason: "landing its last wave")

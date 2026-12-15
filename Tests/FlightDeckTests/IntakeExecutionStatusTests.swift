@@ -131,6 +131,39 @@ final class IntakeExecutionStatusTests: XCTestCase {
         XCTAssertEqual(svc.intake(id)?.state, .released, "the persisted state is the planner's, and does not move")
     }
 
+    /// On every surface at once: the Mac's status and attention, the phone's row and its review.
+    func testALandingKeepsAnIntakeFromReadingCompleted() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("closed", "closed")))
+        var landing: IntakeLanding? = .open(needsYou: false)
+        svc.landing = { [project] in $0 == project!.path && $1 == id ? landing : nil }
+        func wire() async throws -> (WireIntakeSummary, WireReleaseReview) {
+            let i = try XCTUnwrap(svc.intake(id))
+            return (try XCTUnwrap(IntakeSummaryProjection.summaries(for: [i], service: svc).first), try await svc.phoneReview(id).get())
+        }
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .landing)
+        XCTAssertEqual(svc.executionAttention, [])
+        var (row, review) = try await wire()
+        XCTAssertEqual([row.execution, review.execution], ["landing", "landing"])
+        XCTAssertEqual([row.landingNeedsYou, review.landingNeedsYou], [false, false])
+        XCTAssertFalse(row.needsAttention)
+
+        landing = .open(needsYou: true)
+        try await beat(svc)
+        XCTAssertEqual(svc.executionAttention, [id])
+        (row, review) = try await wire()
+        XCTAssertEqual([row.landingNeedsYou, review.landingNeedsYou], [true, true])
+        XCTAssertTrue(row.needsAttention)
+
+        landing = nil
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .completed)
+        (row, review) = try await wire()
+        XCTAssertNil(row.landingNeedsYou)
+        XCTAssertNil(review.landingNeedsYou)
+    }
+
     func testBrBlockedStatusBlocksAndAReopenedTaskUnCompletes() async throws {
         let id = try released()
         let br = GraphRunner(Self.list("closed", "blocked"))

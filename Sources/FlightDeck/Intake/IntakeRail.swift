@@ -28,6 +28,8 @@ struct IntakeRailMark: Equatable {
         case .executing: status.isPartial ? "circle.lefthalf.filled" : "bolt.fill"
         case .starting: "bolt"
         case .blocked, .waitingOnYou, .stalled, .unstaffed: "hand.raised.fill"
+        // As `WireIntakeSummary.glyph` draws it in the sidebar and on the phone.
+        case .landing: "airplane.arrival"
         case .waiting: "hourglass"
         case .paused: "pause.fill"
         case .completed: "checkmark"

@@ -1,7 +1,8 @@
 import IntakeKit
 import SwiftUI
 
-/// Settings → Flight Control: Routing, Task Kinds, Capability Index, Capacity and Providers. The sections are
+/// Settings → Flight Control: Routing (with the project's parallel intakes), Task Kinds, Capability Index,
+/// Capacity and Providers. The sections are
 /// a segmented control rather than a nested `TabView`: a tab strip inside the Settings tab strip
 /// reads as two windows' chrome.
 struct FlightControlSettingsTab: View {
@@ -79,7 +80,9 @@ struct FlightControlSettingsTab: View {
             // write the previous project's name/weights into it.
             Group {
                 switch section {
-                case .routing: FlightControlRoutingPane(routing: routing, preferences: preferences, project: project)
+                case .routing:
+                    FlightControlRoutingPane(routing: routing, preferences: preferences, project: project,
+                                             lastTestLog: { [weak sessions] in sessions?.swarmServiceIfBuilt?.lastTestLog(project: $0) })
                 case .kinds: TaskKindsPane(routing: routing, project: project)
                 case .capabilityIndex:
                     if let index = sessions.capabilityIndexService {
@@ -101,6 +104,15 @@ struct FlightControlSettingsTab: View {
         }
         .onAppear {
             if project == nil { project = routing.fixtureProjects?.first ?? paths.first }
+            showLaneSettings()
         }
+        .onChange(of: preferences.laneSettingsProject) { showLaneSettings() }
+    }
+
+    /// Set Up… on an intake asked for a project's parallel intakes: their section opens itself.
+    private func showLaneSettings() {
+        guard let asked = preferences.laneSettingsProject else { return }
+        section = .routing
+        project = asked
     }
 }

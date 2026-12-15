@@ -243,6 +243,36 @@ final class TerminologyGuardTests: XCTestCase {
         }
     }
 
+    /// "Lane" is a word of the code. A person reads of a branch, in each state of the settings and in each
+    /// reason that an intake's card can give.
+    @MainActor
+    func testAPersonReadsOfBranchesNotLanes() {
+        var said = [LaneKeeper.tasksInMain, SwarmHold.preparing.reason, SwarmHold.lastWave.reason]
+        let states: [LaneSetupModel.State] = [.notSetUp, .needsApproval(isChanged: false), .needsApproval(isChanged: true), .ready,
+                                              .invalid("it is not valid")]
+        for state in states {
+            for step in [LaneSetupModel.Step.closed, .editing] {
+                let header = LaneSettingsText.header(state, step: step, isProposal: step == .editing)
+                said += [header.title, header.detail, header.button]
+            }
+        }
+        for readiness in [LaneReadiness.notSetUp, .needsApproval(LaneSettings(gate: "x")), .invalid("it is not valid")] {
+            let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in readiness },
+                                    setup: .init(start: { _, _ in UUID() }, state: { _ in .running }, cancel: { _ in },
+                                                 log: { _ in URL(fileURLWithPath: "/log") }),
+                                    laneStarted: { _ in })
+            let other = SwarmRecord(id: UUID(), project: "/p", cap: 1, poolCaps: [:], filter: .allReady, state: .running, agents: [],
+                                    createdAt: Date())
+            let choice = keeper.choose(project: "/p", intake: UUID(), title: "t", others: [other], previous: nil)
+            guard case .main(let note?) = choice else { return XCTFail("\(choice)") }
+            said += [LaneCard.shared(note).text, LaneCard.start(choice)?.text ?? ""]
+        }
+        for text in said {
+            let words = text.lowercased().components(separatedBy: CharacterSet.letters.inverted)
+            for word in ["lane", "lanes", "seat", "bead", "worktree"] { XCTAssertFalse(words.contains(word), "\(word): \(text)") }
+        }
+    }
+
     /// The `\bargs\b` exemption is a word, not a substring.
     func testArgsExemptionIsAWholeWord() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("TerminologyScan-\(UUID())", isDirectory: true)

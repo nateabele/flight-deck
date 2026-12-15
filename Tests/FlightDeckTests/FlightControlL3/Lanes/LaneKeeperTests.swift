@@ -94,7 +94,7 @@ final class LaneKeeperTests: XCTestCase {
 
     func testAProjectThatIsNotReadySharesMainAndSaysWhy() {
         for (readiness, note) in [
-            (LaneReadiness.notSetUp, "separate branches are not set up for this project"),
+            (LaneReadiness.notSetUp, "separate branches are not set up"),
             (.needsApproval(LaneSettings(gate: "x")), "the commands for separate branches wait for your approval"),
             (.invalid("lanes.json could not be read"), "the settings for separate branches cannot be used: lanes.json could not be read"),
         ] {

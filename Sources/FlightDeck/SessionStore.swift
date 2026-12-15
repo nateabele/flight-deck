@@ -3090,6 +3090,7 @@ final class SessionStore: ObservableObject {
             return Self.blockerReplyError(self.submitPrompt(text, token: UUID(), to: session))
         }
         service.openSession = { [weak self] session in self?.selectSession(session) }
+        service.openLaneSettings = { [weak self] in PreferencesOpener.openLaneSettings(self?.preferences, project: $0) }
         service.transcriptURL = { [weak self] session in
             guard let name = self?.session(for: session)?.flywheelIdentity?.agentName,
                   case .path(let path)? = UsageService.shared.transcriptPointer(for: SessionRef(id: session, agentName: name))?.locator
@@ -3382,6 +3383,7 @@ final class SessionStore: ObservableObject {
         // Each intake reads its own swarm, as the reconciler's last pass saw it, and the project's
         // unmet needs; nothing before the reconciler starts or while no swarm service is built.
         service.swarmView = { [weak self] id in self?.swarmReconcilerIfStarted?.view(intake: id) }
+        service.landing = { [weak self] in self?.swarmServiceIfBuilt?.landing(project: $0, intake: $1) }
         service.needTasks = { [weak self] project in
             (self?.swarmServiceIfBuilt?.needBlockers(forProject: project).values).map { Set($0.joined()) } ?? []
         }

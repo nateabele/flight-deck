@@ -90,6 +90,8 @@ final class SwarmService: ObservableObject {
     var turnEvidence: (UUID, Date) -> TurnEvidence = { _, _ in .unknown }
     /// Brings a tab forward (a blocked card's Open Tab). Wired by `SessionStore.useSwarmService`.
     var openSession: (UUID) -> Void = { _ in }
+    /// Opens the settings where a project gets its separate branches. Wired by `SessionStore.useSwarmService`.
+    var openLaneSettings: (_ project: String) -> Void = { _ in }
     /// Sessions whose transcript has been read for a block, or is being read.
     private var seeded: Set<UUID> = []
     /// Bumped whenever a session's block is set or cleared, so a transcript read that finishes

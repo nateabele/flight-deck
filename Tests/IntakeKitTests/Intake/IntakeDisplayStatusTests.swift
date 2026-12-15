@@ -183,11 +183,12 @@ final class IntakeDisplayStatusTests: XCTestCase {
     }
 
     func testTheWordsAreOneVocabulary() {
-        let words = ["Executing", "Starting", "Blocked", "Waiting on you", "Stalled", "Unstaffed",
+        let words = ["Executing", "Starting", "Blocked", "Waiting on you", "Stalled", "Unstaffed", "Landing",
                      "Waiting on gate", "Paused", "Completed"]
         let all: [IntakeDisplayStatus.Execution] = [.executing, .starting, .blocked, .waitingOnYou, .stalled,
-                                                    .unstaffed, .waiting, .paused, .completed]
+                                                    .unstaffed, .landing, .waiting, .paused, .completed]
         XCTAssertEqual(all.map(\.word), words)
+        XCTAssertEqual(IntakeDisplayStatus.Execution.landing.rawValue, "landing", "the wire compares it")
         XCTAssertEqual(IntakeDisplayStatus.Execution.waitingOnYou.rawValue, "waitingOnYou")
         XCTAssertEqual(IntakeDisplayStatus.Execution.waiting.rawValue, "waiting")
     }
@@ -317,5 +318,128 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertEqual(stuck.attentionAt, since.addingTimeInterval(HonestStateTiming.systemPauseAlertAfter))
         XCTAssertEqual(derive(.system(banner: "x", since: since), lane: false).execution, .completed, "as before")
         XCTAssertEqual(derive(.byHand, lane: false).execution, .completed)
+    }
+
+    // MARK: - Landings
+
+    private func landing(_ landing: IntakeLanding?, _ live: [String: String]? = nil, swarm: IntakeSwarmView? = IntakeSwarmView(runnable: true),
+                         blocked: Set<String> = [], needs: Set<String> = [], waiting: Set<String> = []) -> IntakeDisplayStatus {
+        IntakeDisplayStatus.derive(released(), taskStatuses: live ?? statuses("closed", "open", "open"), blockedTasks: blocked,
+                                   waitingTasks: waiting, needTasks: needs, swarm: swarm, landing: landing, now: now)
+    }
+
+    private let allClosed = ["bd-1": "closed", "bd-2": "closed", "bd-3": "closed"]
+
+    func testAnOpenLandingReadsLandingAndAsksForNobody() {
+        for swarm in [IntakeSwarmView(runnable: true), IntakeSwarmView(active: ["bd-2"]), IntakeSwarmView(starting: ["bd-2"]), nil] {
+            let s = landing(.open(needsYou: false), swarm: swarm)
+            XCTAssertEqual(s.execution, .landing)
+            XCTAssertFalse(s.landingNeedsYou)
+            XCTAssertNil(s.attentionAt)
+            XCTAssertEqual([s.done, s.total], [1, 3])
+        }
+    }
+
+    func testAStoppedLandingNeedsYouAtOnce() {
+        for live in [statuses("closed", "open", "open"), allClosed] {
+            let s = landing(.open(needsYou: true), live)
+            XCTAssertEqual(s.execution, .landing)
+            XCTAssertTrue(s.landingNeedsYou)
+            XCTAssertTrue(s.needsAttention(now: now))
+        }
+    }
+
+    /// What needs the person about a task comes first. The landing does not hide it, and it has no flag of its own then.
+    func testWhatATaskNeedsComesBeforeTheLanding() {
+        for landing in [IntakeLanding.open(needsYou: false), .open(needsYou: true)] {
+            for (s, execution) in [
+                (self.landing(landing, blocked: ["bd-2"]), IntakeDisplayStatus.Execution.blocked),
+                (self.landing(landing, needs: ["bd-2"]), .waitingOnYou),
+                (self.landing(landing, swarm: IntakeSwarmView(stalled: ["bd-2"])), .stalled),
+                (self.landing(landing, swarm: IntakeSwarmView(runnable: true, unstaffedSince: now - 300)), .unstaffed),
+            ] {
+                XCTAssertEqual(s.execution, execution)
+                XCTAssertFalse(s.landingNeedsYou, "\(execution)")
+                XCTAssertTrue(s.needsAttention(now: now))
+            }
+        }
+    }
+
+    func testALandingComesBeforeAWaitAndAQuietStall() {
+        XCTAssertEqual(landing(.open(needsYou: false), swarm: IntakeSwarmView(), waiting: ["bd-2", "bd-3"]).execution, .landing)
+        XCTAssertEqual(landing(.open(needsYou: false), swarm: IntakeSwarmView(stalled: ["bd-2"], quiet: ["bd-2"])).execution, .landing)
+        XCTAssertEqual(landing(.open(needsYou: false), swarm: IntakeSwarmView(pause: .byHand, runnable: true)).execution, .landing)
+    }
+
+    /// Its alert after 30 minutes would be lost behind a landing that asks for nobody.
+    func testASwarmThatPausedItselfIsNotHiddenByItsLanding() {
+        let paused = IntakeSwarmView(pause: .system(banner: "x", since: now - 1_800), runnable: true, hasLanePaused: true)
+        for live in [statuses("closed", "open", "open"), allClosed] {
+            let s = landing(.open(needsYou: false), live, swarm: paused)
+            XCTAssertEqual(s.execution, .paused)
+            XCTAssertTrue(s.needsAttention(now: now))
+            XCTAssertEqual(landing(.open(needsYou: true), live, swarm: paused).execution, .landing, "that one needs you now")
+        }
+    }
+
+    func testItIsNotCompletedWhileMainLacksItsWork() {
+        XCTAssertEqual(landing(.open(needsYou: false), allClosed).execution, .landing)
+        XCTAssertEqual(landing(.due, allClosed).execution, .landing)
+        XCTAssertNil(landing(.due, allClosed).attentionAt)
+        let left = landing(.left, allClosed, swarm: IntakeSwarmView(pause: .byHand))
+        XCTAssertEqual(left.execution, .paused, "nothing lands it")
+        XCTAssertNil(left.attentionAt, "the person stopped it")
+        XCTAssertEqual(landing(.left, allClosed, swarm: nil).execution, .paused, "before the reconciler's first pass too")
+        XCTAssertEqual(landing(nil, allClosed).execution, .completed)
+    }
+
+    func testWorkThatIsNotOnMainYetChangesNothingWhileTasksAreOpen() {
+        for owed in [IntakeLanding.due, .left] {
+            XCTAssertEqual(landing(owed, swarm: IntakeSwarmView(active: ["bd-2"])), landing(nil, swarm: IntakeSwarmView(active: ["bd-2"])))
+        }
+    }
+
+    func testALandingShowsBeforeTheTasksAreRead() {
+        func unread(_ blocked: Set<String>) -> IntakeDisplayStatus {
+            IntakeDisplayStatus.derive(released(), taskStatuses: nil, blockedTasks: blocked, landing: .open(needsYou: true))
+        }
+        XCTAssertEqual(unread([]).execution, .landing)
+        XCTAssertTrue(unread([]).needsAttention(now: now))
+        XCTAssertEqual(unread(["bd-1"]).execution, .blocked)
+    }
+
+    // MARK: - Code on another branch
+
+    /// br calls these tasks ready, so it read Starting for ever and alerted nobody.
+    func testTasksThatWaitOnlyForCodeReadWaiting() {
+        let view = IntakeSwarmView(waitingSince: now - 86_400, waitingForCode: ["bd-2": "Router", "bd-3": "Router"])
+        let s = landing(nil, swarm: view)
+        XCTAssertEqual(s.execution, .waiting)
+        XCTAssertEqual(s.word, "Waiting", "code is no gate")
+        XCTAssertEqual(s.waitingOn, ["Router"], "the phone names it too")
+        XCTAssertEqual(s.waitingLine, "Waiting for Router to reach this branch")
+        XCTAssertTrue(s.needsAttention(now: now))
+        var early = view; early.waitingSince = now - 86_399
+        XCTAssertFalse(landing(nil, swarm: early).needsAttention(now: now))
+    }
+
+    func testATaskThatCanStartIsNotHiddenByOneThatWaitsForCode() {
+        XCTAssertEqual(landing(nil, swarm: IntakeSwarmView(runnable: true, waitingForCode: ["bd-2": "Router"])).execution, .starting)
+        XCTAssertEqual(landing(nil, swarm: IntakeSwarmView(active: ["bd-3"], waitingForCode: ["bd-2": "Router"])).execution, .executing)
+        XCTAssertEqual(landing(nil, swarm: IntakeSwarmView(pause: .byHand, runnable: true, waitingForCode: ["bd-2": "Router"])).execution, .paused)
+    }
+
+    func testTheWaitingLine() {
+        func line(_ code: [String], gates: [String] = []) -> String? {
+            let tasks = Dictionary(uniqueKeysWithValues: zip(["bd-1", "bd-2", "bd-3"], code))
+            return IntakeDisplayStatus.derive(released(), taskStatuses: statuses("open", "open", "open"), waitingTasks: Set(["bd-1", "bd-2", "bd-3"]).subtracting(tasks.keys),
+                                              waitingOn: gates, swarm: IntakeSwarmView(waitingForCode: tasks), now: now).waitingLine
+        }
+        XCTAssertEqual(line(["Router"]), "Waiting for Router to reach this branch")
+        XCTAssertEqual(line(["Store", "Router"]), "Waiting for Router and Store to reach this branch")
+        XCTAssertEqual(line(["Store", "Router", "Ask"]), "Waiting for Ask and 2 more to reach this branch")
+        XCTAssertEqual(line([], gates: ["Sign-off"]), "Waiting on Sign-off")
+        XCTAssertNil(line([]))
+        XCTAssertEqual(honest(swarm: IntakeSwarmView(), waiting: ["bd-1", "bd-2", "bd-3"]).word, "Waiting on gate")
     }
 }

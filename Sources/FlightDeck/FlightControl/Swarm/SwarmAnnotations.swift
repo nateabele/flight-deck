@@ -70,18 +70,22 @@ enum SwarmAnnotations {
             lastActive: activeAgo(lastActive, now: now))
     }
 
+    static let integrator = SwarmSessionAnnotation(taskChip: "Integrator", contested: false, meter: nil, marker: nil, lastActive: nil)
+
     /// "2 needs waiting", "1 need waiting": the swarm header's and the intake row's chip text.
     static func needsWaitingText(_ n: Int) -> String { n == 1 ? "1 need waiting" : "\(n) needs waiting" }
 
-    /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
-    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0) -> SwarmHeaderSummary {
+    /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one. `showsHold` is false
+    /// where the hold has a line of its own.
+    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0,
+                       showsHold: Bool = true) -> SwarmHeaderSummary {
         let counts = "\(record.slotsUsed)/\(record.cap)"
         let stalled = record.stalledOn
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if let first = stalled.first {
             parts = ["swarm stalled on \(first)\(stalled.count > 1 ? " and \(stalled.count - 1) more" : "") · \(counts)"]
         }
-        if let hold = record.hold { parts.append(hold.reason) }
+        if showsHold, let hold = record.hold { parts.append(hold.reason) }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
@@ -165,21 +169,24 @@ extension SwarmService {
     func lastActiveAt(for session: UUID) -> Date? { host?.lastActiveAt(for: session) }
 
     func annotation(for session: UUID, now: Date = Date()) -> SwarmSessionAnnotation? {
-        guard let (_, agent) = agentRecord(session) else { return nil }
+        guard let (_, agent) = agentRecord(session) else {
+            // No swarm's agent, but the project's: its tab must say what opened it.
+            return landings?.isIntegrator(session) == true ? SwarmAnnotations.integrator : nil
+        }
         let headroom = agent.lease.flatMap { dependencies?.capacity.headroom(for: $0.lease) }
         return SwarmAnnotations.session(agent, headroom: headroom, contested: isContested(session),
                                         lastActive: lastActiveAt(for: session), now: now)
     }
 
     /// `eta` looks up an intake's snapshot; only an intake swarm asks it.
-    func summary(swarm: UUID, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
+    func summary(swarm: UUID, eta: (UUID) -> ETASnapshot? = { _ in nil }, showsHold: Bool = true) -> SwarmHeaderSummary? {
         guard let record = record(id: swarm) else { return nil }
         var snapshot: ETASnapshot?
         if case .intake(let id, _) = record.filter { snapshot = eta(id) }
         let contested = record.agents.filter { $0.state == .working || $0.state == .idle }
             .filter { isContested($0.session) }.count
         return SwarmAnnotations.header(record, contested: contested, eta: snapshot,
-                                       needsWaiting: needsWaiting(forProject: record.project))
+                                       needsWaiting: needsWaiting(forProject: record.project), showsHold: showsHold)
     }
 
     /// The project header's view of its live swarms; nil when none is live.

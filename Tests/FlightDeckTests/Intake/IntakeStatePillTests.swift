@@ -120,6 +120,25 @@ extension IntakeStatePillTests {
         XCTAssertEqual(running.waitingOn, [], "only a Waiting intake names what it waits on")
     }
 
+    /// Neutral while it goes on by itself; orange means that a person is needed.
+    func testLandingIsNeutralUntilItNeedsYou() {
+        let i = released(), live = ["bd-1": "closed", "bd-2": "closed", "bd-3": "open"]
+        for (needsYou, tint) in [(false, Color.secondary), (true, .orange)] {
+            let s = IntakeDisplayStatus.derive(i, taskStatuses: live, landing: .open(needsYou: needsYou))
+            XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Landing · 2 of 3")
+            XCTAssertEqual(IntakeStatePill.stateName(s), "Landing")
+            XCTAssertEqual(IntakeStatePill.tint(for: s), tint)
+        }
+    }
+
+    func testAWaitForCodeIsNotCalledAGate() {
+        let i = released()
+        let s = IntakeDisplayStatus.derive(i, taskStatuses: ["bd-1": "closed", "bd-2": "open", "bd-3": "closed"],
+                                           swarm: IntakeSwarmView(waitingForCode: ["bd-2": "Router"]))
+        XCTAssertEqual(IntakeStatePill.label(for: i, status: s), "Waiting · 2 of 3")
+        XCTAssertEqual(IntakeStatePill.stateName(s), "Waiting")
+    }
+
     func testCompletedIsGreenAndOnlyWhenEveryTaskIsClosed() {
         let i = released()
         let s = status(i, ["bd-1": "closed", "bd-2": "closed", "bd-3": "closed"])

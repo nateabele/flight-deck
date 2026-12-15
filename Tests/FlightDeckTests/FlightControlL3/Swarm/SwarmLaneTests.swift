@@ -102,7 +102,7 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.claimed, ["a1", "b1"])
         XCTAssertNil(try r.swarm(a).laneNote)
         XCTAssertEqual(try r.swarm(b).lane, .main)
-        XCTAssertEqual(try r.swarm(b).laneNote, "separate branches are not set up for this project")
+        XCTAssertEqual(try r.swarm(b).laneNote, "separate branches are not set up")
         r.close("a1"); r.close("b1")
         await r.observe()
         await r.pass()
@@ -170,10 +170,10 @@ final class SwarmLaneTests: XCTestCase {
         await r.reconciler.pass()
         XCTAssertEqual(r.claimed, ["a1"])
         XCTAssertEqual(try r.swarm(b).hold, .preparing)
-        XCTAssertEqual(r.why("b1"), "waiting: making its worktree")
+        XCTAssertEqual(r.why("b1"), "waiting: making its branch")
         XCTAssertEqual(r.reconciler.plans.values.first?.unstaffed[b.id], [])
         XCTAssertEqual(r.service.lanes(project: r.project), [])
-        XCTAssertTrue(r.service.summary(swarm: swarm.id)?.text.contains("making its worktree") == true)
+        XCTAssertTrue(r.service.summary(swarm: swarm.id)?.text.contains("making its branch") == true)
         r.setup.states[r.setup.runs[0]] = .finished(0)
         await r.settle()
         await r.pass()
@@ -520,10 +520,12 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.why("b2"), "waiting for Task a1 to reach this branch")
         XCTAssertEqual(try r.swarm(b).waiting, [WaitingTask(task: "b2", reason: "waiting for Task a1 to reach this branch")])
         XCTAssertEqual(r.reconciler.plans[key]?.unstaffed[b.id], [])
+        XCTAssertEqual(r.reconciler.view(intake: b.id)?.waitingForCode, ["b2": "Task a1"], "its status must not read Starting")
 
         try await r.git("merge", "-q", commit, in: r.swarm(b).checkout)
         await r.pass()
         XCTAssertEqual(r.claimed, ["a1", "b1", "b2"])
+        XCTAssertEqual(r.reconciler.view(intake: b.id)?.waitingForCode, [:])
     }
 
     /// The other way round: main waits until the branch has landed.
