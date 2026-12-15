@@ -45,9 +45,13 @@ final class StoreGuideGateSeams: GuideGateSeams {
     // MARK: The last reply
 
     func lastReply(of id: UUID) async -> String? {
-        let page = await timeline?.page(session: id, agent: nil, anchor: .latest, limit: TimelineLimits.defaultLimit)
+        await latestItems(of: id, limit: TimelineLimits.defaultLimit).flatMap(Self.closingReply)
+    }
+
+    private func latestItems(of id: UUID, limit: Int) async -> [TimelineItem]? {
+        let page = await timeline?.page(session: id, agent: nil, anchor: .latest, limit: limit)
         guard case .success(let page)? = page else { return nil }
-        return Self.closingReply(in: page.items)
+        return page.items
     }
 
     /// The reply the turn ended on; nil when a tool call or an error follows it. Such a turn was cut
@@ -60,6 +64,11 @@ final class StoreGuideGateSeams: GuideGateSeams {
               })
         else { return nil }
         return reply
+    }
+
+    func turnAnswersFollowUp(_ id: UUID) async -> Bool? {
+        await latestItems(of: id, limit: TimelineLimits.maxLimit)?.last { $0.kind == .userTurn }
+            .map { $0.body.text.hasPrefix(GuideGate.followUpPrefix) }
     }
 
     // MARK: Dialogs
@@ -90,6 +99,8 @@ final class StoreGuideGateSeams: GuideGateSeams {
         if case .success = result { return true }
         return false
     }
+
+    func dialogReleased(_ id: UUID) { store?.deliverHeldNotification(for: id) }
 
     // MARK: Follow-ups
 

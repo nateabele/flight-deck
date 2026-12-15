@@ -6926,6 +6926,7 @@ final class SessionStore: ObservableObject {
         // `flushPromptQueue()` prunes both once the tab is gone and its queue is empty.
         // The guide's own follow-up is the exception: it answers a turn the reopened agent is not in.
         guideGate?.tabClosed(id)
+        heldNotifications.remove(id)
         promptTypingLogged.removeValue(forKey: id)
         voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
@@ -9614,8 +9615,14 @@ final class SessionStore: ObservableObject {
             // Routing this through the interlock below for symmetry would be a regression, not
             // a tidy-up: it would make the refusal depend on a parse, so a screen that could
             // not be read would leave a person unable to say no from their phone.
+            //
+            // agy is the exception: its refusal is a row, so its driver reads the screen, and one that
+            // found no such row pressed nothing. That is a refusal to say so, not a denial.
+            guard driver.deny(injector) else {
+                recordEarlyAbort(.noFocusedRow, injector: injector)
+                return .unreadableScreen
+            }
             remember(answered: token, for: id)
-            driver.deny(injector)
             return .dispatched
 
         case .allow:
@@ -12791,12 +12798,13 @@ final class SessionStore: ObservableObject {
         }
         // After `applyReadState`, which still needs the window this tick may close.
         pluginReload.settle(transitions, now: stamp)
+        // Ahead of the notifications, which wait for a dialog it takes in hand.
+        guideGate?.observe(turns)
         deliverNotifications(transitions)
         // A `/login` typed in a tab is caught within the turn it was typed in: the turn ending
         // is the earliest moment after it that anything is idle enough to look.
         reconcileAccountsOfFinishedTurns(transitions)
         cancelSupersededPrompts(transitions)
-        guideGate?.observe(turns)
         // Below the three-axis guard above, so this writes only on a real transition — a
         // handful of small atomic writes a minute, not one per poll.
         // Recording activity here rather than at quit is what covers a SIGKILL (which is
@@ -12837,6 +12845,7 @@ final class SessionStore: ObservableObject {
         guard let notifier else { return }
         let active = appIsActive()
         for transition in transitions {
+            if transition.new?.activity != .waiting { heldNotifications.remove(transition.id) }
             // **The session's CURRENT gate on both sides, not `nil` on both sides.** This
             // pipeline only ever sees status edges — a gate opening moves neither `statuses`
             // nor `backgroundWorkSessions`, so it produces no `StatusTransition` at all, and
@@ -12859,16 +12868,33 @@ final class SessionStore: ObservableObject {
             case .none:
                 continue
             case .notify:
-                guard let status = transition.new, let named = titleAndProject(of: transition.id)
-                else { continue }
-                notifier.notify(
-                    sessionID: transition.id, title: named.title,
-                    subtitle: named.project, body: status.tooltip
-                )
+                // Guided tabs only: `GuideGate` usually answers this dialog itself, and a banner for one
+                // that is gone by the time it is read sends the person looking for nothing.
+                if guideGate?.isHandlingDialog(transition.id) == true {
+                    heldNotifications.insert(transition.id)
+                    continue
+                }
+                postWaiting(transition.id, transition.new)
             case .withdraw:
                 notifier.withdraw(sessionID: transition.id)
             }
         }
+    }
+
+    private func postWaiting(_ id: UUID, _ status: SessionStatus?) {
+        guard let status, let named = titleAndProject(of: id) else { return }
+        notifier?.notify(sessionID: id, title: named.title, subtitle: named.project, body: status.tooltip)
+    }
+
+    /// Tabs whose notification waits for `GuideGate` to finish with their dialog. Emptied by its
+    /// release, or by the tab leaving `waiting`.
+    private var heldNotifications: Set<UUID> = []
+
+    /// The gate left the dialog to the person, or its answer did not take: they are told now, unless
+    /// they are back at the app, where a banner was never posted.
+    func deliverHeldNotification(for id: UUID) {
+        guard heldNotifications.remove(id) != nil, statuses[id]?.activity == .waiting, !appIsActive() else { return }
+        postWaiting(id, statuses[id])
     }
 
     /// Forgets the status of a tab whose agent a move just retired, and tells a paired phone.

@@ -64,28 +64,35 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
             .lastPathComponent
     }
 
-    /// Every unanswered call of the turn `open` belongs to, the tab's own or the child's. grok raises
-    /// several in the same millisecond, and the transcript does not say whose card is drawn first.
-    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] {
-        if let own = Self.openCalls(in: lines, holding: open.callID) { return own }
+    /// Every unanswered call of this turn, the tab's own and those of each child holding a card. grok
+    /// raises several in the same millisecond and draws a child's card in the parent's terminal, and
+    /// no file says whose is up: a Yes meant for the child's `npm test` would press the parent's push.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
+        guard var calls = Self.openCalls(in: lines) else { return nil }
         for child in childrenHoldingPermission(url) {
-            let lines = GrokSubagents.tailLines(of: child.appendingPathComponent(GrokSessionFiles.transcriptName))
-            if let calls = Self.openCalls(in: lines, holding: open.callID) { return calls }
+            // A child's first message is its only one, so its whole file is the turn.
+            let lines = GrokSubagents.tailLines(of: child.appendingPathComponent(GrokSessionFiles.transcriptName), maxBytes: 8 << 20)
+            // A child known to hold a card, with no call to show for it, is one that cannot be judged.
+            guard let held = Self.openCalls(in: lines), !held.isEmpty else { return [] }
+            calls += held
         }
-        return []
+        guard calls.contains(where: { $0.body.callID == open.callID }),
+              // A plan review is the person's: its overlay takes letters as commands.
+              !calls.contains(where: { $0.body.tool == GrokPlanGate.tool }) else { return [] }
+        return PendingToolCall.reading(calls.map { ($0.body.tool ?? "", $0.body.text) })
     }
 
-    /// Nil when `callID` is not among them. Empty when one is a plan review, which is the person's:
-    /// its overlay takes letters as commands, and it is no permission to answer.
-    private static func openCalls(in lines: [SourceLine], holding callID: String) -> [PendingToolCall]? {
+    /// Nil when `lines` does not reach back to the start of the turn: a call from before them may be
+    /// the one on screen. Without the calls that only wait on a child, which raise no card.
+    private static func openCalls(in lines: [SourceLine]) -> [TimelineItem]? {
         let items = lines.flatMap { GrokTimelineMapper.items(inLine: $0.text, at: $0.offset) }
-        let turn = items[(items.lastIndex { $0.kind == .userTurn } ?? 0)...]
+        let start = items.lastIndex { $0.kind == .userTurn }
+        guard start != nil || lines.first?.offset == 0 else { return nil }
         let answered = Set(items.filter { $0.kind == .toolResult }.compactMap(\.body.callID))
-        let open = turn.filter { $0.kind == .toolCall && !answered.contains($0.body.callID ?? "") }
-        guard open.contains(where: { $0.body.callID == callID }) else { return nil }
-        guard !open.contains(where: { $0.body.tool == GrokPlanGate.tool }) else { return [] }
-        return PendingToolCall.reading(open.filter { !GrokSubagents.waitingTools.contains($0.body.tool ?? "") }
-            .map { ($0.body.tool ?? "", $0.body.text) })
+        return items[(start ?? 0)...].filter {
+            $0.kind == .toolCall && !answered.contains($0.body.callID ?? "")
+                && !GrokSubagents.waitingTools.contains($0.body.tool ?? "")
+        }
     }
 
     /// A child's card, vouched for by the child's own `events.jsonl` (an unresolved

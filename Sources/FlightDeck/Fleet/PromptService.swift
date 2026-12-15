@@ -76,8 +76,8 @@ final class PromptService {
     /// one, so the plain window can hold the batch's tail without its front.
     nonisolated static let namedTailRecords = 32
 
-    /// The window for every call open in the current turn, not only the newest. Wide, because one
-    /// left outside it would not be judged; read once per dialog, not per tick.
+    /// The first window for every call open in the current turn, not only the newest. Wide, because
+    /// a turn runs to hundreds of records; read once per dialog, not per tick.
     nonisolated static let pendingCallRecords = 256
 
     /// The hard ceiling the widen loop in `openPrompt(inSession:)` will not read past.
@@ -731,8 +731,13 @@ final class PromptService {
     /// the calls cannot be read.
     func pendingCalls(for open: OpenPrompt, inSession session: UUID) -> [PendingToolCall] {
         guard case .success(let read) = preflight(session) else { return [] }
-        return read.reader.pendingCalls(for: open, inTranscriptAt: read.url,
-                                        tail: tail(read.url, Self.pendingCallRecords).lines)
+        var limit = Self.pendingCallRecords
+        while true {
+            let (lines, hasMore) = tail(read.url, limit)
+            if let calls = read.reader.pendingCalls(for: open, inTranscriptAt: read.url, tail: lines) { return calls }
+            guard hasMore, limit < Self.maxTailRecords else { return [] }
+            limit *= 8
+        }
     }
 
     /// Everything `openPrompt` decides before reading a byte, split out so the scheduled

@@ -32,7 +32,7 @@ struct GeminiOpenPromptReader: AgentOpenPromptReader {
 
     /// From the stored arguments and never `open`'s summary, which prefers `toolSummary`: the model's
     /// own description of the call, and the model is who the policy is judging.
-    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] {
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
         guard let conversation = GeminiPaths.conversation(ofTranscript: url),
               let calls = GeminiStepStore.pendingCalls(in: conversation.paths.stepStore(conversation.id)),
               calls.contains(where: { $0.callID == open.callID }),

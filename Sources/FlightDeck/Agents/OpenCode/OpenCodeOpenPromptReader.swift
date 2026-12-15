@@ -33,7 +33,10 @@ struct OpenCodeOpenPromptReader: AgentOpenPromptReader {
     /// shell those are the commands split apart, with `cd` left out and how they were joined lost,
     /// and for `external_directory` only a folder. So a shell that did not say its command, and an
     /// `external_directory` that names no file either, are not readable.
-    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] {
+    ///
+    /// Nor is `doom_loop`, whatever it names: OpenCode asks it when the agent has made one call three
+    /// times running, and whether to let it go on is the question, not whether the call is safe.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
         for line in lines.reversed() {
             guard line.text.contains(open.callID),
                   let record = (try? JSONSerialization.jsonObject(with: Data(line.text.utf8))) as? [String: Any],
@@ -41,13 +44,13 @@ struct OpenCodeOpenPromptReader: AgentOpenPromptReader {
             else { continue }
             let permission = record["permission"] as? String ?? ""
             let metadata = record["metadata"] as? [String: Any] ?? [:]
-            let command = metadata["command"] as? String
-            let file = (metadata["filepath"] ?? metadata["filePath"]) as? String
-            if permission == "external_directory", command == nil, file == nil { return [] }
-            let paths = file.map { [$0] } ?? (command == nil ? record["patterns"] as? [String] ?? [] : [])
-            return [PendingToolCall(tool: permission, command: command, paths: paths)]
+            let namesItsCall = metadata["command"] != nil || metadata["filepath"] != nil
+            if permission == "doom_loop" || (permission == "external_directory" && !namesItsCall) { return [] }
+            // The patterns say nothing the metadata does not, where the metadata says anything.
+            let input = namesItsCall ? metadata : metadata.merging(["patterns": record["patterns"] ?? []]) { $1 }
+            return [PendingToolCall(tool: permission, input: input)]
         }
-        return []
+        return nil
     }
 
     /// **nil, because there is no second file to look in.** An OpenCode subagent is a child

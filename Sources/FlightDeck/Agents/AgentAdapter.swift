@@ -529,8 +529,9 @@ protocol AgentOpenPromptReader: Sendable {
     /// of the newest would press Yes on a card nobody judged.
     ///
     /// Empty means the calls cannot be read, and the dialog is the person's. That is the default,
-    /// so an agent is never answered for by inheriting this.
-    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]
+    /// so an agent is never answered for by inheriting this. Nil means `lines` starts too late to
+    /// hold them all, and the caller should read further back.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]?
 }
 
 extension AgentOpenPromptReader {
@@ -557,7 +558,7 @@ extension AgentOpenPromptReader {
 
     func auxiliaryStamp(forTranscriptAt url: URL) -> String? { nil }
 
-    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] { [] }
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? { [] }
 }
 
 /// **Typing a message into a live agent and submitting it.**
@@ -792,7 +793,11 @@ protocol AgentDialogDriver {
     /// Refusal with no reading at all — one key event, no viewport parse, no row arithmetic.
     /// It is the path a worried person reaches for from a pocket, and it is deliberately the
     /// one path that cannot be wrong about which row it is on, because it is not on a row.
-    func deny(_ injector: TextInjecting)
+    ///
+    /// Returns whether anything was pressed. Only agy's can say no: its refusal is a row, and it
+    /// presses nothing when it cannot find it.
+    @discardableResult
+    func deny(_ injector: TextInjecting) -> Bool
 }
 
 /// Whether a failed turn is worth retrying, and what revives it. See

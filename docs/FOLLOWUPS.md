@@ -28,6 +28,10 @@ which spends one model turn.
   gates, and no sign of it, until someone answers that question. `/switch-account`'s `flightdeck.json` is
   held back the same way and already causes the question, in guided and other tabs alike. A candidate:
   `--trust` on a guided tab's launch. Probe 1.0.106 before relying on either.
+- **A second permission card of a parallel grok or agy batch may be left to the person.** Flight Deck's
+  gate answers one dialog per call id, and neither agent's files say whose card is on screen, only which
+  calls are open. After the first answer the newest open call can keep the same id while the next card is
+  up, and answering that id again could approve a card nobody judged. The person is notified instead.
 - **codex below 0.163.0 gets no guide hooks.** They go on the shared daemon's threads, like the
   `/switch-account` hook, and an older codex has no shared daemon.
 
