@@ -622,11 +622,18 @@ final class SessionStore: ObservableObject {
         // resolved against its own account in `launchEnvironment`.
         guard agent == .claude else { return options }
         let account = preferences?.account(for: .claude, project: project)
-        return ClaudePluginLocation.applying(
+        let applied = ClaudePluginLocation.applying(
             to: options, bundle: .main,
             userStatusLine: claudeUserStatusLine(project: project, account: account),
             theme: claudeTheme(project: project, account: account),
             projectDirectory: URL(fileURLWithPath: project, isDirectory: true))
+        // The guide pack and its permission profile are added here for the same reason as the
+        // bundled plugin above. The pack is materialized only for a guided project, so every
+        // other tab's status poll does no extra disk work; `applying` above already re-checks
+        // its own copy on each call, and `materialize` rewrites nothing that is unchanged.
+        let guided = preferences?.isGuided(project: project) ?? false
+        return GuideLaunch.claudeOptions(applied, guided: guided,
+                                         guidePack: guided ? GuidePluginLocation.current(bundle: .main) : nil)
     }
 
     /// The theme a claude tab here runs under, so its colours follow the terminal's light/dark

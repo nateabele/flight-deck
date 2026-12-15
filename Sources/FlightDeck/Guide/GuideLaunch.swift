@@ -30,6 +30,22 @@ enum GuideLaunch {
         return ["fd-guide": guideBinary]
     }
 
+    /// Flags that mean the person already decided how claude asks for permission.
+    private static let permissionFlags = ["--permission-mode", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"]
+
+    /// Adds the guide pack as a second `--plugin-dir` and runs the tab in `auto` permission mode,
+    /// unless the person or project set any permission flag. A guided person cannot judge a
+    /// per-command prompt, and the guide's own hooks are the rail; a tab that kept claude's default
+    /// would stall on prompts nobody can answer. Unchanged when not guided or not claude.
+    static func claudeOptions(_ options: AgentOptions, guided: Bool, guidePack: URL?) -> AgentOptions {
+        guard guided, case .claude(var flags) = options else { return options }
+        if let guidePack { flags = ClaudePluginLocation.injecting(into: flags, pluginDirectory: guidePack) }
+        if !permissionFlags.contains(where: { flags.values[$0] != nil }) {
+            flags.values["--permission-mode"] = .value("auto")
+        }
+        return .claude(flags)
+    }
+
     /// `Contents/MacOS/fd-guide`, beside the CLI. Nil unless it can run, so a bundle built without
     /// it names no binary instead of one every hook would fail to start.
     static func bundledBinary(bundle: Bundle = .main) -> URL? {
