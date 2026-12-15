@@ -1366,22 +1366,34 @@ final class FleetService: ObservableObject {
         case .success(let found): project = found
         case .failure(let refusal): return reply(.err(cid: cid, code: refusal.code, message: refusal.message))
         }
-        let noBrief = ServerFrame.err(cid: cid, code: "no_brief", message: "\(project.root.path) has no direction brief to confirm.")
-        // Said now rather than from behind another project's card.
-        guard Brief.state(in: GuideProject(root: project.root)) != .absent else { return reply(noBrief) }
-        if !wait { reply(.ack(cid: cid)) }
-        // After that `ack` every reply below is dropped: the `cid` is answered (`FleetSocketServer.onRequest`).
-        let asking = Task { @MainActor [store] in
-            do {
-                reply(.briefConfirmed(cid: cid, confirmed: try await store.briefConfirms.request(project: project.root, askers: project.askers)))
-            } catch BriefError.noBrief {
-                reply(noBrief)
-            } catch {
-                reply(.err(cid: cid, code: "withdrawn", message: "The tab that asked was closed before the brief was confirmed."))
+        let failure = { (error: Error) -> ServerFrame in
+            switch error {
+            case BriefError.noBrief:
+                .err(cid: cid, code: "no_brief", message: "\(project.root.path) has no direction brief to confirm.")
+            case let unshowable as BriefUnshowable:
+                .err(cid: cid, code: unshowable.code, message: unshowable.message)
+            default:
+                .err(cid: cid, code: "withdrawn", message: "The request was withdrawn: the tab that asked was closed, or the project is no longer guided.")
             }
         }
-        // A caller that did not wait is always gone by the time the person answers.
-        if wait { cancellation?.onCancel { asking.cancel() } }
+        // Said now rather than from behind another project's card.
+        let brief = GuideProject(root: project.root)
+        let isConfirmed = Brief.state(in: brief).isConfirmed
+        if !isConfirmed {
+            do { _ = try BriefRequest.read(brief) } catch { return reply(failure(error)) }
+        }
+        guard wait else {
+            store.briefConfirms.post(project: project.root, tab: tab, askers: project.askers)
+            return reply(.ack(cid: cid))
+        }
+        if !isConfirmed { reply(.briefWaiting(cid: cid, tellsTab: tab != nil)) }
+        let asking = Task { @MainActor [store] in
+            do {
+                reply(.briefConfirmed(cid: cid, confirmed: try await store.briefConfirms.request(project: project.root, tab: tab, askers: project.askers)))
+            } catch { reply(failure(error)) }
+        }
+        // Stops only the waiting; the card stays for the person (`BriefConfirmQueue`).
+        cancellation?.onCancel { asking.cancel() }
     }
 
     private func publishPhonePresence() {

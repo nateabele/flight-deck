@@ -945,7 +945,8 @@ public final class FleetSocketServer: @unchecked Sendable {
                 // asserted it is — makes it impossible instead of merely documented.
                 //
                 // A delegation stream (`flightdeck run`) and an infra `up`/`down` are the
-                // requests answered with many frames: their `delegateStarted`/`delegateNotice`/
+                // requests answered with many frames, and a brief confirmation says it is waiting before it
+                // answers (`briefWaiting`): their `delegateStarted`/`delegateNotice`/
                 // `delegateOutput`/`infraProgress` frames pass and leave the `cid` open, and the
                 // terminal frame closes it like any reply.
                 // Every frame any other request draws is terminal, so for those this is the
@@ -1094,7 +1095,7 @@ public enum FleetSocketError: Error {
 
 public extension ServerFrame {
     /// More frames may follow this one on its `cid` (a delegation stream, see
-    /// `DelegationControlWire.swift`, or an infra `up`/`down`, see `InfraControlWire.swift`).
+    /// `DelegationControlWire.swift`; an infra `up`/`down`, see `InfraControlWire.swift`; `briefWaiting`).
     /// Exhaustive with no `default`, so a new reply case cannot compile until someone decides
     /// whether it ends its request; deciding wrong either way is a hang (a stream closed
     /// early) or a stray frame (a reply left open).
@@ -1104,7 +1105,7 @@ public extension ServerFrame {
     /// sends nothing after a detached one, so leaving that `cid` open costs nothing.
     var continuesStream: Bool {
         switch self {
-        case .delegateStarted, .delegateNotice, .delegateOutput, .infraProgress:
+        case .delegateStarted, .delegateNotice, .delegateOutput, .infraProgress, .briefWaiting:
             return true
         case .canvas, .peer, .snapshot, .event, .caughtUp, .ack, .err, .page, .newSessionOptions, .macEndpoints, .recentlyClosed,
              .conversations, .searchHits, .session, .sessionWorktree, .phoneRequest, .intakeDetail, .intakePlan, .intakeThread, .intakeReview, .intakeTasks, .archivedIntakes, .fileChunk, .hostList,

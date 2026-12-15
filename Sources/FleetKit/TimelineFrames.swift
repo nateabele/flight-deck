@@ -317,8 +317,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     case imageUpload(session: UUID, data: Data, format: String)
     /// Puts the direction brief of the guided project at `project`, an absolute path, in front of
     /// the Mac's user to confirm (`flightdeck guide confirm-brief`). With `wait` it is answered
-    /// `briefConfirmed` once they have, and withdrawn if the caller goes first; without, `ack` at
-    /// once. A request, not a `FleetCommand`, because the answer is what the caller came for and a
+    /// `briefWaiting` and then `briefConfirmed` once they have; without, `ack` at once. The card stays
+    /// up if the caller goes first, and asking again joins it. A request, not a `FleetCommand`, because the answer is what the caller came for and a
     /// command's `ack` cannot carry it. Only the local CLI asks; a Mac from before it answers
     /// `unsupported`.
     case guideConfirmBrief(project: String, wait: Bool)

@@ -856,7 +856,7 @@ final class CLIRunner {
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
             // `confirmBrief` reads its own reply, for the exit status; here only to be complete.
-            case .briefConfirmed: self.out(CLIOutput.line(frame))
+            case .briefConfirmed, .briefWaiting: self.out(CLIOutput.line(frame))
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
@@ -902,7 +902,7 @@ final class CLIRunner {
     }
 
     /// `guide confirm-brief`: `guide-start` acts on the exit status alone. 0 confirmed (or, without
-    /// `wait`, the card is asked for), 2 a project Flight Deck refuses, 3 no brief, 69 the person was not
+    /// `wait`, the card is asked for), 2 a project or brief Flight Deck refuses, 3 no brief, 69 the person was not
     /// asked or could not answer. 1 is only ever "Keep editing": a failure sharing it would send the
     /// agent back to a brief the person never turned down.
     private func confirmBrief(_ path: String, wait: Bool) {
@@ -913,11 +913,16 @@ final class CLIRunner {
                 self.out(self.askedForJSON ? "{\"confirmed\":\(confirmed)}"
                          : confirmed ? "The brief is confirmed." : "Not confirmed: the person chose to keep editing.")
                 self.finish(confirmed ? 0 : 1)
+            case .briefWaiting(_, let tellsTab):
+                // Said before anything else, because an agent's time limit may cut this command off.
+                self.err("flightdeck: waiting for the person to confirm the direction. It is safe to stop waiting: "
+                         + (tellsTab ? "Flight Deck will tell the agent their answer."
+                                     : "the card stays up, and running this again waits for the same answer."))
             case .ack: self.finish(0)
             case .err(_, let code, let message):
                 let status: Int32 = switch code {
                 case "no_brief": 3
-                case "unknown_project", "not_guided", "out_of_scope": 2
+                case "unknown_project", "not_guided", "out_of_scope", "brief_too_long", "brief_not_text": 2
                 default: 69
                 }
                 let outOfScope = code == "out_of_scope" ? "Flight Deck’s settings do not let this tab ask about that project." : nil

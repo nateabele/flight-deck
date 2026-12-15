@@ -451,7 +451,7 @@ final class SessionStore: ObservableObject {
 
     /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
     /// presents them.
-    let briefConfirms = BriefConfirmQueue()
+    private(set) lazy var briefConfirms = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
 
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
@@ -4185,6 +4185,10 @@ final class SessionStore: ObservableObject {
             // render, after the change has landed) recomputes.
             self?.accountMismatchCache = nil
             self?.objectWillChange.send()
+            // Guided mode may have been switched off under a brief card. After the change has landed.
+            if self?.briefConfirms.pending != nil {
+                Task { @MainActor [weak self] in self?.withdrawOrphanedBriefs() }
+            }
         }
         // Shell records land asynchronously, up to half a second after the tab they belong to
         // (see `SurfaceProcessRegistry`), so the `persist()` that `newSession`/`restore` already

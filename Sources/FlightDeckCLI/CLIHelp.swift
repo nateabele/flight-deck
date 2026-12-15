@@ -1215,11 +1215,13 @@ public enum CLIHelp {
                     in Flight Deck and guided.
 
                     Without --wait it returns once the card is asked for. With --wait it blocks until
-                    the person answers; if it is stopped first, the card goes away.
+                    the person answers. Stopping it is safe: the card stays up, Flight Deck tells the
+                    tab that asked the answer, and running it again waits for the same card.
 
                     Exits 0 when they confirmed, 1 when they chose Keep editing, 2 when P is not a
-                    guided project open in Flight Deck, 3 when there is no brief, and 69 when Flight
-                    Deck could not be reached or the request ended without an answer.
+                    guided project open in Flight Deck or its brief cannot be shown (over 32 KB, or
+                    not text), 3 when there is no brief, and 69 when Flight Deck could not be reached
+                    or the request ended without an answer.
                     """,
                     options: [
                         ("--project P", "required: the project's folder, or any folder inside it"),

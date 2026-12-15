@@ -279,6 +279,20 @@ default:
     break
 }
 
+// `fd-guide` runs `guide confirm-brief --wait` as its child, and an agent's time limit may kill only
+// `fd-guide`. Left behind, this would still count as someone waiting, and Flight Deck would not tell
+// the tab the person's answer.
+var parentWatch: DispatchSourceProcess?
+if case .guideConfirmBrief(_, wait: true) = invocation.command, getppid() > 1 {
+    let parent = getppid()
+    let watch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    watch.setEventHandler { exit(69) }
+    watch.resume()
+    parentWatch = watch
+    // Gone before the watch was set, so it will never fire.
+    if getppid() != parent { exit(69) }
+}
+
 // A codex command runs in the account's shared daemon, so it has no FLIGHT_DECK_SESSION_ID
 // of its own; the app knows its tab from the CODEX_THREAD_ID in the hello. Asked only when
 // `self` is named, so no other verb pays the round trip.
@@ -301,6 +315,6 @@ if context.selfID == nil, namesSelf, env["CODEX_THREAD_ID"].flatMap(UUID.init(uu
 } else {
     runner.run()
 }
-withExtendedLifetime(interruptSources) {
+withExtendedLifetime((interruptSources, parentWatch)) {
     dispatchMain()
 }

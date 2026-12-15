@@ -1069,7 +1069,7 @@ public final class FleetConnector: @unchecked Sendable {
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
              .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy,
-             .briefConfirmed:
+             .briefConfirmed, .briefWaiting:
             // Delegated execution's, `account.switch`, worktree `session.new`, `intake.tasks`,
             // `swarm.options`, `swarm.why` and `guide.confirmBrief` replies, which answer only
             // requests the phone never sends (`delegate.*`, `recipe.*`, `account.switch`,

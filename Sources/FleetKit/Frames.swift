@@ -1388,6 +1388,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to a waiting `FleetRequest.guideConfirmBrief`: the person confirmed the brief, or
     /// chose to keep editing. Unsequenced, like `page`, and sent only to the local CLI that asked.
     case briefConfirmed(cid: Int, confirmed: Bool)
+    /// A waiting `guideConfirmBrief` was taken and the person is being asked; `briefConfirmed` follows
+    /// on its `cid`. `tellsTab`: the Mac knows which tab asked, and gives it the answer if the caller
+    /// stops waiting.
+    case briefWaiting(cid: Int, tellsTab: Bool)
 
     enum CodingKeys: String, CodingKey {
         case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
@@ -1395,7 +1399,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, tasks, moved, worktree, swarmOptions, archived, commands
-        case path, swarmWhy, confirmed
+        case path, swarmWhy, confirmed, tellsTab
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1412,7 +1416,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case swarmWhy
         case slashCommands
         case imageSaved
-        case briefConfirmed
+        case briefConfirmed, briefWaiting
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1614,6 +1618,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.briefConfirmed, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(confirmed, forKey: .confirmed)
+        case .briefWaiting(let cid, let tellsTab):
+            try c.encode(Tag.briefWaiting, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(tellsTab, forKey: .tellsTab)
         case .accountChoices(let cid, let choices):
             try c.encode(Tag.accountChoices, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1796,6 +1804,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .briefConfirmed:
                 self = .briefConfirmed(cid: try c.decode(Int.self, forKey: .cid),
                                        confirmed: try c.decode(Bool.self, forKey: .confirmed))
+            case .briefWaiting:
+                self = .briefWaiting(cid: try c.decode(Int.self, forKey: .cid),
+                                     tellsTab: try c.decode(Bool.self, forKey: .tellsTab))
             case .accountChoices:
                 self = .accountChoices(cid: try c.decode(Int.self, forKey: .cid),
                                        try c.decode(WireAccountChoices.self, forKey: .choices))
@@ -1833,7 +1844,7 @@ public extension ServerFrame {
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
              .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
-             .briefConfirmed(let cid, _):
+             .briefConfirmed(let cid, _), .briefWaiting(let cid, _):
             return cid
         }
     }
