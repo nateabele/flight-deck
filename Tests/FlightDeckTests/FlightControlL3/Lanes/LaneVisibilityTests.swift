@@ -72,7 +72,7 @@ private final class WatchedRunner: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [[String]] = []
     private var isBroken: @Sendable ([String]) -> Bool = { _ in false }
-    private var isHeld = false
+    private var held: ([String]) -> Bool = { _ in false }
 
     var calls: [[String]] { lock.withLock { asked } }
     /// The questions whether a commit is in a checkout.
@@ -80,12 +80,12 @@ private final class WatchedRunner: CommandRunner, @unchecked Sendable {
     func forget() { lock.withLock { asked = [] } }
     func fail(_ which: @escaping @Sendable ([String]) -> Bool) { lock.withLock { isBroken = which } }
     func work() { fail { _ in false } }
-    func hold(_ on: Bool) { lock.withLock { isHeld = on } }
+    func hold(_ on: Bool, only verb: String? = nil) { lock.withLock { held = { on && (verb == nil || $0.first == verb) } } }
 
     func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
              processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
         let broken = lock.withLock { asked.append(arguments); return isBroken(arguments) }
-        while lock.withLock({ isHeld }) { try await Task.sleep(nanoseconds: 5_000_000) }
+        while lock.withLock({ held(arguments) }) { try await Task.sleep(nanoseconds: 5_000_000) }
         if broken { throw CocoaError(.fileNoSuchFile) }
         return try await SystemCommandRunner().run(executable: executable, arguments: arguments, cwd: cwd, environment: environment,
                                                    processGroup: processGroup, onSpawn: onSpawn)
@@ -107,9 +107,10 @@ final class LaneVisibilityTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: rig.root) }
 
     /// As after an app restart: only the file is left.
-    private func make() -> LaneVisibility {
+    private func make(limit: TimeInterval = 120) -> LaneVisibility {
         let environment = rig.environment
-        return LaneVisibility(root: rig.state, git: LandingGit(runner: runner, environment: { environment }), now: { [unowned self] in clock })
+        return LaneVisibility(root: rig.state, git: LandingGit(runner: runner, environment: { environment }), now: { [unowned self] in clock },
+                              branchGit: BranchGit(runner: runner, environment: { environment }), limit: limit)
     }
 
     /// `edges` are (dependent, prerequisite); "closed" names the closed tasks.
@@ -337,7 +338,7 @@ final class LaneVisibilityTests: XCTestCase {
         runner.forget()
         let waits = await hidden(in: rig.main, shared)
         XCTAssertEqual(waits.count, 2)
-        XCTAssertEqual(runner.calls.count, 1, "only where the checkout is: \(runner.calls)")
+        XCTAssertEqual(runner.calls.compactMap(\.first).sorted(), ["for-each-ref", "rev-parse"], "only where the checkout and the branches are")
 
         try rig.git("merge", "-q", "--no-ff", "-m", "land", VisibilityRig.branch, in: rig.main)
         _ = await hidden(in: rig.main, shared)
@@ -361,7 +362,10 @@ final class LaneVisibilityTests: XCTestCase {
         let (first, second) = await (one, two)
         XCTAssertEqual(first, ["a1": HiddenCode(prerequisite: "p1"), "a2": HiddenCode(prerequisite: "p2")])
         XCTAssertEqual(second, first)
-        XCTAssertEqual(runner.ancestry.count, 2)
+        // Both in main, and p1 in the lane: p2 is the lane's tip.
+        XCTAssertEqual(runner.ancestry.count, 3)
+        XCTAssertEqual(Set(runner.ancestry).count, 3)
+        XCTAssertEqual(runner.calls.filter { $0.first == "for-each-ref" }.count, 1)
         XCTAssertEqual(runner.calls.filter { $0.last == "HEAD^{commit}" }.count, 1)
     }
 
@@ -372,7 +376,8 @@ final class LaneVisibilityTests: XCTestCase {
         XCTAssertEqual(p1["commit"] as? String, tip)
         XCTAssertEqual(p1["lane"] as? String, VisibilityRig.branch)
         XCTAssertEqual(p1["at"] as? String, "2027-01-15T08:00:00Z")
-        XCTAssertEqual(p1.count, 3)
+        XCTAssertEqual(p1["checkout"] as? String, rig.lane)
+        XCTAssertEqual(p1.count, 4)
         visibility = make()
         let waits = await hidden(in: rig.main)
         XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
@@ -385,6 +390,7 @@ final class LaneVisibilityTests: XCTestCase {
             try Data(text.utf8).write(to: file)
             visibility = make()
             XCTAssertFalse(visibility.isNoted("p1", project: rig.main))
+            XCTAssertEqual(try rig.closes().count, 0, "the project still has lanes")
             await closeInLane("p1")
             let names = try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)
             let aside = try XCTUnwrap(names.first { $0.hasPrefix("\(file.lastPathComponent).\(tag)-") }, "\(names)")
@@ -411,5 +417,247 @@ final class LaneVisibilityTests: XCTestCase {
         _ = await hidden(in: rig.main, tasks)
         XCTAssertEqual(noted(), ["needed", "p3"], "p3 was closed just now")
         XCTAssertEqual(try rig.closes().keys.sorted(), ["needed", "p3"])
+    }
+
+    // MARK: Commits that were rewritten, and branches that are gone
+
+    private let held = ["a1": HiddenCode(prerequisite: "p1")]
+    private let unsure = ["a1": HiddenCode(prerequisite: "p1", unsure: true)]
+
+    /// The lane's folder is removed, and its branch too when asked.
+    private func removeLane(branch: Bool) throws {
+        try rig.git("worktree", "remove", "--force", rig.lane, in: rig.main)
+        if branch { try rig.git("branch", "-q", "-D", VisibilityRig.branch, in: rig.main) }
+    }
+
+    func testACloseInTheSameLaneHoldsNothingAndAsksNothing() async throws {
+        visibility.laneStarted(project: rig.main)
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        await closeInMain("p2")
+        try rig.git("commit", "-q", "--amend", "-m", "again", in: rig.lane)
+        for _ in 0..<2 {
+            runner.forget()
+            var waits = await hidden(in: rig.lane)
+            XCTAssertEqual(waits, [:])
+            waits = await hidden(in: rig.main, graph([("b1", "p2")], closed: ["p2"]))
+            XCTAssertEqual(waits, [:])
+            XCTAssertEqual(runner.calls, [])
+            visibility = make()
+        }
+    }
+
+    func testAnAmendedCommitIsFollowed() async throws {
+        let first = try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        try rig.git("commit", "-q", "--amend", "-m", "better words", in: rig.lane)
+        let second = try rig.git("rev-parse", "HEAD", in: rig.lane)
+        XCTAssertNotEqual(first, second)
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, held)
+        XCTAssertEqual(try rig.closes()["p1"]?["commit"] as? String, second)
+
+        // Amended and landed between two passes.
+        try rig.git("commit", "-q", "--amend", "-m", "best words", in: rig.lane)
+        try rig.git("merge", "-q", "--no-ff", "-m", "land", VisibilityRig.branch, in: rig.main)
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:])
+    }
+
+    func testARebaseOfMainIsFollowed() async throws {
+        visibility.laneStarted(project: rig.main)
+        try rig.git("branch", "upstream", in: rig.main)
+        let first = try rig.commit("p1", in: rig.main)
+        await closeInMain("p1")
+        var waits = await hidden(in: rig.lane)
+        XCTAssertEqual(waits, held)
+        try rig.git("checkout", "-q", "upstream", in: rig.main)
+        try rig.commit("theirs", in: rig.main)
+        try rig.git("checkout", "-q", "main", in: rig.main)
+        try rig.git("rebase", "-q", "upstream", in: rig.main)
+        waits = await hidden(in: rig.lane)
+        XCTAssertEqual(waits, held)
+        XCTAssertNotEqual(try rig.closes()["p1"]?["commit"] as? String, first)
+        try rig.git("merge", "-q", "-m", "update", "main", in: rig.lane)
+        waits = await hidden(in: rig.lane)
+        XCTAssertEqual(waits, [:])
+    }
+
+    /// The main checkout can be on another branch for a while. Its tip says nothing about what main closed.
+    func testAnotherBranchInTheMainCheckoutIsNotARewrite() async throws {
+        visibility.laneStarted(project: rig.main)
+        let commit = try rig.commit("p1", in: rig.main)
+        await closeInMain("p1")
+        try rig.git("checkout", "-q", "-b", "other", "main~1", in: rig.main)
+        let waits = await hidden(in: rig.lane)
+        XCTAssertEqual(waits, held)
+        XCTAssertEqual(try rig.closes()["p1"]?["commit"] as? String, commit)
+    }
+
+    func testABranchDeletedAfterASquashHoldsNothing() async throws {
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, held)
+        try rig.git("merge", "-q", "--squash", VisibilityRig.branch, in: rig.main)
+        try rig.git("commit", "-q", "-m", "squashed", in: rig.main)
+        try removeLane(branch: true)
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:])
+    }
+
+    /// Main did not move, so what was learnt about main alone would hold the task for ever.
+    func testABranchDeletedWithoutLandingHoldsNothing() async throws {
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, held)
+        try removeLane(branch: true)
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:])
+    }
+
+    /// After a landing the branch goes, and its commit is on main: another lane still has to take it in.
+    func testACommitOnAnotherBranchStillHolds() async throws {
+        let other = rig.root.appendingPathComponent("repo.fc/other-5e6f7a8b").path
+        try rig.git("worktree", "add", "-q", "-b", "fc/other-5e6f7a8b", other, in: rig.main)
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        try rig.git("merge", "-q", "--no-ff", "-m", "land", VisibilityRig.branch, in: rig.main)
+        try removeLane(branch: true)
+        var waits = await hidden(in: other)
+        XCTAssertEqual(waits, held)
+        runner.forget()
+        waits = await hidden(in: other)
+        XCTAssertEqual(waits, held)
+        XCTAssertEqual(runner.calls.count, 2, "\(runner.calls)")
+        try rig.git("merge", "-q", "-m", "update", "main", in: other)
+        waits = await hidden(in: other)
+        XCTAssertEqual(waits, [:])
+    }
+
+    func testUnknownBranchesHoldTheTask() async throws {
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        try removeLane(branch: true)
+        for last in ["refs/heads", "--contains"] {
+            runner.fail { $0.first == "for-each-ref" && (last == "refs/heads" || $0.contains(last)) }
+            let waits = await hidden(in: rig.main)
+            XCTAssertEqual(waits, unsure)
+        }
+    }
+
+    // MARK: Folders that are gone
+
+    /// A finished lane's folder goes to the Trash, and a relaunch starts in main.
+    func testALaneWhoseFolderIsGoneIsAnsweredForMain() async throws {
+        visibility.laneStarted(project: rig.main)
+        try rig.commit("p2", in: rig.main)
+        await closeInMain("p2")
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        try removeLane(branch: false)
+        let both = graph([("a1", "p1"), ("b1", "p2")], closed: ["p1", "p2"])
+        var waits = await hidden(in: rig.lane, both)
+        XCTAssertEqual(waits, held, "main has p2, and not what the lane closed")
+        try rig.git("merge", "-q", "--no-ff", "-m", "land", VisibilityRig.branch, in: rig.main)
+        waits = await hidden(in: rig.lane, both)
+        XCTAssertEqual(waits, [:])
+    }
+
+    /// Main's tip in its place would say that main has the code.
+    func testAnUnreadCloseIsReadOnTheLanesBranchWhenItsFolderIsGone() async throws {
+        let tip = try rig.commit("p1", in: rig.lane)
+        runner.fail { _ in true }
+        await closeInLane("p1")
+        try removeLane(branch: false)
+        runner.fail { $0.first == "for-each-ref" }
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, unsure)
+        XCTAssertNil(try rig.closes()["p1"]?["commit"])
+        runner.work()
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, held)
+        XCTAssertEqual(try rig.closes()["p1"]?["commit"] as? String, tip)
+    }
+
+    // MARK: The file, and limits
+
+    func testAFileThatCannotBeReadIsLeftAloneAndReadLater() async throws {
+        let tip = try rig.commit("p1", in: rig.lane)
+        for task in ["p1", "p3"] { await closeInLane(task) }
+        let file = try XCTUnwrap(try rig.file())
+        let before = try Data(contentsOf: file)
+        func mode(_ bits: Int) throws { try FileManager.default.setAttributes([.posixPermissions: bits], ofItemAtPath: file.path) }
+        try mode(0)
+        visibility = make()
+        let waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, unsure, "its record may be there")
+        // What happens meanwhile is kept.
+        await closeInLane("p2")
+        visibility.noteReopened("p3", project: rig.main)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path), [file.lastPathComponent])
+        try mode(0o600)
+        XCTAssertEqual(try Data(contentsOf: file), before)
+
+        let after = await hidden(in: rig.main)
+        XCTAssertEqual(after, held)
+        XCTAssertEqual(try rig.closes().keys.sorted(), ["p1", "p2"])
+        XCTAssertEqual(try rig.closes()["p1"]?["commit"] as? String, tip)
+    }
+
+    func testAnOldRecordWithoutACommitIsForgottenWhenNothingNeedsIt() async throws {
+        runner.fail { _ in true }
+        for task in ["p1", "p2"] { await closeInLane(task) }
+        let tasks = graph([("a1", "p1"), ("done", "p2")], closed: ["p1", "p2", "done"])
+        _ = await hidden(in: rig.main, tasks)
+        XCTAssertTrue(visibility.isNoted("p2", project: rig.main))
+        clock += LaneVisibility.keepFor + 1
+        _ = await hidden(in: rig.main, tasks)
+        XCTAssertFalse(visibility.isNoted("p2", project: rig.main))
+        XCTAssertTrue(visibility.isNoted("p1", project: rig.main))
+    }
+
+    func testAGitThatAnswersNothingIsNotAskedOnAndOn() async throws {
+        let tasks = (0..<9).map { "p\($0)" }
+        for task in tasks {
+            try rig.commit(task, in: rig.lane)
+            await closeInLane(task)
+        }
+        runner.forget()
+        runner.fail { $0.first == "merge-base" }
+        let all = graph(tasks.map { ("after \($0)", $0) }, closed: Set(tasks))
+        var waits = await hidden(in: rig.main, all)
+        XCTAssertEqual(waits.count, 9)
+        XCTAssertTrue(waits.values.allSatisfy(\.unsure))
+        XCTAssertLessThanOrEqual(runner.ancestry.count, 4)
+        runner.work()
+        waits = await hidden(in: rig.main, all)
+        XCTAssertEqual(waits.count, 9)
+        XCTAssertFalse(waits.values.contains(where: \.unsure))
+    }
+
+    /// Whichever question hangs: the read of the close, where the checkout is, or whether it has the commit.
+    func testAnAnswerThatTakesTooLongIsUnsure() async throws {
+        XCTAssertEqual(LaneVisibility.patience, 10)
+        try rig.commit("p1", in: rig.lane)
+        runner.hold(true)
+        visibility = make(limit: 0.3)
+        await visibility.noteClose("p1", project: rig.main, lane: VisibilityRig.branch, checkout: rig.lane)
+        let start = Date()
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, unsure)
+        runner.hold(false)
+        await visibility.settle()
+        for verb in ["rev-parse", "for-each-ref", "merge-base"] {
+            runner.hold(true, only: verb)
+            waits = await hidden(in: rig.main)
+            XCTAssertEqual(waits, unsure, verb)
+            runner.hold(false)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 30)
+        visibility = make()
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, held)
     }
 }
