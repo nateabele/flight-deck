@@ -763,19 +763,32 @@ accepts a project that is open and guided, or a worktree one of its tabs works i
 no higher than that project. `BriefConfirmQueue` shows one card at a time, and a second request for a brief
 joins its card.
 
-The card (`BriefConfirmSheet`) shows the brief's source, with nothing hidden and unprintable characters
-spelled out, and two buttons with no keyboard shortcut, disabled for a second after any text appears. Confirm
-writes the confirmation with `via: card`, and only for the exact bytes on the card; if the file changed, the
-new text is shown instead. Keep editing writes nothing. The card does not depend on the command: a CLI that
-stops waiting leaves it up, and the answer is then typed to the tab that asked (`BriefAnswer`), which
-`GuideGate` counts neither as the person nor as its own redirect. It comes down when every tab that may have
-asked is closed, when the project is no longer guided, or when the app quits.
+The card (`BriefConfirmCard`) shows the brief's source, with nothing hidden and unprintable characters spelled
+out. It comes up over a terminal somebody may be typing in, so it takes no key until the person puts the
+keyboard in it: with a click in the text, with VoiceOver, or with ⌥⌘Return. From there Space, the arrows and
+Page Down read, Tab goes to the buttons and Space presses. Nothing answers for a second after any text
+appears, and **Confirm needs the end of the brief to have been on screen**; "More below" pages down to it, and a
+brief that fits counts as read. Every way to answer ends in `BriefCardState.answer`, which checks both again.
+
+Confirm writes the confirmation with `via: card`, and only for the exact bytes on the card; if the file
+changed, the new text is shown instead, to be read again. Keep editing writes nothing. The card does not
+depend on the command: a CLI that stops waiting leaves it up. The answer is typed to the tab that asked
+(`BriefAnswer`) when no command of its own waits, and also when the tab is idle, because codex hands a slow
+command back to its agent and keeps it running with nobody reading it. `GuideGate` counts that message neither
+as the person nor as its own redirect.
+
+While a card is up the queue looks at the waiting briefs once a second. One confirmed elsewhere closes its card
+as confirmed; one that was deleted, or can no longer be shown, withdraws it, and the command or the tab hears
+why. A card also comes down when every tab that may have asked is closed, when the project is no longer guided,
+or when the app quits.
 
 The card is a sheet over Flight Deck's window, so a person in another app is told with a notification for the
 tab that asked ("Your direction is ready to confirm."), as for a ready plan: once for each card, none while
 the app is active, taken back with the answer or the card. A tab has one notification, so a dialog of the
-agent's own takes it over, and the card's returns when that is answered. The tab's row, and its project's when collapsed, show it as waiting for the person
-(`SessionStore.sidebarStatus`). Only what is drawn changes: `statuses` keeps the agent's own report, because
+agent's own takes it over, and the card's returns when that is answered; a card that comes or goes meanwhile
+leaves the dialog's alone. The tab's row, and its project's when collapsed, show it as waiting for the person
+(`SessionStore.sidebarStatus`). `BriefConfirmQueue.onChange` reports every change, a card that closes by itself
+included. Only what is drawn changes: `statuses` keeps the agent's own report, because
 prompts, moves and `GuideGate` go by it. Both are in `BriefCardNotice.swift`. A request that names no tab
 (OpenCode) is shown on the first tab that may have asked. The phone is told nothing (FOLLOWUPS).
 

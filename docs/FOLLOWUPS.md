@@ -29,7 +29,7 @@ below it belong to it: the hooks that could not be installed, and what is left f
   banner nor the card, and shows the tab's agent status (usually working) while the Mac shows it waiting.
   Someone away from the Mac finds out when they come back. It needs a wire event for the card, as
   `planGateChanged` is for a plan, and an answer the phone may give: confirming has to mean the person read
-  the exact text, so the card's rules (`BriefConfirmSheet`) go with it.
+  the exact text, so the card's rules (`BriefConfirmCard`) go with it.
 - **Claude without auto mode is not noticed.** Claude may report that auto mode is unavailable for a plan or a
   model and fall back to ordinary permission dialogs. `GuideGate` leaves those to the person, so a guided tab
   that should never ask then asks about every command, and nothing says why. Plan 3's doctor should check it:
@@ -124,11 +124,11 @@ below it belong to it: the hooks that could not be installed, and what is left f
   queue (behind a draft, say), the next turn is let off once. A worktree outside the project whose
   checkout has no `.guide/` uses the project's brief. A claude wake that carries no origin mark counts
   as the person's message.
-- **The brief card's loose ends.** An agent that keeps a timed-out command running in the background still
-  counts as waiting, so the answer goes to that command and not to its tab. A brief made unshowable (too long,
-  not text, deleted) after the card was asked for closes the card at the next click, and nobody is told. An
-  older `flightdeck` found through `FLIGHTDECK_CLI` or `PATH` exits 2, which reads as a refused project. The
-  sheet, its one-second hold and Cmd-Q under it have not been seen in the running app.
+- **The brief card's loose ends.** An older `flightdeck` found through `FLIGHTDECK_CLI` or `PATH` exits 2, which
+  reads as a refused project. A key typed at the terminal while the card is up is lost, and macOS may beep. An
+  emoji joined from several shows its parts with `‹U+200D›` between them. Not seen in the running app: the
+  sheet, Cmd-Q under it, VoiceOver itself (the tests call the actions it uses) and the Full Keyboard Access
+  feature. `BriefConfirmCardLiveTests` needs a window, so it runs on the UI-test Mac only.
 - **A tool that gains a key goes to the person.** An agent update that adds a key to a tool the gate
   approves sends that tool's dialogs to the person until its `KnownTool` row is updated.
 - **OpenCode stalls, unexplained.** A private `opencode` 1.18.34 server stopped answering for 30 to 83
