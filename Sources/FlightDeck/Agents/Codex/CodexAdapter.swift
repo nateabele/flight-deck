@@ -201,7 +201,7 @@ struct CodexAdapter: AgentAdapter {
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
     var orientation: String?
 
-    /// The guided orientation (`GuideLaunch.orientationText`), sent after `orientation`. Nil unless
+    /// The guided orientation (`GuideLaunch.orientation`), sent after `orientation`. Nil unless
     /// this copy of the adapter starts a thread for a guided project: the account's adapter is
     /// shared by projects that are not, so `SessionStore.guiding` sets it on a copy per tab.
     var guideOrientation: String?

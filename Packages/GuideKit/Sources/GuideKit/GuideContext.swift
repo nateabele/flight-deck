@@ -10,22 +10,99 @@ public struct GuideProject: Equatable, Sendable {
     public var confirmationURL: URL { guideDirectory.appendingPathComponent("direction.confirmed.json") }
     public var decisionsURL: URL { guideDirectory.appendingPathComponent("decisions.md") }
 
-    /// Walks up from `start` to the nearest directory holding `.guide/`; nil if none. An agent's
-    /// cwd is usually a subfolder, so matching only `start` would miss the project from `src/`.
-    public static func locate(from start: URL) -> GuideProject? {
-        var dir = start.standardizedFileURL
-        while true {
-            var isDir: ObjCBool = false
-            let guide = dir.appendingPathComponent(".guide").path
-            if FileManager.default.fileExists(atPath: guide, isDirectory: &isDir), isDir.boolValue {
-                return GuideProject(root: dir)
-            }
-            // Standardize: "/".deletingLastPathComponent() is "/..", which never equals "/", so
-            // without it a start with no `.guide/` above it loops forever instead of returning nil.
-            let parent = dir.deletingLastPathComponent().standardizedFileURL
-            if parent.path == dir.path { return nil }
-            dir = parent
+    /// The variable that names a guided tab's project folder (`GuideLaunch.environment`).
+    public static let rootKey = "FD_GUIDE_ROOT"
+
+    /// The tab's project folder, as the app launched the tab. Nil for a folder that is gone: one
+    /// renamed under a running tab would otherwise hide the brief that moved with it. "." is `cwd`,
+    /// for a hook whose command cannot differ between projects (`CodexGuideHooks`).
+    public static func ceiling(environment: [String: String], cwd: URL) -> URL? {
+        let path = environment[rootKey] == "." ? cwd.path : environment[rootKey] ?? ""
+        guard path.hasPrefix("/"), isFolder(path) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// The project a tab started with `environment` works for. Before its first brief that is the
+    /// tab's own folder, where `.guide/` goes.
+    public static func current(environment: [String: String], cwd: URL) -> GuideProject? {
+        let ceiling = ceiling(environment: environment, cwd: cwd)
+        return locate(from: cwd, ceiling: ceiling) ?? ceiling.map(GuideProject.init(root:))
+    }
+
+    /// The nearest folder holding `.guide/`, from `start` up to `ceiling` and never above it; nil if
+    /// none. An agent's cwd is usually a subfolder, so matching only `start` would miss the project
+    /// from `src/`. A walk without an end let a brief in the home folder govern every project in it.
+    ///
+    /// A `start` outside the ceiling is a git worktree, or an agent that stepped out of its project.
+    /// A worktree of the ceiling's repository has its own copy of `.guide/`, which is used if it is
+    /// there. Everything else outside is ignored, and the ceiling's own `.guide/` answers.
+    ///
+    /// With no ceiling the walk ends below `home` and `/`, which count only as the start itself.
+    public static func locate(from start: URL, ceiling: URL? = nil,
+                              home: URL = FileManager.default.homeDirectoryForCurrentUser) -> GuideProject? {
+        // Links are resolved first: the parent of a linked folder is not the parent of the real one.
+        let folders = ancestry(of: start.resolvingSymlinksInPath())
+        func nearest(_ folders: some Sequence<URL>) -> GuideProject? {
+            folders.first { isFolder($0.appendingPathComponent(".guide").path) }.map(GuideProject.init(root:))
         }
+        guard let ceiling else {
+            let below = folders.dropFirst().prefix { $0.path != "/" && !isSameFolder($0, home) }
+            return nearest(folders.prefix(1) + below)
+        }
+        var own: ArraySlice<URL> = []
+        if let top = folders.firstIndex(where: { isSameFolder($0, ceiling) }) {
+            own = folders[..<top]
+        } else if let worktree = repository(holding: folders),
+                  let project = repository(holding: ancestry(of: ceiling.resolvingSymlinksInPath())),
+                  isSameFolder(worktree.store, project.store) {
+            own = folders[...worktree.top]
+        }
+        // The ceiling itself last and as given, so a project keeps one spelling.
+        return nearest(own) ?? nearest([ceiling])
+    }
+
+    /// `folder` and every folder above it, ending with "/".
+    private static func ancestry(of folder: URL) -> [URL] {
+        var folders = [folder.standardizedFileURL]
+        while let last = folders.last, last.path != "/" {
+            // Standardize: "/".deletingLastPathComponent() is "/..", which never equals "/", so
+            // without it the walk never ends.
+            folders.append(last.deletingLastPathComponent().standardizedFileURL)
+        }
+        return folders
+    }
+
+    /// The git checkout `folders` is in: the position of its top folder, and the `.git` folder it
+    /// shares with its worktrees. Read from the files, because on a Mac without the developer tools
+    /// running `git` opens an install dialog.
+    private static func repository(holding folders: [URL]) -> (top: Int, store: URL)? {
+        func text(_ url: URL) -> String? {
+            (try? String(contentsOf: url, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let top = folders.firstIndex(where: {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(".git").path)
+        }) else { return nil }
+        let git = folders[top].appendingPathComponent(".git")
+        guard !isFolder(git.path) else { return (top, git) }
+        guard let line = text(git), line.hasPrefix("gitdir: ") else { return nil }
+        // Git writes either path as absolute or as relative to the folder that holds the file.
+        func resolve(_ path: String, in folder: URL) -> URL {
+            path.hasPrefix("/") ? URL(fileURLWithPath: path) : folder.appendingPathComponent(path)
+        }
+        let own = resolve(String(line.dropFirst(8)), in: folders[top])
+        guard let shared = text(own.appendingPathComponent("commondir")) else { return (top, own) }
+        return (top, resolve(shared, in: own))
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// By identity and not by path: one folder has many spellings (a link, another case).
+    private static func isSameFolder(_ a: URL, _ b: URL) -> Bool {
+        var x = stat(), y = stat()
+        return stat(a.path, &x) == 0 && stat(b.path, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino
     }
 }
 
@@ -42,6 +119,6 @@ public struct GuideContext: Equatable, Sendable {
             guided: environment["FD_GUIDED"] == "1",
             explainMore: environment["FD_GUIDE_EXPLAIN"] == "more",
             isWorker: environment["FD_GUIDE_ROLE"] == "worker",
-            project: GuideProject.locate(from: cwd))
+            project: GuideProject.locate(from: cwd, ceiling: GuideProject.ceiling(environment: environment, cwd: cwd)))
     }
 }

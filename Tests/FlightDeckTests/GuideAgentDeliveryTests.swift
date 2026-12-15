@@ -107,7 +107,7 @@ final class GuideAgentDeliveryTests: XCTestCase {
     func testAGuidedOpenCodeSessionIsToldACommandThatCarriesItsOwnVariables() async throws {
         let binary = temp.appendingPathComponent("it's a tool/fd-guide")
         try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\necho \"$FD_GUIDED $FD_GUIDE_ROLE $FD_GUIDE_EXPLAIN $*\"\n".utf8).write(to: binary)
+        try Data("#!/bin/sh\necho \"$FD_GUIDED $FD_GUIDE_ROLE $FD_GUIDE_EXPLAIN $FD_GUIDE_ROOT $*\"\n".utf8).write(to: binary)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         let store = makeStore()
         store.guideBinary = { binary }
@@ -128,7 +128,7 @@ final class GuideAgentDeliveryTests: XCTestCase {
         process.standardOutput = out
         try process.run()
         process.waitUntilExit()
-        XCTAssertEqual(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "1 guide normal brief status\n")
+        XCTAssertEqual(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "1 guide normal \(project("guided")) brief status\n", "the folder has spaces in its name")
 
         _ = try await store.createSession(agent: .opencode, in: project("plain")).get()
         XCTAssertEqual(injected().count, 1, "a developer's session on the same server is sent nothing")
@@ -138,7 +138,9 @@ final class GuideAgentDeliveryTests: XCTestCase {
         let store = makeStore()
         useScriptedServer(store)
         _ = try await store.createSession(agent: .opencode, in: project("guided"), openedBySwarm: true).get()
-        XCTAssertTrue(try XCTUnwrap(injected().first).contains("FD_GUIDE_ROLE=worker"))
+        let text = try XCTUnwrap(injected().first)
+        XCTAssertTrue(text.contains("FD_GUIDE_ROLE=worker"), text)
+        assertIsForAWorker(text)
     }
 
     /// A server that was running before the project was guided does not list the guide skills, so the
@@ -199,6 +201,27 @@ final class GuideAgentDeliveryTests: XCTestCase {
         _ = try await store.createSession(agent: .grok, in: project("guided")).get()
         _ = try await store.createSession(agent: .grok, in: project("plain")).get()
         XCTAssertEqual(commands().map { $0.contains(guide) }, [true, false], "\(commands())")
+    }
+
+    func testAGrokWorkerIsStartedWithTheWorkersOrientation() async throws {
+        let store = makeStore()
+        _ = try await store.createSession(agent: .grok, in: project("guided"), openedBySwarm: true).get()
+        let command = try XCTUnwrap(commands().first), worker = pack.appendingPathComponent("context/guided-worker.md")
+        XCTAssertTrue(command.contains(worker.path), command)
+        XCTAssertFalse(command.contains("guided-start.md"), command)
+        XCTAssertFalse(command.contains("SKILL.md"), command)
+        assertIsForAWorker(try String(contentsOf: worker, encoding: .utf8))
+    }
+
+    /// The skills a person deleted from the account's home stay deleted, so a later guided tab is told
+    /// where to read them instead.
+    func testAGuidedGrokTabIsToldWhereTheSkillsAre() async throws {
+        let store = makeStore()
+        _ = try await store.createSession(agent: .grok, in: project("guided")).get()
+        let command = try XCTUnwrap(commands().first)
+        for skill in CodexBundledSkill.guideSet {
+            XCTAssertTrue(command.contains(GuidePluginLocation.skillFile(skill.name, in: pack).path), command)
+        }
     }
 
     /// The account's home is shared by every project on it, so a developer's tab must not be what

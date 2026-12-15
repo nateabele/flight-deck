@@ -389,6 +389,25 @@ final class GrokAdapterTests: XCTestCase {
         XCTAssertLessThan(adapter.resumeCommand(adapter.binding(for: guided), guided, options).utf8.count, 1023)
     }
 
+    /// The sentence that says where the skills are is the one part a guided tab can do without. A line
+    /// too long for the tty never starts grok at all.
+    func testTheSkillFilesAreLeftOutOfALineThatWouldNotFit() throws {
+        let support = URL(fileURLWithPath: "/Users/somebody-with-a-long-name/Library/Application Support/Flight Deck")
+        var adapter = GrokAdapter(home: { self.home }, orientation: "normal",
+                                  orientationFile: support.appendingPathComponent("claude-plugin-release/context/session-start.md"))
+        adapter.guideFile = { _ in support.appendingPathComponent("guide-plugin-release/context/guided-start.md") }
+        let note = GuideLaunch.skillFiles(guidePack: support.appendingPathComponent("guide-plugin-release"))
+        adapter.guideNote = { _ in note }
+        let tab = session(), binding = adapter.binding(for: tab)
+        for (command, flags) in [(adapter.launchCommand, 0), (adapter.resumeCommand, 0), (adapter.resumeCommand, 400)] {
+            let options = AgentOptions.grok(GrokOptions(model: "grok-4.7-build-fast" + String(repeating: "x", count: flags), effort: "xhigh"))
+            let line = command(binding, tab, options)
+            XCTAssertLessThan(line.utf8.count, 1023)
+            XCTAssertTrue(line.contains("guided-start.md"), line)
+            XCTAssertEqual(line.contains("SKILL.md"), flags == 0, line)
+        }
+    }
+
     func testTheShellReadsBothOrientationsIntoOneRulesArgument() throws {
         let first = home.appendingPathComponent("first one.md"), second = home.appendingPathComponent("it's two.md")
         try "normal\n".write(to: first, atomically: true, encoding: .utf8)

@@ -18,6 +18,13 @@ enum GuidePluginLocation {
         pack.appendingPathComponent("skills/\(name)/SKILL.md")
     }
 
+    /// The pack to name in a file that outlives this run, without writing one: the owned copy where a
+    /// guided tab has already put it, because its path survives an app update.
+    static func readable(bundle: Bundle) -> URL? {
+        FileManager.default.fileExists(atPath: skillFile("guide-start", in: materializedDirectory).path)
+            ? materializedDirectory : directory(bundle: bundle)
+    }
+
     /// The script that runs a guide hook in an agent whose hooks are files in its home. The owned
     /// copy first, as `AgentOrientation.promptHookScript` does and for the same reason: its path
     /// outlives an app update.

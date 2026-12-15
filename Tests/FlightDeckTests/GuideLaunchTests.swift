@@ -20,7 +20,7 @@ final class GuideLaunchTests: XCTestCase {
     private static let script = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Resources/RouteShim/flightdeck-route-shim.sh")
-    private static let keys = [GuideLaunch.guidedKey, GuideLaunch.explainKey, GuideLaunch.binKey, GuideLaunch.roleKey]
+    private static let keys = [GuideLaunch.guidedKey, GuideLaunch.explainKey, GuideLaunch.binKey, GuideLaunch.roleKey, "FD_GUIDE_ROOT"]
 
     private var temp: URL!
 
@@ -118,6 +118,7 @@ final class GuideLaunchTests: XCTestCase {
         XCTAssertEqual(env["FD_GUIDED"], "1")
         XCTAssertEqual(env["FD_GUIDE_EXPLAIN"], "more")
         XCTAssertEqual(env["FD_GUIDE_ROLE"], "guide")
+        XCTAssertEqual(env["FD_GUIDE_ROOT"], temp.path, "where the search for `.guide/` stops")
         XCTAssertEqual(env["FLIGHTDECK_GUIDE_BIN"], "/Fake.app/Contents/MacOS/fd-guide")
         let link = temp.appendingPathComponent("route-shims/\(id.uuidString)/fd-guide").path
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link), "/Fake.app/Contents/MacOS/fd-guide")

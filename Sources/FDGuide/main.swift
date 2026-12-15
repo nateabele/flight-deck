@@ -32,7 +32,7 @@ do {
 
 func requireProject() -> GuideProject {
     if let dir = invocation.project { return GuideProject(root: dir) }
-    guard let project = GuideProject.locate(from: cwd) else { fail("fd-guide: no .guide/ folder here or above", code: 3) }
+    guard let project = GuideProject.current(environment: environment, cwd: cwd) else { fail("fd-guide: no .guide/ folder here or above", code: 3) }
     return project
 }
 
@@ -41,8 +41,9 @@ case .help:
     print(FDGuideArguments.usage)
 
 case .briefStatus:
-    let project = invocation.project.map(GuideProject.init(root:)) ?? GuideProject.locate(from: cwd)
+    let project = invocation.project.map(GuideProject.init(root:)) ?? GuideProject.current(environment: environment, cwd: cwd)
     emit(["guided": environment["FD_GUIDED"] == "1",
+          "role": environment["FD_GUIDE_ROLE"] ?? NSNull(),
           "brief": project.map { Brief.state(in: $0).label } ?? "absent",
           "project": project?.root.path ?? NSNull()])
 
@@ -57,7 +58,7 @@ case .briefConfirm(let via):
     } catch BriefError.noBrief {
         fail("fd-guide: no brief to confirm", code: 3)
     } catch {
-        fail("fd-guide: \(error)", code: 1)
+        fail("fd-guide: \(error.localizedDescription)", code: 1)
     }
 
 case .briefRequestConfirm:
@@ -80,8 +81,10 @@ case .decide(let what, let why, let instead, let undo):
     do {
         try DecisionLog.append(Decision(date: Date(), what: what, why: why, instead: instead, undo: undo), to: requireProject())
         emit(["logged": true])
+    } catch DecisionError.emptyField(let name) {
+        fail("fd-guide: --\(name) is empty", code: 2)
     } catch {
-        fail("fd-guide: \(error)", code: 1)
+        fail("fd-guide: \(error.localizedDescription)", code: 1)
     }
 
 case .gateJudge(let raisedNeed):

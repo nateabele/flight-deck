@@ -21,6 +21,27 @@ final class GuidePluginTests: XCTestCase {
         }
     }
 
+    /// An agent follows these word for word, so a long one is one it loses its place in.
+    func testEachSkillIsShort() throws {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        for skill in CodexBundledSkill.guideSet {
+            let text = try String(contentsOf: GuidePluginLocation.skillFile(skill.name, in: pack), encoding: .utf8)
+            XCTAssertLessThan(text.components(separatedBy: "\n").count, 80, skill.name)
+        }
+    }
+
+    /// Both texts that send an agent to `guide-start` name every state it is for. An amendment left
+    /// out would stay unconfirmed, and the gate open, for good.
+    func testEveryUnconfirmedStateLeadsToGuideStart() throws {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        let orientation = try String(contentsOf: pack.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
+        let skill = try String(contentsOf: GuidePluginLocation.skillFile("guide-start", in: pack), encoding: .utf8)
+        let description = try XCTUnwrap(skill.components(separatedBy: "\n").first { $0.hasPrefix("description: ") })
+        for text in [orientation, description] {
+            for state in ["absent", "draft", "stale"] { XCTAssertTrue(text.contains("`\(state)`"), "\(state): \(text)") }
+        }
+    }
+
     // Why: CodexBundledSkillTests compares the ClaudePlugin skill folders with the launch set.
     func testTheGuidePackIsNotInTheClaudePlugin() throws {
         let claude = try XCTUnwrap(ClaudePluginLocation.directory(bundle: bundle)).appendingPathComponent("skills")
@@ -64,6 +85,26 @@ extension GuidePluginTests {
         }
     }
 
+    /// The hook's output is JSON the agent parses. A line printed by the person's own `.zshenv` in
+    /// front of it would make the agent drop the decision, and with it the gate.
+    func testAPersonsShellStartupFileCannotPrintIntoTheHook() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("zshenv \(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("echo noise\n".utf8).write(to: home.appendingPathComponent(".zshenv"))
+        let r = try runWrapper(["stop-gate", "claude"], env: [
+            "FD_GUIDED": "1", "FLIGHTDECK_GUIDE_BIN": "/bin/echo", "PATH": "/usr/bin:/bin", "HOME": home.path])
+        XCTAssertEqual(r.out, "hook stop-gate --agent claude\n")
+    }
+
+    /// claude's half of "a worker is never told to interview anyone"; the other agents' are in
+    /// `GuideCodexTests`, `GuideAgentDeliveryTests` and `AgentOrientationTests`.
+    func testAClaudeWorkerGetsTheWorkersOrientation() throws {
+        let r = try runWrapper(["orientation", "claude"],
+                               env: ["FD_GUIDED": "1", "FD_GUIDE_ROLE": "worker", "PATH": "/usr/bin:/bin"])
+        assertIsForAWorker(r.out)
+    }
+
     func testOrientationPrintsOnlyInAGuidedTab() throws {
         let dir = try XCTUnwrap(GuidePluginLocation.directory(bundle: Bundle(for: Self.self)))
         let text = try String(contentsOf: dir.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
@@ -74,4 +115,14 @@ extension GuidePluginTests {
         XCTAssertEqual(plain.status, 0)
         XCTAssertEqual(plain.out, "")
     }
+}
+
+/// The orientation a swarm worker is given: decide, log, and `BLOCKED:`. A worker sent to
+/// `guide-start` would put its questions to a chat nobody reads.
+func assertIsForAWorker(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(text.contains("`BLOCKED:`"), text, file: file, line: line)
+    XCTAssertTrue(text.contains("`fd-guide decide"), text, file: file, line: line)
+    XCTAssertTrue(text.contains("Never run the `guide-start` skill"), text, file: file, line: line)
+    XCTAssertFalse(text.contains("`absent`"), text, file: file, line: line)
+    XCTAssertFalse(text.contains("SKILL.md"), text, file: file, line: line)
 }

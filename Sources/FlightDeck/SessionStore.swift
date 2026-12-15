@@ -2415,7 +2415,11 @@ final class SessionStore: ObservableObject {
                orientationFile: AgentOrientation.file(root: AgentOrientation.root()),
                guideFile: { [weak self] session in
                 guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false else { return nil }
-                return GuideLaunch.orientationFile(guidePack: self.guidePack())
+                return GuideLaunch.orientationFile(guidePack: self.guidePack(), worker: session.isSwarmWorker)
+            }, guideNote: { [weak self] session in
+                guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false,
+                      !session.isSwarmWorker else { return nil }
+                return self.guidePack().map(GuideLaunch.skillFiles)
             })
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
@@ -3864,7 +3868,7 @@ final class SessionStore: ObservableObject {
         guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return [:] }
         return GuideLaunch.environment(
             guided: true, explainMore: preferences?.explainsMore(project: session.workingDirectory) ?? false,
-            worker: session.isSwarmWorker, guideBinary: guideBinary())
+            worker: session.isSwarmWorker, guideBinary: guideBinary(), root: session.workingDirectory)
     }
 
     /// Replaces an inert terminal with a working one.
@@ -5201,7 +5205,7 @@ final class SessionStore: ObservableObject {
         if var codex = adapter as? CodexAdapter {
             codex.guideEnvironment = guideEnvironment(for: session)
             codex.guideHooks = codexGuideHooks(codex.guideEnvironment)
-            codex.guideOrientation = GuideLaunch.orientationText(guidePack: guidePack())
+            codex.guideOrientation = GuideLaunch.orientation(guidePack: guidePack(), worker: session.isSwarmWorker)
             return codex
         }
         if var openCode = adapter as? OpenCodeAdapter {
@@ -5225,6 +5229,8 @@ final class SessionStore: ObservableObject {
               !accountIsMissing(for: session) else { return nil }
         let instance = instance(for: session)
         if let copy = guideSkillCopies[instance] { return copy }
+        // Brings the owned copy of the pack up to date first: agy's orientation names the skills in it.
+        _ = guidePack()
         let install = installHomeGuideSkills, home = home(ofAccount: instance.account, agent: instance.agent)
         let work = Task.detached { await install(instance.agent, home) }
         // Starts only once this actor is free, so the entry it may clear is already there.
