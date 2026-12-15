@@ -46,6 +46,12 @@ struct PluginReload {
         debug ? "ClaudePluginFingerprint.Debug" : "ClaudePluginFingerprint"
     }
 
+    /// The same for the guide pack. Its own key, because a release that changes only that pack leaves
+    /// the bundled plugin's fingerprint as it was, and no guided tab was told.
+    static func guidePackDefaultsKey(debug: Bool = SessionDaemon.isDebugBuild) -> String {
+        debug ? "GuidePluginFingerprint.Debug" : "GuidePluginFingerprint"
+    }
+
     /// The `UserDefaults` key holding `stale`, so a tab not activated before the app quits is
     /// still reloaded when it is activated in a later run. Per build for the fingerprint's reason.
     static func staleTabsDefaultsKey(debug: Bool = SessionDaemon.isDebugBuild) -> String {
@@ -172,9 +178,9 @@ struct PluginReload {
     /// The record is written up front, not after every tab is reloaded: the tabs still owed a
     /// reload carry over in `staleTabs` instead, which the store saves as soon as it arms.
     static func pluginChanged(current: String?, defaults: UserDefaults,
-                              debug: Bool = SessionDaemon.isDebugBuild) -> Bool {
+                              debug: Bool = SessionDaemon.isDebugBuild, key: String? = nil) -> Bool {
         guard let current else { return false }
-        let key = fingerprintDefaultsKey(debug: debug)
+        let key = key ?? fingerprintDefaultsKey(debug: debug)
         let previous = defaults.string(forKey: key)
         defaults.set(current, forKey: key)
         return previous != current

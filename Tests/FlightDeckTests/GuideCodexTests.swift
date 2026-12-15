@@ -317,6 +317,19 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertEqual(CodexGuideHooks.resolve(environment: more, debugBuild: false), hooks)
     }
 
+    /// One command for every project, or two guided threads would undo each other's trust: the hook
+    /// is given the folder of markers and finds its own.
+    func testEveryProjectsHookNamesTheSameOffMarkers() throws {
+        func hooks(_ marker: String) throws -> CodexGuideHooks {
+            try XCTUnwrap(CodexGuideHooks.resolve(environment: GuideLaunch.environment(
+                guided: true, explainMore: false, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"),
+                offMarker: URL(fileURLWithPath: marker)), debugBuild: false))
+        }
+        let one = try hooks("/Flight Deck/guide-off/aa")
+        XCTAssertTrue(one.stopCommand.contains(" FD_GUIDE_OFF='/Flight Deck/guide-off' "), one.stopCommand)
+        XCTAssertEqual(one, try hooks("/Flight Deck/guide-off/bb"))
+    }
+
     /// codex's own default is 600 s, and a turn would wait that long on a hook that hung.
     func testEachGuideHookHasATimeout() throws {
         let groups = try XCTUnwrap(XCTUnwrap(Self.hooks).config as? [String: [[String: Any]]])

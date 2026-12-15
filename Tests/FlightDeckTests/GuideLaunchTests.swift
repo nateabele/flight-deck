@@ -52,6 +52,13 @@ final class GuideLaunchTests: XCTestCase {
         XCTAssertEqual(GuideLaunch.environment(guided: true, explainMore: false, worker: true, guideBinary: nil)["FD_GUIDE_ROLE"], "worker")
     }
 
+    func testAGuidedTabIsToldWhereItsOffMarkerWouldBe() {
+        let marker = URL(fileURLWithPath: "/state/guide-off/ab12")
+        XCTAssertEqual(GuideLaunch.environment(guided: true, explainMore: false, worker: false, guideBinary: nil, offMarker: marker)["FD_GUIDE_OFF"],
+                       "/state/guide-off/ab12")
+        XCTAssertEqual(GuideLaunch.environment(guided: false, explainMore: false, worker: false, guideBinary: nil, offMarker: marker), [:])
+    }
+
     /// A bundle without the tool still marks the tab as guided; it names no binary that is not there.
     func testWithoutABinaryNothingNamesOne() {
         XCTAssertNil(GuideLaunch.environment(guided: true, explainMore: false, worker: false, guideBinary: nil)["FLIGHTDECK_GUIDE_BIN"])

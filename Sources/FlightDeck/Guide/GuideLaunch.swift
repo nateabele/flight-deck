@@ -1,4 +1,6 @@
 import Foundation
+import GuideKit
+import HostKit
 
 /// What a tab in a guided project is launched with: the variables every guide hook and skill
 /// checks before it does anything, and the `fd-guide` command itself.
@@ -8,12 +10,15 @@ import Foundation
 enum GuideLaunch {
     static let guidedKey = "FD_GUIDED", explainKey = "FD_GUIDE_EXPLAIN", binKey = "FLIGHTDECK_GUIDE_BIN", roleKey = "FD_GUIDE_ROLE"
 
+    /// The project's `GuideOffMarker`, which the app writes when guided mode is switched off under the tab.
+    static let offMarkerKey = GuideOffMarker.key
+
     /// Used twice: as the tab's own environment, and as a codex thread's (`CodexAdapter.guideEnvironment`).
     /// Empty for a project that is not guided, so a developer tab's environment is byte-identical to today's.
     ///
     /// `worker` is `Session.isSwarmWorker`. A worker keeps the rails and loses the gates: it has
     /// nobody to answer it, and its `BLOCKED:` line is how the swarm hears that it needs something.
-    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?) -> [String: String] {
+    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?, offMarker: URL? = nil) -> [String: String] {
         guard guided else { return [:] }
         var environment = [
             guidedKey: "1",
@@ -21,6 +26,7 @@ enum GuideLaunch {
             roleKey: worker ? "worker" : "guide",
         ]
         if let guideBinary { environment[binKey] = guideBinary.path }
+        if let offMarker { environment[offMarkerKey] = offMarker.path }
         return environment
     }
 
@@ -114,7 +120,7 @@ enum GuideLaunch {
         """
         guard let binary = environment[binKey] else { return text }
         let variables = environment.filter { $0.key != binKey }.sorted { $0.key < $1.key }
-            .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            .map { "\($0.key)=\(ShellQuote.word($0.value))" }.joined(separator: " ")
         return """
         \(text)
 

@@ -129,9 +129,10 @@ struct RootView: View {
         // (`interactiveDismissDisabled`), and the answer sets `firstRunAnswered`.
         .sheet(isPresented: firstRunPresented, onDismiss: refocusTerminal) {
             FirstRunSheet { mode in
-                if let preferences { FirstRun.record(mode, in: preferences) }
+                if let preferences { FirstRun.answer(mode, in: preferences, for: store) }
                 firstRunOpen = false
             }
+            .onAppear { if let preferences { FirstRun.offered(in: preferences, forced: FlightDeckApp.offersFirstRun()) } }
         }
         // Over the whole window, not the detail column: the scrim has to cover the sidebar too,
         // or a click there would change the selection behind an overlay the user is reading.
@@ -183,7 +184,9 @@ struct RootView: View {
             get: {
                 firstRunOpen && !FirstRun.suppressedUnderTest && FirstRun.shouldOffer(
                     launchedWithoutSessions: store.launchedWithoutSessions,
-                    answered: preferences?.firstRunAnswered ?? true)
+                    pending: preferences?.firstRunPending ?? false,
+                    answered: preferences?.firstRunAnswered ?? true,
+                    forced: FlightDeckApp.offersFirstRun())
             },
             set: { if !$0 { firstRunOpen = false } }
         )

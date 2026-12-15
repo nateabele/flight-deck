@@ -106,6 +106,18 @@ struct FlightDeckApp: App {
             fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
     }
 
+    /// `-FlightDeckOfferFirstRun YES`. Asks "Do you write code?" in a launch against a
+    /// `-FlightDeckStateDir` with no sessions in it, where the question is otherwise never asked
+    /// (`FirstRun.suppressed`), and asks it even when these preferences already hold an answer. For
+    /// seeing the first launch in an isolated build. Off by default, and for this launch only:
+    /// nothing is noted until the person answers.
+    ///
+    /// **The answer itself is saved.** `-FlightDeckStateDir` moves the sessions and not the
+    /// preferences, which every build on this Mac shares, so answering sets the real guided mode.
+    static func offersFirstRun(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: "FlightDeckOfferFirstRun")
+    }
+
     /// The session store for this launch, honouring `-FlightDeckStateDir`.
     ///
     /// `legacyDefaults: nil` under an override is load-bearing, not tidiness.
@@ -459,6 +471,8 @@ struct FlightDeckApp: App {
         if !resetState, let plugin = ClaudePluginLocation.directory(bundle: .main) {
             ClaudePluginLocation.refreshMaterialized(from: plugin)
         }
+        let guidePackChanged = !resetState && GuidePluginLocation.refreshAtStartup(
+            source: GuidePluginLocation.directory(bundle: .main), defaults: .standard)
         let store = SessionStore(
             ghostty: GhosttyApp.shared,
             resetState: resetState && fixture == nil,
@@ -514,6 +528,7 @@ struct FlightDeckApp: App {
             store.armPluginReload(
                 pluginChanged: PluginReload.pluginChanged(
                     current: PluginReload.fingerprint(of: plugin), defaults: .standard),
+                guidePackChanged: guidePackChanged,
                 stillStale: PluginReload.staleTabs(in: .standard),
                 save: { PluginReload.recordStale($0, in: .standard) })
         }

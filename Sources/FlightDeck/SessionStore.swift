@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import FleetKit
+import GuideKit
 import IntakeKit
 import Foundation
 import OSLog
@@ -426,9 +427,9 @@ final class SessionStore: ObservableObject {
     /// resolve `focusedObserveProjection()` against until the fleet reconnects anyway.
     @Published var observeDAGPresented = false
 
-    /// True when this launch found nothing to restore and was not a reset run: the one moment
-    /// the first-run question is asked (`FirstRun.shouldOffer`). An upgrading user has a
-    /// `sessions.json`, so it is false for them.
+    /// True when this launch found nothing to restore and was not a reset run: when the first-run
+    /// question is first asked (`FirstRun.shouldOffer`). An upgrading user has a `sessions.json`,
+    /// so it is false for them.
     private(set) var launchedWithoutSessions = false
 
     /// The launch sheet `RootView` presents. Set from the project header's "Run Ready Tasks…"
@@ -2789,6 +2790,7 @@ final class SessionStore: ObservableObject {
     /// `objectWillChange` into this store's own, so a view that only observes `store` (e.g.
     /// `ProjectView`) still redraws when a project's `flywheelEnabled` flag flips.
     private var preferencesChangeForward: AnyCancellable?
+    private var guidedChangeForward: AnyCancellable?
 
     /// Resolves a project's account assignment and owns the pool leases new tabs take (unify
     /// brief R8). Planning runs use this same instance, so tabs and seats share one lease book.
@@ -2839,6 +2841,9 @@ final class SessionStore: ObservableObject {
     /// Test seam: the guide hooks of a codex thread given those guided variables. A Debug build, which
     /// is what the tests run in, has none.
     var codexGuideHooks: ([String: String]) -> CodexGuideHooks? = { CodexGuideHooks.resolve(environment: $0) }
+    /// Where guided mode switched off is noted for the hooks of tabs already open. Nil in a store
+    /// with no state directory of its own, whose tabs stay as they were launched.
+    var guideOff: GuideOffMarker?
     /// Test seam: copies the guide skills into a codex home. A test must never write to the real one.
     var installCodexGuideSkills: (URL) async -> Void = {
         await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
@@ -2878,7 +2883,7 @@ final class SessionStore: ObservableObject {
     /// overrides `daemon` alone still gets a control that probes the same socket paths. A
     /// caller that passes its own `daemonControl` (every fake-daemon test) still gets exactly
     /// that instance.
-    private let daemonControl: DaemonControlling
+    let daemonControl: DaemonControlling
 
     /// Boots the Agent-Mail identity a flywheel-enabled project's spawned agent runs as. Real
     /// by default; a test injects `FlywheelCoordinator(runner: <fake>)` the same way `reaper`
@@ -3862,9 +3867,32 @@ final class SessionStore: ObservableObject {
     /// The guided variables for this tab, or none when its project is not guided.
     private func guideEnvironment(for session: Session) -> [String: String] {
         guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return [:] }
+        // A project guided again while it had no tab open is not seen by `noteGuidedChange`.
+        guideOff?.clear(for: session.workingDirectory)
         return GuideLaunch.environment(
             guided: true, explainMore: preferences?.explainsMore(project: session.workingDirectory) ?? false,
-            worker: session.isSwarmWorker, guideBinary: guideBinary())
+            worker: session.isSwarmWorker, guideBinary: guideBinary(),
+            offMarker: guideOff?.file(for: session.workingDirectory))
+    }
+
+    /// Tells the hooks of the tabs already open that their project is no longer guided, or is again.
+    /// They know only what they were launched with, so until this a person who switched guided mode
+    /// off had their agents refused questions until every tab was reopened.
+    ///
+    /// Only for a project whose answer changed, so a developer's preferences never touch the disk.
+    private func noteGuidedChange(to new: Preferences) {
+        guard let guideOff, let old = preferences?.preferences,
+              old.guide != new.guide || old.projectSettings != new.projectSettings else { return }
+        for project in repos.map(\.url.path) {
+            switch (PreferencesStore.isGuided(project: project, in: old), PreferencesStore.isGuided(project: project, in: new)) {
+            case (true, false):
+                do { try guideOff.write(for: project) } catch {
+                    NSLog("[SessionStore] could not note that \(project) is no longer guided: \(error)")
+                }
+            case (false, true): guideOff.clear(for: project)
+            default: break
+            }
+        }
     }
 
     /// Replaces an inert terminal with a working one.
@@ -4182,6 +4210,8 @@ final class SessionStore: ObservableObject {
             self?.accountMismatchCache = nil
             self?.objectWillChange.send()
         }
+        // `willSet` timing again: the value handed over is the new one, the store's still the old.
+        guidedChangeForward = preferences?.$preferences.sink { [weak self] in self?.noteGuidedChange(to: $0) }
         // Shell records land asynchronously, up to half a second after the tab they belong to
         // (see `SurfaceProcessRegistry`), so the `persist()` that `newSession`/`restore` already
         // ran is too early to contain them. Without this the snapshot names no shell for any
@@ -4278,6 +4308,7 @@ final class SessionStore: ObservableObject {
         display = DisplayState()
         if let file = persistence as? FileSessionPersistence {
             knownProjects = KnownProjects(directory: file.directory)
+            guideOff = GuideOffMarker(folder: file.directory.appendingPathComponent("guide-off", isDirectory: true))
         }
         // Before anything below can launch a tab, for the same reason as `display`: every
         // restored tab whose terminal is gone is relaunched inside this initializer, and a tab
@@ -4432,6 +4463,7 @@ final class SessionStore: ObservableObject {
         agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil,
         openedBySwarm: Bool = false
     ) -> Session {
+        let url = recordedProject(url)
         guard ensureTerminalCreatable(waking) else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: true))
             // A lease `createSession` took for this tab goes back: no tab will hold it.
@@ -4513,6 +4545,7 @@ final class SessionStore: ObservableObject {
         selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil,
         openedBySwarm: Bool = false
     ) async -> Result<UUID, AgentLaunchError> {
+        let directory = recordedProject(URL(fileURLWithPath: directory, isDirectory: true)).path
         // Before anything else, covering both branches below: the codex branch calls
         // `addSession` directly rather than routing through `newSession(in:)`, so it does not
         // get that guard for free, and a codex tab created with the display asleep would
@@ -5143,7 +5176,7 @@ final class SessionStore: ObservableObject {
         _ session: Session, in url: URL, initialInput: String, at index: Int? = nil,
         selecting: Bool = true
     ) -> Session {
-        insertSession(session, in: url, initialInput: initialInput, at: index)
+        let session = insertSession(session, in: url, initialInput: initialInput, at: index)
         // A session landing in a collapsed project is otherwise invisible: `SidebarRow.rows`
         // renders only the header for a collapsed repo, so the new row exists in `repos` but
         // nothing in the sidebar shows it happened. Un-collapsing here — not in
@@ -5605,9 +5638,13 @@ final class SessionStore: ObservableObject {
         _ session: Session, in url: URL, initialInput: String, at index: Int? = nil,
         deferSurface: Bool = false
     ) -> Session {
+        var session = session
         let repoIndex: Int
         if let existing = indexOfRepo(for: url) {
             repoIndex = existing
+            // See `recordedProject`. Where the agent runs is `transcriptDirectory`, which stays: claude
+            // finds a conversation by that exact path.
+            session.workingDirectory = repos[existing].url.path
         } else {
             repos.append(Repo(url: url))
             repoIndex = repos.count - 1
@@ -7702,7 +7739,7 @@ final class SessionStore: ObservableObject {
     /// off. A worktree that has gone (its tab falls back to the project directory) never
     /// teleports again: that would run in the user's main checkout.
     private func teleportRelaunchCommand(for session: Session) -> String? {
-        guard session.transcriptDirectory != session.workingDirectory, !teleportTranscriptExists(session)
+        guard session.cloudSessionID != nil, !runsInItsProject(session), !teleportTranscriptExists(session)
         else { return nil }
         return teleportCommand(for: session)
     }
@@ -7713,7 +7750,13 @@ final class SessionStore: ObservableObject {
     /// `rebuildLostTeleportWorktree`.
     private func teleportWorktreeIsLost(_ session: Session, directoryExists: (String) -> Bool) -> Bool {
         session.cloudSessionID != nil
-            && (session.transcriptDirectory == session.workingDirectory || !directoryExists(session.transcriptDirectory))
+            && (runsInItsProject(session) || !directoryExists(session.transcriptDirectory))
+    }
+
+    /// Links resolved: a project opened through one is recorded by the link, and its agent reports the
+    /// folder. Read as two places, a teleport would run in the user's main checkout.
+    private func runsInItsProject(_ session: Session) -> Bool {
+        Self.comparablePath(session.transcriptDirectory) == Self.comparablePath(session.workingDirectory)
     }
 
     /// Test seam: whether a teleport tab's worktree is still on disk, for Restart Terminal,
@@ -8000,6 +8043,7 @@ final class SessionStore: ObservableObject {
             return live.id
         }
 
+        let project = recordedProject(url).path
         // Resolved before anything is filed, the same as `newSession`: nil would mean "the
         // built-in home" forever, which is correct only until this project's login is set or
         // changes — the silent wrong-login substitution `newSession`'s own comment refuses.
@@ -8011,7 +8055,7 @@ final class SessionStore: ObservableObject {
         var resumeNotice: ThawNotice?
         var adoptsOwnerLease = false
         let target = ownerAccount == nil ? resumeTarget(
-            agent: agent, conversationID: conversationID, projectPath: projectPath,
+            agent: agent, conversationID: conversationID, projectPath: project,
             transcriptPath: transcriptPath, workingDirectory: workingDirectory
         ) : nil
         Self.resumeLogger.notice("""
@@ -8026,7 +8070,7 @@ final class SessionStore: ObservableObject {
             switch target.resolution {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
-                reportLaunchFailure(error, project: projectPath)
+                reportLaunchFailure(error, project: project)
                 return nil
             }
             transcriptPath = target.transcriptPath
@@ -8046,10 +8090,10 @@ final class SessionStore: ObservableObject {
                 agent: agent, account: owner.flatMap { preferences?.account(id: $0) }, source: .assigned
             )
         } else {
-            switch launchAccount(for: agent, project: projectPath) {
+            switch launchAccount(for: agent, project: project) {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
-                reportLaunchFailure(error, project: projectPath)
+                reportLaunchFailure(error, project: project)
                 return nil
             }
         }
@@ -8062,7 +8106,7 @@ final class SessionStore: ObservableObject {
             // starts at end-of-file, so the transcript's own `custom-title` record already
             // written is never re-read.
             title: agent.sanitizedTitle(title) ?? agent.sanitizedTitle(conversationID) ?? "session",
-            workingDirectory: projectPath,
+            workingDirectory: project,
             // Empty means the corpus walk never recorded one — for a name match, which
             // carries no `TranscriptHit` at all, or an index built before that field
             // existed. Falling back to the project root mirrors `resumeExisting`'s own
@@ -8112,7 +8156,7 @@ final class SessionStore: ObservableObject {
         // Resumed on the owner's own login: lease THAT account, as a thaw does, whatever the
         // pool would pick for a new tab. The conversation lives in its home.
         if adoptsOwnerLease, resolution.lease == nil, let account {
-            accountResolver?.reacquire(agent: agent, project: projectPath, account: account, for: session.id)
+            accountResolver?.reacquire(agent: agent, project: project, account: account, for: session.id)
         }
         if let resumeNotice { notify(resumeNotice, session: session) }
         Self.resumeLogger.notice("""
@@ -11187,10 +11231,13 @@ final class SessionStore: ObservableObject {
     /// appears without it). `adopted` defaults to what `restore` recorded; a tab closed since
     /// then is dropped. `stillStale` is the previous run's record and `save` keeps this run's,
     /// so a tab not activated before the app quits is still owed its reload next run.
-    func armPluginReload(pluginChanged: Bool, adopted: Set<UUID>? = nil,
+    func armPluginReload(pluginChanged: Bool, guidePackChanged: Bool = false, adopted: Set<UUID>? = nil,
                          stillStale: Set<UUID> = [], save: ((Set<UUID>) -> Void)? = nil) {
         let live = (adopted ?? adoptedClaudeTabs).filter { session(for: $0) != nil }
-        pluginReload = PluginReload(adopted: live, pluginChanged: pluginChanged, stillStale: stillStale)
+        // A tab that is not guided never loaded the pack, so only the guided ones are behind.
+        let behind = guidePackChanged
+            ? live.filter { session(for: $0).map { preferences?.isGuided(project: $0.workingDirectory) ?? false } ?? false } : []
+        pluginReload = PluginReload(adopted: live, pluginChanged: pluginChanged, stillStale: stillStale.union(behind))
         savePluginReloadStale = save
         save?(pluginReload.stale)
     }
@@ -13870,6 +13917,13 @@ final class SessionStore: ObservableObject {
     private func applyTurnEnded(to tabID: UUID) {
         applyActivity(.idle, to: tabID)
     }
+
+    /// The path a project's settings are kept under: the one it was opened by, when it is open.
+    ///
+    /// The search index, the agents and the CLI name a project by its resolved path. For a project
+    /// opened through a link that is another string, so a conversation resumed from ⌘K missed the
+    /// project's login, flags and guided setting, and ran on the global ones.
+    private func recordedProject(_ url: URL) -> URL { indexOfRepo(for: url).map { repos[$0].url } ?? url }
 
     private func indexOfRepo(for url: URL) -> Int? {
         let target = Self.comparablePath(url.path)

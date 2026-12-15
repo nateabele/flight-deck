@@ -3,10 +3,17 @@ import XCTest
 
 @MainActor
 final class FirstRunTests: XCTestCase {
-    func testOfferedOnlyOnATrueFirstLaunch() {
-        XCTAssertTrue(FirstRun.shouldOffer(launchedWithoutSessions: true, answered: false))
-        XCTAssertFalse(FirstRun.shouldOffer(launchedWithoutSessions: false, answered: false))
-        XCTAssertFalse(FirstRun.shouldOffer(launchedWithoutSessions: true, answered: true))
+    private final class MemoryPreferences: PreferencesPersisting {
+        var stored: Preferences?
+        func load() -> Preferences? { stored }
+        func save(_ preferences: Preferences) { stored = preferences }
+    }
+
+    func testOfferedOnATrueFirstLaunchOrWhenItWasLeftUnanswered() {
+        XCTAssertTrue(FirstRun.shouldOffer(launchedWithoutSessions: true, pending: false, answered: false))
+        XCTAssertFalse(FirstRun.shouldOffer(launchedWithoutSessions: false, pending: false, answered: false))
+        XCTAssertFalse(FirstRun.shouldOffer(launchedWithoutSessions: true, pending: false, answered: true))
+        XCTAssertTrue(FirstRun.shouldOffer(launchedWithoutSessions: false, pending: true, answered: false))
     }
 
     func testRecordingAnAnswerSetsTheModeAndCloses() {
@@ -15,6 +22,60 @@ final class FirstRunTests: XCTestCase {
         FirstRun.record(.guided, in: prefs)
         XCTAssertEqual(prefs.guideMode, .guided)
         XCTAssertTrue(prefs.firstRunAnswered)
+    }
+
+    /// The app saves the first tab before anyone can answer, so an app that dies with the question
+    /// open comes back with sessions, and looked like an upgrade from then on.
+    func testAQuestionLeftOpenIsAskedAgainAndAnUpgraderNeverIs() {
+        let persistence = MemoryPreferences()
+        let first = PreferencesStore(persistence: persistence)
+        XCTAssertFalse(first.firstRunPending, "never offered: an upgrading user")
+        FirstRun.offered(in: first)
+
+        let relaunched = PreferencesStore(persistence: persistence)
+        XCTAssertTrue(relaunched.firstRunPending)
+        XCTAssertFalse(relaunched.firstRunAnswered)
+        FirstRun.record(.developer, in: relaunched)
+        FirstRun.offered(in: relaunched)
+        XCTAssertFalse(PreferencesStore(persistence: persistence).firstRunPending)
+        XCTAssertTrue(PreferencesStore(persistence: persistence).firstRunAnswered)
+    }
+
+    func testAModeChosenInSettingsIsAnAnswer() {
+        let prefs = PreferencesStore(persistence: nil)
+        FirstRun.offered(in: prefs)
+        prefs.guideMode = .developer
+        XCTAssertTrue(prefs.firstRunAnswered)
+        XCTAssertFalse(prefs.firstRunPending)
+    }
+
+    /// UI tests launch the app on an empty directory of their own with no reset flag, and the sheet
+    /// would cover the terminal they drive. The app under a UI test has no XCTest variable.
+    func testNeverOfferedOnAStateDirectoryOfItsOwnOrUnderXCTest() {
+        XCTAssertFalse(FirstRun.suppressed(environment: [:], stateDirectory: nil))
+        XCTAssertFalse(FirstRun.suppressed(environment: [:], stateDirectory: ""))
+        XCTAssertTrue(FirstRun.suppressed(environment: [:], stateDirectory: "/tmp/fd-smoke-state"))
+        XCTAssertTrue(FirstRun.suppressed(environment: ["XCTestConfigurationFilePath": "/x"], stateDirectory: nil))
+    }
+
+    /// `-FlightDeckOfferFirstRun YES`, for seeing the first launch in an isolated build.
+    func testTheLaunchArgumentAsksOnAnEmptyStateDirectoryWhateverWasAnswered() throws {
+        let suite = "FirstRunTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(FlightDeckApp.offersFirstRun(defaults), "off by default")
+        defaults.set("YES", forKey: "FlightDeckOfferFirstRun")
+        XCTAssertTrue(FlightDeckApp.offersFirstRun(defaults))
+
+        XCTAssertFalse(FirstRun.suppressed(environment: [:], stateDirectory: "/tmp/copy", forced: true))
+        XCTAssertTrue(FirstRun.suppressed(environment: ["XCTestConfigurationFilePath": "/x"], stateDirectory: "/tmp/copy", forced: true))
+        XCTAssertTrue(FirstRun.shouldOffer(launchedWithoutSessions: true, pending: false, answered: true, forced: true))
+        XCTAssertFalse(FirstRun.shouldOffer(launchedWithoutSessions: false, pending: true, answered: false, forced: true), "it has sessions")
+
+        // The installed app reads the same preferences, and would take a note here for its own.
+        let prefs = PreferencesStore(persistence: nil)
+        FirstRun.offered(in: prefs, forced: true)
+        XCTAssertNil(prefs.preferences.guide)
     }
 
     func testAStoreRestoredFromDiskIsNotAFirstLaunch() {

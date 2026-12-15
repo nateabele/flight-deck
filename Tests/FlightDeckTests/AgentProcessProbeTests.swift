@@ -66,4 +66,29 @@ final class AgentProcessProbeTests: XCTestCase {
         XCTAssertTrue(AgentProcessProbe().isRunning(.opencode, under: [getpid()]))
         XCTAssertFalse(AgentProcessProbe().isRunning(.claude, under: [getpid()]))
     }
+
+    // MARK: - Anything besides the agent
+
+    private struct Tree: ProcessInspecting {
+        var childrenByParent: [pid_t: Set<pid_t>]
+        func children(of ppid: pid_t) -> Set<pid_t> { childrenByParent[ppid] ?? [] }
+        func descendants(of pid: pid_t) -> [ProcessIdentity] { [] }
+        func startTime(of pid: pid_t) -> UInt64? { nil }
+        func isAlive(_ identity: ProcessIdentity) -> Bool { true }
+        func pgid(of pid: pid_t) -> pid_t? { nil }
+    }
+
+    /// The daemon's child is the tab's shell, and whatever the agent starts is the agent's own.
+    func testOnlyWhatTheShellRanBesidesTheAgentCounts() {
+        func probe(_ tree: [pid_t: Set<pid_t>]) -> Bool {
+            AgentProcessProbe(inspector: Tree(childrenByParent: tree), argv0: { [2: "-zsh", 3: "/bin/claude", 4: "node", 5: "npm"][$0] })
+                .runsMore(than: .claude, under: 1)
+        }
+        XCTAssertFalse(probe([:]))
+        XCTAssertFalse(probe([1: [2]]), "a bare shell")
+        XCTAssertFalse(probe([1: [2], 2: [3], 3: [4]]), "the agent and its own server")
+        XCTAssertFalse(probe([1: [3], 3: [4]]), "a shell that became the agent")
+        XCTAssertTrue(probe([1: [2], 2: [5]]))
+        XCTAssertTrue(probe([1: [2], 2: [3, 5]]), "beside the agent")
+    }
 }
