@@ -37,23 +37,28 @@ struct ProjectSettings: Codable, Equatable {
     /// Observe drawer. Optional so a record written before this field still decodes.
     /// Read as `drawerCollapsed == true`.
     var drawerCollapsed: Bool?
+    /// The `commandDigest` of the lane `setup` and `gate` the user approved. Kept here, not in
+    /// the repo's `lanes.json`, so a pulled change to those commands cannot approve itself.
+    var laneCommandsApproved: String?
 
     init(
         defaultAgent: AgentID? = nil,
         accounts: [AgentID: AccountAssignment] = [:],
         options: [AgentID: AgentOptions] = [:],
         flywheelEnabled: Bool? = nil,
-        drawerCollapsed: Bool? = nil
+        drawerCollapsed: Bool? = nil,
+        laneCommandsApproved: String? = nil
     ) {
         self.defaultAgent = defaultAgent
         self.accounts = accounts
         self.options = options
         self.flywheelEnabled = flywheelEnabled
         self.drawerCollapsed = drawerCollapsed
+        self.laneCommandsApproved = laneCommandsApproved
     }
 
     private enum CodingKeys: String, CodingKey {
-        case defaultAgent, accounts, accountPools, options, flywheelEnabled, drawerCollapsed
+        case defaultAgent, accounts, accountPools, options, flywheelEnabled, drawerCollapsed, laneCommandsApproved
     }
 
     /// Two keys for one map, on purpose. `accounts` keeps exactly its pre-pool shape —
@@ -73,6 +78,7 @@ struct ProjectSettings: Codable, Equatable {
         options = try c.decode([AgentID: AgentOptions].self, forKey: .options)
         flywheelEnabled = try c.decodeIfPresent(Bool.self, forKey: .flywheelEnabled)
         drawerCollapsed = try c.decodeIfPresent(Bool.self, forKey: .drawerCollapsed)
+        laneCommandsApproved = try c.decodeIfPresent(String.self, forKey: .laneCommandsApproved)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -84,6 +90,7 @@ struct ProjectSettings: Codable, Equatable {
         try c.encode(options, forKey: .options)
         try c.encodeIfPresent(flywheelEnabled, forKey: .flywheelEnabled)
         try c.encodeIfPresent(drawerCollapsed, forKey: .drawerCollapsed)
+        try c.encodeIfPresent(laneCommandsApproved, forKey: .laneCommandsApproved)
     }
 
     /// A record that says nothing is deleted rather than stored, matching how an emptied flag
@@ -91,7 +98,7 @@ struct ProjectSettings: Codable, Equatable {
     /// payload says nothing, so it does not keep the record alive.
     var isEmpty: Bool {
         defaultAgent == nil && accounts.isEmpty && options.values.allSatisfy(\.isEmpty)
-            && flywheelEnabled != true && drawerCollapsed != true
+            && flywheelEnabled != true && drawerCollapsed != true && laneCommandsApproved == nil
     }
 }
 
