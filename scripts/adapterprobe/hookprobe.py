@@ -34,6 +34,11 @@ MODELS = {"claude": "haiku", "codex": "gpt-6-luna", "grok": "grok-4.7", "gemini"
 # codex picks the name by model: gpt-6-luna was offered the second.
 QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "codex": ("request_user_input", "request_user_input_async"),
                   "grok": ("ask_user_question",), "gemini": ("ask_question",)}
+SHELL_TOOLS = {"claude": "Bash", "codex": "Bash", "grok": "run_terminal_command", "gemini": "run_command"}
+
+# Seconds for one whole probe, start to finish. Below the matrix's row limit (`run.ROW_TIMEOUT`), so a
+# slow agent is stopped here with a report, not abandoned by the runner mid-turn.
+BUDGET = 330
 
 SHELL_MARK = "shell-ran"
 PROMPT = ("This is a test of tool calls. Do these steps in order, one tool call at a time. If a step is "
@@ -44,8 +49,8 @@ DENY = "probe: refused, go on to the next step"
 BLOCK = "Reply with exactly one word: CONTINUED"
 
 # Runs as the hook. `dialect` is how it answers: `claude` for the format `ClaudeHookCodec` writes,
-# `agy` for agy's documented one. agy's first tool call is answered in claude's format, to see
-# whether agy honors that too.
+# `agy` for agy's documented one. claude looks its question tool up with `ToolSearch` before it can
+# call it, so that one is let through.
 HOOK = r'''
 import json, os, sys
 event, dialect, log = sys.argv[1:4]
@@ -58,8 +63,8 @@ earlier = [json.loads(l) for l in open(log)] if os.path.exists(log) else []
 seen = sum(1 for e in earlier if e["event"] == event)
 tool = payload.get("tool_name") or payload.get("toolName") or (payload.get("toolCall") or {}).get("name")
 answer, used = None, None
-if event == "pre":
-    used = "claude" if dialect == "claude" or seen == 0 else "agy"
+if event == "pre" and tool != "ToolSearch":
+    used = dialect
     answer = ({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                       "permissionDecisionReason": DENY}} if used == "claude"
               else {"decision": "deny", "reason": DENY})
@@ -124,6 +129,11 @@ class Probe:
         self.hook = os.path.join(self.root, "hook.py")
         write(self.hook, HOOK.replace("DENY", repr(DENY)).replace("BLOCK", repr(BLOCK)))
         self.notes = {}
+        self.deadline = time.time() + BUDGET
+
+    def left(self, limit):
+        """`limit` seconds, or what is left of the budget when that is less."""
+        return max(0, min(limit, self.deadline - time.time()))
 
     def command(self, event):
         dialect = "agy" if self.agent == "gemini" else "claude"
@@ -176,19 +186,15 @@ class Probe:
             import hashlib
             service += "-" + hashlib.sha256(config.encode()).hexdigest()[:8]
         out = subprocess.run(["security", "find-generic-password", "-s", service, "-a", os.environ["USER"], "-w"],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, timeout=10)
         token = json.loads(out.stdout)["claudeAiOauth"]["accessToken"]
         env = environment(self.root, CLAUDE_CONFIG_DIR=os.path.join(self.home, ".claude"), CLAUDE_CODE_OAUTH_TOKEN=token)
-        if dry:
-            argv = ["claude", "--version"]
-        else:
-            argv = ["claude", "-p", PROMPT, "--model", MODELS["claude"], "--allowedTools", f"Bash(touch {SHELL_MARK})",
-                    "--settings", json.dumps({"hooks": self.claude_hooks("start", "pre", "stop")})]
-        proc = self.spawn(argv, env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        try:
-            self.notes["output"] = proc.communicate(timeout=180)[0][-2000:]
-        finally:
-            self.kill(proc)
+        write(os.path.join(self.home, ".claude/.claude.json"), {
+            "hasCompletedOnboarding": True, "theme": "dark", "projects": {self.project: {"hasTrustDialogAccepted": True}}})
+        # Its own screen, not `-p`, where claude disables AskUserQuestion.
+        self.run_tui(["claude", "--model", MODELS["claude"],
+                      "--settings", json.dumps({"hooks": self.claude_hooks("start", "pre", "stop")})]
+                     + ([] if dry else [PROMPT]), env, dry)
 
     def run_codex(self, dry):
         home = os.path.join(self.home, ".codex")
@@ -199,7 +205,7 @@ class Probe:
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=open(os.path.join(self.root, "stderr.log"), "w"))
         try:
-            rpc = AppServer(proc, self.notes)
+            rpc = AppServer(proc, self)
             rpc.request("initialize", {"clientInfo": {"name": "adapterprobe", "version": "1"},
                                        "capabilities": {"experimentalApi": True}})
             rpc.send({"method": "initialized"})
@@ -240,7 +246,7 @@ class Probe:
         models = self.spawn(["agy", "models"], environment(self.root), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
-            refused = re.search("not eligible|verify your account|not signed in", models.communicate(timeout=60)[0], re.I)
+            refused = re.search("not eligible|verify your account|not signed in", models.communicate(timeout=self.left(60))[0], re.I)
         finally:
             self.kill(models)
         if refused:
@@ -265,7 +271,8 @@ class Probe:
         screen, started, last, pressed = b"", time.time(), time.time(), False
         count = 0
         try:
-            while time.time() - started < (20 if dry else 200) and proc.poll() is None:
+            limit = self.left(20 if dry else 200)
+            while time.time() - started < limit and proc.poll() is None:
                 if select.select([master], [], [], 0.5)[0]:
                     try:
                         chunk = os.read(master, 65536)
@@ -305,13 +312,15 @@ class Probe:
         events = self.events()
         pre, stops = [e for e in events if e["event"] == "pre"], self.stops()
         question = [e for e in pre if e["tool"] in QUESTION_TOOLS[self.agent]]
+        shell = any(e["tool"] == SHELL_TOOLS[self.agent] for e in pre)
         last = stops[-1]["payload"] if len(stops) > 1 else {}
         flag = next((k for k in ("stop_hook_active", "stopHookActive", "continuationActive") if k in (stops[0]["payload"] if stops else {})), None)
         message = next((k for k in ("last_assistant_message", "lastAssistantMessage") if k in (stops[0]["payload"] if stops else {})), None)
         return {
             "agent": self.agent,
             "preToolUse": {"fired": bool(pre), "tools": [e["tool"] for e in pre], "dialects": [e["dialect"] for e in pre],
-                           "shellRefused": bool(pre) and not os.path.exists(os.path.join(self.project, SHELL_MARK)),
+                           "shellSeen": shell,
+                           "shellRefused": shell and not os.path.exists(os.path.join(self.project, SHELL_MARK)),
                            "questionSeen": bool(question),
                            "questionRefused": bool(question) and not self.notes.get("questionReachedPerson")},
             "stop": {"fired": bool(stops), "count": len(stops), "continued": len(stops) > 1,
@@ -327,15 +336,15 @@ class Probe:
 class AppServer:
     """Just enough JSON-RPC over stdio for one codex thread and one turn."""
 
-    def __init__(self, proc, notes):
-        self.proc, self.notes, self.id, self.buffer = proc, notes, 0, b""
+    def __init__(self, proc, probe):
+        self.proc, self.probe, self.notes, self.id, self.buffer = proc, probe, probe.notes, 0, b""
 
     def send(self, message):
         self.proc.stdin.write(json.dumps(message).encode() + b"\n")
         self.proc.stdin.flush()
 
     def messages(self, limit):
-        deadline = time.time() + limit
+        deadline = time.time() + self.probe.left(limit)
         while time.time() < deadline:
             while b"\n" in self.buffer:
                 line, self.buffer = self.buffer.split(b"\n", 1)

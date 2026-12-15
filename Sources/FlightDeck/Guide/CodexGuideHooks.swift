@@ -8,14 +8,20 @@ import HostKit
 ///
 /// **Why the variables are in the command.** The hook runs in the shared app-server, whose environment
 /// is whichever tab started it, so `fd-guide` would answer for that tab instead of this thread's.
+///
+/// **Why it tests for the binary first.** The app-server outlives the app. While the app is being
+/// swapped, or after it was moved or deleted, the bare command would exit 127 and codex would show a
+/// failed hook at the end of every turn. Codex runs it in the user's own shell, so it is written with
+/// words that sh, zsh and fish all read the same way.
 struct CodexGuideHooks: Equatable, Sendable {
     let askCommand: String
     let stopCommand: String
 
     /// The `hooks` table of the thread's `config`. The matcher keeps codex from starting a process
-    /// before every tool call; it takes a `|`-separated list of names.
+    /// before every tool call; it takes a `|`-separated list of names. Without a timeout codex waits
+    /// 600 s for a hook that hangs.
     var config: [String: Any] {
-        func handlers(_ command: String) -> [[String: Any]] { [["type": "command", "command": command]] }
+        func handlers(_ command: String) -> [[String: Any]] { [["type": "command", "command": command, "timeout": 10]] }
         return [
             "PreToolUse": [["matcher": HookCodecs.questionTools(for: .codex).sorted().joined(separator: "|"),
                             "hooks": handlers(askCommand)]],
@@ -38,7 +44,8 @@ struct CodexGuideHooks: Equatable, Sendable {
         guard !debugBuild, environment[GuideLaunch.guidedKey] == "1", environment[GuideLaunch.roleKey] == "guide",
               let binary = environment[GuideLaunch.binKey] else { return nil }
         func command(_ hook: HookName) -> String {
-            "\(GuideLaunch.guidedKey)=1 \(GuideLaunch.roleKey)=guide \(ShellQuote.quoted(binary)) hook \(hook.rawValue) --agent codex"
+            let path = ShellQuote.quoted(binary)
+            return "test ! -x \(path) || \(GuideLaunch.guidedKey)=1 \(GuideLaunch.roleKey)=guide \(path) hook \(hook.rawValue) --agent codex"
         }
         return CodexGuideHooks(askCommand: command(.askGate), stopCommand: command(.stopGate))
     }

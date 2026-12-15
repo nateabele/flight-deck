@@ -113,6 +113,9 @@ public enum HookCodecs {
     public static func questionTools(for agent: HookAgent) -> Set<String> {
         switch agent {
         case .claude: return ["AskUserQuestion"]
+        // The probe's model called the second, which is the fixture. The first is what codex-cli 0.177.4
+        // offers in plan mode (its binary names it, and its app-server asks the person with
+        // `item/tool/requestUserInput`); a scripted call to it fired the same hook and was refused.
         case .codex: return ["request_user_input", "request_user_input_async"]
         case .grok: return ["ask_user_question"]
         case .gemini, .opencode: return []

@@ -79,10 +79,11 @@ codex: `by-design`, since no seat passes `-i/--image`).
 
 `hooks.pretooluse.deny` and `hooks.stop.block` (full tier, all five CLIs) ask whether the guide's two gates
 work as the agent's own hooks: a logging hook refuses every tool call and blocks the first stop, in one
-short turn that serves both rows. `stop.block` also needs the final text and the "already continuing" flag
+short turn that serves both rows. `pretooluse.deny` needs both the shell call and the question refused, and
+reads `error` when the turn never called one of them. `stop.block` also needs the final text and the "already continuing" flag
 in the payload. claude, codex and grok must read `ok`. Flight Deck installs no hook in agy or opencode, so
 there `by-design` is the expected reading and `rotted` means the hook works now and should be installed;
-agy reads `needs-auth` while Google refuses the account, which is asked first and costs no turn. opencode's
+claude runs in its own screen, because `-p` disables its question tool. agy reads `needs-auth` while Google refuses the account, which is asked first and costs no turn. opencode's
 cells are read off its binary. The cells are not in `baseline.json` yet, so a full run reports them as new
 until the next reviewed `--update-baseline`. To probe one agent without the rest of the matrix or its build,
 which **spends one model turn**:

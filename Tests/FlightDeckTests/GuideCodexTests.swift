@@ -310,10 +310,48 @@ final class GuideCodexTests: XCTestCase {
     /// it, and two guided threads whose commands differed would undo each other's trust.
     func testTheGuideHooksNameTheirVariablesAndTheBinary() throws {
         let hooks = try XCTUnwrap(Self.hooks)
-        XCTAssertEqual(hooks.askCommand, "FD_GUIDED=1 FD_GUIDE_ROLE=guide '/Fake.app/fd-guide' hook ask-gate --agent codex")
-        XCTAssertEqual(hooks.stopCommand, "FD_GUIDED=1 FD_GUIDE_ROLE=guide '/Fake.app/fd-guide' hook stop-gate --agent codex")
+        let guarded = "test ! -x '/Fake.app/fd-guide' || FD_GUIDED=1 FD_GUIDE_ROLE=guide '/Fake.app/fd-guide'"
+        XCTAssertEqual(hooks.askCommand, "\(guarded) hook ask-gate --agent codex")
+        XCTAssertEqual(hooks.stopCommand, "\(guarded) hook stop-gate --agent codex")
         let more = GuideLaunch.environment(guided: true, explainMore: true, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"))
         XCTAssertEqual(CodexGuideHooks.resolve(environment: more, debugBuild: false), hooks)
+    }
+
+    /// codex's own default is 600 s, and a turn would wait that long on a hook that hung.
+    func testEachGuideHookHasATimeout() throws {
+        let groups = try XCTUnwrap(XCTUnwrap(Self.hooks).config as? [String: [[String: Any]]])
+        XCTAssertEqual(Set(groups.keys), ["PreToolUse", "Stop"])
+        for (event, group) in groups {
+            XCTAssertEqual((group.first?["hooks"] as? [[String: Any]])?.map { $0["timeout"] as? Int }, [10], event)
+        }
+    }
+
+    /// The app-server outlives the app, so a thread can still hold the command after the app was
+    /// moved, swapped or deleted. It must then say nothing, not fail at the end of every turn. Codex
+    /// runs it in the user's own shell, so it has to parse in each of them.
+    func testTheGuideHookCommandsAreSilentOnceTheBinaryIsGone() throws {
+        let binary = temp.appendingPathComponent("fd-guide"), shells = ["/bin/sh", "/bin/zsh", "/opt/homebrew/bin/fish"]
+        let hooks = try XCTUnwrap(CodexGuideHooks.resolve(
+            environment: GuideLaunch.environment(guided: true, explainMore: false, worker: false, guideBinary: binary), debugBuild: false))
+        func output(_ command: String, _ shell: String) throws -> String {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: shell)
+            process.arguments = ["-c", command]
+            process.environment = ["PATH": "/usr/bin:/bin", "HOME": temp.path]
+            (process.standardOutput, process.standardError, process.standardInput) = (pipe, pipe, FileHandle.nullDevice)
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return "\(process.terminationStatus) " + String(decoding: data, as: UTF8.self)
+        }
+        for shell in shells where FileManager.default.isExecutableFile(atPath: shell) {
+            for command in [hooks.askCommand, hooks.stopCommand] { XCTAssertEqual(try output(command, shell), "0 ", shell) }
+        }
+        try Data("#!/bin/sh\necho \"$FD_GUIDED $FD_GUIDE_ROLE $*\"\n".utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        for shell in shells where FileManager.default.isExecutableFile(atPath: shell) {
+            XCTAssertEqual(try output(hooks.stopCommand, shell), "0 1 guide hook stop-gate --agent codex\n", shell)
+        }
     }
 
     func testAWorkerADeveloperADebugBuildAndAMissingBinaryGetNoHooks() {

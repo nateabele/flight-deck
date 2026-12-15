@@ -1497,9 +1497,13 @@ GUIDE_HOOK_AGENTS = ("claude", "codex", "grok")
 
 
 def _hook_report(ctx, agent):
-    """One model turn answers both hook rows, so the second row reads the first one's report."""
+    """One model turn answers both hook rows, so the second row reads the first one's report. The
+    attempt is recorded before it starts: a first row the runner gave up on must not let the second
+    one spend another turn."""
     reports = ctx.__dict__.setdefault("hook_reports", {})
     if agent not in reports:
+        reports[agent] = {"preToolUse": {"fired": False}, "stop": {"fired": False},
+                          "notes": {"failure": "the turn both hook rows share did not finish"}}
         reports[agent] = hookprobe.probe(agent)
     return reports[agent]
 
@@ -1516,8 +1520,9 @@ def _opencode_has_command_hooks():
 
 
 def _guide_hook(passed):
-    """A native guide hook: `passed(report)` says whether it fired and was obeyed. Where Flight Deck
-    installs none, a hook that works now is `rotted`: time to install it."""
+    """A native guide hook: `passed(report)` says whether it fired and was obeyed, or None when the turn
+    did not show it. Where Flight Deck installs none, a hook that works now is `rotted`: time to
+    install it."""
     def row(ctx, agent):
         declared = agent in GUIDE_HOOK_AGENTS
         if agent == "opencode":
@@ -1539,7 +1544,12 @@ def _guide_hook(passed):
 
 
 def _hook_refuses_a_tool(report):
-    return report["preToolUse"]["shellRefused"]
+    """The question tool is the one the guide refuses, so it must be among the calls refused. A tool the
+    model never called was not refused, and proves nothing either way."""
+    pre = report["preToolUse"]
+    if (pre["shellSeen"] and not pre["shellRefused"]) or (pre["questionSeen"] and not pre["questionRefused"]):
+        return False
+    return True if pre["shellSeen"] and pre["questionSeen"] else None
 
 
 def _hook_blocks_a_stop_once(report):

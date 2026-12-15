@@ -7,7 +7,7 @@ carried forward on trust.
 
 ## Guide hooks that could not be installed in the agent (2026-12-15)
 
-Flight Deck's own gate covers these tabs. Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
+Flight Deck's own gate covers these tabs (Task 14 of the guided-mode plan adds it). Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
 which spends one model turn.
 
 - **agy: neither the before-tool nor the end-of-turn hook is proven.** On 1.5.31 Google refuses this Mac's
@@ -19,6 +19,15 @@ which spends one model turn.
 - **OpenCode: no before-tool or end-of-turn command hook.** On 1.18.34 its hooks are functions in a
   JavaScript plugin. `tool.execute.before` is one, and nothing there can hold a turn open: the end of a
   turn is only the `session.idle` event.
+- **grok 1.0.106: the same format, but hooks wait for folder trust. Not probed.** `~/.grok/bin/grok` is
+  1.0.106, while `grok` on `PATH`, which a tab runs, is the probed 1.0.30. Read from the hooks guide inside
+  the 1.0.106 binary (`~/.grok/docs` is rewritten by whichever version ran last, and held 1.0.30's). The
+  events, the camelCase fields, the two answers, a plain name as matcher and `timeout` are all as installed.
+  What changed is that an interactive session no longer runs `$GROK_HOME/hooks/*.json` until its folder is
+  trusted, and grok asks about trust in every folder while such a file exists. So there a guided tab has no
+  gates, and no sign of it, until someone answers that question. `/switch-account`'s `flightdeck.json` is
+  held back the same way and already causes the question, in guided and other tabs alike. A candidate:
+  `--trust` on a guided tab's launch. Probe 1.0.106 before relying on either.
 - **codex below 0.163.0 gets no guide hooks.** They go on the shared daemon's threads, like the
   `/switch-account` hook, and an older codex has no shared daemon.
 
