@@ -30,7 +30,8 @@ struct BoardStripModel: Equatable {
             : (s.runStatus == "running" || s.state == "triaging") ? .live : .quiet
         idle = s.runStatus != "running" && s.state != "triaging"
         let now = (board?.nowName ?? s.now ?? IntakeRowStyle.stateWord(s)).uppercased()
-        if let released = ReleasedNowModel.lcdWord(state: s.state, execution: s.execution, waitingOn: s.waitingOn) {
+        if let released = ReleasedNowModel.lcdWord(state: s.state, execution: s.execution, waitingOn: s.waitingOn,
+                                                   landingNeedsYou: s.landingNeedsYou) {
             // Planning is over: the tape's last position (`now: "Review"`) is not what the intake is doing.
             nowText = released
         } else if let board, let live = board.slots.first(where: { $0.state == "live" }), let group = live.group {

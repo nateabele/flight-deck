@@ -697,10 +697,12 @@ final class FleetServiceTests: XCTestCase {
                 .intakeReview(cid: 5, review), .intakeTasks(cid: 6, WireIntakeTasks(review: review))]
     }
 
-    /// A phone from before either capability, and a shipped one, which claims `executionStates`.
-    private let phonesWithoutLanding: [Set<String>] = [[], Set(FleetCapability.supported)]
+    /// A phone from before either capability, and one shipped before landings, which claims the rest.
+    private let phonesWithoutLanding: [Set<String>] = [[], Set(FleetCapability.supported).subtracting([FleetCapability.landingState])]
+    /// The last is this build's phone.
     private let phonesWithLanding: [Set<String>] = [[FleetCapability.landingState],
-                                                    [FleetCapability.landingState, FleetCapability.executionStates]]
+                                                    [FleetCapability.landingState, FleetCapability.executionStates],
+                                                    Set(FleetCapability.supported)]
 
     /// What every kind of phone gets for a landing that `needsYou`, in every frame.
     private func assertLanding(needsYou: Bool?, reads expected: String, line: UInt = #line) {

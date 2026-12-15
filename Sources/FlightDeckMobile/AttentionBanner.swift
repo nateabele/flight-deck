@@ -25,10 +25,17 @@ struct AttentionBanner: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 10)
         .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height < 0 { onDismiss() } })
-        .task(id: banner.id) {
+        // On the whole banner: one whose words change gets its time to be read again.
+        .task(id: banner) {
             try? await Task.sleep(for: .seconds(4))
             onDismiss()
         }
-        .onAppear { UIAccessibility.post(notification: .announcement, argument: "\(banner.title). \(banner.subtitle)") }
+        .onAppear { announce(banner) }
+        // Why a landing stopped can come after the banner that says it did.
+        .onChange(of: banner) { _, changed in announce(changed) }
+    }
+
+    private func announce(_ banner: IntakeBanner) {
+        UIAccessibility.post(notification: .announcement, argument: "\(banner.title). \(banner.subtitle)")
     }
 }

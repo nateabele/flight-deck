@@ -63,15 +63,33 @@ final class FlightControlModel {
     func baseline(_ fleet: FleetSnapshot) {
         known = [:]
         for project in fleet.projects { for s in project.intakes ?? [] { known[s.id] = s } }
+        dropSettledLandings()
     }
 
     /// A live `project.intakes` event, heard after the connector folded it into `fleet`.
     func intakesChanged(project: UUID, intakes: [WireIntakeSummary]?, fleet: FleetSnapshot) {
-        let name = fleet.projects.first { $0.id == project }?.name ?? ""
-        let fresh = BannerPolicy.banners(previous: known, next: intakes ?? [], project: name, onScreen: onScreen)
+        let folded = fleet.projects.first { $0.id == project }
+        let fresh = BannerPolicy.banners(previous: known, next: intakes ?? [], swarms: folded?.swarms ?? [],
+                                         project: folded?.name ?? "", onScreen: onScreen)
         for s in intakes ?? [] { known[s.id] = s }
+        dropSettledLandings()
         banners.removeAll { b in fresh.contains { $0.id == b.id } }
         banners.append(contentsOf: fresh)
+    }
+
+    /// A stopped landing's banner asks for something that is done once the landing goes on or lands.
+    private func dropSettledLandings() {
+        banners.removeAll { $0.isLanding && known[$0.id]?.landingNeedsYou != true }
+    }
+
+    /// A live `project.swarms` event. It can come after the intake's own, and it alone says why a
+    /// landing stopped, so a banner still up for one gets its reason here.
+    func swarmsChanged(_ swarms: [WireSwarm]) {
+        guard !banners.isEmpty else { return }
+        banners = banners.map { banner in
+            guard banner.isLanding, let s = known[banner.id], LandingStyle.reason(for: s.id, in: swarms) != nil else { return banner }
+            return BannerPolicy.landingStopped(s, swarms: swarms, project: banner.project)
+        }
     }
 
     /// Forget everything learned from one pairing (unpair): queued banners, the on-screen

@@ -68,10 +68,10 @@ final class LandingWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(review)), review)
     }
 
-    /// Phones that predate the state get a value they can draw; this build's phone has no screen for
-    /// it yet, so the default claim must not include it.
-    func testTheLandingStateIsNotClaimedByDefault() {
+    /// The phone sends the default claim, and draws a landing. Without the claim the Mac would tell it
+    /// "executing", or "blocked" for a landing that has stopped.
+    func testTheLandingStateIsClaimedByDefault() {
         XCTAssertEqual(FleetCapability.landingState, "landingState")
-        XCTAssertFalse(FleetCapability.supported.contains(FleetCapability.landingState))
+        XCTAssertTrue(FleetCapability.supported.contains(FleetCapability.landingState))
     }
 }

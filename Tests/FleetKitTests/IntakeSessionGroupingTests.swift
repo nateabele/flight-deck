@@ -42,6 +42,28 @@ final class IntakeSessionGroupingTests: XCTestCase {
         XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "hand.raised.fill", tone: .attention))
     }
 
+    /// Orange means the person is needed, so a landing that goes on by itself is neutral.
+    func testALandingHasItsOwnGlyphAndIsOrangeOnlyWhenItNeedsYou() {
+        var s = WireIntakeSummary(id: UUID(), title: "t", state: "released", needsAttention: false, createdAt: Date(),
+                                  execution: "landing")
+        XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "airplane.arrival", tone: .quiet))
+        s.landingNeedsYou = false
+        XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "airplane.arrival", tone: .quiet))
+        s.landingNeedsYou = true
+        XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "airplane.arrival", tone: .attention))
+    }
+
+    /// The checkmark says finished, and a value from a newer Mac does not: only `completed` does.
+    func testAnExecutionThisBuildDoesNotKnowDrawsAsRunning() {
+        var s = WireIntakeSummary(id: UUID(), title: "t", state: "released", needsAttention: false, createdAt: Date(),
+                                  execution: "from a newer Mac")
+        XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "bolt.fill", tone: .live))
+        s.execution = "completed"
+        XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "checkmark", tone: .quiet))
+        s.execution = nil
+        XCTAssertEqual(s.glyph, IntakeGlyph(symbol: "checkmark", tone: .quiet), "no tasks to follow, or an older Mac")
+    }
+
     func testTheMacsStampsWinOverTheLiveSwarm() {
         var summary = WireIntakeSummary(id: intake2, title: "t", state: "released", needsAttention: false, createdAt: Date())
         summary.sessions = [a, c]
