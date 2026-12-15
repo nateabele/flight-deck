@@ -61,7 +61,7 @@ final class BugReportFindingsTests: XCTestCase {
         let files = try await files(log: [said])
         for (name, text) in files { assertGone(["harbor", "orchard", "lantern", "meadow", "orange", account], from: text, name) }
         let log = try XCTUnwrap(files["app-log.jsonl"])
-        XCTAssertNotNil(log.range(of: #"account account-\d in pool pool-\d ran on host-\d, not on host-\d, from worktree worktree-\d"#, options: .regularExpression), log)
+        XCTAssertNotNil(log.range(of: #"account-\d in <word> pool-\d <word> on host-\d, not on host-\d, from <word> worktree-\d"#, options: .regularExpression), log)
         XCTAssertTrue(files["hosts.json"]?.contains("host-") == true)
     }
 
@@ -141,7 +141,7 @@ final class BugReportFindingsTests: XCTestCase {
     func testP8TheTailOfAnErrorStreamCanStartInsideAKey() async throws {
         let key = "-----BEGIN RSA PRIVATE KEY-----\n" + (Self.body + Self.body + Self.body).joined(separator: "\n") + "\n-----END RSA PRIVATE KEY-----\nexit 1"
         try fixture.raw("state/intakes/\(BugReportFixture.intake.uuidString)/runs/draft-0-drafter-0/stderr", key)
-        let seats = try await files()["intake-seats.json"]
+        let seats = try await files()["intake-runs.json"]
         assertGone([String(Self.body[6].prefix(20)), String(Self.body[11].prefix(20))], from: try XCTUnwrap(seats))
     }
 

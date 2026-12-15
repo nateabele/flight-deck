@@ -384,16 +384,16 @@ final class BugReportSheetModelTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: place), Data("old".utf8), "a failed copy leaves what was there")
     }
 
-    func testTheSheetSaysNamesStayOnlyWhenPeoplesTextIsIncluded() async throws {
+    func testTheSheetSaysWhereNamesMayStay() async throws {
         let model = model()
         try await ready(model)
-        XCTAssertNil(model.namesStay)
+        XCTAssertEqual(model.namesStay, "Names or private details inside your title and description may remain, because Flight Deck removes only those it recognizes.")
         model.draft.includesTranscript = true
         try await ready(model)
-        XCTAssertEqual(model.namesStay, "Names or private details inside the conversation may remain, because Flight Deck removes only those it recognizes.")
+        XCTAssertEqual(model.namesStay, "Names or private details inside your title and description and the conversation may remain, because Flight Deck removes only those it recognizes.")
         model.draft.includesTranscript = false
         try await ready(model)
-        XCTAssertNil(model.namesStay)
+        XCTAssertEqual(model.namesStay, "Names or private details inside your title and description may remain, because Flight Deck removes only those it recognizes.")
     }
 
     func testTheTextCanBeWrittenWhileTheFilesAreGathered() async throws {

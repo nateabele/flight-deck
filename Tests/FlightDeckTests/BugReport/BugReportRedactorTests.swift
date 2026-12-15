@@ -37,7 +37,7 @@ final class BugReportRedactorTests: XCTestCase {
         check("https://bob:pw@api.github.com/repos/acme/x?token=abc", "https://api.github.com/…")
         check("https://api.anthropic.com/v1/code/sessions?limit=100#frag", "https://api.anthropic.com/v1/code/sessions")
         check("see https://wiki.ostrander.example/secret/page now", "see https://<host>/… now")
-        check("http://127.0.0.1:8080/health?x=1", "http://127.0.0.1:8080/health")
+        check("http://127.0.0.1:8080/health?x=1", "http://127.0.0.1:8080/…")
         check("git@github.com:ostrander/portal.git", "<git-remote>")
     }
 

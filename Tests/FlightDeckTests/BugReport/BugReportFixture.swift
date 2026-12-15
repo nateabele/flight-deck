@@ -3,7 +3,8 @@ import XCTest
 @testable import FlightDeck
 
 /// A Mac with one of everything the collector reads, each holding one of every kind of private
-/// thing. `canaries` is what must never come out again; the `KEEP-…` words are what must.
+/// thing. `canaries` is what must never come out again; the `KEEP-…` words, where people's own words
+/// stay, and `said`, where only the app's sentences do, are what must.
 struct BugReportFixture {
     static let intake = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
     static let otherIntake = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
@@ -39,6 +40,10 @@ struct BugReportFixture {
     /// report has no business looking.
     static let canaries = ["CANARY", "10.98.76.54", "2001:db8", "Quillon", "quillon", "Vantresca", "bigbox", "tail9876",
                            "Ostrander", "ostrander", "ostr-", "/Users/", "corp.example", "ELSEWHERE", "Vandelay", accountID.uuidString]
+    /// Sentences of the app's and errors it knows, one for each field that holds such.
+    static let said = ["waiting": "no execution block", "banner": "3 launches in a row failed for", "claim": "Connection refused", "spawn": "Could not start a Codex session", "detail": "the session never took the prompt",
+                       "infra": "Permission denied", "asi": "Unexpectedly found nil while unwrapping an Optional value", "symbol": "submitPrompt", "failure": "exited 1", "release": "Host key verification failed",
+                       "diagnosis": "API Error: 529", "seat": "stream disconnected before completion", "stderr": "No such file or directory", "result": "Prompt is too long", "confinement": "Operation not permitted"]
     static let pem = "-----BEGIN RSA PRIVATE KEY-----\nCANARYpem\n-----END RSA PRIVATE KEY-----"
     static var poison: String { privateThings.sorted { $0.key < $1.key }.map(\.value).joined(separator: " ; ") + " ; " + pem + " ; " }
 
@@ -68,8 +73,8 @@ struct BugReportFixture {
         func swarm(_ id: UUID, _ project: String, _ intake: UUID, _ task: String) -> [String: Any] {
             ["id": id.uuidString, "project": project, "cap": 3, "state": "running", "createdAt": iso, "lane": ["main": true],
              "filter": ["intake": intake.uuidString, "tasks": [task]], "ranking": [task],
-             "waiting": [["task": task, "reason": "KEEP-waiting-reason"]], "unroutable": [], "waitingOn": [id == Self.swarm ? "KEEP-gate-title \(p)" : elsewhere("gate title")],
-             "banner": "KEEP-banner \(p)", "claimFailures": [task: ["reason": "KEEP-claim \(p)", "wait": 60, "until": iso]],
+             "waiting": [["task": task, "reason": Self.said["waiting"]!]], "unroutable": [], "waitingOn": [id == Self.swarm ? "KEEP-gate-title \(p)" : elsewhere("gate title")],
+             "banner": "\(Self.said["banner"]!) \(p)", "claimFailures": [task: ["reason": "\(Self.said["claim"]!) \(p)", "wait": 60, "until": iso]],
              "agents": [["agentName": "BlueLake", "session": (id == Self.swarm ? Self.tab : Self.otherTab).uuidString, "task": task, "state": "working", "stateSince": iso,
                          "turnSeen": false, "block": elsewhere("block"), "owedNotice": elsewhere("notice"),
                          "lease": ["id": UUID().uuidString, "pool": "pool-1", "account": ["id": Self.accountID.uuidString, "harness": "claude", "label": "Vandelay Group"]]]]]
@@ -77,21 +82,21 @@ struct BugReportFixture {
         try write("state/swarms.json", ["v": 2, "swarms": [swarm(Self.swarm, Self.subject, Self.intake, "zeph-1aa"),
                                                            swarm(Self.otherSwarm, Self.other, Self.otherIntake, "ostr-2bb")]])
         try lines("state/swarm-log/\(Self.swarm.uuidString).jsonl", [
-            ["at": iso, "kind": "spawnFailed", "detail": "KEEP-spawn \(p)"],
+            ["at": iso, "kind": "spawnFailed", "detail": "\(Self.said["spawn"]!) \(p)"],
             ["at": iso, "kind": "need", "task": "zeph-1aa", "detail": "KEEP-need \(p)"],
         ], tail: "{\"at\":\"half a li")
         try lines("state/swarm-log/\(Self.otherSwarm.uuidString).jsonl", [["at": iso, "kind": "error", "detail": elsewhere("log")]])
         try write("state/leases.json", ["v": 1, "leases": [Self.tab.uuidString: ["alerted": false, "state": ["task": "ostr-2bb", "failing": 23400]]]])
         try write("state/reconciler.json", ["v": 1, "unstaffedSince": [Self.intake.uuidString: iso], "orphanSince": ["\(Self.other)|ostr-2bb": iso]])
         try lines("state/lost-messages.jsonl", [
-            ["outcome": "dispatched", "receivedAt": iso, "project": Self.other, "detail": "KEEP-detail \(p)",
+            ["outcome": "dispatched", "receivedAt": iso, "project": Self.other, "detail": "\(Self.said["detail"]!) \(p)",
              "report": ["stage": "neverDelivered", "session": Self.tab.uuidString, "textLength": 9, "textPreview": elsewhere("preview"), "activity": "idle"]],
         ])
         try write("state/hosts.json", ["version": 1, "hosts": [
             ["slot": UUID().uuidString, "name": "bigbox", "serviceName": "bigbox CANARY", "endpoints": ["10.98.76.54:47410"], "platform": "Linux", "pairedAt": iso]]])
         try write("state/infra.json", ["version": 1, "machines": [
             ["name": "CANARYmachine", "repoRoot": Self.other, "cloud": "aws", "region": "us-east-1", "instanceType": "c7a.large", "state": "failed",
-             "failure": "KEEP-infra-failure \(p)", "address": "10.98.76.54", "allowCIDR": "10.98.76.54/32", "instanceID": "i-CANARY", "onOnlineCommand": elsewhere("cmd")]]])
+             "failure": "\(Self.said["infra"]!) \(p)", "address": "10.98.76.54", "allowCIDR": "10.98.76.54/32", "instanceID": "i-CANARY", "onOnlineCommand": elsewhere("cmd")]]])
         try write("state/delegation.json", ["next": 2, "runs": [
             ["id": "r1", "host": "bigbox", "state": "exited", "status": 1, "startedAt": iso, "kind": "run", "command": elsewhere("command"),
              "request": ["cwd": Self.other, "env": ["A": "CANARY"], "command": [elsewhere("argv")]], "owner": Self.tab.uuidString]]])
@@ -104,23 +109,23 @@ struct BugReportFixture {
             let base = "state/intakes/\(id.uuidString)"
             try write("\(base)/intake.json", [
                 "id": id.uuidString, "projectPath": project, "createdAt": iso, "state": "failed", "intent": "\(word)-intent \(p)", "title": "\(word) title",
-                "failure": "\(word)-failure \(p)", "rawFailureOutput": "\(word)-raw \(p)", "namedPaths": [Self.other],
+                "failure": "\(word) Claude \(Self.said["failure"]!): \(p)", "rawFailureOutput": "\(word)-raw \(p)", "namedPaths": [Self.other],
                 "exchanges": [["questions": ["\(word)-question \(p)"], "answers": ["\(word)-answer \(p)"]]],
                 "changeSet": ["ops": [["op": "create", "tempId": "a1", "title": "\(word)-op \(p)", "description": "\(word)-description \(p)"]]],
-                "release": ["releasedAt": iso, "appliedSteps": 1, "idMap": ["a1": id == Self.intake ? "zeph-1aa" : "ostr-2bb"], "error": "\(word)-release \(p)"],
+                "release": ["releasedAt": iso, "appliedSteps": 1, "idMap": ["a1": id == Self.intake ? "zeph-1aa" : "ostr-2bb"], "error": "\(word) \(Self.said["release"]!) \(p)"],
                 "swarmIDs": [(id == Self.intake ? Self.swarm : Self.otherSwarm).uuidString], "laterField": "CANARY",
             ])
             try write("\(base)/tape.json", ["status": "failed", "target": 3, "checkpoints": [
                 ["id": 1, "stage": "draft", "round": 0, "record": ["note": "\(word)-note \(p)", "slots": [["role": "drafter", "status": "failed",
-                    "diagnosis": ["category": "rateLimited", "detail": "\(word)-diagnosis \(p)"]]]]]]])
+                    "diagnosis": ["category": "rateLimited", "detail": "\(word) \(Self.said["diagnosis"]!) \(p)"]]]]]]])
             try raw("\(base)/work/plan.md", "# \(word)-plan\n\(p)\n")
             let seat = "\(base)/runs/draft-0-drafter-0"
-            try write("\(seat)/run.json", ["pid": 12, "exitCode": 1, "started": 1, "finished": 2, "confinementNote": "\(word)-confinement \(p)"])
-            try write("\(seat)/activity.json", ["harness": "claude", "startedAt": 1, "actionCount": 5, "error": "\(word)-seat-error \(p)",
+            try write("\(seat)/run.json", ["pid": 12, "exitCode": 1, "started": 1, "finished": 2, "confinementNote": "\(word) \(Self.said["confinement"]!) \(p)"])
+            try write("\(seat)/activity.json", ["harness": "claude", "startedAt": 1, "actionCount": 5, "error": "\(word) \(Self.said["seat"]!) \(p)",
                                                 "headline": "CANARY headline", "files": [["path": "CANARY.swift"]]])
-            try raw("\(seat)/stderr", "\(word)-stderr \(p)")
+            try raw("\(seat)/stderr", "\(word) \(Self.said["stderr"]!) \(p)")
             try lines("\(seat)/stdout", [["type": "assistant", "message": "CANARY source code"],
-                                         ["type": "result", "subtype": "error_during_execution", "is_error": true, "result": "\(word)-result \(p)"]])
+                                         ["type": "result", "subtype": "error_during_execution", "is_error": true, "result": "\(word) \(Self.said["result"]!) \(p)"]])
             try write("\(base)/accounts.json", ["agents": ["claude": ["accountID": Self.accountID.uuidString, "home": "/Users/quillon/.claude-CANARY", "label": "Vandelay Group"]]])
             let done = "\(base)/runs/draft-0-drafter-1"
             try write("\(done)/run.json", ["exitCode": 0])
@@ -133,8 +138,8 @@ struct BugReportFixture {
         let body: [String: Any] = [
             "procName": "Flight Deck", "procPath": "/Users/quillon/CANARY/Flight Deck", "crashReporterKey": "CANARYkey", "userID": 501,
             "exception": ["type": "EXC_BREAKPOINT", "signal": "SIGTRAP"], "faultingThread": 0, "modelCode": "Mac17,6",
-            "asi": ["libswiftCore.dylib": ["KEEP-fatal-error \(p)"]],
-            "threads": [["triggered": true, "queue": "main", "frames": [["imageIndex": 0, "imageOffset": 12, "symbol": "KEEP-symbol", "sourceFile": "/Users/quillon/CANARY/x.swift"]]]],
+            "asi": ["libswiftCore.dylib": ["\(Self.said["asi"]!) \(p)"]],
+            "threads": [["triggered": true, "queue": "main", "frames": [["imageIndex": 0, "imageOffset": 12, "symbol": Self.said["symbol"]!, "sourceFile": "/Users/quillon/CANARY/x.swift"]]]],
             "usedImages": [["name": "Flight Deck", "uuid": "U-1", "path": "/Users/quillon/CANARY/Flight Deck"]],
         ]
         let bodyText = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
@@ -173,7 +178,7 @@ struct BugReportFixture {
                 try! JSONSerialization.data(withJSONObject: [
                     "timestamp": "2026-12-15 09:00:00.\(100000 + n)-0600", "category": n == 1 ? "locks" : "swarm", "messageType": "Error",
                     "processImagePath": "/Users/quillon/CANARY/Flight Deck", "processID": 9, "formatString": "CANARYformat",
-                    "eventMessage": n == 1 ? "KEEP-denied BlueLake an edit of CANARY.txt: held by src/CANARY/x.ts" : "KEEP-log-\(n) \(BugReportFixture.poison)",
+                    "eventMessage": n == 1 ? "denied CopperDuck an edit of CANARY.txt: held by src/CANARY/x.ts" : "fleet listener bound to port \(n) \(BugReportFixture.poison)",
                 ])
             }
             return (lines, [])

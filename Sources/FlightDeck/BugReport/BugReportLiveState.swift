@@ -270,7 +270,7 @@ extension BugReportSnapshot {
         let tasks = ids.sorted().map { (id: String) -> BugReportLiveState.TaskState in
             let bead = graph?.beads[id]
             let status: String = bead?.status ?? read?.statuses?[id] ?? "unknown"
-            let why: String? = store.swarmReconcilerIfStarted?.why(task: id, project: intake.projectPath).line
+            let why: String? = (store.swarmReconcilerIfStarted?.why(task: id, project: intake.projectPath)).map(reason)
             return BugReportLiveState.TaskState(id: id, status: status, assignee: bead?.assignee, why: why, waitsOn: (held[id] ?? []).sorted(),
                                                 updatedAt: bead?.updatedAt, labels: bead?.labels ?? [])
         }
@@ -283,6 +283,15 @@ extension BugReportSnapshot {
             pause: pause, stalled: view?.stalled.sorted() ?? [], active: view?.active.sorted() ?? [], startingTasks: view?.starting.sorted() ?? [],
             runnable: view?.runnable, unstaffedSince: view?.unstaffedSince, graphRead: graph != nil,
             tasks: tasks)
+    }
+
+    /// `line` without the title of the task it waits on: the id says which one.
+    static func reason(_ why: TaskWhy) -> String {
+        switch why {
+        case .waitingOnGate(let id, _): "waiting on gate \(id)"
+        case .waitingOnTask(let id, _): "waiting on \(id) to close"
+        default: why.line
+        }
     }
 
     private static func host(_ record: HostRecord, _ state: HostLinkState?, reclaimed: Bool) -> BugReportLiveState.Host {

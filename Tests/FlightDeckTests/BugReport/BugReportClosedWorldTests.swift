@@ -24,7 +24,7 @@ final class BugReportClosedWorldTests: XCTestCase {
         var draft = BugReportDraft(kind: .bug, area: .planning, title: "Planning stops", description: "It failed.", session: MarkedMac.tab)
         draft.intake = MarkedMac.intake.uuidString
         var files = try await mac.bundle(draft)
-        XCTAssertNotNil(files["intake.json"]); XCTAssertNotNil(files["intake-seats.json"]); XCTAssertNotNil(files["intake-estimates.jsonl"])
+        XCTAssertNotNil(files["intake.json"]); XCTAssertNotNil(files["intake-runs.json"]); XCTAssertNotNil(files["intake-estimates.jsonl"])
         XCTAssertTrue(try XCTUnwrap(files.removeValue(forKey: "intake-plan.md")).contains(mac.plan))
 
         var rounds = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(files.removeValue(forKey: "intake-rounds.json")).utf8)) as? [String: Any])
@@ -41,6 +41,8 @@ final class BugReportClosedWorldTests: XCTestCase {
 
     private func check(_ name: String, _ text: String) {
         let lower = text.lowercased()
+        for word in MarkedMac.ordinary where lower.contains(word) { XCTFail("\(word) is in \(name): \(lower.range(of: word).map { lower[..<$0.lowerBound].suffix(80) } ?? "")") }
+        for code in MarkedMac.codes where lower.contains(code) { XCTFail("\(code.debugDescription) is in \(name)") }
         for (marker, place) in mac.markers {
             // A piece of one counts: a cut in the middle of a name leaves most of it.
             for piece in [marker, String(marker.prefix(6)), String(marker.suffix(6))] where lower.contains(piece) || name.contains(piece) {
@@ -65,6 +67,9 @@ private final class MarkedMac {
     private var turn = 0
     private var place = ""
     private var state: URL { root.appendingPathComponent("state") }
+    static let ordinary = ["dental", "clinic", "florist", "orchard", "bakery", "lawsuit", "invoice", "tenant"]
+    /// What no file may hold, whoever's it is.
+    static let codes = ["\u{1B}", "u001b", "x1b[", "\u{E000}", "\u{E001}", "\u{E004}"]
     private lazy var subject = "/Users/\(word("home"))/\(word("client"))/\(word("subject project"))"
     private lazy var other = "/Users/\(word("home"))/\(word("client")) \(word("client"))/\(word("other project"))"
 
@@ -78,8 +83,25 @@ private final class MarkedMac {
     /// A value no one would expect, in a form that has hidden something from a redactor before.
     func any(_ what: String) -> String {
         turn += 1
+        // With a client's sentence beside it, of ordinary words alone: a random word says nothing of those.
+        let text = form(what) + (turn % 3 == 0 ? " " + MarkedMac.ordinary.joined(separator: " and the ") : "")
+        // Every form in colour too, as a terminal, a log of one and JSON about one have it.
+        switch turn / 18 % 5 {
+        case 1: return "\u{1B}[1;32m\(text)\u{1B}[0m"
+        case 2: return #"ok\u001b[31m\#(text)\u001b[0m"#
+        case 3: return "done\u{1B}[2K" + text.replacingOccurrences(of: " ", with: "\u{1B}[0m \u{1B}[33m") + "\u{1B}]0;\(word(what))\u{07}"
+        case 4: return #"\x1b[38;5;208m\#(text)\033[m"#
+        default: return text
+        }
+    }
+
+    private func form(_ what: String) -> String {
         let w = word(what)
-        switch turn % 14 {
+        switch turn % 18 {
+        case 14: return #"{"\#(w)":{"\#(word(what)) \#(word(what))":1},"status":"\#(word(what))","kind":"\#(word(what))","type":"\#(word(what))","model":"\#(word(what))","effort":"\#(word(what))"}"#
+        case 15: return #"{\"\#(w)\":\"idle\",\"state\":\"\#(word(what))\"}"#
+        case 16: return "API Error: 500 \(w)\nthen I changed \(word(what)) and \(word(what)).\nerror: could not open \(word(what))"
+        case 17: return "could not save \(w).json: \(word(what)) (exit 1)"
         case 0: return #"it failed\n\#(w)\t\#(word(what))"#
         case 1: return "/Users/\(w)/\(word(what)) \(word(what))/\(word(what)).ts: not found"
         case 2: return "see https://\(w).\(word(what)).com/\(word(what))?token=\(word(what))"
@@ -186,6 +208,8 @@ private final class MarkedMac {
                 try json("\(seat)/activity.json", ["harness": "", "startedAt": iso, "error": "", "headline": "", "account": "", "conversation": "", "rateLimitStatus": "", "rateLimitWindows": [["name": "", "utilization": 0.5]],
                                                    "files": [["path": "", "kinds": [""]]], "footprint": ["*": 3], "recent": [["object": "", "verb": "", "kind": ""]], "action": ["object": "", "verb": ""]])
                 try raw("\(seat)/stderr", (0..<14).map { any("stderr line \($0)") }.joined(separator: "\n"))
+                // What the agent printed itself: no JSON, then JSON, and a half line.
+                try raw("\(seat)/stdout", (0..<20).map { any("printed line \($0)") }.joined(separator: "\n") + "\n{\"type\":\"\(word("cut line"))\n")
                 try lines("\(seat)/stdout", [["type": "", "subtype": "", "is_error": true, "stop_reason": "", "result": "", "error": ""], ["type": "", "message": "", "is_error": false, "result": ""]])
             }
             try json("\(base)/accounts.json", ["agents": ["claude": ["accountID": "", "label": "", "home": "", "lease": lease()], "*": ["accountID": "", "label": ""]]])
@@ -270,7 +294,8 @@ private final class MarkedMac {
     private func json(_ path: String, _ template: Any) throws { place = path; try raw(path, text(marked(template))); place = "" }
     private func lines(_ path: String, _ templates: [[String: Any]]) throws {
         place = path
-        try raw(path, templates.map { text(marked($0)) + "\n" }.joined())
+        let before = (try? String(contentsOf: state.appendingPathComponent(path).standardizedFileURL, encoding: .utf8)) ?? ""
+        try raw(path, before + templates.map { text(marked($0)) + "\n" }.joined())
         place = ""
     }
     private func raw(_ path: String, _ text: String) throws {

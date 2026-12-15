@@ -7,6 +7,8 @@ struct BugReportRules: Sendable {
     /// vocabulary's two marks, and no later rule looks inside.
     struct Rule: Sendable {
         let apply: @Sendable (String, BugReportRedactor) -> String
+        /// It looks for names, and for nothing else.
+        var isName = false
 
         /// `needs` are characters, and `mentions` a quick pattern, without which there can be no match:
         /// most lines hold nothing private, and they are most of the work.
@@ -37,13 +39,15 @@ struct BugReportRules: Sendable {
 
     static func keep(_ text: String) -> String { BugReportVocabulary.open + text + BugReportVocabulary.close }
 
-    private let before: [Rule], after: [Rule], isClosed: Bool
+    private let before: [Rule], after: [Rule], named: [Rule], isClosed: Bool
+    private let vocabulary: BugReportVocabulary
 
     /// The order matters: URLs before credentials (a query ends where the URL does, a value at the end
     /// of the line), both before addresses, whole paths before the names inside them.
     init(_ who: BugReportRedactor.Identity, _ named: BugReportNames, _ vocabulary: BugReportVocabulary, closed: Bool) {
         isClosed = closed
-        before = (closed ? [Self.ownFile, Self.assignedID] : []) + [Self.windows, Self.url(vocabulary)] + Self.credentials(closed: closed)
+        self.vocabulary = vocabulary
+        before = (closed ? [Self.assignedID] : []) + [Self.windows, Self.url(vocabulary)] + Self.credentials(closed: closed)
         let roots = try! NSRegularExpression(pattern: Self.rootPattern(who, closed: closed))
         var rules: [Rule] = [
             // Encoded data, and any line of a private key whose first and last lines are elsewhere.
@@ -51,14 +55,21 @@ struct BugReportRules: Sendable {
                 let run = groups[0]
                 return run.contains(where: \.isNumber) && run.contains(where: \.isLowercase) && run.contains(where: \.isUppercase) ? Self.keep("[redacted]") : run
             },
-            Rule(#"(?i)(?<![\w.@-])(?:www\.)?((?:gist\.|raw\.)?(?:github|githubusercontent|gitlab|bitbucket|codeberg|sourcehut)\.(?:com|org))/[^\s"'<>)\]]+"#, needs: "/") { groups, _ in Self.keep(groups[1].lowercased() + "/…") },
-            Rule(#"(?<![\w.-])[\w.-]+@[\w.-]+:(?!\d+\b)[\w./~-]+"#, needs: "@", "<git-remote>"),
-            Rule(#"(?<![\w./-])[\w-]+(?:\.[\w-]+)*:(?!//)[\w.~-]*/?[\w./~-]+\.git\b"#, needs: ":", "<git-remote>"),
-            Rule { text, _ in Self.outside(text, SecretRedaction.redact) },
+            Rule(#"(?i)(?<![\w.@-])(?:www\.)?((?:gist\.|raw\.|api\.)?(?:github|githubusercontent|gitlab|bitbucket|codeberg|sourcehut)\.(?:com|org))/[^\s"'<>)\]]+"#, needs: "/") { groups, _ in Self.keep(groups[1].lowercased() + "/…") },
+            // `gh` takes a repository by its owner and name alone.
+            Rule(#"(?i)(\bgh\s[^\n\uE000\uE001]{0,80}?\s|(?<![\w-])(?:-R|--repo)[= ]\s?)(?!-)[\w.-]{1,100}/[\w.-]{1,100}"#, needs: "/", "<repository>", keepingFirst: true),
+            Rule(#"(?<![\w.-])[\w.-]{1,200}@[\w.-]{1,200}:(?!\d+\b)[\w./~-]{1,400}"#, needs: "@", "<git-remote>"),
+            Rule(#"(?<![\w./-])[\w-]{1,100}(?:\.[\w-]{1,100}){0,8}:(?!//)[\w./~-]{1,400}?\.git\b"#, needs: ":", "<git-remote>"),
+            Rule { text, _ in Self.outside(text) { SecretRedaction.redact($0).replacingOccurrences(of: "[redacted]", with: Self.keep("[redacted]")) } },
+            // The rest of a key that a colour had cut in two.
+            Rule { text, _ in
+                guard text.contains(BugReportVocabulary.edge) else { return text }
+                return text.replacingOccurrences(of: #"(\uE000\[redacted\]\uE001)(?:\uE004+[A-Za-z0-9_+/=-]+)+"#, with: "$1", options: .regularExpression)
+            },
             Rule(#"(?i)\barn:[a-z0-9-]*:[^\s"'<>,;)\]}]+"#, needs: ":", "<arn>"),
-            Rule(#"(?i)[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"#, needs: "@", "<email>"),
+            Rule(#"(?i)(?<![a-z0-9._+-])[a-z0-9._+-]{1,200}@[a-z0-9-]{1,100}(?:\.[a-z0-9-]{1,100}){1,8}"#, needs: "@", "<email>"),
             // A login whose domain was left out, as `tailscale status` prints it.
-            Rule(#"(?i)(?<![\w@/.-])[a-z0-9][a-z0-9._+-]*@(?=\s|$)"#, needs: "@", "<email>"),
+            Rule(#"(?i)(?<![\w@/.-])[a-z0-9][a-z0-9._+-]{0,200}@(?=\s|$)"#, needs: "@", "<email>"),
         ]
         if !closed, !who.accounts.isEmpty {
             rules.append(Rule("(?i)(?<![A-Za-z0-9])(?:\(who.accounts.map { NSRegularExpression.escapedPattern(for: $0.id) }.joined(separator: "|")))(?![A-Za-z0-9])") { groups, redactor in Self.keep(redactor.account(groups[0])) })
@@ -68,7 +79,7 @@ struct BugReportRules: Sendable {
             project.taskPrefixes.union([(project.path as NSString).lastPathComponent].filter { !BugReportVocabulary.ownNames.contains(BugReportNames.fold($0)) })
         }).sorted { ($0.count, $0) > ($1.count, $1) }
         if !prefixes.isEmpty {
-            rules.append(Rule("(?i)(?<![\\p{L}\\p{N}_-])(?:\(prefixes.map(NSRegularExpression.escapedPattern).joined(separator: "|")))-[a-z0-9]{1,6}(?:\\.\\d{1,3})*(?![\\p{L}\\p{N}_]|-[\\p{L}\\p{N}])", needs: "-") { groups, redactor in
+            rules.append(Rule("(?i)(?<![\\p{L}\\p{N}_-])(?:\(prefixes.map(NSRegularExpression.escapedPattern).joined(separator: "|")))-[a-z0-9]{1,6}(?:\\.\\d{1,3})*(?![\\p{L}\\p{N}_]|-[\\p{L}\\p{N}]|\\.json)", needs: "-") { groups, redactor in
                 let task = redactor.task(groups[0])
                 // `flight-deck-debug` is a folder of the app's, and no task.
                 return task.hasPrefix("id-") && vocabulary.survives(groups[0]) ? groups[0] : Self.keep(task)
@@ -83,26 +94,54 @@ struct BugReportRules: Sendable {
             Rule(#"(?<![A-Za-z0-9])-(?:Users|home|Volumes)-[A-Za-z0-9-]+"#, needs: "-", "<project-folder>"),
             Rule(#"(?i)(\bprojects/)[a-z][a-z0-9-]{4,28}[a-z0-9]\b"#, needs: "/", "<cloud-project>", keepingFirst: true),
             Rule(#"(?i)((?:--project[= ]+|\bproject_?id["']?\s*[:=]\s*["']?|\bconfig set project )["']?)[a-z][\w:.-]*"#, "<cloud-project>", keepingFirst: true),
-            Rule(#"(?<![\w-])[a-z][a-z0-9]*(?:-[a-z0-9]+)*-\d{5,6}(?![\w-])"#, needs: "-", "<cloud-project>"),
+            Rule(#"(?i)(\b(?:in|for|of|to|from) project\s+["'`]?)(?!project-\d)(?=[a-z0-9-]*[-\d])[a-z][a-z0-9-]{4,28}[a-z0-9]\b"#, "<cloud-project>", keepingFirst: true),
+            Rule(#"(?<![\w-])[a-z][a-z0-9]{0,40}(?:-[a-z0-9]{1,40}){0,12}-\d{5,6}(?![\w-])"#, needs: "-", "<cloud-project>"),
             Rule(#"(?<![\w.])(?:\d{12}|\d{4}-\d{4}-\d{4})(?![\w.-])"#, "<cloud-account>"),
             Rule(#"(?<!\d)\d{3,4}(?:[ -]\d{3,4}){2,4}(?!\d)"#, "<number>"),
-            // Before the names: `max` in these is an effort, whoever is called Max.
+        ]
+        after = rules
+        let names = named.rules(closed: closed)
+        self.named = (closed ? [Self.ownFile] : []) + names.whole + [
+            // Between the names of several words and those of one: a pool called `claude-max` is no model, and
+            // in a model's name, or as an effort, `max` is nobody called Max.
             Rule("(?i)(?<![\\p{L}\\p{N}_./-])\(BugReportVocabulary.model)(?![\\p{L}\\p{N}_]|[-.][\\p{L}\\p{N}])", needs: "-") { groups, _ in Self.keep(groups[0]) },
             Rule(#"(?i)(effort["']?\s*[=:]\s*["']?)(minimal|low|medium|high|xhigh|max|ultra|none)\b"#) { groups, _ in groups[1] + Self.keep(groups[2]) },
-        ]
-        rules += named.rules(vocabulary, closed: closed)
-        rules += Self.addresses(vocabulary)
-        after = rules
+        ] + names.single + Self.addresses(vocabulary)
     }
 
-    func apply(_ line: String, _ redactor: BugReportRedactor) -> String {
-        func run(_ rules: [Rule], _ text: String) -> String { rules.reduce(text) { $1.apply($0, redactor) } }
-        let first = run(before, line), decoded = Self.decoded(first, redactor)
-        if decoded == first { return run(after, first) }
-        let out = run(after, run(before, redactor.nested(decoded, isClosed: isClosed)))
+    /// `line` redacted, or nil when time ran out on the way.
+    func apply(_ line: String, _ redactor: BugReportRedactor, isLate: () -> Bool = { false }) -> String? {
+        guard line.contains(BugReportVocabulary.edge) else { return once(line, redactor, isLate) }
+        // A terminal's code stood here. It can be the edge of a key (`[32mghp_…`) or be in the middle of one
+        // that `grep` coloured, and nothing tells which: so once with the edge there, and once without.
+        guard let first = once(line, redactor, isLate) else { return nil }
+        return once(first.replacingOccurrences(of: BugReportVocabulary.edge, with: ""), redactor, isLate)
+    }
+
+    private func once(_ line: String, _ redactor: BugReportRedactor, _ isLate: () -> Bool) -> String? {
+        func run(_ rules: [Rule], _ text: String) -> String? {
+            var text = text
+            for rule in rules {
+                if isLate() { return nil }
+                text = rule.apply(text, redactor)
+            }
+            return text
+        }
+        /// The places, then the app's sentences while their words are still there, then the names in both.
+        func rest(_ text: String) -> String? {
+            guard let placed = run(after, text) else { return nil }
+            return run(named, isClosed && !placed.contains(BugReportVocabulary.edge) ? vocabulary.marked(placed) : placed)
+        }
+        guard let first = run(before, line) else { return nil }
+        let decoded = Self.decoded(first, redactor)
+        if decoded == first { return rest(first) }
+        guard let again = run(before, redactor.nested(decoded, isClosed: isClosed)), let out = rest(again) else { return nil }
         // Nothing was hidden behind an escape, so a plan's `"\n"` stays as it was written.
         return !isClosed && out == Self.decoded(line, redactor) ? line : out
     }
+
+    /// Whether a name of this Mac is in `text`.
+    func hasNames(_ text: String, _ redactor: BugReportRedactor) -> Bool { named.contains { $0.isName && $0.apply(text, redactor) != text } }
 
     /// `body` for the text between what earlier rules wrote.
     private static func outside(_ text: String, _ body: (String) -> String) -> String {
@@ -116,15 +155,18 @@ struct BugReportRules: Sendable {
     // MARK: Escapes
 
     /// Before anything is taken for an escape: the `\n` of `C:\new` is none.
-    private static let windows = Rule(#"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[A-Za-z]:(?:\\+|/(?!/))[^\n"<>|\uE000\uE001]*"#, needs: ":") { groups, _ in
+    private static let windows = Rule(#"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[A-Za-z]:(?:\\+|/(?!/))[^\n"<>|\uE000\uE001]{0,1000}"#, needs: ":") { groups, _ in
         let name = groups[0].split(whereSeparator: { "\\/".contains($0) }).last.map(String.init) ?? "", ending = (name as NSString).pathExtension.split(separator: " ").first?.lowercased() ?? ""
         return keep("<path>" + (BugReportVocabulary.extensions.contains(ending) ? ".\(ending)" : ""))
     }
-    private static let escape = Rule(#"\\+(?:u([0-9A-Fa-f]{4})|([nrt])|(["'/]))|((?:%[0-9A-Fa-f]{2})+)"#) { groups, _ in
-        if !groups[1].isEmpty { return UInt32(groups[1], radix: 16).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? "?" }
+    private static let escape = Rule(#"\\{1,16}(?:u([0-9A-Fa-f]{4})|([nrt])|(["'/]))|((?:%[0-9A-Fa-f]{2})+)"#) { groups, _ in
+        if !groups[1].isEmpty { return UInt32(groups[1], radix: 16).flatMap(Unicode.Scalar.init).map { unmarked(String(Character($0))) } ?? "?" }
         if !groups[2].isEmpty { return groups[2] == "t" ? "\t" : "\n" }
-        return groups[3].isEmpty ? groups[4].removingPercentEncoding ?? "?" : groups[3]
+        return groups[3].isEmpty ? groups[4].removingPercentEncoding.map(unmarked) ?? "?" : groups[3]
     }
+    /// A mark written out (`\ue000`) would be taken for one of this file's own, and what it stands around
+    /// for redacted.
+    private static func unmarked(_ decoded: String) -> String { String(String.UnicodeScalarView(decoded.unicodeScalars.filter { !(0xE000...0xF8FF).contains($0.value) })) }
 
     /// JSON in a string writes a newline as `\n` and a slash as `\/`, and a URL a slash as `%2F`. To a
     /// pattern the `n` is a letter before the key that follows, which hid every key at the start of a
@@ -148,7 +190,7 @@ struct BugReportRules: Sendable {
     private static let camel = "Password|Passphrase|Passcode|Secret|Token|Credentials?|Cookie|A(?:pi|PI)Key|PrivateKey|AccessKey"
     /// To the closing quote, or to the end of the line or the next `name=` or `--flag`: a passphrase
     /// has spaces.
-    private static let value = #"("(?:\\.|[^"\\\n]|"(?![\s,;}\])]|$))*"?|'(?:\\.|[^'\\\n]|'(?![\s,;}\])]|$))*'?|[^\n]*?(?=\s+[\w.-]+=|\s+--?[A-Za-z]|["'][\s,;}\])]|\n|$))"#
+    private static let value = #"("(?:\\.|[^"\\\n]|"(?![\s,;}\])]|$))*+"?|'(?:\\.|[^'\\\n]|'(?![\s,;}\])]|$))*+'?|[^\n]*?(?=\s[\w.-]{1,64}=|\s--?[A-Za-z]|["'][\s,;}\])]|\n|$))"#
 
     private static func credentials(closed: Bool) -> [Rule] {
         // A phone message's token is its id, the thread that ties the lines about a lost one together.
@@ -161,10 +203,10 @@ struct BugReportRules: Sendable {
             Rule(#"(?i)(\blogin\s+)\S+\s+password\s+\S+"#, "[redacted]", keepingFirst: true),
             Rule(#"(?i)(^\s*password\s+)\S+\s*$"#, "[redacted]", keepingFirst: true),
             Rule(#"(?i)(authorization["']?\s*[:=]\s*["']?(?:(?:Basic|Digest|Bearer|Token)\s+)?)(?!\uE000\[re)[^\s"']+"#, "[redacted]", keepingFirst: true),
-            Rule(#"(?i)(\b(?:Basic|Digest)\s+)(?=[A-Za-z+/=]*\d|[a-z+/=]*[A-Z])[A-Za-z0-9+/=]{8,}"#, "[redacted]", keepingFirst: true),
-            Rule(#"(?i)((?<![A-Za-z])(?:[\w-]*[_-])?(?:\#(word))["']?\s*[=:]\s*)\#(done)\#(value)"#, needs: "=:", mentions: credential, assigned),
-            Rule(#"([a-z]\w*(?:\#(camel))["']?\s*[=:]\s*)\#(done)\#(value)"#, needs: "=:", mentions: credential, assigned),
-            Rule(#"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,}=)(?!\uE000\[re)(?:"[^"\n]*"?|'[^'\n]*'?|[^\s,;)}\]]+)"#, needs: "=", "[removed]", keepingFirst: true),
+            Rule(#"(?i)(\b(?:Basic|Digest)\s+)(?=[A-Za-z+/=]{0,200}\d|[a-z+/=]{0,200}[A-Z])[A-Za-z0-9+/=]{8,}"#, "[redacted]", keepingFirst: true),
+            Rule(#"(?i)((?<![A-Za-z])(?:[\w-]{0,60}[_-])?(?:\#(word))["']?\s*[=:]\s*)\#(done)\#(value)"#, needs: "=:", mentions: credential, assigned),
+            Rule(#"((?<![A-Za-z0-9_])[a-z]\w{0,60}?(?:\#(camel))["']?\s*[=:]\s*)\#(done)\#(value)"#, needs: "=:", mentions: credential, assigned),
+            Rule(#"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,80}=)(?!\uE000\[re)(?:"[^"\n]*"?|'[^'\n]*'?|[^\s,;)}\]]+)"#, needs: "=", "[removed]", keepingFirst: true),
         ]
     }
 
@@ -200,7 +242,7 @@ struct BugReportRules: Sendable {
     /// Never a login, a query or a fragment: that is where tokens ride. A path only where it names an
     /// API's endpoint, and of that only the words of the API: on GitHub it names a repository.
     private static func url(_ vocabulary: BugReportVocabulary) -> Rule {
-        Rule(#"(?i)\b([a-z][a-z0-9+.-]*)://([^\s"'<>\\)\]\uE000\uE001]+)"#, needs: ":") { groups, redactor in
+        Rule(#"(?i)\b([a-z][a-z0-9+.-]{0,30})://([^\s"'<>\\)\]\uE000\uE001]+)"#, needs: ":") { groups, redactor in
             let scheme = groups[1].lowercased(), rest = groups[2]
             guard scheme != "file" else { return keep(redactor.place(rest.removingPercentEncoding ?? rest)) }
             let authority = rest.prefix { !"/?#".contains($0) }
@@ -208,13 +250,16 @@ struct BugReportRules: Sendable {
             let address = authority.split(separator: "@", omittingEmptySubsequences: false).last.map(String.init) ?? ""
             let host = address.hasPrefix("[") ? address : String(address.prefix { $0 != ":" })
             let isOpen = isLoopback(host) || (isPublic(host) && !host.lowercased().contains("github"))
-            let shown = path.split(separator: "/").map { UUID(uuidString: String($0)) == nil && vocabulary.survives(String($0)) ? String($0) : "…" }
-            return keep("\(vocabulary.survives(scheme) ? scheme : "<word>")://\(isLoopback(host) || isPublic(host) ? address.lowercased() : "<host>")" + (path.isEmpty ? "" : isOpen ? "/" + shown.joined(separator: "/") : "/…"))
+            let known = ["http", "https", "ssh", "ws", "wss", "postgres", "mysql", "redis", "mongodb", "git", "unix", "tcp"].contains(scheme) ? scheme : "<word>"
+            // An address the app itself asks, whole; of any other, how deep it goes.
+            let isOwn = isOpen && vocabulary.isPlace(host + path) && !redactor.hasNames(String(path))
+            let shown = path.split(separator: "/").map { isOwn || $0.range(of: #"^v\d{1,2}$"#, options: .regularExpression) != nil ? String($0) : "…" }
+            return keep("\(known)://\(isLoopback(host) || isPublic(host) ? address.lowercased() : "<host>")" + (path.isEmpty ? "" : isOpen ? "/" + shown.joined(separator: "/") : "/…"))
         }
     }
 
     /// What a host name ends in. A list, because `SessionStore.swift` and `ops.count` have the same
-    /// form; endings that are common in code (`sh`, `md`, `rs`, `id`, `is`, `name`, `info`, `run`) are
+    /// form; endings that are common in code (`md`, `rs`, `id`, `is`, `name`, `info`, `run`) are
     /// left out, and a host seen in a URL is replaced whatever it ends in.
     private static let endings = """
         ac|academy|accountant|accountants|ad|ae|aero|af|ag|agency|al|ar|archi|art|arts|asia|associates|attorney|au|auction|audio|auto|az|ba|band|bank|bar|bb|bd|beauty|beer|berlin|best|bg|bh|bi|bike|bio|\
@@ -232,18 +277,28 @@ struct BugReportRules: Sendable {
         salon|sarl|sb|sc|school|schule|science|scot|se|security|services|sex|sg|shoes|shop|shopping|show|si|singles|site|sk|ski|sl|sm|sn|soccer|social|software|solar|solutions|soy|space|sport|srl|st|stream|studio|\
         study|style|su|supplies|supply|support|surf|surgery|sv|sx|sydney|systems|sz|taipei|tattoo|tax|taxi|team|tech|technology|tel|tennis|theater|theatre|tienda|tips|tires|tj|tk|tl|tm|tn|today|tokyo|tools|top|\
         tours|town|toys|tr|trade|trading|training|travel|tt|tv|tw|tz|ua|ug|uk|university|uno|us|uy|uz|va|vacations|vc|ve|vegas|ventures|vet|vg|vi|viajes|video|villas|vin|vip|vision|vn|vodka|vote|voyage|vu|wales|\
-        watch|webcam|website|wedding|wf|wiki|win|wine|work|works|world|ws|wtf|xxx|xyz|yachts|yoga|yokohama|za|zm|zone|zw|co|com|dev|ai|cloud|store
+        watch|webcam|website|wedding|wf|wiki|win|wine|work|works|world|ws|wtf|xxx|xyz|yachts|yoga|yokohama|za|zm|zone|zw|co|com|dev|ai|cloud|store|no|me|app|sh|so|to
         """
-    /// With these it is a host. With any other, `view.page` and `self.style` have the form as well, so
-    /// there it takes a word the app does not know.
+    /// With these it is a host. With any other, `view.page`, `build.sh` and `Deck.app` have the form as
+    /// well, so there it is one unless what stands before is one of `codeWords`.
     private static let certain: Set<String> = ["com", "net", "org", "io", "ai", "co", "dev", "gov", "edu", "mil", "local", "lan", "internal", "corp", "cloud", "example"]
+
+    private static let codeWords = Set("""
+        action add app array assets block body bool border box build button card cell check clean column component config container content context core count data deck default delete deploy dev document
+        driver edit editor element entry env error event fetch field file filter font form format frame func global graph group grid header height home image index info init input install item items key label
+        launch layout length line link lint list load local log main make map match math menu message method model module mouse name nav node notify number object options order output page pane panel
+        parent path phone pipeline play player point post process project prop props query queue range react record ref release render report request reset resource response result root row run
+        runner scale scene screen script scroll search section select self server service session set settings setup shape show side sidebar signal size slot smoke source span start state status step
+        storage store stream string style sub super swap sync system tab table tag target task team template test text theme this thread time title token tool track tree type unit update upload url user
+        util utils value vector video view visual watch web width window word worker workspace wrapper xcode safari finder terminal preview
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
 
     private static func addresses(_ vocabulary: BugReportVocabulary) -> [Rule] {
         [
-            Rule("(?i)(?<![A-Za-z0-9])(?:[a-z0-9][a-z0-9-]*+\\.)+(?:(?:vercel|netlify|web|fly|herokuapp|onrender|pages|workers)\\.(?:app|dev|com)|\(endings))(?![A-Za-z0-9_-]|\\.[A-Za-z])", needs: ".") { groups, _ in
+            Rule("(?i)(?<![A-Za-z0-9]|[A-Za-z0-9][-.])(?:[a-z0-9][a-z0-9-]{0,62}+\\.){1,40}(?:(?:vercel|netlify|web|fly|herokuapp|onrender|pages|workers)\\.(?:app|dev|com)|\(endings))(?![A-Za-z0-9_-]|\\.[A-Za-z])", needs: ".") { groups, _ in
                 let host = groups[0], parts = host.split(separator: ".").map(String.init)
                 if isPublic(host) { return keep(host) }
-                if !certain.contains(parts.last!.lowercased()), parts.dropLast().allSatisfy({ vocabulary.survives($0) }) { return host }
+                if !certain.contains(parts.last!.lowercased()), parts.dropLast().allSatisfy({ codeWords.contains($0.lowercased()) || BugReportVocabulary.ownNames.contains($0.lowercased()) }) { return host }
                 return keep("<host>")
             },
             Rule(#"(?<![A-Za-z0-9])ip(?:-\d{1,3}){4}(?![0-9])"#, needs: "-", "<host>"),
@@ -264,62 +319,3 @@ struct BugReportRules: Sendable {
     }
 }
 
-/// Every name this Mac knows and its label. One is looked for in any case, with any mark or none
-/// between its words, and however ordinary a word it is: a project called `minutes` costs the report
-/// its "30 minutes", since nothing else can tell whether that names a client.
-struct BugReportNames: Sendable {
-    private struct Name { var parts: [String]; var label: String; var isSubject = false, isMachine = false }
-    private let all: [(key: String, name: Name)]
-    let single: Set<String>
-
-    /// Letters and digits only, so `Blue Heron`, `blue_heron` and `BlueHeron` are one.
-    static func fold(_ text: String) -> String {
-        String(text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber })
-    }
-
-    private static let part = try! NSRegularExpression(pattern: #"\p{Lu}+(?!\p{Ll})\p{N}*|\p{Lu}?\p{Ll}+\p{N}*|\p{N}+|[\p{L}\p{M}]+"#)
-
-    init(_ who: BugReportRedactor.Identity) {
-        var names: [String: Name] = [:]
-        func add(_ raw: String, _ label: String, isSubject: Bool = false, isMachine: Bool = false) {
-            let text = raw.precomposedStringWithCanonicalMapping, key = Self.fold(text)
-            // A number alone is a count or a port, and the first thing to be called by a name keeps it.
-            guard !key.isEmpty, !key.allSatisfy(\.isNumber), names[key] == nil, !BugReportVocabulary.ownNames.contains(key) else { return }
-            let parts = Self.part.matches(in: text, range: NSRange(text.startIndex..., in: text)).map { (text as NSString).substring(with: $0.range) }
-            names[key] = Name(parts: parts, label: label, isSubject: isSubject, isMachine: isMachine)
-        }
-        for project in who.projects.sorted(by: { $0.isSubject && !$1.isSubject }) { add((project.path as NSString).lastPathComponent, project.label, isSubject: project.isSubject) }
-        for (name, label) in who.hosts where !["local", "localhost"].contains(name) { add(name, label, isMachine: true) }
-        for account in who.accounts { for name in account.names { add(name, account.label) } }
-        for (name, label) in who.pools { add(name, label) }
-        for (name, label) in who.worktrees { add(name, label) }
-        for name in who.machineNames { add(name, "<this-mac>", isMachine: true) }
-        let words = who.fullName.split { !$0.isLetter && !"'’".contains($0) }.map(String.init)
-        for name in [who.fullName, who.login] + words where name.count > 1 { add(name, "<user>") }
-        if let first = words.first, let last = words.last, words.count > 1 { add("\(last) \(first)", "<user>"); add("\(first.prefix(1))\(last)", "<user>") }
-        all = names.map { ($0.key, $0.value) }.sorted { ($0.key.count, $0.key) > ($1.key.count, $1.key) }
-        single = Set(names.filter { $0.value.parts.count == 1 }.map(\.key))
-    }
-
-    func rules(_ vocabulary: BugReportVocabulary, closed: Bool) -> [BugReportRules.Rule] {
-        // Its own project's name is all through a request's plan, and in a log it is `project-1`.
-        let wanted = all.filter { closed || !$0.name.isSubject }
-        let labels = Dictionary(uniqueKeysWithValues: wanted.map { ($0.key, $0.name.label) })
-        func pattern(_ name: Name) -> String {
-            name.parts.map { part in
-                let plain = part.folding(options: .diacriticInsensitive, locale: nil), written = NSRegularExpression.escapedPattern(for: part)
-                return plain == part ? written : "(?:\(written)|\(NSRegularExpression.escapedPattern(for: plain)))"
-            }.joined(separator: #"[^\p{L}\p{N}\n\uE000\uE001]{0,3}"#) + (name.isMachine ? #"(?:\.(?:local|lan|home|internal))?"# : "")
-        }
-        let replace: @Sendable ([String], BugReportRedactor) -> String = { groups, _ in
-            let key = Self.fold(groups[0]), machine = Self.fold((groups[0] as NSString).deletingPathExtension)
-            return (labels[key] ?? labels[machine]).map(BugReportRules.keep) ?? BugReportRules.keep("<word>")
-        }
-        var rules: [BugReportRules.Rule] = []
-        if !wanted.isEmpty { rules.append(.init("(?i)(?<![\\p{L}\\p{N}])(?:\(wanted.map { pattern($0.name) }.joined(separator: "|")))(?![\\p{L}\\p{N}])", replace)) }
-        // Inside a longer word too when it is no word itself: `OstranderKit` names the client as well.
-        let rare = closed ? [] : wanted.filter { $0.key.count > 3 && !vocabulary.survives($0.key) }
-        if !rare.isEmpty { rules.append(.init("(?i)(?:\(rare.map { pattern($0.name) }.joined(separator: "|")))", replace)) }
-        return rules
-    }
-}

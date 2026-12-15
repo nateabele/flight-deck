@@ -108,7 +108,7 @@ final class BugReportEndToEndTests: XCTestCase {
         XCTAssertEqual(waiting, ["drafted"])
 
         let sheet = try await review()
-        XCTAssertEqual(sheet.namesStay, "Names or private details inside the planning notes and the plan may remain, because Flight Deck removes only those it recognizes.")
+        XCTAssertEqual(sheet.namesStay, "Names or private details inside your title and description, the planning notes and the plan may remain, because Flight Deck removes only those it recognizes.")
         sheet.draft.contact = "me@example.com"
         let isReady = await reached(15) { sheet.canSend }
         XCTAssertTrue(isReady)

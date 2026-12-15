@@ -72,9 +72,9 @@ enum BugReportWords {
 
     /// The names this Mac knows are replaced in these too; the others are not, and only a reader can
     /// tell.
-    static func namesStay(_ texts: [String]) -> String? {
-        guard let last = texts.last else { return nil }
-        let list = texts.count == 1 ? last : texts.dropLast().joined(separator: ", ") + " and " + last
+    static func namesStay(_ texts: [String]) -> String {
+        let all = ["your title and description"] + texts
+        let list = all.count == 1 ? all[0] : all.dropLast().joined(separator: ", ") + " and " + all[all.count - 1]
         return "Names or private details inside \(list) may remain, because Flight Deck removes only those it recognizes."
     }
 

@@ -4874,30 +4874,39 @@ at most 15 s; if that was not enough, `report.json` says which hours are incompl
 | `BugReportSources.swift` | What is read from disk, one function per file in the bundle. No folder is walked for whatever it holds, and no database is opened. |
 | `BugReportShape.swift` | The allow-list: the fields of each file in the bundle and what kind of thing each holds (a number, an id, a fixed word, a path, the app's text). A field the app starts writing later stays out until it is listed here. |
 | `BugReportIdentity.swift` | Every name this Mac has: projects, machines (destroyed ones too, from the cost ledger), accounts, pools, worktrees, people. Each gets a label. |
-| `BugReportVocabulary.swift` | The words Flight Deck can write itself, and the filter that lets no other word through. |
+| `BugReportVocabulary.swift` | The sentences Flight Deck can write itself, and the filter that lets nothing else through but numbers, ids, labels and the few words errors are made of. |
 | `BugReportLog.swift` | The unified log through `log show`, in slices read side by side, because `OSLogStore` gives an app only its present process. `BugReportProcess.swift` runs it, and `ditto`, under a time limit. |
 | `BugReportRedactor.swift` | The one gate. `redacted` cuts every file to its shape as the last step before it is written, and drops a file it does not know. |
-| `BugReportRules.swift` | The patterns for secrets, places and names, for prose and for what comes before the vocabulary. They start from `SecretRedaction`. |
+| `BugReportNames.swift` | Those names as they are looked for: in any case, in parts (an organization without its `Inc.`, both halves of an address), and inside longer words. |
+| `BugReportRules.swift` | The patterns for secrets and places, for prose and for what comes before the vocabulary. They start from `SecretRedaction`. |
 | `BugReportFolder.swift` | `Bug Reports/<id>/{files,bundle.zip}`, mode 0700, deleted on discard, after a successful send and after 7 days (checked at launch and every 6 hours). |
 | `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect, and all of it within 3 minutes of the press. It checks the zip's sha256 before it uploads. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
 
 The bundle holds `report.json` (version, draft, files, what was trimmed or left out),
 `live-state.json`, `swarms.json`, `task-leases.json`, `saved-tabs.json`, `lost-messages.jsonl`,
 `hosts.json`, `crashes.json` and `app-log.jsonl`; with a planning request, `intake.json`,
-`intake-rounds.json`, `intake-seats.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
+`intake-rounds.json`, `intake-runs.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
 request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
 source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure.
 
 **A report is a closed world (ruling R32).** Patterns find the secrets someone thought of, and each
 review found more. So the question is what may go in, not what must come out:
 
-- *What the app or a tool wrote* (log lines, errors, reasons) keeps a word only if Flight Deck knows
-  it: a word of its own string literals, enum cases, types and functions, or of the short list of
-  error words and tools in `scripts/bug-report-vocabulary.py`. Numbers, times, system paths and the
-  report's labels stay as well. The rest is `<word>`, and one foreign part takes a whole
-  `hyphen-ated` run. An id the app did not give is `id-3f9a2c`, the same for every mention in one
-  report. The list is built into the app by a build phase; `BugReportVocabularyTests` fails when it
-  is not the one the sources make. A build without it masks every word.
+- *What the app or a tool wrote* (log lines, errors, reasons) keeps Flight Deck's own **sentences**:
+  every string literal of the sources is one, cut at the values filled into it, and is looked for in
+  the line letter by letter. The values are judged each on its own. A number, a time, an id, a label, a
+  system path, the value of a field (`activity=idle`), a name from the sources (`boxEmpty`) and the few
+  hundred words that errors and tools are named with stay; the rest is `<word>`. Single words were the
+  list at first, 15,000 of them, and a client's sentence of ordinary words passed. An id the app did
+  not give is `id-3f9a2c`, the same for every mention in one report. The list is built into the app by
+  a build phase (`scripts/bug-report-vocabulary.py`); `BugReportVocabularyTests` fails when it is not
+  the one the sources make. A build without it masks every word.
+- *A title the app quotes* in a warning is its length (`BugReportShape.quoting`), and a reason names the
+  task it waits on by id only (`BugReportSnapshot.reason`). A new sentence built around a title, a note
+  or a request needs the same. An assignee stays when it is one of the app's names for agents.
+- *What an agent or its program printed* (its output, its error output, the detail of a diagnosis) is
+  the project's. `BugReportShape.error` keeps the errors that are known beforehand, the exit code and
+  the length.
 - *What people and models wrote* is left out, and its length is there instead. The exceptions are the
   plan and the round notes of the request the report is about, the conversation when the person
   turned it on, and the report's own title and description. Only the pattern rules stand over those,
@@ -4907,6 +4916,10 @@ review found more. So the question is what may go in, not what must come out:
   "30 project-4". Only the product's and the agents' names are exempt. Fields with fixed words skip
   names, so a person called Max does not change `"effort":"max"`.
 - *A path* is its project, its depth and its ending: `project-2/…/….ts`.
+
+A terminal's codes go before any rule looks: `[32mghp_…`, with only the escape character removed, hid
+the key behind it. Every pattern is bounded, a line of prose over 20,000 characters is only counted,
+and the deadline below is asked for between two rules, so no one line can hold a report up.
 
 Files in a planning folder are read only if the open file really is in that folder, under one name:
 agents write there, and a link could lead to a key. Redaction has 10 seconds for all files together;
