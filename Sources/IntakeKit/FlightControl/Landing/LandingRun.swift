@@ -22,8 +22,9 @@ public enum LandingStage: String, Codable, Sendable, CaseIterable {
     case halted
 
     /// Whether the lane must claim nothing new. Not while `fixing`: the lane's own agents have to
-    /// claim the fix, so a hold there would wait for itself.
-    public var holdsClaims: Bool { self != .fixing && self != .landed }
+    /// claim the fix, so a hold there would wait for itself. Not while `halted`: the lane would stand
+    /// still until a person comes.
+    public var holdsClaims: Bool { ![.fixing, .landed, .halted].contains(self) }
 }
 
 /// One landing: a lane's finished work on its way to main.
@@ -35,36 +36,50 @@ public struct LandingRun: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var branch: String
     public var worktree: String
-    /// nil when the lane lands work that belongs to no wave.
-    public var wave: Int?
+    /// The closed waves this landing brings to main, all recorded as landed together. Taken when the
+    /// lane is quiet, because one more can close while it drains. Set it at the start too: if the run
+    /// halts while it drains, these are what it covered. Empty for work outside any wave.
+    public var waves: Set<Int>
     public var stage: LandingStage
     /// When it entered `stage`.
     public var since: Date
     public var startedAt: Date
+    /// When this merge, or the passed one it was rebuilt from, began to wait for main. The 5 and
+    /// 30 minute limits count from here: `since` starts again at each rebuild.
+    public var waitingSince: Date?
     public var laneTip: String?
+    /// The commit every merge is built from: the lane's tip, or the last resolved merge, so that
+    /// main moving does not ask an agent to settle the same conflict again.
+    public var source: String?
     /// The main commit that `merge` is built on.
     public var mainTip: String?
     /// The merge commit to test and land. nil while there is none that could land.
     public var merge: String?
+    /// Whether a test run of `merge`, or of the merge it was rebuilt from, was green. Without it a
+    /// rebuild is always tested: a landing let through because main was red was never seen green.
+    public var passed: Bool
     /// The test runs of the current merge, oldest first. A run of an earlier merge must not be
     /// judged with them, so a merge that needs tests starts with none.
     public var gates: [UUID]
-    /// How often main changed this landing's own files since the last `draining`.
+    /// How often main moved in a way that costs another test, since the last `draining`.
     public var attempts: Int
-    /// Merges rebuilt since the last test. More than 0 means the branch passed and only main moved.
+    /// Merges rebuilt since the last test.
     public var rebuilds: Int
+    /// How often the merge conflicted since the last `draining`.
+    public var conflictCount: Int
     public var conflicts: [String]
     public var failures: [String]
-    /// The tasks whose closing ends `fixing`.
+    /// The tasks whose closing ends `fixing`. A halt keeps them, so that a retry can wait for them.
     public var fixes: [String]
     /// Why it halted, or what is in the way in `waitingForMain`. nil in every other case.
     public var reason: String?
 
     public init(id: UUID = UUID(), project: String, intake: UUID, swarm: UUID, title: String, branch: String,
-                worktree: String, wave: Int? = nil, stage: LandingStage = .draining, since: Date, startedAt: Date,
-                laneTip: String? = nil, mainTip: String? = nil, merge: String? = nil, gates: [UUID] = [],
-                attempts: Int = 0, rebuilds: Int = 0, conflicts: [String] = [], failures: [String] = [],
-                fixes: [String] = [], reason: String? = nil) {
+                worktree: String, waves: Set<Int> = [], stage: LandingStage = .draining, since: Date, startedAt: Date,
+                waitingSince: Date? = nil, laneTip: String? = nil, source: String? = nil, mainTip: String? = nil,
+                merge: String? = nil, passed: Bool = false, gates: [UUID] = [], attempts: Int = 0, rebuilds: Int = 0,
+                conflictCount: Int = 0, conflicts: [String] = [], failures: [String] = [], fixes: [String] = [],
+                reason: String? = nil) {
         self.id = id
         self.project = project
         self.intake = intake
@@ -72,16 +87,20 @@ public struct LandingRun: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.branch = branch
         self.worktree = worktree
-        self.wave = wave
+        self.waves = waves
         self.stage = stage
         self.since = since
         self.startedAt = startedAt
+        self.waitingSince = waitingSince
         self.laneTip = laneTip
+        self.source = source
         self.mainTip = mainTip
         self.merge = merge
+        self.passed = passed
         self.gates = gates
         self.attempts = attempts
         self.rebuilds = rebuilds
+        self.conflictCount = conflictCount
         self.conflicts = conflicts
         self.failures = failures
         self.fixes = fixes
@@ -90,6 +109,9 @@ public struct LandingRun: Codable, Equatable, Sendable, Identifiable {
 
     /// Only what says which landing this is, and where, is required. A missing detail must not
     /// lose the run, and with it a branch's way to main.
+    ///
+    /// A run that could not go on is not left where it is. A stage this build does not know halts,
+    /// and a stage that needs a merge and has none starts over.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -98,26 +120,77 @@ public struct LandingRun: Codable, Equatable, Sendable, Identifiable {
         swarm = try c.decode(UUID.self, forKey: .swarm)
         branch = try c.decode(String.self, forKey: .branch)
         worktree = try c.decode(String.self, forKey: .worktree)
-        stage = try c.decode(LandingStage.self, forKey: .stage)
+        let known = LandingStage(rawValue: try c.decode(String.self, forKey: .stage))
+        stage = known ?? .halted
         since = try c.decode(Date.self, forKey: .since)
         startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt) ?? since
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? branch
-        wave = try c.decodeIfPresent(Int.self, forKey: .wave)
+        waves = try c.decodeIfPresent(Set<Int>.self, forKey: .waves) ?? []
+        waitingSince = try c.decodeIfPresent(Date.self, forKey: .waitingSince)
         laneTip = try c.decodeIfPresent(String.self, forKey: .laneTip)
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? laneTip
         mainTip = try c.decodeIfPresent(String.self, forKey: .mainTip)
         merge = try c.decodeIfPresent(String.self, forKey: .merge)
+        passed = try c.decodeIfPresent(Bool.self, forKey: .passed) ?? false
         gates = try c.decodeIfPresent([UUID].self, forKey: .gates) ?? []
         attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
         rebuilds = try c.decodeIfPresent(Int.self, forKey: .rebuilds) ?? 0
+        conflictCount = try c.decodeIfPresent(Int.self, forKey: .conflictCount) ?? 0
         conflicts = try c.decodeIfPresent([String].self, forKey: .conflicts) ?? []
         failures = try c.decodeIfPresent([String].self, forKey: .failures) ?? []
         fixes = try c.decodeIfPresent([String].self, forKey: .fixes) ?? []
-        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        reason = known == nil ? "saved by a newer Flight Deck" : try c.decodeIfPresent(String.self, forKey: .reason)
+        if merge == nil, [.testing, .retesting, .testingMain, .waitingForMain].contains(stage) { startOver() }
     }
+
+    /// Back to `draining`. The lane is about to change, so nothing known about the old merge may
+    /// carry over: a `passed` left here would put the lane's new commits on main untested. `waves`
+    /// stays until the lane is quiet, only so that the run can still be named.
+    mutating func startOver() {
+        stage = .draining
+        waitingSince = nil
+        laneTip = nil
+        source = nil
+        mainTip = nil
+        merge = nil
+        passed = false
+        gates = []
+        attempts = 0
+        rebuilds = 0
+        conflictCount = 0
+        conflicts = []
+        failures = []
+        fixes = []
+        reason = nil
+    }
+
+    /// The wave to name in text: the newest one this landing covers.
+    public var wave: Int? { waves.max() }
 
     /// Halted, or waiting for a file no agent holds. Waiting for an agent has no reason and needs
     /// nobody: that agent commits and the landing goes on.
     public var needsYou: Bool { stage == .halted || (stage == .waitingForMain && reason != nil) }
+}
+
+/// The saved runs of a project. Decoding skips a run it cannot read, and counts it: one bad run
+/// must not lose the others.
+public struct LandingRuns: Codable, Equatable, Sendable {
+    public var runs: [LandingRun]
+    /// How many entries could not be read. Not saved.
+    public private(set) var lost = 0
+
+    public init(_ runs: [LandingRun] = []) { self.runs = runs }
+
+    public init(from decoder: Decoder) throws {
+        let all = try decoder.singleValueContainer().decode([Lossy<LandingRun>].self)
+        runs = all.compactMap(\.value)
+        lost = all.count - runs.count
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(runs)
+    }
 }
 
 /// What a landing asks the Integrator.
