@@ -555,7 +555,8 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertFalse(isAlive(child))
     }
 
-    /// A root process, for one: no signal of this app reaches it, so waiting would never end.
+    /// A root process, for one: no signal of this app reaches it, so waiting would never end. This one
+    /// also starts a new `sleep` each time the last one is killed, so it is never found alone.
     func testAProcessThatMayNotBeSignalledDoesNotKeepTheRunForEver() async throws {
         var child: pid_t = 0
         var tried = 0
@@ -565,11 +566,14 @@ final class GateRunnerTests: XCTestCase {
             errno = EPERM
             return -1
         }
-        let id = try start("set -m; " + Self.stubborn + "until [ -s child ]; do sleep 0.05; done; exit 5", on: runner)
+        let other = Self.stubborn.replacingOccurrences(of: "> child", with: "> other")
+        let id = try start("set -m; " + Self.stubborn + other + "until [ -s child ] && [ -s other ]; do sleep 0.05; done; exit 5", on: runner)
         child = try await pid(in: "child")
+        let ordinary = try await pid(in: "other")
         XCTAssertEqual(runner.state(id), .running)
         let state = try await end(of: id, on: runner)
         XCTAssertEqual(state, .finished(5))
+        XCTAssertFalse(isAlive(ordinary), "what can be ended is ended first")
         XCTAssertGreaterThan(tried, 0)
         XCTAssertTrue(isAlive(child))
         XCTAssertEqual(self.runner().state(id), .finished(5), "a new app does not start over")
@@ -578,6 +582,36 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertTrue(log.hasSuffix("sh (pid \(child))."), log)
         XCTAssertFalse(log.contains("\n"), "named once: \(log)")
         Darwin.kill(child, SIGKILL)
+    }
+
+    /// The same in the command's own group, which the wrapper ends. Its `kill` is replaced by one that
+    /// finds the group but ends nothing.
+    func testTheWrapperWritesTheResultWhenItCannotEndItsGroup() async throws {
+        let folder = folder(UUID())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("log"))
+        try GateRunner.prepare(folder, command: Self.stubborn + "until [ -s child ]; do sleep 0.05; done; exit 5", directory: temp.path)
+        var arguments = GateRunner.arguments(shell: "/bin/sh", folder: folder, killGrace: 0.5)
+        let text = try XCTUnwrap(arguments.firstIndex(of: GateRunner.wrapper))
+        arguments[text] = "kill() { return 0; }\n" + arguments[text]
+
+        let wrapper = Process()
+        wrapper.executableURL = URL(fileURLWithPath: arguments[0])
+        wrapper.arguments = Array(arguments.dropFirst())
+        wrapper.environment = ["PATH": "/usr/bin:/bin", "HOME": temp.path]
+        wrapper.standardOutput = FileHandle.nullDevice
+        wrapper.standardError = FileHandle.nullDevice
+        let input = Pipe()
+        wrapper.standardInput = input
+        try wrapper.run()
+        defer { if wrapper.isRunning { kill(wrapper.processIdentifier, SIGKILL) } }
+        try input.fileHandleForWriting.write(contentsOf: Data("go\n".utf8))
+
+        let child = try await pid(in: "child")
+        defer { kill(child, SIGKILL) }
+        try await eventually("the wrapper ended", within: 60) { !wrapper.isRunning }
+        XCTAssertTrue(isAlive(child))
+        XCTAssertEqual(try? String(contentsOf: folder.appendingPathComponent("exit"), encoding: .utf8), "5\n")
     }
 
     private func getppid(of pid: pid_t) -> pid_t {
