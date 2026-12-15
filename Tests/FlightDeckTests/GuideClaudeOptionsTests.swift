@@ -21,6 +21,14 @@ final class GuideClaudeOptionsTests: XCTestCase {
         XCTAssertEqual(out.values["--permission-mode"], .value("auto"))
     }
 
+    /// The command line, not the option list: written after one `--plugin-dir`, the pack's path became
+    /// the person's first message and no guide skill or hook loaded.
+    func testThePackReachesClaudeBehindItsOwnFlag() {
+        let input = claude(["--plugin-dir": .list([bundled.path])])
+        let line = ClaudeFlagSerializer.serialize(flags(GuideLaunch.claudeOptions(input, guided: true, guidePack: guide)))
+        XCTAssertTrue(line.contains("--plugin-dir \(bundled.path) --plugin-dir \(guide.path)"), line)
+    }
+
     func testAnExplicitPermissionChoiceIsKept() {
         let chosen = claude(["--permission-mode": .value("acceptEdits")])
         XCTAssertEqual(flags(GuideLaunch.claudeOptions(chosen, guided: true, guidePack: guide)).values["--permission-mode"],
