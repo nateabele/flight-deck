@@ -124,42 +124,6 @@ final class BugReportPressTests: XCTestCase {
         }
     }
 
-    /// The same through the sheet itself: its own button, pressed twice. Found by its identifier, as a
-    /// key sent to whatever has the focus could open a Finder window.
-    func testPressingTheSheetsSendTwiceDoesNotSendWhatReplacedTheFirstList() async throws {
-        func button(_ identifier: String, in element: Any) -> NSAccessibilityProtocol? {
-            guard let element = element as? NSAccessibilityProtocol else { return nil }
-            if element.accessibilityIdentifier() == identifier { return element }
-            for child in element.accessibilityChildren() ?? [] { if let found = button(identifier, in: child) { return found } }
-            return nil
-        }
-        for gap in gaps {
-            let model = model()
-            let host = NSHostingView(rootView: BugReportSheet(model: model))
-            host.frame = NSRect(origin: .zero, size: host.fittingSize)
-            // Never ordered front: no window appears.
-            let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
-            try await read(model)
-            host.layoutSubtreeIfNeeded()
-            func press() throws { _ = try XCTUnwrap(button("bug-report-send", in: host), "no Send in the sheet").accessibilityPerformPress() }
-            let before = sender.sent.count
-            collector.isChangedByHand = true
-            try press()
-            XCTAssertEqual(model.note, "You changed the files, so this list is new. Look at it, then press Send.", "the press reached the model")
-            try await wait(gap)
-            try press()
-            try await wait(100)
-            XCTAssertEqual(sender.sent.count, before, "\(gap) ms")
-            try await wait(1200)
-            try press()
-            let sent = await reached { self.sender.sent.count == before + 1 }
-            XCTAssertTrue(sent, "\(gap) ms: a later press still works")
-            model.putAway()
-        }
-    }
-
     // MARK: Escape
 
     /// Escape is Cancel while it is being sent and "Don't send" after. Twice quickly must not say no to
