@@ -5,6 +5,16 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Shortcut overlay audit (2026-12-14)
+
+- **The "On Screen" group has not been looked at on a real screen.** Tests cover which controls it
+  lists (visible, scrolled out, behind the collapsed Intakes list, gone with the tab). With a plan
+  open it can add ten or more rows, so check that the overlay still reads well and how much scrolls.
+- **Shortcuts in sheets and popovers are not listed.** They are windows of their own, which the
+  overlay does not cover. Mostly Return and Esc.
+- **⌘F means two things with the task views open:** Search Tasks there, Edit ▸ Find in a terminal.
+  The overlay lists both rows. Neither binding changed.
+
 ## Lost phone message to a detached tab: what is left (2026-12-12)
 
 `d896ab134` re-attaches a tab whose fd-abduco client is gone, so a phone prompt to it is typed
