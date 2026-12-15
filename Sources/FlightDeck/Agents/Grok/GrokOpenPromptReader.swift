@@ -64,6 +64,30 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
             .lastPathComponent
     }
 
+    /// Every unanswered call of the turn `open` belongs to, the tab's own or the child's. grok raises
+    /// several in the same millisecond, and the transcript does not say whose card is drawn first.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] {
+        if let own = Self.openCalls(in: lines, holding: open.callID) { return own }
+        for child in childrenHoldingPermission(url) {
+            let lines = GrokSubagents.tailLines(of: child.appendingPathComponent(GrokSessionFiles.transcriptName))
+            if let calls = Self.openCalls(in: lines, holding: open.callID) { return calls }
+        }
+        return []
+    }
+
+    /// Nil when `callID` is not among them. Empty when one is a plan review, which is the person's:
+    /// its overlay takes letters as commands, and it is no permission to answer.
+    private static func openCalls(in lines: [SourceLine], holding callID: String) -> [PendingToolCall]? {
+        let items = lines.flatMap { GrokTimelineMapper.items(inLine: $0.text, at: $0.offset) }
+        let turn = items[(items.lastIndex { $0.kind == .userTurn } ?? 0)...]
+        let answered = Set(items.filter { $0.kind == .toolResult }.compactMap(\.body.callID))
+        let open = turn.filter { $0.kind == .toolCall && !answered.contains($0.body.callID ?? "") }
+        guard open.contains(where: { $0.body.callID == callID }) else { return nil }
+        guard !open.contains(where: { $0.body.tool == GrokPlanGate.tool }) else { return [] }
+        return PendingToolCall.reading(open.filter { !GrokSubagents.waitingTools.contains($0.body.tool ?? "") }
+            .map { ($0.body.tool ?? "", $0.body.text) })
+    }
+
     /// A child's card, vouched for by the child's own `events.jsonl` (an unresolved
     /// `permission_requested`) rather than by a hook log, which grok tabs do not have.
     func vouchedSubagentPrompt(inTranscriptAt url: URL, agent: String) -> OpenPrompt? {

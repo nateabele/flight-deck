@@ -520,6 +520,17 @@ protocol AgentOpenPromptReader: Sendable {
 
     /// The same, for a window of the tab's own transcript.
     func openPrompt(inTranscriptTail lines: [SourceLine], named: String) -> OpenPrompt?
+
+    /// Every call the permission dialog `open` may be showing, each with its whole input, for a
+    /// caller that answers without a person looking (`GuideGate`).
+    ///
+    /// **More than one, where the dialog is answered by keys.** `open` is the newest open call,
+    /// and an agent that raised several at once may be showing another: approving on the strength
+    /// of the newest would press Yes on a card nobody judged.
+    ///
+    /// Empty means the calls cannot be read, and the dialog is the person's. That is the default,
+    /// so an agent is never answered for by inheriting this.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]
 }
 
 extension AgentOpenPromptReader {
@@ -545,6 +556,8 @@ extension AgentOpenPromptReader {
     func vouchedSubagentPrompt(inTranscriptAt url: URL, agent: String) -> OpenPrompt? { nil }
 
     func auxiliaryStamp(forTranscriptAt url: URL) -> String? { nil }
+
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] { [] }
 }
 
 /// **Typing a message into a live agent and submitting it.**

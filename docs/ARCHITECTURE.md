@@ -1589,11 +1589,12 @@ claude tab closes, so two logins' registries are never merged into one scan.
   both record shapes.
 - **`SessionStore`** — merges registry activity with transcript-derived sub-agent counts and
   drops sessions Flight Deck does not own. Each tick computes the edges once, as
-  `[StatusTransition]` (`old`/`new` status per tab), and hands that same list to three
-  consumers: `applyReadState` (the sidebar's unread dot), `deliverNotifications`
-  (`SessionNotificationPolicy`), and `cancelSupersededPrompts` (drops a queued "Keep going"
-  the moment a resumed session reports `busy` or `waiting` on its own). `persist()` runs
-  after all three, so the on-disk snapshot's `activity` and `unread` fields reflect the same
+  `[StatusTransition]` (`old`/`new` status per tab), and hands that same list to its
+  consumers, among them `applyReadState` (the sidebar's unread dot), `deliverNotifications`
+  (`SessionNotificationPolicy`), `cancelSupersededPrompts` (drops a queued "Keep going"
+  the moment a resumed session reports `busy` or `waiting` on its own), and `GuideGate` (guided
+  tabs only, and not Flight Deck's own `/reload-plugins`). `persist()` runs
+  after all of them, so the on-disk snapshot's `activity` and `unread` fields reflect the same
   tick the sidebar just drew.
 - **`SessionNotifier`** — behind the `Notifying` protocol, because
   `UNUserNotificationCenter.current()` traps outside a signed bundle and would take the

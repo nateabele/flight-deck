@@ -904,11 +904,21 @@ final class SessionStore: ObservableObject {
         return stack
     }
 
-    func codexOpenPrompt(for tab: UUID) -> OpenPrompt? {
-        guard let session = session(for: tab), session.agent == .codex else { return nil }
+    private func codexDialogs(for session: Session) -> CodexNativeDialogs? {
         let identity = instance(for: session)
         let adapter = adapters[identity] as? CodexAdapter ?? codexStacks[identity.account]?.adapter
-        if let open = adapter?.nativeDialogs?.openPrompt(for: session.pinnedConversationID) {
+        return adapter?.nativeDialogs
+    }
+
+    /// See `CodexNativeDialogs.isQuestion`.
+    func codexAsksQuestion(_ call: String, in tab: UUID) -> Bool {
+        guard let session = session(for: tab), session.agent == .codex else { return false }
+        return codexDialogs(for: session)?.isQuestion(call) ?? false
+    }
+
+    func codexOpenPrompt(for tab: UUID) -> OpenPrompt? {
+        guard let session = session(for: tab), session.agent == .codex else { return nil }
+        if let open = codexDialogs(for: session)?.openPrompt(for: session.pinnedConversationID) {
             return open
         }
         guard moving[tab] == nil, let viewport = (injectorOverride ?? surfaces[tab])?.readViewport() else { return nil }
@@ -3402,6 +3412,11 @@ final class SessionStore: ObservableObject {
     /// into every `FleetProjection` call site, so the oracle snapshot and the event-fold
     /// mirror never disagree about a gate.
     var planGates: PlanGateService?
+
+    /// Guided mode's own gate, which needs no hook in the agent. Nil by default, like `planGates`,
+    /// and assigned once by `FleetService.init`: its seams need the two services that read a tab's
+    /// transcript.
+    var guideGate: GuideGate?
 
     /// What each session's gate looked like last time `pollPlanGates()` ran, so
     /// `deliverPlanGateNotifications` can tell a re-poll of the same gate from a closed one or
@@ -6909,6 +6924,8 @@ final class SessionStore: ObservableObject {
         // ends each prompt with `promptExpired`. The tokens stay with the prompts they guard,
         // so a phone that resends one after the reopen gets `.duplicate` and not a second copy.
         // `flushPromptQueue()` prunes both once the tab is gone and its queue is empty.
+        // The guide's own follow-up is the exception: it answers a turn the reopened agent is not in.
+        guideGate?.tabClosed(id)
         promptTypingLogged.removeValue(forKey: id)
         voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
@@ -9128,6 +9145,8 @@ final class SessionStore: ObservableObject {
         guard status(for: id)?.activity != nil, injector(for: id, reattaching: false) != nil
         else { return .notRunning }
 
+        // Before this one joins the queue: a guide follow-up still waiting ahead of it would be typed first.
+        guideGate?.promptAccepted(for: id)
         remember(token, for: id)
         // `text.value`, never `raw`: `PromptText` normalises before it measures, so the
         // stripped string is the one the length and control-character guarantees actually
@@ -9165,6 +9184,18 @@ final class SessionStore: ObservableObject {
         promptQueue[id]?.removeAll { $0.token == token }
         if promptQueue[id]?.isEmpty == true { promptQueue[id] = nil }
     }
+
+    /// `withdrawQueuedPrompt`, refusing one whose typing has begun: its turn may already be running
+    /// (codex's daemon reports `busy` before it answers the send), so it was sent and not taken back.
+    func withdrawUntypedPrompt(_ token: UUID, from id: UUID) -> Bool {
+        guard isPromptQueued(token, for: id),
+              !(injecting.contains(id) && promptQueue[id]?.first?.token == token) else { return false }
+        withdrawQueuedPrompt(token, from: id)
+        return true
+    }
+
+    /// Whether anything is waiting to be typed into this tab as a message.
+    func hasQueuedPrompt(for id: UUID) -> Bool { promptQueue[id] != nil || pendingPrompts[id] != nil }
 
     /// Classifies what the tab's live surface reads as, for the typing-path instrumentation.
     /// A pure read (no fleet-state mutation), same contract as `viewport(of:)`.
@@ -12753,6 +12784,11 @@ final class SessionStore: ObservableObject {
         emitActivity(transitions, backgroundWorkChanged: backgroundWorkChanged,
                      openPromptChanged: openPromptChanged)
         applyReadState(transitions, now: stamp)
+        // Taken before the window closes, for the gate below: the reload ends no turn, and the reply
+        // on screen was judged when its own turn ended.
+        let turns = guideGate == nil ? [] : transitions.filter {
+            !pluginReload.masks($0.id, from: $0.old?.activity, to: $0.new?.activity, now: stamp)
+        }
         // After `applyReadState`, which still needs the window this tick may close.
         pluginReload.settle(transitions, now: stamp)
         deliverNotifications(transitions)
@@ -12760,6 +12796,7 @@ final class SessionStore: ObservableObject {
         // is the earliest moment after it that anything is idle enough to look.
         reconcileAccountsOfFinishedTurns(transitions)
         cancelSupersededPrompts(transitions)
+        guideGate?.observe(turns)
         // Below the three-axis guard above, so this writes only on a real transition — a
         // handful of small atomic writes a minute, not one per poll.
         // Recording activity here rather than at quit is what covers a SIGKILL (which is
@@ -13677,7 +13714,9 @@ final class SessionStore: ObservableObject {
         case .subagentCount(let count): applySubagentCount(tabID, count)
         case .subagents(let tree): applySubagents(tabID, tree)
         case .turnEnded: applyTurnEnded(to: tabID)
-        case .turnAborted: applyTurnAborted(to: tabID)
+        case .turnAborted:
+            applyTurnAborted(to: tabID)
+            guideGate?.turnAborted(tabID)
         case .loginRestored: resumeTabsStoppedOnLogin(after: tabID)
         case .outputSignals(let signals):
             // Contested detection (L3-S §7). Only flywheel tabs count: building the service adds a

@@ -27,6 +27,29 @@ struct OpenCodeOpenPromptReader: AgentOpenPromptReader {
         )
     }
 
+    /// The one request, because the answer names it by id: no other can be approved by mistake.
+    ///
+    /// Read from the record rather than the timeline row, which falls back to the patterns. For a
+    /// shell those are the commands split apart, with `cd` left out and how they were joined lost,
+    /// and for `external_directory` only a folder. So a shell that did not say its command, and an
+    /// `external_directory` that names no file either, are not readable.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall] {
+        for line in lines.reversed() {
+            guard line.text.contains(open.callID),
+                  let record = (try? JSONSerialization.jsonObject(with: Data(line.text.utf8))) as? [String: Any],
+                  record["type"] as? String == "prompt.asked", record["id"] as? String == open.callID
+            else { continue }
+            let permission = record["permission"] as? String ?? ""
+            let metadata = record["metadata"] as? [String: Any] ?? [:]
+            let command = metadata["command"] as? String
+            let file = (metadata["filepath"] ?? metadata["filePath"]) as? String
+            if permission == "external_directory", command == nil, file == nil { return [] }
+            let paths = file.map { [$0] } ?? (command == nil ? record["patterns"] as? [String] ?? [] : [])
+            return [PendingToolCall(tool: permission, command: command, paths: paths)]
+        }
+        return []
+    }
+
     /// **nil, because there is no second file to look in.** An OpenCode subagent is a child
     /// SESSION whose requests the runtime routes onto its root's tab and writes into the ROOT's
     /// mirror (`OpenCodeRuntime.apply(_:toChildOf:)`), so a child's dialog is already in the

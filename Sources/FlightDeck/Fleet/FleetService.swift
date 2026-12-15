@@ -275,6 +275,9 @@ final class FleetService: ObservableObject {
         store.openPromptProbeInline = { [weak prompts] id in
             prompts?.pushedOpenPrompt(inSession: id).map(\.callID)
         }
+        // The same two services again: the gate judges the reply a phone would show, and answers a
+        // dialog through the checks a phone's tap goes through.
+        store.guideGate = GuideGate(seams: StoreGuideGateSeams(store: store, prompts: prompts, timeline: timeline))
         wireHandlers()
         // After the replicator is installed and `onEvents` wired, so the first refresh's
         // events (a project with Flight Control on) reach the sockets and the replay ring.
