@@ -154,7 +154,8 @@ final class LockService {
 
     /// No agent is in the way, so none is named and nobody is marked as blocked by one.
     private func stopped(by hold: LandingHold, _ files: [String], _ me: Standing) -> WireLockReply {
-        let path = files.first { table(me.project).landing(blocking: [$0], by: me.holder) != nil } ?? ""
+        // A file that another landing stops would be named with the wrong branch.
+        let path = files.first { table(me.project).landing(blocking: [$0], by: me.holder)?.run == hold.run } ?? ""
         return WireLockReply(status: Status.held, text: LockText.landing(hold, path: path))
     }
 
@@ -221,7 +222,7 @@ final class LockService {
                 return WireLockReply(status: Status.deadlock, text: LockText.deadlock(mine, with: blockers[0].holder.agentName),
                                      locks: wire(mine, me.project))
             }
-            waits.wait(session, on: wanted, until: now() + LockTiming.waiter)
+            waits.wait(me.holder, on: wanted, until: now() + LockTiming.waiter)
             let text = denial(blockers[0])
             refuse(me, wanted, by: blockers[0], text)
             return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))

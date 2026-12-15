@@ -57,12 +57,16 @@ public enum LockText {
         """
     }
 
+    /// A resource as `flightdeck lock` takes it. `:/` is the top of the checkout, whatever folder the agent is in.
+    private static func argument(_ resource: String) -> String {
+        LockTable.isToken(resource) ? shown(resource) : ":/" + shown(resource)
+    }
+
     /// How to ask the holder, and how to wait. `peer send` finds a tab by its title or id, and a holder's
     /// title need not be its name, so it is given the id.
     private static func commands(_ e: LockEntry, _ isOpen: (UUID) -> Bool) -> [String] {
         let session = e.holder.session
-        // `:/` is the top of the checkout, whatever folder the agent is in.
-        let file = LockTable.isToken(e.resource) ? shown(e.resource) : ":/" + shown(e.resource)
+        let file = argument(e.resource)
         let ask = "- Ask \(shownName(e.holder.agentName)): flightdeck peer send \(quoted(session.uuidString.lowercased())) '<your message>'"
         return (isOpen(session) ? [ask] : []) + ["- Wait for it: flightdeck lock wait \(quoted(file))"]
     }
@@ -77,6 +81,18 @@ public enum LockText {
 
     public static func deadlock(_ mine: [LockEntry], with other: String) -> String {
         "Waiting would never end: \(shownName(other)) is waiting for \(mine.map { shown($0.resource) }.joined(separator: ", ")), which you hold. Commit those files first, then wait again."
+    }
+
+    /// The same where the circle goes through a landing. A lock that no commit frees must be released.
+    public static func deadlock(_ mine: [LockEntry], landing hold: LandingHold) -> String {
+        var text = "Waiting would never end: the branch \(shown(hold.branch)) is waiting to land until \(mine.map { shown($0.resource) }.joined(separator: ", ")), which you hold, are committed."
+        let byCommit = mine.filter(LockTable.endsWithACommit), byRelease = mine.filter { !LockTable.endsWithACommit($0) }
+        if !byCommit.isEmpty { text += " Commit those files first, then wait again." }
+        if !byRelease.isEmpty {
+            let names = byRelease.map { doubleQuoted(argument($0.resource)) }.joined(separator: " ")
+            text += " Release those locks first (flightdeck lock release \(names)), then wait again."
+        }
+        return text
     }
 
     /// To an agent that a landing stops. There is nobody to ask: the landing ends on its own.

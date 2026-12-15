@@ -105,7 +105,7 @@ public struct LockTable: Equatable, Sendable {
     }
 
     /// Whether `e` is a lock the holder may use as its own: its session's or its task's, in its lane.
-    private static func owns(_ holder: LockHolder, _ e: LockEntry) -> Bool {
+    static func owns(_ holder: LockHolder, _ e: LockEntry) -> Bool {
         sameLane(e, holder) && (e.holder.session == holder.session || holder.task != nil && e.holder.task == holder.task)
     }
 
@@ -184,6 +184,9 @@ public struct LockTable: Equatable, Sendable {
         return m
     }
 
+    /// Whether a commit frees `e`. Any other lock stays until it is released or its holder is done.
+    static func endsWithACommit(_ e: LockEntry) -> Bool { !(e.byHand || isGlob(e.resource) || isToken(e.resource)) }
+
     /// Applies one reading of git, asked `at` and answered by `until` (the same moment by default).
     /// Marks dirty paths seen. Drops a path on its second clean reading, `cleanGap` after the first with
     /// nothing dirty between, if it was seen dirty since its last edit or that edit is `cleanAfter` old.
@@ -192,7 +195,7 @@ public struct LockTable: Equatable, Sendable {
         var freed: [LockEntry] = []
         var kept: [LockEntry] = []
         for var e in entries {
-            if e.byHand || Self.isGlob(e.resource) || Self.isToken(e.resource) { kept.append(e); continue }
+            if !Self.endsWithACommit(e) { kept.append(e); continue }
             if dirty.contains(e.resource) { e.sawDirty = true; e.cleanSince = nil; kept.append(e); continue }
             // From the first answer to the second question: readings that overlap are not two.
             guard let first = e.cleanSince else { e.cleanSince = until ?? at; kept.append(e); continue }

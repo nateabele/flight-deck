@@ -157,14 +157,41 @@ final class LandingHoldTests: XCTestCase {
         assertGranted(take(&t, ["b"], b))
         t.hold(landing(["b", "x"]))
         var w = LockWaits()
-        w.wait(b.session, on: ["c"], until: t0 + 90)
+        w.wait(b, on: ["c"], until: t0 + 90)
         XCTAssertEqual(w.deadlock(caller: a, on: ["x"], table: t, now: t0)?.map(\.resource), ["c"],
                        "the landing waits for BlueLake, which waits for the caller")
         XCTAssertNil(w.deadlock(caller: a, on: ["x"], table: t, now: t0 + 91))
 
         t.hold(landing(["a", "x"]))
-        w.wait(b.session, on: ["x"], until: t0 + 90)
+        w.wait(b, on: ["x"], until: t0 + 90)
         XCTAssertEqual(w.deadlock(caller: a, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"],
                        "BlueLake waits for the landing, which waits for the caller")
+    }
+
+    /// RedFox, a lane agent, also edits main. Its wait in its own lane closes the circle.
+    func testACircleThroughALandingAndAnotherLaneIsRefused() {
+        let w1 = LockHolder(session: UUID(), agentName: "RedFox", task: "t3", lane: "main")
+        var w1InLane = w1
+        w1InLane.lane = "fc/x"
+        let vInLane = LockHolder(session: UUID(), agentName: "GreenElk", task: "t4", lane: "fc/x")
+        var v = vInLane
+        v.lane = "main"
+        var t = LockTable()
+        assertGranted(take(&t, ["m"], w1))
+        assertGranted(take(&t, ["y"], vInLane))
+        assertGranted(take(&t, ["c"], a))
+        t.hold(landing(["m", "f"]))
+        var w = LockWaits()
+        w.wait(w1InLane, on: ["y"], until: t0 + 90)
+        w.wait(v, on: ["c"], until: t0 + 90)
+        XCTAssertEqual(w.deadlock(caller: a, on: ["f"], table: t, now: t0)?.map(\.resource), ["c"])
+    }
+
+    func testALandingThatWaitsForTheCallersTaskIsACircle() {
+        var t = LockTable()
+        assertGranted(take(&t, ["a"], a))
+        t.hold(landing(["a", "b"]))
+        let next = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")
+        XCTAssertEqual(LockWaits().deadlock(caller: next, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
     }
 }

@@ -3,21 +3,29 @@ import Foundation
 /// Who is waiting for what. A wait counts only until its deadline, so a waiter that stops polling
 /// drops out of every check.
 public struct LockWaits: Sendable {
-    private var waits: [UUID: (resources: [String], until: Date)] = [:]
+    private struct Wait { var holder: LockHolder; var resources: [String]; var until: Date }
+    /// Session → lane → its wait there. One request may name files in two checkouts.
+    private var waits: [UUID: [String: Wait]] = [:]
     public init() {}
 
-    public mutating func wait(_ session: UUID, on resources: [String], until: Date) {
-        waits[session] = (resources, until)
+    /// `holder` is the waiter as it asks, in the lane the resources are in. Its locks may be in another.
+    public mutating func wait(_ holder: LockHolder, on resources: [String], until: Date) {
+        waits[holder.session, default: [:]][holder.lane] = Wait(holder: holder, resources: resources, until: until)
     }
 
     public mutating func clear(_ session: UUID) { waits[session] = nil }
 
-    public func isWaiting(_ session: UUID, now: Date) -> Bool { waits[session].map { $0.until > now } ?? false }
+    public func isWaiting(_ session: UUID, now: Date) -> Bool { !live(session, now).isEmpty }
+
+    /// By lane, so that the caller's locks are always named in one order.
+    private func live(_ session: UUID, _ now: Date) -> [Wait] {
+        (waits[session] ?? [:]).values.filter { $0.until > now }.sorted { $0.holder.lane < $1.holder.lane }
+    }
 
     /// The caller's own entries that the chain of live waiters is waiting for; nil when waiting is safe.
     /// Walks from the holders that block the caller through each one's live wait. A landing in the chain
-    /// waits for every agent in its way. A cycle exists only if the walk reaches an entry the caller
-    /// holds. Expired waits are ignored.
+    /// waits for every agent in its way. A cycle exists only if the walk reaches an entry of
+    /// the caller's, in any lane, or of its task's last agent. Expired waits are ignored.
     public func deadlock(caller: LockHolder, on resources: [String], table: LockTable, now: Date) -> [LockEntry]? {
         func waitedFor(by holder: LockHolder, on resources: [String]) -> [LockEntry] {
             table.blocking(resources, mode: .exclusive, by: holder)
@@ -28,13 +36,12 @@ public struct LockWaits: Sendable {
         var queue = waitedFor(by: caller, on: resources)
         while !queue.isEmpty {
             let e = queue.removeFirst()
-            if e.holder.session == caller.session {
+            if e.holder.session == caller.session || LockTable.owns(caller, e) {
                 if !mine.contains(e) { mine.append(e) }
                 continue
             }
             guard seen.insert(e.holder.session).inserted else { continue }
-            guard let w = waits[e.holder.session], w.until > now else { continue }
-            queue += waitedFor(by: e.holder, on: w.resources)
+            for w in live(e.holder.session, now) { queue += waitedFor(by: w.holder, on: w.resources) }
         }
         return mine.isEmpty ? nil : mine
     }
