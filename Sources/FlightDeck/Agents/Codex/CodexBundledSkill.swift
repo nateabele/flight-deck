@@ -46,6 +46,7 @@ struct CodexBundledSkill: Sendable, Equatable {
     static let orchestrate = CodexBundledSkill(name: "orchestrate")
     static let sessionHistory = CodexBundledSkill(name: "session-history")
     static let codeIndex = CodexBundledSkill(name: "code-index")
+    static let bugReport = CodexBundledSkill(name: "bug-report")
     /// In `agent-skills/`, not `skills/`: claude loads every skill in the plugin's `skills/`, and
     /// refuses to register a function-hook command whose name is one of the same plugin's skills.
     /// A `skills/switch-account` made claude throw out the whole `session.start` hook that
@@ -54,7 +55,7 @@ struct CodexBundledSkill: Sendable, Equatable {
 
     /// Every skill an agent tab gets at launch. `peer-messaging` is not here: it is installed
     /// per tab by `PeerMessagingService`, once the tab can actually be reached.
-    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .switchAccount]
+    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .bugReport, .switchAccount]
 
     static let guideStart = CodexBundledSkill(name: "guide-start", root: .guidePack)
     static let guideExplain = CodexBundledSkill(name: "guide-explain", root: .guidePack)

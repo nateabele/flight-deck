@@ -30,4 +30,23 @@ final class SecretRedactionTests: XCTestCase {
         XCTAssertEqual(SecretRedaction.redact("AWS_SECRET_ACCESS_KEY=\(aws)"), "AWS_SECRET_ACCESS_KEY=[redacted]")
         XCTAssertEqual(SecretRedaction.redact("no secrets in this sentence"), "no secrets in this sentence")
     }
+
+    /// A tool's output is often JSON in a string, where the `n` of `\n` stands before the key.
+    func testAKeyBehindAnEscapedNewlineIsRedacted() {
+        let key = String(repeating: "aB3d", count: 10)
+        for secret in ["sk-ant-\(key)", "ghp_\(key)", "AKIAABCDEFGHIJKLMNOP", "xoxb-\(key)"] {
+            for escape in [#"\n"#, #"\t"#, #"\u000a"#, "%0A"] {
+                XCTAssertEqual(SecretRedaction.redact("done\(escape)\(secret) end"), "done\(escape)[redacted] end")
+            }
+        }
+    }
+
+    func testTheKeysOfMoreServicesAndAWholeQuotedValueAreRedacted() {
+        let key = String(repeating: "aB3d", count: 10)
+        for prefix in ["whsec_", "hf_", "SG.", "shpat_", "gsk_", "dop_v1_", "pypi-", "lin_api_", "glpat-", "github_pat_", "npm_", "xai-", "sk_live_"] {
+            XCTAssertEqual(SecretRedaction.redact("key \(prefix)\(key) end"), "key [redacted] end")
+        }
+        XCTAssertEqual(SecretRedaction.redact(#"password="correct horse" user=sam"#), "password=[redacted] user=sam")
+        XCTAssertEqual(SecretRedaction.redact("a\n-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\nb"), "a\n[redacted]\nb")
+    }
 }

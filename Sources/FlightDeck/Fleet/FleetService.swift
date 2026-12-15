@@ -109,7 +109,7 @@ final class FleetService: ObservableObject {
     /// never touch a host need not build a registry; the app always passes one, and a nil
     /// here answers `hosts_unavailable` rather than an empty list that would claim no host
     /// is paired.
-    private let hosts: HostService?
+    let hosts: HostService?
     /// `host.changed` events for `hosts`; nil without one.
     private var hostEvents: HostEventRelay?
     /// Answers `delegate.*` and `recipe.*` (spec §5). Set by the app once its host links are
@@ -833,6 +833,21 @@ final class FleetService: ObservableObject {
         return .session(owner)
     }
 
+    /// The tab that asks about a bug report, nil for a caller with none. As careful as `lockCaller`:
+    /// the notice says which tab's agent wrote the draft, and that tab bears the "no".
+    private func bugReportOpener(_ client: FleetAttachment) -> UUID? {
+        guard case .session(let tab) = lockCaller(client) else { return nil }
+        return tab
+    }
+
+    private func replyBugReport(_ answer: Result<WireBugReport, BugReportDesk.Refusal>, _ cid: Int,
+                                _ reply: (ServerFrame) -> Void) {
+        switch answer {
+        case .success(let report): reply(.bugReport(cid: cid, report))
+        case .failure(let refusal): reply(.err(cid: cid, code: refusal.code, message: refusal.message))
+        }
+    }
+
     /// The same for a lock request, which must never act for another tab: it could refuse a person's
     /// commit as an agent's, or free that agent's locks. So a codex thread is the one tab's that is pinned
     /// to it, or nobody's, where `controlCaller` falls back to the tab whose token started codex, or to a
@@ -1010,7 +1025,10 @@ final class FleetService: ObservableObject {
     ) {
         // The same guard `handleCommand` opens with, for the same reason.
         if client.isLocal {
-            let caller = if case .lock = request { lockCaller(client) } else { controlCaller(client) }
+            let caller = switch request {
+            case .lock, .bugReportOpen, .bugReportStatus: lockCaller(client)
+            default: controlCaller(client)
+            }
             guard ControlScope.permits(request, level: scopeLevel(), caller: caller) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
@@ -1342,6 +1360,13 @@ final class FleetService: ObservableObject {
             // A `Task`, because a refusal first asks git (off the main actor) whether the file was committed.
             let caller = lockCaller(client), locks = store.lockService
             Task { @MainActor in reply(.lock(cid: cid, await locks.handle(request, caller: caller))) }
+        case .bugReportOpen(let report):
+            // Local only: a phone has no tab, and the sheet this leads to is on the Mac.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            replyBugReport(store.bugReports.open(report, opener: bugReportOpener(client)), cid, reply)
+        case .bugReportStatus(let id):
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            replyBugReport(store.bugReports.status(id, opener: bugReportOpener(client)), cid, reply)
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.

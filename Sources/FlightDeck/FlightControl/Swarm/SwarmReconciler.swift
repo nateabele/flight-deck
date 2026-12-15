@@ -129,7 +129,7 @@ final class SwarmReconciler {
     var onChange: (() -> Void)?
 
     /// Intake → the code its last launch was refused with; cleared by a launch that lands.
-    private var refusals: [UUID: String] = [:]
+    private(set) var refusals: [UUID: String] = [:]
     private var backfilled: Set<String> = []
     private var lastPass: Date?
     private var isPassing = false

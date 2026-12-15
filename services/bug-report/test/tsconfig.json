@@ -1,0 +1,6 @@
+{
+  "extends": "../src/tsconfig.json",
+  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"], "types": ["node"] },
+  "include": ["**/*.ts", "../scripts/*.ts"],
+  "exclude": ["mail.ts", "bucket.ts", "hangup.ts"]
+}

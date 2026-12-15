@@ -129,6 +129,8 @@ struct RootView: View {
         .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
             AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
         }
+        // Help → Report a Problem…, and the sidebar notice's "Review…".
+        .modifier(BugReportPresenter(desk: store.bugReports, onDismiss: refocusTerminal))
         // The direction brief of a guided project whose agent has no plan approval (`guide.confirmBrief`).
         .modifier(BriefConfirmPresenter(queue: store.briefConfirms, onDismiss: refocusTerminal))
         // Asked once, on a true first launch. Answering is the only exit

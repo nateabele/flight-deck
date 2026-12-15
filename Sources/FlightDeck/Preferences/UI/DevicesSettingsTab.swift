@@ -51,6 +51,8 @@ struct DevicesSettingsTab: View {
     @AppStorage(ControlScope.defaultsKey) private var scopeRaw = ControlScopeLevel.full.rawValue
     @AppStorage(ControlScope.flightControlDefaultsKey)
     private var flightControlRaw = FlightControlScopeLevel.followsLevel.rawValue
+    /// The notice's "Don't let agents suggest reports" turns this off; read by `BugReportDesk` on every request.
+    @AppStorage(BugReportPreference.agentDraftsKey) private var agentBugReports = true
 
     /// Provisional slots are an open pairing window, not a paired device — they belong on
     /// the sheet's countdown, not in a list the user reads as "who can reach this Mac".
@@ -159,6 +161,11 @@ struct DevicesSettingsTab: View {
                 }
                 .accessibilityIdentifier("prefs-flight-control-scope")
                 Text("Managing means creating, releasing, sending back and steering intakes and swarms. “As above” follows the setting above, which refuses all of it unless an agent may control any tab. “Only their own project” lets an agent manage the project its tab belongs to and no other. Agents can always read intakes and tasks.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Let agents suggest reports about Flight Deck", isOn: $agentBugReports)
+                    .accessibilityIdentifier("prefs-agent-bug-reports")
+                Text("When something goes wrong in Flight Deck, an agent may write a draft, and the sidebar asks whether you want to send it. Turn this off and agents write none. On or off, a report is never sent unless you read it and press Send. Help → Report a Problem… always works.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("A guardrail, not a sandbox: it stops a well-behaved agent reaching past its own tab by mistake. Any program running as you can bypass it. Your own shell is never restricted.")
