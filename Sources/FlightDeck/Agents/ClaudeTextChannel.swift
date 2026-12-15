@@ -201,12 +201,13 @@ struct ClaudeTextChannel: AgentTextChannel {
             || (text.hasPrefix("Try \"") && text.hasSuffix("\"") && text.count > 6)
     }
 
-    /// Every ordinary claude dialog carries this footer token, and a composer never does: a
-    /// permission prompt shows `Esc to cancel · Tab to amend`, an `AskUserQuestion`
-    /// `Esc to cancel`, the unprompted auto-mode nudge `Enter to confirm · Esc to cancel`.
-    /// Matching user-facing copy with a fixed meaning is markedly more stable than matching
-    /// box-drawing geometry. Fourteen of the fifteen dialog captures in `Fixtures/Claude/`
-    /// carry it — every one but `question-two-review`.
+    /// The footer of most claude dialogs, and of no composer: a permission prompt shows
+    /// `Esc to cancel · Tab to amend`, an `AskUserQuestion` `Esc to cancel`, the unprompted
+    /// auto-mode nudge `Enter to confirm · Esc to cancel`. The words are more stable than the
+    /// box-drawing around them, but not fixed: 2.1.347 changed their casing. The dialogs that
+    /// never print them (the review steps, the `/login` menu, the `/chrome` panel) are caught by
+    /// the other two shapes in `isKnownNonComposer`. `ClaudeDialogVetoTests.dialogs` lists every
+    /// capture.
     ///
     /// **Matched whole, never shortened to an `Esc to ` prefix.** A running turn's interrupt
     /// hint begins with those same words, and injection must stay allowed mid-turn because
