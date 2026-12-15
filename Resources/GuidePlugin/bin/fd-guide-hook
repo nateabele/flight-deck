@@ -1,0 +1,22 @@
+#!/bin/zsh
+# Runs one guide hook for any agent: fd-guide-hook <orientation|ask-gate|stop-gate> <agent>.
+# A hook never fails closed on its own error. A missing fd-guide prints nothing and exits 0,
+# because a hook that exits non-zero here would block the agent for a fault the person cannot fix.
+# Only the decision fd-guide itself returns can deny or block.
+if [[ $1 == orientation ]]; then
+  # Outside a guided tab nothing changes: no orientation text at all.
+  [[ $FD_GUIDED == 1 ]] || exit 0
+  cat "${0:A:h}/../context/guided-start.md" 2>/dev/null
+  exit 0
+fi
+
+bin=
+if [[ -n $FLIGHTDECK_GUIDE_BIN && -x $FLIGHTDECK_GUIDE_BIN ]]; then
+  bin=$FLIGHTDECK_GUIDE_BIN
+elif [[ -n $FLIGHTDECK_CLI && -x ${FLIGHTDECK_CLI:h}/fd-guide ]]; then
+  bin=${FLIGHTDECK_CLI:h}/fd-guide
+else
+  bin=$(command -v fd-guide 2>/dev/null)
+fi
+[[ -n $bin ]] || exit 0
+exec "$bin" hook "$1" --agent "$2"

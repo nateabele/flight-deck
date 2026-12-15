@@ -1,0 +1,37 @@
+import Foundation
+
+/// Where the guide pack lives: a second Claude-plugin-shaped folder, kept apart from
+/// `ClaudePlugin` so its skills load only into guided tabs, and so `ClaudePlugin`'s skill
+/// folders still match the launch set `CodexBundledSkillTests` checks.
+enum GuidePluginLocation {
+    /// The bundle's pack, or nil when the bundle does not carry one. `bundle` is a parameter for
+    /// the same reason as `ClaudePluginLocation.directory`: under `xctest` the main bundle is not the app.
+    static func directory(bundle: Bundle) -> URL? {
+        guard let url = bundle.url(forResource: "GuidePlugin", withExtension: nil),
+              FileManager.default.fileExists(atPath: url.appendingPathComponent("hooks/hooks.json").path)
+        else { return nil }
+        return url
+    }
+
+    /// Where claude runs the pack from. Claude writes type declarations into any `--plugin-dir`
+    /// it loads, and a write into the signed bundle would break its signature (see
+    /// `ClaudePluginLocation.materializedDirectory`).
+    static var materializedDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base
+            .appendingPathComponent("Flight Deck", isDirectory: true)
+            .appendingPathComponent("guide-plugin-\(ClaudePluginLocation.buildTag)", isDirectory: true)
+    }
+
+    /// The owned copy, brought up to date. A failed copy falls back to the bundle: a broken
+    /// signature is recoverable, a guided tab with no gate hooks is not.
+    static func current(bundle: Bundle) -> URL? {
+        guard let source = directory(bundle: bundle) else { return nil }
+        do {
+            return try ClaudePluginLocation.materialize(from: source, to: materializedDirectory)
+        } catch {
+            NSLog("[GuidePluginLocation] failed to materialize \(source.path) to \(materializedDirectory.path): \(error), falling back to signed bundle")
+            return source
+        }
+    }
+}

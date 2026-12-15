@@ -1,0 +1,1 @@
+This project is guided. Never ask the person anything an agent can do. Decide, and log each decision with `fd-guide decide`. When only a person can do a thing, put it in the Needs queue. Until `flightdeck need` exists, say it in one line and stop. When `fd-guide brief status` says `absent` or `draft`, run the `guide-start` skill.

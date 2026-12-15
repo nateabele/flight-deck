@@ -140,6 +140,9 @@ targets:
       - path: Resources/ClaudePlugin
         type: folder
         buildPhase: resources
+      - path: Resources/GuidePlugin
+        type: folder
+        buildPhase: resources
       # The routing shim every `[[route]]` command in a session's shim directory symlinks to
       # (spec §8, `RouteShims.bundledScript`). A folder reference like ClaudePlugin above, so
       # it lands at `Contents/Resources/RouteShim/` with its executable bit intact — a symlink
@@ -351,6 +354,9 @@ targets:
       # is this test bundle, not "Flight Deck.app", so ClaudePluginPayloadTests needs its
       # own copy of the folder reference rather than reaching the app target's.
       - path: Resources/ClaudePlugin
+        type: folder
+        buildPhase: resources
+      - path: Resources/GuidePlugin
         type: folder
         buildPhase: resources
       - path: Resources/CanvasSkill
