@@ -262,6 +262,22 @@ final class BriefConfirmTests: XCTestCase {
         XCTAssertEqual(store.briefProject(at: temp.path), .failure(.notOpen(URL(fileURLWithPath: temp.path, isDirectory: true))))
     }
 
+    /// A project with no brief yet, below a folder that has one. The card would have shown that folder's
+    /// brief, and Confirm would have written beside it.
+    func testABriefAboveTheProjectIsNotAskedAbout() throws {
+        let work = try project("work"), app = work.root.appendingPathComponent("app", isDirectory: true)
+        let inside = app.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        let store = store(guided: [work.root.path, app.path])
+        let tab = store.newSession(in: app)
+        for path in [app.path, inside.path] {
+            XCTAssertEqual(store.briefProject(at: path), .success(BriefProject(root: app, askers: [tab.id])), path)
+        }
+        let outer = store.newSession(in: work.root)
+        XCTAssertEqual(store.briefProject(at: app.path), .success(BriefProject(root: app, askers: [tab.id])))
+        XCTAssertEqual(store.briefProject(at: work.root.path), .success(BriefProject(root: work.root, askers: [outer.id])))
+    }
+
     /// An agent working in a worktree with its own brief is gated by that one, so that is the one it confirms.
     func testATabsWorktreeWithItsOwnBriefBelongsToItsProject() throws {
         let shop = try project("shop"), worktree = try project("elsewhere/shop-login")

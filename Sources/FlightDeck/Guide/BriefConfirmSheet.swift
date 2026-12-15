@@ -231,7 +231,7 @@ extension SessionStore {
     /// The guided project `path` is in, for a request from tab `caller` (nil when no tab is known).
     /// `ownProjectOnly` refuses any project but the caller's own.
     func briefProject(at path: String, caller: UUID? = nil, ownProjectOnly: Bool = false) -> Result<BriefProject, BriefProjectRefusal> {
-        let root = Self.guideRoot(of: path)
+        let root = briefRoot(of: path)
         let owners = briefOwners(of: root)
         guard !owners.isEmpty else { return .failure(.notOpen(root)) }
         let guided = owners.filter { preferences?.isGuided(project: $0.url.path) ?? false }
@@ -266,20 +266,34 @@ extension SessionStore {
     /// tabs works, since a worktree with its own brief is gated by that one (`StoreGuideGateSeams.projectRoot`).
     private func briefOwners(of root: URL) -> [Repo] {
         repos.filter { repo in
-            Self.guideRoot(of: repo.url.path) == root || repo.sessions.contains { Self.guideRoots(of: $0).contains(root) }
+            Self.resolved(repo.url.path) == root || repo.sessions.contains { Self.guideRoots(of: $0).contains(root) }
         }
     }
 
     private static func guideRoots(of session: Session) -> [URL] {
-        [session.transcriptDirectory, session.workingDirectory].map(guideRoot(of:))
+        let project = resolved(session.workingDirectory)
+        return [guideRoot(of: resolved(session.transcriptDirectory), project: project), project]
     }
 
-    /// The folder holding `.guide/` at or above `path`, or `path` itself when none does. Symlinks are
-    /// resolved because a command reports its folder resolved, and a project may be open through a link.
-    private static func guideRoot(of path: String) -> URL {
-        let folder = URL(fileURLWithPath: path, isDirectory: true)
-        let root = GuideProject.locate(from: folder)?.root ?? folder
-        return URL(fileURLWithPath: root.resolvingSymlinksInPath().path, isDirectory: true)
+    /// Where the brief of `path` lives. The open project `path` is in, the innermost one, ends the search:
+    /// a card for a project with no brief yet would otherwise show, and confirm, one from a folder above.
+    private func briefRoot(of path: String) -> URL {
+        let folder = Self.resolved(path)
+        let project = repos.map { Self.resolved($0.url.path) }
+            .filter { folder == $0 || folder.path.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
+        return Self.guideRoot(of: folder, project: project)
+    }
+
+    /// The folder holding `.guide/` at or above `folder` and no higher than `project`; with none, the
+    /// project's own folder, or `folder` when it is in no project.
+    private static func guideRoot(of folder: URL, project: URL?) -> URL {
+        resolved((GuideProject.locate(from: folder, ceiling: project)?.root ?? project ?? folder).path)
+    }
+
+    /// Symlinks are resolved because a command reports its folder resolved, and a project may be open
+    /// through a link.
+    private static func resolved(_ path: String) -> URL {
+        URL(fileURLWithPath: URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path, isDirectory: true)
     }
 }
 
