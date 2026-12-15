@@ -867,6 +867,7 @@ final class CLIRunner {
             case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
             case .lock(_, let reply): self.out(CLIOutput.json(reply))
+            case .landing(_, let reply): self.out(CLIOutput.json(reply))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
             case .page(_, let page): self.out(CLIOutput.json(page))
