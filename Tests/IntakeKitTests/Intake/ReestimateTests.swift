@@ -175,6 +175,40 @@ final class ReestimateTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The prompt file sits in the intake's own folder, inside Flight Deck's data, which the deny
+    /// list covers. It was passed as a named file, so every runtime refused the whole turn
+    /// ("could not run Codex"); the folder is already readable (the schema's), and the file is not
+    /// one a person named.
+    func testTheEstimatorsOwnPromptFileIsNotANamedPath() throws {
+        let home = "/Users/someone"
+        let intake = URL(fileURLWithPath: home + "/Library/Application Support/Flight Deck/intakes/ABC", isDirectory: true)
+        let project = URL(fileURLWithPath: home + "/Projects/app", isDirectory: true)
+        let seat = ModelChoice(agent: .codex, model: "m", effort: "high")
+        for named in [[], [#filePath]] {
+            let request = Reestimate.request(seat: seat, project: project, schema: intake.appendingPathComponent("reestimate-schema.json"),
+                                             promptFile: intake.appendingPathComponent("reestimate-prompt.md"), prompt: "go",
+                                             resume: nil, account: nil, namedPaths: named)
+            let policy = AgentSandboxPolicy(request)
+            XCTAssertTrue(policy.readable.contains { $0.path == intake.path }, "the intake folder holds the prompt file")
+            XCTAssertFalse(policy.namedPaths.contains { $0.path.hasPrefix(intake.path) })
+            XCTAssertEqual(policy.namedPaths.map(\.path), named, "only what the request named")
+            XCTAssertNoThrow(try AgentContainer.mounts(readable: policy.grantedReadable(home: home).map(\.path), writable: [],
+                                                       scratch: "/tmp/scratch", userHome: home,
+                                                       named: policy.namedPaths.map(\.path)))
+        }
+    }
+
+    func testTheFailureReasonIsOneShortLineWithoutTheHomeFolder() {
+        struct Boom: Error, CustomStringConvertible {
+            var description: String
+        }
+        let home = "/Users/someone"
+        XCTAssertEqual(Reestimate.failureReason(Boom(description: "\(home)/Library/Application Support/Flight Deck/x would expose the Mac's disk\nsecond line"), home: home),
+                       "~/Library/Application Support/Flight Deck/x would expose the Mac's disk")
+        XCTAssertEqual(Reestimate.failureReason(Boom(description: String(repeating: "a", count: 500)), home: home).count, 160)
+        XCTAssertEqual(Reestimate.failureReason(Boom(description: ""), home: home), "")
+    }
+
     func testTheSwarmRatioNeedsTwoClosedTasks() {
         var a = facts("fd-1", status: "done"); a.actual = 30; a.estimateAtClaim = 20
         var b = facts("fd-2", status: "done"); b.actual = 20; b.estimateAtClaim = 20

@@ -158,19 +158,16 @@ extension IntakeService {
     private func estimatorTurn(_ turn: EstimatorTurn, prompt: String,
                                resume: String?) async -> Result<EstimatorReply, EstimatorFailure> {
         let seat = turn.seat
-        let named = NamedPaths.split(turn.namedPaths)
-        let request = HeadlessRequest(agent: seat.agent, model: seat.model, effort: seat.effort, cwd: turn.project,
-                                      readableDirs: named.folders, prompt: prompt + NamedPaths.promptSection(turn.namedPaths),
-                                      schemaFile: turn.schema, schemaJSON: Reestimate.schemaJSON, resumeSessionID: resume,
-                                      access: .readOnly, account: turn.account, readableFiles: named.files + [turn.promptFile],
-                                      namedFolders: named.folders)
+        let request = Reestimate.request(seat: seat, project: turn.project, schema: turn.schema, promptFile: turn.promptFile,
+                                         prompt: prompt, resume: resume, account: turn.account, namedPaths: turn.namedPaths)
         let out: (stdout: Data, stderr: String, exitCode: Int32)
         do {
             out = try await headless.run(HeadlessCommand.build(request), cwd: turn.project, account: request.account,
                                          confinement: AgentSandboxPolicy(request), onStdout: nil)
         } catch {
             Self.logger.error("check=reestimate_run_failed agent=\(seat.agent.displayName, privacy: .public) error=\(String(describing: error), privacy: .public)")
-            return .failure(EstimatorFailure(message: "could not run \(seat.agent.displayName)"))
+            let why = Reestimate.failureReason(error)
+            return .failure(EstimatorFailure(message: "could not run \(seat.agent.displayName)" + (why.isEmpty ? "" : ": " + why)))
         }
         guard out.exitCode == 0 else {
             let stdout = String(decoding: out.stdout, as: UTF8.self)
