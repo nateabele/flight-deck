@@ -27,6 +27,7 @@ struct BugReportSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bug-report-sheet")
         .onChange(of: model.phase) { saveError = nil }
+        .onAppear(perform: model.cameUp)
         .alert("Discard what you wrote?", isPresented: $model.asksToDiscard) {
             Button("Keep editing", role: .cancel) {}
             Button("Discard", role: .destructive, action: model.discardAndClose)
@@ -51,7 +52,10 @@ struct BugReportSheet: View {
                     // It grows, because an agent's 200 characters would run out of sight in one line, or in four.
                     TextField("", text: $model.draft.title, axis: .vertical)
                         .lineLimit(1...Self.titleLines)
-                        .textFieldStyle(.roundedBorder)
+                        // Not `.roundedBorder`: on macOS 15 that one stays a line high, whatever it holds.
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .modifier(Box())
                         .accessibilityLabel("What went wrong, in one line")
                         .accessibilityIdentifier("bug-report-title")
                     if Self.continues(model.draft.title, height: CGFloat(Self.titleLines) * Self.lineHeight) { more("bug-report-title-continues") }
@@ -66,8 +70,7 @@ struct BugReportSheet: View {
                         .scrollContentBackground(.hidden)
                         .padding(4)
                         .frame(height: 110)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+                        .modifier(Box())
                         .accessibilityLabel("What were you doing, and what happened?")
                         .accessibilityIdentifier("bug-report-description")
                 }
@@ -77,7 +80,9 @@ struct BugReportSheet: View {
             field("Your email, if you would like an answer (optional)") {
                 if model.isLocked { locked(Text(model.draft.contact ?? "")) } else {
                     TextField("", text: contact)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .modifier(Box())
                         .accessibilityLabel("Your email, optional")
                         .accessibilityIdentifier("bug-report-contact")
                 }
@@ -171,6 +176,15 @@ struct BugReportSheet: View {
     private static func marked(_ pieces: [BugReportWords.Piece]) -> Text {
         pieces.reduce(Text(verbatim: "")) { text, piece in
             text + (piece.isReplaced ? Text(verbatim: piece.text).bold().underline().foregroundColor(.accentColor) : Text(verbatim: piece.text))
+        }
+    }
+
+    /// What the person types in, drawn alike for a line and for a page.
+    private struct Box: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
         }
     }
 

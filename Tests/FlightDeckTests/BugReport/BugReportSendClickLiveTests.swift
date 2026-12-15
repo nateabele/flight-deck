@@ -35,13 +35,14 @@ final class BugReportSendClickLiveTests: XCTestCase {
 
     func testADoubleClickOnSendAfterAFileWasEditedSendsNothing() async throws {
         for gap in gaps {
+            let before = sender.sent.count
             try await open()
             try editAFile()
             click(1)
             XCTAssertEqual(model.note, "You changed the files, so this list is new. Look at it, then press Send.", "the first click reached Send")
             try await wait(gap)
             click(2)
-            try await assertOnlyTheNextClickSends(after: 0, gap)
+            try await assertOnlyTheNextClickSends(after: before, gap)
             close()
         }
     }
@@ -55,6 +56,8 @@ final class BugReportSendClickLiveTests: XCTestCase {
             click(1)
             let failed = await reached { self.model.canTryAgain }
             XCTAssertTrue(failed, "the click reached Send, and Try again is there to be pressed")
+            // Drawn, too: the button takes no click until the window shows it enabled.
+            try await wait(0.3)
             XCTAssertEqual(sender.sent.count, before + 1)
             click(1)
             XCTAssertEqual(model.phase, .collecting, "the first click reached Try again")

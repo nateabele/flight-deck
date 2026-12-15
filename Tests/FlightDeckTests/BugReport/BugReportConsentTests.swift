@@ -98,7 +98,7 @@ final class BugReportConsentTests: XCTestCase {
 
     /// Return in the title field must not send. Escape first, to show that a key reaches the sheet here.
     func testReturnSendsNothing() async throws {
-        func press(_ characters: String, _ keyCode: UInt16, on model: BugReportSheetModel) throws {
+        func press(_ characters: String, _ keyCode: UInt16, on model: BugReportSheetModel) async throws {
             let host = NSHostingView(rootView: BugReportSheet(model: model))
             // Never ordered front: no window appears and no focus is taken.
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 640), styleMask: [.titled],
@@ -106,6 +106,10 @@ final class BugReportConsentTests: XCTestCase {
             window.isReleasedWhenClosed = false
             window.contentView = host
             host.layoutSubtreeIfNeeded()
+            // The sheet has only just come up. A key pressed while its button is off would prove nothing.
+            try await aWhile()
+            let isOn = await reached { model.canSend || model.canTryAgain }
+            XCTAssertTrue(isOn)
             let event = try XCTUnwrap(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                 characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
@@ -113,18 +117,19 @@ final class BugReportConsentTests: XCTestCase {
         }
         let desk = try desk()
         let sheet = try await readySheet(desk)
-        try press("\r", 36, on: sheet)
-        try press("\r", 76, on: sheet)
+        try await press("\r", 36, on: sheet)
+        try await press("\r", 76, on: sheet)
         try await aWhile()
         XCTAssertEqual(sender.sent, [])
         XCTAssertEqual(sheet.phase, .ready)
+        XCTAssertTrue(sheet.canSend)
         sender.errors = [.offline]
         sheet.send()
         _ = await reached { sheet.canTryAgain }
-        try press("\r", 36, on: sheet)
+        try await press("\r", 36, on: sheet)
         try await aWhile()
         XCTAssertEqual(sender.sent.count, 1, "nor does it try again")
-        try press("\u{1b}", 53, on: sheet)
+        try await press("\u{1b}", 53, on: sheet)
         XCTAssertNil(desk.sheet, "Escape reached the sheet, so Return would have")
     }
 
@@ -338,6 +343,8 @@ final class BugReportConsentTests: XCTestCase {
         let desk = try desk()
         let sheet = try await readySheet(desk)
         XCTAssertEqual(shown(sheet), 3)
+        let canSend = await reached { sheet.canSend }
+        XCTAssertTrue(canSend)
         sender.isGated = true
         sheet.send()
         XCTAssertEqual(sheet.phase, .sending)
