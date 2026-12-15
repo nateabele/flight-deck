@@ -619,8 +619,9 @@ orientation. Both texts live once, in the Claude plugin folder:
 
 - `Resources/ClaudePlugin/skills/<name>/SKILL.md`: `delegate`, `peer-messaging`, `visual-provider`,
   `orchestrate` (open, drive, unblock and close other tabs), `session-history` (search past and
-  parallel sessions) and `code-index` (the machine-wide index through `flightdeck index`).
-- `Resources/ClaudePlugin/context/session-start.md`: five lines saying the tab is Flight Deck's,
+  parallel sessions), `code-index` (the machine-wide index through `flightdeck index`) and
+  `bug-report` (draft a report about Flight Deck itself; see "Bug reports").
+- `Resources/ClaudePlugin/context/session-start.md`: a few lines saying the tab is Flight Deck's,
   which skills exist, and to wait with `flightdeck wait`.
 
 `CodexBundledSkillTests` fails when a skill folder is added and not given to the other agents.
@@ -658,6 +659,36 @@ in-app smoke test found both homes empty while the install lived in `prepare`.
 Files written into an agent's home follow the managed-folder contract of `CodexBundledSkill`: a
 `flightdeck-` prefix, a digest sidecar, a folder the user edited or deleted left alone, and nothing
 written by a Debug build.
+
+## Bug reports
+
+A person sends a report about Flight Deck itself from a sheet that lists every file in it. Two ways
+lead there: Help → Report a Problem…, and an agent's draft (the `bug-report` skill, `flightdeck
+bug-report open`). The wire to the server is `services/bug-report/README.md`.
+
+**The rule: it always asks before it submits a report.** One press of Send (or of Try again after a
+failure) is one submission, of the bundle the sheet shows at that moment. No consent is remembered,
+no key sends, and nothing is sent on closing, after a time, on quitting, on a relaunch or by a
+queued retry. Neither the CLI, the control socket nor a phone can submit, confirm or press Send:
+the only ops are `bugReport.open` and `bugReport.status`, both refused to a phone. A change that
+adds another way to submit breaks the rule. `BugReportConsentTests` holds it.
+
+- `BugReportSheetModel` is the sheet's logic and the one type that calls `BugReportSending`. Any
+  edit, and the "Include this conversation" toggle, collects again and keeps Send off until the new
+  list is up, because the collector may write the text into the bundle. Collections run one at a
+  time. A bundle made after a send was tried gets a new report id: the server refuses (409) an id
+  it already holds with other files, and an answer that was lost may have been a 201.
+- `BugReportDesk` (`SessionStore.bugReports`) holds the drafts and the limits on asking, which are
+  the app's because a skill is only advice: one report per tab and area, and after a "no" none from
+  that tab again (`declined`). `bug-reports.json`, 0600 beside `sessions.json`, carries both over a
+  relaunch, since a tab's agent outlives the app; an answered report keeps no text.
+- `BugReportNoticeSlot` is the quiet notice above the sidebar's New Session button. It takes no
+  focus and opens no window; its "Send…" opens the sheet. The `FlightDeckAgentBugReports` setting
+  (Settings → Devices, and the notice's menu) only stops agents from writing drafts (`reports_off`).
+- A sent report's reference reaches the agent only through `bug-report status`, which tells a tab
+  about its own drafts. Nothing is typed into a tab.
+- `BugReportWiring` is the one place that picks the real collector and sender. Until they are
+  returned there, the sheet opens and says this build cannot send reports yet.
 
 ## Cloud infra hosts (sub-project E)
 

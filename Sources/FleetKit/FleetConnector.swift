@@ -1068,9 +1068,9 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy, .lock:
+             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy, .lock, .bugReport:
             // Delegated execution's, `account.switch`, worktree `session.new`, `intake.tasks`,
-            // `swarm.options`, `swarm.why` and `lock.request` replies, which answer only requests the phone never
+            // `swarm.options`, `swarm.why`, `lock.request` and `bugReport.*` replies, which answer only requests the phone never
             // sends (`delegate.*`, `recipe.*`, `account.switch`, `session.new` with a worktree,
             // `swarm.options`, `swarm.why`, `intake.tasks`: the phone reads the same tasks through
             // `intake.review`), and go only to the

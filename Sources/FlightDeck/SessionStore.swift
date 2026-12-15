@@ -439,6 +439,11 @@ final class SessionStore: ObservableObject {
     /// like `swarmLaunchRequest`: a picker left open across a relaunch has no tab to move.
     @Published var accountPickRequest: AccountPickRequest?
 
+    /// The bug reports agents drafted, and the sheet a person sends one from. A `let` beside the
+    /// requests above, not `@Published`: its own views observe it. Connected to a file and a
+    /// server by the app only (`FlightDeckApp.makeStore`).
+    let bugReports = BugReportDesk()
+
     /// The sheet that says an account's folder is signed in as someone else and offers the
     /// fixes (`AccountGuardRequest`). Set when a launch or a resume is refused for that reason,
     /// cleared by the sheet. Transient, like the two above.

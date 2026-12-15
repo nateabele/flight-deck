@@ -1,0 +1,131 @@
+import SwiftUI
+
+/// The line above the sidebar's New Session button that offers an agent's draft. Part of the
+/// sidebar rather than an alert or a floating panel: it covers nothing, takes no focus, and waits.
+struct BugReportNotice: View {
+    let kind: BugReportDraft.Kind
+    let title: String
+    /// How many drafts wait, this one among them.
+    let count: Int
+    let onReview: () -> Void
+    let onDecline: () -> Void
+    let onNever: () -> Void
+
+    /// Not "Don't ask again", which can be read as "send without asking".
+    static let never = "Don't let agents suggest reports"
+
+    static func lead(_ kind: BugReportDraft.Kind) -> String {
+        switch kind {
+        case .bug: "Something went wrong in Flight Deck"
+        case .struggle: "Flight Deck may be giving you trouble"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "ladybug").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(Self.lead(kind))
+                    .font(.callout.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                // Up here, not beside the buttons: in the narrowest sidebar it cut both their titles short.
+                if count > 1 {
+                    Spacer(minLength: 0)
+                    Text("1 of \(count)").font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            Text(title)
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(2)
+                .accessibilityIdentifier("bug-report-notice-title")
+            Text(BugReportSheet.question(aboutThis: true))
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("bug-report-notice-question")
+            HStack(spacing: 8) {
+                // The ellipsis, because this sends nothing: it opens the sheet, whose Send does.
+                Button("Send…", action: onReview)
+                    .help("Opens the report so you can read it first. Nothing is sent yet.")
+                    .fixedSize()
+                    .accessibilityIdentifier("bug-report-notice-review")
+                Button("Don't send", action: onDecline)
+                    .fixedSize()
+                    .accessibilityIdentifier("bug-report-notice-decline")
+                Spacer(minLength: 0)
+                Menu {
+                    Button(Self.never, action: onNever)
+                        .accessibilityIdentifier("bug-report-notice-never")
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("bug-report-notice-more")
+            }
+            .controlSize(.small)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bug-report-notice")
+    }
+}
+
+/// Puts the notice above `content` when there is a draft to offer. Observes the desk itself, so the
+/// sidebar's own body does not run again for it.
+struct BugReportNoticeSlot: ViewModifier {
+    @ObservedObject var desk: BugReportDesk
+    /// A tab's title, for the sheet to name the conversation by.
+    let title: (UUID) -> String?
+    /// Read here as well as in the desk, so turning it off in Settings takes the notice away at once.
+    @AppStorage(BugReportPreference.agentDraftsKey) private var isOn = true
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            if isOn, let record = desk.waiting {
+                BugReportNotice(kind: record.kind, title: record.text?.title ?? "", count: desk.waitingCount,
+                                onReview: { desk.review(record, conversation: record.session.flatMap(title)) },
+                                onDecline: { desk.decline(record.id) },
+                                onNever: { desk.stopAgentDrafts() })
+                    .padding([.horizontal, .top], 8)
+            }
+            content
+        }
+    }
+}
+
+/// Presents the desk's sheet over the window.
+struct BugReportPresenter: ViewModifier {
+    @ObservedObject var desk: BugReportDesk
+    let onDismiss: () -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $desk.sheet, onDismiss: onDismiss) { BugReportSheet(model: $0) }
+    }
+}
+
+/// Help ▸ Report a Problem…. Reads no state, as every `Commands` here must (`FlightDeckCommands`),
+/// and is never disabled: it works with no tab open and no agent running, which is when a person
+/// may need it most.
+struct BugReportCommands: Commands {
+    let store: SessionStore
+
+    var body: some Commands {
+        CommandGroup(after: .help) {
+            Button("Report a Problem…") {
+                // The sheet belongs to the main window, and Settings may be in front of it.
+                SessionWindow.main?.makeKeyAndOrderFront(nil)
+                store.reportProblemFromHelp()
+            }
+        }
+    }
+}
+
+extension SessionStore {
+    func reportProblemFromHelp() {
+        bugReports.reportFromHelp(about: selectedSessionID, conversation: selectedSessionID.flatMap { title(of: $0) })
+    }
+}
