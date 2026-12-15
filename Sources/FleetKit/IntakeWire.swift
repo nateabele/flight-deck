@@ -96,6 +96,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         case "unstaffed": "Unstaffed"
         case "waiting": "Waiting on gate"
         case "paused": "Paused"
+        case "landing": "Landing"
         case "completed": "Completed"
         default: nil
         }
