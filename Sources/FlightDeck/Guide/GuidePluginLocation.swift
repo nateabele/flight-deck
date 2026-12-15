@@ -44,6 +44,22 @@ enum GuidePluginLocation {
             .appendingPathComponent("guide-plugin-\(ClaudePluginLocation.buildTag)", isDirectory: true)
     }
 
+    /// Brings an owned copy that is already there up to date at app startup, and says whether the
+    /// pack changed since the last run. A guided claude tab adopted from that run still has the old
+    /// pack loaded, and `SessionStore.armPluginReload` has it reload the copy refreshed here.
+    ///
+    /// With no copy no tab was ever guided, so none is made and nothing is reported. The fingerprint
+    /// is recorded all the same, or the run after the first guided tab would look like a change. After
+    /// a failed copy it is not, so the next launch tries again.
+    static func refreshAtStartup(source: URL?, destination: URL = materializedDirectory, defaults: UserDefaults) -> Bool {
+        guard let source else { return false }
+        let hasCopy = FileManager.default.fileExists(atPath: destination.path)
+        if hasCopy, !ClaudePluginLocation.refreshMaterialized(from: source, to: destination) { return false }
+        let changed = PluginReload.pluginChanged(
+            current: PluginReload.fingerprint(of: source), defaults: defaults, key: PluginReload.guidePackDefaultsKey())
+        return hasCopy && changed
+    }
+
     /// The owned copy, brought up to date. A failed copy falls back to the bundle: a broken
     /// signature is recoverable, a guided tab with no gate hooks is not.
     static func current(bundle: Bundle) -> URL? {

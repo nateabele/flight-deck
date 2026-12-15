@@ -120,7 +120,7 @@ public struct GuideContext: Equatable, Sendable {
 
     public static func current(environment: [String: String], cwd: URL) -> GuideContext {
         GuideContext(
-            guided: isGuided(environment: environment),
+            guided: isGuided(environment: environment) && !GuideOffMarker.isOff(environment: environment, cwd: cwd),
             explainMore: environment["FD_GUIDE_EXPLAIN"] == "more",
             isWorker: isWorker(environment: environment),
             project: GuideProject.locate(from: cwd, ceiling: GuideProject.ceiling(environment: environment, cwd: cwd)))

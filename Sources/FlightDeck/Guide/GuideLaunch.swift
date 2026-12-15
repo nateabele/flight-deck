@@ -1,5 +1,6 @@
 import Foundation
 import GuideKit
+import HostKit
 
 /// What a tab in a guided project is launched with: the variables every guide hook and skill
 /// checks before it does anything, and the `fd-guide` command itself.
@@ -10,6 +11,9 @@ enum GuideLaunch {
     static let guidedKey = "FD_GUIDED", explainKey = "FD_GUIDE_EXPLAIN", binKey = "FLIGHTDECK_GUIDE_BIN", roleKey = "FD_GUIDE_ROLE"
     static let rootKey = GuideProject.rootKey
 
+    /// The project's `GuideOffMarker`, which the app writes when guided mode is switched off under the tab.
+    static let offMarkerKey = GuideOffMarker.key
+
     /// Used twice: as the tab's own environment, and as a codex thread's (`CodexAdapter.guideEnvironment`).
     /// Empty for a project that is not guided, so a developer tab's environment is byte-identical to today's.
     ///
@@ -18,7 +22,8 @@ enum GuideLaunch {
     ///
     /// `root` is the project's folder, where the search for `.guide/` stops. Without it a brief in a
     /// folder above, the home folder say, would govern every project below that folder.
-    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?, root: String? = nil) -> [String: String] {
+    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?, root: String? = nil,
+                            offMarker: URL? = nil) -> [String: String] {
         guard guided else { return [:] }
         var environment = [
             guidedKey: "1",
@@ -27,6 +32,7 @@ enum GuideLaunch {
         ]
         if let guideBinary { environment[binKey] = guideBinary.path }
         if let root { environment[rootKey] = root }
+        if let offMarker { environment[offMarkerKey] = offMarker.path }
         return environment
     }
 
@@ -129,8 +135,7 @@ enum GuideLaunch {
         guard let text = orientation(guidePack: guidePack, worker: environment[roleKey] == "worker") else { return nil }
         guard let binary = environment[binKey] else { return text }
         let variables = environment.filter { $0.key != binKey }.sorted { $0.key < $1.key }
-            // Only the folder can hold a space. The rest stay bare, which reads better to the agent.
-            .map { "\($0.key)=\($0.key == rootKey ? ClaudeSession.shellQuoted($0.value) : $0.value)" }.joined(separator: " ")
+            .map { "\($0.key)=\(ShellQuote.word($0.value))" }.joined(separator: " ")
         return """
         \(text)
 

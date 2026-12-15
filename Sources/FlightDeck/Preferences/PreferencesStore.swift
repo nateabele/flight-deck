@@ -647,9 +647,9 @@ final class PreferencesStore: ObservableObject {
         }
     }
 
-    /// Whether the first-run question has been answered.
+    /// Whether the first-run question has been answered. A mode chosen in Settings answers it too.
     var firstRunAnswered: Bool {
-        get { preferences.guide?.firstRunAnswered ?? false }
+        get { preferences.guide?.firstRunAnswered == true || preferences.guide?.mode != nil }
         set {
             var guide = preferences.guide ?? GuidePreferences()
             guide.firstRunAnswered = newValue
@@ -657,9 +657,16 @@ final class PreferencesStore: ObservableObject {
         }
     }
 
+    /// Whether the question was put to the person and never answered. Only a stored false says so:
+    /// nothing stored is a user from before the question, who is not asked.
+    var firstRunPending: Bool { preferences.guide?.firstRunAnswered == false && !firstRunAnswered }
+
     /// A project's own choice wins over the global mode, in either direction.
-    func isGuided(project: String) -> Bool {
-        projectSettings(project).guided ?? (guideMode != .developer)
+    func isGuided(project: String) -> Bool { Self.isGuided(project: project, in: preferences) }
+
+    /// Takes the preferences so a change can be compared with what it replaces.
+    static func isGuided(project: String, in preferences: Preferences) -> Bool {
+        preferences.projectSettings[key(project)]?.guided ?? ((preferences.guide?.mode ?? .developer) != .developer)
     }
 
     /// The "A little" answer asks for more explanation, but only in a project that is guided.

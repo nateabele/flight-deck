@@ -104,7 +104,8 @@ enum GuideMode: String, Codable, CaseIterable {
 /// is: a blob written before this type has no `"guide"` key, and must go on decoding.
 struct GuidePreferences: Codable, Equatable {
     var mode: GuideMode?
-    /// Whether the first-run question has been put to the user, so it is asked once.
+    /// True once the first-run question is answered, false while it was asked and not answered, and
+    /// nil for a user it was never put to (`PreferencesStore.firstRunPending`).
     var firstRunAnswered: Bool?
 
     init(mode: GuideMode? = nil, firstRunAnswered: Bool? = nil) {

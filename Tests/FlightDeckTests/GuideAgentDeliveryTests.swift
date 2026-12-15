@@ -1,3 +1,4 @@
+import GuideKit
 import IntakeKit
 import XCTest
 @testable import FlightDeck
@@ -107,10 +108,12 @@ final class GuideAgentDeliveryTests: XCTestCase {
     func testAGuidedOpenCodeSessionIsToldACommandThatCarriesItsOwnVariables() async throws {
         let binary = temp.appendingPathComponent("it's a tool/fd-guide")
         try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\necho \"$FD_GUIDED $FD_GUIDE_ROLE $FD_GUIDE_EXPLAIN $FD_GUIDE_ROOT $*\"\n".utf8).write(to: binary)
+        try Data("#!/bin/sh\necho \"$FD_GUIDED $FD_GUIDE_ROLE $FD_GUIDE_EXPLAIN $FD_GUIDE_ROOT $FD_GUIDE_OFF $*\"\n".utf8).write(to: binary)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         let store = makeStore()
         store.guideBinary = { binary }
+        let off = GuideOffMarker(folder: temp.appendingPathComponent("it's a state/guide-off"))
+        store.guideOff = off
         useScriptedServer(store)
 
         _ = try await store.createSession(agent: .opencode, in: project("guided")).get()
@@ -128,7 +131,9 @@ final class GuideAgentDeliveryTests: XCTestCase {
         process.standardOutput = out
         try process.run()
         process.waitUntilExit()
-        XCTAssertEqual(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "1 guide normal \(project("guided")) brief status\n", "the folder has spaces in its name")
+        XCTAssertEqual(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self),
+                       "1 guide normal \(project("guided")) \(off.file(for: project("guided")).path) brief status\n",
+                       "both paths have spaces in them")
 
         _ = try await store.createSession(agent: .opencode, in: project("plain")).get()
         XCTAssertEqual(injected().count, 1, "a developer's session on the same server is sent nothing")
