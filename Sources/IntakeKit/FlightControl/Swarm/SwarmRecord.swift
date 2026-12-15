@@ -44,6 +44,30 @@ extension SwarmLane: Codable {
     }
 }
 
+/// Why a swarm that could otherwise work starts nothing for now. It claims nothing, does not finish or
+/// park, and its tasks are not Unstaffed. Agents that are at work go on.
+public struct SwarmHold: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        /// Its worktree is being made.
+        case preparing
+        case landing
+
+        /// One that a newer build wrote reads as `preparing`: that checks the worktree, then lets go.
+        public init(from decoder: Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .preparing
+        }
+    }
+    public var kind: Kind
+    /// As a person reads it: "making its worktree", "landing wave 2".
+    public var reason: String
+    public init(kind: Kind, reason: String) { self.kind = kind; self.reason = reason }
+
+    public static let preparing = SwarmHold(kind: .preparing, reason: "making its worktree")
+    /// Set by the swarm itself when only landing is left. It lifts this one itself too, when there is
+    /// work again or nothing left to land; any other landing hold is the landing's own.
+    public static let lastWave = SwarmHold(kind: .landing, reason: "landing its last wave")
+}
+
 /// A swarm's identity: at most one live swarm per key. `intake` is nil for an all-ready swarm.
 public struct SwarmKey: Hashable, Sendable {
     public let project: String
@@ -195,6 +219,9 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// When the agent's tab was opened; nil once the agent is reused, so an agent that has it is on
     /// its first launch.
     public var freshSince: Date? = nil
+    /// The conversations it has had in a branch lane, so that one opened again later goes back there. Nil
+    /// for an agent of the main checkout.
+    public var conversations: [UUID]? = nil
 
     /// A blocked agent may wait for days; the swarm goes on without its slot meanwhile.
     public var fillsSlot: Bool { state == .starting || (state == .working && waitsOnPerson != true) }
@@ -293,8 +320,19 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// `cap` was left on auto (`SwarmAutoCap`): it holds the resolved number, which the controller
     /// reads as any other, and a release that widens the swarm raises it. A cap set by hand is not.
     public var autoCap: Bool = false
-    /// Where this swarm's agents work. Phase 1 always writes `.main`.
+    /// Where this swarm's agents work. Chosen at launch, and never changed.
     public var lane: SwarmLane = .main
+    /// A branch lane's number, from 1 (`LaneRef.index`).
+    public var laneIndex: Int? = nil
+    /// Why a swarm that started beside another one shares the main checkout with it.
+    public var laneNote: String? = nil
+    /// False until the lane's worktree was made, and again once the lane was removed. In between agents may
+    /// have worked on its branch, so it is kept, also when somebody deletes its folder. Read it through
+    /// `isLaneMade`: an older build keeps `lane` and drops this, and a lane it saved must not read as removed.
+    public var laneMade: Bool? = nil
+    /// The run of the lane's setup command (`GateRunner`), which goes on while the app restarts.
+    public var setupRun: UUID? = nil
+    public var hold: SwarmHold? = nil
     /// The titles of the tasks or gates this swarm's intake is parked behind (the reconciler's
     /// `ReconcilePlanner` writes titles, not ids); empty when it waits on nothing.
     public var waitingOn: [String] = []
@@ -310,6 +348,19 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var launchRetry: LaunchRetry? = nil
     public var intake: UUID? { filter.intakeID }
     public var key: SwarmKey { SwarmKey(project: project, intake: intake) }
+    /// Its branch and worktree; nil in the main checkout.
+    public var laneRef: LaneRef? {
+        guard case .branch(let name, let worktree) = lane else { return nil }
+        return LaneRef(branch: name, worktree: worktree, index: laneIndex ?? 1)
+    }
+    /// The folder its agents work in.
+    public var checkout: String { laneRef?.worktree ?? project }
+    /// The lane was made and not removed.
+    public var isLaneMade: Bool { laneRef != nil && laneMade != false }
+    /// Its branch may have work that is only there: it is at work, or was never removed.
+    public var keepsLane: Bool { laneRef != nil && (state != .stopped || isLaneMade) }
+    /// Its worktree is there to work in, as far as the swarm knows.
+    public var hasWorktree: Bool { isLaneMade && hold?.kind != .preparing }
     /// The tasks on hold.
     public var held: Set<String> { Set(returns.filter { $0.value.isHeld }.keys) }
 
@@ -341,6 +392,11 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         ranking = try c.decodeIfPresent([String].self, forKey: .ranking) ?? []
         autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
         lane = try c.decodeIfPresent(SwarmLane.self, forKey: .lane) ?? .main
+        laneIndex = try c.decodeIfPresent(Int.self, forKey: .laneIndex)
+        laneNote = try c.decodeIfPresent(String.self, forKey: .laneNote)
+        laneMade = try c.decodeIfPresent(Bool.self, forKey: .laneMade)
+        setupRun = try c.decodeIfPresent(UUID.self, forKey: .setupRun)
+        hold = try c.decodeIfPresent(SwarmHold.self, forKey: .hold)
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
         claimFailures = try c.decodeIfPresent([String: ClaimFailure].self, forKey: .claimFailures) ?? [:]
         returns = try c.decodeIfPresent([String: TaskReturns].self, forKey: .returns) ?? [:]
@@ -400,6 +456,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case park, wake, adopt
         /// A silent or ended agent's task went back to open; its tab stays.
         case reclaim
+        /// The swarm's branch and worktree: made, kept or removed.
+        case lane
     }
     public var at: Date
     public var kind: Kind

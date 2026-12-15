@@ -154,7 +154,12 @@ final class LaneVisibility {
     /// A finished lane's folder is gone. Its branch may still be there, with work that main does not have,
     /// and it is removed only once main has everything.
     private func closingTip(of lane: String, checkout: String, project: String) async -> String? {
-        if FileManager.default.fileExists(atPath: checkout) { return await git.tip("HEAD", in: checkout) }
+        if FileManager.default.fileExists(atPath: checkout) {
+            // An agent that went to another branch closed the task there. The lane's branch does not have that
+            // code, and its tip would say that it does. Read again once the worktree is back.
+            if lane != LockHolder.mainLane, await git.branch(of: checkout) != lane { return nil }
+            return await git.tip("HEAD", in: checkout)
+        }
         guard let branches = await branchGit.tips(in: project) else { return nil }
         if let tip = branches["refs/heads/" + lane] { return tip }
         return await git.tip("HEAD", in: project)

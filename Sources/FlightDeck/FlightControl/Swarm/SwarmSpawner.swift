@@ -122,7 +122,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
                 guard let store else { return .failure(.agentFailed(agent: agent.displayName, why: "the app is shutting down")) }
                 // `selecting: false`: a swarm spawn must never move the desk's selection.
                 // Before the tab, so that the agent's first edit finds the project's checkout read.
-                store.lockService.prepare(project: dir)
+                store.lockService.prepare(project: dir, root: lane?.worktree)
                 return await store.createSession(agent: agent, in: dir, account: account, selecting: false,
                                                  overrides: overrides, swarmAgent: true, lane: lane)
             },

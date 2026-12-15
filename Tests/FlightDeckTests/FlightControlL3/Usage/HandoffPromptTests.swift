@@ -135,4 +135,11 @@ final class HandoffPromptTests: XCTestCase {
         reader.byPool["claude-default"] = [AccountHeadroom(account: UsageRefs.work, worstUtilization: 1, state: .overHard, resetsAt: nil)]
         XCTAssertNil(planner(reader).request(for: snapshot(lease: AccountLease(pool: "claude-default", account: UsageRefs.work), task: nil)))
     }
+
+    /// The agent before it was told, and the new one knows nothing of that.
+    func testTheNewAgentIsToldOfTheSharedStack() {
+        let rule = "Before you use the web stack, run `flightdeck lock add stack:web`, and release it when you are done."
+        XCTAssertTrue(HandoffPrompt.render(request(transcript: nil, files: []), stack: "web").contains(rule))
+        XCTAssertFalse(HandoffPrompt.render(request(transcript: nil, files: [])).contains("stack"))
+    }
 }

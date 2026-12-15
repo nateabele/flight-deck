@@ -205,4 +205,40 @@ final class ReconcilePlannerTests: XCTestCase {
         busy.working = ["a1": "ann"]
         XCTAssertEqual(plan(afterP1, [busy], hidden: [s: onP1]).why["a1"], .running(agent: "ann"))
     }
+
+    func testAHeldSwarmsReadyWorkSaysWhyAndIsNotUnstaffed() {
+        var held = swarm(.running)
+        held.hold = "landing wave 2"
+        let p = plan(graph([bead("a1")]), [held])
+        XCTAssertEqual(p.why["a1"], .waiting("landing wave 2"))
+        XCTAssertEqual(p.unstaffed[a], [])
+        XCTAssertEqual(p.actions, [])
+        held.state = .paused
+        held.banner = "Its worktree could not be made: the disk is full"
+        XCTAssertEqual(plan(graph([bead("a1")]), [held]).why["a1"], .swarmPaused(byHand: false, banner: held.banner), "what a person can act on comes first")
+    }
+
+    /// Only a live lane is brought up to date with main, so one that waits for nothing else must be live.
+    func testALaneThatOnlyWaitsForCodeIsStartedAndWoken() {
+        let g = graph([bead("a1"), bead("m1", "closed", title: "Login")], [("a1", "m1")])
+        let hidden = [s: ["a1": HiddenCode(prerequisite: "m1")]]
+        for cause in [SwarmStopCause.finished, nil] {
+            var stopped = swarm(.stopped, cause: cause)
+            XCTAssertEqual(plan(g, [stopped], hidden: hidden).actions, [], "in main the code comes by itself")
+            stopped.keepsLane = true
+            let p = plan(g, [stopped], hidden: hidden)
+            XCTAssertEqual(p.actions, [.launch(intake: a, members: ["a1"])])
+            XCTAssertEqual(p.why["a1"], .waitingForCode(id: "m1", title: "Login"))
+        }
+        for cause in [SwarmStopCause.byHand, .turnedOff] {
+            var stopped = swarm(.stopped, cause: cause)
+            stopped.keepsLane = true
+            XCTAssertEqual(plan(g, [stopped], hidden: hidden).actions, [])
+        }
+        var parked = swarm(.idle)
+        parked.keepsLane = true
+        XCTAssertTrue(plan(g, [parked], hidden: hidden).actions.contains(.wake(swarm: s)))
+        let gated = graph([bead("a1"), bead("m1", "closed"), bead("g1", "deferred")], [("a1", "m1"), ("a1", "g1")])
+        XCTAssertFalse(plan(gated, [parked], hidden: hidden).actions.contains(.wake(swarm: s)), "something else holds it too")
+    }
 }

@@ -196,4 +196,69 @@ final class SwarmRecordTests: XCTestCase {
             XCTAssertEqual(try dec().decode(SwarmLogEntry.self, from: enc().encode(entry)).kind, kind)
         }
     }
+
+    // MARK: A branch lane
+
+    private func laneRecord() -> SwarmRecord {
+        var record = SwarmRecord(id: UUID(), project: "/p", cap: 1, poolCaps: [:], filter: .intake(id: UUID(), tasks: ["t"]),
+                                 state: .running, agents: [], createdAt: at)
+        record.lane = .branch(name: "fc/history-1a2b3c4d", worktree: "/p.fc/history-1a2b3c4d")
+        record.laneIndex = 2
+        return record
+    }
+
+    func testWhatALaneNeedsRoundTrips() throws {
+        var record = laneRecord()
+        record.laneNote = "separate branches are not set up for this project"
+        record.laneMade = true
+        record.setupRun = UUID()
+        record.hold = SwarmHold(kind: .landing, reason: "landing wave 2")
+        var agent = SwarmAgentRecord(session: UUID(), agentName: "BlueLake", block: block(), lease: nil, task: "t", state: .working, stateSince: at)
+        agent.conversations = [UUID(), UUID()]
+        record.agents = [agent]
+        let back = try JSONDecoder().decode(SwarmRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(back, record)
+        XCTAssertEqual(back.laneRef, LaneRef(branch: "fc/history-1a2b3c4d", worktree: "/p.fc/history-1a2b3c4d", index: 2))
+        XCTAssertEqual(back.checkout, "/p.fc/history-1a2b3c4d")
+    }
+
+    /// A swarm in the main checkout is saved exactly as before lanes.
+    func testASwarmInTheMainCheckoutSavesNothingNew() throws {
+        var record = laneRecord()
+        record.lane = .main
+        record.laneIndex = nil
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["id", "project", "cap", "poolCaps", "filter", "state", "agents", "createdAt", "waiting", "unroutable",
+                                        "spawnFailures", "ranking", "autoCap", "lane", "waitingOn", "claimFailures", "returns"])
+        XCTAssertNil(record.laneRef)
+        XCTAssertEqual(record.checkout, "/p")
+    }
+
+    /// One hold that this build does not know must not lose the file with every swarm in it.
+    func testAHoldFromANewerBuildReadsAsPreparing() throws {
+        var record = laneRecord()
+        record.hold = SwarmHold(kind: .landing, reason: "waiting for a helper")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        json["hold"] = ["kind": "helping", "reason": "waiting for a helper"]
+        let back = try JSONDecoder().decode(SwarmRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(back.hold, SwarmHold(kind: .preparing, reason: "waiting for a helper"))
+    }
+
+    func testAStoppedLaneIsKeptUntilItIsRemoved() {
+        var record = laneRecord()
+        record.laneMade = false
+        XCTAssertTrue(record.keepsLane, "it is at work")
+        XCTAssertFalse(record.hasWorktree, "its worktree is not made yet")
+        record.laneMade = true
+        XCTAssertTrue(record.hasWorktree)
+        record.hold = .preparing
+        XCTAssertFalse(record.hasWorktree, "it is made again")
+        record.hold = nil
+        record.state = .stopped
+        XCTAssertTrue(record.keepsLane)
+        record.laneMade = false
+        XCTAssertFalse(record.keepsLane)
+        record.laneMade = nil
+        XCTAssertTrue(record.keepsLane, "an older build saved it, and knew nothing of removing lanes")
+    }
 }

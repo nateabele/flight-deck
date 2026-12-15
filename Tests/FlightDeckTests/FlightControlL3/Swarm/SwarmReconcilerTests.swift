@@ -290,6 +290,9 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .noSwarm("Flight Control turned off"))
 
         r.service.flightControlTurnedOn(project: r.project)
+        // Observe starts again, and tells each swarm what is in progress.
+        await r.service.applyProjections([SwarmService.key(r.project): FlywheelProjection(agents: [], reservations: [], depEdges: [],
+                                                                                          beadsByID: [:], lanesUnavailable: [])])
         r.rig.now += ReconcilerTiming.period
         await r.pass()
         XCTAssertNotNil(r.live(a))
@@ -757,5 +760,24 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(last.working, ["t1": "BlueLake"])
         XCTAssertEqual(last.starting, ["t2", "t3"])
         XCTAssertEqual(last.members, ["t1", "t2", "t3"])
+    }
+
+    /// Ready work that a hold keeps back is explained, for as long as the hold lasts, and ends with it.
+    func testAHoldIsNotUnstaffed() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1")
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        let swarm = try XCTUnwrap(r.live(a))
+        r.service.setHold(SwarmHold(kind: .landing, reason: "landing wave 1"), swarm: swarm.id)
+        r.ready(["a1"])
+        r.rig.now += HonestStateTiming.unstaffedAfter + 1
+        await r.pass()
+        XCTAssertEqual(r.rig.backend.claims.count, 0)
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .waiting("landing wave 1"))
+        XCTAssertNil(r.reconciler.view(intake: a.id)?.unstaffedSince)
+        r.service.setHold(nil, swarm: swarm.id)
+        await r.settle()
+        XCTAssertEqual(r.rig.backend.claims.map(\.task), ["a1"])
     }
 }

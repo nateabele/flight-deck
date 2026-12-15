@@ -17,14 +17,16 @@ public struct LaneSettings: Codable, Equatable, Sendable {
     public var failurePattern: String?
     public var stack: LaneStack
     public var stackName: String?
+    /// The branch that lanes are cut from and land on. Nil: it is worked out (`LandingGit.mainBranch`).
+    public var main: String?
 
     public init(copy: [String] = [], setup: String? = nil, gate: String = "", failurePattern: String? = nil,
-                stack: LaneStack = .shared, stackName: String? = nil) {
+                stack: LaneStack = .shared, stackName: String? = nil, main: String? = nil) {
         self.copy = copy; self.setup = setup; self.gate = gate
-        self.failurePattern = failurePattern; self.stack = stack; self.stackName = stackName
+        self.failurePattern = failurePattern; self.stack = stack; self.stackName = stackName; self.main = main
     }
 
-    private enum CodingKeys: String, CodingKey { case copy, setup, gate, failurePattern, stack, stackName }
+    private enum CodingKeys: String, CodingKey { case copy, setup, gate, failurePattern, stack, stackName, main }
 
     /// Hand-written so a hand-edited file missing a key still loads; the `v` key is ignored.
     public init(from decoder: Decoder) throws {
@@ -35,6 +37,7 @@ public struct LaneSettings: Codable, Equatable, Sendable {
         failurePattern = try c.decodeIfPresent(String.self, forKey: .failurePattern)
         stack = try c.decodeIfPresent(LaneStack.self, forKey: .stack) ?? .shared
         stackName = try c.decodeIfPresent(String.self, forKey: .stackName)
+        main = try c.decodeIfPresent(String.self, forKey: .main)
     }
 
     /// SHA-256 of `setup` and `gate`: the two strings that run as shell commands. Length
@@ -77,9 +80,20 @@ public struct LaneSettings: Codable, Equatable, Sendable {
             && name.unicodeScalars.allSatisfy { ($0.value >= 0x61 && $0.value <= 0x7A) || ($0.value >= 0x30 && $0.value <= 0x39) || $0 == "-" }
     }
 
+    /// git's own rules for a branch name (`git check-ref-format --branch`): it goes into git's arguments, and
+    /// anybody who can change the repository can change it.
+    static func validBranch(_ name: String) -> Bool {
+        guard !name.isEmpty, name != "@", name != "HEAD", !name.hasPrefix("-"), !name.hasSuffix("."), !name.contains(".."), !name.contains("@{"),
+              !name.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F || "~^:?*[\\".unicodeScalars.contains($0) }) else { return false }
+        return name.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
+            !$0.isEmpty && !$0.hasPrefix(".") && !$0.hasSuffix(".lock")
+        }
+    }
+
     var problem: String? {
         if let bad = copy.lazy.compactMap(Self.copyProblem).first { return bad }
         if let name = stackName, !Self.validStackName(name) { return "stackName must be 1 to 32 of a-z, 0-9 and -" }
+        if let main, !Self.validBranch(main) { return "main is not a branch name" }
         return nil
     }
 }

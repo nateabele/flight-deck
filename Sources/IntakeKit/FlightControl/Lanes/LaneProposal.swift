@@ -49,7 +49,8 @@ extension LaneProposal {
 
     /// `files` is the checkout's tracked paths; `scripts` the text of those under `scripts/`. The gate is a guess the user confirms; `""`
     /// when nothing matches, so the project reads as not set up rather than running a guess.
-    public static func propose(ignored: [Ignored], files: Set<String>, scripts: [String]) -> LaneSettings {
+    /// `main` is the branch that the main checkout is on: whoever sets lanes up is working there.
+    public static func propose(ignored: [Ignored], files: Set<String>, scripts: [String], main: String? = nil) -> LaneSettings {
         let copy = ignored.filter { copyable($0, scripts: scripts) }.map(\.path).sorted()
         let gate: String
         if files.contains("scripts/test-unit.sh") { gate = "scripts/test-unit.sh" }
@@ -59,6 +60,6 @@ extension LaneProposal {
         else if files.contains("Cargo.toml") { gate = "cargo test" }
         else if files.contains("package.json") { gate = "npm test" }
         else { gate = "" }
-        return LaneSettings(copy: copy, gate: gate)
+        return LaneSettings(copy: copy, gate: gate, main: main)
     }
 }

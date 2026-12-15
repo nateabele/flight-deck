@@ -147,7 +147,9 @@ final class FakeSwarmBackend: SwarmBackend {
         write(id)
         comments.append((id, text)); log.add("comment \(id)"); return true
     }
-    func dirtyPaths(project: URL) async -> [String] { dirty }
+    /// The checkouts `dirtyPaths` was asked about.
+    private(set) var dirtyAsked: [String] = []
+    func dirtyPaths(project: URL) async -> [String] { dirtyAsked.append(project.path); return dirty }
 }
 
 /// The spawner as a script. With nothing scripted, a creation succeeds as `Agent<n>`.
@@ -171,7 +173,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     /// The same, with time for the agent to do something: the prompt is typed before `deliver` returns.
     var duringDeliver: ((UUID) async -> Void)?
     /// Structs rather than tuples so tests can map them with key paths.
-    struct CreateCall { let task: String; let block: ExecutionBlock; let lease: AccountLease? }
+    struct CreateCall { let task: String; let block: ExecutionBlock; let lease: AccountLease?; let lane: LaneRef? }
     struct DeliverCall { let session: UUID; let prompt: String }
     private(set) var created: [CreateCall] = []
     private(set) var delivered: [DeliverCall] = []
@@ -187,7 +189,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     func name(_ id: UUID) -> String { names[id] ?? "?" }
 
     func createAgent(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async -> Result<SessionRef, SpawnError> {
-        created.append(CreateCall(task: task.id, block: block, lease: lease))
+        created.append(CreateCall(task: task.id, block: block, lease: lease, lane: task.lane))
         onCreateAttempt?()
         let result = createResults.isEmpty
             ? .success(SessionRef(id: UUID(), agentName: "Agent\(created.count)"))
@@ -233,6 +235,13 @@ final class FakeSwarmHost: SwarmHost {
     func isAgentWorking(_ id: UUID) -> Bool { existing.contains(id) && busy.contains(id) }
     var ended: Set<UUID> = []
     var unreachable: Set<UUID> = []
+    /// Tabs that ask whether to trust their folder.
+    var askTrust: Set<UUID> = []
+    /// Tabs of a lane that no swarm's record names, by worktree.
+    var laneTabs: [String: [UUID]] = [:]
+    func tabs(inLane worktree: String) -> [UUID] { laneTabs[worktree] ?? [] }
+    func knowsActivity(_ id: UUID) -> Bool { !statusless.contains(id) }
+    func waitsForFolderTrust(_ id: UUID) -> Bool { askTrust.contains(id) }
     private(set) var askedEnded: [UUID] = []
     func agentProcessEnded(_ id: UUID) -> Bool { askedEnded.append(id); return ended.contains(id) }
     func canReach(_ id: UUID) -> Bool { !unreachable.contains(id) }

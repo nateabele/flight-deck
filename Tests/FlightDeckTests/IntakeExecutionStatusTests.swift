@@ -83,6 +83,22 @@ final class IntakeExecutionStatusTests: XCTestCase {
         svc.syncExecution()
     }
 
+    /// Its last intake is archived, and Run Ready Tasks may still claim what waits for the lane's code.
+    func testAProjectThatKeepsALaneIsReadWithoutAnIntake() async throws {
+        let svc = service(GraphRunner(Self.list("closed", "open")))
+        try await beat(svc)
+        XCTAssertNil(svc.projectGraph(project.path), "nobody needs it")
+        svc.laneProjects = { [project] in [project!.path] }
+        try await beat(svc)
+        XCTAssertEqual(svc.projectGraph(project.path)?.beads["fd-2"]?.status, "open")
+        let watcher = svc.executionWatches.values.first?.watcher
+        try await beat(svc)
+        XCTAssertTrue(watcher != nil && svc.executionWatches.values.first?.watcher === watcher, "one watcher, not one per beat")
+        svc.laneProjects = { [] }
+        try await beat(svc)
+        XCTAssertNil(svc.projectGraph(project.path))
+    }
+
     private func execution(_ svc: IntakeService, _ id: UUID) -> IntakeDisplayStatus.Execution? {
         svc.displayStatus(svc.intake(id)!).execution
     }

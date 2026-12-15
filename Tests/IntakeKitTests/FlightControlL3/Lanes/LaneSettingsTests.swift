@@ -116,4 +116,29 @@ final class LaneSettingsTests: XCTestCase {
         let edited = LaneSettings(gate: "make test ")
         XCTAssertEqual(LaneReadiness.of(.loaded(edited), approved: approved), .needsApproval(edited))
     }
+
+    func testTheMainBranchIsSavedAndNeedsNoApproval() throws {
+        var settings = sample()
+        let digest = settings.commandDigest
+        settings.main = "release/2.x"
+        try store.save(settings, project: dir)
+        XCTAssertEqual(store.load(project: dir), .loaded(settings))
+        XCTAssertEqual(settings.commandDigest, digest, "a branch runs nothing")
+    }
+
+    /// The name goes into git's arguments.
+    func testABadMainBranchMakesTheFileInvalid() throws {
+        func load(_ name: String) throws -> LaneSettingsLoad {
+            let json = try JSONSerialization.data(withJSONObject: ["v": 1, "gate": "make test", "main": name])
+            try write(String(decoding: json, as: UTF8.self))
+            return store.load(project: dir)
+        }
+        for bad in ["", "-f", "a b", "a..b", "a~1", "a^", "a:b", "a?", "a*", "a[b", "a\\b", "/a", "a/", "a//b", ".a", "a/.b", "a.", "a.lock",
+                    "a.lock/b", "@", "a@{1}", "HEAD", "a\tb", "a\u{7f}b"] {
+            guard case .invalid = try load(bad) else { XCTFail("\(bad) must be invalid"); continue }
+        }
+        for good in ["main", "master", "release/2.x", "fc-lanes", "über", "a@b"] {
+            guard case .loaded = try load(good) else { XCTFail("\(good) must be valid"); continue }
+        }
+    }
 }

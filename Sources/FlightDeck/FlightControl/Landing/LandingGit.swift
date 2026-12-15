@@ -79,6 +79,84 @@ struct LandingGit: Sendable {
         }
     }
 
+    /// Which branch of a project is main: what lanes are cut from, compared with and landed on.
+    enum Main: Equatable {
+        case branch(String)
+        /// Why none is.
+        case missing(String)
+        case unknown
+    }
+
+    /// `name` is the project's own setting. A wrong one is an error, and no other branch takes its place: a
+    /// lane would land there. Without one: the branch that the remote calls its default, if it is here, then
+    /// `main`, then `master`, then what the main checkout is on.
+    func mainBranch(named name: String?, in checkout: String) async -> Main {
+        guard let branches = await branches(in: checkout) else { return .unknown }
+        if let name {
+            return branches.tips[name] == nil ? .missing("there is no branch \(name), which the project's settings name as main") : .branch(name)
+        }
+        for case let usual? in [branches.remoteDefault, "main", "master", branches.current] where branches.tips[usual] != nil {
+            return .branch(usual)
+        }
+        return .missing("the main checkout is on no branch")
+    }
+
+    /// Local branches only. Nil when git could not say, which is not "none".
+    struct Branches: Equatable {
+        /// Branch → its commit.
+        var tips: [String: String] = [:]
+        /// The one checked out in the folder that was asked about.
+        var current: String?
+        /// What `origin/HEAD` names.
+        var remoteDefault: String?
+    }
+
+    func branches(in checkout: String) async -> Branches? {
+        guard let out = await git(["for-each-ref", "--format=%(HEAD)%(objectname) %(refname) %(symref)", "refs/heads", "refs/remotes/origin/HEAD"],
+                                  in: checkout), out.exitCode == 0 else { return nil }
+        var found = Branches()
+        for line in String(decoding: out.stdout, as: UTF8.self).split(separator: "\n") {
+            let parts = line.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3 else { continue }
+            if parts[1].hasPrefix("refs/heads/") {
+                let name = String(parts[1].dropFirst("refs/heads/".count))
+                found.tips[name] = parts[0]
+                if line.hasPrefix("*") { found.current = name }
+            } else if parts[2].hasPrefix("refs/remotes/origin/") {
+                found.remoteDefault = String(parts[2].dropFirst("refs/remotes/origin/".count))
+            }
+        }
+        return found
+    }
+
+    /// How a lane's worktree stands to its branch. Only what is committed on the branch ever lands.
+    enum Place: Equatable {
+        case clean
+        /// On the branch, with these files changed or new. Ignored files do not count.
+        case changed([String])
+        /// On this branch instead, or on none.
+        case elsewhere(String?)
+    }
+
+    /// Nil when git could not say.
+    func place(of worktree: String, on branch: String) async -> Place? {
+        // With its own flags: a user's `status.showUntrackedFiles=no` hides new files.
+        guard let out = await git(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=none",
+                                   "--no-renames"], in: worktree), out.exitCode == 0 else { return nil }
+        var head: String?, files: [String] = []
+        for record in out.stdout.split(separator: 0) {
+            let line = String(decoding: record, as: UTF8.self)
+            if line.hasPrefix("# branch.head ") { head = String(line.dropFirst("# branch.head ".count)) }
+            // How many fields come before the path: a changed file, an unmerged one, a new one.
+            guard let fields = ["1": 8, "u": 10, "?": 1][line.prefix(1)] else { continue }
+            let parts = line.split(separator: " ", maxSplits: fields, omittingEmptySubsequences: false)
+            if parts.count == fields + 1 { files.append(String(parts[fields])) }
+        }
+        guard let head else { return nil }
+        if head != branch { return .elsewhere(head == "(detached)" ? nil : head) }
+        return files.isEmpty ? .clean : .changed(files.sorted())
+    }
+
     /// Both names of a rename, without the task files.
     func changed(from: String, to: String, in checkout: String) async -> Set<String>? {
         guard let from = await tip(from, in: checkout), let to = await tip(to, in: checkout),

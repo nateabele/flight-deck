@@ -96,6 +96,27 @@ final class SwarmService: ObservableObject {
     /// after a live change does not write over it.
     private var blockEpoch: [UUID: Int] = [:]
 
+    /// Gives a swarm that starts beside another a branch of its own; nil (tests, fixtures): all of them work
+    /// in the main checkout. Wired by `SessionStore.useSwarmService`, with the next three.
+    var laneKeeper: LaneKeeper?
+    /// What the reconciler asks in each pass about code that a lane lacks.
+    var laneCode: LaneCode?
+    /// A branch is named after its intake.
+    var intakeTitle: (UUID) -> String? = { _ in nil }
+    /// Whether a task is closed, as the project's task graph has it; false when that is not known.
+    var isClosed: (_ task: String, _ project: String) -> Bool = { _, _ in false }
+    /// A lane's worktree is there (project, worktree): its agents' first edits must find it read.
+    var onWorktreeReady: (String, String) -> Void = { _, _ in }
+    /// Whether Flight Control is on for a project.
+    var isEnabled: (String) -> Bool = { _ in true }
+    /// Whether a lane has work that is not on main. The landing service sets it. Until then git is asked
+    /// whether main has the lane's commits.
+    var hasUnlandedWork: ((UUID) async -> Bool)?
+    /// Project key → what the reconciler's last pass found to be missing from its checkouts.
+    var code: [String: LaneCode.Reading] = [:]
+    /// Lanes that finished and are still to be removed.
+    var retiring: Set<UUID> = []
+
     let store: SwarmStore
     let backend: SwarmBackend
     let launcher: SwarmAgentLauncher
@@ -104,6 +125,7 @@ final class SwarmService: ObservableObject {
     private(set) weak var host: SwarmHost?
     let registry: RoutingCapabilityRegistry
     private let now: () -> Date
+    let startedAt: Date
     private(set) weak var clock: WatchClock?
 
     private(set) var records: [UUID: SwarmRecord] = [:]
@@ -140,12 +162,16 @@ final class SwarmService: ObservableObject {
          host: SwarmHost, registry: RoutingCapabilityRegistry, clock: WatchClock?, now: @escaping () -> Date = Date.init) {
         self.store = store; self.backend = backend; self.launcher = launcher; self.spawner = spawner
         self.host = host; self.registry = registry; self.clock = clock; self.now = now
-        let saved = store.restore()
+        startedAt = now()
+        var saved = store.restore()
+        Self.numberLanes(&saved)
         restored = Set(saved.map(\.id))
         for record in saved { records[record.id] = record }
         let stoppedDuplicates = stopOlderDuplicates()
         for record in records.values where record.state != .stopped { needsReconcile.insert(record.id) }
         if stoppedDuplicates { persist() }
+        // The app was quit between the end of a lane and its removal, or something was in the way then.
+        retiring = Set(saved.filter(Self.isRetirable).map(\.id))
         isContested = { [weak self] in self?.contest(for: $0) != nil }
         clock?.add(self) { [weak self] in self?.clockTick() }
     }
@@ -217,14 +243,16 @@ final class SwarmService: ObservableObject {
         guard dependencies != nil else { return nil }
         let key = Self.key(project)
         guard liveRecord(project: key, intake: filter.intakeID) == nil else { return nil }
-        let record = SwarmRecord(id: UUID(), project: key, cap: max(1, cap), poolCaps: poolCaps, filter: filter,
+        let replaced = allRecords.filter { Self.swarmKey($0) == SwarmKey(project: key, intake: filter.intakeID) }
+        var record = SwarmRecord(id: UUID(), project: key, cap: max(1, cap), poolCaps: poolCaps, filter: filter,
                                  state: .running, agents: [], createdAt: now(), autoCap: autoCap)
+        chooseLane(for: &record, replacing: replaced.last)
         guard let controller = makeController(record) else { return nil }
         // Kept in hand: their agents still holding claims are adopted before the first tick.
-        let replaced = allRecords.filter { Self.swarmKey($0) == record.key }
         for stopped in replaced {
             records[stopped.id] = nil
             controllers[stopped.id] = nil
+            retiring.remove(stopped.id)
         }
         records[record.id] = record
         controllers[record.id] = controller
@@ -276,7 +304,7 @@ final class SwarmService: ObservableObject {
                 working: working, starting: starting,
                 waiting: waiting,
                 unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first },
-                full: full)
+                full: full, hold: record.hold?.reason, keepsLane: record.keepsLane)
         }
     }
 
@@ -402,8 +430,15 @@ final class SwarmService: ObservableObject {
 
     /// Waits for every task this service started and every launch its controllers started.
     func settle() async {
-        while let next = work.values.first { await next.value }
-        for controller in controllers.values { await controller.settle() }
+        repeat {
+            while let next = work.values.first { await next.value }
+            for controller in controllers.values {
+                await controller.settle()
+                // Not in the controller's own `settle`, which is also waited for while the app runs: a
+                // setup command may take an hour.
+                while let task = controller.laneTask { await task.value; await controller.settle() }
+            }
+        } while !work.isEmpty || controllers.values.contains { $0.laneTask != nil }
     }
 
     // MARK: Hand-off (consumed by L3-U's HandoffDriver)
@@ -416,10 +451,11 @@ final class SwarmService: ObservableObject {
 
     private static func snapshots(_ record: SwarmRecord) -> [SwarmAgentSnapshot] {
         let url = URL(fileURLWithPath: record.project, isDirectory: true)
+        let lane = record.laneRef
         return record.agents.filter { $0.state == .working }.map { agent in
             SwarmAgentSnapshot(session: SessionRef(id: agent.session, agentName: agent.agentName), agentName: agent.agentName,
                                block: agent.block.block, lease: agent.lease?.lease,
-                               task: agent.task.map { TaskRef(id: $0, project: url) })
+                               task: agent.task.map { TaskRef(id: $0, project: url, lane: lane) })
         }
     }
 
@@ -463,6 +499,7 @@ final class SwarmService: ObservableObject {
         for controller in controllers.values where controller.record.state != .stopped {
             track { await controller.tick() }
         }
+        retireFinishedLanes()
         guard let onTick, !handoffPassRunning else { return }
         let agents = allAgentSnapshots()
         handoffPassRunning = true
@@ -522,13 +559,27 @@ final class SwarmService: ObservableObject {
                         mayRetry: { [weak self, id = record.id] in
                             guard let self else { return false }
                             return !(self.awaitingFirstPass && self.restored.contains(id))
-                        }),
+                        },
+                        hidden: { [weak self, id = record.id] in self?.waitsForCode($0, swarm: id) },
+                        hasUnlandedWork: { [weak self] in await self?.isUnlanded($0) ?? true },
+                        place: { [weak self] in await self?.laneKeeper?.place($0) },
+                        isAtWork: { [weak self] in self?.isAtWork($0) ?? true },
+                        closed: { [weak self] in await self?.laneCode?.noteClose($0, by: $1) },
+                        prepareLane: { [weak self] in await self?.prepareLane($0) ?? .failure(.init(why: "the app is shutting down")) },
+                        stopLane: { [weak self] in self?.laneKeeper?.stop($0) },
+                        stack: { [weak self] in self?.sharedStack(project: key) },
+                        publicPath: { [weak self] in self?.publicPath($0, project: key) ?? ($0 as NSString).lastPathComponent }),
             now: now)
         // A rebuild orphans the old controller, which may still have launches in flight; only
         // the controller the service currently owns may write the record.
         controller.onChange = { [weak self, weak controller] updated in
             guard let self, let controller, self.controllers[updated.id] === controller else { return }
+            let before = self.records[updated.id]
             self.records[updated.id] = updated
+            if before?.state != .stopped, Self.isRetirable(updated) {
+                self.retiring.insert(updated.id)
+                self.retireFinishedLanes()
+            }
             self.persist()
             self.publish()
         }
@@ -537,7 +588,7 @@ final class SwarmService: ObservableObject {
 
     /// The task cannot finish before it is filed: both run on the main actor, and this function
     /// does not suspend between creating it and storing it.
-    private func track(_ body: @escaping @MainActor () async -> Void) {
+    func track(_ body: @escaping @MainActor () async -> Void) {
         let id = UUID()
         work[id] = Task { [weak self] in
             await body()
@@ -566,6 +617,16 @@ final class SwarmService: ObservableObject {
         return !older.isEmpty
     }
 
+    /// The lane is gone, so its intake's next swarm chooses again.
+    func laneRemoved(_ id: UUID) {
+        guard records[id] != nil else { return }
+        records[id]?.laneMade = false
+        records[id]?.setupRun = nil
+        // It has nothing more to do, and has the record as it was.
+        controllers[id] = nil
+        persist(); publish()
+    }
+
     private func persist() { store.save(allRecords) }
 
     private func publish() {
@@ -586,6 +647,9 @@ private final class WeakSwarmHost: SwarmHost {
     func isAgentIdle(_ id: UUID) -> Bool { host?.isAgentIdle(id) ?? false }
     func isAgentWorking(_ id: UUID) -> Bool { host?.isAgentWorking(id) ?? false }
     func agentProcessEnded(_ id: UUID) -> Bool { host?.agentProcessEnded(id) ?? false }
+    func waitsForFolderTrust(_ id: UUID) -> Bool { host?.waitsForFolderTrust(id) ?? false }
+    func tabs(inLane worktree: String) -> [UUID] { host?.tabs(inLane: worktree) ?? [] }
+    func knowsActivity(_ id: UUID) -> Bool { host?.knowsActivity(id) ?? false }
     func canReach(_ id: UUID) -> Bool { host?.canReach(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
     func canTell(_ id: UUID) async -> Bool { await host?.canTell(id) ?? false }
@@ -783,8 +847,14 @@ extension SwarmService {
     func flightControlTurnedOn(project: String) {
         let held = records(forProject: project).filter { $0.state == .stopped && $0.stopCause == .turnedOff }
         guard !held.isEmpty else { return }
-        for record in held { records[record.id]?.stopCause = nil }
+        for record in held {
+            records[record.id]?.stopCause = nil
+            // It still has the cause, and would write it back at its next change.
+            controllers[record.id] = nil
+        }
         persist(); publish()
+        // The reconciler starts a swarm for ready work only. A lane may have nothing but commits to land.
+        for record in held where record.isLaneMade { startAgain(record.id) }
     }
 
     /// Spec §9 steps 1–2: stop every swarm in the project with cause `.turnedOff`, then return to
@@ -826,8 +896,13 @@ extension SwarmService {
                 for agent in stopped.agents where agent.state != .done && agent.state != .handedOff {
                     stopped.update(agent.session) { $0.state = .done; $0.stateSince = now() }
                 }
+                stopped.hold = nil
                 records[record.id] = stopped
+                laneKeeper?.stop(record)
                 store.append(SwarmLogEntry(at: now(), kind: .stop, detail: "Flight Control turned off"), swarm: record.id)
+                if let lane = record.laneRef, record.isLaneMade {
+                    store.append(SwarmLogEntry(at: now(), kind: .lane, detail: SwarmController.stays(lane)), swarm: record.id)
+                }
                 persist(); publish()
             }
         }

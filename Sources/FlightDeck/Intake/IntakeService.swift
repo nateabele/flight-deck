@@ -1554,6 +1554,9 @@ final class IntakeService: ObservableObject {
     @Published var executionReads: [UUID: ExecutionRead] = [:]
     /// One watcher per project that has a released intake, keyed by `projectKey`.
     var executionWatches: [String: ExecutionWatch] = [:]
+    /// Projects whose task graph a swarm needs although none of their intakes is watched: those that keep
+    /// a branch lane (`SwarmService.laneProjects`).
+    var laneProjects: () -> [String] = { [] }
     /// The execution reads' own beat on `watchClock`, which keys subscribers by object identity.
     let executionBeat = ExecutionBeat()
     /// The swarm's blocked tasks in a project, by task id (`SwarmService.blockers(project:)`),

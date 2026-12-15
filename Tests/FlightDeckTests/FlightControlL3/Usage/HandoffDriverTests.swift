@@ -84,8 +84,10 @@ final class HandoffDriverTests: XCTestCase {
         request.task.lane = lane
         planner.requests[oldID] = request
         host.activities[oldID] = .idle
+        host.stack = "web"
         await driver().evaluate([agent])
         XCTAssertEqual(spawner.calls.map(\.task.lane), [lane])
+        XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("flightdeck lock add stack:web") == true)
     }
 
     /// Spec §5 order, as ONE sequence: nothing touches the old agent before the new one exists.
