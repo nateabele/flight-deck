@@ -34,6 +34,15 @@ final class BriefConfirmTests: XCTestCase {
         return project
     }
 
+    /// A git worktree of `project` with its own copy of the brief, as git lays the two out on the disk.
+    private func worktree(_ name: String, of project: GuideProject) throws -> GuideProject {
+        let tree = try self.project(name), git = project.root.appendingPathComponent(".git/worktrees/feat")
+        try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+        try Data("../..\n".utf8).write(to: git.appendingPathComponent("commondir"))
+        try Data("gitdir: \(git.path)\n".utf8).write(to: tree.root.appendingPathComponent(".git"))
+        return tree
+    }
+
     private func write(_ brief: String, to project: GuideProject) throws { try Data(brief.utf8).write(to: project.briefURL) }
 
     private func wroteNothing(_ project: GuideProject) -> Bool {
@@ -280,7 +289,7 @@ final class BriefConfirmTests: XCTestCase {
 
     /// An agent working in a worktree with its own brief is gated by that one, so that is the one it confirms.
     func testATabsWorktreeWithItsOwnBriefBelongsToItsProject() throws {
-        let shop = try project("shop"), worktree = try project("elsewhere/shop-login")
+        let shop = try project("shop"), worktree = try worktree("elsewhere/shop-login", of: shop)
         let store = store(guided: [shop.root.path])
         let tab = store.newSession(in: shop.root, transcriptDirectory: worktree.root.path)
         store.newSession(in: shop.root)
@@ -524,7 +533,7 @@ final class BriefConfirmTests: XCTestCase {
 
     /// Leaving the worktree whose brief it asked about is neither closing the tab nor leaving guided mode.
     func testATabThatMovesOnKeepsItsCard() async throws {
-        let shop = try project("shop"), worktree = try project("elsewhere/shop-login")
+        let shop = try project("shop"), worktree = try worktree("elsewhere/shop-login", of: shop)
         let store = store(guided: [shop.root.path])
         let tab = store.newSession(in: shop.root, transcriptDirectory: worktree.root.path), other = store.newSession(in: shop.root)
         let (harness, _) = try await standUp(store)

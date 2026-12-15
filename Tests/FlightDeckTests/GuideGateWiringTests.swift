@@ -819,13 +819,13 @@ final class GuideGateWiringTests: XCTestCase {
 
     // MARK: Where the project ends
 
-    /// The bounds are the tab's own project folder, whatever folder its brief was found in.
+    /// The bounds are the tab's own project folder, whether or not a brief was found for it.
     func testTheProjectIsTheTabsOwnFolder() throws {
         let f = standUp(.grok)
         XCTAssertEqual(f.seams.workspace(of: f.tab), GuideWorkspace(root: project.path, directory: project.path))
         let inner = project.appendingPathComponent("src")
         let nested = f.store.newSession(in: inner, agent: .grok).id
-        XCTAssertEqual(f.seams.projectRoot(of: nested)?.path, project.path, "the brief is further up")
+        XCTAssertNil(f.seams.projectRoot(of: nested), "the brief further up is another project's")
         XCTAssertEqual(f.seams.workspace(of: nested)?.root, inner.path)
         XCTAssertNil(f.seams.workspace(of: UUID()))
     }
