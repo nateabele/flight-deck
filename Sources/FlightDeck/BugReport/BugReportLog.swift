@@ -48,30 +48,4 @@ struct BugReportUnifiedLog: BugReportLogReading {
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter.string(from: date)
     }
-
-    /// One line as the bundle holds it. `log` has already put `<private>` where the app marked a
-    /// value private; the names of files are masked here as well, because the lock messages are
-    /// made of them and whose files they are is not known.
-    static func entry(_ line: Data) -> [String: Any]? {
-        guard let raw = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let message = raw["eventMessage"] as? String else { return nil }
-        let category = raw["category"] as? String ?? ""
-        var text = message
-        // A phone prompt's token is its id, and the thread that ties a lost message's lines
-        // together. Under the name `token` the redactor would take it for a credential.
-        text = replace(#"\btoken=([0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27})"#, in: text, with: "message=$1")
-        // The app's own folders have spaces in them, which would cut their paths into pieces below.
-        text = text.replacingOccurrences(of: "/Application Support/Flight Deck", with: "/AppSupport/FlightDeck")
-            .replacingOccurrences(of: "Flight Deck.app/", with: "FlightDeck.app/")
-        text = replace(#"(?<![\w/<~:.-])(?!\d+/\d+\b)(?:[\w.@+-]+/)+[\w@+-][\w.@+-]*?(\.[A-Za-z]\w{0,7})?(?![\w/.-]*[\w/])"#, in: text, with: "<path>$1")
-        if category == "locks" { text = replace(#"(?<![\w/<>.-])[\w@+-][\w.@+-]*(\.[A-Za-z]\w{0,7})(?![\w/.-]*[\w/])"#, in: text, with: "<file>$1") }
-        let process = (raw["processImagePath"] as? String).map { ($0 as NSString).lastPathComponent } ?? ""
-        return ["t": raw["timestamp"] as? String ?? "", "cat": category, "level": raw["messageType"] as? String ?? "",
-                "pid": raw["processID"] as? Int ?? 0, "process": process,
-                "installed": (raw["processImagePath"] as? String)?.hasPrefix("/Applications/") ?? false,
-                "msg": BugReportShape.clipped(text, 4000)]
-    }
-
-    private static func replace(_ pattern: String, in text: String, with template: String) -> String {
-        text.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
-    }
 }

@@ -77,14 +77,6 @@ final class BugReportCollector: BugReportCollecting {
         return found
     }
 
-    /// Whether a folder's name is an ordinary lower-case word, by the list macOS ships. Names of
-    /// people and places are capitalised in it and so do not count.
-    nonisolated static func isOrdinary(_ name: String) -> Bool {
-        let name = name.lowercased()
-        return [name, name.hasSuffix("s") ? String(name.dropLast()) : name].contains(where: words.contains)
-    }
-    nonisolated private static let words = Set(((try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init))
-
     nonisolated static func prune(_ reports: URL, now: Date) { BugReportFolder.prune(reports, now: now) }
 
     func collect(_ draft: BugReportDraft) async throws -> BugReportBundle {
@@ -158,34 +150,28 @@ final class BugReportCollector: BugReportCollecting {
             if total > budget { throw BugReportError.tooLarge(bytes: total) }
         }
 
-        /// Redaction is the last thing done to a file. After it, lines are only removed.
+        /// Redaction is the last thing done to a file. After it, lines are only removed. The files go
+        /// side by side, since the time for it is one limit for all of them together.
         mutating func finish(_ redactor: BugReportRedactor) {
             for index in items.indices { items[index].name = BugReportFolder.entryName(items[index].name) }
-            // On every core: a conversation of 1.4 MB took 19 s on one. A `.jsonl` file is redacted
-            // line by line anyway, so its pieces can be too.
-            let pieces = items.enumerated().flatMap { index, item in
-                (item.name.hasSuffix(".jsonl") ? Self.pieces(item.data) : [item.data]).map { (index: index, name: item.name, data: $0) }
+            let deadline = Date() + BugReportRedactor.patience, whole = items, done = Redacted()
+            DispatchQueue.concurrentPerform(iterations: whole.count) { index in
+                done.set(index, redactor.redacted(whole[index].data, named: whole[index].name, until: deadline))
             }
-            var redacted = [Data](repeating: Data(), count: pieces.count)
-            redacted.withUnsafeMutableBufferPointer { out in
-                nonisolated(unsafe) let out = out
-                DispatchQueue.concurrentPerform(iterations: pieces.count) { out[$0] = redactor.file(pieces[$0].data, named: pieces[$0].name) }
+            for index in items.indices {
+                // A file with no result is one nothing looked at, so it does not go.
+                items[index].data = done.files[index]?.data ?? Data()
+                trimmed += [done.files[index]?.note].compactMap { $0 }
+                cut(index, to: items[index].limit)
             }
-            for index in items.indices { items[index].data = Data() }
-            for (piece, data) in zip(pieces, redacted) { items[piece.index].data.append(data) }
-            for index in items.indices { cut(index, to: items[index].limit) }
             items.removeAll { $0.data.isEmpty }
         }
 
-        /// Whole lines, about 32 KB at a time.
-        private static func pieces(_ data: Data) -> [Data] {
-            var out: [Data] = [], rest = data[...]
-            while !rest.isEmpty {
-                let end = rest.dropFirst(32_000).firstIndex(of: 0x0A).map { rest.index(after: $0) } ?? rest.endIndex
-                out.append(Data(rest[..<end]))
-                rest = rest[end...]
-            }
-            return out
+        private final class Redacted: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _files: [Int: (data: Data, note: String?)] = [:]
+            var files: [Int: (data: Data, note: String?)] { lock.withLock { _files } }
+            func set(_ index: Int, _ file: (data: Data, note: String?)) { lock.withLock { _files[index] = file } }
         }
 
         private static func newest(_ data: Data, _ limit: Int) -> Data {
@@ -218,12 +204,7 @@ final class BugReportCollector: BugReportCollecting {
             async let logged = log.read()
             // Without the labels nothing could be collected safely, so this one is not optional.
             guard let prepared = await Self.within(Self.patience, { () -> (BugReportSources, BugReportRedactor) in
-                let hosts = Self.hostLabels(places.state, live: snapshot.hostNames)
-                var who = identity
-                who.hosts = hosts
-                who.accounts = snapshot.accounts
-                who.projects = Self.projects(places.state, snapshot)
-                return (BugReportSources(places: places, snapshot: snapshot, draft: draft, hosts: hosts, now: now), BugReportRedactor(who))
+                (BugReportSources(places: places, snapshot: snapshot, draft: draft, now: now), BugReportRedactor(.gathered(identity, state: places.state, snapshot: snapshot)))
             }) else { throw BugReportError.nothingToCollect }
             let (sources, redactor) = prepared
 
@@ -255,11 +236,10 @@ final class BugReportCollector: BugReportCollecting {
             let (lines, notes) = await logged
             try Task.checkCancellation()
             contents.trimmed += notes
-            let entries = lines.compactMap(BugReportUnifiedLog.entry)
-            if entries.isEmpty { contents.leftOut.append("app-log.jsonl: the system log has no lines from Flight Deck.") } else {
-                contents.items.append(Item(name: "app-log.jsonl", why: "What Flight Deck wrote to the system log in the last hours. File names are masked.",
-                                           data: BugReportSources.lines(entries), isLog: true, limit: 6_000_000))
-            }
+            if let (item, note) = BugReportSources.log(lines) {
+                contents.items.append(item)
+                contents.trimmed += [note].compactMap { $0 }
+            } else { contents.leftOut.append("app-log.jsonl: the system log has no lines from Flight Deck.") }
             guard !contents.items.isEmpty else { throw BugReportError.nothingToCollect }
             contents.finish(redactor)
             return Gathered(contents: contents, sources: sources, redactor: redactor, at: now)
@@ -301,9 +281,11 @@ final class BugReportCollector: BugReportCollecting {
             try contents.fit(sizeLimit - min(200_000, sizeLimit / 4)) // kept for report.json
             let title = gathered.redactor.text(draft.title), description = gathered.redactor.text(draft.description)
             if case .removed? = changes["report.json"] {} else {
-                // The words go in after the rest is redacted, so that they are the very ones shown.
-                var object = gathered.redactor.json(report(draft, contents, at: gathered.at)) as? [String: Any] ?? [:]
-                object["draft"] = (object["draft"] as? [String: Any] ?? [:]).merging(["title": title, "description": description]) { $1 }
+                let cut = gathered.redactor.file(BugReportRedactor.encode(report(draft, contents, at: gathered.at), pretty: true), named: "report.json")
+                var object = (try? JSONSerialization.jsonObject(with: cut)) as? [String: Any] ?? [:]
+                // After the redaction: the words are the very ones shown, and the id, made here for
+                // this bundle, is the one the server has it under.
+                object["draft"] = (object["draft"] as? [String: Any] ?? [:]).merging(["id": draft.id.uuidString.lowercased(), "title": title, "description": description]) { $1 }
                 let report = BugReportRedactor.encode(object, pretty: true)
                 contents.items.insert(Item(name: "report.json", why: "Your words, the versions of Flight Deck and macOS, and a list of what this report holds and what was left out.", data: report), at: 0)
             }
@@ -315,7 +297,7 @@ final class BugReportCollector: BugReportCollecting {
 
         private static func report(_ draft: BugReportDraft, _ contents: Contents, at: Date) -> [String: Any] {
             var about: [String: Any] = [
-                "id": draft.id.uuidString.lowercased(), "kind": draft.kind.rawValue, "area": draft.area.rawValue, "includesTranscript": draft.includesTranscript,
+                "kind": draft.kind.rawValue, "area": draft.area.rawValue, "includesTranscript": draft.includesTranscript,
                 // The address itself travels in the request, where it is needed, and not in here.
                 "contactGiven": draft.contact?.isEmpty == false,
             ]
@@ -326,14 +308,18 @@ final class BugReportCollector: BugReportCollecting {
                 "v": 1, "collectedAt": BugReportSources.stamp(at), "app": app, "draft": about,
                 "files": contents.items.map { ["name": $0.name, "bytes": $0.data.count, "why": $0.why] as [String: Any] },
                 "trimmed": contents.trimmed, "leftOut": contents.leftOut,
-                "redaction": "Secrets, environment values, names, e-mail addresses, addresses of machines and file paths were replaced where Flight Deck recognized them. Other projects, accounts and machines appear as project-2, account-1, host-1 and so on; project-1 is the one this report is about.",
+                "redaction": "In what Flight Deck wrote, words it does not know were replaced. Secrets, environment values, names, e-mail addresses, addresses of machines and file paths were replaced where Flight Deck recognized them. Other projects, accounts and machines appear as project-2, account-1, host-1 and so on; project-1 is the one this report is about.",
             ]
         }
+
+        /// The files in which people's and agents' own words stay (`BugReportShape`, `.prose`), by what
+        /// the sheet calls them.
+        static let quoted = ["intake-plan.md": "the plan", "intake-rounds.json": "the planning notes", "transcript.jsonl": "the conversation"]
 
         private static func write(_ items: [Item], in reports: URL) async throws -> BugReportBundle {
             let folder = try BugReportFolder.make(in: reports)
             let bundle = { (sha: String) in
-                BugReportBundle(directory: folder.files, files: items.map { BugReportFile(name: $0.name, bytes: $0.data.count, why: $0.why, quotesPeople: $0.quotesPeople) },
+                BugReportBundle(directory: folder.files, files: items.map { BugReportFile(name: $0.name, bytes: $0.data.count, why: $0.why, quotes: Self.quoted[$0.name]) },
                                 zip: folder.zip, sha256: sha)
             }
             do {
@@ -349,75 +335,6 @@ final class BugReportCollector: BugReportCollecting {
                 BugReportFolder.remove(bundle(""))
                 throw error
             }
-        }
-
-        // MARK: Labels
-
-        /// Every project this Mac knows of, so that none is named: the sidebar's, those of every
-        /// planning request and swarm, and those opened before.
-        private static func projects(_ state: URL, _ snapshot: BugReportSnapshot) -> [BugReportRedactor.Project] {
-            var paths: [String] = [snapshot.subjectProject].compactMap { $0 } + snapshot.projects
-            var prefixes: [String: Set<String>] = [:]
-            func file(_ name: String) -> Any? { BugReportSources.object(state.appendingPathComponent(name)) }
-            for project in (file("sessions.json") as? [String: Any])?["projects"] as? [[String: Any]] ?? [] { paths += [project["path"] as? String].compactMap { $0 } }
-            for project in file("known-projects.json") as? [[String: Any]] ?? [] { paths += [project["path"] as? String].compactMap { $0 } }
-            let intakes = (try? FileManager.default.contentsOfDirectory(atPath: state.appendingPathComponent("intakes").path)) ?? []
-            for id in intakes where UUID(uuidString: id) != nil {
-                guard let intake = file("intakes/\(id)/intake.json") as? [String: Any], let path = intake["projectPath"] as? String else { continue }
-                paths.append(path)
-                let tasks = ((intake["release"] as? [String: Any])?["idMap"] as? [String: String])?.values.map { $0 } ?? []
-                prefixes[path, default: []].formUnion(tasks.compactMap(taskPrefix))
-            }
-            for swarm in (file("swarms.json") as? [String: Any])?["swarms"] as? [[String: Any]] ?? [] {
-                guard let path = swarm["project"] as? String else { continue }
-                paths.append(path)
-                let tasks = ((swarm["filter"] as? [String: Any])?["tasks"] as? [String] ?? []) + (swarm["ranking"] as? [String] ?? [])
-                    + (swarm["agents"] as? [[String: Any]] ?? []).flatMap { [$0["task"] as? String, $0["lastTask"] as? String].compactMap { $0 } }
-                prefixes[path, default: []].formUnion(tasks.compactMap(taskPrefix))
-            }
-            for run in (file("delegation.json") as? [String: Any])?["runs"] as? [[String: Any]] ?? [] {
-                paths += [(run["snapshot"] as? [String: Any])?["repoRoot"] as? String].compactMap { $0 }
-            }
-
-            // Two projects can share a prefix; the report's own keeps its task ids readable.
-            let own = snapshot.subjectProject.flatMap { prefixes[$0] } ?? []
-            var seen: Set<String> = [], out: [BugReportRedactor.Project] = []
-            for path in paths {
-                let path = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-                // The home folder itself is a project for some; it becomes `~` like any other mention.
-                guard path.hasPrefix("/"), path != "/", path != NSHomeDirectory(), seen.insert(path.lowercased()).inserted else { continue }
-                // `project-1` means "the one this is about", so without one the count starts at 2.
-                let isSubject = path == snapshot.subjectProject
-                out.append(.init(path: path, label: isSubject ? "project-1" : "project-\(out.count + (snapshot.subjectProject == nil ? 2 : 1))",
-                                 isSubject: isSubject, taskPrefixes: isSubject ? own : (prefixes[path] ?? []).subtracting(own),
-                                 nameIsOrdinary: BugReportCollector.isOrdinary((path as NSString).lastPathComponent)))
-            }
-            return out
-        }
-
-        /// `tessera` of `tessera-h0n` and of `tessera-h0n.3`.
-        private static func taskPrefix(_ id: String) -> String? { id.lastIndex(of: "-").map { String(id[..<$0]) } }
-
-        private static func hostLabels(_ state: URL, live: [String]) -> [String: String] {
-            func names(_ file: String, _ list: String) -> [String] {
-                ((BugReportSources.object(state.appendingPathComponent(file)) as? [String: Any])?[list] as? [[String: Any]] ?? [])
-                    .flatMap { [$0["name"] as? String, $0["serviceName"] as? String].compactMap { $0 } }
-            }
-            var labels: [String: String] = [:], count = 0
-            let paired = (BugReportSources.object(state.appendingPathComponent("hosts.json")) as? [String: Any])?["hosts"] as? [[String: Any]] ?? []
-            for host in paired {
-                count += 1
-                for key in ["name", "serviceName"] { if let name = host[key] as? String, labels[name] == nil { labels[name] = "host-\(count)" } }
-                for endpoint in host["endpoints"] as? [String] ?? [] {
-                    let address = String(endpoint.prefix { $0 != ":" })
-                    if address.contains(where: \.isLetter), labels[address] == nil { labels[address] = "host-\(count)" }
-                }
-            }
-            for name in live + names("infra.json", "machines") + names("delegation.json", "runs") where labels[name] == nil && name != "local" && !name.isEmpty {
-                count += 1
-                labels[name] = "host-\(count)"
-            }
-            return labels
         }
 
         // MARK: Time

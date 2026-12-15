@@ -108,7 +108,7 @@ final class BugReportEndToEndTests: XCTestCase {
         XCTAssertEqual(waiting, ["drafted"])
 
         let sheet = try await review()
-        XCTAssertTrue(sheet.quotesPeople)
+        XCTAssertEqual(sheet.namesStay, "Names or private details inside the planning notes and the plan may remain, because Flight Deck removes only those it recognizes.")
         sheet.draft.contact = "me@example.com"
         let isReady = await reached(15) { sheet.canSend }
         XCTAssertTrue(isReady)
@@ -125,7 +125,7 @@ final class BugReportEndToEndTests: XCTestCase {
         XCTAssertEqual((stored.meta["files"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, listed.map(\.name))
         XCTAssertEqual(stored.meta["contact"] as? String, "me@example.com")
         XCTAssertEqual(stored.meta["title"] as? String, "KEEP-title")
-        XCTAssertEqual(stored.meta["description"] as? String, "KEEP-description of project-2/<path>.ts", "redacted as the files are")
+        XCTAssertEqual(stored.meta["description"] as? String, "KEEP-description of project-2/….ts", "redacted as the files are")
         XCTAssertEqual(sheet.outgoing.description.map(\.text).joined(), stored.meta["description"] as? String, "and shown so before the press")
         XCTAssertTrue(sheet.isMasked)
 

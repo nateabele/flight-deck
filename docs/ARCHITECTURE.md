@@ -4546,9 +4546,12 @@ at most 15 s; if that was not enough, `report.json` says which hours are incompl
 |---|---|
 | `BugReportLiveState.swift` | `BugReportSnapshot.take`, the one step on the main actor: what only memory knows. `completed` adds the facts that cost a system call per tab, off it. |
 | `BugReportSources.swift` | What is read from disk, one function per file in the bundle. No folder is walked for whatever it holds, and no database is opened. |
-| `BugReportShape.swift` | The allow-list of fields for each JSON file. A field the app starts writing later stays out until it is listed here. |
+| `BugReportShape.swift` | The allow-list: the fields of each file in the bundle and what kind of thing each holds (a number, an id, a fixed word, a path, the app's text). A field the app starts writing later stays out until it is listed here. |
+| `BugReportIdentity.swift` | Every name this Mac has: projects, machines (destroyed ones too, from the cost ledger), accounts, pools, worktrees, people. Each gets a label. |
+| `BugReportVocabulary.swift` | The words Flight Deck can write itself, and the filter that lets no other word through. |
 | `BugReportLog.swift` | The unified log through `log show`, in slices read side by side, because `OSLogStore` gives an app only its present process. `BugReportProcess.swift` runs it, and `ditto`, under a time limit. |
-| `BugReportRedactor.swift` | The last step for every file: secrets, environment values, URLs' logins and queries, people, machines, addresses, paths, other projects. JSON is redacted by value, so it stays JSON. |
+| `BugReportRedactor.swift` | The one gate. `redacted` cuts every file to its shape as the last step before it is written, and drops a file it does not know. |
+| `BugReportRules.swift` | The patterns for secrets, places and names, for prose and for what comes before the vocabulary. They start from `SecretRedaction`. |
 | `BugReportFolder.swift` | `Bug Reports/<id>/{files,bundle.zip}`, mode 0700, deleted on discard, after a successful send and after 7 days (checked at launch and every 6 hours). |
 | `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect, and all of it within 3 minutes of the press. It checks the zip's sha256 before it uploads. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
 
@@ -4557,11 +4560,31 @@ The bundle holds `report.json` (version, draft, files, what was trimmed or left 
 `hosts.json`, `crashes.json` and `app-log.jsonl`; with a planning request, `intake.json`,
 `intake-rounds.json`, `intake-seats.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
 request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
-source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure. Text people
-wrote is kept only for the request the report is about; elsewhere its length is. The report's own
-project is `project-1`; other projects, agent accounts and machines are `project-2`, `account-1`,
-`host-1` and so on, since people name those after clients. Names inside a plan or a conversation are
-not found by any pattern, and the sheet says so.
+source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure.
+
+**A report is a closed world (ruling R32).** Patterns find the secrets someone thought of, and each
+review found more. So the question is what may go in, not what must come out:
+
+- *What the app or a tool wrote* (log lines, errors, reasons) keeps a word only if Flight Deck knows
+  it: a word of its own string literals, enum cases, types and functions, or of the short list of
+  error words and tools in `scripts/bug-report-vocabulary.py`. Numbers, times, system paths and the
+  report's labels stay as well. The rest is `<word>`, and one foreign part takes a whole
+  `hyphen-ated` run. An id the app did not give is `id-3f9a2c`, the same for every mention in one
+  report. The list is built into the app by a build phase; `BugReportVocabularyTests` fails when it
+  is not the one the sources make. A build without it masks every word.
+- *What people and models wrote* is left out, and its length is there instead. The exceptions are the
+  plan and the round notes of the request the report is about, the conversation when the person
+  turned it on, and the report's own title and description. Only the pattern rules stand over those,
+  so the sheet names the ones a report holds and says that names in them may remain.
+- *A name on this Mac* is its label everywhere (`project-2`, `account-1`, `pool-1`, `host-1`,
+  `worktree-1`), however ordinary a word it is: a project called `minutes` makes "30 minutes" read
+  "30 project-4". Only the product's and the agents' names are exempt. Fields with fixed words skip
+  names, so a person called Max does not change `"effort":"max"`.
+- *A path* is its project, its depth and its ending: `project-2/…/….ts`.
+
+Files in a planning folder are read only if the open file really is in that folder, under one name:
+agents write there, and a link could lead to a key. Redaction has 10 seconds for all files together;
+what is not done by then is dropped, oldest log lines first, and `report.json` says so.
 
 To decide what a report must hold, ask which fact settled a past bug:
 
@@ -4571,10 +4594,13 @@ To decide what a report must hold, ask which fact settled a past bug:
 | A phone message never typed (`d896ab134`) | no client attached to the tab's daemon | `live-state.json`: `tabs[].terminalAttached`, `queued` |
 | A task held 6.5 hours by a stopped agent (`444898e75`) | a standing API error with automatic retry off | `live-state.json`: `tabs[].apiError`, `settings.retryAPIErrors`; `task-leases.json`: `failing` |
 | A swarm frozen by a hung `br` (`512a9b5f5`) | a child process minutes old | `live-state.json`: `commandsRunning` |
+| A tab stuck on "working" after its agent stopped | the agent's last record, and when | `live-state.json`: `tabs[].lastRecords` (kind and time of the last 20, for every agent) |
 | A swarm that never recovers from a lost prompt (`adf450aaa`) | an agent that never began its turn | `swarms.json`: `turnSeen`, `launchRetry`; `swarm-log.jsonl` |
 
 `BugReportCollectorTests` plants a canary of every private kind in every source and greps the
-unzipped bundle. **Add a source, and add its canary to `BugReportFixture`.**
+unzipped bundle. `BugReportClosedWorldTests` puts a random word in every string, log line and file
+name, and none may come out. **Add a source, and add it to both, and its fields to
+`BugReportShape.files`.**
 
 ## Not yet built (design, not code)
 

@@ -386,13 +386,13 @@ final class BugReportSheetModelTests: XCTestCase {
     func testTheSheetSaysNamesStayOnlyWhenPeoplesTextIsIncluded() async throws {
         let model = model()
         try await ready(model)
-        XCTAssertFalse(model.quotesPeople)
+        XCTAssertNil(model.namesStay)
         model.draft.includesTranscript = true
         try await ready(model)
-        XCTAssertTrue(model.quotesPeople)
+        XCTAssertEqual(model.namesStay, "Names or private details inside the conversation may remain, because Flight Deck removes only those it recognizes.")
         model.draft.includesTranscript = false
         try await ready(model)
-        XCTAssertFalse(model.quotesPeople)
+        XCTAssertNil(model.namesStay)
     }
 
     func testTheTextCanBeWrittenWhileTheFilesAreGathered() async throws {

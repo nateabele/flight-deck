@@ -14,7 +14,7 @@ final class BugReportSenderTests: XCTestCase {
     }
     override func tearDown() async throws { stub.stop(); try? FileManager.default.removeItem(at: folder) }
 
-    private func bundle(_ contents: Data = Data("PK\u{3}\u{4}zip".utf8), title: String = "It stopped", description: String = "at ~/<path>.md") throws -> BugReportBundle {
+    private func bundle(_ contents: Data = Data("PK\u{3}\u{4}zip".utf8), title: String = "It stopped", description: String = "at ~/….md") throws -> BugReportBundle {
         let home = folder.appendingPathComponent(UUID().uuidString), files = home.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: files.appendingPathComponent("report.json"))
@@ -53,7 +53,7 @@ final class BugReportSenderTests: XCTestCase {
         XCTAssertEqual(meta["kind"] as? String, "struggle")
         XCTAssertEqual(meta["area"] as? String, "phone")
         XCTAssertEqual(meta["title"] as? String, "It stopped")
-        XCTAssertEqual(meta["description"] as? String, "at ~/<path>.md")
+        XCTAssertEqual(meta["description"] as? String, "at ~/….md")
         XCTAssertEqual(meta["contact"] as? String, "me@example.com")
         XCTAssertEqual(meta["sha256"] as? String, bundle.sha256)
         XCTAssertEqual((meta["files"] as? [[String: Any]])?.first?["bytes"] as? Int, 2)

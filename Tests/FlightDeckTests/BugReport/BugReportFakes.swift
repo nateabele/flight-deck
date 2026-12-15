@@ -41,7 +41,7 @@ final class FakeBugReportCollector: BugReportCollecting {
         let zip = root.appendingPathComponent("\(made.count).zip")
         try Data("zip \(made.count)".utf8).write(to: zip)
         let conversation = draft.includesTranscript
-            ? [BugReportFile(name: "conversation.jsonl", bytes: 48_000, why: "The conversation you chose to include.", quotesPeople: true)] : []
+            ? [BugReportFile(name: "conversation.jsonl", bytes: 48_000, why: "The conversation you chose to include.", quotes: "the conversation")] : []
         let bundle = BugReportBundle(title: mask(draft.title), description: mask(draft.description), directory: directory, files: files + conversation, zip: zip, sha256: "sha-\(made.count)")
         made.append(bundle)
         return bundle

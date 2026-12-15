@@ -28,8 +28,9 @@ struct BugReportFile: Equatable, Sendable, Identifiable {
     var name: String
     var bytes: Int
     var why: String
-    /// Holds text people wrote, in which no pattern finds every name: the sheet says so.
-    var quotesPeople = false
+    /// What people and agents wrote that is in it as they wrote it ("the plan"). No rule finds every
+    /// name in such text, and the sheet says so.
+    var quotes: String?
     var id: String { name }
 }
 

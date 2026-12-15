@@ -44,15 +44,15 @@ final class BugReportCollectorTests: XCTestCase {
         let files = try unzipped(try await fixture.collector().collect(BugReportFixture.draft(transcript: true)))
         let expected: [String: [String]] = [
             "report.json": ["KEEP-title", "KEEP-description"],
-            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "KEEP-gate-title", "zeph-1aa", "project-2-2bb", "\"account-1\"", "\"project-2\"", "\"turnSeen\""],
-            "swarm-log.jsonl": ["KEEP-spawn", "KEEP-need"],
+            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "project-1-1aa", "project-2-2bb", "\"project-2\"", "\"turnSeen\"", "account-1", "pool-1"],
+            "swarm-log.jsonl": ["KEEP-spawn", "\"need\""],
             "task-leases.json": ["23400", "project-2|project-2-2bb"],
             "lost-messages.jsonl": ["neverDelivered"],
             "live-state.json": ["\"account-1\""],
             "hosts.json": ["KEEP-infra-failure", "host-1", "Linux", "\"exited\""],
             "app-log.jsonl": ["KEEP-log-0", "KEEP-denied BlueLake"],
             "crashes.json": ["KEEP-symbol", "KEEP-fatal-error", "EXC_BREAKPOINT", "start_wqthread", "hang"],
-            "intake.json": ["KEEP-intent", "KEEP-failure", "KEEP-question", "KEEP-answer", "KEEP-op", "KEEP-release"],
+            "intake.json": ["KEEP-failure", "KEEP-raw", "KEEP-release", "characters>"],
             "intake-rounds.json": ["KEEP-note", "KEEP-diagnosis"],
             "intake-seats.json": ["KEEP-seat-error", "KEEP-stderr", "KEEP-result", "KEEP-confinement", "\"exitCode\""],
             "intake-plan.md": ["KEEP-plan"],
@@ -64,14 +64,6 @@ final class BugReportCollectorTests: XCTestCase {
         }
     }
 
-    /// On a real Mac a project folder called `minutes` turned "30 minutes" into "30 project-15".
-    func testAProjectNamedWithAnOrdinaryWordDoesNotRenameTheWord() {
-        XCTAssertTrue(BugReportCollector.isOrdinary("minutes"))
-        XCTAssertTrue(BugReportCollector.isOrdinary("harbor"))
-        XCTAssertFalse(BugReportCollector.isOrdinary("ostrander"))
-        XCTAssertFalse(BugReportCollector.isOrdinary("ostrander-portal"))
-    }
-
     func testOnlyTheDraftsIntakeIsRead() async throws {
         var draft = BugReportFixture.draft(intake: false)
         draft.session = nil
@@ -79,7 +71,7 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertTrue(files.keys.filter { $0.hasPrefix("intake") }.isEmpty)
         XCTAssertNil(files["swarm-log.jsonl"])
         XCTAssertNotNil(files["swarms.json"])
-        XCTAssertFalse(files.values.joined().contains("KEEP-intent"))
+        XCTAssertFalse(files.values.joined().contains("KEEP-failure"))
     }
 
     func testTheTranscriptNeedsThePersonsYesAndKeepsItsEnd() async throws {
@@ -291,7 +283,7 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertFalse(collector.wasChanged(first))
         try FileManager.default.removeItem(at: first.directory.appendingPathComponent("intake-plan.md"))
         try FileManager.default.removeItem(at: first.directory.appendingPathComponent("transcript.jsonl"))
-        try Data("{\"mine\":\"KEEP-edited \(BugReportFixture.poison.prefix(60))\"}".utf8).write(to: first.directory.appendingPathComponent("swarms.json"))
+        try Data("{\"swarms\":[{\"banner\":\"KEEP-edited \(BugReportFixture.poison.prefix(60))\"}]}".utf8).write(to: first.directory.appendingPathComponent("swarms.json"))
         try Data("Finder's own".utf8).write(to: first.directory.appendingPathComponent(".DS_Store"))
         XCTAssertTrue(collector.wasChanged(first))
         collector.discard(first)
@@ -321,11 +313,45 @@ final class BugReportCollectorTests: XCTestCase {
         }
     }
 
-    func testTheFilesThatQuotePeopleAreMarked() async throws {
+    /// The sheet's sentence about names is read off these, so they must be all the files where anyone's
+    /// own words stay. The fixture's `KEEP-` words are in every field; in the others they are the app's.
+    func testTheFilesThatQuotePeopleAreNamed() async throws {
         let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
-        XCTAssertEqual(Set(bundle.files.filter(\.quotesPeople).map(\.name)), ["intake.json", "intake-rounds.json", "intake-seats.json", "intake-plan.md", "transcript.jsonl"])
+        let quotes = Dictionary(uniqueKeysWithValues: bundle.files.compactMap { file in file.quotes.map { (file.name, $0) } })
+        XCTAssertEqual(quotes, ["intake-plan.md": "the plan", "intake-rounds.json": "the planning notes", "transcript.jsonl": "the conversation"])
+        XCTAssertEqual(BugReportWords.namesStay(bundle.files.compactMap(\.quotes))?.hasPrefix("Names or private details inside the planning notes, the plan and the conversation may remain"), true)
+        // What was asked for, the answers and the tasks' texts are only counted.
+        let intake = try XCTUnwrap(try contents(bundle)["intake.json"]).map { $0 }
+        for word in ["KEEP-intent", "KEEP-question", "KEEP-answer", "KEEP-op", "KEEP-description"] { XCTAssertNil(Data(intake).range(of: Data(word.utf8)), word) }
         let plain = try await fixture.collector().collect(BugReportFixture.draft(intake: false))
-        XCTAssertFalse(plain.files.contains(where: \.quotesPeople))
+        XCTAssertNil(BugReportWords.namesStay(plain.files.compactMap(\.quotes)))
+    }
+
+    /// Found in a real report: a project called by a word of the dictionary was left as that word, and
+    /// inside `trellis-contracts`, the folder beside it.
+    func testAProjectNamedWithAWordOfTheDictionaryIsALabelEverywhere() async throws {
+        let iso = "2026-12-15T15:00:00Z", project = "/Users/quillon/work/trellis"
+        let said = "trellis waits, trellis-contracts and Trellis_contracts too; task trellis-4f2 of trellis-contracts-9ab is in \(project)/src/x.ts"
+        let swarm: [String: Any] = ["id": UUID().uuidString, "project": project, "banner": said, "ranking": ["trellis-4f2", "trellis-contracts-9ab"], "waiting": [["task": "trellis-4f2", "reason": said]],
+                                    "claimFailures": ["trellis-4f2": ["reason": said, "until": iso]], "filter": ["tasks": ["trellis-4f2"]], "agents": [["agentName": "BlueLake", "task": "trellis-4f2", "state": "working", "config": said]]]
+        func text(_ object: Any) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self) }
+        try fixture.raw("state/swarms.json", try text(["swarms": [swarm]]))
+        try fixture.raw("state/intakes/\(BugReportFixture.intake.uuidString)/work/plan.md", said)
+        var draft = BugReportFixture.draft(transcript: true)
+        draft.title = "trellis is stuck"; draft.description = said
+        let bundle = try await fixture.collector(log: SaidLog(line: said)).collect(draft)
+        let files = try unzipped(bundle)
+        for (name, text) in files { XCTAssertNil(text.range(of: "trellis", options: .caseInsensitive), "\(name): \(text.range(of: "trellis", options: .caseInsensitive).map { text[$0.lowerBound...].prefix(60) } ?? "")") }
+        XCTAssertNil((bundle.title + bundle.description).range(of: "trellis", options: .caseInsensitive))
+        XCTAssertNotNil(bundle.title.range(of: #"^project-\d is stuck$"#, options: .regularExpression), bundle.title)
+        for name in ["swarms.json", "app-log.jsonl", "intake-plan.md"] { XCTAssertTrue(files[name]?.contains("project-") == true, name) }
+    }
+
+    private struct SaidLog: BugReportLogReading {
+        let line: String
+        func read() async -> (lines: [Data], notes: [String]) {
+            ([try! JSONSerialization.data(withJSONObject: ["timestamp": "2026-12-15 09:00:00.100000-0600", "category": "swarm", "messageType": "Error", "processID": 9, "eventMessage": line])], [])
+        }
     }
 
     // MARK: The log's limit

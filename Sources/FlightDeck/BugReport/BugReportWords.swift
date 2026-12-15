@@ -68,6 +68,14 @@ enum BugReportWords {
         return "Filed as: " + (kind == .bug ? "something went wrong with \(part)" : "trouble using \(part)")
     }
 
+    /// The names this Mac knows are replaced in these too; the others are not, and only a reader can
+    /// tell.
+    static func namesStay(_ texts: [String]) -> String? {
+        guard let last = texts.last else { return nil }
+        let list = texts.count == 1 ? last : texts.dropLast().joined(separator: ", ") + " and " + last
+        return "Names or private details inside \(list) may remain, because Flight Deck removes only those it recognizes."
+    }
+
     /// A stretch of the text that goes out. `isReplaced` marks what the redactor put in.
     struct Piece: Equatable, Sendable { var text: String; var isReplaced: Bool }
 

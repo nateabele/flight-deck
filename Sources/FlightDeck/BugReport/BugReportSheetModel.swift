@@ -151,8 +151,8 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
     /// Gone once the person writes: opening the other draft would put their text away.
     var offer: Offer? { isEdited || isLocked ? nil : offered }
 
-    /// The files quote a planning request or the conversation, where no pattern finds every name.
-    var quotesPeople: Bool { files.contains(where: \.quotesPeople) }
+    /// What to look through before sending, nil when no file holds anyone's own words.
+    var namesStay: String? { BugReportWords.namesStay(files.compactMap(\.quotes)) }
 
     /// Something in the boxes goes out as something else, so what goes is shown beneath them.
     var isMasked: Bool { (outgoing.title + outgoing.description).contains(where: \.isReplaced) }

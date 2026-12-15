@@ -8,8 +8,6 @@ struct BugReportSheet: View {
     @State private var saveError: String?
 
     static let destination = "The files go to a private store and are deleted after 90 days. Your words and email address are also emailed to Flight Deck's developer."
-    /// What the redactor cannot do: it knows this Mac's names, not those in a sentence.
-    static let namesStay = "Names or private details inside the plan or the conversation are not removed automatically."
 
     /// "This" is what an agent saw go wrong; a report from the Help menu starts with nothing.
     static func question(aboutThis: Bool) -> String {
@@ -203,8 +201,8 @@ struct BugReportSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     // Counted, so a file below the fold is known of.
                     Text(model.files.isEmpty ? "Files in this report" : "Files in this report: \(model.files.count)").font(.callout)
-                    if model.quotesPeople {
-                        Text(Self.namesStay)
+                    if let warning = model.namesStay {
+                        Text(warning)
                             .font(.caption)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("bug-report-names-stay")
