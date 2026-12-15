@@ -21,7 +21,8 @@ final class FDGuideArgumentsTests: XCTestCase {
         XCTAssertEqual(try FDGuideArguments.parse(["brief", "show", "--project", "/p"]).project?.path, "/p")
         XCTAssertNil(try FDGuideArguments.parse(["brief", "show"]).project)
         XCTAssertEqual(try FDGuideArguments.parse(["--help"]).command, .help)
-        XCTAssertEqual(try FDGuideArguments.parse([]).command, .help)
+        XCTAssertEqual(try FDGuideArguments.parse(["decide", "--what", "A", "--why", "B", "--undo", "C", "--instead", ""]).command,
+                       .decide(what: "A", why: "B", instead: nil, undo: "C"))
     }
 
     func testUsageErrors() {
@@ -34,5 +35,24 @@ final class FDGuideArgumentsTests: XCTestCase {
         XCTAssertThrowsError(try FDGuideArguments.parse(["frobnicate"]))
         XCTAssertThrowsError(try FDGuideArguments.parse(["brief", "status", "--bogus"]))
         XCTAssertThrowsError(try FDGuideArguments.parse(["brief", "show", "--project"]))
+    }
+
+    func testNoArgumentsIsAUsageError() {
+        XCTAssertThrowsError(try FDGuideArguments.parse([]))
+    }
+
+    /// A hook line that exits 2 blocks the agent, so main must be able to tell hook errors apart.
+    func testMalformedHookLinesAreMarkedSoMainFailsOpen() {
+        for argv in [["--project", "/p", "hook", "ask-gate", "--agent", "bogus"],
+                     ["hook", "nonsense", "--agent", "claude"],
+                     ["hook", "ask-gate"],
+                     ["hook", "ask-gate", "--agent"]] {
+            XCTAssertThrowsError(try FDGuideArguments.parse(argv)) { error in
+                XCTAssertEqual((error as? FDGuideUsageError)?.isHook, true, "\(argv)")
+            }
+        }
+        XCTAssertThrowsError(try FDGuideArguments.parse(["brief", "confirm", "--via", "email"])) { error in
+            XCTAssertEqual((error as? FDGuideUsageError)?.isHook, false)
+        }
     }
 }

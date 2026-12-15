@@ -17,7 +17,13 @@ public struct FDGuideInvocation: Equatable, Sendable {
     public var project: URL?
 }
 
-public struct FDGuideUsageError: Error, Equatable { public let message: String }
+public struct FDGuideUsageError: Error, Equatable {
+    public let message: String
+    /// The verb was `hook`. A hook that exits 2 BLOCKS in claude, so `main` fails open (exit 0,
+    /// no output) on these instead of wedging the tab over a malformed hook line.
+    public var isHook = false
+    public init(message: String, isHook: Bool = false) { self.message = message; self.isHook = isHook }
+}
 
 public enum FDGuideArguments {
     public static let usage = """
@@ -32,6 +38,29 @@ public enum FDGuideArguments {
     private static let vias: Set<String> = ["plan-approval", "card"]
 
     public static func parse(_ argv: [String]) throws -> FDGuideInvocation {
+        do {
+            return try parseVerb(argv)
+        } catch var error as FDGuideUsageError {
+            error.isHook = firstWord(of: argv) == "hook"
+            throw error
+        }
+    }
+
+    /// The verb, found without trusting the rest of the line to be well formed: `--project DIR`
+    /// (and every other option's value) may precede it.
+    private static func firstWord(of argv: [String]) -> String? {
+        var i = 0
+        while i < argv.count {
+            switch argv[i] {
+            case "--project", "--via", "--agent", "--what", "--why", "--undo", "--instead": i += 2
+            case let arg where arg.hasPrefix("-"): i += 1
+            default: return argv[i]
+            }
+        }
+        return nil
+    }
+
+    private static func parseVerb(_ argv: [String]) throws -> FDGuideInvocation {
         var words: [String] = []
         var options: [String: String] = [:]
         var flags: Set<String> = []
@@ -58,7 +87,8 @@ public enum FDGuideArguments {
             }
             i += 1
         }
-        if wantsHelp || words.isEmpty { return FDGuideInvocation(command: .help, project: project) }
+        if wantsHelp { return FDGuideInvocation(command: .help, project: project) }
+        if words.isEmpty { throw FDGuideUsageError(message: "no command given") }
 
         func require(_ name: String) throws -> String {
             guard let value = options[name], !value.isEmpty else {
@@ -88,7 +118,7 @@ public enum FDGuideArguments {
         case ["decide"]:
             try only(["--what", "--why", "--undo", "--instead"])
             command = .decide(what: try require("--what"), why: try require("--why"),
-                              instead: options["--instead"], undo: try require("--undo"))
+                              instead: options["--instead"].flatMap { $0.isEmpty ? nil : $0 }, undo: try require("--undo"))
         case ["gate", "judge"]:
             try only([], flagsAllowed: ["--raised-need"])
             command = .gateJudge(raisedNeed: flags.contains("--raised-need"))

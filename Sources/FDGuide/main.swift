@@ -24,7 +24,7 @@ do {
 } catch let error as FDGuideUsageError {
     // A hook that exits 2 BLOCKS in claude, so a malformed hook line must fail open like every
     // other hook error instead of wedging the tab.
-    if argv.first == "hook" { exit(0) }
+    if error.isHook { exit(0) }
     fail("fd-guide: \(error.message)\n\(FDGuideArguments.usage)", code: 2)
 } catch {
     fail("fd-guide: \(error)", code: 1)
