@@ -35,13 +35,14 @@ final class BugReportSendClickLiveTests: XCTestCase {
 
     func testADoubleClickOnSendAfterAFileWasEditedSendsNothing() async throws {
         for gap in gaps {
+            let before = sender.sent.count
             try await open()
             try editAFile()
             click(1)
             XCTAssertEqual(model.note, "You changed the files, so this list is new. Look at it, then press Send.", "the first click reached Send")
             try await wait(gap)
             click(2)
-            try await assertOnlyTheNextClickSends(after: 0, gap)
+            try await assertOnlyTheNextClickSends(after: before, gap)
             close()
         }
     }
