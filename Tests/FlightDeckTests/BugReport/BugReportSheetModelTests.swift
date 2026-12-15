@@ -16,14 +16,14 @@ final class BugReportSheetModelTests: XCTestCase {
     private func model(title: String = "A tab came back", description: String = "I closed it.") -> BugReportSheetModel {
         BugReportSheetModel(
             draft: BugReportDraft(kind: .bug, area: .tabs, title: title, description: description, session: UUID()),
-            record: UUID(), conversation: "api", collector: collector, sender: sender, settle: .milliseconds(20),
+            record: UUID(), conversation: "api", collector: collector, sender: sender, settle: .milliseconds(20), reading: .milliseconds(20),
             onAnswer: { self.answers.append($0) }, onClose: { self.closes += 1 })
     }
 
     private struct NeverReady: Error { var phase: BugReportSheetModel.Phase }
 
     private func ready(_ model: BugReportSheetModel) async throws {
-        guard await reached(5, { model.phase == .ready }) else { throw NeverReady(phase: model.phase) }
+        guard await reached(5, { model.phase == .ready && model.isRead }) else { throw NeverReady(phase: model.phase) }
     }
 
     func testOpeningCollectsAndSendsNothing() async throws {
@@ -121,7 +121,7 @@ final class BugReportSheetModelTests: XCTestCase {
         let model = model()
         try await ready(model)
         model.send()
-        let failed = await reached { model.phase == .failed("Too many reports. Try again in an hour.") }
+        let failed = await reached { model.phase == .failed("Too many reports. Try again in an hour.") && model.canTryAgain }
         XCTAssertTrue(failed, "the server's own sentence")
         XCTAssertEqual(answers, [])
         let copy = collector.root.appendingPathComponent("copy.zip")
@@ -142,7 +142,7 @@ final class BugReportSheetModelTests: XCTestCase {
         let model = model()
         try await ready(model)
         model.send()
-        _ = await reached { if case .failed = model.phase { true } else { false } }
+        _ = await reached { model.canTryAgain }
         model.draft.title = "Another title"
         try await ready(model)
         model.send()
@@ -153,7 +153,7 @@ final class BugReportSheetModelTests: XCTestCase {
     func testAFailedCollectionOffersAnotherAndNoCopy() async throws {
         collector.error = .tooLarge(bytes: 31_000_000)
         let model = model()
-        _ = await reached { if case .failed = model.phase { true } else { false } }
+        _ = await reached { model.canTryAgain }
         XCTAssertEqual(model.phase, .failed("The files come to 31 MB, which is more than a report can hold."))
         XCTAssertNil(model.archive)
         XCTAssertFalse(model.canSend)
@@ -226,7 +226,7 @@ final class BugReportSheetModelTests: XCTestCase {
     // MARK: What is sent is what is shown
 
     private func failed(_ model: BugReportSheetModel) async -> Bool {
-        await reached { if case .failed = model.phase { true } else { false } }
+        await reached { model.canTryAgain }
     }
 
     /// `.disabled` does not take the keys from a focused text box, so text got in during "Sending…",
@@ -330,7 +330,7 @@ final class BugReportSheetModelTests: XCTestCase {
         _ = await reached { self.sender.sent.count == 1 }
         model.cancelSending()
         try await ready(model)
-        XCTAssertTrue(model.note?.hasPrefix("Sending was stopped. The report may already have arrived.") == true)
+        XCTAssertTrue(model.arrival?.hasPrefix("Sending was stopped. The report may already have arrived.") == true)
         XCTAssertEqual(answers, [])
         sender.release()
         try await Task.sleep(for: .milliseconds(200))
@@ -340,6 +340,7 @@ final class BugReportSheetModelTests: XCTestCase {
         let sent = await reached { self.answers.count == 1 }
         XCTAssertTrue(sent)
         XCTAssertEqual(sender.sent[0], sender.sent[1], "one report to the server, should the first have arrived")
+        XCTAssertNil(model.arrival)
     }
 
     func testClosingTheSheetStopsTheSend() async throws {

@@ -309,12 +309,34 @@ final class BugReportCollectorTests: XCTestCase {
         for file in third.files { try FileManager.default.removeItem(at: third.directory.appendingPathComponent(file.name)) }
         collector.discard(third)
         do { _ = try await collector.collect(draft); XCTFail("an empty report") } catch {
-            XCTAssertEqual(error as? BugReportError, .refused("You removed every file, so there is nothing to send."))
+            XCTAssertEqual(error as? BugReportError, .refused("You removed every file, so there is nothing to send. Try again gathers them anew."))
         }
     }
 
     /// The sheet's sentence about names is read off these, so they must be all the files where anyone's
     /// own words stay. The fixture's `KEEP-` words are in every field; in the others they are the app's.
+    /// Neither may leave the sheet with a Try again that can never work.
+    func testAChangedArchiveOrADeletedFolderIsGatheredAfresh() async throws {
+        let log = BugReportFixture.Log(), collector = fixture.collector(log: log), draft = BugReportFixture.draft()
+        let first = try await collector.collect(draft)
+        try Data("another archive".utf8).write(to: first.zip)
+        XCTAssertTrue(collector.wasChanged(first), "the archive is what goes")
+        collector.discard(first)
+        let second = try await collector.collect(draft)
+        XCTAssertEqual(second.files.map(\.name), first.files.map(\.name))
+        XCTAssertFalse(collector.wasChanged(second))
+
+        try FileManager.default.removeItem(at: second.directory)
+        XCTAssertTrue(collector.wasChanged(second))
+        collector.discard(second)
+        do { _ = try await collector.collect(draft); XCTFail("an empty report") } catch {
+            XCTAssertEqual(error as? BugReportError, .refused("You removed every file, so there is nothing to send. Try again gathers them anew."))
+        }
+        let third = try await collector.collect(draft)
+        XCTAssertEqual(third.files.map(\.name), first.files.map(\.name))
+        XCTAssertEqual(log.reads.count, 2, "the second gathering is a new one")
+    }
+
     func testTheFilesThatQuotePeopleAreNamed() async throws {
         let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
         let quotes = Dictionary(uniqueKeysWithValues: bundle.files.compactMap { file in file.quotes.map { (file.name, $0) } })

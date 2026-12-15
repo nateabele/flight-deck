@@ -120,7 +120,7 @@ final class BugReportCLITests: XCTestCase {
         guard case .req(let cid, _) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.err(cid: cid, code: "declined", message: "The person said no."))
         XCTAssertEqual(code, 1)
-        XCTAssertEqual(err, ["flightdeck: The person said no."])
+        XCTAssertEqual(err, ["flightdeck: The person said no. (declined)"], "with the code the skill and the help go by")
     }
 
     // MARK: Who may ask

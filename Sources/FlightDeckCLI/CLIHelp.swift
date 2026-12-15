@@ -1278,7 +1278,7 @@ public enum CLIHelp {
                     the draft's id at once. It never waits for the answer and never sends anything:
                     only the person can, by pressing Send. While a draft waits, another one about the same
                     area is the same report: it prints the same id, and from the same tab its text
-                    replaces the first one's until the person has opened it. Refusals: declined (the
+                    replaces the first one's until the person has opened it. A refusal ends in its code: declined (the
                     person said no to this tab), already_reported (one about that area went out today),
                     too_many_waiting (three wait already), reports_off (drafts are off in Settings).
 

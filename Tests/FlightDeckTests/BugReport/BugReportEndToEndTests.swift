@@ -84,13 +84,13 @@ final class BugReportEndToEndTests: XCTestCase {
     private func review() async throws -> BugReportSheetModel {
         desk.review(try XCTUnwrap(desk.waiting))
         let sheet = try XCTUnwrap(desk.sheet)
-        let isReady = await reached(15) { sheet.phase != .collecting }
+        let isReady = await reached(15) { sheet.phase != .collecting && sheet.isRead }
         XCTAssertTrue(isReady)
         return sheet
     }
 
     private func failure(_ sheet: BugReportSheetModel) async -> String? {
-        _ = await reached(15) { if case .failed = sheet.phase { true } else { false } }
+        _ = await reached(15) { sheet.canTryAgain }
         if case .failed(let sentence) = sheet.phase { return sentence }
         return nil
     }
@@ -135,7 +135,7 @@ final class BugReportEndToEndTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.reports.path), [])
         let again = try await open()
         XCTAssertEqual(again.status, 1)
-        XCTAssertEqual(again.err, ["flightdeck: A report about that area was already sent today (\(stored.reference)). Do not offer another."])
+        XCTAssertEqual(again.err, ["flightdeck: A report about that area was already sent today (\(stored.reference)). Do not offer another. (already_reported)"])
         XCTAssertEqual(stub.requests.count, 1)
     }
 
@@ -148,7 +148,7 @@ final class BugReportEndToEndTests: XCTestCase {
         XCTAssertEqual(answered, ["declined"])
         let again = try await open("phone")
         XCTAssertEqual(again.status, 1)
-        XCTAssertEqual(again.err, ["flightdeck: The person said no to a report from this tab. Do not offer another."])
+        XCTAssertEqual(again.err, ["flightdeck: The person said no to a report from this tab. Do not offer another. (declined)"])
         try await aWhile()
         XCTAssertEqual(stub.requests.count, 0)
     }

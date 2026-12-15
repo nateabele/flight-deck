@@ -14,6 +14,8 @@ enum BugReportWords {
             case "\t": out.append(contentsOf: "    ".unicodeScalars)
             // Braille's blank is a symbol to Unicode and a space to the eye.
             case "\u{2800}": out.append(" ")
+            // The place of a picture, and a note with no head: symbols that draw nothing.
+            case "\u{FFFC}", "\u{1D159}": continue
             default:
                 if scalar.properties.isDefaultIgnorableCodePoint { continue }
                 switch scalar.properties.generalCategory {

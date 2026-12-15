@@ -873,7 +873,8 @@ final class CLIRunner {
         let cid = transport.send(wire)
         replies[cid] = { frame in
             switch frame {
-            case .err(_, let code, let message): return self.fail(code, message)
+            // The sentence is for a person; the skill and `help` say what to do by the code.
+            case .err(_, let code, let message): return self.fail(code, message.map { "\($0) (\(code))" })
             case .bugReport(_, let report):
                 if self.askedForJSON {
                     self.out(CLIOutput.json(report))

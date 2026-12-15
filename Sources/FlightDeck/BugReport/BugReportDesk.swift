@@ -208,8 +208,9 @@ final class BugReportDesk: ObservableObject {
         switch answer {
         case .sent(let reference): close(at, .sent, reference)
         case .declined:
-            // A "no" is to the one who asks, so it answers everything that one has waiting.
-            for other in next.indices where other == at || (next[other].opener == next[at].opener && next[other].state == .drafted) { close(other, .declined) }
+            // A "no" is to those who asked, so it answers everything each of them has waiting.
+            let asked = [next[at].opener] + next[at].joined
+            for other in next.indices where other == at || (asked.contains(next[other].opener) && next[other].state == .drafted) { close(other, .declined) }
         }
         records = next
         ledger.save(records)

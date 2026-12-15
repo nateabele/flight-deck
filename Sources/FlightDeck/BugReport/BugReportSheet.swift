@@ -48,12 +48,13 @@ struct BugReportSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             field("What went wrong, in one line") {
                 if model.isLocked { locked(Self.marked(model.outgoing.title)) } else {
-                    // It grows, because an agent's 200 characters would run out of sight in one line.
+                    // It grows, because an agent's 200 characters would run out of sight in one line, or in four.
                     TextField("", text: $model.draft.title, axis: .vertical)
-                        .lineLimit(1...4)
+                        .lineLimit(1...Self.titleLines)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("What went wrong, in one line")
                         .accessibilityIdentifier("bug-report-title")
+                    if Self.continues(model.draft.title, height: CGFloat(Self.titleLines) * Self.lineHeight) { more("bug-report-title-continues") }
                 }
             }
             field("What were you doing, and what happened?") {
@@ -71,11 +72,7 @@ struct BugReportSheet: View {
                         .accessibilityIdentifier("bug-report-description")
                 }
                 // macOS hides scroll bars until something scrolls, so a full box looks like a whole text.
-                if Self.continues(model.draft.description) {
-                    Text("There is more text than fits here. Scroll to read all of it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("bug-report-continues")
-                }
+                if Self.continues(model.draft.description) { more("bug-report-continues") }
             }
             field("Your email, if you would like an answer (optional)") {
                 if model.isLocked { locked(Text(model.draft.contact ?? "")) } else {
@@ -164,6 +161,9 @@ struct BugReportSheet: View {
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
             .opacity(model.phase == .collecting ? 0.5 : 1)
             .accessibilityIdentifier("bug-report-outgoing")
+            if Self.continues((model.outgoing.title + [.init(text: "\n", isReplaced: false)] + model.outgoing.description).map(\.text).joined(), height: 80 - 16 - 4) {
+                more("bug-report-outgoing-continues")
+            }
         }
     }
 
@@ -174,14 +174,24 @@ struct BugReportSheet: View {
         }
     }
 
-    /// Whether the description box, 110 high, hides some of `text`.
-    static func continues(_ text: String) -> Bool {
+    /// More lines than 200 letters of the widest kind take.
+    static let titleLines = 10
+    static let lineHeight: CGFloat = 16
+
+    private func more(_ identifier: String) -> some View {
+        Text("There is more text than fits here. Scroll to read all of it.")
+            .font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier(identifier)
+    }
+
+    /// Whether a box with room for `height`, the description's unless told otherwise, hides some of `text`.
+    static func continues(_ text: String, height: CGFloat = 110 - 8) -> Bool {
         // The sheet's width less its padding, the box's and the text view's own.
         let width: CGFloat = 460 - 32 - 8 - 10
         let size = (text as NSString).boundingRect(
             with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: NSFont.preferredFont(forTextStyle: .body)]).size
-        return size.height > 110 - 8
+        return size.height > height
     }
 
     private func field(_ label: String, @ViewBuilder _ control: () -> some View) -> some View {
@@ -249,7 +259,10 @@ struct BugReportSheet: View {
 
     /// One line with room kept for it, so a change of state does not resize the sheet.
     private var status: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 4) {
+            if let arrival = model.arrival, !model.isLocked {
+                Text(arrival).accessibilityIdentifier("bug-report-arrival")
+            }
             switch model.phase {
             case .collecting: working(model.progress)
             case .sending: working("Sending…")
@@ -296,6 +309,7 @@ struct BugReportSheet: View {
             // send the report, and the two answers are equally good ones.
             if case .failed = model.phase {
                 Button("Try again") { finishTyping(); model.tryAgain() }
+                    .disabled(!model.canTryAgain)
                     .accessibilityIdentifier("bug-report-try-again")
             } else {
                 Button("Send") { finishTyping(); model.send() }

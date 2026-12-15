@@ -120,7 +120,7 @@ final class BugReportConsentTests: XCTestCase {
         XCTAssertEqual(sheet.phase, .ready)
         sender.errors = [.offline]
         sheet.send()
-        _ = await reached { if case .failed = sheet.phase { true } else { false } }
+        _ = await reached { sheet.canTryAgain }
         try press("\r", 36, on: sheet)
         try await aWhile()
         XCTAssertEqual(sender.sent.count, 1, "nor does it try again")
@@ -142,11 +142,15 @@ final class BugReportConsentTests: XCTestCase {
         XCTAssertEqual(CLIHelp.pages.map(\.name).filter { $0.hasPrefix("bug-report") }, ["bug-report open", "bug-report status"])
     }
 
-    /// Every command and request there is, from the CLI's socket and from a paired phone, against a
-    /// sheet that is one press away from sending. Built from the op names, so a new op is included.
+    /// Every command and request there is, `infra.*`, `delegate.*` and `recipe.*` among them, from the
+    /// CLI's socket and from a paired phone, against a sheet that is one press away from sending. Built
+    /// from the op names, so a new op is included.
     func testNoCommandOrRequestReachesTheSender() async throws {
         let harness = FleetTestHarness()
         harness.service.scopeLevel = { .full }
+        // With neither service these answer "unavailable": `infra.up` must not reach anyone's cloud.
+        XCTAssertNil(harness.service.infra)
+        XCTAssertNil(harness.service.delegation)
         let desk = harness.store.bugReports
         desk.connect(ledger: BugReportLedger(url: nil), collector: self.collector, sender: sender)
         let sheet = try await readySheet(desk)
@@ -159,9 +163,11 @@ final class BugReportConsentTests: XCTestCase {
 
         // Every op there is, so one that could not be built here cannot be the one that sends.
         let commands = try FleetCommand.opNames.map { try Self.decoded(FleetCommand.self, $0, report.id) }
-        let requests = try FleetRequest.opNames.map { try Self.decoded(FleetRequest.self, $0, report.id) }
+        let names = FleetRequest.opNames + InfraRequest.opNames + DelegateRequest.opNames
+        let requests = try names.map { try Self.decoded(FleetRequest.self, $0, report.id) }
         XCTAssertEqual(commands.count, FleetCommand.opNames.count)
-        XCTAssertEqual(requests.count, FleetRequest.opNames.count)
+        XCTAssertEqual(requests.filter { if case .infra = $0 { true } else { false } }.count, InfraRequest.opNames.count)
+        XCTAssertEqual(requests.filter { if case .delegate = $0 { true } else { false } }.count, DelegateRequest.opNames.count)
         XCTAssertTrue(requests.contains(.bugReportStatus(id: report.id)))
 
         for isPhone in [false, true] {
@@ -180,10 +186,13 @@ final class BugReportConsentTests: XCTestCase {
             XCTAssertTrue(connected)
             for command in commands { _ = client.send(command) }
             for request in requests { _ = client.send(request) }
+            let family = [client.send(FleetRequest.infra(.list(orphans: false))), client.send(FleetRequest.delegate(.ps))]
             let status = client.send(FleetRequest.bugReportStatus(id: report.id))
             let open = client.send(FleetRequest.bugReportOpen(draft))
             let done = await reached { answered.contains(status) && answered.contains(open) }
             XCTAssertTrue(done)
+            let familyDone = await reached { family.allSatisfy { answered.contains($0) } }
+            XCTAssertTrue(familyDone, "the sends above reached their handlers")
             if isPhone {
                 XCTAssertEqual(refused[status], "out_of_scope")
                 XCTAssertEqual(refused[open], "out_of_scope")
@@ -201,7 +210,7 @@ final class BugReportConsentTests: XCTestCase {
         var frame: [String: Any] = ["op": op, "id": id.uuidString, "text": "send it", "approve": true, "anchor": "latest", "path": "/x", "projectPath": "/x",
                                     "report": ["kind": "bug", "area": "other", "title": "t", "description": "d"]]
         // What a field may be, tried in turn.
-        let values: [Any] = [id.uuidString, 1, true, [Any](), [String: Any](), "list", "latest", "approve", "option", "2026-12-15T09:00:00.000Z"]
+        let values: [Any] = [id.uuidString, 1, true, [Any](), [String: Any](), "list", "latest", "approve", "option", "show", "2026-12-15T09:00:00.000Z"]
         var tried: [String: Int] = [:]
         func set(_ path: [String], _ value: Any, in object: [String: Any]) -> [String: Any] {
             var object = object
@@ -232,14 +241,16 @@ final class BugReportConsentTests: XCTestCase {
     /// Each list is all the files there are, in the app, the CLI, the daemons and the phone.
     func testOnlyTheSheetReachesTheSender() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath()
         var code: [String: String] = [:]
         for folder in ["Sources", "Packages"] {
             let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
-            for case let url as URL in files where url.pathExtension == "swift" && !url.path.contains("/.build/") {
+            for case let found as URL in files where found.pathExtension == "swift" && !found.path.contains("/.build/") {
+                // `/tmp` is a link, and a checkout there is listed by either name.
+                let url = found.resolvingSymlinksInPath()
                 let text = try String(contentsOf: url, encoding: .utf8)
                 // Nothing below can match without one of these, and the app's other files are 20 MB.
-                let isRelevant = ["ugReport", "bug-report", "sender", "tryAgain", "submit"].contains(where: text.contains)
+                let isRelevant = ["ugReport", "bug-report", "sender", "model", "sheet"].contains(where: text.contains)
                 // The whole path, or two files of one name would be one file here.
                 code[String(url.path.dropFirst(root.path.count + 1))] = !isRelevant ? "" : text
                     .replacingOccurrences(of: "(?m)^\\s*//.*$", with: "", options: .regularExpression)
@@ -256,9 +267,21 @@ final class BugReportConsentTests: XCTestCase {
         // Who may hold a sheet's model, and what each does with it.
         XCTAssertEqual(files(#"\bBugReportSheetModel\b"#), ["BugReportDesk.swift", "BugReportSheet.swift", "BugReportSheetModel.swift"])
         XCTAssertEqual(files(#"\bsender\s*\.\s*send\b"#), ["BugReportSheetModel.swift"])
-        let press = #"\b(model|sheet|bugReports\.sheet)\??\s*\.\s*(send|tryAgain|submit)\b"#
-        XCTAssertEqual(files(press).filter { !$0.contains("/") || $0.contains("BugReport") }, ["BugReportSheet.swift"])
-        XCTAssertEqual(files(#"bugReports\.sheet\b"#), [])
+        // Other models have a `send` as well. Their files never name a report.
+        let press = #"\b(\w+\.)*(model|sheet)\??\s*\.\s*(send|tryAgain|submit)\b"#
+        let unrelated: Set<String> = ["Sources/FlightDeck/Intake/Planning/Threads/ThreadPanel.swift", "Sources/FlightDeckMobile/PromptComposer.swift",
+                                      "Sources/FlightDeckMobile/SessionTimelineScreen.swift"]
+        XCTAssertEqual(files(press).subtracting(unrelated), ["BugReportSheet.swift"])
+        XCTAssertEqual(files(#"ugReport"#).intersection(unrelated), [])
+        // Who may name the desk, and all they may do with it: a local name for it, or a way on to its
+        // sheet, would be a way to Send.
+        XCTAssertEqual(files(#"\bbugReports\b"#), Set(["BugReportNotice.swift"]).union(["Fleet/FleetService", "FlightDeckApp", "RootView", "SessionSidebar", "SessionStore"].map { "Sources/FlightDeck/\($0).swift" }))
+        let uses = try NSRegularExpression(pattern: #"\bbugReports\b(?!\.(?:open|status|connect|reportFromHelp)\(|, onDismiss: refocusTerminal\)|\)\)| = BugReportDesk\(\)\n)"#)
+        for (name, text) in code {
+            let range = NSRange(text.startIndex..., in: text)
+            XCTAssertNil(uses.firstMatch(in: text, range: range).map { (text as NSString).substring(with: NSRange(location: $0.range.location, length: min(60, range.length - $0.range.location))) }, name)
+        }
+        XCTAssertEqual(files(#"\bBugReportDesk\b"#), ["BugReportDesk.swift", "BugReportNotice.swift", "Sources/FlightDeck/Fleet/FleetService.swift", "Sources/FlightDeck/SessionStore.swift"])
 
         func count(_ pattern: String, _ name: String) throws -> Int {
             let text = try XCTUnwrap(code["Sources/FlightDeck/BugReport/\(name)"])

@@ -4518,7 +4518,8 @@ file that may name the sender.
   holds the files listed. If not, it makes the bundle again and waits for another press. A file the
   person deleted in the Finder stays out (a line in `report.json` says so), and one they edited goes
   as they left it. While sending, the text cannot be edited and Cancel stops the upload; closing the
-  sheet stops it too.
+  sheet stops it too. For a second after anything on the sheet changes, Send and Try again do nothing,
+  so a double press cannot send what nobody has read; nor is Escape a "no" in the second after Cancel.
 - The title and description go beside the zip, and on by email, so `BugReportBundle` carries them as
   the collector redacted them and `BugReportSender` sends those, never the draft's. When they differ
   from what was typed, the sheet shows the text that goes, with each replacement marked.

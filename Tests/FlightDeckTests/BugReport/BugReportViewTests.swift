@@ -27,23 +27,23 @@ final class BugReportViewTests: XCTestCase {
                                    writer: agent ? "the agent in “api”" : nil,
                                    about: agent ? "About: tab “api”, planning request “Move billing to the new provider”" : nil,
                                    offer: agent ? nil : .init(title: "A closed tab came back", writer: "the agent in “api”", open: {}),
-                                   collector: collector, sender: sender, settle: .zero)
+                                   collector: collector, sender: sender, settle: .zero, reading: .zero)
     }
 
     private func states() async -> [(String, BugReportSheetModel)] {
         var states: [(String, BugReportSheetModel)] = []
         let ready = model()
-        _ = await reached { ready.phase == .ready }
+        _ = await reached { ready.canSend }
         states.append(("ready", ready))
 
         let transcript = model()
         transcript.draft.includesTranscript = true
-        _ = await reached { transcript.phase == .ready }
+        _ = await reached { transcript.canSend }
         states.append(("ready-conversation", transcript))
 
         collector.mask = { $0.replacingOccurrences(of: "“api”", with: "project-2") }
         let masked = model()
-        _ = await reached { masked.phase == .ready }
+        _ = await reached { masked.canSend }
         states.append(("ready-masked", masked))
         collector.mask = { $0 }
 
@@ -52,21 +52,21 @@ final class BugReportViewTests: XCTestCase {
         states.append(("help-empty", help))
 
         let sent = model()
-        _ = await reached { sent.phase == .ready }
+        _ = await reached { sent.canSend }
         sent.send()
         _ = await reached { if case .sent = sent.phase { true } else { false } }
         states.append(("sent", sent))
 
         sender.errors = [.refused("Too many reports from this address. Please try again in an hour.")]
         let failed = model()
-        _ = await reached { failed.phase == .ready }
+        _ = await reached { failed.canSend }
         failed.send()
         _ = await reached { if case .failed = failed.phase { true } else { false } }
         states.append(("failed", failed))
 
         sender.isGated = true
         let sending = model()
-        _ = await reached { sending.phase == .ready }
+        _ = await reached { sending.canSend }
         sending.send()
         states.append(("sending", sending))
 

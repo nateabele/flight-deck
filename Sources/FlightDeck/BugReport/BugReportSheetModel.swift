@@ -22,6 +22,12 @@ import Foundation
 /// until the new list is up: the text is written into the bundle, so a secret deleted from the
 /// description would otherwise still be sent in a file.
 ///
+/// **A press is for what has been read.** Anything that changes what the sheet shows (the files, the
+/// text, the bundle, a failure) starts a second in which Send and Try again do nothing. A second
+/// Space, or the other half of a double click, was aimed at what stood there before: it sent a list
+/// that had been up for 60 ms. The wait is in `send()` and `tryAgain()` themselves, since a button that
+/// has the keyboard still acts when it is disabled.
+///
 /// **A send ends with its sheet, with Cancel, or after `BugReportSender.limit`**, and none of the
 /// three is ever picked up again by itself.
 @MainActor
@@ -49,6 +55,7 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
 
     @Published var draft: BugReportDraft {
         didSet {
+            if draft != oldValue { startReading() }
             // While it is locked the boxes are plain text. Should a change get in all the same,
             // `submit` sees that the bundle is not of this draft.
             guard draft != oldValue, !isLocked else { return }
@@ -57,7 +64,15 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
             collect(after: draft.includesTranscript != oldValue.includesTranscript ? .zero : settle)
         }
     }
-    @Published private(set) var phase: Phase = .collecting
+    @Published private(set) var phase: Phase = .collecting {
+        didSet {
+            guard phase != oldValue else { return }
+            startReading()
+            if oldValue == .sending { leftSending = .now }
+        }
+    }
+    /// What is shown has been up long enough to be what a press is about.
+    @Published private(set) var isRead = false
     /// The files on show. While a new list is made the old one stays, dimmed, so the sheet does
     /// not jump under the pointer.
     @Published private(set) var files: [BugReportFile] = []
@@ -66,6 +81,8 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
 
     /// Why the sheet is waiting for another press, when it is not a failure.
     @Published private(set) var note: String?
+    /// Stays until a report is sent: whatever is changed after it, the first may be there already.
+    @Published private(set) var arrival: String?
     /// "Don't send" was pressed (or Escape) over text the person wrote.
     @Published var asksToDiscard = false
 
@@ -81,13 +98,16 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
     private let collector: any BugReportCollecting
     private let sender: any BugReportSending
     private let settle: Duration
+    private let reading: Duration
+    private var readingTask: Task<Void, Never>?
+    private var leftSending: ContinuousClock.Instant?
     private let onAnswer: (Answer) -> Void
     private let onClose: () -> Void
 
     /// The draft's id is this bundle's own. The server refuses an id it has already stored with
     /// other files, and an upload whose answer was lost may have been stored. Trying again keeps
     /// both, which the server takes as one report.
-    private var collected: (draft: BugReportDraft, bundle: BugReportBundle)?
+    private var collected: (draft: BugReportDraft, bundle: BugReportBundle)? { didSet { startReading() } }
     /// As it was opened, to tell whether the person has written anything.
     private let original: BugReportDraft
     private var isPutAway = false
@@ -98,7 +118,7 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
 
     init(draft: BugReportDraft, record: UUID?, conversation: String?, writer: String? = nil, about: String? = nil, offer: Offer? = nil,
          collector: any BugReportCollecting, sender: any BugReportSending,
-         settle: Duration = .milliseconds(600),
+         settle: Duration = .milliseconds(600), reading: Duration = .seconds(1),
          onAnswer: @escaping (Answer) -> Void = { _ in }, onClose: @escaping () -> Void = {}) {
         self.draft = draft
         self.record = record
@@ -110,6 +130,7 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
         self.collector = collector
         self.sender = sender
         self.settle = settle
+        self.reading = reading
         self.onAnswer = onAnswer
         self.onClose = onClose
         collect(after: .zero)
@@ -134,7 +155,18 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
         return collected.flatMap { BugReportLimits.problem(title: $0.bundle.title, description: $0.bundle.description) }
     }
 
-    var canSend: Bool { phase == .ready && isCurrent && problem == nil }
+    var canSend: Bool { phase == .ready && isRead && isCurrent && problem == nil }
+
+    var canTryAgain: Bool { if case .failed = phase { isRead } else { false } }
+
+    private func startReading() {
+        if isRead { isRead = false }
+        readingTask?.cancel()
+        readingTask = Task { [weak self, reading] in
+            try? await Task.sleep(for: reading)
+            if !Task.isCancelled { self?.isRead = true }
+        }
+    }
 
     /// The bundle was made from exactly what the boxes say now.
     private var isCurrent: Bool {
@@ -179,7 +211,7 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
 
     /// After a failed send, the same report again. After a failed collection, another collection.
     func tryAgain() {
-        guard case .failed = phase else { return }
+        guard canTryAgain else { return }
         submit()
     }
 
@@ -190,7 +222,9 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
     }
 
     func dontSend() {
-        guard !isLocked else { return }
+        // Escape is this and, while sending, Cancel: pressed twice it must not be a lasting "no" to a
+        // report that may have arrived.
+        guard !isLocked, leftSending.map({ $0.duration(to: .now) >= reading }) ?? true else { return }
         if isEdited { asksToDiscard = true } else { discardAndClose() }
     }
 
@@ -297,13 +331,14 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
         sending = Task {
             do {
                 let receipt = try await sender.send(report.bundle, for: report.draft)
+                arrival = nil
                 phase = .sent(receipt)
                 onAnswer(.sent(reference: receipt.reference))
                 putFilesAway()
                 return
             } catch where Self.isCancellation(error) {
                 phase = .ready
-                note = "Sending was stopped. The report may already have arrived. If you press Send again without changing anything, it still counts as one report."
+                arrival = "Sending was stopped. The report may already have arrived. Sent again unchanged, it still counts as one report."
                 if !isCurrent, !isPutAway { collect(after: .zero) }
             } catch {
                 phase = .failed(Self.sentence(error, includesTranscript: report.draft.includesTranscript))

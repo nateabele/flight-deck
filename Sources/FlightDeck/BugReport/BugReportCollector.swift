@@ -66,7 +66,8 @@ final class BugReportCollector: BugReportCollecting {
 
     func wasChanged(_ bundle: BugReportBundle) -> Bool {
         guard let written, written.files == bundle.directory else { return false }
-        var found = !FileManager.default.fileExists(atPath: bundle.zip.path)
+        // The archive is what goes, so one that is gone or is another needs making again.
+        var found = (try? Data(contentsOf: bundle.zip)).map(Self.digest) != bundle.sha256
         for (name, data) in written.contents {
             let now = try? Data(contentsOf: bundle.directory.appendingPathComponent(name))
             guard now != data else { continue }
@@ -76,6 +77,8 @@ final class BugReportCollector: BugReportCollecting {
         }
         return found
     }
+
+    nonisolated private static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
     nonisolated static func prune(_ reports: URL, now: Date) { BugReportFolder.prune(reports, now: now) }
 
@@ -96,10 +99,19 @@ final class BugReportCollector: BugReportCollecting {
         let task = Task.detached(priority: .userInitiated) { [contents] in
             try await Work.assemble(draft, gathered, contents, changes: changes, sizeLimit: sizeLimit, reports: reports)
         }
-        let (bundle, files) = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        let (bundle, files): (BugReportBundle, [String: Data])
+        do {
+            (bundle, files) = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        } catch let error as BugReportError where error == Self.nothingLeft {
+            // Kept, what they removed would make every later try end here too.
+            finish()
+            throw error
+        }
         written = (bundle.directory, files)
         return bundle
     }
+
+    nonisolated private static let nothingLeft = BugReportError.refused("You removed every file, so there is nothing to send. Try again gathers them anew.")
 
     private func gather(_ draft: BugReportDraft) async throws -> Gathered {
         let subject = Subject(session: draft.session, intake: draft.intake)
@@ -289,7 +301,7 @@ final class BugReportCollector: BugReportCollecting {
                 let report = BugReportRedactor.encode(object, pretty: true)
                 contents.items.insert(Item(name: "report.json", why: "Your words, the versions of Flight Deck and macOS, and a list of what this report holds and what was left out.", data: report), at: 0)
             }
-            guard !contents.items.isEmpty else { throw BugReportError.refused("You removed every file, so there is nothing to send.") }
+            guard !contents.items.isEmpty else { throw BugReportCollector.nothingLeft }
             var bundle = try await write(contents.items, in: reports)
             bundle.title = title; bundle.description = description
             return (bundle, Dictionary(uniqueKeysWithValues: contents.items.map { ($0.name, $0.data) }))
@@ -329,8 +341,7 @@ final class BugReportCollector: BugReportCollecting {
                 try Task.checkCancellation()
                 guard zipped.status == 0 else { throw CocoaError(.fileWriteUnknown) }
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder.zip.path)
-                let digest = SHA256.hash(data: try Data(contentsOf: folder.zip))
-                return bundle(digest.map { String(format: "%02x", $0) }.joined())
+                return bundle(BugReportCollector.digest(try Data(contentsOf: folder.zip)))
             } catch {
                 BugReportFolder.remove(bundle(""))
                 throw error

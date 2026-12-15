@@ -39,6 +39,7 @@ Do not open one for:
 ## At most once
 
 - One draft per problem. While a draft waits, a second one about the same area is the same report.
+- A refusal is a sentence that ends in its code, such as `(declined)`:
 - `declined` means the user said no. Do not open another in this session, and do not bring it up.
 - `already_reported` means a report about that area was sent today. Do not open another for it; a new
   fault there can wait until tomorrow.

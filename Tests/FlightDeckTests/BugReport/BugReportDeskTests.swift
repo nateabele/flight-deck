@@ -98,6 +98,18 @@ final class BugReportDeskTests: XCTestCase {
         XCTAssertEqual(desk.waiting?.id, theirs)
     }
 
+    /// One "no" for every tab that asked it.
+    func testANoToASharedDraftAnswersWhatTheOtherTabHasWaitingToo() throws {
+        let desk = desk()
+        let shared = try desk.open(asked("tabs"), opener: tab).get().id
+        let theirs = try desk.open(asked("phone"), opener: other).get().id
+        XCTAssertEqual(try desk.open(asked("tabs"), opener: other).get().id, shared)
+        let third = UUID(), unasked = try desk.open(asked("hosts"), opener: third).get().id
+        desk.decline(shared)
+        XCTAssertEqual(try desk.status(theirs, opener: other).get().state, "declined")
+        XCTAssertEqual(desk.waiting?.id, unasked, "a tab that asked something else was not told no")
+    }
+
     func testNoMoreThanThreeWait() throws {
         let desk = desk()
         for area in ["tabs", "planning", "phone"] { _ = try desk.open(asked(area), opener: UUID()).get() }
