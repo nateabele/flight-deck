@@ -140,6 +140,31 @@ final class ClaudeDialogVetoTests: XCTestCase {
         XCTAssertFalse(ClaudeTextChannel.isKnownNonComposer(screen))
     }
 
+    /// The same for the lower-case footer. A line that ends in the footer's words reads as one, so only
+    /// the composer under it tells that it is text in the conversation. Authored, like the one above.
+    func testALowerCaseFooterLeftInScrollbackDoesNotVeto() throws {
+        let composer = try viewport("idle-empty-box")
+        for line in [
+            "  Sources/Dialog.swift:12:    /// enter to confirm · esc to cancel",
+            "      14 +  enter to confirm · esc to cancel",
+            "⏺ The trust screen now ends in enter to confirm · esc to cancel",
+        ] {
+            XCTAssertTrue(ClaudeTextChannel.isKnownNonComposer(line + "\n"), "reads as a footer by itself: \(line)")
+            XCTAssertFalse(ClaudeTextChannel.isKnownNonComposer(line + "\n\n" + composer), line)
+        }
+    }
+
+    /// Only the trust screen is captured from a claude that prints lower case. This holds every other
+    /// captured dialog's layout to that rule, with nothing but the footer's casing changed.
+    func testEveryCapturedFooterIsAlsoReadInLowerCase() throws {
+        for name in Self.dialogs {
+            let screen = try viewport(name)
+            guard screen.contains(ClaudeTextChannel.dialogFooterToken) else { continue }
+            let lower = screen.replacingOccurrences(of: ClaudeTextChannel.dialogFooterToken, with: "esc to cancel")
+            XCTAssertTrue(ClaudeTextChannel.hasDialogFooter(lower), name)
+        }
+    }
+
     func testEveryDialogCaptureVetoes() throws {
         for name in Self.dialogs {
             XCTAssertTrue(

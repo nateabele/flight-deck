@@ -221,12 +221,20 @@ struct ClaudeTextChannel: AgentTextChannel {
     /// (`enter to confirm · esc to cancel`, `workspace-trust-worktree-347.captured`), and matching only
     /// the old casing let a prompt be typed into its folder-trust screen.
     ///
-    /// The old casing matches anywhere. Any other must be a whole ` · `-separated segment of a line, as
-    /// in `ScreenPromptReader.isPanelHint`: codex and gemini print the phrase in lower case, and prose
-    /// about them in the scrollback must not refuse every injection.
+    /// The old casing matches anywhere. Any other is held to the rules of `ScreenPromptReader.panel`'s
+    /// hint: a whole ` · `-separated segment of a line, with no `❯` line below it. An agent can print
+    /// such a line itself (a diff, a search result, prose about codex), and above a composer it is only
+    /// text: a veto there refuses every injection until the line scrolls away.
     static func hasDialogFooter(_ viewport: String) -> Bool {
-        viewport.contains(dialogFooterToken) || viewport.split(whereSeparator: { $0 == "\n" || $0 == "·" }).contains {
-            $0.trimmingCharacters(in: .whitespaces).lowercased() == dialogFooterToken.lowercased()
+        if viewport.contains(dialogFooterToken) { return true }
+        let lines = viewport.components(separatedBy: "\n")
+        guard let footer = lines.lastIndex(where: {
+            $0.split(separator: "·").contains {
+                $0.trimmingCharacters(in: .whitespaces).lowercased() == dialogFooterToken.lowercased()
+            }
+        }) else { return false }
+        return !lines[(footer + 1)...].contains {
+            $0.trimmingCharacters(in: .whitespaces).first == ChoiceDialog.claudeMarker
         }
     }
 
