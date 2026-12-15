@@ -5,6 +5,29 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Flight Control locks shipped: the Agent Mail cutover (2026-12-15)
+
+Phase 2 (`feat/fc-locks`) was installed at 00:53. The cutover moved all six Flight Control
+repositories in about 12 s, with no refusal or warning, matching the dry run. Left:
+- **The cutover's notice reached no working agent.** All three were in paused swarms, so they are in
+  `untold`, and the report says "Flight Deck tries again when it next starts": a resume does not
+  retry. They were told by hand with `flightdeck peer send`.
+- **`swarm pause` and `swarm resume` needed two tries for one swarm** (a project opened through a
+  symlinked path). Each first call exited 0 and changed nothing; the same calls on another project's
+  swarms worked the first time. Not investigated.
+- **`flightdeck lock list .` leaves out named locks** such as `merge:main`, held by the caller itself.
+  `lock why merge:main` shows them.
+- **Agent Mail leaves untracked files the cutover does not touch:** its Windows launchers
+  (`.githooks/*.cmd`, `*.ps1`) and its `__pycache__` in one project, and `.agent-mail.yaml` in five
+  (tracked in two). All are inert.
+- **SwarmUITests fail on master and on the branch alike** on the UI-test Mac: an
+  `NSInvalidArgumentException` ("Can't do regex matching on object 3") inside XCTest's element query
+  in the right-click menu helper, and the hand-off test's task chip not found. So the drawer and the
+  sidebar mark have still not been seen in that suite.
+- **A test read this Mac's materialized plugin copy** (`GrokHomeFilesTests`), so it passed or failed
+  with whichever build last refreshed it. Fixed in 52799a286; other tests may still read
+  `ClaudePluginLocation.materializedDirectory` through a default argument.
+
 ## Shortcut overlay audit (2026-12-14)
 
 - **The "On Screen" group has not been looked at on a real screen.** Tests cover which controls it
