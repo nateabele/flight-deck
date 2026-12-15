@@ -96,10 +96,19 @@ final class GuideCodexTests: XCTestCase {
     private let transport = CodexResumeTests.ScriptedTransport()
     private let preferences = PreferencesStore(persistence: MemoryPreferences())
     private var installs: [URL] = []
+    /// The codex homes that hold a guide skill on disk, and every time the store looked.
+    private var homesWithSkills: Set<URL> = []
+    private var lookups: [URL] = []
 
     private func project(_ name: String) -> String { temp.appendingPathComponent(name).path }
 
     private var account: UUID? { preferences.resolvedAccountID(for: .codex, in: nil) }
+
+    private var accountHome: URL { account.flatMap { preferences.account(id: $0)?.home } ?? AgentID.codex.builtInHome }
+
+    /// All a thread outside guided mode is ever sent: enough to overrule a daemon that a guided
+    /// tab's shell started, and nothing about guided mode itself.
+    private static let standDown = ["FD_GUIDED": "0"]
 
     private static let guideEnvironment = GuideLaunch.environment(
         guided: true, explainMore: false, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"))
@@ -144,6 +153,10 @@ final class GuideCodexTests: XCTestCase {
         store.guidePack = { [bundle] in GuidePluginLocation.directory(bundle: bundle) }
         store.guideBinary = { URL(fileURLWithPath: "/Fake.app/fd-guide") }
         store.installCodexGuideSkills = { [weak self] in self?.installs.append($0) }
+        store.codexHomeHoldsGuideSkills = { [weak self] home in
+            self?.lookups.append(home)
+            return self?.homesWithSkills.contains(home) ?? false
+        }
         store.overrideAdapter(adapter(over: transport), for: .codex, account: account)
         for name in ["guided", "guided two"] {
             preferences.setProjectSettings(project(name), ProjectSettings(guided: true))
@@ -172,7 +185,7 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertEqual(transport.lastParams["thread/start"]?["approvalsReviewer"] as? String, "auto_review")
         XCTAssertNil(transport.lastParams["thread/start"]?["sandbox"])
         XCTAssertEqual(sentEnvironment("thread/start"), guideEnvironment("guided"))
-        XCTAssertEqual(installs, [account.flatMap { preferences.account(id: $0)?.home } ?? AgentID.codex.builtInHome])
+        XCTAssertEqual(installs, [accountHome])
         // The running daemon is told about the new skills before the thread that needs them starts.
         XCTAssertEqual(transport.lastParams["skills/list"]?["cwds"] as? [String], [guided])
         XCTAssertLessThan(try XCTUnwrap(transport.methods.firstIndex(of: "skills/list")),
@@ -181,7 +194,12 @@ final class GuideCodexTests: XCTestCase {
         _ = try await store.createSession(agent: .codex, in: plain).get()
         XCTAssertEqual(transport.lastParams["thread/start"]?["cwd"] as? String, plain)
         XCTAssertEqual(injected(), ["normal"])
-        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"], "a developer's thread is untouched")
+        // The home now holds the guide skills, so this thread is told it is not guided, and no more.
+        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd", "config"])
+        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]?["config"] as? [String: Any]).keys),
+                       ["shell_environment_policy"])
+        XCTAssertEqual(sentEnvironment("thread/start"), Self.standDown)
+        XCTAssertEqual(lookups, [], "the store installed them itself, so it does not go and look")
         XCTAssertEqual(installs.count, 1)
         XCTAssertEqual(transport.methods.filter { $0 == "skills/list" }.count, 1)
     }
@@ -202,6 +220,65 @@ final class GuideCodexTests: XCTestCase {
             _ = try await store.createSession(agent: .codex, in: project(name)).get()
             XCTAssertEqual(sentEnvironment("thread/start")?["FD_GUIDE_ROOT"], project(name))
         }
+    }
+
+    // MARK: Threads that are not guided
+
+    /// A developer who never used guided mode: start, swarm worker and resume are what they were
+    /// before guided mode existed.
+    func testADeveloperWithoutTheGuideSkillsIsSentNothing() async throws {
+        let store = makeStore(persistence: restoring(["plain"]))
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/resume"]).keys), ["threadId", "excludeTurns"])
+        for worker in [false, true] {
+            _ = try await store.createSession(agent: .codex, in: project("plain"), swarmAgent: worker).get()
+            XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"])
+        }
+        XCTAssertEqual(installs, [])
+    }
+
+    /// A daemon that a guided tab's shell started runs every thread's commands with `FD_GUIDED=1`,
+    /// and it outlives the app, so the skills an earlier run left in the home are enough to need this.
+    func testAPlainThreadOnAnAccountHoldingTheSkillsIsToldItIsNotGuided() async throws {
+        homesWithSkills = [accountHome]
+        let store = makeStore()
+        for worker in [false, true] {
+            _ = try await store.createSession(agent: .codex, in: project("plain"), swarmAgent: worker).get()
+            XCTAssertEqual(sentEnvironment("thread/start"), Self.standDown)
+        }
+        XCTAssertEqual(lookups, [accountHome], "a home that holds them is not asked again")
+        XCTAssertEqual(installs, [])
+        XCTAssertFalse(transport.methods.contains("skills/list"))
+    }
+
+    /// Looked up once for the account, however many tabs wait on the restore.
+    func testARestoredPlainThreadIsToldItIsNotGuided() async throws {
+        homesWithSkills = [accountHome]
+        let store = makeStore(persistence: restoring(["plain", "plain", "plain"]))
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertEqual(sentEnvironment("thread/resume"), Self.standDown)
+        XCTAssertEqual(lookups, [accountHome])
+    }
+
+    /// This restore is what puts the skills in the home, so the plain tab cannot rely on an earlier run.
+    func testAPlainTabRestoredBesideAGuidedOneIsToldItIsNotGuided() async throws {
+        let store = makeStore(persistence: restoring(["guided", "plain"]))
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertEqual(sentEnvironment("thread/resume"), Self.standDown)
+    }
+
+    /// Each account's home is its own answer.
+    func testAPlainTabMovedToAnAccountHoldingTheSkillsIsToldItIsNotGuided() async throws {
+        let (store, there, second) = try await movingToASecondAccount(project: "plain") { self.homesWithSkills = [$0] }
+        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"])
+        let policy = (there.lastParams["thread/resume"]?["config"] as? [String: Any])?["shell_environment_policy"] as? [String: Any]
+        XCTAssertEqual(policy?["set"] as? [String: String], Self.standDown)
+        XCTAssertEqual(lookups.last, second)
+        XCTAssertEqual(installs, [])
+        withExtendedLifetime(store) {}
     }
 
     /// A restored guided tab gets the skills before its pin is settled, and a thread that has to be
@@ -242,32 +319,42 @@ final class GuideCodexTests: XCTestCase {
 
     /// The new account's home may never have held the skills, and its server never saw the thread.
     func testAGuidedTabMovedToAnotherAccountIsGuidedThere() async throws {
+        let (store, there, second) = try await movingToASecondAccount(project: "guided")
+        XCTAssertEqual(installs.map(\.path), [temp.appendingPathComponent("first").path, second.path])
+        XCTAssertEqual(there.lastParams["skills/list"]?["cwds"] as? [String], [project("guided")])
+        let resume = try XCTUnwrap(there.lastParams["thread/resume"])
+        XCTAssertEqual(resume["approvalsReviewer"] as? String, "auto_review")
+        let policy = (resume["config"] as? [String: Any])?["shell_environment_policy"] as? [String: Any]
+        XCTAssertEqual(policy?["set"] as? [String: String], guideEnvironment("guided"))
+        withExtendedLifetime(store) {}
+    }
+
+    /// Opens a codex tab in `name` on one account and moves it to another. Answers the second
+    /// account's transport and home; `arrange` is given that home before the store exists.
+    private func movingToASecondAccount(
+        project name: String, arrange: (URL) -> Void = { _ in }
+    ) async throws -> (SessionStore, CodexResumeTests.ScriptedTransport, URL) {
         let first = AgentAccount(agent: .codex, displayName: "First", home: temp.appendingPathComponent("first"))
         let second = AgentAccount(agent: .codex, displayName: "Second", home: temp.appendingPathComponent("second"))
         for account in [first, second] {
             try FileManager.default.createDirectory(at: account.home, withIntermediateDirectories: true)
         }
         preferences.preferences.accountList = AccountList(entries: [.account(first), .account(second)])
+        arrange(second.home)
         let store = makeStore()
         store.accountResolver = AccountResolver(preferences: preferences, ledger: CapacityLedger(now: Date.init))
         (store.accountSwitchDelay, store.accountSwitchGrace, store.accountSwitchWindDownLimit) = (.zero, .zero, .zero)
         let there = CodexResumeTests.ScriptedTransport()
         store.overrideAdapter(adapter(over: transport), for: .codex, account: first.id)
         store.overrideAdapter(adapter(over: there), for: .codex, account: second.id)
-        let tab = try await store.createSession(agent: .codex, in: project("guided"), account: first.id).get()
-        XCTAssertEqual(installs, [first.home])
+        let tab = try await store.createSession(agent: .codex, in: project(name), account: first.id).get()
 
         let answer = store.requestAccountSwitch(tab, target: "Second")
         XCTAssertTrue(answer.ok, answer.message)
         for _ in 0..<2000 where store.rollingOver.contains(tab) { try await Task.sleep(nanoseconds: 1_000_000) }
 
         XCTAssertEqual(store.session(for: tab)?.accountID, second.id)
-        XCTAssertEqual(installs, [first.home, second.home])
-        XCTAssertEqual(there.lastParams["skills/list"]?["cwds"] as? [String], [project("guided")])
-        let resume = try XCTUnwrap(there.lastParams["thread/resume"])
-        XCTAssertEqual(resume["approvalsReviewer"] as? String, "auto_review")
-        let policy = (resume["config"] as? [String: Any])?["shell_environment_policy"] as? [String: Any]
-        XCTAssertEqual(policy?["set"] as? [String: String], guideEnvironment("guided"))
+        return (store, there, second.home)
     }
 
     /// Below the floor codex may not know the reviewer. Asking on request without one would put
@@ -448,7 +535,7 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertEqual(sentHooks("thread/start"), expectedHooks)
 
         _ = try await store.createSession(agent: .codex, in: project("plain")).get()
-        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"], "a developer's thread is untouched")
+        XCTAssertNil(sentHooks("thread/start"), "a project that is not guided is not gated")
 
         _ = try await store.createSession(agent: .codex, in: project("guided"), swarmAgent: true).get()
         XCTAssertNil(sentHooks("thread/start"), "a worker is not gated")

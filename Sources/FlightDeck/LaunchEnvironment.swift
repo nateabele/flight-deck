@@ -16,9 +16,11 @@ import os
 enum LaunchEnvironment {
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "environment")
 
-    /// Variables only an agent's tool call, or a Flight Deck tab, would have set.
+    /// Variables only an agent's tool call, or a Flight Deck tab, would have set. `FD_GUIDED` is one
+    /// because a guided tab has no session id while the control socket is off; unscrubbed, it would
+    /// also reach the codex and OpenCode servers the app starts, which outlive the app.
     static let markers: Set<String> = [
-        "CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID", "FLIGHT_DECK_SESSION_ID", "AI_AGENT",
+        "CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID", "FLIGHT_DECK_SESSION_ID", "AI_AGENT", "FD_GUIDED",
     ]
 
     /// Dropped by prefix: session identity from claude, codex and Flight Deck's own tabs.

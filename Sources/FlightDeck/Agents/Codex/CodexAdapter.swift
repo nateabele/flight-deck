@@ -209,11 +209,13 @@ struct CodexAdapter: AgentAdapter {
     /// shared by projects that are not, so `SessionStore.guiding` sets it on a copy per tab.
     var guideOrientation: String?
 
-    /// The guided variables (`GuideLaunch.environment`) for this thread's commands, set with
-    /// `guideOrientation` and empty like it. On the shared daemon a command runs in the
-    /// app-server's environment, which is whichever tab started it, so a tab's own variables never
-    /// reach its thread. Probed on codex-cli 0.177.4: the table merges with the user's own
-    /// `shell_environment_policy.set`, and a thread started without it on the same server sees none.
+    /// The guided variables for this thread's commands: `GuideLaunch.environment` for a guided
+    /// project, `GuideLaunch.standDown` for any other on an account whose home holds the guide
+    /// skills, and empty otherwise. Set like `guideOrientation`, on a copy per tab. On the shared
+    /// daemon a command runs in the app-server's environment, which is whichever tab started it, so
+    /// a tab's own variables never reach its thread and another tab's may. Probed on codex-cli
+    /// 0.177.4: the table merges with the user's own `shell_environment_policy.set`, and wins over
+    /// the server's environment on `thread/start` and `thread/resume`.
     var guideEnvironment: [String: String] = [:]
 
     /// The guide's question and end-of-turn hooks for this thread, set with `guideOrientation` and nil

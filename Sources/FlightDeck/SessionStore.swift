@@ -1757,7 +1757,7 @@ final class SessionStore: ObservableObject {
             // a tab whose daemon is not live — which a just-created one already is.
             let instance = instance(for: updated)
             let prepared = try? await preparedAdapter(for: instance)
-            if let prepared { await installGuideSkills(for: [updated], using: prepared) }
+            if let prepared { await settleGuideSkills(for: [updated], using: prepared) }
             let adapter = guiding(prepared ?? self.adapter(for: instance), for: updated)
             var binding = adapter.binding(for: updated)
             if prepared != nil, let settled = try? await adapter.rebind(for: updated, options: options) {
@@ -2852,6 +2852,13 @@ final class SessionStore: ObservableObject {
     var installCodexGuideSkills: (URL) async -> Void = {
         await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
     }
+    /// Test seam: whether a codex home holds a guide skill. A test must not depend on the real one.
+    var codexHomeHoldsGuideSkills: (URL) async -> Bool = {
+        await CodexBundledSkill.anyInstalledOffMainActor(CodexBundledSkill.guideSet, codexHome: $0)
+    }
+    /// The codex accounts known to hold the guide skills (`settleGuideSkills`). Remembered, so
+    /// `guiding` needs no disk: a restore calls it between reading a tab's pin and typing it.
+    private var codexAccountsHoldingGuideSkills: Set<AgentInstance> = []
     /// Its twin for the agents whose skills are files in their home (`copyGuideSkills`). Answers
     /// whether the copy worked.
     var installHomeGuideSkills: @Sendable (AgentID, URL) async -> Bool = {
@@ -4780,7 +4787,7 @@ final class SessionStore: ObservableObject {
         let binding: AgentBinding
         do {
             let prepared = try await preparedAdapter(for: instance)
-            await installGuideSkills(for: [draft], using: prepared)
+            await settleGuideSkills(for: [draft], using: prepared)
             binding = try await guiding(prepared, for: draft).prepare(for: draft, options: options)
         } catch {
             let failure = launchError(from: error, agent: agent)
@@ -5281,10 +5288,18 @@ final class SessionStore: ObservableObject {
     }
 
     /// `adapter` as this tab's conversation must be started or resumed with: a codex or OpenCode
-    /// adapter carrying what a guided project's tab is told, and unchanged otherwise.
+    /// adapter carrying what a guided project's tab is told, and unchanged otherwise. The exception is
+    /// a codex account that holds the guide skills, where a thread of any other project is told it is
+    /// not guided (`GuideLaunch.standDown`). OpenCode needs none of that: Flight Deck joins only a
+    /// server it started itself, and its guided commands carry their own variables.
     /// A copy, because the account's own adapter also serves projects that are not guided.
     private func guiding(_ adapter: any AgentAdapter, for session: Session) -> any AgentAdapter {
-        guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return adapter }
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false else {
+            guard var codex = adapter as? CodexAdapter,
+                  codexAccountsHoldingGuideSkills.contains(instance(for: session)) else { return adapter }
+            codex.guideEnvironment = GuideLaunch.standDown
+            return codex
+        }
         if var codex = adapter as? CodexAdapter {
             codex.guideEnvironment = guideEnvironment(for: session)
             codex.guideHooks = codexGuideHooks(codex.guideEnvironment)
@@ -5324,18 +5339,30 @@ final class SessionStore: ObservableObject {
         return copy
     }
 
-    /// Puts the guide skills in one account's codex home before its guided tabs start; does
-    /// nothing when none of `tabs` is guided. Not beside `launchSet` in `startCodex`: one account's
+    /// Puts the guide skills in one account's codex home before its guided tabs start. When none of
+    /// `tabs` is guided it installs nothing, and only learns whether an earlier run did, for
+    /// `guiding`. `tabs` are all on one account. Not beside `launchSet` in `startCodex`: one account's
     /// stack serves guided and other projects alike, and a home that never runs a guided tab must
     /// not list them. Once installed they stay, in front of every project on the account, so each
     /// skill's first step is `fd-guide brief status` and it stops unless that says guided.
     ///
     /// The daemon may have been up, with its skill list cached, long before this copy, so it is
     /// told to read the folder again; otherwise the orientation would name a skill it cannot see.
-    private func installGuideSkills(for tabs: [Session], using adapter: any AgentAdapter) async {
+    private func settleGuideSkills(for tabs: [Session], using adapter: any AgentAdapter) async {
+        guard let instance = tabs.first.map({ self.instance(for: $0) }), let codex = adapter as? CodexAdapter else { return }
+        let home = home(ofAccount: instance.account, agent: .codex)
         let guided = tabs.filter { preferences?.isGuided(project: $0.workingDirectory) ?? false }
-        guard let first = guided.first, let codex = adapter as? CodexAdapter else { return }
-        await installCodexGuideSkills(home(ofAccount: instance(for: first).account, agent: .codex))
+        guard !guided.isEmpty else {
+            // Only a yes is kept: another build, or a shared skills folder, can add them mid-run.
+            if codex.sharedSocketPath != nil, !codexAccountsHoldingGuideSkills.contains(instance),
+               await codexHomeHoldsGuideSkills(home) {
+                codexAccountsHoldingGuideSkills.insert(instance)
+            }
+            return
+        }
+        await installCodexGuideSkills(home)
+        // Without asking whether the copy landed: one that outlasts its deadline still lands later.
+        codexAccountsHoldingGuideSkills.insert(instance)
         await CanvasSkillRefresh.codex(rpc: codex.rpc, shared: codex.sharedSocketPath != nil,
                                        cwds: guided.map(\.transcriptDirectory))
     }
@@ -6289,7 +6316,7 @@ final class SessionStore: ObservableObject {
         // sit between the reconcile pass and that read.
         for (instance, prepared) in preparedPerAccount {
             guard let prepared else { continue }
-            await installGuideSkills(
+            await settleGuideSkills(
                 for: tabIDs.compactMap { self.session(for: $0) }.filter { self.instance(for: $0) == instance },
                 using: prepared)
         }

@@ -36,6 +36,15 @@ final class LaunchEnvironmentTests: XCTestCase {
         XCTAssertEqual(LaunchEnvironment.strays(in: env), [])
     }
 
+    /// With the control socket off (`FlightDeckControlSocket`), a guided tab's shell carries no
+    /// session id. An app opened from it would hand `FD_GUIDED=1` to every tab, and to the codex and
+    /// OpenCode servers it starts, which outlive it.
+    func testAnAppOpenedFromAGuidedTabWithoutASessionIDDropsTheGuidedVariables() {
+        XCTAssertEqual(
+            LaunchEnvironment.strays(in: ["HOME": "/x", "FD_GUIDED": "1", "FD_GUIDE_ROLE": "guide", "FLIGHTDECK_GUIDE_BIN": "/b"]),
+            ["FD_GUIDED", "FD_GUIDE_ROLE", "FLIGHTDECK_GUIDE_BIN"])
+    }
+
     func testAnyOneMarkerIsEnough() {
         for marker in ["CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID", "FLIGHT_DECK_SESSION_ID", "AI_AGENT"] {
             XCTAssertEqual(

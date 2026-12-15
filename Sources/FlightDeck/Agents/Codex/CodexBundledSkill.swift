@@ -58,7 +58,7 @@ struct CodexBundledSkill: Sendable, Equatable {
 
     static let guideStart = CodexBundledSkill(name: "guide-start", root: .guidePack)
     static let guideExplain = CodexBundledSkill(name: "guide-explain", root: .guidePack)
-    /// Installed only when a guided project's tab starts (`SessionStore.installGuideSkills` for codex,
+    /// Installed only when a guided project's tab starts (`SessionStore.settleGuideSkills` for codex,
     /// `copyGuideSkills` for grok and agy), never with `launchSet`: an agent's home is per account, so a
     /// developer who does not use guided mode would otherwise see guide skills listed in every tab.
     static let guideSet: [CodexBundledSkill] = [.guideStart, .guideExplain]
@@ -389,6 +389,24 @@ struct CodexBundledSkill: Sendable, Equatable {
         }
     }
 
+    /// Whether `codexHome` holds any of `skills` for codex to load. Asks for the marker file, not the
+    /// sidecar: a copy the user edited is still a skill codex loads, and a sidecar alone is one they
+    /// deleted. Off the main actor and bounded for `installOffMainActor`'s reason; a home that does
+    /// not answer in time counts as holding none.
+    static func anyInstalledOffMainActor(
+        _ skills: [CodexBundledSkill], codexHome: URL, timeoutSeconds: Double = 2
+    ) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let once = ResumeOnce(continuation)
+            Task.detached {
+                once.resume(skills.contains {
+                    FileManager.default.fileExists(atPath: $0.directory(codexHome: codexHome).appendingPathComponent($0.marker).path)
+                })
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds) { once.resume(false) }
+        }
+    }
+
     private static let loggedDebugSkip = OnceFlag()
 
     /// Set once, from any thread: `installOffMainActor` runs per codex account.
@@ -399,7 +417,7 @@ struct CodexBundledSkill: Sendable, Equatable {
         func swap(_ new: Bool) -> Bool { lock.withLock { defer { value = new }; return value } }
     }
 
-    /// Resumes its continuation exactly once, whichever of the copy or the deadline gets there
+    /// Resumes its continuation exactly once, whichever of the disk work or the deadline gets there
     /// first. Resuming a continuation twice is a crash.
     private final class ResumeOnce: @unchecked Sendable {
         private let lock = NSLock()
@@ -407,12 +425,12 @@ struct CodexBundledSkill: Sendable, Equatable {
 
         init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
 
-        func resume(_ worked: Bool) {
+        func resume(_ answer: Bool) {
             lock.lock()
             let pending = continuation
             continuation = nil
             lock.unlock()
-            pending?.resume(returning: worked)
+            pending?.resume(returning: answer)
         }
     }
 }
