@@ -116,6 +116,10 @@ final class SwarmService: ObservableObject {
     /// Whether a lane has work that is not on main. The landing service sets it. Until then git is asked
     /// whether main has the lane's commits.
     var hasUnlandedWork: ((UUID) async -> Bool)?
+    /// What the landing service hears of a lane: an agent closed a task, and, after that, the lane is about to
+    /// claim again.
+    var onTaskClosed: ((_ task: String, _ swarm: SwarmRecord) -> Void)?
+    var beforeClaims: ((UUID) async -> Void)?
     /// Project key → what the reconciler's last pass found to be missing from its checkouts.
     var code: [String: LaneCode.Reading] = [:]
     /// Lanes that finished and are still to be removed.
@@ -568,7 +572,11 @@ final class SwarmService: ObservableObject {
                         hasUnlandedWork: { [weak self] in await self?.isUnlanded($0) ?? true },
                         place: { [weak self] in await self?.laneKeeper?.place($0) },
                         isAtWork: { [weak self] in self?.isAtWork($0) ?? true },
-                        closed: { [weak self] in await self?.laneCode?.noteClose($0, by: $1) },
+                        closed: { [weak self] in
+                            self?.onTaskClosed?($0, $1)
+                            await self?.laneCode?.noteClose($0, by: $1)
+                        },
+                        beforeClaims: { [weak self] in await self?.beforeClaims?($0) },
                         prepareLane: { [weak self] in await self?.prepareLane($0) ?? .failure(.init(why: "the app is shutting down")) },
                         stopLane: { [weak self] in self?.laneKeeper?.stop($0) },
                         stack: { [weak self] in self?.sharedStack(project: key) },

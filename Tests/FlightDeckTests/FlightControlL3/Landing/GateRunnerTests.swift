@@ -801,4 +801,16 @@ final class GateRunnerTests: XCTestCase {
         _ = try await end(of: id, on: runner)
         XCTAssertTrue(runner.tail(id, lines: 1).hasPrefix("/shims:/user/first:"), runner.tail(id, lines: 1))
     }
+
+    func testAnotherAppFindsWhatStillRunsInAFolder() async throws {
+        let runner = runner(killGrace: 1)
+        let ended = try start("true", on: runner), live = try start("sleep 30", on: runner)
+        _ = try await end(of: ended, on: runner)
+        let other = self.runner(killGrace: 1)
+        XCTAssertEqual(other.unfinished(in: temp.path), [live])
+        XCTAssertEqual(other.unfinished(in: temp.path + "/elsewhere"), [])
+        other.cancel(live)
+        _ = try await end(of: live, on: other)
+        XCTAssertEqual(other.unfinished(in: temp.path), [])
+    }
 }

@@ -1306,4 +1306,35 @@ final class LandingGitTests: XCTestCase {
         answer = await git.mainBranch(named: nil, in: rig.root.path)
         XCTAssertEqual(answer, .unknown, "git could not say")
     }
+
+    /// A test run leaves files behind, and after a test of main it is main that is there.
+    func testCheckOutPutsTheFolderAtACommit() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.write("lane\n", to: "new.swift", in: r.lane)
+        let lane = try r.commit("lane", in: r.lane), main = try r.tip("main")
+        for (commit, has) in [(lane, true), (main, false)] {
+            try r.write("left", to: "left.swift", in: r.landing)
+            try r.write("edited", to: "shared.swift", in: r.landing)
+            let why = await git.checkOut(commit, in: r.landing.path)
+            XCTAssertNil(why)
+            XCTAssertEqual(try r.tip("HEAD", in: r.landing), commit)
+            XCTAssertEqual(r.read("new.swift", in: r.landing) != nil, has)
+            XCTAssertEqual(try r.git("status", "--porcelain", in: r.landing), "")
+        }
+        // Only there: it throws changes away.
+        try r.write("mine", to: "shared.swift")
+        for other in [r.main, r.lane] {
+            let why = await git.checkOut(main, in: other.path)
+            XCTAssertNotNil(why)
+        }
+        XCTAssertEqual(r.read("shared.swift"), "mine")
+        let base = await git.base(lane, "main", in: r.main.path)
+        XCTAssertEqual(base, main)
+        let touching = await git.commits(from: "main", to: lane, touching: ["new.swift"], most: 5, in: r.main.path)
+        let none = await git.commits(from: "main", to: lane, touching: ["other.swift"], most: 5, in: r.main.path)
+        XCTAssertEqual(touching, [lane])
+        XCTAssertEqual(none, [])
+    }
 }

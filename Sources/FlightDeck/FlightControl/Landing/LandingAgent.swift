@@ -2,11 +2,23 @@ import Foundation
 import IntakeKit
 import OSLog
 
+/// What the landing service needs of the Integrator beside `LandingHelper`.
+@MainActor
+protocol LandingIntegrator: LandingHelper {
+    func isIntegrator(_ session: UUID, project: String) -> Bool
+    /// Why the project's last `ask` answered false.
+    func refusal(project: String) -> String?
+    /// The landings that will get no answer, each once.
+    func pass() -> [LandingAgent.Stopped]
+    func heard(_ signals: [AgentOutputSignal], from session: UUID)
+    var waiting: [UUID] { get }
+}
+
 /// The Integrator: one agent tab per project, opened in the project's landing worktree when a landing
 /// first needs judgment, and asked again for the next one. It answers through `flightdeck landing …`,
 /// which the landing service handles. This only asks, and notices when no answer will come.
 @MainActor
-final class LandingAgent: LandingHelper {
+final class LandingAgent: LandingIntegrator {
     static let nudgeAfter: TimeInterval = 15 * 60
     static let giveUpAfter: TimeInterval = 30 * 60
     /// The longest a question stays open, its agent at work or not.
@@ -107,6 +119,9 @@ final class LandingAgent: LandingHelper {
     }
 
     func isIntegrator(_ session: UUID, project: String) -> Bool { tabs[project]?.session == session }
+
+    /// The tabs with an open question, for what they said while the app was not there to hear it.
+    var waiting: [UUID] { tabs.values.filter { $0.question != nil }.map(\.session) }
 
     /// Why the project's last `ask` answered false, worded as `Stopped.reason`.
     func refusal(project: String) -> String? { refusals[project] }

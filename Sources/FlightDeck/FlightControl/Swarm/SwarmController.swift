@@ -47,6 +47,8 @@ final class SwarmController {
         var isAtWork: (SwarmRecord) -> Bool = { _ in false }
         /// An agent of this swarm closed the task.
         var closed: (String, SwarmRecord) async -> Void = { _, _ in }
+        /// Before a lane claims anything, after one of its tasks closed: a landing that is due now holds it.
+        var beforeClaims: (UUID) async -> Void = { _ in }
         /// Makes the lane's worktree (`LaneKeeper.prepare`), and ends that when the swarm is stopped.
         var prepareLane: (SwarmRecord) async -> Result<Void, LaneKeeper.Failure> = { _ in .success(()) }
         var stopLane: (SwarmRecord) -> Void = { _ in }

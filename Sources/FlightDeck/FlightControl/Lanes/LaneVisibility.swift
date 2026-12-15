@@ -116,6 +116,22 @@ final class LaneVisibility {
     /// tip in place of a lane's would say that the code is in main.
     func isNoted(_ task: String, project: String) -> Bool { load(SwarmService.key(project))?[task] != nil }
 
+    /// A task's closing commit, and where it was closed.
+    struct Closed: Equatable {
+        var task: String
+        var commit: String
+        /// `LockHolder.mainLane`, or the lane's branch.
+        var lane: String
+        var at: Date
+    }
+
+    /// The closes whose commit is known, oldest first. From memory once the project was read.
+    func closed(project: String) -> [Closed] {
+        (load(SwarmService.key(project)) ?? [:]).compactMap { task, close in
+            close.commit.map { Closed(task: task, commit: $0, lane: close.lane, at: close.at) }
+        }.sorted { ($0.at, $0.task) < ($1.at, $1.task) }
+    }
+
     /// Waits until git has answered for every close noted so far.
     func settle() async {
         while let running = reading.values.first { _ = await running.read.value }

@@ -165,6 +165,29 @@ struct LandingGit: Sendable {
         return Set(Self.paths(out))
     }
 
+    /// The last commit that both have. Nil when git could not say, or they have none.
+    func base(_ one: String, _ other: String, in checkout: String) async -> String? {
+        guard let one = await tip(one, in: checkout), let other = await tip(other, in: checkout),
+              let out = await git(["merge-base", one, other], in: checkout), out.exitCode == 0 else { return nil }
+        return Self.line(out)
+    }
+
+    /// The commits of `to` that `from` lacks and that touch one of `files`, newest first and at most `most`.
+    func commits(from: String, to: String, touching files: [String], most: Int, in checkout: String) async -> [String]? {
+        guard let from = await tip(from, in: checkout), let to = await tip(to, in: checkout),
+              let out = await git(["--literal-pathspecs", "rev-list", "--no-merges", "--max-count=\(most)", to, "^" + from, "--"] + files.prefix(Self.batch),
+                                  in: checkout), out.exitCode == 0 else { return nil }
+        return Self.line(out).split(separator: "\n").map(String.init)
+    }
+
+    /// What is open in the landing worktree: the commit it is on, and the two that this commit merged, if it
+    /// is a merge.
+    func merged(in landing: String) async -> (head: String, parents: [String])? {
+        guard let out = await git(["rev-list", "--parents", "-n", "1", "HEAD"], in: landing), out.exitCode == 0 else { return nil }
+        let ids = Self.line(out).split(separator: " ").map(String.init)
+        return ids.first.map { ($0, Array(ids.dropFirst())) }
+    }
+
     private func isAncestor(_ commit: String, of other: String, in checkout: String) async -> Bool? {
         switch await git(["merge-base", "--is-ancestor", commit, other], in: checkout)?.exitCode {
         case 0: true
@@ -203,6 +226,15 @@ struct LandingGit: Sendable {
             guard let odd = await differing(in: landing), await note(odd, as: Self.asCheckedOut, in: landing) else { return .failed(Self.noAnswer) }
         }
         return built
+    }
+
+    /// Puts the landing worktree at `commit` as a test must find it: an earlier run can have left edits and new
+    /// files, and after a run of main it is main that is there. Answers why it could not, or nil.
+    func checkOut(_ commit: String, in landing: String) async -> String? {
+        if let why = await notALandingWorktree(landing) { return why }
+        guard let commit = await tip(commit, in: landing) else { return "There is no commit \(commit)." }
+        if let why = await failure([["checkout", "-q", "-f", "--detach", commit], ["clean", "-ffdq"]], in: landing) { return why }
+        return await moveSubmodules(in: landing, force: true)
     }
 
     /// Commits the merge once its conflicts are resolved. It is the merge that is open in `landing`, which

@@ -77,6 +77,7 @@ final class LockRig {
     var tabs: [UUID: (name: String, project: String)] = [:]
     var working: Set<UUID> = []
     var enabled = true
+    var landings: Set<UUID> = []
     /// The project's live branch lanes.
     var lanes: [LaneRoot] = []
     var closed: [String: Bool] = [:]
@@ -131,7 +132,8 @@ final class LockRig {
                 while self.hungTasks.contains(task), Date() < end { await withCheckedContinuation { c in DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { c.resume() } } }
                 return self.closed[task]
             },
-            denied: { [unowned self] in self.denied.append(($0, $1)) })
+            denied: { [unowned self] in self.denied.append(($0, $1)) },
+            isLanding: { [unowned self] in self.landings.contains($0) })
         let service = LockService(inputs: inputs, store: LockStore(root: base.appendingPathComponent("state")),
                                   git: CheckoutGit(runner: runner ?? git), clock: nil, now: { [unowned self] in self.now })
         service.onChange = { [unowned self] in self.changes.append($0) }

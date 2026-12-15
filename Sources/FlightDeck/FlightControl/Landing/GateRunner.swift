@@ -302,6 +302,14 @@ final class GateRunner {
         end(id, run, .cancelled)
     }
 
+    /// The runs in `directory` that go on. An app that quit between the start of one and noting its id knows
+    /// nothing of it, and it would share the folder with the next one.
+    func unfinished(in directory: String) -> [UUID] {
+        let path = URL(fileURLWithPath: directory, isDirectory: true).path
+        return ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).compactMap(UUID.init(uuidString:))
+            .filter { id in load(id).map { URL(fileURLWithPath: $0.cwd, isDirectory: true).path == path } ?? false && state(id) == .running }
+    }
+
     /// Deletes old runs, except `keeping`, the newest ten and any that still runs.
     func sweep(keeping: Set<UUID>) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []

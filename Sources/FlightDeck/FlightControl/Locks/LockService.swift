@@ -70,6 +70,9 @@ final class LockService {
         /// (task, project); nil = could not read.
         var taskClosed: (String, String) async -> Bool?
         var denied: (UUID, GuardBlock) -> Void
+        /// Whether this holder is no tab but a landing that still uses what it took. Its lock is then kept,
+        /// and ends like that of a closed tab once this says no, also after a crash of the app.
+        var isLanding: (UUID) -> Bool = { _ in false }
     }
 
     private enum Status { static let ok = "ok", held = "held", deadlock = "deadlock", unmanaged = "unmanaged" }
@@ -521,6 +524,31 @@ final class LockService {
     /// Nil while they are not known, until `isReady`: that is not "none".
     func holds(project: String) -> [LandingHold]? { isWriter() ? table(Self.key(project)).holds : nil }
 
+    /// The projects whose files a landing holds. Nil while they are not known.
+    func landingProjects() -> [String]? { isWriter() ? tables.filter { !$0.value.holds.isEmpty }.keys.sorted() : nil }
+
+    /// The locks on any of `files` in one lane's checkout, whoever holds them. Nil while they are not known.
+    func holders(of files: [String], lane: String, project: String) -> [LockEntry]? {
+        guard isWriter() else { return nil }
+        let key = Self.key(project)
+        let spellings = spellings(in: key, lane, ignoresCase: CheckoutPath.ignoresCase(key))
+        let nobody = LockHolder(session: UUID(), agentName: "", task: nil, lane: lane)
+        return table(key).blocking(files.map { spellings[$0.lowercased()] ?? $0 }, mode: .exclusive, by: nobody)
+    }
+
+    /// Takes a token for a landing, as Flight Deck itself. Answers who has it instead: nobody when it was
+    /// taken, nil while that is not known. `releaseAll(session:)` gives it back.
+    func take(token: String, forLanding id: UUID, project: String) -> [LockEntry]? {
+        guard isWriter() else { return nil }
+        let key = Self.key(project), holder = LockHolder(session: id, agentName: "Flight Deck", task: nil, lane: LockHolder.mainLane)
+        if table(key).entries.contains(where: { $0.resource == token && $0.holder.session == id }) { return [] }
+        switch take([Wanted(lane: holder.lane, resources: [token])], mode: .exclusive, by: holder, byHand: true, in: key) {
+        case .granted: return []
+        case .held(let blockers): return blockers
+        case .landing: return nil
+        }
+    }
+
     /// Does it now, or, before this instance is the writer, once it is: then only to the locks as old as
     /// the call (the date handed over), because the writer before it went on granting them.
     @discardableResult
@@ -591,6 +619,10 @@ final class LockService {
     private func sweepTabs(_ step: TimeInterval) {
         let sessions = Set(tables.values.flatMap(\.entries).map(\.holder.session))
         for session in sessions {
+            if inputs.isLanding(session) {
+                (gone[session], idle[session]) = (nil, nil)
+                continue
+            }
             let isGone = inputs.tab(session) == nil
             let isIdle = !isGone && inputs.managed(session)?.holder.task == nil && !inputs.working(session)
             // Counted from the first sweep that saw it, never from before.
