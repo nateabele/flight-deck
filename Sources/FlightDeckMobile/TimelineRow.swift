@@ -98,13 +98,14 @@ struct TimelineRow: View {
         .accessibilityLabel(
             TimelineStyle.accessibilityLabel(for: item, result: result, agent: agent)
         )
-        // The one thing the detail screen still offered a row that shows everything, put where
-        // that row can reach it — and applied AFTER the label, so VoiceOver hangs the action
-        // off the one element this row combines into rather than off a child it ignores.
-        // Only on such a row: everywhere else the screen one tap away has a Copy button per
-        // block, and two ways to copy one body a gesture apart is how a reader ends up unsure
-        // which of them took. `rowCopyText(for:)` is that boundary.
-        .modifier(CopyAction(text: TimelineStyle.rowCopyText(for: item)))
+        // Copy, for a reader who cannot see the text to select it — applied AFTER the label,
+        // so VoiceOver hangs the action off the one element this row combines into rather than
+        // off a child it ignores. **An accessibility action, not a `.contextMenu`:** a context
+        // menu is what lifted the whole row out of the list on a long press, which is the
+        // press that now selects text. A sighted reader gets the same whole-message copy as
+        // Copy Message in the edit menu of any selection. Only on a row with no detail screen,
+        // which has a Copy of its own: `rowCopyText(for:)` is that boundary.
+        .modifier(CopyAccessibilityAction(text: TimelineStyle.rowCopyText(for: item)))
         // And the same for More: the row combines its children away, so the button below is
         // not reachable by touch exploration at all and the only way to offer it is an action
         // on the combined element. Named for what the next tap DOES, like the button is.
@@ -254,11 +255,17 @@ struct TimelineRow: View {
     /// the panel, secondary: what the command answered, not something anyone said.
     private var commandBody: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(TimelineStyle.commandLine(item.body.text))
+            SelectableProseView(
+                plain: TimelineStyle.selectableCommandLine(item.body.text),
+                style: PlainTextStyle(.callout, monospaced: true),
+                actions: selectionActions
+            )
             if let result, !result.body.text.isEmpty {
-                Text(linkedText(for: result))
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                SelectableProseView(
+                    plain: linkedText(for: result),
+                    style: PlainTextStyle(.footnote, monospaced: true, color: .secondaryLabel),
+                    actions: selectionActions
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -332,17 +339,26 @@ struct TimelineRow: View {
             // message rendered whole.
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                    TimelineSegmentView(segment: segment, onReply: onReply)
+                    TimelineSegmentView(
+                        segment: segment, onReply: onReply,
+                        messageText: TimelineStyle.rowCopyText(for: item)
+                    )
                 }
             }
             .font(proseFont)
             .foregroundStyle(proseColor)
         } else {
-            Text(linkedText(for: item))
-                .font(proseFont)
-                .italic(item.kind == .thinking)
-                .foregroundStyle(proseColor)
-                .lineLimit(TimelineStyle.proseLineLimit(for: item, expanded: isExpanded))
+            SelectableProseView(
+                plain: linkedText(for: item),
+                style: PlainTextStyle(
+                    proseTextStyle,
+                    monospaced: proseIsMonospaced,
+                    italic: item.kind == .thinking,
+                    color: proseColor == .secondary ? .secondaryLabel : .label,
+                    maxLines: TimelineStyle.proseLineLimit(for: item, expanded: isExpanded)
+                ),
+                actions: selectionActions
+            )
         }
     }
 
@@ -396,6 +412,25 @@ struct TimelineRow: View {
         }
     }
 
+    /// `proseFont`, as the text style and face a `PlainTextStyle` names.
+    private var proseTextStyle: UIFont.TextStyle {
+        switch item.kind {
+        case .thinking: return .callout
+        case .unknown: return .footnote
+        case .systemNotice where TimelineRender.isCommandOutput(item): return .footnote
+        default: return .body
+        }
+    }
+
+    private var proseIsMonospaced: Bool {
+        item.kind == .unknown || (item.kind == .systemNotice && TimelineRender.isCommandOutput(item))
+    }
+
+    /// The edit menu's additions for any selection in this row (`TimelineSelection`).
+    private var selectionActions: [ProseAction] {
+        TimelineSelection.actions(onReply: onReply, messageText: TimelineStyle.rowCopyText(for: item))
+    }
+
     private var proseColor: Color {
         item.kind == .thinking || item.kind == .unknown ? .secondary : .primary
     }
@@ -418,22 +453,35 @@ struct TimelineRow: View {
     private var toolCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             if item.kind == .toolCall {
-                Text(commandText)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(commandText == Self.emptyBody ? .secondary : .primary)
-                    .lineLimit(3)
+                // Selectable where it sits, like every block: a long press selects, and a tap
+                // with nothing selected still falls through to the row's `NavigationLink`
+                // (`SelectableProseView.TextView.gestureRecognizerShouldBegin`).
+                SelectableProseView(
+                    plain: AttributedString(commandText),
+                    style: PlainTextStyle(
+                        .footnote, monospaced: true,
+                        color: commandText == Self.emptyBody ? .secondaryLabel : .label,
+                        maxLines: 3
+                    ),
+                    actions: TimelineSelection.actions(onReply: onReply, messageText: nil)
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
             }
             if let output, !output.body.text.isEmpty {
                 if item.kind == .toolCall { Divider() }
-                Text(linkedText(for: output))
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(output.body.isError ? .red : .secondary)
-                    // Six lines of output is enough to recognise it and not enough to bury
-                    // the conversation; the row taps through to all of it.
-                    .lineLimit(6)
+                // Six lines of output is enough to recognise it and not enough to bury the
+                // conversation; the row taps through to all of it.
+                SelectableProseView(
+                    plain: linkedText(for: output),
+                    style: PlainTextStyle(
+                        .caption1, monospaced: true,
+                        color: output.body.isError ? .systemRed : .secondaryLabel,
+                        maxLines: 6
+                    ),
+                    actions: TimelineSelection.actions(onReply: onReply, messageText: nil)
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
@@ -550,7 +598,7 @@ private struct HeaderTap: ViewModifier {
 /// The row combines its children away (`.accessibilityElement(children: .ignore)`), so the link
 /// in `chips` is not reachable by touch exploration at all — an action on the combined element
 /// is the only place it can go. Written as a modifier taking an optional name for exactly the
-/// reason `CopyAction` is: the two arms of "does this row expand" are different view types, and
+/// reason `CopyAccessibilityAction` is: the two arms of "does this row expand" are different view types, and
 /// a `@ViewBuilder` around the whole row would erase every row in the list.
 private struct ExpandAction: ViewModifier {
     /// `nil` for a row with nothing cut. Named for what the next activation does, so a listener
@@ -568,15 +616,25 @@ private struct ExpandAction: ViewModifier {
     }
 }
 
-/// One segment, drawn by whichever renderer can honour it.
+/// One segment, drawn by whichever renderer can honour it — and **selectable where it sits,
+/// whatever it is.**
+///
+/// A long press used to lift a code block, a list or a table out of the conversation into a
+/// context menu holding one Copy. Every block is now text the reader can select in place: prose,
+/// a list and a quote through `TimelineProseText`, a fence through the terminal's colours, a
+/// table cell by cell. Copying the whole of a message is in the edit menu of any selection in
+/// it (`messageText`), so nothing that menu offered is lost.
 ///
 /// **Its own view rather than a method on the row, because it has two callers.**
-/// `TaskNotificationBody` draws the same three kinds inside an agent's report, and a second
-/// copy of this switch is exactly the drift `CopyAction`'s own note warns about — a fenced
-/// block that grew a Copy in one place and not the other.
+/// `TaskNotificationBody` draws the same kinds inside an agent's report, and a second copy of
+/// this switch is exactly the drift that drew a block one way in one place and another way in
+/// the other.
 struct TimelineSegmentView: View {
     let segment: TimelineSegment
     var onReply: ((String) -> Void)?
+    /// The whole message this segment is part of, for the edit menu's Copy Message. `nil` where
+    /// there is no one message to copy.
+    var messageText: String?
     /// Turns the bare file paths in prose into links once the Mac confirms them. Never applied
     /// to `.code`: a path in a fenced block is part of the code, not a reference.
     @Environment(\.filePathLinking) private var fileLinks
@@ -587,72 +645,189 @@ struct TimelineSegmentView: View {
         return fileLinks?.linking(urls) ?? urls
     }
 
+    private var actions: [ProseAction] {
+        TimelineSelection.actions(onReply: onReply, messageText: messageText)
+    }
+
     @ViewBuilder
     var body: some View {
         switch segment {
         case .prose(let raw):
             let text = linked(raw)
-            if let onReply {
-                SelectableProseView(markdown: text, actions: [
-                    ProseAction(title: "Reply", systemImage: "arrowshape.turn.up.left", perform: onReply),
-                ])
+            if onReply != nil {
+                SelectableProseView(markdown: text, actions: actions)
             } else {
-                // No composer behind this row, so nothing to reply into. MarkdownUI draws it,
-                // which is also the renderer the offscreen harnesses have always compared
-                // against.
+                // No screen behind this row. MarkdownUI draws it, which is also the renderer
+                // the offscreen harnesses have always compared against.
                 Markdown(text)
                     .markdownTheme(TimelineMarkdown.theme)
             }
         case .code(let language, let text):
-            Markdown(TimelineSegment.fenced(language: language, text))
-                .markdownTheme(TimelineMarkdown.theme)
-                .modifier(CopyAction(text: text))
+            TimelineCodeBlock(code: text, language: language, actions: actions)
         case .richBlock(let text):
-            RichBlockView(text: linked(text))
-                .modifier(CopyAction(text: text))
+            TimelineRichBlock(text: linked(text), actions: actions)
         case .visual(_, let caption):
             // The transcript never opens the visuals gate, so none arrives; if one ever did, its
             // caption is the honest thing to show.
             Text(caption).font(.callout).foregroundStyle(.secondary)
         case .arch(let body):
             // Likewise: only the plan reader opens the architecture gate. The honest fallback is the code block.
-            Markdown(TimelineSegment.fenced(language: "fd-arch", body))
-                .markdownTheme(TimelineMarkdown.theme)
-                .modifier(CopyAction(text: body))
+            TimelineCodeBlock(code: body, language: "fd-arch", actions: actions)
         case .diagram(let diagram):
             // Likewise: only the plan reader opens the diagrams gate.
-            Markdown(TimelineSegment.fenced(language: diagram.language.rawValue, diagram.source))
-                .markdownTheme(TimelineMarkdown.theme)
-                .modifier(CopyAction(text: diagram.source))
+            TimelineCodeBlock(code: diagram.source, language: diagram.language.rawValue, actions: actions)
         }
     }
 }
 
-/// Copy, for the rows that have nowhere to send a reader for it.
+/// What a selection's edit menu adds in the timeline, in one place so every block offers the
+/// same two: Reply (quote it into the composer) and Copy Message (the whole message, which is
+/// what a long press on the row used to put on the clipboard).
+enum TimelineSelection {
+    static func actions(onReply: ((String) -> Void)?, messageText: String?) -> [ProseAction] {
+        var actions: [ProseAction] = []
+        if let onReply {
+            actions.append(ProseAction(title: "Reply", systemImage: "arrowshape.turn.up.left", perform: onReply))
+        }
+        if let messageText, !messageText.isEmpty {
+            actions.append(ProseAction(title: "Copy Message", systemImage: "doc.on.doc") { _ in
+                // `UIPasteboard` directly: the message on the clipboard in one gesture, not a
+                // share sheet to dismiss afterwards.
+                UIPasteboard.general.string = messageText
+            })
+        }
+        return actions
+    }
+}
+
+/// A fenced block: the theme's terminal panel, with the code selectable inside it.
 ///
-/// A modifier taking an optional string rather than a `.contextMenu` written inline, because
-/// the two branches of `TimelineStyle.rowCopyText(for:)` are different view types and a
-/// `@ViewBuilder` around the whole row would erase them on every row in the list. `nil` is
-/// "this row leads somewhere that has a Copy button already", or "there is nothing to copy" —
-/// that function decides both, so there is no second emptiness test here.
+/// The panel is `TimelineMarkdown.theme`'s `codeBlock` drawn in SwiftUI — the same 10pt padding,
+/// continuous 10pt corner, terminal background and hairline — and the text is
+/// `SelectableText.code`, the same highlighter in the same palette. Long lines wrap, as they did.
+struct TimelineCodeBlock: View {
+    let code: String
+    let language: String?
+    var actions: [ProseAction] = []
+    /// The theme's `markdownMargin(bottom: .em(0.7))`, which the block carried as a `Markdown`.
+    @ScaledMetric(relativeTo: .body) private var gap: CGFloat = 17 * 0.7
+
+    var body: some View {
+        SelectableProseView(code: Self.trimmed(code), language: language, actions: actions)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(TerminalPalette.background)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color(.separator), lineWidth: 0.5)
+            )
+            .padding(.bottom, gap)
+    }
+
+    /// The terminal has no line after a block's last; a trailing newline is an empty one.
+    static func trimmed(_ code: String) -> String {
+        code.hasSuffix("\n") ? String(code.dropLast()) : code
+    }
+}
+
+/// A table, a list or a quote, selectable.
 ///
-/// Internal rather than file-private: `TimelineSegmentView` above is used from
-/// `TaskNotificationBody` too, so this travels with it.
-struct CopyAction: ViewModifier {
+/// A table keeps its grid (`PlanTableView`), each cell selectable on its own. A list is
+/// `TimelineProseText`'s hanging paragraphs. A quote is the theme's leading rule beside its text,
+/// which `TimelineProseText` sets in the secondary colour.
+///
+/// **One rich segment can hold all three.** The segmenter runs consecutive rich lines into one
+/// block (a loose list must stay one list), so a list followed by a quote followed by a table
+/// arrives as one string; MarkdownUI drew that whole, and here it is cut back into its parts.
+struct TimelineRichBlock: View {
+    let text: String
+    var actions: [ProseAction] = []
+    @ScaledMetric(relativeTo: .body) private var gap: CGFloat = 17 * 0.7
+
+    enum Kind: Equatable { case table, quote, list }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(Self.parts(of: text).enumerated()), id: \.offset) { _, part in
+                partView(part.kind, part.text)
+                    .padding(.bottom, gap)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func partView(_ kind: Kind, _ text: String) -> some View {
+        if kind == .table, let table = PipeTable.parse(text) {
+            PlanTableView(source: text, table: table, selectable: true)
+        } else if kind == .quote {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(Color.secondary.opacity(0.4))
+                    .frame(width: 3)
+                SelectableProseView(markdown: text, actions: actions)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            SelectableProseView(markdown: text, actions: actions)
+        }
+    }
+
+    /// The block cut where the kind of its starting lines changes. A line that starts nothing —
+    /// a list item's lazy continuation, a blank line inside a loose list — stays with the part
+    /// above it; blank lines at a part's edges are dropped.
+    static func parts(of text: String) -> [(kind: Kind, text: String)] {
+        var parts: [(kind: Kind, lines: [Substring])] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let kind = Self.kind(of: line)
+            if let kind, kind != parts.last?.kind {
+                parts.append((kind, [line]))
+            } else if parts.isEmpty {
+                parts.append((.list, [line]))
+            } else {
+                parts[parts.count - 1].lines.append(line)
+            }
+        }
+        return parts.compactMap { part in
+            let trimmed = part.lines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            return trimmed.isEmpty ? nil : (part.kind, trimmed)
+        }
+    }
+
+    /// What a line starts, or `nil` for a line that starts nothing. Indented list items are
+    /// `.list` at any depth, since a nested list is still the list.
+    private static func kind(of line: Substring) -> Kind? {
+        let body = line.drop { $0 == " " || $0 == "\t" }
+        guard let first = body.first else { return nil }
+        if first == "|" { return .table }
+        if first == ">" { return .quote }
+        if "-*+".contains(first), body.dropFirst().first == " " { return .list }
+        if first.isNumber {
+            let rest = body.drop(while: \.isNumber)
+            if let delimiter = rest.first, delimiter == "." || delimiter == ")", rest.dropFirst().first == " " {
+                return .list
+            }
+        }
+        return nil
+    }
+}
+
+/// Copy, as an accessibility action, for the rows that have nowhere to send a reader for it.
+///
+/// A modifier taking an optional string for the reason `ExpandAction` is one: the two arms are
+/// different view types, and a `@ViewBuilder` around the whole row would erase them on every row
+/// in the list. `nil` is "this row leads somewhere that has a Copy button already", or "there is
+/// nothing to copy" — `TimelineStyle.rowCopyText(for:)` decides both.
+private struct CopyAccessibilityAction: ViewModifier {
     let text: String?
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let text {
-            content.contextMenu {
-                Button {
-                    // `UIPasteboard` directly, exactly as `TimelineBodyBlock.copyButton` does
-                    // it: what is wanted is the message on the clipboard in one gesture, not a
-                    // share sheet to dismiss afterwards.
-                    UIPasteboard.general.string = text
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
+            content.accessibilityAction(named: Text("Copy")) {
+                UIPasteboard.general.string = text
             }
         } else {
             content

@@ -14,8 +14,9 @@ struct ShortcutGroup: Equatable, Identifiable {
 
 /// The ⌘/ overlay's contents, derived from the main menu rather than a hand-kept list: a list
 /// drifts the first time someone adds a menu item, and the per-agent ⌘N variants are built at
-/// runtime so no static list could name them. Pure over `MenuNode` so it tests without AppKit's
-/// menu machinery; `ShortcutCatalog+AppKit.swift` adapts `NSMenu`.
+/// runtime so no static list could name them. It lists Flight Deck's own chords: the items every
+/// Mac app has, and ⌥-alternates, are left to the menus (`isStandard`). Pure over `MenuNode` so
+/// it tests without AppKit's menu machinery; `ShortcutCatalog+AppKit.swift` adapts `NSMenu`.
 enum ShortcutCatalog {
     struct MenuNode {
         let title: String
@@ -23,6 +24,11 @@ enum ShortcutCatalog {
         let modifiers: NSEvent.ModifierFlags
         let isHidden: Bool
         let children: [MenuNode]
+        /// The item's selector, as `NSStringFromSelector` spells it; how a standard item is told
+        /// apart from one of ours (`standardActions`).
+        var action: String? = nil
+        /// Shown only while ⌥ is held, in place of the item above it.
+        var isAlternate: Bool = false
     }
 
     static func groups(from topLevel: [MenuNode]) -> [ShortcutGroup] {
@@ -32,11 +38,44 @@ enum ShortcutCatalog {
         }
     }
 
+    static let onScreenTitle = "On Screen"
+
+    /// The menus' groups, led by the visible controls' own shortcuts (`ScreenShortcuts`): what
+    /// works right here is what someone pressing ⌘/ is most likely after. One row per shortcut,
+    /// since rows are identified by title and chord.
+    static func groups(onScreen: [ShortcutItem], menus: [ShortcutGroup]) -> [ShortcutGroup] {
+        var seen = Set(menus.flatMap(\.items).map(\.id))
+        let items = onScreen.filter { seen.insert($0.id).inserted }
+        return items.isEmpty ? menus : [ShortcutGroup(title: onScreenTitle, items: items)] + menus
+    }
+
+    /// The selectors of the items every Mac app has. The overlay is for what Flight Deck adds:
+    /// these filled a third of it and buried the app's own chords (shortcut audit, 2026-12-14),
+    /// and the menus still show them. Matched by selector, not title, so "Hide Flight Deck"
+    /// and a localized title are caught alike.
+    static let standardActions: Set<String> = [
+        "hide:", "hideOtherApplications:", "terminate:",
+        "undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:",
+        "orderFrontCharacterPalette:", "startDictation:",
+        "performClose:", "closeAll:", "performMiniaturize:", "performZoom:", "toggleFullScreen:",
+        "showHelp:",
+    ]
+
+    /// Standard by its selector, or SwiftUI's Settings item: that one has no selector of its
+    /// own (`menuAction:`, like every SwiftUI button), so it is told by ⌘,, the chord the HIG
+    /// reserves for Settings.
+    static func isStandard(_ node: MenuNode) -> Bool {
+        if let action = node.action, standardActions.contains(action) { return true }
+        return node.keyEquivalent == "," && node.modifiers == .command
+    }
+
     private static func flatten(_ nodes: [MenuNode]) -> [ShortcutItem] {
         nodes.flatMap { node -> [ShortcutItem] in
-            guard !node.isHidden else { return [] }
+            // An alternate (Close All under Close) shows only while ⌥ is held; listed, it reads
+            // as a separate command.
+            guard !node.isHidden, !node.isAlternate else { return [] }
             if !node.children.isEmpty { return flatten(node.children) }
-            guard !node.keyEquivalent.isEmpty else { return [] }
+            guard !node.keyEquivalent.isEmpty, !isStandard(node) else { return [] }
             return [ShortcutItem(title: node.title,
                                  chord: chord(key: node.keyEquivalent, modifiers: node.modifiers))]
         }
@@ -115,6 +154,7 @@ enum ShortcutCatalog {
         case "View": return "eye"
         case "Window": return "macwindow"
         case "Help": return "questionmark.circle"
+        case onScreenTitle: return "cursorarrow.rays"
         case "Tools": return "wrench.and.screwdriver"
         default: return "command"
         }

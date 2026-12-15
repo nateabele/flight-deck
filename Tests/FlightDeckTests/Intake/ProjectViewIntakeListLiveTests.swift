@@ -88,6 +88,25 @@ final class ProjectViewIntakeListLiveTests: XCTestCase {
         let expandedX = editor.convert(editor.bounds, to: nil).minX
         let passes = editor.fullLayoutPasses
 
+        // The ⌘/ overlay lists what this screen's own controls answer to, and stops when it is gone.
+        let listed = { ScreenShortcuts.items(in: window) }
+        XCTAssertTrue(listed().contains(ShortcutItem(title: "Collapse Intakes", chord: "⌥⌘S")), "\(listed())")
+        XCTAssertTrue(listed().contains(ShortcutItem(title: "Hide Inspector", chord: "⌥⌘I"))
+                      || listed().contains(ShortcutItem(title: "Show Inspector", chord: "⌥⌘I")), "\(listed())")
+        XCTAssertTrue(listed().contains(ShortcutItem(title: "Archive Plan (in the list)", chord: "⌃⌘A")), "\(listed())")
+        XCTAssertTrue(listed().contains(ShortcutItem(title: "Move Plan to Trash (in the list)", chord: "⌘⌫")), "\(listed())")
+        XCTAssertTrue(listed().contains(ShortcutItem(title: "Triage", chord: "⌘↩")), "\(listed())")
+        // The plan starts below the fold here, so its chords wait until it is scrolled to.
+        let fold = ShortcutItem(title: "Fold Section (in the plan)", chord: "⌥⌘←")
+        XCTAssertFalse(listed().contains(fold), "the plan is scrolled out of view: \(listed())")
+        let clip = try XCTUnwrap(editor.enclosingScrollView?.contentView)
+        let top = clip.bounds.origin
+        editor.scrollToVisible(NSRect(x: 0, y: 0, width: 10, height: 200))
+        settle(0.2)
+        XCTAssertTrue(listed().contains(fold), "\(listed())")
+        clip.scroll(to: top)
+        settle(0.2)
+
         // With the plan focused, as ⌥⌘I is pinned: the chord must reach the toggle past the editor.
         XCTAssertTrue(window.makeFirstResponder(editor))
         XCTAssertTrue(pressListChord(in: window), "⌥⌘S must reach the list toggle past the focused editor")
@@ -97,6 +116,9 @@ final class ProjectViewIntakeListLiveTests: XCTestCase {
                       "the detail pane survived the toggle — its state is keyed on the intake, not the list")
         XCTAssertEqual(widths.count, 2, "one width change for the whole animation, not one per frame: \(widths)")
         XCTAssertEqual(widths.first, expandedWidth)
+        XCTAssertTrue(listed().contains(ShortcutItem(title: "Expand Intakes", chord: "⌥⌘S")), "\(listed())")
+        XCTAssertFalse(listed().contains { $0.title.hasSuffix("(in the list)") || $0.title == "Triage" },
+                       "the list is behind its rail: \(listed())")
         let collapsedWidth = editor.frame.width
         // The expanded column is 320 wide, the rail 52; the detail gains what the column gave up.
         XCTAssertEqual(collapsedWidth - expandedWidth, 320 - IntakeRail.width, accuracy: 1)
@@ -122,6 +144,8 @@ final class ProjectViewIntakeListLiveTests: XCTestCase {
         // A terminal tab in between tears `ProjectView` down entirely; A comes back collapsed.
         store.selectSession(session)
         settle()
+        XCTAssertFalse(listed().contains { $0.title.hasSuffix("Intakes") || $0.title.hasSuffix("Inspector") },
+                       "a terminal is on screen, not the plan: \(listed())")
         store.selectProject(a.id)
         settle(1.0)
         let aEditor = try XCTUnwrap(find(PlanNSTextView.self, in: try XCTUnwrap(window.contentView)))

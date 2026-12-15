@@ -39,6 +39,9 @@ enum UITestHarness {
     /// The real Sessions list over a cached fixture fleet whose swarm agents group under their
     /// intakes. `-collapsedIntakeGroups <ids>` closes groups (`IntakeGroupsHarness.blocked` …).
     static let intakeGroups = "intakeGroups"
+    /// The real `SessionTimelineScreen` over one message per kind of block — prose, a fence, a
+    /// list, a quote, a table, a tool card, a command — for `TimelineSelectionUITests`.
+    static let selectableTimeline = "selectableTimeline"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -71,6 +74,8 @@ enum UITestHarness {
             ComposerCompletionsHarness()
         case intakeGroups:
             IntakeGroupsHarness()
+        case selectableTimeline:
+            SelectableTimelineHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")
@@ -399,5 +404,64 @@ private struct IntakeGroupsHarness: View {
         let quarry = WireProject(id: UUID(), name: "quarry", path: "/p/quarry",
                                  sessions: [session("docs pass", "idle"), session("perf trace", "idle")])
         return FleetSnapshot(projects: [flightDeck, quarry])
+    }
+}
+
+/// One message per kind of timeline block, in the real conversation screen, so a UI test can
+/// long-press each and check it selects text where it sits rather than lifting into a menu —
+/// and that a tool card still opens on a tap.
+private struct SelectableTimelineHarness: View {
+    final class Fleet: TimelinePaging, PromptSending, PromptAnswering, PresenceReporting {
+        let session: UUID
+        init(session: UUID) { self.session = session }
+        func viewing(_ session: UUID?) {}
+        func markRead(_ id: UUID) {}
+        func timelinePage(_ request: FleetRequest,
+                          then completion: @escaping (Result<TimelinePage, FleetRequestError>) -> Void) {
+            completion(.success(TimelinePage(session: session, items: SelectableTimelineHarness.items,
+                                             start: 0, end: 1_000, hasMore: false, reset: false)))
+        }
+        func sendPrompt(_ command: FleetCommand,
+                        then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {}
+        func answerPrompt(_ command: FleetCommand,
+                          then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {}
+    }
+
+    private static let id = UUID()
+    @State private var model = SessionTimelineModel(sessionID: id, fleet: Fleet(session: id))
+    private let session = WireSession(id: id, title: "Harness", agent: "claude",
+                                      activity: "idle", acceptsTypedAnswers: true)
+
+    private static func say(_ n: Int, _ text: String) -> TimelineItem {
+        TimelineItem(id: "\(n)#0", kind: .assistantText, status: .complete, body: .init(text: text),
+                     at: "2026-12-14T10:00:\(String(format: "%02d", n))Z")
+    }
+
+    static let items: [TimelineItem] = [
+        TimelineItem(id: "1#0", kind: .userTurn, status: .complete,
+                     body: .init(text: "Which blocks can I select in?"), at: "2026-12-14T10:00:01Z"),
+        say(2, "Prose paragraph one sits here, with **bold**, `inline code` and a [link](https://example.com)."),
+        say(3, "```swift\nlet fence = \"selectable code\"\nprint(fence)\n```"),
+        say(4, "- list item alpha\n- list item beta\n  - nested gamma\n1. ordered delta"),
+        say(5, "> quoted wisdom about selecting text in place"),
+        say(6, "| Column | Value |\n|---|---|\n| tablecell | 42 |"),
+        TimelineItem(id: "7#0", kind: .toolCall, status: .complete,
+                     body: .init(text: "{\"command\":\"ls -la\"}", summary: "ls -la Sources", tool: "Bash",
+                                 callID: "toolu_1"), at: "2026-12-14T10:00:07Z"),
+        TimelineItem(id: "8#0", kind: .toolResult, status: .complete,
+                     body: .init(text: "toolcard output line one\ntoolcard output line two", tool: "Bash",
+                                 callID: "toolu_1"), at: "2026-12-14T10:00:08Z"),
+        TimelineItem(id: "9#0", kind: .systemNotice, status: .complete,
+                     body: .init(text: "/rename Selectable Harness", tool: "command-name"),
+                     at: "2026-12-14T10:00:09Z"),
+        TimelineItem(id: "10#0", kind: .systemNotice, status: .complete,
+                     body: .init(text: "Session renamed to: Selectable Harness", tool: "local-command-stdout"),
+                     at: "2026-12-14T10:00:10Z"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            SessionTimelineScreen(session: session, model: model, onAbortBlocked: { _ in })
+        }
     }
 }

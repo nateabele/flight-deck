@@ -38,6 +38,9 @@ struct PlanTableView: View {
     let source: String
     let table: PipeTable
     var serif = false
+    /// The conversation timeline's tables: each cell a text view a long press selects inside,
+    /// where `.textSelection` lifts the whole cell into a menu.
+    var selectable = false
 
     /// The width the table may take, read off the scroll view. Only the width: the grid's height
     /// is the scroll view's own, from `fixedSize`, and never fed back in.
@@ -59,7 +62,8 @@ struct PlanTableView: View {
                 ForEach(rows.indices, id: \.self) { r in
                     ForEach(0..<table.columnCount, id: \.self) { c in
                         PlanTableCell(text: rows[r][c], header: r == 0, serif: serif, alignment: table.alignments[c],
-                                      lastColumn: c == table.columnCount - 1, lastRow: r == rows.count - 1)
+                                      lastColumn: c == table.columnCount - 1, lastRow: r == rows.count - 1,
+                                      selectable: selectable)
                         PlanTableCell(text: Self.longestWord(rows[r][c]), header: r == 0, serif: serif, alignment: .left,
                                       lastColumn: true, lastRow: true)
                             .layoutValue(key: PlanTableProbeKey.self, value: true)
@@ -139,14 +143,30 @@ private struct PlanTableCell: View {
     let alignment: PipeTable.Alignment
     let lastColumn: Bool
     let lastRow: Bool
+    var selectable = false
+
+    @ViewBuilder
+    private var label: some View {
+        if selectable {
+            SelectableProseView(
+                plain: text,
+                style: PlainTextStyle(
+                    .subheadline, weight: header ? .semibold : .regular,
+                    alignment: alignment == .center ? .center : alignment == .right ? .right : .natural
+                )
+            )
+        } else {
+            Text(text)
+                .font(.system(.subheadline, design: serif ? .serif : .default))
+                .lineSpacing(serif ? 3 : 0)
+                .fontWeight(header ? .semibold : nil)
+                .multilineTextAlignment(alignment == .center ? .center : alignment == .right ? .trailing : .leading)
+                .textSelection(.enabled)
+        }
+    }
 
     var body: some View {
-        Text(text)
-            .font(.system(.subheadline, design: serif ? .serif : .default))
-            .lineSpacing(serif ? 3 : 0)
-            .fontWeight(header ? .semibold : nil)
-            .multilineTextAlignment(alignment == .center ? .center : alignment == .right ? .trailing : .leading)
-            .textSelection(.enabled)
+        label
             .padding(.horizontal, PlanTableStyle.padding.width)
             .padding(.vertical, PlanTableStyle.padding.height)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment == .center ? .top : alignment == .right ? .topTrailing : .topLeading)

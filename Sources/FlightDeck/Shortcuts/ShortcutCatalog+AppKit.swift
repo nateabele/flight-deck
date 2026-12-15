@@ -27,14 +27,20 @@ extension ShortcutCatalog.MenuNode {
             // `init(topLevel:)` exists too — argument labels aren't part of a function
             // value's type, so the two initializers are indistinguishable without one.
             // Children are never top-level nodes regardless of which init built this one.
-            children: item.submenu?.items.map(Self.init(_:)) ?? []
+            children: item.submenu?.items.map(Self.init(_:)) ?? [],
+            action: item.action.map(NSStringFromSelector),
+            isAlternate: item.isAlternate
         )
     }
 }
 
 extension ShortcutCatalog {
-    /// Read fresh on every open, never cached: menus rebuild as agents and accounts change.
+    /// Read fresh on every open, never cached: menus rebuild as agents and accounts change, and
+    /// the on-screen controls change with every tab. Read before the overlay shows, so the
+    /// window's own state is what is listed. The session window rather than the key one: it is
+    /// the one the overlay covers, whichever window ⌘/ was pressed in.
     @MainActor static func currentGroups() -> [ShortcutGroup] {
-        groups(from: NSApp.mainMenu?.items.map(MenuNode.init(topLevel:)) ?? [])
+        groups(onScreen: ScreenShortcuts.items(in: SessionWindow.main ?? NSApp.keyWindow),
+               menus: groups(from: NSApp.mainMenu?.items.map(MenuNode.init(topLevel:)) ?? []))
     }
 }

@@ -2026,6 +2026,25 @@ local key monitor because the focused filter field's editor eats arrow keys firs
 Chords the terminal alone handles (⌘←/⌘→ line start/end, ⌘K clear) are not in the menu, so
 they are correctly absent from the overlay too.
 
+The overlay lists Flight Deck's own chords, not every Mac app's: `ShortcutCatalog.isStandard`
+drops the standard items (Undo, Copy, Paste, Hide, Quit, Minimize, Emoji & Symbols, Help…) by
+selector, and Settings by its reserved ⌘,, and ⌥-alternates are dropped too. They filled a third
+of the overlay (shortcut audit, 2026-12-14). The same audit took the chords off the Run menu
+(eight planning chords listed whether or not a plan was on screen) and replaced SwiftUI's File ▸
+Close group, whose ⌥⌘W Close All quit the app by closing its only window, with a chordless
+Close.
+
+Chords bound on controls rather than menus (⌥⌘I inspector, ⌥⌘S intakes, ⌃⌘A archive plan, the task
+views' ⌘1–3, ⌘↩ on Triage or Release) lead the overlay in an "On Screen" group while their control is
+visible. They are not menu items because a menu's key equivalent is offered ahead of Ghostty's, so
+the menu walk cannot find them; instead the control registers itself in `ScreenShortcuts` (a
+`PaneMenuRegistry`), and opening the overlay reads the entries whose anchor is in the session window
+and neither hidden nor clipped away. **A new shortcut on a main-window control uses
+`.screenShortcut(title, shortcut)` instead of `.keyboardShortcut`;** one bound by a hidden button,
+`.onKeyPress` or `performKeyEquivalent` puts `.listsShortcuts` on the visible element, and its title
+says where the focus must be if that matters. Sheets and popovers keep plain `.keyboardShortcut`:
+they are windows of their own, which the overlay does not cover.
+
 ## External tools
 
 `Sources/FlightDeck/Tools/` runs a shell command template — an editor, a terminal, a git

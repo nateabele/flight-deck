@@ -299,8 +299,8 @@ struct IntakeDetailView: View {
                 .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
         }
         // The Run menu's target, per window, not per focus: nothing in the document takes focus
-        // on a click (the transport keys are plain buttons), and a focus-scoped value left ⌘' and
-        // ⌘. dark the whole time a run was on screen. A registry the AppKit menu reads on demand,
+        // on a click (the transport keys are plain buttons), and a focus-scoped value left its
+        // items dark the whole time a run was on screen. A registry the AppKit menu reads on demand,
         // never a focused value, whose every change rebuilt the menu bar (`RunMenuController`).
         // One modifier with an optional value, not one per branch: switching branches gave the
         // pane a new identity each time the run started or stopped, resetting the state below.
@@ -1544,9 +1544,9 @@ struct IntakeDetailView: View {
         switch DetailLayout.primaryKey(for: intake.state) {
         case .commandReturn:
             button
-                .keyboardShortcut(.return, modifiers: .command)
+                .screenShortcut(title, KeyboardShortcut(.return, modifiers: .command))
                 .disabled(!Self.canSendAnswers(openQuestions, structuredAnswers))
-        case .defaultAction: button.keyboardShortcut(.defaultAction)
+        case .defaultAction: button.screenShortcut(title, .defaultAction)
         case .none: button
         }
     }

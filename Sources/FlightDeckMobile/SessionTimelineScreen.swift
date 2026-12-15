@@ -1151,10 +1151,10 @@ struct SessionTimelineScreen: View {
         /// `TimelineRow`, which would have nothing to do with most of what it offers.
         private func ghostRow(_ entry: TimelineEntry) -> some View {
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.item.body.text)
-                    .font(.body)
-                    .italic()
-                    .foregroundStyle(.secondary)
+                SelectableProseView(
+                    plain: AttributedString(entry.item.body.text),
+                    style: PlainTextStyle(.body, italic: true, color: .secondaryLabel)
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Label("Queued to your agent", systemImage: "clock")
                     .font(.caption2)

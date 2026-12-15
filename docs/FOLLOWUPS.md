@@ -5,6 +5,16 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Shortcut overlay audit (2026-12-14)
+
+- **The "On Screen" group has not been looked at on a real screen.** Tests cover which controls it
+  lists (visible, scrolled out, behind the collapsed Intakes list, gone with the tab). With a plan
+  open it can add ten or more rows, so check that the overlay still reads well and how much scrolls.
+- **Shortcuts in sheets and popovers are not listed.** They are windows of their own, which the
+  overlay does not cover. Mostly Return and Esc.
+- **⌘F means two things with the task views open:** Search Tasks there, Edit ▸ Find in a terminal.
+  The overlay lists both rows. Neither binding changed.
+
 ## Lost phone message to a detached tab: what is left (2026-12-12)
 
 `d896ab134` re-attaches a tab whose fd-abduco client is gone, so a phone prompt to it is typed
@@ -3157,9 +3167,6 @@ flagged as most likely to differ from the tests. The maintainer's to run.
   covers the plan (final review #11, fixed without a live repro).
 - **Esc with the plan editor focused** closes the heatmap, then the round panel (see the
   planning-UI entry above).
-- **⌘- (Remove a Round) and ⌘= (Extend) reach the Run menu past the Ghostty surface**, rather
-  than changing the terminal font size. ⌘- is `unbind` in `GhosttyDefaults.conf`; the live key
-  path is unchecked.
 - **+/− and play/pause show at once with no bounce back** (`TapeOverlay`): measured 0–2 ms
   in-process, never on screen; `startRunner` still spawns on the main actor in the same turn as
   the click (measured ~0 ms, unmeasured in the GUI).
@@ -5461,3 +5468,16 @@ A to E are the five projects that had Flight Control on. Left:
   (`RouteShimShellTests` ×9, `IntakeThreadServiceTests` ×2, `ProviderSandboxTests.testOpenCannotLaunchAnApp`,
   `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`), plus
   `ProjectViewPlanScrollLiveTests.testTheSameLineAtANewWidth`, which passed alone (6/6): flaky under the sharded load.
+
+## Phone timeline: long press selects text in place (2026-12-14)
+- **Scroll cost is not measured.** Every block is now a `UITextView` (`SelectableProseView`); a tool card has two,
+  a table one per visible cell. Profile a long session's scroll on a device (hitches, `sizeThatFits` time) before
+  adding more.
+- **A selection stops at each block's edge.** Prose, code, list, quote and table cell are separate text views, so
+  one drag cannot select across them. Copy Message in the edit menu covers the whole message.
+- **On-device check owed:** docs/MOBILE.md items 40 and 53 (long press in each block kind, no lift, a tool-card
+  tap still opens its detail). Covered on the simulator by `TimelineSelectionUITests`, not on a phone.
+- **The plan reader is unchanged**: its table cells still use `Text` with `.textSelection`, which lifts into a menu.
+- **Desktop swap not done by this closeout.** The only desktop change since the 06:49 swap is b94547811 (fc
+  re-estimate), committed 22:20 by another live session; FC Stalls / FC Task Flow / Keyboard Shortcuts were busy
+  and the checkout held their uncommitted desktop edits, so a swap from here risked clobbering theirs.

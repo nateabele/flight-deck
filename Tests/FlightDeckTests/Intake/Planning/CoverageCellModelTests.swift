@@ -181,7 +181,7 @@ final class CoverageCellModelTests: XCTestCase {
         let running = tape(refines: 1, inProgress: PlannedRound(stage: .refine, round: 2, major: false))
         let v = try verdict(full, running, [reading(n1: 20, n2: 18, both: 15)], convergence: .tooEarly)
         XCTAssertEqual(v.suggestedAction,
-                       "Saturated at Refine 1. Consider removing the remaining 3 Refine rounds (Run ▸ Remove a Round, ⌘-).")
+                       "Saturated at Refine 1. Consider removing the remaining 3 Refine rounds (Run ▸ Remove a Round).")
     }
 
     /// The card's empty state names the rounds the policy actually cross-checks.

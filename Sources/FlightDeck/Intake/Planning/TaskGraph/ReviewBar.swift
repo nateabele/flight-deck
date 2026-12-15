@@ -227,7 +227,7 @@ struct ReviewBar: View {
             .buttonStyle(.borderedProminent)
             // ⌘↩, not Return: Return belongs to the task search field above, and Release writes.
             // Not while an inspector field is being edited: there ⌘↩ commits the field.
-            .keyboardShortcut(tasks.editingField ? nil : KeyboardShortcut(.return, modifiers: .command))
+            .screenShortcut(model.releaseButton, tasks.editingField ? nil : KeyboardShortcut(.return, modifiers: .command))
             .disabled(current == nil || !model.canRelease)
             .help(model.releaseHelp ?? (current == nil ? "Release waits until the task graph is checked for changes since triage." : ""))
             .accessibilityIdentifier("review-bar-release")

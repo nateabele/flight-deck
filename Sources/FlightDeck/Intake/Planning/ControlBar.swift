@@ -84,19 +84,19 @@ struct ControlBar: View {
             haltable(.pause) {
                 // Pressed-in while the tape isn't moving; clicking it then resumes with the
                 // default play, as Logic's pause does.
-                TransportKey(glyph: .symbol("pause.fill"), help: status == .running ? "Pause after this round (⇧⌘.)" : "Paused · resume with the default play",
+                TransportKey(glyph: .symbol("pause.fill"), help: status == .running ? "Pause after this round" : "Paused · resume with the default play",
                              enabled: status == .running ? actions.enabled.contains(.pause) : actions.enabled.contains(button(for: defaultPlay)),
                              on: status != .running) {
                     status == .running ? actions.perform(.pause) : play(defaultPlay)
                 }
             }
             ClusterStyle.separator
-            playKey(.step, glyph: .symbol("forward.end.fill"), help: "Step: run to the next checkpoint (⌘')")
-            playKey(.nextMajor, glyph: .symbol("forward.end.alt.fill"), help: "Next major: run to the next major checkpoint (⇧⌘')")
-            playKey(.toReview, glyph: .toReview, help: "To review: run every remaining round (⌥⌘')")
+            playKey(.step, glyph: .symbol("forward.end.fill"), help: "Step: run to the next checkpoint")
+            playKey(.nextMajor, glyph: .symbol("forward.end.alt.fill"), help: "Next major: run to the next major checkpoint")
+            playKey(.toReview, glyph: .toReview, help: "To review: run every remaining round")
             ClusterStyle.separator
             haltable(.stop) {
-                TransportKey(glyph: .symbol("stop.fill"), help: "Stop the run (⌘.)",
+                TransportKey(glyph: .symbol("stop.fill"), help: "Stop the run",
                              enabled: actions.enabled.contains(.stop)) { actions.perform(.stop) }
             }
         }
@@ -165,7 +165,7 @@ struct ControlBar: View {
     private func tools(compact: Bool) -> some View {
         if compact {
             // The narrow pane gives the LCD this room; both tools stay one click away, and
-            // keep their Run-menu chords.
+            // in the Run menu.
             Menu {
                 Button("Extend the Current Cycle") { actions.perform(.extend) }.disabled(!actions.enabled.contains(.extend))
                 Button("Annotate") { actions.perform(.annotate) }.disabled(!actions.enabled.contains(.annotate))
@@ -180,9 +180,9 @@ struct ControlBar: View {
             .help("Extend, Annotate")
         } else {
             Cluster {
-                TransportKey(glyph: .symbol("arrow.clockwise.circle"), help: "Extend the current cycle by a round (⌘=)",
+                TransportKey(glyph: .symbol("arrow.clockwise.circle"), help: "Extend the current cycle by a round",
                              enabled: actions.enabled.contains(.extend)) { actions.perform(.extend) }
-                TransportKey(glyph: .symbol("pencil"), help: "Annotate (⌥⌘A)",
+                TransportKey(glyph: .symbol("pencil"), help: "Annotate",
                              enabled: actions.enabled.contains(.annotate)) { actions.perform(.annotate) }
             }
         }

@@ -495,7 +495,7 @@ the heatmap.
 | Piece | Files | What it shows |
 |---|---|---|
 | Control bar | `Planning/ControlBar.swift`, `LCDModel.swift`, `TransportRules.swift` | Transport (Back · Pause \| Step · Next major · To review \| Stop), the LCD (round, elapsed, agents done, so far, billed, convergence, coverage, stops at), Extend, Annotate. `TransportRules` is shared with the phone. |
-| Run menu | `Planning/RunMenu.swift` | AppKit menu: Step ⌘', Next Major ⇧⌘', To Review ⌥⌘', Pause ⇧⌘., Stop ⌘., Extend ⌘=, Remove a Round ⌘-, Annotate ⌥⌘A, Section Heatmap |
+| Run menu | `Planning/RunMenu.swift` | AppKit menu: Step, Next Major, To Review, Pause, Stop, Extend, Remove a Round, Annotate, Section Heatmap. No chords since the 2026-12-14 shortcut audit: the control bar drives a run, and the menu is its keyboard and VoiceOver route. |
 | Departures board | `Planning/DeparturesBoard.swift`, `BoardModel.swift`, `SplitFlapText.swift`, `FlapPolicy.swift`, `LabelFit.swift` | NOW / IN THE AIR / STOPS AT / CALLING AT, then the tape of slots (CLR, DRFT, SYN, RF{n}, ENC, PL{n}, FRSH, DDUP, REV) with groups and +/− handles that send extend and trim. `LabelFit` picks the full name or the code. |
 | Live card | `Planning/LiveCard.swift` | Control bar, board, the halt panel, the edit-conflict banner, "N notes queued", seat rows, finished rounds. One 1 Hz `TimelineView` drives every clock. |
 | Seat rows | `Planning/SeatRow.swift`, `SeatRowModel.swift`, `SeatRowActivity.swift`, `SeatActivityPanel.swift`, `AgentStack.swift` | One row per agent: role, model, headline, checklist footer, context gauge, time, result, cost; the triangle opens the activity panel (context, rhythm strip, checklist, file tree) |

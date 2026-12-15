@@ -295,10 +295,10 @@ something a person passes or fails by *watching the Mac*, not by watching the ph
     below it still do. This is the item the whole change exists for, and the failure it guards
     is the one the user reported: an answer clamped to a few lines with a drill-down onto the
     same words.
-40. **Long-press an answer.** Copy appears, and the clipboard holds that message. This is the
-    only way to take an answer off the phone now that the row does not push a screen, and it is
-    the one capability the drill-down was still carrying. **Text selection is gone with it** —
-    check whether you miss it; if you do, the fix is on the row, not back in the chevron.
+40. **Long-press an answer.** A word is selected where you pressed, with handles, and nothing
+    lifts out of the list. The edit menu has Copy, Reply and **Copy Message**, and Copy Message
+    puts the whole message on the clipboard — the one capability the drill-down was still
+    carrying, which a row-wide context menu used to hold before every block became selectable.
 41. **Find an answer long enough to hit the ceiling** (120 lines in the row's column — a long
     architecture write-up does it; a pasted file in your own turn certainly does). It stops
     **mid-line**, with "Read the whole message" under the cut, and tapping the row opens the
@@ -408,7 +408,9 @@ page.
     a limit or as nothing at all.
 53. **Start a drag on prose and scroll the conversation.** The classic failure of a text view
     inside a `List`: the text view eats the pan and the list stops moving. It should scroll.
-    Then long-press a fenced code block — that still copies the block, not the message.
+    Then long-press a fenced code block, a list, a quote, a table cell, a tool card and a
+    command's output: each selects text in place with handles, and none lifts into a context
+    menu. Tap a tool card with nothing selected: its detail screen still opens.
 54. **Reply with something already in the box.** The quotation appends under what is there,
     two newlines below it, and the keyboard comes up with the caret in the space it made. A
     second Reply stacks rather than replacing. Then send it and watch the field clear —
