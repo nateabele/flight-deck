@@ -20,29 +20,37 @@ extension LaneProposal {
         "_build", "deps", ".venv", "__pycache__", ".DS_Store",
     ]
 
-    /// `build/<child>` when a tracked file under `scripts/` names it: such a folder is an
-    /// input a script reads, not output. `files` holds paths only, so "names it" is read as
-    /// the child appearing in that script's path.
-    private static func isScriptInput(_ path: String, files: Set<String>) -> Bool {
+    /// `build/<child>` when the text of a tracked script names it: such a folder is an input
+    /// a script reads, not output. The name must end there, so `build/a` is not named by
+    /// `build/abc` or `build/a.tar`.
+    private static func isScriptInput(_ path: String, scripts: [String]) -> Bool {
         let parts = path.split(separator: "/")
         guard parts.count == 2, parts[0] == "build", !excluded.contains(String(parts[1])) else { return false }
-        let child = String(parts[1])
-        return files.contains { $0.hasPrefix("scripts/") && $0.contains(child) }
+        let needle = path
+        let more = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-."))
+        return scripts.contains { text in
+            var rest = text[...]
+            while let r = rest.range(of: needle) {
+                if let next = text[r.upperBound...].unicodeScalars.first, more.contains(next) { rest = text[r.upperBound...]; continue }
+                return true
+            }
+            return false
+        }
     }
 
-    private static func copyable(_ item: Ignored, files: Set<String>) -> Bool {
+    private static func copyable(_ item: Ignored, scripts: [String]) -> Bool {
         guard item.bytes < copyLimit else { return false }
-        if isScriptInput(item.path, files: files) { return true }
+        if isScriptInput(item.path, scripts: scripts) { return true }
         let parts = item.path.split(separator: "/").map(String.init)
         if parts.contains(where: excluded.contains) { return false }
         if parts.last?.hasSuffix(".log") == true { return false }
         return true
     }
 
-    /// `files` is the checkout's tracked paths. The gate is a guess the user confirms; `""`
+    /// `files` is the checkout's tracked paths; `scripts` the text of those under `scripts/`. The gate is a guess the user confirms; `""`
     /// when nothing matches, so the project reads as not set up rather than running a guess.
-    public static func propose(ignored: [Ignored], files: Set<String>) -> LaneSettings {
-        let copy = ignored.filter { copyable($0, files: files) }.map(\.path).sorted()
+    public static func propose(ignored: [Ignored], files: Set<String>, scripts: [String]) -> LaneSettings {
+        let copy = ignored.filter { copyable($0, scripts: scripts) }.map(\.path).sorted()
         let gate: String
         if files.contains("scripts/test-unit.sh") { gate = "scripts/test-unit.sh" }
         else if files.contains("scripts/test.sh") { gate = "scripts/test.sh" }

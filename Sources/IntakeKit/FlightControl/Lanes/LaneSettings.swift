@@ -51,19 +51,37 @@ public struct LaneSettings: Codable, Equatable, Sendable {
     }
 
     /// Why a `copy` entry is refused, or nil. `.beads` and `.git` never travel (a copied
-    /// `beads.db` would become a second task store); the rest would escape the checkout.
-    /// Compared without case: APFS is case-insensitive, so `.BEADS` is the same folder.
+    /// `beads.db` would become a second task store); the rest would escape the checkout or
+    /// mean the whole checkout. The entry is normalised first (`./` parts and trailing
+    /// slashes dropped), so `.` and `./` are empty. A glob whose first component could match
+    /// either name (`*`, `**`, `.*`, `.b*`) is refused, with the project's own `Glob`, without
+    /// case: APFS is case-insensitive. This is a guard on what is saved, not on what is
+    /// copied: the copier must still skip both names at any depth.
     static func copyProblem(_ entry: String) -> String? {
-        if entry.isEmpty { return "an empty copy entry" }
         if entry.hasPrefix("/") { return "copy entry \(entry) is absolute" }
         if entry.contains("..") { return "copy entry \(entry) leaves the checkout" }
-        for part in entry.split(separator: "/") where [".beads", ".git"].contains(part.lowercased()) {
+        let parts = entry.split(separator: "/").filter { $0 != "." }.map(String.init)
+        guard let first = parts.first else { return "copy entry \"\(entry)\" names the whole checkout" }
+        for part in parts where [".beads", ".git"].contains(part.lowercased()) {
             return "copy entry \(entry) names \(part)"
+        }
+        for name in [".beads", ".git"] where Glob.matches(first.lowercased(), name) {
+            return "copy entry \(entry) could match \(name)"
         }
         return nil
     }
 
-    var problem: String? { copy.lazy.compactMap(Self.copyProblem).first }
+    /// 1 to 32 of `[a-z0-9-]`: it goes into an agent's prompt and a lock token.
+    static func validStackName(_ name: String) -> Bool {
+        (1...32).contains(name.count)
+            && name.unicodeScalars.allSatisfy { ($0.value >= 0x61 && $0.value <= 0x7A) || ($0.value >= 0x30 && $0.value <= 0x39) || $0 == "-" }
+    }
+
+    var problem: String? {
+        if let bad = copy.lazy.compactMap(Self.copyProblem).first { return bad }
+        if let name = stackName, !Self.validStackName(name) { return "stackName must be 1 to 32 of a-z, 0-9 and -" }
+        return nil
+    }
 }
 
 public enum LaneSettingsLoad: Equatable, Sendable {
@@ -87,9 +105,14 @@ public struct LaneSettingsStore: Sendable {
         let url = Self.fileURL(project: project)
         guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
         guard let data = try? Data(contentsOf: url) else { return .invalid("lanes.json could not be read") }
-        struct Version: Decodable { let v: Int? }
-        if let v = (try? JSONDecoder().decode(Version.self, from: data))?.v, v > 1 {
-            return .invalid("written by a newer Flight Deck (v\(v))")
+        // `v` first, on its own: a newer file must be reported as newer. A `v` that is not a
+        // whole number from 1 up cannot be trusted to mean this format at all.
+        if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let raw = object["v"] {
+            guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  n.doubleValue == n.doubleValue.rounded(), n.intValue >= 1 else {
+                return .invalid("lanes.json has an unusable version")
+            }
+            if n.intValue > 1 { return .invalid("written by a newer Flight Deck (v\(n.intValue))") }
         }
         guard let settings = try? JSONDecoder().decode(LaneSettings.self, from: data) else {
             return .invalid("lanes.json is not valid lane settings")

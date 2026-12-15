@@ -76,4 +76,44 @@ final class LaneSettingsTests: XCTestCase {
         XCTAssertNotEqual(a.commandDigest, b.commandDigest)
         XCTAssertEqual(LaneSettings(setup: nil, gate: "g").commandDigest, LaneSettings(setup: "", gate: "g").commandDigest)
     }
+
+    func testEntriesThatMeanTheWholeCheckoutAreInvalid() throws {
+        for bad in [".", "./", "./.", "//", "./.beads", ".beads/", "*", "**", ".*", ".b*", ".g*", "?git", ".BE*", "*/x"] {
+            try write(#"{"v":1,"gate":"g","copy":[\#(String(data: try JSONEncoder().encode(bad), encoding: .utf8)!)]}"#)
+            guard case .invalid = store.load(project: dir) else { return XCTFail("\(bad) must be invalid") }
+        }
+    }
+
+    func testDotSlashEntriesAreNormalisedNotRejected() throws {
+        try write(#"{"v":1,"gate":"g","copy":["./.env","config/./local.json","logs/"]}"#)
+        guard case .loaded = store.load(project: dir) else { return XCTFail() }
+    }
+
+    func testAVersionThatIsNotAPositiveIntegerIsInvalid() throws {
+        for v in ["0", "-1", "\"1\"", "1.5", "true", "null"] {
+            try write(#"{"v":\#(v),"gate":"g"}"#)
+            guard case .invalid = store.load(project: dir) else { return XCTFail("v=\(v) must be invalid") }
+        }
+    }
+
+    func testStackNameIsOneToThirtyTwoSlugCharacters() throws {
+        for bad in ["", "Dev", "a b", "x;y", "a_b", String(repeating: "a", count: 33)] {
+            try write(#"{"v":1,"gate":"g","stackName":\#(String(data: try JSONEncoder().encode(bad), encoding: .utf8)!)}"#)
+            guard case .invalid = store.load(project: dir) else { return XCTFail("\(bad) must be invalid") }
+            XCTAssertThrowsError(try store.save(LaneSettings(gate: "g", stackName: bad), project: dir.appendingPathComponent("other")))
+        }
+        try? FileManager.default.removeItem(at: LaneSettingsStore.fileURL(project: dir))  // the last bad file is invalid, so save would refuse
+        for good in ["a", "dev-1", String(repeating: "a", count: 32)] {
+            try store.save(LaneSettings(gate: "g", stackName: good), project: dir)
+            XCTAssertEqual(store.load(project: dir), .loaded(LaneSettings(gate: "g", stackName: good)))
+        }
+        try store.save(LaneSettings(gate: "g", stackName: nil), project: dir)
+    }
+
+    func testAWhitespaceGateIsNotSetUpAndAWhitespaceEditNeedsApproval() {
+        XCTAssertEqual(LaneReadiness.of(.loaded(LaneSettings(gate: "  \n")), approved: LaneSettings(gate: "  \n").commandDigest), .notSetUp)
+        let approved = LaneSettings(gate: "make test").commandDigest
+        let edited = LaneSettings(gate: "make test ")
+        XCTAssertEqual(LaneReadiness.of(.loaded(edited), approved: approved), .needsApproval(edited))
+    }
 }
