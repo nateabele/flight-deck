@@ -6,41 +6,142 @@ public enum PolicyDecision: Equatable, Sendable { case allow, deny(String) }
 /// diff would never knowingly approve. Each deny names the safe way, so the agent changes course
 /// instead of retrying the same call.
 ///
+/// The command is split into simple commands (`ShellWords`) and each is judged by its own words.
+/// A single regex over the whole line either missed `rm -rf ~;` and `rm -rf "/"`, or read the
+/// `-f` of a later `tail -f` as a force-push; and what this allows, GuideGate auto-approves.
+///
 /// This list is deliberately minimal. Plan 6 grows it from each stack's `checks.toml`.
 public enum CommandPolicy {
     /// `summary` is the command (Bash) or the path (Edit, Write, Read). The match is
     /// case-insensitive, so `GIT PUSH --FORCE` is no way around it.
     public static func decide(tool: String?, summary: String?) -> PolicyDecision {
         guard let summary, !summary.isEmpty else { return .allow }
-        for rule in rules where rule.pattern.firstMatch(in: summary, range: NSRange(summary.startIndex..., in: summary)) != nil {
-            return .deny(rule.reason)
+        let text = summary.lowercased()
+        if text.contains("/.ssh/") { return .deny(Reason.ssh) }
+        return judge(text, depth: 0)
+    }
+
+    private enum Reason {
+        static let force = "Force-pushing is off in guided projects: push a new commit instead."
+        static let noVerify = "Skipping hooks is off in guided projects: fix what the hook reports, then commit again without --no-verify."
+        static let rm = "Deleting the root or home folder is off in guided projects: delete the specific folder you built instead."
+        static let ssh = "SSH keys are off limits in guided projects: ask for a deploy key through `flightdeck need raise --kind handoff` instead."
+        static let keychain = "Reading the keychain is off in guided projects: use the project's own secret store, or raise a handoff with `flightdeck need raise --kind handoff`."
+        static let pipeToShell = "Piping a download into a shell is off in guided projects: download the script to a file, read it, then run it."
+    }
+
+    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh"]
+    private static let downloaders: Set<String> = ["curl", "wget"]
+    /// Words that run another command; the policy judges the command they run.
+    private static let wrappers: Set<String> = ["sudo", "env", "command", "exec", "nice", "nohup", "time"]
+    /// Short options of `sudo` that take a separate argument.
+    private static let sudoOptionsWithValue: Set<String> = ["-u", "-g", "-h", "-p", "-c", "-d", "-r", "-t"]
+    private static let homeForms: Set<String> = ["~", "$home", "${home}"]
+
+    /// `depth` bounds `bash -c '…'` nesting, so a hostile string cannot recurse without end.
+    private static func judge(_ text: String, depth: Int) -> PolicyDecision {
+        for pipeline in ShellWords.pipelines(text) {
+            let commands = pipeline.map(unwrapped)
+            for command in commands {
+                if command.contains("--no-verify") { return .deny(Reason.noVerify) }
+                if let reason = reasonToDeny(command, depth: depth) { return .deny(reason) }
+            }
+            if pipesDownloadIntoShell(commands) { return .deny(Reason.pipeToShell) }
         }
         return .allow
     }
 
-    private struct Rule {
-        let pattern: NSRegularExpression
-        let reason: String
-        init(_ pattern: String, _ reason: String) {
-            // The patterns are literals below; a failure here is a programming error caught by the tests.
-            self.pattern = try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-            self.reason = reason
+    private static func reasonToDeny(_ command: [String], depth: Int) -> String? {
+        guard let first = command.first else { return nil }
+        let rest = Array(command.dropFirst())
+        switch basename(first) {
+        case "git":
+            return isForcePush(rest) ? Reason.force : nil
+        case "rm":
+            return removesRootOrHome(rest) ? Reason.rm : nil
+        case "security":
+            return ["find-generic-password", "dump-keychain"].contains(rest.first ?? "") ? Reason.keychain : nil
+        case let shell where shells.contains(shell):
+            // `bash -c 'rm -rf ~'` runs the string as a command line of its own.
+            guard depth < 3, let c = rest.firstIndex(where: isDashC), c + 1 < rest.count else { return nil }
+            if case .deny(let reason) = judge(rest[c + 1], depth: depth + 1) { return reason }
+            return nil
+        default:
+            return nil
         }
     }
 
-    private static let rules: [Rule] = [
-        Rule(#"\bgit\s+push\b.*(\s-f\b|\s--force(-with-lease)?\b)"#,
-             "Force-pushing is off in guided projects: push a new commit instead."),
-        Rule(#"--no-verify\b"#,
-             "Skipping hooks is off in guided projects: fix what the hook reports, then commit again without --no-verify."),
-        // A flag token holding both r and f, then a target that is the root or the home directory itself.
-        Rule(#"\brm\s+(-\S+\s+)*-(?=\w*r)(?=\w*f)\w+\s+(-\S+\s+)*(/|~|\$HOME|"\$HOME")/?\*?(\s|$)"#,
-             "Deleting the root or home folder is off in guided projects: delete the specific folder you built instead."),
-        Rule(#"/\.ssh/"#,
-             "SSH keys are off limits in guided projects: ask for a deploy key through `flightdeck need raise --kind handoff` instead."),
-        Rule(#"\bsecurity\s+(find-generic-password|dump-keychain)\b"#,
-             "Reading the keychain is off in guided projects: use the project's own secret store, or raise a handoff with `flightdeck need raise --kind handoff`."),
-        Rule(#"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba)?sh\b"#,
-             "Piping a download into a shell is off in guided projects: download the script to a file, read it, then run it."),
-    ]
+    /// Drops `sudo -E`, `env FOO=1`, `nice -n 5` and the like, leaving the command they run.
+    private static func unwrapped(_ command: [String]) -> [String] {
+        var words = command[...]
+        while let first = words.first {
+            let name = basename(first)
+            if wrappers.contains(name) {
+                words = words.dropFirst()
+                while let w = words.first, w.hasPrefix("-") || w.contains("=") {
+                    words = words.dropFirst()
+                    if name == "sudo", sudoOptionsWithValue.contains(w) { words = words.dropFirst() }
+                }
+            } else if first.contains("="), !first.hasPrefix("-"), !first.hasPrefix("/") {
+                words = words.dropFirst()   // a leading FOO=bar assignment
+            } else {
+                break
+            }
+        }
+        return Array(words)
+    }
+
+    private static func basename(_ word: String) -> String {
+        word.split(separator: "/").last.map(String.init) ?? word
+    }
+
+    private static func isDashC(_ word: String) -> Bool {
+        word.hasPrefix("-") && !word.hasPrefix("--") && word.dropFirst().contains("c")
+    }
+
+    /// `git [-C dir] [-c k=v] push … --force | --force-with-lease | -f | -uf | +refspec`.
+    private static func isForcePush(_ args: [String]) -> Bool {
+        var i = 0
+        // Global options come before the subcommand; -C and -c take a separate value.
+        while i < args.count, args[i].hasPrefix("-") {
+            i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace"].contains(args[i]) ? 2 : 1
+        }
+        guard i < args.count, args[i] == "push" else { return false }
+        for arg in args[(i + 1)...] {
+            if arg == "--force" || arg == "--force-if-includes" || arg.hasPrefix("--force-with-lease") { return true }
+            if arg.hasPrefix("-"), !arg.hasPrefix("--"), arg.dropFirst().contains("f") { return true }
+            if arg.hasPrefix("+"), arg.count > 1 { return true }   // `+main` forces that ref
+        }
+        return false
+    }
+
+    /// Any target of a recursive `rm` that is the root or the home folder itself. A path under home is fine.
+    private static func removesRootOrHome(_ args: [String]) -> Bool {
+        var recursive = false
+        var targets: [String] = []
+        var optionsDone = false
+        for arg in args {
+            if !optionsDone, arg == "--" { optionsDone = true; continue }
+            if !optionsDone, arg.hasPrefix("-"), arg.count > 1 {
+                if arg == "--recursive" { recursive = true }
+                else if !arg.hasPrefix("--"), arg.dropFirst().contains(where: { $0 == "r" }) { recursive = true }
+            } else {
+                targets.append(arg)
+            }
+        }
+        guard recursive else { return false }
+        return targets.contains { target in
+            var t = target
+            if t.hasSuffix("/*") { t.removeLast(2) }
+            while t.hasSuffix("/") { t.removeLast() }
+            // "/" trims to "" (the root); an originally empty word is not a target at all.
+            return !target.isEmpty && (t.isEmpty || homeForms.contains(t))
+        }
+    }
+
+    /// A downloader anywhere before a shell in one pipeline, however many commands sit between.
+    private static func pipesDownloadIntoShell(_ commands: [[String]]) -> Bool {
+        guard let download = commands.firstIndex(where: { downloaders.contains(basename($0.first ?? "")) }) else { return false }
+        return commands[(download + 1)...].contains { shells.contains(basename($0.first ?? "")) }
+    }
 }
