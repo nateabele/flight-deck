@@ -80,7 +80,9 @@ final class LaneWorktreeTests: XCTestCase {
 
     @discardableResult
     private func git(_ arguments: String..., in directory: URL? = nil) async throws -> String {
-        let environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        // For the stub `br` of the hook test; no test has one there otherwise.
+        environment["PATH"] = base.appendingPathComponent("bin").path + ":" + (environment["PATH"] ?? "")
         let out = try await HomeRunner(home: base.appendingPathComponent("home"))
             .run(executable: "git", arguments: arguments, cwd: directory ?? repo, environment: environment)
         guard out.exitCode == 0 else {
@@ -162,6 +164,78 @@ final class LaneWorktreeTests: XCTestCase {
         try await create(["tools", "**/*.db", "tools/store/beads.db"])
         XCTAssertEqual(text("tools/run.sh"), "kit")
         XCTAssertFalse(FileManager.default.fileExists(atPath: lane.appendingPathComponent("tools/store").path))
+    }
+
+    /// Takes the task store out of git, as a project that ignores it (`rule`) or leaves it untracked has it.
+    private func untrackTaskStore(ignoring rule: String?) async throws {
+        try await git("rm", "-rq", "--cached", ".beads")
+        if let rule {
+            try write(try XCTUnwrap(text(".gitignore", in: repo)) + rule + "\n", to: ".gitignore")
+            try await git("add", ".gitignore")
+        }
+        try await git("commit", "-q", "-m", "the task store is not in git")
+    }
+
+    /// Without the folder, `br` goes up from the worktree to the first store it finds, such as the home folder's.
+    func testAWorktreeWithoutATaskFolderGetsAnEmptyOne() async throws {
+        try await untrackTaskStore(ignoring: "/.beads/")
+        let landing = base.appendingPathComponent("repo.fc/_landing")
+        try await create(["**/*.db", ".beads"])
+        try await lanes.createLanding(checkout: repo.path, path: landing.path, copy: [".beads"])
+        for place in [lane!, landing] {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: place.appendingPathComponent(".beads").path), [])
+            let status = try await git("status", "--porcelain", in: place)
+            XCTAssertEqual(status, "")
+        }
+        // Calling again is as good.
+        try FileManager.default.removeItem(at: lane.appendingPathComponent(".beads"))
+        try await create()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lane.appendingPathComponent(".beads").path))
+        let removal = await remove()
+        XCTAssertEqual(removal, .removed, "an empty folder is no work")
+    }
+
+    func testAnEmptyUntrackedTaskFolderIsNoWorkToKeep() async throws {
+        try await untrackTaskStore(ignoring: nil)
+        try await create()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: lane.appendingPathComponent(".beads").path), [])
+        let removal = await remove()
+        XCTAssertEqual(removal, .removed)
+    }
+
+    func testAProjectWithoutTasksGetsNoTaskFolder() async throws {
+        try await untrackTaskStore(ignoring: nil)
+        try FileManager.default.removeItem(at: repo.appendingPathComponent(".beads"))
+        try await create()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lane.appendingPathComponent(".beads").path))
+    }
+
+    /// Flight Deck's own hook runs `git add` on the folder. A lane commits wherever main's checkout does.
+    func testTheTaskHookTreatsACommitInALaneAsOneInMain() async throws {
+        let stub = base.appendingPathComponent("bin/br")
+        try write("#!/bin/sh\nexit 0\n", to: "bin/br", in: base)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        // git refuses to add a folder that is ignored as a whole, in both places.
+        let cases: [(name: String, rule: String?, commits: Bool)] =
+            [("untracked", nil, true), ("contents", "/.beads/*", true), ("whole", "/.beads/", false)]
+        for (name, rule, commits) in cases {
+            try await makeRepo(named: name)
+            try await untrackTaskStore(ignoring: rule)
+            try await create()
+            let hook = repo.appendingPathComponent(".git/hooks/pre-commit")
+            try write(FlywheelSetup.beadsSyncHookContents, to: ".git/hooks/pre-commit")
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+            for place in [repo!, lane!] {
+                try write("changed", to: "src/a.swift", in: place)
+                try await git("add", "src/a.swift", in: place)
+                let before = try await git("rev-parse", "HEAD", in: place)
+                _ = try? await git("commit", "-q", "-m", "work", in: place)
+                let after = try await git("rev-parse", "HEAD", in: place)
+                XCTAssertEqual(after != before, commits, "\(name), \(place.path)")
+            }
+            let files = try await git("ls-files", ".beads", in: lane)
+            XCTAssertEqual(files, "", "the lane adds no task file")
+        }
     }
 
     func testCreatingTwiceCompletesTheFirst() async throws {
@@ -338,7 +412,9 @@ final class LaneWorktreeTests: XCTestCase {
         XCTAssertEqual(text("build/hostd-release/arm64/hostd", in: repo), "daemon")
         XCTAssertEqual(try target("build/latest"), "hostd-release/arm64")
         XCTAssertEqual(try target("build/outside"), outside)
-        XCTAssertEqual(try target("build/above"), "../../shared/keys.env")
+        // The lane is at another depth, so this one cannot stay relative.
+        XCTAssertEqual(CheckoutPath.real(lane.appendingPathComponent("build/above").path), CheckoutPath.real(outside))
+        XCTAssertEqual(text("build/above"), "shared")
     }
 
     /// A folder the lane has as a link is not written through.
@@ -571,8 +647,8 @@ final class LaneWorktreeTests: XCTestCase {
         try await git("rev-parse", "--verify", "refs/heads/\(branch)")
     }
 
-    /// git keeps a submodule's own repository with the worktree's record, and deletes it with that.
-    func testALaneWithSubmodulesIsRemovedAndTheirCommitsAreInTheTrash() async throws {
+    /// A landed lane with an initialized submodule, and the commit made in that and pushed nowhere.
+    private func createWithSubmodule() async throws -> String {
         let library = base.appendingPathComponent("library")
         try write("lib", to: "lib.c", in: library)
         try await git("init", "-q", "-b", "main", in: library)
@@ -588,14 +664,124 @@ final class LaneWorktreeTests: XCTestCase {
         try await git("add", "vendor/lib", in: lane)
         try await git("commit", "-q", "-m", "bump", in: lane)
         try await git("merge", "-q", "--ff-only", branch)
+        return commit
+    }
+
+    private let submodules = "history-1a2b3c4d submodule repositories"
+
+    /// That the submodule's repository under `folder` still has `commit`.
+    private func assertHolds(_ folder: URL, _ commit: String, line: UInt = #line) async throws {
+        let store = folder.appendingPathComponent("vendor/lib")
+        let found = try await git("--git-dir", store.path, "--work-tree", base.path, "cat-file", "-t", commit, in: base)
+        XCTAssertEqual(found, "commit", line: line)
+    }
+
+    private var record: URL { repo.appendingPathComponent(".git/worktrees/history-1a2b3c4d") }
+
+    /// git keeps a submodule's own repository with the worktree's record, and deletes it with that.
+    func testALaneWithSubmodulesIsRemovedAndTheirCommitsAreInTheTrash() async throws {
+        let commit = try await createWithSubmodule()
         let removal = await remove()
         XCTAssertEqual(removal, .removed)
         XCTAssertEqual(text("vendor/lib/lib.c", in: trashedLane), "lib")
-        let store = trash.appendingPathComponent("modules/vendor/lib")
-        let found = try await git("--git-dir", store.path, "--work-tree", base.path, "cat-file", "-t", commit, in: base)
-        XCTAssertEqual(found, "commit")
+        try await assertHolds(trash.appendingPathComponent(submodules), commit)
         let listed = try await git("worktree", "list", "--porcelain")
         XCTAssertFalse(listed.contains(branch), listed)
+    }
+
+    func testARemovalThatStopsNamesTheSubmodulesInTheTrash() async throws {
+        let commit = try await createWithSubmodule()
+        lanes = makeLanes(refuses: { $0.contains("worktree") && $0.contains("remove") })
+        guard case .kept(let first) = await remove() else { return XCTFail("removed") }
+        XCTAssertTrue(first.contains(submodules) && first.contains("refused by the test"), first)
+        try await assertHolds(trash.appendingPathComponent(submodules), commit)
+        lanes = makeLanes()
+        let removal = await remove()
+        XCTAssertEqual(removal, .removed)
+    }
+
+    func testARemovalThatLeavesTheBranchNamesTheSubmodulesInTheTrash() async throws {
+        _ = try await createWithSubmodule()
+        lanes = makeLanes(refuses: { $0.contains("branch") && $0.contains("-d") })
+        guard case .kept(let why) = await remove() else { return XCTFail("removed") }
+        XCTAssertTrue(why.contains("only its branch") && why.contains(submodules), why)
+    }
+
+    func testSubmodulesThatCannotBeMovedStayWithGitUntilTheyCan() async throws {
+        let commit = try await createWithSubmodule()
+        let folder = trash, name = lane.lastPathComponent
+        lanes = makeLanes(trash: { url in
+            guard url.lastPathComponent == name else { throw CocoaError(.featureUnsupported) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: folder.appendingPathComponent(name))
+        })
+        guard case .kept(let why) = await remove() else { return XCTFail("removed") }
+        XCTAssertTrue(why.contains("submodule"), why)
+        try await assertHolds(record.appendingPathComponent("modules"), commit)
+        // An app that quit between naming them and moving them leaves them under the new name.
+        try FileManager.default.moveItem(at: record.appendingPathComponent("modules"), to: record.appendingPathComponent(submodules))
+        lanes = makeLanes()
+        let removal = await remove()
+        XCTAssertEqual(removal, .removed)
+        try await assertHolds(trash.appendingPathComponent(submodules), commit)
+    }
+
+    /// git refuses to forget it, so nothing may be moved first.
+    func testALockedLaneWhoseFolderIsMissingKeepsItsSubmodules() async throws {
+        let commit = try await createWithSubmodule()
+        try await git("worktree", "lock", lane.path)
+        try FileManager.default.moveItem(at: lane, to: base.appendingPathComponent("unmounted"))
+        guard case .kept(let why) = await remove() else { return XCTFail("removed") }
+        XCTAssertTrue(why.contains("locked"), why)
+        let failed = await failure { try await self.create() }
+        guard case .git(let reason) = failed else { return XCTFail("\(String(describing: failed))") }
+        XCTAssertTrue(reason.contains("locked"), reason)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trash.path))
+        try await assertHolds(record.appendingPathComponent("modules"), commit)
+    }
+
+    /// A lane moved by hand, with a link left in its old place. The Trash would get the link, and git would
+    /// delete the folder.
+    func testALinkInALanesPlaceIsKept() async throws {
+        try await create(["scripts/local.env"])
+        let moved = base.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: lane, to: moved)
+        try FileManager.default.createSymbolicLink(at: lane, withDestinationURL: moved)
+        for repaired in [false, true] {
+            if repaired { try await git("worktree", "repair", moved.path) }
+            try await assertKept(await remove(), because: "is a link")
+            try await assertUntouched()
+            XCTAssertEqual(text("scripts/local.env", in: moved), "secret")
+            let why = await failure { try await self.create() }
+            XCTAssertEqual(why, .pathInUse(lane.path))
+        }
+    }
+
+    func testAnotherLanesFolderInThisLanesPlaceIsKept() async throws {
+        try await create()
+        let other = base.appendingPathComponent("repo.fc/other"), place = lane.path
+        try await lanes.create(checkout: repo.path, branch: "fc/other", path: other.path, base: "main", copy: ["scripts/local.env"])
+        try FileManager.default.moveItem(at: lane, to: base.appendingPathComponent("aside"))
+        try FileManager.default.moveItem(at: other, to: lane)
+        for repaired in [false, true] {
+            // After this, git has two records that lead to one folder.
+            if repaired { try await git("worktree", "repair", in: lane); try await git("worktree", "repair", place) }
+            try await assertKept(await remove(), because: "not this branch's worktree")
+            try await assertUntouched()
+            let why = await failure { try await self.create() }
+            XCTAssertEqual(why, .pathInUse(lane.path))
+            XCTAssertEqual(text("scripts/local.env"), "secret")
+            let listed = try await git("worktree", "list", "--porcelain")
+            XCTAssertTrue(listed.contains("branch refs/heads/fc/other"), listed)
+        }
+        // With the folder gone too, git would forget whichever of the two it finds first.
+        try FileManager.default.moveItem(at: lane, to: base.appendingPathComponent("unmounted"))
+        for name in [branch, "fc/other"] {
+            let removal = await lanes.remove(checkout: repo.path, branch: name, path: lane.path, main: "main")
+            XCTAssertNotEqual(removal, .removed, name)
+            let listed = try await git("worktree", "list", "--porcelain")
+            XCTAssertTrue(listed.contains("branch refs/heads/\(branch)") && listed.contains("branch refs/heads/fc/other"), listed)
+        }
     }
 
     func testALandedLaneIsRemoved() async throws {

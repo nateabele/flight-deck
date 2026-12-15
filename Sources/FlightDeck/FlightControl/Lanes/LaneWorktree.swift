@@ -43,6 +43,7 @@ struct LaneWorktree: Sendable {
                 try await git(["worktree", "add", "-q", "--no-track", "-b", branch, path, start], in: checkout)
             }
         }
+        try makeTaskFolder(in: path, of: checkout)
         try await clone(copy, from: checkout, to: path)
     }
 
@@ -51,6 +52,7 @@ struct LaneWorktree: Sendable {
         if try await !adopt(path, on: nil, of: checkout) {
             try await git(["worktree", "add", "-q", "--detach", path, "HEAD"], in: checkout)
         }
+        try makeTaskFolder(in: path, of: checkout)
         try await clone(copy, from: checkout, to: path)
     }
 
@@ -64,14 +66,20 @@ struct LaneWorktree: Sendable {
     /// until it cleans up.
     func remove(checkout: String, branch: String, path: String, main: String) async -> Removal {
         let ref = "refs/heads/" + branch
-        var folderIsGone = false
-        func kept(_ why: String) -> Removal { .kept(folderIsGone ? "only its branch is left: \(why)" : why) }
+        var folderIsGone = false, submodules: String?
+        func kept(_ why: String) -> Removal {
+            .kept((folderIsGone ? "only its branch is left: \(why)" : why) + Self.inTrash(submodules))
+        }
         do {
             let all = try await worktrees(of: checkout), real = CheckoutPath.real(path)
             let known = all.first { CheckoutPath.real($0.path) == real }
-            folderIsGone = FileKind.of(path) == nil
+            let kind = FileKind.of(path)
+            folderIsGone = kind == nil
+            // The Trash would take the link, and git would then delete the folder it leads to.
+            if kind == .link { return kept("\(path) is a link, not the worktree itself") }
             if !folderIsGone {
-                guard let known, !known.isMain, real != CheckoutPath.real(checkout), try await isWorktree(path, of: checkout) else {
+                guard kind == .folder, let known, !known.isMain, real != CheckoutPath.real(checkout),
+                      try await isWorktree(path, as: known, of: checkout) else {
                     return kept("\(path) is not this branch's worktree")
                 }
             }
@@ -95,7 +103,7 @@ struct LaneWorktree: Sendable {
                     // Asked, not assumed: git deletes a folder that is still there.
                     guard FileKind.of(path) == nil else { return kept("it could not be moved to the Trash") }
                 }
-                do { try await forget(known, of: checkout) } catch Failure.git(let why) {
+                do { submodules = try await forget(known, of: checkout) } catch Failure.git(let why) {
                     return .kept("its folder is in the Trash or deleted, and git still lists its worktree: \(why)")
                 }
                 folderIsGone = true
@@ -151,6 +159,17 @@ struct LaneWorktree: Sendable {
         }
     }
 
+    /// An empty `.beads`, where the project keeps its own out of git. With it `br` uses the main checkout's
+    /// store; without it, the first one in a folder above, such as the home folder's. git does not show an
+    /// empty folder. Never anything in it: that would be a second store.
+    private func makeTaskFolder(in worktree: String, of checkout: String) throws {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: checkout + "/.beads", isDirectory: &isFolder), isFolder.boolValue,
+              FileKind.of(worktree + "/.beads") == nil else { return }
+        guard mkdir(worktree + "/.beads", 0o755) != 0, errno != EEXIST else { return }
+        throw Failure.copyFailed(".beads", why: String(cString: strerror(errno)))
+    }
+
     // MARK: - Finding our own worktree
 
     private struct Known {
@@ -195,7 +214,7 @@ struct LaneWorktree: Sendable {
             if kind == .folder, (try? FileManager.default.contentsOfDirectory(atPath: path))?.isEmpty == true { return false }
             throw Failure.pathInUse(path)
         }
-        guard kind == .folder, try await isWorktree(path, of: checkout) else { throw Failure.pathInUse(path) }
+        guard kind == .folder, try await isWorktree(path, as: known, of: checkout) else { throw Failure.pathInUse(path) }
         if let branch, known.branch == nil, try await isRebasing(branch, at: known, of: checkout) {
             throw Failure.git("a rebase of \(branch.dropFirst("refs/heads/".count)) is not finished in \(path)")
         }
@@ -205,29 +224,62 @@ struct LaneWorktree: Sendable {
     }
 
     /// Drops git's record of a worktree whose folder is gone. Only this one: `prune` would also forget those
-    /// on a disk that is not mounted.
-    private func forget(_ known: Known, of checkout: String) async throws {
-        // Submodules keep their repositories in the record, and git deletes them with it: a commit nobody
-        // pushed would be lost although the folder is in the Trash.
-        if let modules = try await record(of: known, in: checkout).map({ $0 + "/modules" }), FileKind.of(modules) != nil {
-            do { try trash(URL(fileURLWithPath: modules, isDirectory: true)) } catch {
-                throw Failure.git("its submodules could not be moved to the Trash: \(error.localizedDescription)")
-            }
-            guard FileKind.of(modules) == nil else { throw Failure.git("its submodules could not be moved to the Trash") }
+    /// on a disk that is not mounted. Returns the name its submodules' repositories have in the Trash.
+    @discardableResult
+    private func forget(_ known: Known, of checkout: String) async throws -> String? {
+        // Both before anything is moved: git deletes a folder that is still there, and refuses a locked one.
+        guard FileKind.of(known.path) == nil else { throw Failure.git("\(known.path) is still there") }
+        guard !known.isLocked || known.isHalfMade else { throw Failure.git("it is locked") }
+        guard let record = try await record(of: known, in: checkout) else {
+            throw Failure.git("git has no single record of a worktree at \(known.path)")
         }
-        if known.isHalfMade { try await git(["worktree", "unlock", known.path], in: checkout) }
-        try await git(["worktree", "remove", known.path], in: checkout)
+        let submodules = try trashSubmodules(of: known, record: record)
+        do {
+            if known.isHalfMade { try await git(["worktree", "unlock", known.path], in: checkout) }
+            try await git(["worktree", "remove", known.path], in: checkout)
+        } catch Failure.git(let why) {
+            throw Failure.git(why + Self.inTrash(submodules))
+        }
+        return submodules
     }
 
-    /// The folder git keeps about a worktree, found without the worktree's own folder.
+    /// Submodules keep their repositories in the record, and git deletes them with it: a commit nobody pushed
+    /// would be lost although the folder is in the Trash.
+    private func trashSubmodules(of known: Known, record: String) throws -> String? {
+        // `modules` would say nothing there. The new name is also looked for: an earlier call may have
+        // stopped after it.
+        let name = (known.path as NSString).lastPathComponent + " submodule repositories"
+        let modules = record + "/modules", named = record + "/" + name
+        var moved: String?
+        for from in [named, modules] where FileKind.of(from) != nil {
+            do {
+                if from != named { try FileManager.default.moveItem(atPath: from, toPath: named) }
+                try trash(URL(fileURLWithPath: named, isDirectory: true))
+                guard FileKind.of(named) == nil else { throw CocoaError(.fileWriteUnknown) }
+            } catch {
+                if from != named, FileKind.of(from) == nil { try? FileManager.default.moveItem(atPath: named, toPath: from) }
+                throw Failure.git("its submodule repositories could not be moved to the Trash: \(error.localizedDescription)")
+            }
+            moved = name
+        }
+        return moved
+    }
+
+    private static func inTrash(_ submodules: String?) -> String {
+        submodules.map { " (in the Trash: \"\($0)\")" } ?? ""
+    }
+
+    /// The folder git keeps about a worktree, found without the worktree's own folder. Nil also when two lead
+    /// to one path, as after a worktree was moved to another's place: which is meant is then a guess.
     private func record(of known: Known, in checkout: String) async throws -> String? {
         let store = try await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: checkout) + "/worktrees"
         let real = CheckoutPath.real(known.path + "/.git")
-        return ((try? FileManager.default.contentsOfDirectory(atPath: store)) ?? []).map { store + "/" + $0 }.first {
+        let found = ((try? FileManager.default.contentsOfDirectory(atPath: store)) ?? []).map { store + "/" + $0 }.filter {
             guard let text = try? String(contentsOfFile: $0 + "/gitdir", encoding: .utf8) else { return false }
             let leads = text.trimmingCharacters(in: .newlines)
             return CheckoutPath.real(leads.hasPrefix("/") ? leads : $0 + "/" + leads) == real
         }
+        return found.count == 1 ? found[0] : nil
     }
 
     /// During a rebase HEAD is on no branch, and git lists the worktree as detached.
@@ -239,15 +291,16 @@ struct LaneWorktree: Sendable {
         }
     }
 
-    /// git still lists a worktree whose folder was replaced, so the folder itself is asked.
-    private func isWorktree(_ path: String, of checkout: String) async throws -> Bool {
-        func ask(_ question: String, _ directory: String) async throws -> String? {
-            let out = try await run(["rev-parse", "--path-format=absolute", question], in: directory)
+    /// git still lists a worktree whose folder was replaced, by a clone or by another lane's folder, so the
+    /// folder itself is asked whose it is.
+    private func isWorktree(_ path: String, as known: Known, of checkout: String) async throws -> Bool {
+        func ask(_ question: String) async throws -> String? {
+            let out = try await run(["rev-parse", "--path-format=absolute", question], in: path)
             return out.exitCode == 0 ? CheckoutPath.real(Self.line(out.stdout)) : nil
         }
-        guard let top = try await ask("--show-toplevel", path), top == CheckoutPath.real(path),
-              let store = try await ask("--git-common-dir", path) else { return false }
-        return try await store == ask("--git-common-dir", checkout)
+        guard let record = try await record(of: known, in: checkout),
+              let top = try await ask("--show-toplevel"), top == CheckoutPath.real(path) else { return false }
+        return try await ask("--git-dir") == CheckoutPath.real(record)
     }
 
     /// Fills in a worktree whose `git worktree add` was killed. Nobody was given it yet, and still only
@@ -521,8 +574,8 @@ private struct CheckoutFiles {
     }
 
     /// A link to a place in this checkout is aimed at the same place in `target`: through a copy of it, a build
-    /// there would write here. False for every link that is right as it is: one that leaves the checkout, or a
-    /// relative one that stays inside.
+    /// there would write here. A relative one that leaves the checkout is made absolute: from another folder it
+    /// would lead elsewhere. False for a link that is right as it is.
     private func aimedLink(_ parts: [String], to: String, in target: CheckoutFiles) throws -> Bool {
         let path = parts.joined(separator: "/")
         guard let leads = try? FileManager.default.destinationOfSymbolicLink(atPath: full(path)) else { return false }
@@ -539,8 +592,14 @@ private struct CheckoutFiles {
         let name = (place as NSString).lastPathComponent, folder = (place as NSString).deletingLastPathComponent
         let real = Self.inside(root, CheckoutPath.real(place)) == "" || name == ".." || name == "."
             ? CheckoutPath.real(place) : CheckoutPath.real(folder).map { ($0 == "/" ? "" : $0) + "/" + name }
-        guard let inside = Self.inside(root, real) else { return false }
-        guard symlink(inside.isEmpty ? target.root : target.full(inside), to) != 0, errno != EEXIST else { return true }
+        let aim: String
+        if let inside = Self.inside(root, real) {
+            aim = inside.isEmpty ? target.root : target.full(inside)
+        } else {
+            guard !leads.hasPrefix("/") else { return false }
+            aim = real ?? place
+        }
+        guard symlink(aim, to) != 0, errno != EEXIST else { return true }
         throw LaneWorktree.Failure.copyFailed(path, why: String(cString: strerror(errno)))
     }
 }
