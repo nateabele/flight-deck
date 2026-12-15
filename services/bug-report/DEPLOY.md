@@ -164,6 +164,7 @@ which counts towards that day's limits and is gone after 90 days.
 ## Later
 
 - New version: `../../scripts/test-bug-report.sh`, then `npx wrangler deploy`, then step 8.
+- Reports nobody was emailed about: `npm run fetch-report -- --unsent`.
 - Logs: the dashboard, under the Worker's Logs, or `npx wrangler tail`.
 - Spending: the Worker's own limits bound everything but Worker requests and CPU. At 100 hostile requests a
   second, day and night, those two come to 249.2 M × $0.30 + 410.6 M ms × $0.02 = about $83 a month, and

@@ -9,13 +9,16 @@ export interface Sql {
 
 export type Claim = { id: string; sha256: string; bytes: number };
 export type Limits = { reports: number; bytes: number; perNetwork: number; attempts: number; attemptsPerNetwork: number };
+/** `day` is the one the answer is about, since the asker may read it after midnight. */
+export type Closed = { kind: "closed"; to: "everyone" | "network"; day: string };
 export type Verdict =
   | { kind: "new" }
   | { kind: "stored"; receivedAt: number }
   | { kind: "storing" }
   | { kind: "conflict" }
   | { kind: "full" }
-  | { kind: "closed"; to: "everyone" | "network" };
+  | Closed;
+export type Unsent = { reference: string; receivedAt: number };
 
 /** Storing takes a second or two. A claim this old belongs to a Worker that died, and without this
  *  its report could never be sent again. */
@@ -28,7 +31,8 @@ export class LedgerBook {
     this.#sql = sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS reports (
       id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, network TEXT,
-      received_at INTEGER NOT NULL, claimed_at INTEGER NOT NULL, stored INTEGER NOT NULL DEFAULT 0)`);
+      received_at INTEGER NOT NULL, claimed_at INTEGER NOT NULL, stored INTEGER NOT NULL DEFAULT 0,
+      unsent TEXT)`);
     sql.exec("CREATE INDEX IF NOT EXISTS reports_claimed_at ON reports (claimed_at)");
     sql.exec(`CREATE TABLE IF NOT EXISTS days (
       day TEXT PRIMARY KEY, salt TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, large INTEGER NOT NULL DEFAULT 0)`);
@@ -44,9 +48,9 @@ export class LedgerBook {
   begin(claim: Claim, network: string, limits: Limits, now: number): Verdict {
     const day = dayOf(now);
     const [all] = this.#sql.exec("SELECT attempts FROM days WHERE day = ?", day).toArray();
-    if (Number(all?.attempts) >= limits.attempts) return { kind: "closed", to: "everyone" };
+    if (Number(all?.attempts) >= limits.attempts) return { kind: "closed", to: "everyone", day };
     const [mine] = this.#sql.exec("SELECT attempts FROM networks WHERE day = ? AND network = ?", day, network).toArray();
-    if (Number(mine?.attempts) >= limits.attemptsPerNetwork) return { kind: "closed", to: "network" };
+    if (Number(mine?.attempts) >= limits.attemptsPerNetwork) return { kind: "closed", to: "network", day };
     this.#sql.exec("UPDATE days SET attempts = attempts + 1 WHERE day = ?", day);
     this.#sql.exec(
       "INSERT INTO networks (day, network, attempts) VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET attempts = attempts + 1",
@@ -56,8 +60,10 @@ export class LedgerBook {
   }
 
   /** Whether one more bundle may be sent to R2 before its hash is known. Counted when it starts,
-   *  since that is when it starts to cost. */
+   *  since that is when it starts to cost. Opens the day itself: the upload may have begun before
+   *  midnight and be the first thing to happen after it. */
   startLarge(limit: number, now: number): boolean {
+    this.saltFor(now);
     const query = "UPDATE days SET large = large + 1 WHERE day = ? AND large < ? RETURNING large";
     return this.#sql.exec(query, dayOf(now), limit).toArray().length > 0;
   }
@@ -82,6 +88,16 @@ export class LedgerBook {
 
   release(id: string): void {
     this.#sql.exec("DELETE FROM reports WHERE id = ?", id);
+  }
+
+  /** Notes that nobody was told of this report, and returns every one like it, latest first. The
+   *  limit is far more than anybody would read, and keeps the list small if email is never set up. */
+  emailFailed(id: string, reference: string): Unsent[] {
+    this.#sql.exec("UPDATE reports SET unsent = ? WHERE id = ?", reference, id);
+    return this.#sql
+      .exec("SELECT unsent, received_at FROM reports WHERE unsent IS NOT NULL ORDER BY received_at DESC LIMIT 500")
+      .toArray()
+      .map((row) => ({ reference: String(row.unsent), receivedAt: Number(row.received_at) }));
   }
 
   /** Opens the day. A new secret for each: without one, the hash of an IPv4 address is undone by

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // Downloads one report into a new folder, with the maintainer's own wrangler login:
 //   node services/bug-report/scripts/fetch-report.ts FD-K7M2XQ4R
+// `--unsent` lists the reports whose email failed, which nobody has been told about.
 // Also takes the report's id. `--into <folder>` names the folder, which must not exist yet;
 // `--no-unzip` leaves the bundle packed; `--local [--persist-to <folder>]` reads `wrangler dev`.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { BUCKET, REFERENCE, RETENTION_DAYS, UUID, folderFor, pointerKey } from "../src/keys.ts";
+import { BUCKET, REFERENCE, RETENTION_DAYS, UNSENT_KEY, UUID, expiryOf, folderFor, pointerKey } from "../src/keys.ts";
 import { quarantine, unzip } from "./unzip.ts";
 import { wrangler } from "./wrangler.ts";
 
@@ -50,6 +51,24 @@ async function locate(name: { id: string } | { reference: string }, folder: stri
     }
   }
 }
+
+/** One line for each report whose email failed. Only the Worker's own words, nothing of a sender's. */
+async function listUnsent(where: Where): Promise<string> {
+  const folder = mkdtempSync(join(tmpdir(), "flight-deck-unsent-"));
+  try {
+    const file = join(folder, "unsent.json");
+    await download(UNSENT_KEY, file, where);
+    const unsent = JSON.parse(readFileSync(file, "utf8")) as { reference: string; receivedAt: number }[];
+    const kept = unsent.filter(({ receivedAt }) => expiryOf(receivedAt) > Date.now());
+    return kept.map(({ reference, receivedAt }) => `${reference}  ${new Date(receivedAt).toISOString()}`).join("\n") || NONE_UNSENT;
+  } catch (error) {
+    if (error instanceof Missing) return NONE_UNSENT;
+    throw error;
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+}
+const NONE_UNSENT = "Every stored report was emailed.";
 
 export type Fetched = { folder: string; keys: string[]; unpacked: boolean };
 
@@ -95,18 +114,23 @@ if (import.meta.main) {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      unsent: { type: "boolean", default: false },
       into: { type: "string" },
       "no-unzip": { type: "boolean", default: false },
       local: { type: "boolean", default: false },
       "persist-to": { type: "string" },
     },
   });
-  if (positionals.length !== 1) {
-    console.error("usage: fetch-report.ts <reference or id> [--into <new folder>] [--no-unzip] [--local [--persist-to <folder>]]");
+  if (positionals.length !== (values.unsent ? 0 : 1)) {
+    console.error("usage: fetch-report.ts <reference or id> [--into <new folder>] [--no-unzip] [--local [--persist-to <folder>]]\n       fetch-report.ts --unsent [--local …]");
     process.exit(2);
   }
   const where = values.local ? ["--local", ...(values["persist-to"] ? ["--persist-to", resolve(values["persist-to"])] : [])] : ["--remote"];
   try {
+    if (values.unsent) {
+      console.log(await listUnsent(where));
+      process.exit();
+    }
     const { folder, unpacked } = await fetchReport(positionals[0]!, where, { into: values.into, unzip: !values["no-unzip"] });
     console.log(`${folder}\n  meta.json, bundle.zip${unpacked ? ", files/" : ""}\n\n${WARNING}`);
     if (!unpacked && !values["no-unzip"]) process.exit(1);

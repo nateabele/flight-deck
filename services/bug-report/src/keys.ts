@@ -36,6 +36,9 @@ export function folderFor(id: string, receivedAt: number): string {
 
 export const pointerKey = (reference: string): string => `references/${reference}.json`;
 
+/** The reports whose email failed. One object with a fixed name, because wrangler cannot list a bucket. */
+export const UNSENT_KEY = "email-failed.json";
+
 export const dayOf = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
 export const startOfDay = (time: number): number => time - (time % DAY);

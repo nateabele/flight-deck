@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { referenceFor, secondsUntilTomorrow } from "./keys.ts";
-import { type Claim, LedgerBook, type Limits, type Verdict } from "./ledger-book.ts";
+import { type Claim, LedgerBook, type Limits, type Unsent, type Verdict } from "./ledger-book.ts";
 
 /** One object for the whole service. KV and the rate-limit binding were rejected for the daily
  *  limits: both are only eventually right, and each place in the world would keep its own count. */
@@ -24,6 +24,10 @@ export class Ledger extends DurableObject {
 
   confirm(id: string): void {
     this.#book.confirm(id);
+  }
+
+  emailFailed(id: string, reference: string): Unsent[] {
+    return this.#book.emailFailed(id, reference);
   }
 
   release(id: string): void {

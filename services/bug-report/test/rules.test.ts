@@ -12,6 +12,7 @@ import { BUCKET, REFERENCE, RETENTION_DAYS, folderFor, referenceFor } from "../s
 import { LedgerBook } from "../src/ledger-book.ts";
 import { boundaryOf, readMultipart } from "../src/multipart.ts";
 import { networkOf } from "../src/network.ts";
+import { isClosedTo, remember } from "../src/today.ts";
 import { ROOT } from "./harness.ts";
 import { multipart, zip } from "./samples.ts";
 
@@ -69,9 +70,9 @@ describe("the ledger", () => {
     ledger.saltFor(NOON);
     for (const network of ["a", "a", "a", "a", "b"]) ledger.begin(claim(network), network, LIMITS, NOON);
     assert.equal(attempts(), 4);
-    assert.deepEqual(ledger.begin(claim("x"), "a", LIMITS, NOON), { kind: "closed", to: "network" });
+    assert.deepEqual(ledger.begin(claim("x"), "a", LIMITS, NOON), { kind: "closed", to: "network", day: "2026-12-15" });
     ledger.begin(claim("x"), "b", LIMITS, NOON);
-    assert.deepEqual(ledger.begin(claim("x"), "c", LIMITS, NOON), { kind: "closed", to: "everyone" });
+    assert.deepEqual(ledger.begin(claim("x"), "c", LIMITS, NOON), { kind: "closed", to: "everyone", day: "2026-12-15" });
     assert.equal(attempts(), 5);
     assert.equal(ledger.startLarge(1, NOON), true);
     assert.equal(ledger.startLarge(1, NOON), false);
@@ -79,6 +80,24 @@ describe("the ledger", () => {
     assert.equal(ledger.begin(claim("x"), "a", LIMITS, NOON + DAY).kind, "new");
     ledger.tidy(NOON + DAY);
     assert.equal(db.prepare("SELECT * FROM networks").all().length, 1, "yesterday's are gone");
+  });
+
+  test("a large upload that passes 5 MB just after midnight opens the new day itself", () => {
+    const { book: ledger } = book();
+    ledger.saltFor(NOON);
+    ledger.begin(claim("1"), "n", LIMITS, NOON);
+    assert.equal(ledger.startLarge(1, NOON + DAY), true);
+    assert.equal(ledger.startLarge(1, NOON + DAY), false);
+  });
+
+  test("lists the reports whose email failed, latest first", () => {
+    const { book: ledger } = book();
+    for (const [at, id] of ["1", "2", "3"].entries()) ledger.claim(claim(id), id, { ...LIMITS, reports: 9 }, NOON + at, NOON + at);
+    ledger.emailFailed("1", "FD-1");
+    assert.deepEqual(ledger.emailFailed("3", "FD-3"), [
+      { reference: "FD-3", receivedAt: NOON + 2 },
+      { reference: "FD-1", receivedAt: NOON },
+    ]);
   });
 
   test("forgets the sender after a day and the report after 90", () => {
@@ -96,6 +115,20 @@ describe("the ledger", () => {
     assert.notEqual(ledger.saltFor(NOON + DAY), salt);
     assert.equal(ledger.tidy(NOON + 90 * DAY), false);
   });
+});
+
+test("an answer about yesterday does not close today", () => {
+  const network = "192.0.2.1";
+  for (const to of ["everyone", "network"] as const) {
+    remember({ kind: "closed", to, day: "2026-12-15" }, network, NOON + DAY);
+    assert.equal(isClosedTo(network, NOON + DAY), false, to);
+  }
+  remember({ kind: "closed", to: "network", day: "2026-12-16" }, network, NOON + DAY);
+  assert.equal(isClosedTo(network, NOON + DAY), true);
+  assert.equal(isClosedTo("192.0.2.2", NOON + DAY), false);
+  remember({ kind: "closed", to: "everyone", day: "2026-12-16" }, network, NOON + DAY);
+  assert.equal(isClosedTo("192.0.2.2", NOON + DAY), true);
+  assert.equal(isClosedTo(network, NOON + 2 * DAY), false, "and the next day is open again");
 });
 
 test("a reference is stable and readable, and only the ledger's key can work it out", async () => {

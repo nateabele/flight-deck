@@ -2,6 +2,7 @@
 // once it has said that the day is over, a flood must not make the Worker ask again each time.
 
 import { dayOf } from "./keys.ts";
+import type { Closed } from "./ledger-book.ts";
 
 /** Log lines are billed by the gigabyte, and a refusal costs a sender nothing to cause. */
 const MAX_REFUSALS_LOGGED = 100;
@@ -24,8 +25,24 @@ class Today {
 
 let current = new Today("");
 
-export function today(): Today {
-  const day = dayOf(Date.now());
+function today(now: number): Today {
+  const day = dayOf(now);
   if (current.day !== day) current = new Today(day);
   return current;
 }
+
+/** Keeps the ledger's answer, unless midnight passed on its way here: an answer about yesterday would
+ *  otherwise close all of today for this isolate. */
+export function remember(closed: Closed, network: string, now = Date.now()): void {
+  const known = today(now);
+  if (closed.day !== known.day) return;
+  if (closed.to === "everyone") known.closed = true;
+  else known.closedTo.add(network);
+}
+
+export function isClosedTo(network: string, now = Date.now()): boolean {
+  const known = today(now);
+  return known.closed || known.closedTo.has(network);
+}
+
+export const mayLogRefusal = (now = Date.now()): boolean => today(now).mayLogRefusal();

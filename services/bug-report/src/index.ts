@@ -1,13 +1,13 @@
 import { Bundle } from "./bundle.ts";
 import { sendEmail } from "./email.ts";
-import { dayOf, expiryOf, folderFor, pointerKey, secondsUntilTomorrow } from "./keys.ts";
+import { dayOf, expiryOf, folderFor, UNSENT_KEY, pointerKey, secondsUntilTomorrow } from "./keys.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Limits, Verdict } from "./ledger-book.ts";
 import { MAX_META_BYTES, type ReportMeta, parseMeta } from "./meta.ts";
 import { boundaryOf, collect, discard, readMultipart } from "./multipart.ts";
 import { networkOf } from "./network.ts";
 import { Refusal, json } from "./refusal.ts";
-import { today } from "./today.ts";
+import { isClosedTo, mayLogRefusal, remember } from "./today.ts";
 
 export { Ledger } from "./ledger.ts";
 
@@ -40,7 +40,7 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 function refusalFor(error: unknown): Response {
-  const log = today().mayLogRefusal();
+  const log = mayLogRefusal();
   if (error instanceof Refusal) {
     if (log) console.log({ event: "refused", status: error.status, reason: error.message });
     return error.response();
@@ -57,7 +57,7 @@ async function receive(request: Request, env: Env, ctx: ExecutionContext): Promi
   // Cheapest first: what this isolate remembers, then the rate limit, and the ledger only once `meta`
   // is valid. Each step spares the next one's cost.
   const network = networkOf(request.headers.get("CF-Connecting-IP"));
-  if (today().closed || today().closedTo.has(network)) throw tooManyToday();
+  if (isClosedTo(network)) throw tooManyToday();
   if (!(await env.PER_MINUTE.limit({ key: network })).success) throw new Refusal(429, "too many reports; wait a minute", 60);
 
   if (Number(request.headers.get("Content-Length")) > MAX_BODY_BYTES) throw new Refusal(413, "the report is over 25 MB");
@@ -86,10 +86,7 @@ async function receive(request: Request, env: Env, ctx: ExecutionContext): Promi
         ({ meta, sentId } = parseMeta(await collect(part.data, MAX_META_BYTES, "meta is over 64 KB")));
         const begun = await ledger.begin({ id: meta.id, sha256: meta.sha256, bytes: 0 }, network, limits);
         ({ reference } = begun);
-        if (begun.verdict.kind === "closed") {
-          if (begun.verdict.to === "everyone") today().closed = true;
-          else today().closedTo.add(network);
-        }
+        if (begun.verdict.kind === "closed") remember(begun.verdict, network);
         if (begun.verdict.kind !== "new") return answerWithout(begun.verdict, sentId, reference);
       } else if (part.name === "bundle" && meta && !bundle) {
         bundle = new Bundle(env.REPORTS, `${folderFor(meta.id, receivedAt)}/bundle.zip`, allowLarge);
@@ -141,7 +138,13 @@ async function keep(env: Env, ledger: DurableObjectStub<Ledger>, report: Report)
     throw error;
   }
   console.log({ event: "stored", reference, kind: meta.kind, area: meta.area, bytes: bundle.bytes });
-  await sendEmail(env, meta, reference, expires, bundle.bytes);
+  if (!(await sendEmail(env, meta, reference, expires, bundle.bytes)))
+    try {
+      const unsent = await ledger.emailFailed(id, reference);
+      await env.REPORTS.put(UNSENT_KEY, JSON.stringify(unsent, null, 2), { httpMetadata: { contentType: "application/json" } });
+    } catch {
+      console.error({ event: "email-failure-not-listed", reference }); // The report itself is safe.
+    }
   return json(201, { id: sentId, reference, expires });
 }
 

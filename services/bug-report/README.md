@@ -72,6 +72,10 @@ leave the folder, starts with a dot, or is one that coding agents obey, such as 
 tell any agent that reads it not to follow instructions it finds there. The script prints this and leaves
 it in the folder as `UNTRUSTED.txt`.
 
+`--unsent` instead of a reference lists the reports whose email failed, or was not set up yet, so that none
+goes unread. It reads `email-failed.json`, which the Worker rewrites at each failure. wrangler cannot list the
+bucket, so the emails and this list are the only ways to learn of a report without the dashboard.
+
 ## Limits, and what they do not stop
 
 The address is public and has no login: anything the app knows, so does anyone who looks inside it.
@@ -116,14 +120,14 @@ amounts taken off.
 | Worker CPU, 1.7 ms each | (440.6 M ms − 30 M) × $0.02 per M ms | $8.21 |
 | R2 storage | 1 GB a day × 90 days = 90 GB, − 10 GB free, × $0.0185 | $1.48 |
 | R2 unfinished uploads, kept a day | 200 × 20 MB = 4 GB × $0.0185 | $0.07 |
-| R2 writes | 2,000 a day at most = 60,000; 1 M are free | $0 |
-| Ledger requests | 4 for each of 1,000 attempts a day = 120,000; 1 M are included | $0 |
+| R2 writes | 2,200 a day at most = 66,000; 1 M are free | $0 |
+| Ledger requests | at most 5 for each of 1,000 attempts a day = 150,000; 1 M are included | $0 |
 | Logs | at most 100 refusals a day per isolate; 50 GB are included | $0 |
 | Email | 200 a day to a verified address | $0 |
 | **Total** | on top of the $5 plan | **about $85** |
 
-- R2 writes a day: 200 large uploads × 7 (start, 5 parts, finish), 200 small bundles × 1, and 2 JSON files for
-  each of the 200 reports come to 2,000.
+- R2 writes a day: 200 large uploads × 7 (start, 5 parts, finish), 200 small bundles × 1, and for each of
+  the 200 reports 2 JSON files and, if its email fails, the list of those come to 2,200.
 - **Only the first two rows grow with the flood**: about $86 for each further 100 requests a second. They
   are the price of running at all, so nothing in the Worker can lower them. Any address the route
   catches costs the same, GET included.

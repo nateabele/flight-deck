@@ -63,6 +63,7 @@ describe("the report endpoint", () => {
     assert.equal(stored.bundleBytes, small.length);
     const pointer = JSON.parse(await (await bucket.get(`references/${answer.json.reference}.json`))!.text());
     assert.deepEqual(pointer, { id: meta.id, folder });
+    assert.equal(await bucket.get("email-failed.json"), null);
   });
 
   test("a retry gets the same answer and stores and emails nothing more", async () => {
@@ -514,10 +515,13 @@ describe("email trouble", () => {
       const server = await start({}, secrets);
       try {
         const meta = metaFor(small);
-        assert.equal((await send(server, meta, small)).status, 201);
+        const { status, json: { reference } } = await send(server, meta, small);
+        assert.equal(status, 201);
         assert.equal((await keysFor(server, meta.id)).length, 2);
         for (let attempt = 0; attempt < 100 && !JSON.stringify(server.getLogs()).includes("email"); attempt++)
           await new Promise((resolve) => setTimeout(resolve, 20));
+        const unsent = JSON.parse(await (await (await bucketOf(server)).get("email-failed.json"))!.text());
+        assert.deepEqual(unsent.map((each: { reference: string }) => each.reference), [reference]);
         const logs = JSON.stringify(server.getLogs());
         assert.match(logs, /email/);
         assert.doesNotMatch(logs, /broken@/);
