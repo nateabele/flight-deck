@@ -127,7 +127,7 @@ private struct SessionRow: View {
             ZStack(alignment: .leading) {
                 Color.clear.frame(width: 16, height: 0)
                 SessionStatusIcon(
-                    status: store.status(for: session.id),
+                    status: store.sidebarStatus(for: session.id),
                     unread: store.unreadIdle.contains(session.id),
                     hasBackgroundWork: store.backgroundWorkSessions.contains(session.id),
                     apiError: store.apiErrors[session.id]

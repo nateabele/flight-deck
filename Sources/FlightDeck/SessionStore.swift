@@ -452,7 +452,14 @@ final class SessionStore: ObservableObject {
 
     /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
     /// presents them.
-    private(set) lazy var briefConfirms = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+    private(set) lazy var briefConfirms: BriefConfirmQueue = {
+        let queue = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+        queue.onChange = { [weak self] in self?.noteBriefCards() }
+        return queue
+    }()
+
+    /// The tabs whose agent waits for a brief card, and the card. Written by `noteBriefCards` alone.
+    @Published var briefCards: [UUID: UUID] = [:]
 
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
@@ -12813,7 +12820,7 @@ final class SessionStore: ObservableObject {
 
             events.append(.planGateChanged(id: id, gate: gate))
 
-            guard let notifier else { continue }
+            guard notifier != nil else { continue }
             let old = SessionNotificationPolicy.Input(status: statuses[id], planGate: previous)
             let new = SessionNotificationPolicy.Input(status: statuses[id], planGate: gate)
             switch SessionNotificationPolicy.action(old: old, new: new, appActive: active) {
@@ -12824,7 +12831,7 @@ final class SessionStore: ObservableObject {
                 heldNotifications.remove(id)
                 postPlanGate(id)
             case .withdraw:
-                notifier.withdraw(sessionID: id)
+                withdrawNotice(from: id)
             }
         }
         emit(events)
@@ -13045,7 +13052,7 @@ final class SessionStore: ObservableObject {
     /// One notification decision per session, over every edge this tick produced — so a
     /// session that vanished while waiting still gets its banner withdrawn.
     private func deliverNotifications(_ transitions: [StatusTransition]) {
-        guard let notifier else { return }
+        guard notifier != nil else { return }
         let active = appIsActive()
         for transition in transitions {
             let wasHeld = transition.new?.activity != .waiting && heldNotifications.remove(transition.id) != nil
@@ -13086,7 +13093,7 @@ final class SessionStore: ObservableObject {
                 }
                 postWaiting(transition.id, transition.new)
             case .withdraw:
-                notifier.withdraw(sessionID: transition.id)
+                withdrawNotice(from: transition.id)
             }
         }
     }

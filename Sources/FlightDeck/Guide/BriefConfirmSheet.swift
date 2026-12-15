@@ -75,6 +75,13 @@ final class BriefConfirmQueue: ObservableObject {
     @Published private(set) var pending: BriefRequest?
     private var entries: [Entry] = []
     private let tell: (_ confirmed: Bool, _ tab: UUID) -> Void
+    /// Called when a change to `waiting` has settled. A brief that is agreed to already is added and
+    /// finished in one step, and the person must not hear of it in between.
+    var onChange: () -> Void = {}
+    /// Every brief still to be answered: its card, and for each request the tab that asked, or those that may have.
+    var waiting: [(card: UUID, askers: [Set<UUID>])] {
+        entries.map { ($0.id, $0.asks.map { ask in ask.tab.map { [$0] } ?? ask.askers }) }
+    }
 
     /// `tell` gives the answer to a tab that asked and has no command left waiting for it.
     init(tell: @escaping (_ confirmed: Bool, _ tab: UUID) -> Void = { _, _ in }) { self.tell = tell }
@@ -101,6 +108,7 @@ final class BriefConfirmQueue: ObservableObject {
     func post(project: URL, tab: UUID?, askers: Set<UUID>) { add(Ask(tab: tab, askers: askers), for: project) }
 
     private func add(_ ask: Ask, for root: URL) {
+        defer { onChange() }
         let entry: UUID
         if let open = entries.firstIndex(where: { $0.project.root == root }) {
             entries[open].asks.append(ask)
@@ -128,6 +136,7 @@ final class BriefConfirmQueue: ObservableObject {
     /// answer one they never read.
     func resolve(_ shown: BriefRequest, confirmed: Bool) {
         guard pending?.id == shown.id, let entry = entries.first else { return }
+        defer { onChange() }
         guard confirmed else { return finish(entry.id, .success(false)) }
         do {
             try Brief.confirm(in: entry.project, via: "card", now: Date(), expecting: shown.digest)
@@ -145,6 +154,7 @@ final class BriefConfirmQueue: ObservableObject {
     /// Takes back every request whose project root and askers match, and the card of a brief nobody
     /// asks about any more.
     func withdraw(where isOrphaned: (URL, Set<UUID>) -> Bool) {
+        defer { onChange() }
         for at in entries.indices.reversed() {
             let root = entries[at].project.root
             let orphans = entries[at].asks.filter { isOrphaned(root, $0.askers) }
