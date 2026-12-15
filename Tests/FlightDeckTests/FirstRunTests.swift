@@ -89,6 +89,23 @@ final class FirstRunTests: XCTestCase {
         XCTAssertNil(prefs.preferences.guide)
     }
 
+    /// The whole condition as `RootView` puts it together, for a build started on a scratch
+    /// `-FlightDeckStateDir`. The launch argument has to lift the suppression and overrule the answer;
+    /// with either half missing the sheet never comes, and nothing says why.
+    func testTheSheetIsOfferedInAnIsolatedStateDirectoryOnlyWhenAsked() {
+        for answered in [true, false] {
+            func presented(fresh: Bool, forced: Bool) -> Bool {
+                FirstRun.shouldPresent(
+                    open: true,
+                    suppressedUnderTest: FirstRun.suppressed(environment: [:], stateDirectory: "/tmp/isolated", forced: forced),
+                    launchedWithoutSessions: fresh, pending: false, answered: answered, forced: forced)
+            }
+            XCTAssertTrue(presented(fresh: true, forced: true), "answered=\(answered)")
+            XCTAssertFalse(presented(fresh: true, forced: false), "answered=\(answered)")
+            XCTAssertFalse(presented(fresh: false, forced: true), "answered=\(answered)")
+        }
+    }
+
     func testAStoreRestoredFromDiskIsNotAFirstLaunch() {
         let restored = StubPersistence()
         restored.stored = SessionSnapshot(
