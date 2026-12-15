@@ -457,6 +457,14 @@ final class CLIRunner {
                     }))
             lockRunner = runner
             runner.start()
+        case .landing(let command):
+            LandingCommandRunner(
+                command: command, wantsJSON: wantsJSON, askedJSON: askedForJSON,
+                hooks: LandingRunnerHooks(
+                    send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                    out: out, err: err, fail: { self.fail($0, $1) }, finish: { self.finish($0) },
+                    resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) })
+            ).start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
             // builds its own runner, for `account pick`/`switch`, once it knows the tab).

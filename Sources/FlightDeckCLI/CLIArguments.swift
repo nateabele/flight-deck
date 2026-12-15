@@ -96,6 +96,8 @@ public enum CLICommand: Equatable {
     case lifecycle(LifecycleCommand)
     /// `lock list|why|add|release|wait|cutover`, and the two that hooks run (`LockCommand.swift`).
     case lock(LockCommand)
+    /// `landing status|log|retry`, and the Integrator's `resolved|blame|file|not-ours` (`LandingCommand.swift`).
+    case landing(LandingCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -443,6 +445,8 @@ public enum CLIArguments {
             return try SwarmStartArguments.parse(&c)
         case "lock":
             return try LockArguments.parse(&c)
+        case "landing":
+            return try LandingArguments.parse(&c, input: input)
         case "project":
             return try LifecycleArguments.parseProject(&c)
         case "index":
@@ -643,6 +647,8 @@ public enum CLIArguments {
         "--out", "--screen", "--viewport", "--intake", "--visual",
         // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
+        // Landing (LandingArguments).
+        "--reason", "--title", "--body",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
     ]
     private static let valueFlags = Set(valueFlagList)
