@@ -262,7 +262,8 @@ def main(root, seeded):
         def agent(sid, name, st, task, frm=None, to=None):
             a = {"session": sid, "agentName": name, "config": "claude|opus||claude-local", "block": context(),
                  "state": st, "excludedFromReuse": False, "stateSince": AT}
-            if task: a["task"] = task
+            # Its prompt arrived: without a sign of a turn, the app takes the task back as never started.
+            if task: a.update(task=task, turnSeen=True)
             if st == "handedOff": a["lastTask"] = "fx-a"
             if frm: a["handedOffFrom"] = frm
             if to: a["handedOffTo"] = to
