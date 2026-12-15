@@ -92,6 +92,8 @@ final class StoreGuideGateSeams: GuideGateSeams {
     private nonisolated static func isThePersons(_ text: String, record: String, agent: AgentID) -> Bool {
         // Flight Deck's own nudges, after an interrupted turn or a move.
         if text == "Keep going" || text.hasPrefix("Keep going. Flight Deck just moved ") { return false }
+        // What Flight Deck types into a tab with no inbox of its own, and a quiet swarm agent's nudge.
+        if text.hasPrefix(DeliveryPlanner.noticePrefix) || text.hasPrefix(LeaseKeeper.nudgePrefix) { return false }
         // What a harness writes in the person's name is tagged. A person's message that opens with a tag
         // only costs a redirect.
         if text.hasPrefix("<") { return false }

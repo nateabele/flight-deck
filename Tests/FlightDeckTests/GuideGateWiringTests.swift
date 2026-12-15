@@ -436,7 +436,20 @@ final class GuideGateWiringTests: XCTestCase {
         XCTAssertEqual(origin(.claude, person, guide), TurnOrigin(person: "0#0", hasFollowUp: true))
         XCTAssertEqual(origin(.claude, person, guide, person), TurnOrigin(person: "2000#0", hasFollowUp: false))
         XCTAssertEqual(origin(.claude, guide), TurnOrigin(person: nil, hasFollowUp: true))
-        XCTAssertEqual(origin(.grok, #"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Go"}}}}"#), mine)
+        XCTAssertEqual(origin(.grok, grokUser("Go")), mine)
+    }
+
+    private func grokUser(_ text: String) -> String {
+        #"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"\#(text)"}}}}"#
+    }
+
+    /// Flight Control types its notices and nudges where the agent has no inbox, so they read as user
+    /// turns. Counted as the person's, each would bring another redirect and three more refusals.
+    func testFlightControlsOwnMessagesStartNoNewCount() {
+        let mine = TurnOrigin(person: "0#0", hasFollowUp: false)
+        for text in [DeliveryPlanner.asNotice("Task fx-a changed."), LeaseKeeper.nudgeText(task: "fx-a")] {
+            XCTAssertEqual(origin(.grok, grokUser("Go"), grokUser(text)), mine, text)
+        }
     }
 
     /// From a real claude 2.1 transcript: both wakes in it are task notifications.

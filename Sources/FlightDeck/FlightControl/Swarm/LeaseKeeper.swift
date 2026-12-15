@@ -324,8 +324,11 @@ extension LeaseKeeper {
         return built
     }
 
+    /// How a nudge starts. Guided mode tells it from a message of the person's by this.
+    nonisolated static let nudgePrefix = "Flight Deck: you hold task "
+
     static func nudgeText(task: String) -> String {
-        "Flight Deck: you hold task \(task) and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close \(task)`. If you are stuck, write one line that starts with BLOCKED:."
+        "\(nudgePrefix)\(task) and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close \(task)`. If you are stuck, write one line that starts with BLOCKED:."
     }
 }
 
