@@ -140,6 +140,26 @@ struct OpenCodeClient: Sendable {
         ))
     }
 
+    /// Adds `text` to the session as context for its next turn, and starts none. Probed on 1.18.34
+    /// with and without a provider signed in: `noReply` stores a user message, calls no model and
+    /// leaves the session idle, and the next turn sends it ahead of the person's own words.
+    ///
+    /// - `/message`, not `prompt_async`: that answers before the message is stored, so a failure
+    ///   would be silent and the tab could attach first.
+    /// - `synthetic` keeps it off the TUI and out of the mirror's user turns; without it the TUI drew
+    ///   it as the person's own message.
+    /// - `agent` must repeat the session's. A message without one takes OpenCode's default agent and
+    ///   moves the session to it: a session created as `plan` came back as `build`. The model is
+    ///   taken from the session, so it is not sent.
+    func addContext(_ id: String, text: String, agent: String?, directory: String) async throws {
+        var body: [String: Any] = ["noReply": true, "parts": [["type": "text", "text": text, "synthetic": true]]]
+        if let agent { body["agent"] = agent }
+        _ = try await json(OpenCodeRequest(
+            method: "POST", path: "/session/\(id)/message", query: ["directory": directory],
+            body: try JSONSerialization.data(withJSONObject: body)
+        ))
+    }
+
     func abort(_ id: String, directory: String) async throws {
         _ = try await json(OpenCodeRequest(
             method: "POST", path: "/session/\(id)/abort", query: ["directory": directory]

@@ -21,6 +21,11 @@ protocol OpenCodeServing: AnyObject {
     var password: String { get }
     /// This account's `opencode.db`, once the server has created it.
     var databaseURL: URL? { get }
+    /// The guide pack whose skills a server spawned now should list, or nil when no guided tab is on
+    /// the account. Asked at each spawn, including a revival. A server already running, or adopted from
+    /// an earlier run, keeps the list it started with: opencode 1.18.34 takes no new skills path
+    /// without a restart, and a restart would end the turns of every other tab on it.
+    var guidePack: () -> URL? { get set }
     func start() async throws
     func stop()
 }
@@ -58,6 +63,7 @@ final class OpenCodeServer: OpenCodeServing {
     /// The oldest release this adapter's wire claims were probed against.
     static let minimumVersion = "1.18.0"
 
+    var guidePack: () -> URL? = { nil }
     let home: URL
     private let stateURL: URL
     private let logURL: URL
@@ -191,7 +197,8 @@ final class OpenCodeServer: OpenCodeServing {
         environment["OPENCODE_SERVER_PASSWORD"] = state.password
         // Flight Deck's skills and session-start orientation, layered over the user's own config.
         if let root = AgentOrientation.root(),
-           let content = AgentOrientation.openCodeConfigContent(existing: environment["OPENCODE_CONFIG_CONTENT"], root: root) {
+           let content = AgentOrientation.openCodeConfigContent(
+               existing: environment["OPENCODE_CONFIG_CONTENT"], root: root, guidePack: guidePack()) {
             environment["OPENCODE_CONFIG_CONTENT"] = content
         }
         let process = Process()

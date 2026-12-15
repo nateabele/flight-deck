@@ -58,9 +58,9 @@ struct CodexBundledSkill: Sendable, Equatable {
 
     static let guideStart = CodexBundledSkill(name: "guide-start", root: .guidePack)
     static let guideExplain = CodexBundledSkill(name: "guide-explain", root: .guidePack)
-    /// Installed only when a guided project's codex tab starts (`SessionStore.installGuideSkills`),
-    /// never with `launchSet`: a codex home is per account, so a developer who does not use guided
-    /// mode would otherwise see guide skills listed in every codex tab.
+    /// Installed only when a guided project's tab starts (`SessionStore.installGuideSkills` for codex,
+    /// `copyGuideSkills` for grok and agy), never with `launchSet`: an agent's home is per account, so a
+    /// developer who does not use guided mode would otherwise see guide skills listed in every tab.
     static let guideSet: [CodexBundledSkill] = [.guideStart, .guideExplain]
 
     /// What one `install` did. Each case names a branch a test pins, because the wrong branch

@@ -5,6 +5,22 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Guided OpenCode tabs: what is left (2026-12-15)
+
+- **A server that is already running never gets the guide skills.** They are put in `skills.paths` only
+  when the server is spawned with a guided tab on the account. If the first guided project comes later,
+  or the server was adopted from before, its session is told to run `guide-start` but OpenCode does not
+  list it. The fix today is to close the account's last OpenCode tab, which stops the server, and open
+  one again. Probed on opencode 1.18.34: no request adds a skills path to a running server.
+  `PATCH /config` answers 200, writes a `config.json` into the project folder and changes no skill list.
+  `POST /instance/dispose` re-reads the listed folders, not the list. Flight Deck does not restart the
+  server, because that ends the turns of every other tab on it. A candidate: name the skill files' paths
+  in the orientation, so the agent can read them without the skill list.
+- **`fd-guide brief request-confirm` fails in an OpenCode session.** It needs `FLIGHTDECK_CLI`, which is
+  a tab variable, and the server does not have it. `guide-start` ends with that command for every agent
+  but claude, so the confirm card cannot be raised from there. `brief status` and `decide` do not need it.
+- **Not tried with a real model:** whether OpenCode writes the full command when a skill says `fd-guide`.
+
 ## Lost phone message to a detached tab: what is left (2026-12-12)
 
 `d896ab134` re-attaches a tab whose fd-abduco client is gone, so a phone prompt to it is typed

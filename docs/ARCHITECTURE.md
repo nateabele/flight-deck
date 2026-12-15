@@ -607,6 +607,21 @@ in the `config` of `thread/start` and `thread/resume`. Probed on codex-cli 0.177
 user's `include_only` that does not list them drops them. `PATH` is not sent, so the orientation and
 `guide-start` say to run `"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found.
 
+Guided grok and agy tabs run as their own processes, so they see the tab's variables. The same skills are
+copied into the account's grok home or `~/.gemini/config` when a guided tab starts, once per account each
+run (`SessionStore.copyGuideSkills`). A new tab waits for the copy; a restored one launches at once, so its
+copy races the agent's start. The orientation is a second file in grok's `--rules "$(cat …)"`
+(`GrokAdapter.guideFile`, asked per tab). In agy it is a second rendering in the orientation plugin, which
+`session-start.sh` prints only under `FD_GUIDED=1`.
+
+OpenCode's server is shared and its commands run in the server's environment, so a guided session is told
+instead. `OpenCodeAdapter.prepare` adds one message to each new session with `noReply`, which starts no
+turn, and the text ends with the command in full:
+`FD_GUIDED=1 FD_GUIDE_EXPLAIN=… FD_GUIDE_ROLE=… '<path>/fd-guide' brief status`
+(`GuideLaunch.openCodeOrientation`). A resumed session already holds it. The server lists the guide skills
+only when a guided project has a tab on the account, or is getting one, at the moment it is spawned
+(`OpenCodeServing.guidePack`); see FOLLOWUPS, "Guided OpenCode tabs", for what that leaves out.
+
 **Agents learn it from a skill** (spec §9). Claude gets `Resources/ClaudePlugin/skills/delegate/`
 through the plugin it is already launched with (`/flight-deck:delegate`); codex gets the same file
 copied to `$CODEX_HOME/skills/flightdeck-delegate/` (`CodexDelegateSkill`, which leaves a copy the

@@ -116,6 +116,10 @@ struct GrokAdapter: AgentAdapter {
     /// grok launch and resume carrying it inline was cut off and never started grok.
     var orientationFile: URL?
 
+    /// The guided orientation's file for a tab in a guided project, nil for any other. Asked per
+    /// tab, because this adapter is the account's and starts both kinds.
+    var guideFile: (Session) -> URL? = { _ in nil }
+
     /// Never reached from a new tab (grok mints its own id, so `createSession` skips it). Flight
     /// Deck's skills reach `$GROK_HOME/skills/flightdeck-<name>/` through
     /// `AgentOrientation.installForLaunch` instead.
@@ -140,18 +144,21 @@ struct GrokAdapter: AgentAdapter {
     }
 
     func launchCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
-        "grok -s \(binding.conversationID.uuidString.lowercased())\(flags(options))\(rulesFlag)\n"
+        "grok -s \(binding.conversationID.uuidString.lowercased())\(flags(options))\(rulesFlag(guide: guideFile(session)))\n"
     }
 
     /// ` --rules '<orientation>'`, or nothing. Folded onto one line: the command is typed into
     /// the tab's interactive shell, where a quoted newline would draw continuation prompts.
-    /// Single-quoted by `ShellQuote`, which zsh, bash and fish all read the same way.
-    var rulesFlag: String {
+    /// Single-quoted by `ShellQuote`, which zsh, bash and fish all read the same way. `guide` joins
+    /// the same flag, as a second file for the one `cat`: the guide's text typed inline could push the
+    /// line past the limit `orientationFile` describes.
+    func rulesFlag(guide: URL? = nil) -> String {
         if let orientationFile {
-            return #" --rules "$(cat "# + ClaudeSession.shellQuoted(orientationFile.path) + #")""#
+            let files = [orientationFile, guide].compactMap { $0 }.map { ClaudeSession.shellQuoted($0.path) }
+            return #" --rules "$(cat "# + files.joined(separator: " ") + #")""#
         }
-        guard let orientation else { return "" }
-        let line = orientation.split(whereSeparator: \.isNewline)
+        let texts = [orientation, guide.flatMap { try? String(contentsOf: $0, encoding: .utf8) }]
+        let line = texts.compactMap { $0 }.joined(separator: "\n").split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -172,7 +179,7 @@ struct GrokAdapter: AgentAdapter {
     func resumeCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
         let id = binding.conversationID.uuidString.lowercased()
         let script = #"id=$1; shift; grok -r "$id" "$@" || grok -s "$id" "$@""#
-        return "sh -c '\(script)' sh \(id)\(flags(options))\(rulesFlag)\n"
+        return "sh -c '\(script)' sh \(id)\(flags(options))\(rulesFlag(guide: guideFile(session)))\n"
     }
 
     /// The typed `/rename <name>` (`SessionStore.injectPendingRename`, through `textChannel`)

@@ -133,6 +133,7 @@ final class OpenCodeLiveTests: XCTestCase {
         let server = OpenCodeServer(home: home, root: root.appendingPathComponent("servers"))
         // The server is spawned detached — it is designed to outlive its parent — so a run that
         // fails part-way must still take it down.
+        server.guidePack = { GuidePluginLocation.directory(bundle: Bundle(for: OpenCodeLiveTests.self)) }
         addTeardownBlock { @MainActor in server.stop() }
         do {
             try await server.start()
@@ -245,6 +246,28 @@ final class OpenCodeLiveTests: XCTestCase {
         XCTAssertEqual(rebound.conversationID, binding.conversationID)
         let title = await adapter.title(of: binding, directory: project.path)
         XCTAssertEqual(title, "renamed by flight deck")
+
+        // 9b. A guided session: the orientation is stored without a turn, the session keeps its agent,
+        //     and the folder the server was started with lists the guide skills.
+        var guided = adapter
+        guided.guideOrientation = "GUIDED-MARKER"
+        let guidedTab = Session(title: "guided", workingDirectory: project.path, agent: .opencode)
+        let guidedBinding = try await guided.prepare(for: guidedTab, options: .opencode(OpenCodeOptions(agent: "plan")))
+        let guidedID = try XCTUnwrap(adapter.sessionID(of: guidedBinding))
+        let http = try adapter.client().http
+        func get(_ path: String) async throws -> Any {
+            let (status, body) = try await http.send(OpenCodeRequest(method: "GET", path: path, query: ["directory": project.path]))
+            XCTAssertEqual(status, 200, path)
+            return try JSONSerialization.jsonObject(with: body)
+        }
+        // Longer than the scripted model needs to answer, so a turn that did start would show.
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        let messages = try await get("/session/\(guidedID)/message") as? [[String: Any]]
+        XCTAssertEqual(messages?.map { ($0["info"] as? [String: Any])?["role"] as? String }, ["user"], "no turn was started")
+        let row = try await get("/session/\(guidedID)") as? [String: Any]
+        XCTAssertEqual(row?["agent"] as? String, "plan")
+        let skills = (try await get("/skill") as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertTrue(Set(skills).isSuperset(of: CodexBundledSkill.guideSet.map(\.name)), "\(skills)")
 
         // 10. ⌘K finds the conversation, under the derived id and its own name.
         let corpus = OpenCodeSearchCorpus(mirrorRoot: root.appendingPathComponent("mirror-search"))

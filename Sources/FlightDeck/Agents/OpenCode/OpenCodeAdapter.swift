@@ -84,6 +84,10 @@ struct OpenCodeAdapter: AgentAdapter {
         URLSessionOpenCodeHTTP(baseURL: $0.url, password: $0.password)
     }
 
+    /// The guided orientation (`GuideLaunch.openCodeOrientation`) for the session this copy of the
+    /// adapter creates. Nil unless its project is guided; set by `SessionStore.guiding`, as codex's is.
+    var guideOrientation: String?
+
     func client() throws -> OpenCodeClient {
         guard let endpoint = server.endpoint else {
             throw OpenCodeError.unreachable("the OpenCode server for this account is not running")
@@ -96,10 +100,22 @@ struct OpenCodeAdapter: AgentAdapter {
     }
 
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        let info = try await client().createSession(
-            directory: session.transcriptDirectory, title: session.title, options: openCodeOptions(options)
+        let client = try client(), options = openCodeOptions(options)
+        let info = try await client.createSession(
+            directory: session.transcriptDirectory, title: session.title, options: options
         )
-        return try binding(forSession: info.id)
+        let binding = try binding(forSession: info.id)
+        // Only here, where a session is new: the message is part of its history from now on, so a
+        // resume already has it. Best effort, like codex's: a failure must not cost the tab.
+        if let guideOrientation {
+            do {
+                try await client.addContext(
+                    info.id, text: guideOrientation, agent: options.agent, directory: session.transcriptDirectory)
+            } catch {
+                NSLog("[OpenCodeAdapter] could not give session \(info.id) the guided orientation: \(error)")
+            }
+        }
+        return binding
     }
 
     private func binding(forSession sessionID: String) throws -> AgentBinding {

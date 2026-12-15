@@ -334,7 +334,7 @@ final class GrokAdapterTests: XCTestCase {
                         adapter.launchCommand(adapter.binding(for: s), s,
                                               .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "xhigh")))] {
             XCTAssertLessThan(command.utf8.count, 1023, "\(command.utf8.count) bytes")
-            XCTAssertEqual(command.components(separatedBy: adapter.rulesFlag).count, 2, "the rules ride once")
+            XCTAssertEqual(command.components(separatedBy: adapter.rulesFlag()).count, 2, "the rules ride once")
         }
     }
 
@@ -347,7 +347,7 @@ final class GrokAdapterTests: XCTestCase {
         let text = "You are in `FD`.\n- it's \"here\" $HOME\n"
         try text.write(to: file, atomically: true, encoding: .utf8)
         let adapter = GrokAdapter(home: { self.home }, orientation: text, orientationFile: file)
-        let argument = String(adapter.rulesFlag.dropFirst(" --rules ".count))
+        let argument = String(adapter.rulesFlag().dropFirst(" --rules ".count))
         for shell in ["/bin/zsh", "/bin/sh"] {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: shell)
@@ -359,6 +359,51 @@ final class GrokAdapterTests: XCTestCase {
             let read = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             XCTAssertEqual(read, "You are in `FD`.\n- it's \"here\" $HOME", shell)
         }
+    }
+
+    /// Asked per tab, because one account's adapter starts guided and other projects alike. The
+    /// second path still has to fit the tty line, and a plain tab's command must not move by a byte.
+    func testGrokRulesCarryTheGuidedOrientationOnlyWhenGuided() throws {
+        let bundle = Bundle(for: Self.self)
+        let root = try XCTUnwrap(ClaudePluginLocation.directory(bundle: bundle))
+        let guide = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle)).appendingPathComponent("context/guided-start.md")
+        let plain = GrokAdapter(home: { self.home }, orientation: AgentOrientation.text(root: root),
+                                orientationFile: AgentOrientation.file(root: root))
+        var adapter = plain
+        adapter.guideFile = { $0.workingDirectory == "/guided" ? guide : nil }
+        let options = AgentOptions.grok(GrokOptions(model: "grok-4.7-build-fast", effort: "xhigh"))
+        let other = session(), guided = Session(title: "t", workingDirectory: "/guided", agent: .grok)
+
+        for command in [adapter.launchCommand, adapter.resumeCommand] {
+            XCTAssertTrue(command(adapter.binding(for: guided), guided, options).contains(guide.path))
+        }
+        XCTAssertEqual(adapter.launchCommand(adapter.binding(for: other), other, options),
+                       plain.launchCommand(plain.binding(for: other), other, options))
+        XCTAssertEqual(adapter.resumeCommand(adapter.binding(for: other), other, options),
+                       plain.resumeCommand(plain.binding(for: other), other, options))
+
+        // With the paths a release build has, which are longer than the test bundle's may be.
+        let support = URL(fileURLWithPath: "/Users/somebody-with-a-long-name/Library/Application Support/Flight Deck")
+        adapter.orientationFile = support.appendingPathComponent("claude-plugin-release/context/session-start.md")
+        adapter.guideFile = { _ in support.appendingPathComponent("guide-plugin-release/context/guided-start.md") }
+        XCTAssertLessThan(adapter.resumeCommand(adapter.binding(for: guided), guided, options).utf8.count, 1023)
+    }
+
+    func testTheShellReadsBothOrientationsIntoOneRulesArgument() throws {
+        let first = home.appendingPathComponent("first one.md"), second = home.appendingPathComponent("it's two.md")
+        try "normal\n".write(to: first, atomically: true, encoding: .utf8)
+        try "guided $HOME\n".write(to: second, atomically: true, encoding: .utf8)
+        let adapter = GrokAdapter(home: { self.home }, orientation: "normal", orientationFile: first)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-fc", "printf '[%s]' \(adapter.rulesFlag(guide: second).dropFirst(" --rules ".count))"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "[normal\nguided $HOME]")
+        // No plugin folder to read from: both texts go inline.
+        XCTAssertEqual(GrokAdapter(home: { self.home }, orientation: "normal").rulesFlag(guide: second), " --rules 'normal guided $HOME'")
     }
 
     func testTheOrientationRidesOnEveryLaunchAsOneQuotedRulesLine() {
@@ -375,9 +420,9 @@ final class GrokAdapterTests: XCTestCase {
     func testTheBundledOrientationBecomesASingleLineRulesFlag() throws {
         let root = try XCTUnwrap(ClaudePluginLocation.directory(bundle: Bundle(for: Self.self)))
         let adapter = GrokAdapter(home: { self.home }, orientation: AgentOrientation.text(root: root))
-        XCTAssertTrue(adapter.rulesFlag.hasPrefix(" --rules 'You are running in a Flight Deck tab."))
-        XCTAssertFalse(adapter.rulesFlag.contains("\n"))
-        XCTAssertEqual(GrokAdapter(home: { self.home }).rulesFlag, "")
+        XCTAssertTrue(adapter.rulesFlag().hasPrefix(" --rules 'You are running in a Flight Deck tab."))
+        XCTAssertFalse(adapter.rulesFlag().contains("\n"))
+        XCTAssertEqual(GrokAdapter(home: { self.home }).rulesFlag(), "")
     }
 
     func testTheTranscriptIsUpdatesJsonlUnderThePercentEncodedCwd() {

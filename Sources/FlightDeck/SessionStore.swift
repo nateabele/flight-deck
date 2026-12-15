@@ -1065,7 +1065,8 @@ final class SessionStore: ObservableObject {
 
     /// `codexCreationsInFlight`'s twin: a creation between "asked for a server" and "tab
     /// inserted" must not have that server stopped under it by a concurrent close.
-    private var openCodeCreationsInFlight: [UUID?: Int] = [:]
+    /// The projects rather than a count, because the server's skills depend on whether one is guided.
+    private var openCodeCreationsInFlight: [UUID?: [String]] = [:]
 
     /// Test seam: what serves an account's home. The committed suite installs a fake, so no
     /// test ever spawns `opencode`.
@@ -1088,8 +1089,20 @@ final class SessionStore: ObservableObject {
                     .first { $0.pinnedConversationID == conversationID }?.transcriptDirectory
             }
         )
+        stack.server.guidePack = { [weak self] in
+            guard let self, self.hasGuidedOpenCodeTab(account: account) else { return nil }
+            return self.guidePack()
+        }
         openCodeStacks[account] = stack
         return stack
+    }
+
+    /// Whether a guided project has an OpenCode tab on this account, or is having one made.
+    private func hasGuidedOpenCodeTab(account: UUID?) -> Bool {
+        let live = AgentInstance(agent: .opencode, account: account)
+        let projects = repos.flatMap(\.sessions).filter { instance(for: $0) == live }.map(\.workingDirectory)
+            + openCodeCreationsInFlight[account, default: []]
+        return projects.contains { preferences?.isGuided(project: $0) ?? false }
     }
 
     private func startOpenCode(account: UUID?) async throws {
@@ -1107,7 +1120,7 @@ final class SessionStore: ObservableObject {
     /// come through here: see `OpenCodeServer` for why the server outlives the app.
     private func stopOpenCodeIfUnused(account: UUID?) {
         guard let stack = openCodeStacks[account] else { return }
-        guard openCodeCreationsInFlight[account, default: 0] == 0 else { return }
+        guard openCodeCreationsInFlight[account, default: []].isEmpty else { return }
         let live = AgentInstance(agent: .opencode, account: account)
         guard !repos.flatMap(\.sessions).contains(where: { instance(for: $0) == live }) else { return }
         stack.server.stop()
@@ -1747,6 +1760,8 @@ final class SessionStore: ObservableObject {
                 command = adapter.resumeCommand(binding, current, options)
             }
         } else {
+            // The new account's home may never have held them.
+            await copyGuideSkills(for: updated)?.value
             let adapter = adapter(for: instance(for: updated))
             command = adapter.resumeCommand(adapter.binding(for: updated), updated, options)
         }
@@ -2387,7 +2402,11 @@ final class SessionStore: ObservableObject {
             adapter = GrokAdapter(home: { [weak self] in
                 self?.home(ofAccount: instance.account, agent: .grok) ?? AgentID.grok.builtInHome
             }, orientation: AgentOrientation.text(root: AgentOrientation.root()),
-               orientationFile: AgentOrientation.file(root: AgentOrientation.root()))
+               orientationFile: AgentOrientation.file(root: AgentOrientation.root()),
+               guideFile: { [weak self] session in
+                guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false else { return nil }
+                return GuideLaunch.orientationFile(guidePack: self.guidePack())
+            })
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
         case .opencode:
@@ -2804,12 +2823,19 @@ final class SessionStore: ObservableObject {
     /// Test seam: the `fd-guide` a guided tab is given. Under `xctest` the main bundle is not the
     /// app. Asked at each launch, so a tab opened after an app update gets that build's own.
     var guideBinary: () -> URL? = { GuideLaunch.bundledBinary() }
-    /// Test seam: the guide pack a guided codex thread's orientation is read from.
-    var guidePack: () -> URL? = { GuidePluginLocation.directory(bundle: .main) }
+    /// Test seam: the guide pack a guided tab's orientation and OpenCode's guide skills are read from.
+    /// The materialized copy, because an OpenCode server given its path outlives an app swap.
+    var guidePack: () -> URL? = { GuidePluginLocation.current(bundle: .main) }
     /// Test seam: copies the guide skills into a codex home. A test must never write to the real one.
     var installCodexGuideSkills: (URL) async -> Void = {
         await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
     }
+    /// Its twin for the agents whose skills are files in their home (`copyGuideSkills`).
+    var installHomeGuideSkills: @Sendable (AgentID, URL) async -> Void = {
+        await AgentOrientation.installGuideSkills(agent: $0, home: $1)
+    }
+    /// The guide-skill copy made for each grok or agy account this run.
+    private var guideSkillCopies: [AgentInstance: Task<Void, Never>] = [:]
     /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
     var infraHooks: InfraSessionHooks?
 
@@ -3717,6 +3743,7 @@ final class SessionStore: ObservableObject {
         config.environmentVariables = launchEnvironment(
             for: session, adapter: adapter, orphaned: orphaned
         )
+        if !live { copyGuideSkills(for: session) }
 
         // Queued whether or not the surface comes up: it only ever types into a live composer,
         // and otherwise expires unsent.
@@ -4519,6 +4546,8 @@ final class SessionStore: ObservableObject {
             // are files in its home gets them here, before its tab launches. Bounded, never fails.
             await AgentOrientation.installForLaunch(
                 agent: agent, home: resolution.account?.home ?? agent.builtInHome)
+            await copyGuideSkills(for: Session(
+                title: "", workingDirectory: directory, agent: agent, accountID: resolution.account?.id))?.value
             let identity: FlywheelIdentity?
             do {
                 identity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
@@ -4578,13 +4607,15 @@ final class SessionStore: ObservableObject {
         // the account's last OpenCode tab mid-creation must not stop the server this session is
         // being created on.
         if agent == .opencode {
-            openCodeCreationsInFlight[instance.account, default: 0] += 1
+            openCodeCreationsInFlight[instance.account, default: []].append(directory)
         } else {
             codexCreationsInFlight[instance.account, default: 0] += 1
         }
         defer {
             if agent == .opencode {
-                openCodeCreationsInFlight[instance.account, default: 0] -= 1
+                if let ended = openCodeCreationsInFlight[instance.account]?.firstIndex(of: directory) {
+                    openCodeCreationsInFlight[instance.account]?.remove(at: ended)
+                }
                 stopOpenCodeIfUnused(account: instance.account)
             } else {
                 codexCreationsInFlight[instance.account, default: 0] -= 1
@@ -5142,15 +5173,41 @@ final class SessionStore: ObservableObject {
         return makeCodexStackIfNeeded(account: instance.account).adapter
     }
 
-    /// `adapter` as this tab's thread must be started or resumed with: a codex adapter carrying
-    /// the guided orientation and variables when its project is guided, and unchanged otherwise.
+    /// `adapter` as this tab's conversation must be started or resumed with: a codex or OpenCode
+    /// adapter carrying what a guided project's tab is told, and unchanged otherwise.
     /// A copy, because the account's own adapter also serves projects that are not guided.
     private func guiding(_ adapter: any AgentAdapter, for session: Session) -> any AgentAdapter {
-        guard preferences?.isGuided(project: session.workingDirectory) ?? false,
-              var codex = adapter as? CodexAdapter else { return adapter }
-        codex.guideEnvironment = guideEnvironment(for: session)
-        codex.guideOrientation = GuideLaunch.orientationText(guidePack: guidePack())
-        return codex
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return adapter }
+        if var codex = adapter as? CodexAdapter {
+            codex.guideEnvironment = guideEnvironment(for: session)
+            codex.guideOrientation = GuideLaunch.orientationText(guidePack: guidePack())
+            return codex
+        }
+        if var openCode = adapter as? OpenCodeAdapter {
+            openCode.guideOrientation = GuideLaunch.openCodeOrientation(
+                guidePack: guidePack(), environment: guideEnvironment(for: session))
+            return openCode
+        }
+        return adapter
+    }
+
+    /// Puts the guide skills in a guided grok or agy tab's home; nil for every other tab. Once per
+    /// account each run, since the files change only with the app.
+    ///
+    /// A creation waits for it. A restored or reopened tab is launched synchronously and cannot, so
+    /// there the copy races the agent's own start: two small files against a shell and a CLI booting.
+    /// Detached rather than on this actor, which a restore holds until its last tab is launched.
+    @discardableResult
+    private func copyGuideSkills(for session: Session) -> Task<Void, Never>? {
+        guard session.agent == .grok || session.agent == .gemini,
+              preferences?.isGuided(project: session.workingDirectory) ?? false,
+              !accountIsMissing(for: session) else { return nil }
+        let instance = instance(for: session)
+        if let copy = guideSkillCopies[instance] { return copy }
+        let install = installHomeGuideSkills, home = home(ofAccount: instance.account, agent: instance.agent)
+        let copy = Task.detached { await install(instance.agent, home) }
+        guideSkillCopies[instance] = copy
+        return copy
     }
 
     /// Puts the guide skills in one account's codex home before its guided tabs start; does
@@ -5620,6 +5677,7 @@ final class SessionStore: ObservableObject {
         config.environmentVariables = launchEnvironment(
             for: session, adapter: adapter(for: instance(for: session)), orphaned: orphaned
         )
+        if attachedToLiveDaemon[session.id] != true { copyGuideSkills(for: session) }
         // Wrapped so the registry can identify the shell libghostty forks for this surface;
         // libghostty exposes no pid of its own. The identification finishes asynchronously,
         // after `makeSurface` returns — see `SurfaceProcessRegistry`.

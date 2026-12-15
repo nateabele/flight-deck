@@ -31,6 +31,14 @@ import IntakeKit
 /// - grok: `$GROK_HOME/commands/switch-account.md` and `$GROK_HOME/hooks/flightdeck.json`
 ///   (`GrokHomeFiles`).
 ///
+/// A tab in a guided project is also told about the guide (`GuideLaunch.orientationText`) and can see
+/// its skills (`CodexBundledSkill.guideSet`), and no other tab's launch changes:
+/// - grok: the same `--rules`, reading a second file (`GrokAdapter.guideFile`).
+/// - Gemini (agy): the same plugin, which prints the longer text only under `FD_GUIDED=1`.
+/// - OpenCode: a message that starts no turn, in each new session (`OpenCodeAdapter.guideOrientation`),
+///   because `instructions` belongs to a server that other projects share.
+/// - codex: see `SessionStore.guiding`; claude: the pack is a second plugin (`GuideLaunch.claudeOptions`).
+///
 /// The paths are the materialized plugin copy, not the app bundle: that copy keeps one path across
 /// app updates and swaps (`ClaudePluginLocation.materializedDirectory`), which matters to a server
 /// that outlives the app. When the copy has no orientation yet (a first launch with a reset
@@ -114,6 +122,29 @@ enum AgentOrientation {
         }
     }
 
+    /// The guide skills, for the agents whose home `installForLaunch` fills. Apart from it because
+    /// only a guided tab's start may put them there: the home is the account's, so a developer who
+    /// never uses guided mode would otherwise see them listed in every tab. Once there they stay,
+    /// and each skill stops at its first step in a project that is not guided.
+    ///
+    /// agy's plugin is brought up to date too. A restored tab never reaches `installForLaunch`, and a
+    /// plugin written by an older build has no guided text to print.
+    static func installGuideSkills(agent: AgentID, home: URL, bundle: Bundle = .main,
+                                   debugBuild: Bool = SessionDaemon.isDebugBuild) async {
+        switch agent {
+        case .grok:
+            await CodexBundledSkill.installOffMainActor(
+                skills: CodexBundledSkill.guideSet, codexHome: home, bundle: bundle, debugBuild: debugBuild)
+        case .gemini:
+            await CodexBundledSkill.installOffMainActor(
+                skills: CodexBundledSkill.guideSet, codexHome: AgyOrientation.configRoot(home: home),
+                bundle: bundle, debugBuild: debugBuild)
+            await AgyOrientation.installPluginOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
+        default:
+            break
+        }
+    }
+
     // MARK: - Bounded disk work
 
     /// Runs `work` on a detached thread and returns when it finishes or after `seconds`,
@@ -150,7 +181,10 @@ enum AgentOrientation {
     /// `instructions` across layers (probed on 1.18.34), so nothing the user configured is
     /// replaced. An `existing` value that is not a JSON object is returned unchanged: a config we
     /// cannot read is not ours to rewrite.
-    static func openCodeConfigContent(existing: String?, root: URL) -> String? {
+    ///
+    /// `guidePack` adds the guide's skills folder, and only that: every project on the account shares
+    /// this server, so the guided orientation goes to each guided session instead.
+    static func openCodeConfigContent(existing: String?, root: URL, guidePack: URL? = nil) -> String? {
         var object: [String: Any] = [:]
         if let existing, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard let parsed = try? JSONSerialization.jsonObject(with: Data(existing.utf8)) as? [String: Any] else {
@@ -160,9 +194,9 @@ enum AgentOrientation {
         }
         let context = root.appendingPathComponent(contextPath).path
         var skillsTable = object["skills"] as? [String: Any] ?? [:]
-        for folder in [skillsPath, agentSkillsPath] {
-            skillsTable["paths"] = appending(root.appendingPathComponent(folder, isDirectory: true).path, to: skillsTable["paths"])
-        }
+        let folders = [root.appendingPathComponent(skillsPath), root.appendingPathComponent(agentSkillsPath)]
+            + [guidePack?.appendingPathComponent(skillsPath)].compactMap { $0 }
+        for folder in folders { skillsTable["paths"] = appending(folder.path, to: skillsTable["paths"]) }
         object["skills"] = skillsTable
         object["instructions"] = appending(context, to: object["instructions"])
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {

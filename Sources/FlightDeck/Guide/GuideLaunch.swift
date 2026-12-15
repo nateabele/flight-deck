@@ -80,10 +80,37 @@ enum GuideLaunch {
     /// text. Claude gets the same file from the pack's own SessionStart hook.
     static func orientationText(guidePack: URL?) -> String? {
         guard let guidePack,
-              let text = try? String(contentsOf: guidePack.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
+              let text = try? String(contentsOf: guidePack.appendingPathComponent(orientationPath), encoding: .utf8)
         else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static let orientationPath = "context/guided-start.md"
+
+    /// The file itself, for grok, whose launch command has the shell read it; nil with the text.
+    static func orientationFile(guidePack: URL?) -> URL? {
+        orientationText(guidePack: guidePack) == nil ? nil : guidePack?.appendingPathComponent(orientationPath)
+    }
+
+    /// `orientationText` for an OpenCode session, ending with the command spelled out in full.
+    ///
+    /// OpenCode runs a session's commands in its server's environment, and one server serves every
+    /// tab of the account, so neither the tab's variables nor its `PATH` reach them. A bare
+    /// `fd-guide` is not found there, and one found by path would answer `guided: false`, so each
+    /// guide skill would stop at its first step. `environment` is the tab's own (`environment(guided:…)`).
+    static func openCodeOrientation(guidePack: URL?, environment: [String: String]) -> String? {
+        guard let text = orientationText(guidePack: guidePack) else { return nil }
+        guard let binary = environment[binKey] else { return text }
+        let variables = environment.filter { $0.key != binKey }.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        return """
+        \(text)
+
+        Commands in this session do not get the guide's variables. Wherever this text or a guide skill says \
+        `fd-guide`, write the variables and the full path in front, as in this command: \
+        `\(variables) \(ClaudeSession.shellQuoted(binary)) brief status`
+        """
     }
 
     /// `Contents/MacOS/fd-guide`, beside the CLI. Nil unless it can run, so a bundle built without
