@@ -33,7 +33,11 @@ public enum DecisionLog {
         }
         let fm = FileManager.default
         try fm.createDirectory(at: project.guideDirectory, withIntermediateDirectories: true)
-        let existing = (try? Data(contentsOf: project.decisionsURL)) ?? Data(header.utf8)
+        // Only a missing file gets the header. Treating a failed read of an existing log as "absent"
+        // would rewrite it as header + one entry and destroy every earlier decision.
+        let existing = fm.fileExists(atPath: project.decisionsURL.path)
+            ? try Data(contentsOf: project.decisionsURL)
+            : Data(header.utf8)
         try (existing + Data(render(d).utf8)).write(to: project.decisionsURL, options: .atomic)
     }
 

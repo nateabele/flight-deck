@@ -73,6 +73,17 @@ final class DecisionLogTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: project.decisionsURL.path))
     }
 
+    func testAnUnreadableLogIsNeverOverwritten() throws {
+        try DecisionLog.append(decision("Use Supabase auth"), to: project)
+        let url = project.decisionsURL
+        let before = try Data(contentsOf: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) }
+        XCTAssertThrowsError(try DecisionLog.append(decision("Host on Fly"), to: project))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
     func testNoFileMeansNoEntries() {
         XCTAssertEqual(DecisionLog.entries(in: project), [])
     }
