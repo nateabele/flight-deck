@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "flight-deck-bug-report",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+
+  // This one path and nothing else: the rest of flightdeckapp.dev is another site. The trailing `*`
+  // is what lets `/bug-report?…` match; it also matches `/bug-reports`, which src/index.ts hands
+  // back to the site untouched. No workers.dev or preview address, because each would be a second
+  // public way in that no rule on the zone can see.
+  "routes": [{ "pattern": "flightdeckapp.dev/bug-report*", "zone_name": "flightdeckapp.dev" }],
+  "workers_dev": false,
+  "preview_urls": false,
+
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "flight-deck-bug-reports" }],
+
+  "durable_objects": { "bindings": [{ "name": "LEDGER", "class_name": "Ledger" }] },
+  "exports": { "Ledger": { "type": "durable-object", "storage": "sqlite" } },
+
+  // Counted per Cloudflare location and approximate, so it only blunts a burst. The daily limits
+  // below are exact and global.
+  "ratelimits": [
+    { "name": "PER_MINUTE", "namespace_id": "4701", "simple": { "limit": 5, "period": 60 } }
+  ],
+
+  // The addresses are the secrets MAIL_TO and MAIL_FROM (DEPLOY.md): this repo is public.
+  "send_email": [{ "name": "EMAIL" }],
+
+  "vars": {
+    "MAX_REPORTS_PER_DAY": 200,
+    "MAX_BYTES_PER_DAY": 1000000000,
+    "MAX_REPORTS_PER_NETWORK_PER_DAY": 20
+  },
+
+  // Hashing 25 MB takes far more than the Workers Free plan's 10 ms, so this service assumes Workers
+  // Paid. The cap bounds what one hostile request can cost; the plan's own default is 30 s.
+  "limits": { "cpu_ms": 5000 },
+
+  // Invocation logs record request headers, and cf-connecting-ip is one of them.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}
