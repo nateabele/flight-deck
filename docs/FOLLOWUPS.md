@@ -23,7 +23,7 @@ below it belong to it: the hooks that could not be installed, and what is left f
   (grok, agy, OpenCode). No claude or codex command passes through it: their own `auto` classifier and
   reviewer are the rails there, workers included. The deny list is deliberately small, and `eval`,
   `$(…)`, backticks and variable indirection are not analysed for it; the approval side no longer
-  depends on that, since it approves only plain commands (see ARCHITECTURE.md). Plan 6 grows it.
+  depends on that, since it approves only the exact rows of `CommandTemplates`. Plan 6 grows it.
 
 **Not proven**
 
@@ -141,7 +141,24 @@ which spends one model turn.
   gate answers one dialog per call id, and neither agent's files say whose card is on screen, only which
   calls are open. After the first answer the newest open call can keep the same id while the next card is
   up, and answering that id again could approve a card nobody judged. The person is notified instead.
-- **Some of the agents' own tools are still asked about.** The gate approves only calls in `KnownTool`,
+- **A shell command is approved only from a fixed list, and the way to widen it is not a longer list.** Three
+  versions of the gate tried to tell from a command's text whether it was safe: deny rules, then known
+  tools, then a shell parser with a table of every program's options. Each passed its own tests and was
+  broken by the next review, because what a command does is decided by the program and not by its words.
+  `uv run <url>` runs a download, `printf -v` sets a variable the next command uses,
+  `pytest --cov-report=xml:<path>` writes anywhere, and `npm --filter x` moves the word that says what to
+  do. So GuideKit's `CommandTemplates` is about 25 exact lines, matched word for word, and guided grok, agy and
+  OpenCode tabs ask often: `cat`, `rm`, `cd`, `npm install <name>`, `git pull` and every deploy are the
+  person's. claude and codex are not affected, since their own reviewers decide. Two things would widen this
+  safely, and each needs its own plan: **containment**, running the agent inside a sandbox the operating system enforces
+  (`AgentSandbox` already does it for headless planning turns), so a command can be approved whatever it says;
+  or **a model as reviewer**, as claude and codex have. Do not add rows that need judging.
+- **A script of the project's is run unread.** `npm test`, `npm run build` and `pytest` do whatever the
+  project's own files say, and the agent may have just written those. Only the script's name is looked at
+  (`npm run deploy` is asked about). Containment answers this too.
+- **A public web address may lead to a private one.** `webfetch` is approved for `https` and a public host
+  name. A name whose DNS points at this Mac or the router passes, as does a redirect there.
+- **Some of the agents' own tools are still asked about.** A known tool is one in `KnownTool`,
   and a tool goes there once its input has been seen. Missing: agy's `replace_file_content` and
   `multi_replace_file_content` (its 1.5.31 binary has several variants of their keys), and grok's web
   tools, which it does not offer a custom model. To add grok's, run `grok -p` against a scripted
@@ -155,8 +172,9 @@ which spends one model turn.
 - **A server that is already running never gets the guide skills.** They are put in `skills.paths` only
   when the server is spawned with a guided tab on the account. If the first guided project comes later,
   or the server was adopted from before, OpenCode does not list them, so the session's orientation names
-  each skill's file to read instead. The files are outside the project, so OpenCode asks the person for
-  `external_directory` permission at the first read (probed on 1.18.34, default permissions). Closing
+  each skill's file to read instead. The files are outside the project, so OpenCode asks for
+  `external_directory` permission at the first read (probed on 1.18.34, default permissions), and
+  `GuideGate` answers it once the brief is confirmed. Before that the person does. Closing
   the account's last OpenCode tab stops the server, and the next one lists the skills. Also probed on
   1.18.34: no request adds a skills path to a running server. `PATCH /config` answers 200, writes a
   `config.json` into the project folder and changes no skill list.

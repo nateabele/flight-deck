@@ -40,6 +40,44 @@ final class StoreGuideGateSeams: GuideGateSeams {
                                    ceiling: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))?.root
     }
 
+    func workspace(of id: UUID) -> GuideWorkspace? {
+        guard let session = store?.session(for: id) else { return nil }
+        return GuideWorkspace(root: Self.root(project: session.workingDirectory, directory: session.transcriptDirectory),
+                              directory: session.transcriptDirectory)
+    }
+
+    /// `project`, unless the agent works in a git worktree of it: then the worktree, which may be
+    /// anywhere on the disk. Another repository is not one, however the agent came to be there.
+    static func root(project: String, directory: String) -> String {
+        /// `path` with its links followed. Git can be told to write relative ones.
+        func real(_ path: String, from folder: String = "/") -> String {
+            URL(fileURLWithPath: path.trimmingCharacters(in: .whitespacesAndNewlines), relativeTo: URL(fileURLWithPath: folder, isDirectory: true))
+                .resolvingSymlinksInPath().path
+        }
+        func parent(_ path: String) -> String { (path as NSString).deletingLastPathComponent }
+        func checkout(above path: String) -> String? {
+            var folder = real(path)
+            while !FileManager.default.fileExists(atPath: folder + "/.git") {
+                guard folder != "/" else { return nil }
+                folder = parent(folder)
+            }
+            return folder
+        }
+        /// The folder a worktree's `.git` file names: `<repository>/.git/worktrees/<name>`.
+        func gitFolder(_ checkout: String) -> String? {
+            guard let text = try? String(contentsOfFile: checkout + "/.git", encoding: .utf8), text.hasPrefix("gitdir:") else { return nil }
+            return real(String(text.dropFirst("gitdir:".count)), from: checkout)
+        }
+        guard let here = checkout(above: directory), let own = gitFolder(here), let main = checkout(above: project),
+              // Either may be the worktree: a project can be opened at one, and work move to its sibling.
+              parent(own) == gitFolder(main).map(parent) ?? real(main + "/.git/worktrees"),
+              // Git's own note of where the worktree is. A `.git` file alone could have been written by anyone.
+              let back = try? String(contentsOfFile: own + "/gitdir", encoding: .utf8), parent(real(back, from: own)) == here,
+              // The project's own folder, which may be a part of its checkout.
+              main != here else { return project }
+        return here
+    }
+
     func agent(of id: UUID) -> AgentID? { store?.agent(of: id) }
     func isIdle(_ id: UUID) -> Bool { store?.status(for: id)?.activity == .idle }
 
@@ -95,6 +133,8 @@ final class StoreGuideGateSeams: GuideGateSeams {
         if text == "Keep going" || text.hasPrefix("Keep going. Flight Deck just moved ") { return false }
         // What Flight Deck types into a tab with no inbox of its own, and a quiet swarm agent's nudge.
         if text.hasPrefix(DeliveryPlanner.noticePrefix) || text.hasPrefix(LeaseKeeper.nudgePrefix) { return false }
+        // And its notices about messages between agents, which say so themselves.
+        if text.hasPrefix(PeerMessageEnvelope.transportNoticeHeader) { return false }
         // What a harness writes in the person's name is tagged. A person's message that opens with a tag
         // only costs a redirect.
         if text.hasPrefix("<") { return false }

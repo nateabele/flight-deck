@@ -704,7 +704,8 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `Brief` | the brief's state from two files, below |
 | `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
 | `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so |
-| `ShellWords`, `CommandPolicy` | a command split into simple commands and judged by each one's own words; see "The gate" |
+| `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
+| `AutoApproval`, `CommandTemplates`, `ProjectBounds` | what may be approved with nobody asked: a fixed list of commands, and files inside the project; see "The approval policy" |
 | `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out. It checks the environment first (a developer's tab costs no disk read), then the off marker, then the brief |
 | `HooksManifest` | the agent-neutral hook list (`hooks.manifest.json`) rendered as claude's `hooks.json`; a test pins the two together |
 | `FDGuideArguments` | the `fd-guide` command line |
@@ -881,13 +882,15 @@ read transcripts. It acts on a person's guided tab only while the brief is `conf
   Three denials for one message of theirs, and the dialog is theirs. The notification for a dialog the
   gate is about to answer is held a moment and posted if the tab is still waiting.
 
-**The approval policy.** *(Not true of this branch yet. As merged, a call in `KnownTool` is approved unless a
-deny rule matches its command or path; the allow-list below comes with the gate's next round, and guided
-grok, agy and OpenCode tabs must not ship before it.)* It is an allow-list. It denies what a deny rule matches, with the reason and the
-safe way; it approves only recognised ordinary development work inside the project; and it leaves
-everything else to the person, among them any command it cannot read in full. The deny rules and the
-recognised commands are `CommandPolicy` (GuideKit); `KnownTool` holds the exact shapes of grok's, agy's and
-OpenCode's own built-in tools that may be approved, and any other tool, key or MCP call is the person's. An agent that
+**The approval policy.** It is an allow-list with three answers. `CommandPolicy`'s deny rules refuse what is
+worth refusing, with the reason and the safe way. `AutoApproval` approves a shell command only when it is, word
+for word, one of the rows in `CommandTemplates`, the type that holds the list (some rows also need
+something of the project: its own repository, no changed secrets, a push to the branch's own name), and a
+file only when `ProjectBounds` finds it inside the tab's own project folder or git worktree. That folder is
+`GuideGateSeams.workspace(of:)` and never the folder a brief was found in. Everything else is the person's. `KnownTool`
+holds the exact shapes of grok's, agy's and OpenCode's own built-in tools that may be approved at all, and
+any other tool, key or MCP call is the person's. So these three ask often; FOLLOWUPS says why the way to
+widen it is containment and not more rows. An agent that
 updates and adds a key to a tool sends that tool's dialogs to the person until its row is updated.
 
 Probed with real agents where one was available, and still **not driven against a live agent's
@@ -1764,7 +1767,10 @@ claude tab closes, so two logins' registries are never merged into one scan.
   consumers, among them `applyReadState` (the sidebar's unread dot), `deliverNotifications`
   (`SessionNotificationPolicy`), `cancelSupersededPrompts` (drops a queued "Keep going"
   the moment a resumed session reports `busy` or `waiting` on its own), and `GuideGate` (guided
-  tabs only, and not Flight Deck's own `/reload-plugins`). `persist()` runs
+  tabs only, and not Flight Deck's own `/reload-plugins`). For a permission dialog of grok, agy or
+  OpenCode the gate has three answers: refuse with a reason (`CommandPolicy`), approve a file
+  inside the tab's own project folder or worktree or a command from a short fixed list (`KnownTool`, then
+  GuideKit's `AutoApproval` and `CommandTemplates`), or leave it to the person. `persist()` runs
   after all of them, so the on-disk snapshot's `activity` and `unread` fields reflect the same
   tick the sidebar just drew.
 - **`SessionNotifier`** — behind the `Notifying` protocol, because
@@ -1925,7 +1931,8 @@ which tab they act for from `TargetedInjector`, the addressed `TextInjecting` th
 hands every channel. Identity is negotiated and **derived**: OpenCode mints `ses_…` ids and
 accepts none, so the store's `UUID` is a name-based UUID of it (`OpenCodeIdentity`). History
 lives in SQLite, so `OpenCodeMirror` keeps one append-only JSONL file per session — settled
-messages plus `prompt.asked`/`prompt.resolved` records for requests OpenCode never persists —
+messages plus `prompt.asked`/`prompt.resolved` records for requests OpenCode never persists, and a
+`prompt.call` record for the call each permission is for (its tool and `workdir`, which the request omits) —
 and the timeline pager, ⌘K, the prompt reader (`transcriptCarriesOpenPrompt` is true), Flight
 Control's `AgentOutputScan` and the hand-off transcript pointer read that file like any other
 transcript. A subagent is a child session; `OpenCodeRuntime` folds children onto the root tab.

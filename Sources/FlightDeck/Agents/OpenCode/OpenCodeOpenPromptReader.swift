@@ -35,14 +35,23 @@ struct OpenCodeOpenPromptReader: AgentOpenPromptReader {
     ///
     /// `doom_loop` is in no table and cannot be approved: OpenCode asks it when the agent has made one
     /// call three times running, and whether to let it go on is the question, not whether it is safe.
+    ///
+    /// **A request leaves out two things that decide the answer.** A shell's `workdir`, which OpenCode
+    /// tells the model to use in place of `cd`: `rm -rf hooks` is one thing in the project and another in
+    /// its `.git`. And, for a file outside the project, whether the tool reads it or writes it. Both are
+    /// in the call's own record (`prompt.call`), and without that one neither request can be approved.
     func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
-        for line in lines.reversed() {
-            guard line.text.contains(open.callID),
-                  let record = (try? JSONSerialization.jsonObject(with: Data(line.text.utf8))) as? [String: Any],
-                  record["type"] as? String == "prompt.asked", record["id"] as? String == open.callID
-            else { continue }
+        func records(naming id: String) -> some Sequence<[String: Any]> {
+            lines.reversed().lazy.filter { $0.text.contains(id) }.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.text.utf8))) as? [String: Any] }
+        }
+        for record in records(naming: open.callID) where record["type"] as? String == "prompt.asked" && record["id"] as? String == open.callID {
             let permission = record["permission"] as? String ?? "", metadata = record["metadata"] as? [String: Any] ?? [:]
-            let call = PendingToolCall(agent: .opencode, tool: permission, input: metadata)
+            let source = (record["call"] as? String).flatMap { id in
+                records(naming: id).first { $0["type"] as? String == "prompt.call" && $0["call"] as? String == id }
+            }
+            let call = PendingToolCall(
+                agent: .opencode, tool: permission, input: metadata, isBuiltIn: source != nil || !["bash", "external_directory"].contains(permission),
+                directory: source?["workdir"] as? String, onlyReads: ["read", "glob", "grep", "list"].contains(source?["tool"] as? String ?? ""))
             if call.isKnown { return [call] }
             return [PendingToolCall(agent: .opencode, tool: permission, input: ["metadata": metadata, "patterns": record["patterns"] ?? []],
                                     isBuiltIn: false)]
