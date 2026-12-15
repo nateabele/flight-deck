@@ -110,16 +110,25 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         self.attentionAt = attentionAt
     }
 
+    /// What it waits on that is not only code. Named first: a person may have to act on a gate.
+    private var gates: [String] { waitingOn.filter { !waitingForCode.contains($0) } }
+
     /// The word for `execution`. Code on another branch is no gate.
-    public var word: String? { execution == .waiting && !waitingForCode.isEmpty ? "Waiting" : execution?.word }
+    public var word: String? { execution == .waiting && !waitingForCode.isEmpty && gates.isEmpty ? "Waiting" : execution?.word }
 
     /// False until the tasks have been read.
     public var isEveryTaskClosed: Bool { done != nil && done == total }
 
     /// Waiting only: what it waits for, as a sentence.
     public var waitingLine: String? {
-        if !waitingForCode.isEmpty { return "Waiting for \(Self.list(waitingForCode)) to reach this branch" }
-        return waitingOn.isEmpty ? nil : "Waiting on " + waitingOn.joined(separator: ", ")
+        let gates = gates.isEmpty ? nil : gates.joined(separator: ", ")
+        let code = waitingForCode.isEmpty ? nil : "for \(Self.list(waitingForCode)) to reach this branch"
+        switch (gates, code) {
+        case (let gates?, let code?): return "Waiting on \(gates), and \(code)"
+        case (let gates?, nil): return "Waiting on \(gates)"
+        case (nil, let code?): return "Waiting \(code)"
+        case (nil, nil): return nil
+        }
     }
 
     private static func list(_ titles: [String]) -> String {
@@ -150,7 +159,8 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
     /// Blocked; Waiting on you (an open task in `needTasks`); Stalled (a holder is stalled; one that
     /// is only `quiet` comes after Paused, and asks for no attention);
     /// Unstaffed (ready work with no agent for 300 s); Landing (a landing is open), but Paused when its swarm
-    /// paused itself and the landing needs nobody; Paused (a pause, with work running or ready);
+    /// paused itself and the landing needs nobody; Paused (a pause, with work running or ready, or a pause by
+    /// the system with work that waits for code);
     /// Waiting on gate (nothing can start, or every task that br calls ready waits for code on another
     /// branch); Executing (an agent is busy); otherwise Starting.
     ///
@@ -185,14 +195,17 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
             taskStatuses[$0] == "in_progress"
                 || (taskStatuses[$0] != "deferred" && !waitingTasks.contains($0) && waitingForCode[$0] == nil)
         }
+        let pausedItself: Bool
+        if case .system? = swarm?.pause { pausedItself = true } else { pausedItself = false }
+        // A pause by the system also holds what waits for code: nothing goes on until somebody resumes it, and
+        // its alert must not wait a day.
+        let isHeld = canRun || (pausedItself && !waitingForCode.isEmpty)
         var attentionAt: Date?
         // Any stalled member but the intake's own closed tasks: a prerequisite the intake owns beyond
         // its idMap stalls it too.
         let stalled = swarm?.stalled.subtracting(ids.subtracting(open)) ?? []
         let quiet = stalled.isSubset(of: swarm?.quiet ?? [])
         let execution: Execution
-        let pausedItself: Bool
-        if case .system? = swarm?.pause { pausedItself = true } else { pausedItself = false }
         if open.isEmpty, landingNeedsYou {
             execution = .landing
         } else if open.isEmpty, let swarm, swarm.hasLanePaused, case .system(_, let since) = swarm.pause {
@@ -210,9 +223,9 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
                 execution = .stalled
             } else if let since = swarm.unstaffedSince, now.timeIntervalSince(since) >= HonestStateTiming.unstaffedAfter {
                 execution = .unstaffed
-            } else if isLanding, landingNeedsYou || !(pausedItself && canRun) {
+            } else if isLanding, landingNeedsYou || !(pausedItself && isHeld) {
                 execution = .landing
-            } else if swarm.pause != .none, canRun {
+            } else if swarm.pause != .none, isHeld {
                 execution = .paused
                 if case .system(_, let since) = swarm.pause {
                     attentionAt = since.addingTimeInterval(HonestStateTiming.systemPauseAlertAfter)

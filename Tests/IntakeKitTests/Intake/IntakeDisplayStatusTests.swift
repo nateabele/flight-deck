@@ -323,9 +323,10 @@ final class IntakeDisplayStatusTests: XCTestCase {
     // MARK: - Landings
 
     private func landing(_ landing: IntakeLanding?, _ live: [String: String]? = nil, swarm: IntakeSwarmView? = IntakeSwarmView(runnable: true),
-                         blocked: Set<String> = [], needs: Set<String> = [], waiting: Set<String> = []) -> IntakeDisplayStatus {
+                         blocked: Set<String> = [], needs: Set<String> = [], waiting: Set<String> = [],
+                         on: [String] = []) -> IntakeDisplayStatus {
         IntakeDisplayStatus.derive(released(), taskStatuses: live ?? statuses("closed", "open", "open"), blockedTasks: blocked,
-                                   waitingTasks: waiting, needTasks: needs, swarm: swarm, landing: landing, now: now)
+                                   waitingTasks: waiting, waitingOn: on, needTasks: needs, swarm: swarm, landing: landing, now: now)
     }
 
     private let allClosed = ["bd-1": "closed", "bd-2": "closed", "bd-3": "closed"]
@@ -427,6 +428,29 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertEqual(landing(nil, swarm: IntakeSwarmView(runnable: true, waitingForCode: ["bd-2": "Router"])).execution, .starting)
         XCTAssertEqual(landing(nil, swarm: IntakeSwarmView(active: ["bd-3"], waitingForCode: ["bd-2": "Router"])).execution, .executing)
         XCTAssertEqual(landing(nil, swarm: IntakeSwarmView(pause: .byHand, runnable: true, waitingForCode: ["bd-2": "Router"])).execution, .paused)
+    }
+
+    /// Resume is what gets it on again, and its alert must not wait a day.
+    func testAPauseByTheSystemHoldsWorkThatWaitsForCode() {
+        let paused = IntakeSwarmView(pause: .system(banner: "x", since: now - 1_800), waitingSince: now - 1_800, hasLanePaused: true,
+                                     waitingForCode: ["bd-2": "Router", "bd-3": "Router"])
+        for owed in [nil, IntakeLanding.due, .open(needsYou: false)] {
+            let s = landing(owed, swarm: paused)
+            XCTAssertEqual(s.execution, .paused, "\(String(describing: owed))")
+            XCTAssertTrue(s.needsAttention(now: now))
+            XCTAssertFalse(s.needsAttention(now: now - 1), "30 minutes")
+        }
+        XCTAssertEqual(landing(.open(needsYou: true), swarm: paused).execution, .landing, "that one needs you now")
+        var byHand = paused; byHand.pause = .byHand
+        XCTAssertEqual(landing(nil, swarm: byHand).execution, .waiting, "a pause by hand holds nothing that could run")
+    }
+
+    func testAGateIsNamedBeforeCode() {
+        let s = landing(nil, swarm: IntakeSwarmView(waitingForCode: ["bd-2": "Router"]), waiting: ["bd-3"], on: ["Sign-off"])
+        XCTAssertEqual(s.execution, .waiting)
+        XCTAssertEqual(s.waitingOn, ["Sign-off", "Router"])
+        XCTAssertEqual(s.word, "Waiting on gate")
+        XCTAssertEqual(s.waitingLine, "Waiting on Sign-off, and for Router to reach this branch")
     }
 
     func testTheWaitingLine() {
