@@ -1,5 +1,6 @@
 import FleetKit
 import Foundation
+import GuideKit
 import IntakeKit
 
 /// What the main actor knows that no file says, taken in one go.
@@ -85,7 +86,7 @@ struct BugReportLiveState: Encodable, Sendable {
         var handoffDeadlineSeconds: Int?
         var environmentNames: [String]
     }
-    struct Project: Encodable, Sendable { var project: String; var tabs: Int; var flightControl, collapsed, isSubject, isSymlink, pathHasSpaces, isOnThisDisk: Bool }
+    struct Project: Encodable, Sendable { var project: String; var tabs: Int; var flightControl, collapsed, isSubject, isSymlink, pathHasSpaces, isOnThisDisk, guided: Bool }
     struct Agent: Encodable, Sendable { var session: UUID; var health: String; var blockedCharacters: Int?; var blockedAt: Date?; var need: Bool; var contested: Bool }
     struct Swarm: Encodable, Sendable {
         var id: UUID
@@ -231,7 +232,8 @@ extension BugReportSnapshot {
     @MainActor private static func project(_ repo: Repo, _ store: SessionStore, isSubject: Bool) -> BugReportLiveState.Project {
         .init(project: repo.url.path, tabs: repo.sessions.count, flightControl: store.preferences?.projectSettings(repo.url.path).flywheelEnabled == true,
               collapsed: repo.isCollapsed, isSubject: isSubject, isSymlink: repo.url.resolvingSymlinksInPath().path != repo.url.standardizedFileURL.path,
-              pathHasSpaces: repo.url.path.contains(" "), isOnThisDisk: !repo.url.path.hasPrefix("/Volumes/"))
+              pathHasSpaces: repo.url.path.contains(" "), isOnThisDisk: !repo.url.path.hasPrefix("/Volumes/"),
+              guided: store.preferences?.isGuided(project: repo.url.path) ?? false)
     }
 
     @MainActor private static func swarms(_ store: SessionStore) -> [BugReportLiveState.Swarm] {
@@ -298,8 +300,8 @@ extension BugReportSnapshot {
 
 extension BugReportLiveState {
     /// The facts that take a system call per tab, added off the main actor: whether a terminal still
-    /// has a client attached to its daemon, whether the conversation is on disk and moving, when
-    /// the process behind each pid really started, and which of the app's own commands hang.
+    /// has a client attached to its daemon, whether the conversation is on disk and moving, how
+    /// a guided project's brief stands, when the process behind each pid really started, and which of the app's own commands hang.
     static func completed(_ snapshot: BugReportSnapshot) -> Data {
         guard var root = (try? JSONSerialization.jsonObject(with: snapshot.live)) as? [String: Any] else { return snapshot.live }
         let daemons = PosixDaemonControl(), processes: ProcessInspecting = ProcessSnapshot.capture() ?? ProcessTree(), now = Date()
@@ -321,6 +323,16 @@ extension BugReportLiveState {
             }
             tab["agentAlive"] = (tab["agentPID"] as? Int).map { processes.startTime(of: pid_t($0)) != nil }
             return tab
+        }
+        // How a guided project's brief stands, in one word: the gates act only on a confirmed one. Looked
+        // for as `GuideGate` does, and never what it says.
+        root["projects"] = (root["projects"] as? [[String: Any]] ?? []).map { project in
+            var project = project
+            let folder = (project["project"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
+            project["brief"] = project["guided"] as? Bool != true ? nil : folder.map { folder in
+                GuideProject.locate(from: folder, ceiling: folder).map(Brief.state)?.label ?? "absent"
+            }
+            return project
         }
         root["statusFiles"] = (root["statusFiles"] as? [[String: Any]] ?? []).map { row in
             var row = row

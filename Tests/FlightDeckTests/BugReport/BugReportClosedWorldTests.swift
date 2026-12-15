@@ -235,7 +235,7 @@ private final class MarkedMac {
                               "eventMessage": ""], "log line \(n)")).utf8)
         })
         let live = marked([
-            "takenAt": Keep(value: Self.iso), "settings": ["environmentNames": ["", ""], "customShell": true], "projects": [["project": Keep(value: other), "tabs": 1], ["project": ""]],
+            "takenAt": Keep(value: Self.iso), "settings": ["environmentNames": ["", ""], "customShell": true], "projects": [["project": Keep(value: other), "tabs": 1, "guided": true, "brief": ""], ["project": "", "guided": false, "brief": ""]],
             "accounts": [["id": Keep(value: Self.account.uuidString), "agent": "", "label": ""]],
             "tabs": [["id": Keep(value: Self.tab.uuidString), "project": Keep(value: other), "agent": "", "account": "", "conversation": "", "activity": "", "agentActivity": "", "waitingFor": "",
                       "apiError": ["kind": ""], "prompt": ["call": "", "unreadable": ""], "agentProcessStart": "", "composer": "", "moving": "", "queued": [["id": "", "characters": 3]]]],

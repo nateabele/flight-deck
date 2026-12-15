@@ -1,3 +1,4 @@
+import GuideKit
 import XCTest
 @testable import FlightDeck
 
@@ -36,6 +37,53 @@ final class BugReportLiveStateTests: XCTestCase {
         let text = String(decoding: BugReportLiveState.completed(snapshot), as: UTF8.self)
         XCTAssertFalse(text.contains("private"), text)
         XCTAssertEqual(tab["titleCharacters"] as? Int, "a private title".count)
+    }
+
+    /// A guided agent that asks, or never asks, does so because of the brief's state: its gates act only on
+    /// a confirmed one. The brief itself is what the person is building, so not a word of it goes.
+    func testAProjectSaysWhetherItIsGuidedAndHowItsBriefStandsWithoutTheBrief() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bug-report-guided-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guided = GuideProject(root: root.appendingPathComponent("guided")), plain = GuideProject(root: root.appendingPathComponent("plain"))
+        for folder in [guided, plain] { try FileManager.default.createDirectory(at: folder.guideDirectory, withIntermediateDirectories: true) }
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.guideMode = .guided
+        var off = preferences.projectSettings(plain.root.path)
+        off.guided = false
+        preferences.setProjectSettings(plain.root.path, off)
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences)
+        let tab = store.newSession(in: guided.root)
+        store.newSession(in: plain.root)
+        var draft = BugReportDraft(kind: .struggle, area: .guided, title: "t", description: "d")
+        draft.session = tab.id
+        func rows() throws -> [[String: Any]] {
+            let text = String(decoding: BugReportLiveState.completed(BugReportSnapshot.take(draft, store: store, fleet: nil)), as: UTF8.self)
+            for word in ["marzipan", "quince"] { XCTAssertFalse(text.contains(word), text) }
+            return try XCTUnwrap((JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])?["projects"] as? [[String: Any]])
+        }
+        func brief() throws -> String? { try rows().first { $0["isSubject"] as? Bool == true }?["brief"] as? String }
+
+        XCTAssertEqual(try rows().first { $0["isSubject"] as? Bool == true }?["guided"] as? Bool, true)
+        XCTAssertEqual(try brief(), "absent")
+        for folder in [guided, plain] { try Data("# A marzipan shop\n".utf8).write(to: folder.briefURL) }
+        try Data("## 2026-12-15T00:00:00Z — quince\n".utf8).write(to: guided.decisionsURL)
+        XCTAssertEqual(try brief(), "draft")
+        try Brief.confirm(in: guided, via: "card", now: Date())
+        XCTAssertEqual(try brief(), "confirmed")
+        try Data("# A marzipan shop, with quince\n".utf8).write(to: guided.briefURL)
+        XCTAssertEqual(try brief(), "stale")
+
+        let other = try XCTUnwrap(try rows().first { $0["isSubject"] as? Bool == false })
+        XCTAssertEqual(other["guided"] as? Bool, false)
+        XCTAssertNil(other["brief"], "a brief governs nothing in a project that is not guided")
+    }
+
+    /// The report is cut to fixed words, and a state it does not know would arrive as `<word>`.
+    func testTheReportKnowsTheWordOfEveryBriefState() throws {
+        let confirmation = BriefConfirmation(digest: "", confirmedAt: Date(), via: "card")
+        let states: [BriefState] = [.absent, .draft(digest: ""), .confirmed(confirmation), .stale(confirmation, currentDigest: "")]
+        let redactor = BugReportRedactor(.init(home: "/Users/x", login: "x", fullName: "", machineNames: []))
+        for state in states { XCTAssertEqual(redactor.code(state.label), state.label) }
     }
 
     /// 2898117a0: a status file outlived its agent, and macOS gave its pid to another program.

@@ -14,10 +14,11 @@ public struct TurnVerdict: Equatable, Sendable {
 public enum TurnJudge {
     /// nil = the turn may end. Checked in this order: clickInstruction, handback, offer, question.
     public static func judge(finalText: String, raisedNeedThisTurn: Bool) -> TurnVerdict? {
-        if !raisedNeedThisTurn, endsOnAStep(finalText) { return verdict(.clickInstruction) }
-        if matches(handback, finalText) { return verdict(.handback) }
+        let text = withoutAWaitingReport(finalText)
+        if !raisedNeedThisTurn, endsOnAStep(text) { return verdict(.clickInstruction) }
+        if matches(handback, text) { return verdict(.handback) }
         // Only the tail: "want me to" early in a long report is narration, not how the turn ends.
-        if matches(offer, String(finalText.suffix(400))) { return verdict(.offer) }
+        if matches(offer, String(text.suffix(400))) { return verdict(.offer) }
         if endsOnQuestion(finalText) { return verdict(.question) }
         return nil
     }
@@ -82,12 +83,34 @@ public enum TurnJudge {
         return false
     }
 
+    /// The reply without what it says of a bug report that waits in Flight Deck; untouched when it
+    /// speaks of none. Sending a report is the person's alone, so "that's your call" is the truth there,
+    /// and a redirect would tell the agent to do it or to decide it. A question stays: the agent has
+    /// nothing to ask about a report, because Flight Deck asks.
+    private static func withoutAWaitingReport(_ text: String) -> String {
+        func isStatement(_ sentence: String) -> Bool {
+            !sentence.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "*_`)\"'”’"))).hasSuffix("?")
+        }
+        let all = split(text)
+        guard all.contains(where: { isStatement($0) && matches(waitingReport, $0) }) else { return text }
+        return all.filter { !(isStatement($0) && matches(aboutTheReport, $0)) }.joined(separator: "\n")
+    }
+
+    /// One sentence that names a report and where it waits.
+    private static let waitingReport = regex(#"\breport\b.*\b(sidebar|flight deck)\b|\b(sidebar|flight deck)\b.*\breport\b"#)
+    private static let aboutTheReport = regex(
+        #"\b(report|notice|sidebar|press send)\b|^\W*(that|this|it)(['’]s| is) (all )?your call\b"#)
+
     /// A line's sentences without their bullets, numbers and emphasis. Quotes stay, because a quoted
     /// sentence is a label the agent is naming.
     private static func sentences(_ line: String) -> [String] {
-        sentenceEnd.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "\n")
-            .replacingOccurrences(of: "*", with: "").split(separator: "\n")
+        split(line.replacingOccurrences(of: "*", with: ""))
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t#_-•.()0123456789")) }
+    }
+
+    private static func split(_ text: String) -> [String] {
+        sentenceEnd.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
+            .split(separator: "\n").map(String.init)
     }
 
     private static let sentenceEnd = regex(#"(?<=[.!?])[)"'”’*_]*\s+"#)

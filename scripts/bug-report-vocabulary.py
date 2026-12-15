@@ -21,7 +21,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDERS = ["Sources/FlightDeck", "Sources/FleetKit", "Sources/IntakeKit", "Sources/PeerKit", "Sources/ProviderKit",
-           "Sources/ArchView", "Sources/FlightDeckCLI", "Sources/HostDaemon", "Sources/AgentVMHelper", "Packages/HostKit/Sources"]
+           "Sources/ArchView", "Sources/FlightDeckCLI", "Sources/HostDaemon", "Sources/AgentVMHelper", "Packages/HostKit/Sources",
+           "Packages/GuideKit/Sources", "Sources/FDGuide"]
 
 SHORT = """a i ad am an as at be br bv by cd cp db do eof fd gb gh go he hi id if in io ip is it js kb lf ls mb md me ms mv
 my nl no of ok on or os pc ph pid pm pr ps pt py qr rc rg rm rs rx sh so ssh tb tls to ts tx ui up us utf uuid vm vs we""".split()

@@ -142,7 +142,7 @@ extension BugReportShape {
         each(.date, "takenAt", "runningSince"), each(.number, "displayCanDraw"),
         ["settings": all(each(.number, "retryAPIErrors", "resumeRunningSessions", "idleSleep", "confirmProjectClose", "customShell", "idleSleepSeconds", "confirmHandoffs", "handoffDeadlineSeconds"),
                          ["environmentNames": .list(.text)]),
-         "projects": .list(all(each(.place, "project"), each(.number, "tabs", "flightControl", "collapsed", "isSubject", "isSymlink", "pathHasSpaces", "isOnThisDisk"))),
+         "projects": .list(all(each(.place, "project"), each(.number, "tabs", "flightControl", "collapsed", "isSubject", "isSymlink", "pathHasSpaces", "isOnThisDisk", "guided"), each(.code, "brief"))),
          "accounts": .list(all(each(.account, "id"), each(.code, "agent"), each(.number, "builtInHome", "removed", "signedInAsAnother"))),
          "tabs": .list(all(
             each(.id, "id", "intake", "conversation"), each(.place, "project"), each(.account, "account"), each(.date, "lastActiveAt"),

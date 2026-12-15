@@ -459,13 +459,14 @@ enum BriefText {
 /// Presents the queue's card over the window. Its own modifier so that `RootView`, which does not
 /// observe the queue, is not redrawn by it.
 struct BriefConfirmPresenter: ViewModifier {
+    let sheets: RootSheets
     @ObservedObject var queue: BriefConfirmQueue
     let onDismiss: () -> Void
 
     func body(content: Content) -> some View {
         // Nothing to set: only an answer ends a card, and the system's own dismissal, as one card
         // makes way for the next, would otherwise answer the next one for the person.
-        content.sheet(item: Binding(get: { queue.pending }, set: { _ in }), onDismiss: onDismiss) { request in
+        content.sheet(.brief, in: sheets, item: Binding(get: { queue.pending }, set: { _ in }), onDismiss: onDismiss) { request in
             BriefConfirmSheet(queue: queue, shown: request)
         }
     }

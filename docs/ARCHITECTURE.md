@@ -715,7 +715,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `GuideOffMarker` | whether guided mode was switched off since the tab was launched |
 | `Brief` | the brief's state from two files, below |
 | `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
-| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so |
+| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so. What it says of a bug report that waits in Flight Deck is left out of the first three ("Bug reports"): sending one is the person's alone, and a redirect would tell the agent to do it |
 | `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
 | `AutoApproval`, `ProjectBounds` | what may be approved with nobody asked: files inside the project and public pages, never a command; see "The approval policy" |
 | `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out. It checks the environment first (a developer's tab costs no disk read), then the off marker, then the brief |
@@ -782,6 +782,11 @@ While a card is up the queue looks at the waiting briefs once a second. One conf
 as confirmed; one that was deleted, or can no longer be shown, withdraws it, and the command or the tab hears
 why. A card also comes down when every tab that may have asked is closed, when the project is no longer guided,
 or when the app quits.
+
+*One sheet at a time.* Every sheet of the main window takes its turn through `RootSheets`
+(`.sheet(.brief, in: sheets, …)` in `RootView`): the one that is up stays until it is answered, and the others
+follow in the order they were asked for. Left to itself SwiftUI shows the one whose modifier is innermost and
+pushes out the one that is up, so a bug report took the place of a brief being read.
 
 The card is a sheet over Flight Deck's window, so a person in another app is told with a notification for the
 tab that asked ("Your direction is ready to confirm."), as for a ready plan: once for each card, none while
@@ -4824,6 +4829,8 @@ file that may name the sender.
   as they left it. While sending, the text cannot be edited and Cancel stops the upload; closing the
   sheet stops it too. For a second after anything on the sheet changes, Send and Try again do nothing,
   so a double press cannot send what nobody has read; nor is Escape a "no" in the second after Cancel.
+  That second starts again when the sheet comes up, since a report may be gathered while another sheet is
+  in front of it.
 - The title and description go beside the zip, and on by email, so `BugReportBundle` carries them as
   the collector redacted them and `BugReportSender` sends those, never the draft's. When they differ
   from what was typed, the sheet shows the text that goes, with each replacement marked.
@@ -4843,6 +4850,10 @@ file that may name the sender.
   focus and opens no window; its "Review…" opens the sheet. A click in the first second after it
   changes counts for nothing. The `FlightDeckAgentBugReports` setting (Settings → Devices, and the
   notice's menu) only stops agents from writing drafts (`reports_off`).
+- In a guided project the orientation says a report is not a question for the person, because Flight Deck
+  asks it; every agent has the `bug-report` skill beside the guide's; and neither the stop hooks nor
+  `GuideGate` send back a turn that says a report waits. `live-state.json` says of each project whether it
+  is guided and how its brief stands (`absent`, `draft`, `confirmed`, `stale`), and nothing the brief says.
 - A sent report's reference reaches the agent only through `bug-report status`, which tells a tab
   about its own drafts. Nothing is typed into a tab.
 
@@ -4903,6 +4914,7 @@ To decide what a report must hold, ask which fact settled a past bug:
 | A phone message never typed (`d896ab134`) | no client attached to the tab's daemon | `live-state.json`: `tabs[].terminalAttached`, `queued` |
 | A task held 6.5 hours by a stopped agent (`444898e75`) | a standing API error with automatic retry off | `live-state.json`: `tabs[].apiError`, `settings.retryAPIErrors`; `task-leases.json`: `failing` |
 | A swarm frozen by a hung `br` (`512a9b5f5`) | a child process minutes old | `live-state.json`: `commandsRunning` |
+| A guided agent that keeps asking, or never asks | whether its gates are on, which needs a confirmed brief | `live-state.json`: `projects[].guided`, `brief` |
 | A tab stuck on "working" after its agent stopped | the agent's last record, and when | `live-state.json`: `tabs[].lastRecords` (kind and time of the last 20, for every agent) |
 | A swarm that never recovers from a lost prompt (`adf450aaa`) | an agent that never began its turn | `swarms.json`: `turnSeen`, `launchRetry`; `swarm-log.jsonl` |
 

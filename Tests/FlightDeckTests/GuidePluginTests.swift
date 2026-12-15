@@ -43,6 +43,16 @@ final class GuidePluginTests: XCTestCase {
         }
     }
 
+    /// "Never ask the person anything an agent can do" reads as "never bring up a report", so the text says
+    /// that a report is not such a question, and who does the asking.
+    func testTheOrientationLeavesRoomForABugReport() throws {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        let text = try String(contentsOf: pack.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
+        XCTAssertTrue(text.contains("`bug-report` skill"), text)
+        XCTAssertTrue(text.contains("Flight Deck asks the person whether to send it"), text)
+        XCTAssertFalse(text.components(separatedBy: "\n").contains { $0.contains("bug-report") && $0.contains("?") })
+    }
+
     /// `fd-guide brief status` reports the home folder as no project. Without its own step for that the
     /// skill wrote the brief there, and the next product's went over it.
     func testGuideStartGivesEachProductItsOwnFolder() throws {

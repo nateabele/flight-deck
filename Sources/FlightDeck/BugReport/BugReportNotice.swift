@@ -104,11 +104,12 @@ struct BugReportNoticeSlot: ViewModifier {
 
 /// Presents the desk's sheet over the window.
 struct BugReportPresenter: ViewModifier {
+    let sheets: RootSheets
     @ObservedObject var desk: BugReportDesk
     let onDismiss: () -> Void
 
     func body(content: Content) -> some View {
-        content.sheet(item: $desk.sheet, onDismiss: onDismiss) { BugReportSheet(model: $0) }
+        content.sheet(.report, in: sheets, item: $desk.sheet, onDismiss: onDismiss) { BugReportSheet(model: $0) }
     }
 }
 

@@ -105,6 +105,19 @@ final class HookRunnerTests: XCTestCase {
         }
     }
 
+    /// Flight Deck asks the person whether to send a bug report, and the agent only says so. The hook of
+    /// each agent that has one lets that line end the turn the first time.
+    func testALineAboutAWaitingBugReportEndsTheTurn() throws {
+        let p = try confirmedProject()
+        let line = "The tab is back. I drafted a report about this, and Flight Deck is asking in the sidebar whether to send it. That's your call."
+        for agent in [HookAgent.claude, .codex, .grok] {
+            var payload = try JSONSerialization.jsonObject(with: fixture("stop", agent: agent, cwd: p)) as! [String: Any]
+            payload[agent == .grok ? "lastAssistantMessage" : "last_assistant_message"] = line
+            let stdin = try JSONSerialization.data(withJSONObject: payload)
+            XCTAssertEqual(HookRunner.run(.stopGate, agent: agent, stdin: stdin, environment: guided, cwd: p).stdout, Data(), "\(agent)")
+        }
+    }
+
     /// A brief above the tab's project is another project's, so it must not close this one's gate.
     func testABriefAboveTheTabsProjectDoesNotGateIt() throws {
         let above = try confirmedProject(), project = above.appendingPathComponent("app")
