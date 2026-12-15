@@ -4,7 +4,8 @@ import OSLog
 import SwiftUI
 
 // The card that confirms the direction brief. Claude's plan approval does it for claude; no other
-// agent has one, so `fd-guide brief request-confirm` asks for this card (`guide.confirmBrief`).
+// agent has one, so `fd-guide brief request-confirm` asks for this card (`guide.confirmBrief`). The
+// card's own view is `BriefConfirmCard`.
 
 /// What the card shows.
 struct BriefRequest: Identifiable, Equatable {
@@ -29,7 +30,7 @@ struct BriefRequest: Identifiable, Equatable {
 }
 
 /// A brief the person could not be shown whole, with the sentence that tells the agent what to do.
-enum BriefUnshowable: Error {
+enum BriefUnshowable: Error, CaseIterable {
     case tooLong, notText
 
     var code: String {
@@ -69,15 +70,24 @@ final class BriefConfirmQueue: ObservableObject {
         let id = UUID()
         let project: GuideProject
         var asks: [Ask]
+        /// How often in a row `check` found nothing it could show.
+        var misses = 0
     }
 
     /// The card that is up: always the first entry's.
     @Published private(set) var pending: BriefRequest?
     private var entries: [Entry] = []
-    private let tell: (_ confirmed: Bool, _ tab: UUID) -> Void
+    private let isIdle: (_ tab: UUID) -> Bool
+    private let tell: (_ message: String, _ tab: UUID) -> Void
+    private var watch: Task<Void, Never>?
 
-    /// `tell` gives the answer to a tab that asked and has no command left waiting for it.
-    init(tell: @escaping (_ confirmed: Bool, _ tab: UUID) -> Void = { _, _ in }) { self.tell = tell }
+    /// `tell` sends the answer to a tab that asked, when no command of its own will bring it: none is
+    /// waiting, or the tab `isIdle` and its turn ended without it.
+    init(isIdle: @escaping (_ tab: UUID) -> Bool = { _ in false },
+         tell: @escaping (_ message: String, _ tab: UUID) -> Void = { _, _ in }) {
+        self.isIdle = isIdle
+        self.tell = tell
+    }
 
     /// Asks, and waits: true once the person confirmed the brief, false for "Keep editing". Joins the
     /// card that is already up for this brief. Throws `BriefError.noBrief` when there is nothing to
@@ -101,17 +111,62 @@ final class BriefConfirmQueue: ObservableObject {
     func post(project: URL, tab: UUID?, askers: Set<UUID>) { add(Ask(tab: tab, askers: askers), for: project) }
 
     private func add(_ ask: Ask, for root: URL) {
-        let entry: UUID
-        if let open = entries.firstIndex(where: { $0.project.root == root }) {
-            entries[open].asks.append(ask)
-            entry = entries[open].id
-        } else {
-            entries.append(Entry(project: GuideProject(root: root), asks: [ask]))
-            entry = entries[entries.count - 1].id
+        let project = GuideProject(root: root)
+        let open = entries.firstIndex { $0.project.root == root }
+        // These very bytes are agreed to already, so whoever waits for them has the answer too. The one
+        // who has just asked hears it from the command, whatever its tab is thought to be doing.
+        if Brief.state(in: project).isConfirmed {
+            if let open { finish(entries[open].id, .success(true)) }
+            if let waiter = ask.waiter { waiter.resume(returning: true) } else if let tab = ask.tab { tell(BriefAnswer.confirmed, tab) }
+            return
         }
-        // These very bytes are agreed to already, whoever's card is up.
-        if Brief.state(in: GuideProject(root: root)).isConfirmed { return finish(entry, .success(true)) }
+        if let open { entries[open].asks.append(ask) } else { entries.append(Entry(project: project, asks: [ask])) }
+        // Asked again after an edit: the old text is not worth an answer.
+        if open == 0, let shown = pending, let brief = try? BriefRequest.read(project), brief.digest != shown.digest {
+            show(entries[0], notice: Self.changed)
+        }
         showNext()
+    }
+
+    private static let changed = "The brief changed while this card was open. Read it again before you confirm."
+
+    /// Looks at the waiting briefs again, since a card may stay up for hours. One confirmed elsewhere is
+    /// answered, and one that cannot be shown any more is withdrawn: its card asks about nothing. Two
+    /// misses in a row, because an agent may save a file by deleting it and writing it again.
+    func check() {
+        for entry in entries {
+            if Brief.state(in: entry.project).isConfirmed {
+                finish(entry.id, .success(true))
+                continue
+            }
+            do {
+                _ = try BriefRequest.read(entry.project)
+                setMisses(0, entry.id)
+            } catch {
+                if entry.misses > 0 { finish(entry.id, .failure(error)) } else { setMisses(1, entry.id) }
+            }
+        }
+    }
+
+    private func setMisses(_ misses: Int, _ id: UUID) {
+        if let at = entries.firstIndex(where: { $0.id == id }) { entries[at].misses = misses }
+    }
+
+    /// Looks once a second, and only while a card is up.
+    private func keepWatch() {
+        guard !entries.isEmpty else {
+            watch?.cancel()
+            watch = nil
+            return
+        }
+        guard watch == nil else { return }
+        watch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.check()
+            }
+        }
     }
 
     private func stopWaiting(_ id: UUID) {
@@ -134,7 +189,7 @@ final class BriefConfirmQueue: ObservableObject {
             finish(entry.id, .success(true))
         } catch BriefError.changed {
             // Edited while the person read. They agreed to the old text, so show them the new one.
-            show(entry, notice: "The brief changed while this card was open. Read it again before you confirm.")
+            show(entry, notice: Self.changed)
         } catch BriefError.noBrief {
             finish(entry.id, .failure(BriefError.noBrief))
         } catch {
@@ -163,15 +218,18 @@ final class BriefConfirmQueue: ObservableObject {
         let asks = entries.remove(at: at).asks
         if pending?.id == id { pending = nil }
         asks.forEach { $0.waiter?.resume(with: result) }
-        if case .success(let confirmed) = result {
-            // Once for each tab, and not when a command of its own has the answer.
-            let heard = Set(asks.filter { $0.waiter != nil }.compactMap(\.tab))
-            Set(asks.compactMap(\.tab)).subtracting(heard).forEach { tell(confirmed, $0) }
+        // Once for each tab. A tab in the middle of its turn hears from its command and not twice. One
+        // whose turn is over has stopped reading that command, connected or not: codex hands a slow
+        // command back to the agent and keeps it running.
+        let heard = Set(asks.filter { $0.waiter != nil }.compactMap(\.tab))
+        for tab in Set(asks.compactMap(\.tab)) where isIdle(tab) || !heard.contains(tab) {
+            tell(BriefAnswer.message(for: result), tab)
         }
         showNext()
     }
 
     private func showNext() {
+        keepWatch()
         guard pending == nil, let entry = entries.first else { return }
         // Approved another way while it waited its turn.
         if Brief.state(in: entry.project).isConfirmed { return finish(entry.id, .success(true)) }
@@ -187,14 +245,27 @@ final class BriefConfirmQueue: ObservableObject {
     }
 }
 
-/// What the agent is told when no command of its own waits for the answer.
+/// What the agent is told when no command of its own brings it the answer.
 enum BriefAnswer {
     static let confirmed = GuideGate.followUpPrefix + "the person confirmed the direction. Continue with the work."
     static let keepEditing = GuideGate.followUpPrefix + "the person wants to change the direction. Ask them what to change."
 
-    static func isTold(_ text: String) -> Bool {
-        [confirmed, keepEditing].contains(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    static let gone = GuideGate.followUpPrefix + "the direction brief is gone, so the person could not confirm it. Write it again, then ask again."
+
+    static func message(for result: Result<Bool, Error>) -> String {
+        switch result {
+        case .success(let isConfirmed): isConfirmed ? confirmed : keepEditing
+        case .failure(let unshowable as BriefUnshowable): message(for: unshowable)
+        case .failure: gone
+        }
     }
+
+    static func isTold(_ text: String) -> Bool {
+        ([confirmed, keepEditing, gone] + BriefUnshowable.allCases.map(message(for:)))
+            .contains(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func message(for unshowable: BriefUnshowable) -> String { GuideGate.followUpPrefix + unshowable.message }
 }
 
 // MARK: - Which project
@@ -255,10 +326,10 @@ extension SessionStore {
         }
     }
 
-    /// The person answered a card after the command that asked for it stopped waiting. A message like
-    /// any other, so it queues behind a running turn.
-    func tellBriefAnswer(_ confirmed: Bool, to tab: UUID) {
-        let sent = submitPrompt(confirmed ? BriefAnswer.confirmed : BriefAnswer.keepEditing, token: UUID(), to: tab)
+    /// The answer to a card whose command is not there to bring it. A message like any other, so it
+    /// queues behind a running turn.
+    func tellBriefAnswer(_ message: String, to tab: UUID) {
+        let sent = submitPrompt(message, token: UUID(), to: tab)
         if let code = sent.errorCode { briefLogger.error("the brief's answer did not reach its tab: \(code, privacy: .public)") }
     }
 
@@ -289,24 +360,26 @@ enum BriefText {
     /// The brief's own source, with its headings and list markers styled and nothing taken out.
     /// Rendered as markdown it has places to put text that is never drawn (a link's title, a
     /// reference's definition), and the person would confirm that text unseen.
-    static func rendered(_ markdown: String) -> AttributedString {
-        var text = AttributedString()
+    static func rendered(_ markdown: String) -> NSAttributedString {
+        let body: [NSAttributedString.Key: Any] = [.font: NSFont.preferredFont(forTextStyle: .callout), .foregroundColor: NSColor.labelColor]
+        let heading = body.merging([.font: NSFont.preferredFont(forTextStyle: .headline)]) { $1 }
+        let listMark = body.merging([.foregroundColor: NSColor.secondaryLabelColor]) { $1 }
+        let text = NSMutableAttributedString()
+        func append(_ string: String, _ attributes: [NSAttributedString.Key: Any]) {
+            if !string.isEmpty { text.append(NSAttributedString(string: string, attributes: attributes)) }
+        }
         let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         for (at, line) in lines.enumerated() {
-            if at > 0 { text.append(AttributedString("\n")) }
+            if at > 0 { append("\n", body) }
             if isHeading(line) {
-                var heading = AttributedString(visible(line))
-                heading.font = .headline
-                text.append(heading)
+                append(visible(line), heading)
                 continue
             }
             let indent = line.prefix(while: \.isWhitespace)
-            var marker = AttributedString(listMarker(line.dropFirst(indent.count)))
-            let rest = line.dropFirst(indent.count + marker.characters.count)
-            marker.foregroundColor = .secondary
-            text.append(AttributedString(visible(indent)))
-            text.append(marker)
-            text.append(AttributedString(visible(rest)))
+            let marker = listMarker(line.dropFirst(indent.count))
+            append(visible(indent), body)
+            append(marker, listMark)
+            append(visible(line.dropFirst(indent.count + marker.count)), body)
         }
         return text
     }
@@ -328,97 +401,35 @@ enum BriefText {
     /// `line` with each character that draws nothing, or that reorders its neighbours, spelled out.
     private static func visible(_ line: Substring) -> String {
         var out = String.UnicodeScalarView()
-        for scalar in line.unicodeScalars {
-            if isInvisible(scalar) { out.append(contentsOf: "‹U+\(String(format: "%04X", scalar.value))›".unicodeScalars) }
-            else { out.append(scalar) }
+        let scalars = Array(line.unicodeScalars)
+        for (at, scalar) in scalars.enumerated() {
+            if isInvisible(scalar), !picksAnEmojisLook(at, in: scalars) {
+                out.append(contentsOf: "‹U+\(String(format: "%04X", scalar.value))›".unicodeScalars)
+            } else { out.append(scalar) }
         }
         return String(out)
     }
 
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar {
-        // A tab is a space, and the two variation selectors only pick how the emoji before them is drawn.
-        case "\t", "\u{FE0E}", "\u{FE0F}": return false
-        case "\u{2800}": return true   // a braille cell with no dots
-        default: break
-        }
+        // A tab is a space. A braille cell with no dots and the mark for an attached object are drawn
+        // as nothing, though Unicode files both with the symbols.
+        if scalar == "\t" { return false }
+        if scalar == "\u{2800}" || scalar == "\u{FFFC}" { return true }
         switch scalar.properties.generalCategory {
         case .control, .format, .privateUse, .unassigned: return true
         default: return scalar.properties.isDefaultIgnorableCodePoint
         }
     }
-}
 
-// MARK: - Card
-
-/// The card as a pure function of its request.
-struct BriefConfirmCard: View {
-    let request: BriefRequest
-    let onAnswer: (Bool) -> Void
-
-    /// The text the buttons are ready for. It trails the text shown by a moment, so a click meant for
-    /// whatever was there before answers nothing.
-    @State private var readable: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Confirm the direction").font(.headline)
-                Text(request.project.lastPathComponent)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let notice = request.notice {
-                Text(notice)
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("brief-confirm-notice")
-            }
-            ScrollView {
-                Text(BriefText.rendered(request.markdown))
-                    .font(.callout)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: 420)
-            HStack {
-                Spacer()
-                // No shortcuts: the card comes up on its own, and a Return or an Escape meant for the
-                // terminal behind it would answer a brief nobody read.
-                Button("Keep editing") { onAnswer(false) }
-                    .accessibilityIdentifier("brief-confirm-keep-editing")
-                Button("Confirm") { onAnswer(true) }
-                    .accessibilityIdentifier("brief-confirm-confirm")
-            }
-            .disabled(readable != request.digest)
-        }
-        .padding(16)
-        .frame(width: 520, alignment: .leading)
-        .interactiveDismissDisabled()
-        .background(QuitsUnderSheet())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("brief-confirm-sheet")
-        .task(id: request.digest) {
-            try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { readable = request.digest }
-        }
+    /// The two variation selectors only pick how the emoji before them is drawn, and hide nothing there.
+    /// A digit counts only in a keycap: alone it is an emoji to Unicode and plain text to a reader.
+    private static func picksAnEmojisLook(_ at: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        guard ["\u{FE0E}", "\u{FE0F}"].contains(scalars[at]), at > 0, scalars[at - 1].properties.isEmoji else { return false }
+        return !scalars[at - 1].isASCII || (at + 1 < scalars.count && scalars[at + 1] == "\u{20E3}")
     }
 }
 
-/// Lets ⌘Q work while the card is up. AppKit refuses to quit under a sheet, and this one comes up by
-/// itself and may stay for hours; quitting only withdraws the request.
-private struct QuitsUnderSheet: NSViewRepresentable {
-    final class Probe: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            window?.preventsApplicationTerminationWhenModal = false
-        }
-    }
-
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {}
-}
+// MARK: - Sheet
 
 /// Presents the queue's card over the window. Its own modifier so that `RootView`, which does not
 /// observe the queue, is not redrawn by it.
@@ -436,12 +447,15 @@ struct BriefConfirmPresenter: ViewModifier {
 }
 
 /// Follows the queue, so a brief that changed is redrawn on the card that is already up.
-private struct BriefConfirmSheet: View {
+///
+/// Its own state for each card: a sheet that reused the last one's would come up read and answerable.
+struct BriefConfirmSheet: View {
     @ObservedObject var queue: BriefConfirmQueue
     let shown: BriefRequest
 
     var body: some View {
         BriefConfirmCard(request: queue.pending.flatMap { $0.id == shown.id ? $0 : nil } ?? shown,
-                         onAnswer: { queue.resolve(shown, confirmed: $0) })
+                         onAnswer: queue.resolve(_:confirmed:))
+            .id(shown.id)
     }
 }

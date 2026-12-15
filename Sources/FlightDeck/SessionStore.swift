@@ -451,7 +451,9 @@ final class SessionStore: ObservableObject {
 
     /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
     /// presents them.
-    private(set) lazy var briefConfirms = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+    private(set) lazy var briefConfirms = BriefConfirmQueue(
+        isIdle: { [weak self] in self?.status(for: $0)?.activity == .idle },
+        tell: { [weak self] in self?.tellBriefAnswer($0, to: $1) })
 
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
