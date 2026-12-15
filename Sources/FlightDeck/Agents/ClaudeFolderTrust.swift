@@ -40,6 +40,34 @@ enum ClaudeFolderTrust {
         return configs
     }
 
+    /// Whether a yes given under one of `homes` answers the screen that asks about `folder`.
+    ///
+    /// A lane's folder counts as trusted when the project is: Flight Deck made that worktree from the
+    /// project's own repository. No other worktree does, not even one beside it.
+    ///
+    /// Where a yes trusts a whole repository (`scope`), that repository must be the lane's project.
+    /// For any other tab such a yes is wider than the trust of one folder, so it is left to a person.
+    static func carries(to folder: String, scope: ScreenPromptReader.WorkspaceTrust.Scope, lane: LaneRef?, project: String,
+                        homes: [URL]) -> Bool {
+        guard let lane, isSame(folder, lane.worktree) else { return scope == .folder && anyTrusts(folder, homes: homes) }
+        // claude keys its config by the real path, and a project can be open through a link.
+        var spellings = [project]
+        if let real = realpath(project, nil) {
+            spellings.append(String(cString: real))
+            free(real)
+        }
+        if case .repository(let repository) = scope {
+            guard let repository, isSame(repository, project) else { return false }
+            spellings.append(repository)
+        }
+        return spellings.contains { anyTrusts($0, homes: homes) }
+    }
+
+    private static func isSame(_ a: String, _ b: String) -> Bool {
+        func real(_ path: String) -> String { URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path }
+        return real(a) == real(b)
+    }
+
     /// Whether any of `homes` trusts `folder`.
     static func anyTrusts(_ folder: String, homes: [URL]) -> Bool {
         homes.contains { home in configs(forHome: home).contains { trusts(folder, configAt: $0) } }

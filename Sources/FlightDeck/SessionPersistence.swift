@@ -75,6 +75,9 @@ struct SessionSnapshot: Codable, Equatable {
         /// Mirrors `Session.swarmAgent`: true for a tab a swarm opened and absent for every other,
         /// optional for the same reason as the fields above.
         var swarmAgent: Bool?
+        /// Mirrors `Session.lane`. Absent for a tab in the main checkout, and optional for the same
+        /// reason as the fields above.
+        var lane: LaneRef?
         /// Mirrors `Session.intake`. Absent for a tab no intake's swarm ran, and optional for the
         /// same reason as the fields above.
         var intake: UUID?
@@ -96,6 +99,7 @@ struct SessionSnapshot: Codable, Equatable {
             cloudSessionID: String? = nil,
             launchOverrides: LaunchOverrides? = nil,
             swarmAgent: Bool? = nil,
+            lane: LaneRef? = nil,
             intake: UUID? = nil
         ) {
             self.id = id
@@ -114,6 +118,7 @@ struct SessionSnapshot: Codable, Equatable {
             self.cloudSessionID = cloudSessionID
             self.launchOverrides = launchOverrides
             self.swarmAgent = swarmAgent
+            self.lane = lane
             self.intake = intake
         }
     }

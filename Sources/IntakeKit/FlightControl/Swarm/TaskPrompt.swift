@@ -34,7 +34,14 @@ public enum TaskPrompt {
         (a probe may also be {"env":"NAME"}). Commit the work you have finished before you write a need.
         """
 
-    public static func text(for task: TaskDetail) -> String {
+    /// What an agent in a lane must know of its checkout. Also in a hand-off's prompt.
+    static func rule(of lane: LaneRef) -> String {
+        "You are working on the branch \(LockText.shown(lane.branch)) in \(LockText.shown(lane.worktree)). Commit there; "
+            + "never switch branches, and never edit files in another checkout of this project."
+    }
+
+    /// `stack` is the name of the one stack that all lanes of the project share, if they do.
+    public static func text(for task: TaskDetail, lane: LaneRef? = nil, stack: String? = nil) -> String {
         let head = "Your task is \(task.id): \(clean(task.title))."
         let tail = """
             Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
@@ -43,12 +50,17 @@ public enum TaskPrompt {
             \(blockerFormRules)
             \(needRules)
             """
+        let rules = [
+            lane.map(rule),
+            stack.map { "Before you use the \($0) stack, run `flightdeck lock add stack:\($0)`, and release it when you are done." },
+        ].compactMap { $0 }
         var description = clean(task.description).trimmingCharacters(in: .whitespacesAndNewlines)
         var acceptance = clean(task.acceptance).trimmingCharacters(in: .whitespacesAndNewlines)
         let pointer = "… (cut; run `br show \(task.id)` for the rest)"
 
         func assemble() -> String {
             var parts = [head]
+            if !rules.isEmpty { parts.append(rules.joined(separator: "\n")) }
             if !description.isEmpty { parts.append(description) }
             if !acceptance.isEmpty { parts.append("Acceptance criteria:\n" + acceptance) }
             parts.append(tail)

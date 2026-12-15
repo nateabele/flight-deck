@@ -91,7 +91,7 @@ struct PromptDelivery {
 /// `live(store:)` binds them to the store.
 @MainActor
 final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
-    typealias Create = (AgentID, String, UUID?, LaunchOverrides) async -> Result<UUID, AgentLaunchError>
+    typealias Create = (AgentID, String, UUID?, LaunchOverrides, LaneRef?) async -> Result<UUID, AgentLaunchError>
 
     private let create: Create
     private let exists: (UUID) -> Bool
@@ -118,13 +118,13 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
 
     static func live(store: SessionStore) -> StoreSwarmSpawner {
         StoreSwarmSpawner(
-            create: { [weak store] agent, dir, account, overrides in
+            create: { [weak store] agent, dir, account, overrides, lane in
                 guard let store else { return .failure(.agentFailed(agent: agent.displayName, why: "the app is shutting down")) }
                 // `selecting: false`: a swarm spawn must never move the desk's selection.
                 // Before the tab, so that the agent's first edit finds the project's checkout read.
                 store.lockService.prepare(project: dir)
                 return await store.createSession(agent: agent, in: dir, account: account, selecting: false,
-                                                 overrides: overrides, swarmAgent: true)
+                                                 overrides: overrides, swarmAgent: true, lane: lane)
             },
             exists: { [weak store] in store?.sessionExists($0) ?? false },
             // A tab the hand-off spawn opened and then could not use. Not offered to ⌘⇧T: it
@@ -156,7 +156,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
         let agent = block.agent
         guard agent.tabReady else { return (.failure(.unsupportedAgent(agent)), nil) }
         let overrides = LaunchOverrides(model: block.model, knobs: block.knobs)
-        switch await create(agent, task.project.path, lease?.account.id, overrides) {
+        switch await create(agent, task.project.path, lease?.account.id, overrides, task.lane) {
         case .failure(let error):
             return (.failure(.launchFailed(error.errorDescription ?? String(describing: error))), nil)
         case .success(let id):

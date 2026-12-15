@@ -194,6 +194,10 @@ struct CodexAdapter: AgentAdapter {
     /// `CodexVersionProbe.controlAccessMinimumVersion`.
     var controlAccessSupported = false
 
+    /// The account's `CODEX_HOME`, whose `config.toml` may choose a sandbox that Preferences leaves
+    /// open. Set by `SessionStore`; nil in a bare adapter, which then knows of no such choice.
+    var configDirectory: URL?
+
     /// Flight Deck's session-start orientation (`AgentOrientation`), given to every thread this
     /// adapter starts. Set by `SessionStore` with `historyMode`; `nil` (tests, a missing plugin)
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
@@ -260,7 +264,7 @@ struct CodexAdapter: AgentAdapter {
     }
 
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        let params = sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil)
+        let params = sessionParams(options, for: session)
         let result = try await rpc.request("thread/start", params)
 
         guard let thread = result["thread"] as? [String: Any],
@@ -403,7 +407,7 @@ struct CodexAdapter: AgentAdapter {
     /// otherwise opens a "Choose working directory" picker that blocks the session behind a
     /// prompt with one sane answer.
     func launchCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
-        "codex\(remoteSuffix) resume \(binding.conversationID.uuidString.lowercased())\(optionsSuffix(options))\n"
+        "codex\(remoteSuffix) resume \(binding.conversationID.uuidString.lowercased())\(optionsSuffix(options, session))\n"
     }
 
     func resumeCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
@@ -424,7 +428,7 @@ struct CodexAdapter: AgentAdapter {
         if let url = binding.transcriptURL, rolloutExists(url) {
             return resumeCommand(binding, session, options)
         }
-        return "codex\(remoteSuffix)\(optionsSuffix(options))\n"
+        return "codex\(remoteSuffix)\(optionsSuffix(options, session))\n"
     }
 
     private var remoteSuffix: String {
@@ -435,23 +439,37 @@ struct CodexAdapter: AgentAdapter {
     /// A resume launches another Codex process, so thread/start overrides alone cannot
     /// determine the settings used by its turns. On the shared daemon the TUI refuses every
     /// permission flag; `prepare` and `rebind` hand those to the daemon instead.
-    private func optionsSuffix(_ options: AgentOptions) -> String {
+    private func optionsSuffix(_ options: AgentOptions, _ session: Session) -> String {
         if sharedSocketPath != nil {
             let args = threadOptions(options).withoutPermissions.launchArguments
             return args.isEmpty ? "" : " " + args.joined(separator: " ")
         }
-        let args = threadOptions(options).launchArguments
-        return (args.isEmpty ? "" : " " + args.joined(separator: " ")) + controlAccessSuffix(options)
+        let folders = laneFolders(options, session)
+        let args = threadOptions(options, adding: folders).launchArguments
+        return (args.isEmpty ? "" : " " + args.joined(separator: " ")) + controlAccessSuffix(options, writable: folders)
+    }
+
+    /// What a tab in a lane may write beyond its checkout; nothing for any other tab. Only for a
+    /// workspace-write sandbox: a read-only or full-access choice stands, whether it was made in
+    /// Preferences or, where those say nothing, in the account's own `config.toml`.
+    private func laneFolders(_ options: AgentOptions, _ session: Session) -> [String] {
+        guard let lane = session.lane else { return [] }
+        switch threadOptions(options).sandbox {
+        case "workspace-write": break
+        case nil: guard configDirectory.map(CodexUserConfig.leavesWorkspaceWrite(configDirectory:)) ?? true else { return [] }
+        default: return []
+        }
+        return CodexLaneAccess.folders(for: lane, project: session.workingDirectory)
     }
 
     /// `thread/start`/`thread/resume` params carrying this tab's settings, permissions
     /// included. On the shared daemon the control-access grant rides in `config` too, since
     /// the `--remote` TUI cannot take it as flags. `editHook` is for a Flight Control tab.
-    func sessionParams(_ options: AgentOptions, cwd: String, editHook: Bool = false) -> [String: Any] {
-        let thread = threadOptions(options)
+    func sessionParams(_ options: AgentOptions, cwd: String, editHook: Bool = false, laneFolders: [String] = []) -> [String: Any] {
+        let thread = threadOptions(options, adding: laneFolders)
         var params = thread.asThreadStartParams(cwd: cwd, historyMode: historyMode)
         if sharedSocketPath != nil, controlAccessSupported {
-            let grant = CodexControlAccess.configOverrides(socket: controlSocket, options: thread)
+            let grant = CodexControlAccess.configOverrides(socket: controlSocket, options: thread, writable: laneFolders)
             if !grant.isEmpty {
                 params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(grant) { current, _ in current }
             }
@@ -464,14 +482,19 @@ struct CodexAdapter: AgentAdapter {
         return params
     }
 
+    func sessionParams(_ options: AgentOptions, for session: Session) -> [String: Any] {
+        sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil,
+                      laneFolders: laneFolders(options, session))
+    }
+
     /// The text appended after the base `codex`/`codex resume <id>` command, granting this
     /// tab's own sandbox access to `controlSocket` (see `CodexControlAccess`). Empty — not a
     /// lone trailing space — when there is nothing to grant. Both inputs are read here,
     /// at the moment of typing, so it does not matter whether the socket or the
     /// version-probe result reached this adapter first — both do, from different writers.
-    private func controlAccessSuffix(_ options: AgentOptions) -> String {
+    private func controlAccessSuffix(_ options: AgentOptions, writable: [String]) -> String {
         guard controlAccessSupported else { return "" }
-        let flags = CodexControlAccess.launchFlags(socket: controlSocket, options: threadOptions(options))
+        let flags = CodexControlAccess.launchFlags(socket: controlSocket, options: threadOptions(options), writable: writable)
         guard !flags.isEmpty else { return "" }
         return " " + flags.joined(separator: " ")
     }
@@ -610,7 +633,7 @@ struct CodexAdapter: AgentAdapter {
             if activity != .busy, activity != .waiting {
                 _ = try? await rpc.request("thread/unsubscribe", ["threadId": threadID], timeoutSeconds: readTimeout)
             }
-            var params = sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil)
+            var params = sessionParams(options, for: session)
             params["cwd"] = nil
             params["historyMode"] = nil
             params["threadId"] = threadID
@@ -681,5 +704,11 @@ struct CodexAdapter: AgentAdapter {
     private func threadOptions(_ options: AgentOptions) -> CodexThreadOptions {
         if case .codex(let o) = options { return o }
         return CodexThreadOptions()
+    }
+
+    private func threadOptions(_ options: AgentOptions, adding folders: [String]) -> CodexThreadOptions {
+        var thread = threadOptions(options)
+        thread.addDirs += folders.filter { !thread.addDirs.contains($0) }
+        return thread
     }
 }

@@ -56,6 +56,7 @@ struct GeminiAdapter: AgentAdapter {
     /// No per-account registry: agy's status is read per tab by `GeminiRuntime`, from the tab's
     /// own presence lock, so a claude-style registry scan has nothing to confirm or refute.
     static let hasStatusRegistry = false
+    static let trustScreen: AgentTrustScreen? = GeminiTrustScreen()
 
     /// The model a tab launches with when its options name none: the strongest Gemini
     /// `agy models` offers an AI Pro account, the same default planning uses. **Always passed

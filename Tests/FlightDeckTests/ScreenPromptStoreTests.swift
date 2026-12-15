@@ -245,6 +245,43 @@ final class ScreenPromptStoreTests: XCTestCase {
         XCTAssertEqual(spy.events, [])
     }
 
+    /// A tab in a lane of `project`, at claude's screen for a worktree.
+    private func laneStore(project: String, trusting folders: [String], inALane: Bool = true) async throws -> (SessionStore, SpyInjector) {
+        let (store, spy, _) = makeStore(homes: [try home(trusting: []), try home(trusting: folders)])
+        let worktree = "/private/tmp/dialogcap/work/repo.fc/x-12345678"
+        store.laneWorktreeExists = { _ in true }
+        _ = try await store.createSession(agent: .claude, in: project, transcriptDirectory: worktree, swarmAgent: true,
+                                          lane: inALane ? LaneRef(branch: "fc/x-12345678", worktree: worktree, index: 1) : nil).get()
+        // The tab `makeStore` opened would read the same screen.
+        store.closeSession(try XCTUnwrap(store.repos.first { $0.url.path == "/w/alpha" }?.sessions.first?.id))
+        spy.viewportOverride = try captured("workspace-trust-worktree-347.captured")
+        let landed = try captured("workspace-trust-worktree-347-yes-focused.captured")
+        store.injectionSettle = { spy.viewportOverride = landed; $0() }
+        spy.events.removeAll()
+        store.applyRegistry([:])
+        advance(SessionStore.trustScreenSettle)
+        store.applyRegistry([:])
+        return (store, spy)
+    }
+
+    func testALanesTrustIsCarriedFromItsProjects() async throws {
+        let project = "/private/tmp/dialogcap/work/repo"
+        let (store, spy) = try await laneStore(project: project, trusting: [project])
+        XCTAssertEqual(spy.events, [.arrow(1), .ret])
+        XCTAssertEqual(store.repos.flatMap(\.sessions).compactMap { store.status(for: $0.id)?.waitingFor }, ["folder trust"])
+    }
+
+    func testAWorktreeThatIsNoLaneIsLeftForAPerson() async throws {
+        let project = "/private/tmp/dialogcap/work/repo"
+        let noLane = try await laneStore(project: project, trusting: [project], inALane: false).1
+        XCTAssertEqual(noLane.events, [])
+        let untrusted = try await laneStore(project: project, trusting: []).1
+        XCTAssertEqual(untrusted.events, [])
+        let another = try await laneStore(project: "/private/tmp/dialogcap/work/other",
+                                          trusting: [project, "/private/tmp/dialogcap/work/other"]).1
+        XCTAssertEqual(another.events, [], "a yes would trust a repository that is not the tab's project")
+    }
+
     func testAFolderNoAccountTrustsIsLeftForAPerson() throws {
         let (store, spy, _) = makeStore(homes: [try home(trusting: ["/somewhere/else"])])
         spy.viewportOverride = try captured("workspace-trust-310.captured")

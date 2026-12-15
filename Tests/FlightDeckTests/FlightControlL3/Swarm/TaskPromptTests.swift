@@ -56,6 +56,32 @@ final class TaskPromptTests: XCTestCase {
         }
     }
 
+    /// Both are rules, so a long task never cuts them.
+    func testTheLaneAndTheStackAreNamed() {
+        let lane = LaneRef(branch: "fc/history-1a2b3c4d", worktree: "/w/app.fc/history-1a2b3c4d", index: 2)
+        let branchRule = "You are working on the branch fc/history-1a2b3c4d in /w/app.fc/history-1a2b3c4d. "
+            + "Commit there; never switch branches, and never edit files in another checkout of this project."
+        let stackRule = "Before you use the dev-db stack, run `flightdeck lock add stack:dev-db`, and release it when you are done."
+        for body in ["Short.", String(repeating: "word ", count: 4_000)] {
+            let task = TaskDetail(id: "fd-1", title: "T", description: body, acceptance: body, status: "open", assignee: nil)
+            let text = TaskPrompt.text(for: task, lane: lane, stack: "dev-db")
+            XCTAssertTrue(text.contains("\n" + branchRule + "\n"), text)
+            XCTAssertTrue(text.contains("\n" + stackRule + "\n"), text)
+            XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
+            XCTAssertNil(PromptText.rejection(for: text))
+            let main = TaskPrompt.text(for: task)
+            XCTAssertFalse(main.contains("branch fc/"), "an agent in the main checkout has no branch of its own")
+            XCTAssertFalse(main.contains("stack"), main)
+        }
+    }
+
+    func testAWorktreePathWithAControlCharacterPassesThePromptsGate() {
+        let lane = LaneRef(branch: "fc/a", worktree: "/w/a\u{1B}pp.fc/a", index: 1)
+        let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: "", acceptance: "",
+                                                   status: "open", assignee: nil), lane: lane)
+        XCTAssertNil(PromptText.rejection(for: text))
+    }
+
     func testPromptStillWithinBudget() {
         let long = String(repeating: "word ", count: 4_000)
         let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: long, acceptance: long,

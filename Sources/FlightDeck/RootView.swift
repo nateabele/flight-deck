@@ -73,6 +73,12 @@ struct RootView: View {
                         }
                     }
                 }
+            } else if let why = store.selectedSessionID.flatMap({ store.notStarted[$0] }) {
+                ContentUnavailableView {
+                    Label("Agent Not Started", systemImage: "arrow.triangle.branch")
+                } description: {
+                    Text("This agent did not start: \(why).")
+                }
             } else {
                 ContentUnavailableView {
                     Label("No Session", systemImage: "terminal")

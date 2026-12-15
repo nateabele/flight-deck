@@ -112,10 +112,71 @@ final class ControlLaunchEnvironmentTests: XCTestCase {
         XCTAssertEqual(try marker(claude, in: second), "1", "after a reopen")
     }
 
+    /// A lane's tab has the main checkout's task store and the lane's number, whatever relaunches it.
+    func testALaneTabUsesTheMainTaskStore() async throws {
+        final class Memory: SessionPersisting {
+            var stored: SessionSnapshot?
+            func load() -> SessionSnapshot? { stored }
+            func save(_ snapshot: SessionSnapshot) { stored = snapshot }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fd-lane-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("app", isDirectory: true)
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: root.path + "/app.fc/a-1a2b3c4d", index: 2)
+        for path in [project.path + "/.beads", lane.worktree] {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        }
+        let saved = Memory(), preferences = PreferencesStore(persistence: MemoryPersistence())
+        let account = try XCTUnwrap(preferences.account(for: .codex, project: project.path)?.id)
+        preferences.preferences.shell.environment["FLIGHT_DECK_LANE_INDEX"] = "9"
+        let transport = OneThread()
+        func store() -> SessionStore {
+            let store = SessionStore(provider: nil, persistence: saved, preferences: preferences)
+            store.transcriptsRootOverride = root
+            store.codexIndexURLOverride = root.appendingPathComponent("session_index.jsonl")
+            var codex = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
+            codex.sharedSocketPath = "/tmp/codex.sock"
+            for key in [account, nil] { store.overrideAdapter(codex, for: .codex, account: key) }
+            return store
+        }
+        func check(_ id: UUID, in store: SessionStore, _ when: String, line: UInt = #line) throws {
+            let session = try XCTUnwrap(store.session(for: id))
+            let env = store.launchEnvironment(for: session, adapter: ClaudeAdapter(), orphaned: false)
+            XCTAssertEqual(env["BEADS_DB"], project.path + "/.beads/beads.db", when, line: line)
+            XCTAssertEqual(env["FLIGHT_DECK_LANE_INDEX"], "2", when, line: line)
+            XCTAssertEqual(session.lane, lane, when, line: line)
+            XCTAssertEqual(session.transcriptDirectory, lane.worktree, when, line: line)
+        }
+        let first = store()
+        let ids = [try await first.createSession(agent: .claude, in: project.path, selecting: false, swarmAgent: true, lane: lane).get(),
+                   try await first.createSession(agent: .codex, in: project.path, selecting: false, swarmAgent: true, lane: lane).get()]
+        XCTAssertEqual(transport.starts.map { $0["cwd"] as? String }, [lane.worktree])
+        let fresh = try XCTUnwrap(first.session(for: ids[0]))
+        XCTAssertNil(first.launchEnvironment(for: fresh, adapter: ClaudeAdapter(), orphaned: false)["BEADS_DB"],
+                     "br makes its store in the project; a name for a file that is not there would be in the way")
+        try Data().write(to: project.appendingPathComponent(".beads/beads.db"))
+        for id in ids { try check(id, in: first, "at birth") }
+        let main = try await first.createSession(agent: .claude, in: project.path, selecting: false, swarmAgent: true).get()
+
+        let second = store()
+        XCTAssertTrue(second.restore())
+        for id in ids { try check(id, in: second, "after a relaunch") }
+        let mainEnv = second.launchEnvironment(for: try XCTUnwrap(second.session(for: main)), adapter: ClaudeAdapter(), orphaned: false)
+        XCTAssertNil(mainEnv["BEADS_DB"])
+        XCTAssertNil(mainEnv["FLIGHT_DECK_LANE_INDEX"], "typed into the Shell pane, it would mark every tab")
+        XCTAssertEqual(saved.stored?.sessions.map(\.lane), [lane, lane, nil])
+
+        second.closeSession(ids[0])
+        second.reopenLastClosed()
+        try check(ids[0], in: second, "after a reopen")
+    }
+
     private final class OneThread: CodexTransport {
         var onLine: ((String) -> Void)?
+        private(set) var starts: [[String: Any]] = []
         func send(_ line: String) {
             guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = object["id"] as? Int else { return }
+            if object["method"] as? String == "thread/start", let params = object["params"] as? [String: Any] { starts.append(params) }
             let thread = object["method"] as? String == "thread/start" ? #""thread":{"id":"\#(UUID().uuidString)","path":"/r/t.jsonl"}"# : ""
             onLine?(#"{"id":\#(id),"result":{\#(thread)}}"#)
         }

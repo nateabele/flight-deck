@@ -438,6 +438,20 @@ final class AccountSwitchTests: XCTestCase {
             .first { $0.id == rig.tab.id }?.moving)
     }
 
+    func testALaneTabStaysInItsLaneOnAnotherAccount() async throws {
+        let rig = rig()
+        rig.store.injectorOverride = Composer("❯")
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: dir("project.fc/a-1a2b3c4d").path, index: 1)
+        let id = try await rig.store.createSession(agent: .claude, in: rig.project.path, account: rig.first.id, lane: lane).get()
+        rig.store.apply(.activity(.idle), to: id)
+        XCTAssertTrue(rig.store.requestAccountSwitch(id, target: "Second").ok)
+        for _ in 0..<2000 where rig.store.rollingOver.contains(id) { try? await Task.sleep(nanoseconds: 1_000_000) }
+        let moved = try XCTUnwrap(rig.store.session(for: id))
+        XCTAssertEqual(moved.accountID, rig.second.id)
+        XCTAssertEqual(moved.lane, lane)
+        XCTAssertEqual(moved.transcriptDirectory, lane.worktree)
+    }
+
     /// The picker's false positive: a background subagent lifts `activity` to busy over an
     /// idle composer. The agent is not interrupted, but the subagent dies with the process the
     /// move retires, so the resumed agent is told to carry on.
