@@ -1264,6 +1264,49 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Reporting a problem",
+            blurb: "When Flight Deck itself misbehaves. An agent can only open a draft: a person reads it, sees its files, and sends it or not, in the app.",
+            pages: [
+                Page(
+                    name: "bug-report open", summary: "open a draft report about Flight Deck",
+                    usage: [
+                        "flightdeck bug-report open --kind bug|struggle --area A --title T",
+                        "    --description-file PATH|- [--intake I] [--session S]",
+                    ],
+                    about: """
+                    Shows a quiet notice in the app, which asks the person whether to send it, and prints
+                    the draft's id at once. It never waits for the answer and never sends anything:
+                    only the person can, by pressing Send. A second draft from this tab for the same area
+                    is the same report: it prints the same id, and its text replaces the first one's
+                    until the person has opened it. After the person says no, the tab's later drafts
+                    are refused (declined); reports_off means they turned drafts off in Settings.
+
+                    Leave code, secrets and private content out of the text.
+                    """,
+                    options: [
+                        ("--kind K", "required: bug (Flight Deck went wrong) or struggle (the person is stuck in its planning or tasks)"),
+                        ("--area A", "required: planning, tasks, tabs, phone, hosts, guided or other"),
+                        ("--title T", "required: one line, at most 200 characters"),
+                        ("--description-file PATH", "required: what was tried, what happened and what was expected, at most 5000 characters; - reads stdin"),
+                        ("--intake I", "the intake it is about: \(intakeArg.1.replacingOccurrences(of: "the intake: ", with: ""))"),
+                        ("--session S", "the tab it is about, when it is not this one: \(sessionArg.1.replacingOccurrences(of: "the session (tab): ", with: ""))"),
+                    ],
+                    examples: ["flightdeck bug-report open --kind bug --area tabs --title \"A closed tab came back\" --description-file /tmp/report.md"]
+                ),
+                Page(
+                    name: "bug-report status", summary: "say whether a report was sent",
+                    usage: ["flightdeck bug-report status ID"],
+                    about: """
+                    Prints drafted (the person has not answered), sent and the reference (sent
+                    FD-ABC123), or declined. A tab can ask about the drafts it opened. This is the only
+                    place the reference appears for an agent: it is never typed into the tab.
+                    """,
+                    arguments: [("ID", "the id bug-report open printed")],
+                    examples: ["flightdeck bug-report status 3F2504E0-4F89-41D3-9A0C-0305E82C3301"]
+                ),
+            ]
+        ),
+        Section(
             title: "Plumbing",
             blurb: "For Flight Deck itself and for scripts that need an operation with no verb yet.",
             pages: [
@@ -1310,6 +1353,8 @@ public enum CLIHelp {
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
         Family(name: "lock", summary: "see and manage file locks",
                about: "Keeps agents of a swarm from editing one file at the same time. Editing a file locks it for the agent, and committing it frees it."),
+        Family(name: "bug-report", summary: "report a problem with Flight Deck",
+               about: "Open a draft report for a person to send, and ask what became of it. No verb sends one."),
         Family(name: "project", summary: "per-project settings",
                about: "Settings of a project open in Flight Deck: whether Flight Control is on."),
     ]

@@ -507,6 +507,15 @@ struct FlightDeckApp: App {
             store.reconcileAccountIdentities()
         }
 
+        // Never under a reset, like the vault above: a UI test must not read the person's drafts
+        // or send a report.
+        if !resetState {
+            store.bugReports.connect(
+                ledger: BugReportLedger(url: (Self.stateDirectory() ?? FileSessionPersistence.defaultDirectory())
+                    .appendingPathComponent("bug-reports.json")),
+                collector: BugReportWiring.collector(for: store), sender: BugReportWiring.sender())
+        }
+
         // After `restore()` (inside the initializer above), which is what records the claude
         // tabs adopted from the previous run. Not under a reset: the fingerprint record lives
         // in the real defaults domain, and a reset run has no adopted tabs anyway.

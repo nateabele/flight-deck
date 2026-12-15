@@ -235,7 +235,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .slashCommands, .imageUpload:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload:
             // `.lock` included: a planning runner holds no locks.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -294,6 +294,20 @@ enum ControlScope {
             case .session: return level != .readOnly
             case .invalid, .intakeRunner: return false
             }
+        case .bugReportOpen(let report):
+            // Puts a notice in the app, so it is a write, and the asking tab's own: allowed wherever
+            // a tab may write to itself, about that tab. It sends nothing (there is no request that
+            // does). `.invalid` is refused at every level, `.full` included: a caller that is no
+            // tab would escape the limit on how often one tab may ask.
+            switch caller {
+            case .human: return true
+            case .session(let me):
+                return level == .full || (level == .ownSession && (report.session ?? me) == me)
+            case .invalid, .intakeRunner: return false
+            }
+        case .bugReportStatus:
+            // Reads; the app answers a tab about its own drafts only. `.invalid` is no tab.
+            return caller != .invalid
         case .hostList, .hostInfo:
             // Reads too: `host.info` crosses to the host, but asks it only for facts and
             // changes nothing there or here. An agent in any tab may need the toolchain.
