@@ -32,6 +32,7 @@ extension XCUIElement {
         "at.obdev.littlesnitch.agent",      // Little Snitch connection alerts
         "com.apple.UserNotificationCenter", // system alerts
         "com.apple.SecurityAgent",          // authorization prompts
+        "org.herf.Flux",                    // f.lux's update window
     ]
 
     /// Every overlay-agent window over this element's frame, described for a failure message.
@@ -46,11 +47,10 @@ extension XCUIElement {
         }
     }
 
-    /// Clicks this element unless another app's window covers it, in which case the test fails
-    /// naming that window, with a screenshot of the whole screen (the window screenshot XCUITest
+    /// Whether a click on this element would reach it. When another app's window covers it, the test
+    /// fails naming that window, with a screenshot of the whole screen (the window screenshot XCUITest
     /// takes of the app under test leaves the overlay out). See `overlayAgents`.
-    @discardableResult
-    func clickUnlessCovered(_ what: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    func requireUncovered(_ what: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let covering = windowsCoveringIt
         guard covering.isEmpty else {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -62,6 +62,13 @@ extension XCUIElement {
                     file: file, line: line)
             return false
         }
+        return true
+    }
+
+    /// Clicks this element unless another app's window covers it (`requireUncovered`).
+    @discardableResult
+    func clickUnlessCovered(_ what: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard requireUncovered(what, file: file, line: line) else { return false }
         click()
         return true
     }
