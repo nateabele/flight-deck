@@ -194,4 +194,25 @@ final class LandingHoldTests: XCTestCase {
         let next = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")
         XCTAssertEqual(LockWaits().deadlock(caller: next, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
     }
+
+    /// The advice differs, so the answer says whether a landing is in the circle, and which.
+    func testACircleNamesTheLandingItGoesThrough() {
+        var t = LockTable()
+        assertGranted(take(&t, ["a", "c"], a))
+        assertGranted(take(&t, ["b", "d"], b))
+        let other = landing(["z"], run: UUID()), hold = landing(["a", "x"])
+        t.hold(other)
+        t.hold(hold)
+        var w = LockWaits()
+        XCTAssertEqual(w.circle(caller: a, on: ["x"], table: t, now: t0)?.landing, hold)
+        XCTAssertNil(w.circle(caller: a, on: ["b"], table: t, now: t0))
+        w.wait(b, on: ["c"], until: t0 + 90)
+        let agents = w.circle(caller: a, on: ["b"], table: t, now: t0)
+        XCTAssertEqual(agents?.mine.map(\.resource), ["c"])
+        XCTAssertNil(agents?.landing, "BlueLake alone closes it")
+        w.wait(b, on: ["x"], until: t0 + 90)
+        let through = w.circle(caller: a, on: ["b"], table: t, now: t0)
+        XCTAssertEqual(through?.mine.map(\.resource), ["a"])
+        XCTAssertEqual(through?.landing, hold, "BlueLake waits for the landing, and the landing for the caller")
+    }
 }

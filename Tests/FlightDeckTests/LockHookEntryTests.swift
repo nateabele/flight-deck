@@ -351,6 +351,30 @@ final class LockHookEntryTests: XCTestCase {
         XCTAssertEqual(unreadable.status, 0, "unreadable")
     }
 
+    /// A lane's worktree is a checkout of its own, to the app and in the file it leaves.
+    func testACommitInALaneIsRefusedWhereThatLaneIsLive() async throws {
+        try rig.commit(["base.txt": "1"])
+        let folder = rig.root.appendingPathComponent("repo.fc", isDirectory: true)
+        let lane = folder.appendingPathComponent("search", isDirectory: true), landing = folder.appendingPathComponent("_landing", isDirectory: true)
+        try rig.git("worktree", "add", "-q", "-b", "fc/search", lane.path)
+        try rig.git("worktree", "add", "-q", "--detach", landing.path)
+        func commit(in checkout: URL) async throws -> LockCLIRig.Run {
+            try Data("1".utf8).write(to: checkout.appendingPathComponent("a.txt"))
+            try rig.git("-C", checkout.path, "add", "a.txt")
+            return try await rig.flightdeck(["lock", "check", "--staged", "--socket", rig.socket], cwd: checkout,
+                                            environment: ["FLIGHT_DECK_SWARM": "1"])
+        }
+        try rig.live()
+        let unlisted = try await commit(in: lane)
+        XCTAssertEqual(unlisted.status, 0)
+        try rig.live(#"{"v":1,"checkouts":["\#(rig.repo.path)","\#(lane.path)"]}"#)
+        rig.error = "failed"                                  // there, and cannot say: refused at once
+        try await rig.start()
+        let refused = try await commit(in: lane), landed = try await commit(in: landing)
+        XCTAssertEqual([refused.status, landed.status], [1, 0])
+        XCTAssertEqual(rig.requests.map(\.checkout), [lane.path, landing.path])
+    }
+
     /// Turn Off, while a commit waits for the app to come back.
     func testACommitStopsWaitingOnceItsSwarmIsOver() async throws {
         try stage()

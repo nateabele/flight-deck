@@ -4,9 +4,11 @@ import XCTest
 @testable import FlightDeck
 
 /// `git` as the lock service asks it: what is dirty, where the checkout is, which globs are exempt.
-private final class FakeGit: CommandRunner, @unchecked Sendable {
+final class FakeGit: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var dirtyPaths: [String]? = []
+    private var dirtyByRoot: [String: [String]] = [:]
+    private var tops: [String: String] = [:]
     private var globs: [String] = []
     private var badPaths: Set<String> = []
     private var asked: [[String]] = []
@@ -34,6 +36,10 @@ private final class FakeGit: CommandRunner, @unchecked Sendable {
         set { lock.withLock { held = newValue } }
     }
     var statusCount: Int { lock.withLock { asked.count } }
+    /// What `git status` says in one checkout, whatever `dirty` says for the rest.
+    func setDirty(_ paths: [String], in root: String) { lock.withLock { dirtyByRoot[CheckoutPath.real(root)!] = paths } }
+    /// Has git find `folder` in the checkout at `top`, as it does when `folder` has no `.git` of its own.
+    func setTop(_ top: String, of folder: String) { lock.withLock { tops[folder] = top } }
     /// The next `git status` alone does not answer until `releaseHeld`.
     func holdNext() { lock.withLock { holdsNext = true } }
     func releaseHeld() { lock.withLock { heldCalls = [] } }
@@ -43,13 +49,16 @@ private final class FakeGit: CommandRunner, @unchecked Sendable {
         func answer(_ text: String?) -> CommandResult {
             CommandResult(stdout: Data((text ?? "").utf8), stderr: "", exitCode: text == nil ? 128 : 0)
         }
-        if arguments.contains("rev-parse") { return answer(CheckoutPath.real(cwd.path).map { $0 + "\n" }) }
+        if arguments.contains("rev-parse") {
+            guard FileManager.default.fileExists(atPath: cwd.path) else { return answer(nil) }
+            return answer(CheckoutPath.real(lock.withLock { tops[cwd.path] } ?? cwd.path).map { $0 + "\n" })
+        }
         if arguments.contains("config") { return answer(exempt.map { $0 + "\0" }.joined()) }
-        guard arguments.contains("status") else { return answer(nil) }
+        guard arguments.contains("status"), FileManager.default.fileExists(atPath: cwd.path) else { return answer(nil) }
         let (now, call) = lock.withLock { () -> ([String]?, Int) in
             asked.append(arguments)
             if holdsNext { heldCalls.insert(asked.count); holdsNext = false }
-            return (dirtyPaths, asked.count)
+            return (dirtyByRoot[cwd.path] ?? dirtyPaths, asked.count)
         }
         while hangs || lock.withLock({ heldCalls.contains(call) }) { try await Task.sleep(nanoseconds: 2_000_000) }
         if arguments.contains(where: { $0.hasPrefix(":(") && unreadable.contains(String($0.drop { $0 != ")" }.dropFirst())) }) { return answer(nil) }
@@ -58,7 +67,7 @@ private final class FakeGit: CommandRunner, @unchecked Sendable {
 }
 
 @MainActor
-private final class LockRig {
+final class LockRig {
     let base: URL
     /// The project: a real folder, so paths resolve as they do on disk. Behind a link (/var).
     var project: String { base.appendingPathComponent("repo").path }
@@ -68,6 +77,8 @@ private final class LockRig {
     var tabs: [UUID: (name: String, project: String)] = [:]
     var working: Set<UUID> = []
     var enabled = true
+    /// The project's live branch lanes.
+    var lanes: [LaneRoot] = []
     var closed: [String: Bool] = [:]
     var closedReads: [String] = []
     var onClosedRead: (() -> Void)?
@@ -109,6 +120,7 @@ private final class LockRig {
             tab: { [unowned self] in self.tabs[$0] },
             working: { [unowned self] in self.working.contains($0) },
             isEnabled: { [unowned self] _ in self.enabled },
+            lanes: { [unowned self] in $0 == FlywheelObserveService.key(self.project) ? self.lanes : [] },
             taskClosed: { [unowned self] task, _ in
                 self.closedReads.append(task)
                 self.readsRunning += 1
@@ -128,9 +140,10 @@ private final class LockRig {
     }
 
     /// A swarm agent with a tab and a task.
-    func agent(_ name: String, task: String, in other: String? = nil) -> UUID {
+    func agent(_ name: String, task: String, in other: String? = nil, lane: LaneRoot? = nil) -> UUID {
         let id = UUID()
-        managed[id] = .init(holder: LockHolder(session: id, agentName: name, task: task, lane: "main"), project: other ?? project)
+        managed[id] = .init(holder: LockHolder(session: id, agentName: name, task: task, lane: lane?.lane ?? "main"),
+                            project: other ?? project, root: lane?.root)
         tabs[id] = (name, other ?? project)
         working.insert(id)
         return id
@@ -144,6 +157,18 @@ private final class LockRig {
         let id = agent(name, task: task, in: path)
         _ = await ask(WireLockRequest.Op.add, paths.map { $0.contains(":") ? $0 : path + "/" + $0 }, as: .session(id))
         return (path, id)
+    }
+
+    /// A live branch lane with a folder of its own, where the project's worktrees go.
+    func lane(_ name: String, at folder: String? = nil, ready: Bool = true) async throws -> LaneRoot {
+        let lane = LaneRoot(lane: "fc/" + name, root: folder ?? base.appendingPathComponent("repo.fc/" + name).path)
+        try FileManager.default.createDirectory(atPath: lane.root, withIntermediateDirectories: true)
+        lanes.append(lane)
+        if ready {
+            service.prepare(project: project, root: lane.root)
+            await service.settle()
+        }
+        return lane
     }
 
     /// A tab Flight Control does not manage.
@@ -591,10 +616,13 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual([edit.status, check.status], ["ok", "ok"])
     }
 
+    /// In no lane's checkout. The landing worktree is none.
     func testAFileOutsideTheCheckoutIsNeverLocked() async throws {
+        _ = try await rig.lane("x")
         let nested = rig.project + "/vendor/lib"
         try FileManager.default.createDirectory(atPath: nested + "/.git", withIntermediateDirectories: true)
-        for path in ["/tmp/a.swift", rig.base.path + "/repo-other/a.swift", nested + "/a.c", rig.project + "/.git/config", "a.swift", ""] {
+        for path in ["/tmp/a.swift", rig.base.path + "/repo-other/a.swift", rig.base.path + "/repo.fc/_landing/a.swift",
+                     rig.base.path + "/repo.fc/x-other/a.swift", rig.base.path + "/repo.fc/x/.git/config", nested + "/a.c", rig.project + "/.git/config", "a.swift", ""] {
             let reply = await rig.service.handle(.init(op: Op.edit, paths: [path]), caller: .session(a))
             XCTAssertEqual(reply.status, "ok", path)
         }
@@ -1100,9 +1128,12 @@ final class LockServiceTests: XCTestCase {
         XCTAssertEqual(after.status, "ok", "the holder committed: checked before refusing")
     }
 
+    /// One that is no lane.
     func testACommitInAnotherWorktreeIsAllowed() async throws {
         rig.git.dirty = ["a.swift"]
         await rig.edit("a.swift", as: a)
+        let lane = try await rig.lane("x")
+        _ = await rig.edit(lane.root + "/a.swift", as: a)
         let other = rig.base.appendingPathComponent("worktree").path
         try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
         let reply = await rig.commit("a.swift", as: .session(b), checkout: other)
@@ -1142,6 +1173,23 @@ final class LockServiceTests: XCTestCase {
         rig.now += 10                                         // b stopped polling
         let third = await rig.ask(Op.wait, "b.swift", as: a)
         XCTAssertEqual(third.status, "held")
+    }
+
+    /// It did what the refusal said. Its lock goes 5 s after git first shows that, so the wait does end.
+    func testAnAgentThatCommittedItsFileIsNotRefusedAgain() async {
+        rig.git.dirty = ["a.swift", "b.swift"]
+        await rig.edit("a.swift", as: a)
+        await rig.edit("b.swift", as: b)
+        _ = await rig.ask(Op.wait, "a.swift", as: b)
+        let circle = await rig.ask(Op.wait, "b.swift", as: a)
+        XCTAssertEqual(circle.status, "deadlock")
+        rig.git.dirty = ["b.swift"]
+        for _ in 0..<4 {
+            let again = await rig.ask(Op.wait, "b.swift", as: a)
+            XCTAssertEqual(again.status, "held")
+            rig.now += 2
+        }
+        XCTAssertEqual(rig.held, ["b.swift BlueLake"])
     }
 
     func testAWaitTakesTheFileOnceItIsFree() async {
