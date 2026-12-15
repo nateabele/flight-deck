@@ -141,7 +141,7 @@ final class BugReportFindingsTests: XCTestCase {
     func testP8TheTailOfAnErrorStreamCanStartInsideAKey() async throws {
         let key = "-----BEGIN RSA PRIVATE KEY-----\n" + (Self.body + Self.body + Self.body).joined(separator: "\n") + "\n-----END RSA PRIVATE KEY-----\nexit 1"
         try fixture.raw("state/intakes/\(BugReportFixture.intake.uuidString)/runs/draft-0-drafter-0/stderr", key)
-        let seats = try await files()["intake-seats.json"]
+        let seats = try await files()["intake-runs.json"]
         assertGone([String(Self.body[6].prefix(20)), String(Self.body[11].prefix(20))], from: try XCTUnwrap(seats))
     }
 

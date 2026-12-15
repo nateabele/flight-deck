@@ -188,7 +188,7 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
     var offer: Offer? { isEdited || isLocked ? nil : offered }
 
     /// What to look through before sending, nil when no file holds anyone's own words.
-    var namesStay: String? { BugReportWords.namesStay(files.compactMap(\.quotes)) }
+    var namesStay: String? { files.isEmpty ? nil : BugReportWords.namesStay(files.compactMap(\.quotes)) }
 
     /// Something in the boxes goes out as something else, so what goes is shown beneath them.
     var isMasked: Bool { (outgoing.title + outgoing.description).contains(where: \.isReplaced) }

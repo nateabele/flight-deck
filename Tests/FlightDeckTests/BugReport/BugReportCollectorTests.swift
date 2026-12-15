@@ -55,7 +55,7 @@ final class BugReportCollectorTests: XCTestCase {
             "crashes.json": [said["symbol"]!, said["asi"]!, "EXC_BREAKPOINT", "start_wqthread", "hang"],
             "intake.json": [said["failure"]!, said["release"]!, "characters>"],
             "intake-rounds.json": ["KEEP-note", said["diagnosis"]!],
-            "intake-seats.json": [said["seat"]!, said["stderr"]!, said["result"]!, said["confinement"]!, "\"exitCode\""],
+            "intake-runs.json": [said["seat"]!, said["stderr"]!, said["result"]!, said["confinement"]!, "\"exitCode\""],
             "intake-plan.md": ["KEEP-plan"],
             "saved-tabs.json": ["overloaded", BugReportFixture.otherTab.uuidString],
             "transcript.jsonl": ["KEEP-transcript"],
@@ -342,12 +342,12 @@ final class BugReportCollectorTests: XCTestCase {
         let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
         let quotes = Dictionary(uniqueKeysWithValues: bundle.files.compactMap { file in file.quotes.map { (file.name, $0) } })
         XCTAssertEqual(quotes, ["intake-plan.md": "the plan", "intake-rounds.json": "the planning notes", "transcript.jsonl": "the conversation"])
-        XCTAssertEqual(BugReportWords.namesStay(bundle.files.compactMap(\.quotes))?.hasPrefix("Names or private details inside the planning notes, the plan and the conversation, and in your own title and description, may remain"), true)
+        XCTAssertEqual(BugReportWords.namesStay(bundle.files.compactMap(\.quotes)).hasPrefix("Names or private details inside your title and description, the planning notes, the plan and the conversation may remain"), true)
         // What was asked for, the answers and the tasks' texts are only counted.
         let intake = try XCTUnwrap(try contents(bundle)["intake.json"]).map { $0 }
         for word in ["KEEP-intent", "KEEP-question", "KEEP-answer", "KEEP-op", "KEEP-description"] { XCTAssertNil(Data(intake).range(of: Data(word.utf8)), word) }
         let plain = try await fixture.collector().collect(BugReportFixture.draft(intake: false))
-        XCTAssertNil(BugReportWords.namesStay(plain.files.compactMap(\.quotes)))
+        XCTAssertEqual(plain.files.compactMap(\.quotes), [])
     }
 
     /// Found in a real report: a project called by a word of the dictionary was left as that word, and

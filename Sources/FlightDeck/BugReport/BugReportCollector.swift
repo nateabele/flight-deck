@@ -232,7 +232,7 @@ final class BugReportCollector: BugReportCollecting {
                 await add("intake.json") { try sources.intakeRecord() }
                 if sources.intakeID != nil {
                     await add("intake-rounds.json") { try sources.rounds() }
-                    await add("intake-seats.json") { try sources.seats() }
+                    await add("intake-runs.json") { try sources.seats() }
                     await add("intake-plan.md") { try sources.plan() }
                     await add("intake-estimates.jsonl") { try sources.estimates() }
                 }
@@ -320,7 +320,7 @@ final class BugReportCollector: BugReportCollecting {
                 "v": 1, "collectedAt": BugReportSources.stamp(at), "app": app, "draft": about,
                 "files": contents.items.map { ["name": $0.name, "bytes": $0.data.count, "why": $0.why] as [String: Any] },
                 "trimmed": contents.trimmed, "leftOut": contents.leftOut,
-                "redaction": "In what Flight Deck wrote, all but its own sentences and known values were replaced. What agents printed and people wrote was only counted, except in the files that say otherwise. Secrets, environment values, names, e-mail addresses, addresses of machines and file paths were replaced where Flight Deck recognized them. Other projects, accounts and machines appear as project-2, account-1, host-1 and so on; project-1 is the one this report is about.",
+                "redaction": "In what Flight Deck wrote, all but its own sentences and known values were replaced. What agents printed and people wrote, titles of tasks and tabs among it, was only counted, except for errors known beforehand, your title and description, and the plan, the planning notes and the conversation if this report has them. Secrets, environment values, names, e-mail addresses, addresses of machines and file paths were replaced where Flight Deck recognized them. Other projects, accounts and machines appear as project-2, account-1, host-1 and so on; project-1 is the one this report is about.",
             ]
         }
 

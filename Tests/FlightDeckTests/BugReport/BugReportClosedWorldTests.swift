@@ -24,7 +24,7 @@ final class BugReportClosedWorldTests: XCTestCase {
         var draft = BugReportDraft(kind: .bug, area: .planning, title: "Planning stops", description: "It failed.", session: MarkedMac.tab)
         draft.intake = MarkedMac.intake.uuidString
         var files = try await mac.bundle(draft)
-        XCTAssertNotNil(files["intake.json"]); XCTAssertNotNil(files["intake-seats.json"]); XCTAssertNotNil(files["intake-estimates.jsonl"])
+        XCTAssertNotNil(files["intake.json"]); XCTAssertNotNil(files["intake-runs.json"]); XCTAssertNotNil(files["intake-estimates.jsonl"])
         XCTAssertTrue(try XCTUnwrap(files.removeValue(forKey: "intake-plan.md")).contains(mac.plan))
 
         var rounds = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(files.removeValue(forKey: "intake-rounds.json")).utf8)) as? [String: Any])

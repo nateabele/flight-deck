@@ -88,8 +88,8 @@ final class BugReportSecondReviewTests: XCTestCase {
         try fixture.raw("\(base)/runs/draft-0-drafter-0/stdout", String(decoding: try JSONSerialization.data(withJSONObject: ["type": "result", "is_error": true, "result": error, "error": Self.client]), as: UTF8.self) + "\n")
         let files = try await files()
         let words = ["dental", "clinic", "miami", "approve", "grace", "period", "harbor", "launch", "office", "price", "total"]
-        for name in ["intake.json", "intake-rounds.json", "intake-seats.json"] { assertGone(words, from: try XCTUnwrap(files[name]), name) }
-        for name in ["intake-rounds.json", "intake-seats.json"] { XCTAssertTrue(files[name]?.contains("API Error: 529 Overloaded") == true, "\(name) lost the fact that diagnoses") }
+        for name in ["intake.json", "intake-rounds.json", "intake-runs.json"] { assertGone(words, from: try XCTUnwrap(files[name]), name) }
+        for name in ["intake-rounds.json", "intake-runs.json"] { XCTAssertTrue(files[name]?.contains("API Error: 529 Overloaded") == true, "\(name) lost the fact that diagnoses") }
         let intake = try XCTUnwrap(files["intake.json"])
         XCTAssertTrue(intake.contains("exited 1"), intake)
         XCTAssertTrue(intake.contains("<\(Self.client.count) characters>"), intake)
@@ -135,14 +135,7 @@ final class BugReportSecondReviewTests: XCTestCase {
         XCTAssertEqual(redactor.line("activity=grace, grace"), "activity=grace, <word>")
     }
 
-    /// A field with one word in it holds a value, as `activity=idle` does in a line, and the report is
-    /// little use without it. Names come first there too.
-    func testN4AFieldsOnlyWordIsJudgedAsAValue() throws {
-        func cut(_ text: String) throws -> String? { (BugReportShape.fields(["health": .text]).cut(["health": text], by: redactor) as? [String: Any])?["health"] as? String }
-        XCTAssertEqual(try cut("idle"), "idle")
-        XCTAssertEqual(try cut("dental"), "<word>")
-        XCTAssertEqual(try cut("idle dental"), "<word> <word>")
-        // An enum written on one line has its cases in the list as any other has.
+    func testN4AnEnumWrittenOnOneLineHasItsCasesInTheList() {
         XCTAssertEqual(redactor.code("blocks"), "blocks")
         XCTAssertEqual(redactor.code("parent-child"), "parent-child")
     }
@@ -213,7 +206,7 @@ final class BugReportSecondReviewTests: XCTestCase {
         let why = Dictionary(uniqueKeysWithValues: bundle.files.map { ($0.name, $0.why) })
         XCTAssertTrue(why["report.json"]?.contains("model") == true && why["report.json"]?.contains("memory") == true, why["report.json"] ?? "")
         XCTAssertTrue(why["intake.json"]?.contains("what the planning agent printed are only counted") == true, why["intake.json"] ?? "")
-        XCTAssertTrue(why["intake-seats.json"]?.contains("What it printed is only counted") == true, why["intake-seats.json"] ?? "")
+        XCTAssertTrue(why["intake-runs.json"]?.contains("What it printed is only counted") == true, why["intake-runs.json"] ?? "")
         XCTAssertTrue(why["hosts.json"]?.contains("a number in place of each name") == true, why["hosts.json"] ?? "")
         XCTAssertFalse(why["intake-plan.md"]?.contains("as it stands") == true, why["intake-plan.md"] ?? "")
     }

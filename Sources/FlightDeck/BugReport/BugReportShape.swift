@@ -1,4 +1,5 @@
 import Foundation
+import IntakeKit
 
 /// What may be in each file of a report: the fields by name, and for each what kind of thing it
 /// holds. `BugReportRedactor` cuts every file to its shape as the last step before it is written.
@@ -23,6 +24,11 @@ indirect enum BugReportShape: Sendable {
     case task, host, account, pool
     /// What the app or a tool wrote, through the vocabulary, cut at the limit.
     case text(Int)
+    /// The same where the app quotes a task's title: only how long that is.
+    case quoting
+    /// An agent by one of the app's names for them, or a kind of task the app starts every project with.
+    /// Anyone else's word, a person's name among them, is `id-3f9a2c`.
+    case agentName, kind
     /// What an agent or its program printed: the errors in it that are known beforehand, and its length.
     case error
     /// The name of a function in a crash, and a line of a report of a hang.
@@ -40,7 +46,7 @@ indirect enum BugReportShape: Sendable {
     case fields([String: BugReportShape])
 
     enum Key: Sendable {
-        case id, reference, code, task, pool, text
+        case id, reference, code, task, pool, kind, words
         /// `<project>|<task>`.
         case placeAndTask
     }
@@ -85,7 +91,10 @@ indirect enum BugReportShape: Sendable {
         case .host: redactor.host(string)
         case .account: redactor.account(string)
         case .pool: redactor.pool(string)
-        case .text(let limit): redactor.line(string, limit: limit, isValue: !string.contains(where: \.isWhitespace), isLate: isLate)
+        case .text(let limit): redactor.line(string, limit: limit, isLate: isLate)
+        case .quoting: redactor.quoting(string, isLate: isLate)
+        case .agentName: AgentNames.isOne(string) ? string : redactor.reference(string)
+        case .kind: Self.kinds.contains(string) ? string : redactor.reference(string)
         case .error: redactor.error(string, isLate: isLate)
         case .symbol: redactor.symbol(string)
         case .hang: redactor.hang(string)
@@ -93,6 +102,8 @@ indirect enum BugReportShape: Sendable {
         default: nil
         }
     }
+
+    fileprivate static let kinds = Set(SeedKinds.all(createdAt: .distantPast).map(\.id.rawValue))
 
     /// A file the person edited passes here a second time.
     static func length(_ text: String) -> String { "<\(text.count) characters>" }
@@ -112,7 +123,8 @@ private extension BugReportShape.Key {
         case .code: redactor.code(name)
         case .task: redactor.task(name)
         case .pool: redactor.pool(name)
-        case .text: redactor.line(name, limit: 200)
+        case .words: redactor.line(name, limit: 200)
+        case .kind: BugReportShape.kinds.contains(name) ? name : redactor.reference(name)
         case .placeAndTask:
             name.lastIndex(of: "|").map { redactor.place(String(name[..<$0])) + "|" + redactor.task(String(name[name.index(after: $0)...])) } ?? redactor.reference(name)
         }
@@ -130,7 +142,7 @@ extension BugReportShape {
         "report.json": report, "live-state.json": liveState, "swarms.json": all(["swarms": .list(swarm)]), "swarm-log.jsonl": swarmLog,
         "task-leases.json": all(["leases": .map(.id, agentLease), "since": reconciler]), "saved-tabs.json": savedTabs, "lost-messages.jsonl": lostMessage,
         "hosts.json": all(["hosts": .list(pairedHost), "machines": .list(machine), "runs": .list(delegatedRun)]), "crashes.json": all(["reports": .list(crashReport)]),
-        "app-log.jsonl": logLine, "intake.json": intake, "intake-rounds.json": tape, "intake-seats.json": seats, "intake-estimates.jsonl": estimate,
+        "app-log.jsonl": logLine, "intake.json": intake, "intake-rounds.json": tape, "intake-runs.json": seats, "intake-estimates.jsonl": estimate,
     ]
 
     static let report = all(
@@ -167,7 +179,7 @@ extension BugReportShape {
          "supervisor": all(each(.number, "passes", "firstPassDone"), ["refusals": .map(.id, .text)]),
          "intake": all(each(.id, "id"), each(.code, "state", "waitingToStart", "haltAsked"), each(.date, "waitingSince", "runnerHeartbeat", "unstaffedSince"), each(.text, "pause"),
                        each(.number, "editConflicts", "runnable", "graphRead"), each(.list(.task), "blockedTasks", "waitingTasks", "needTasks", "stalled", "active", "startingTasks"),
-                       ["runningSeats": .list(.code), "tasks": .list(all(each(.task, "id"), each(.code, "status"), each(.text, "assignee", "why"), each(.list(.task), "waitsOn"), each(.date, "updatedAt"), each(.count, "labels")))]),
+                       ["runningSeats": .list(.code), "tasks": .list(all(each(.task, "id"), each(.code, "status"), each(.agentName, "assignee"), each(.text, "why"), each(.list(.task), "waitsOn"), each(.date, "updatedAt"), each(.count, "labels")))]),
          "hosts": .list(all(each(.host, "host"), each(.code, "platform", "state"), each(.text, "reason"), each(.number, "beingReclaimed"))),
          "phone": all(each(.number, "attached", "paired", "listening")),
          "commandsRunning": .list(all(each(.text, "name"), each(.number, "pid", "seconds")))])
@@ -181,14 +193,14 @@ extension BugReportShape {
         "projects": .list(all(each(.place, "path"), each(.number, "isCollapsed"))),
         "sessions": .list(all(
             each(.id, "id", "intake", "pinnedConversationID"), each(.account, "accountID"), each(.code, "agent", "activity"), each(.number, "swarmAgent", "unread", "hasBackgroundWork"),
-            each(.place, "workingDirectory", "transcriptDirectory"), each(.text, "flywheelAgentName"), each(.length, "title"),
+            each(.place, "workingDirectory", "transcriptDirectory"), each(.agentName, "flywheelAgentName"), each(.length, "title"),
             ["apiError": apiError, "launchOverrides": all(each(.code, "model"), ["knobs": .map(.code, .text)])])),
     ])
 
     static let lease = all(each(.id, "id"), each(.pool, "pool"), ["account": all(each(.account, "id"), each(.code, "harness"))])
     static let swarm = all(
         each(.id, "id"), each(.place, "project"), each(.number, "cap", "autoCap"), each(.code, "state", "stopCause"), each(.date, "createdAt"),
-        ["poolCaps": .map(.pool, .number), "spawnFailures": .map(.text, .number), "ranking": .list(.task),
+        ["poolCaps": .map(.pool, .number), "spawnFailures": .map(.words, .number), "ranking": .list(.task),
          "lane": all(each(.number, "main")),
          "filter": all(each(.id, "intake"), each(.number, "allReady"), ["tasks": .list(.task)]),
          // The reason a person reads on the card, written by the app or by `br`.
@@ -202,7 +214,7 @@ extension BugReportShape {
          "waitingOn": .list(.length),
          "agents": .list(all(
             each(.id, "session", "handedOffFrom", "handedOffTo", "noticeConversation"), each(.task, "task", "lastTask", "pendingClaim"), each(.code, "state"), each(.date, "stateSince", "freshSince"),
-            each(.text, "agentName", "config", "marker"), each(.number, "excludedFromReuse", "neverPrompted", "turnSeen", "waitsOnPerson", "noticeTries"),
+            each(.agentName, "agentName"), each(.text, "config", "marker"), each(.number, "excludedFromReuse", "neverPrompted", "turnSeen", "waitsOnPerson", "noticeTries"),
             ["lease": lease]))])
     /// `words` is a need, told in an agent's own words (`BugReportSources.swarmLog`).
     static let swarmLog = all(each(.date, "at"), each(.code, "kind", "outcome"), each(.task, "task"), each(.id, "session", "swarm"), each(.text, "detail"), each(.length, "words"))
@@ -231,7 +243,7 @@ extension BugReportShape {
     static let probe = all(each(.number, "timeout_s"), each(.length, "command"))
     /// `tempId` and the ends of an edge are words of the plan: what each edge joins is kept.
     static let op = all(
-        each(.code, "op", "kind", "type"), each(.text, "taskKind"), each(.reference, "tempId", "id", "from", "to"), each(.number, "priority", "estimateMinutes"),
+        each(.code, "op", "kind", "type"), each(.kind, "taskKind"), each(.reference, "tempId", "id", "from", "to"), each(.number, "priority", "estimateMinutes"),
         each(.length, "title", "description", "acceptance"), each(.count, "labels"),
         ["need": all(each(.code, "kind"), each(.length, "evidence"), ["source": .text, "any_of": .list(all(each(.length, "label"), ["probe": probe])), "probe": probe])])
     static let seatConfig = all(each(.code, "persona", "effort", "harness", "model"), ["choice": modelChoice, "fallback": modelChoice])
@@ -246,7 +258,7 @@ extension BugReportShape {
             each(seatConfig, "synthesizer", "reviewer", "crossReviewer", "integrator", "polisher", "encoder")),
          "changeSet": all(each(.date, "graphObservedAt"), ["ops": .list(op)]),
          "reviewPatch": all(["remove": .list(.number), "replace": .list(all(each(.number, "index"))), "add": .list(all(each(.code, "op"), each(.reference, "tempId")))]),
-         "release": all(each(.date, "releasedAt"), each(.number, "appliedSteps"), ["idMap": .map(.reference, .task), "error": .text, "warnings": .list(.text), "untold": .list(.task)]),
+         "release": all(each(.date, "releasedAt"), each(.number, "appliedSteps"), ["idMap": .map(.reference, .task), "error": .error, "warnings": .list(.quoting), "untold": .list(.task)]),
          "swarmIDs": .list(.id), "reestimatedWaves": .list(.number)])
 
     static let diagnosis = all(each(.code, "category"), ["action": .text, "detail": .error])
@@ -261,7 +273,7 @@ extension BugReportShape {
                  "slots": .list(all(each(.code, "role", "persona", "status"), each(.id, "sessionID"), ["requested": modelChoice, "used": modelChoice, "diagnosis": diagnosis]))])]))])
 
     static let seats = all([
-        "seats": .list(all(each(.code, "name"), each(.number, "outputBytes", "resultBytes"), each(.error, "stderr"), [
+        "runs": .list(all(each(.code, "name"), each(.number, "outputBytes", "resultBytes"), each(.error, "stderr"), [
             "run": all(each(.number, "pid", "exitCode"), each(.id, "sessionID"), each(.date, "started", "finished"), each(.code, "confinement"), each(.text, "confinementNote")),
             "activity": all(
                 each(.code, "harness", "rateLimitStatus"), each(.date, "startedAt", "lastEventAt", "rateLimitedAt", "rateLimitResetsAt"), each(.account, "account", "accountID"), each(.id, "conversation", "conversationID"),
@@ -271,7 +283,7 @@ extension BugReportShape {
          ])),
         "files": .map(.code, all(each(.number, "bytes"), each(.date, "modified"))),
         "accounts": all(["agents": .map(.code, all(each(.account, "accountID"), ["lease": lease]))]),
-        "calibration": all(each(.number, "agentWallTimeCount", "legacyRatio", "machineWide", "medianMinutes", "ratio", "sampleCount"), ["medianByKind": .map(.text, .number)]),
+        "calibration": all(each(.number, "agentWallTimeCount", "legacyRatio", "machineWide", "medianMinutes", "ratio", "sampleCount"), ["medianByKind": .map(.kind, .number)]),
         "commands": .list(command), "threadCommands": .list(command),
     ])
     static let command = all(each(.number, "seq"), each(.date, "at"), ["command": all(each(.code, "kind"))])
@@ -284,7 +296,7 @@ extension BugReportShape {
         each(.code, "procName", "modelCode", "cpuType", "parentProc"), each(.date, "captureTime", "procLaunch"), each(.number, "uptime", "faultingThread", "pid", "version"),
         ["exception": all(each(.code, "type", "signal"), each(.text, "codes", "subtype")),
          "termination": all(each(.code, "namespace"), each(.number, "code", "flags"), each(.text, "indicator"), each(.list(.text), "reasons", "details")),
-         "osVersion": all(each(.code, "train", "build")), "asi": .map(.text, .list(.text)), "bundleInfo": all(each(.code, "CFBundleShortVersionString", "CFBundleVersion")),
+         "osVersion": all(each(.code, "train", "build")), "asi": .map(.words, .list(.text)), "bundleInfo": all(each(.code, "CFBundleShortVersionString", "CFBundleVersion")),
          "lastExceptionBacktrace": .list(frame), "threads": .list(all(each(.number, "id", "triggered"), each(.text, "name", "queue"), ["frames": .list(frame)])),
          // With the base and the uuid, the offsets above are enough to name any function.
          "usedImages": .list(all(each(.symbol, "name"), each(.code, "uuid", "arch"), each(.number, "base", "size")))])

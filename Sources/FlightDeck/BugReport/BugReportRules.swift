@@ -160,10 +160,13 @@ struct BugReportRules: Sendable {
         return keep("<path>" + (BugReportVocabulary.extensions.contains(ending) ? ".\(ending)" : ""))
     }
     private static let escape = Rule(#"\\{1,16}(?:u([0-9A-Fa-f]{4})|([nrt])|(["'/]))|((?:%[0-9A-Fa-f]{2})+)"#) { groups, _ in
-        if !groups[1].isEmpty { return UInt32(groups[1], radix: 16).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? "?" }
+        if !groups[1].isEmpty { return UInt32(groups[1], radix: 16).flatMap(Unicode.Scalar.init).map { unmarked(String(Character($0))) } ?? "?" }
         if !groups[2].isEmpty { return groups[2] == "t" ? "\t" : "\n" }
-        return groups[3].isEmpty ? groups[4].removingPercentEncoding ?? "?" : groups[3]
+        return groups[3].isEmpty ? groups[4].removingPercentEncoding.map(unmarked) ?? "?" : groups[3]
     }
+    /// A mark written out (`\ue000`) would be taken for one of this file's own, and what it stands around
+    /// for redacted.
+    private static func unmarked(_ decoded: String) -> String { String(String.UnicodeScalarView(decoded.unicodeScalars.filter { !(0xE000...0xF8FF).contains($0.value) })) }
 
     /// JSON in a string writes a newline as `\n` and a slash as `\/`, and a URL a slash as `%2F`. To a
     /// pattern the `n` is a letter before the key that follows, which hid every key at the start of a

@@ -4566,7 +4566,7 @@ at most 15 s; if that was not enough, `report.json` says which hours are incompl
 The bundle holds `report.json` (version, draft, files, what was trimmed or left out),
 `live-state.json`, `swarms.json`, `task-leases.json`, `saved-tabs.json`, `lost-messages.jsonl`,
 `hosts.json`, `crashes.json` and `app-log.jsonl`; with a planning request, `intake.json`,
-`intake-rounds.json`, `intake-seats.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
+`intake-rounds.json`, `intake-runs.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
 request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
 source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure.
 
@@ -4582,6 +4582,9 @@ review found more. So the question is what may go in, not what must come out:
   not give is `id-3f9a2c`, the same for every mention in one report. The list is built into the app by
   a build phase (`scripts/bug-report-vocabulary.py`); `BugReportVocabularyTests` fails when it is not
   the one the sources make. A build without it masks every word.
+- *A title the app quotes* in a warning is its length (`BugReportShape.quoting`), and a reason names the
+  task it waits on by id only (`BugReportSnapshot.reason`). A new sentence built around a title, a note
+  or a request needs the same. An assignee stays when it is one of the app's names for agents.
 - *What an agent or its program printed* (its output, its error output, the detail of a diagnosis) is
   the project's. `BugReportShape.error` keeps the errors that are known beforehand, the exit code and
   the length.

@@ -179,7 +179,8 @@ struct BugReportRedactor: Sendable {
     /// A key is a word like any other, and can be a project's path or its name.
     private func key(_ key: String, isClosed: Bool) -> String {
         let isPlain = key.utf8.count < 64 && key.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || $0 == "_") }
-        guard isPlain, !(isClosed ? closed : prose).hasNames(key, self) else { return isClosed ? line(key, limit: 200) : text(key) }
+        // A login's settings can have the key itself for one: `{"ghp_…": {"user": …}}`.
+        guard isPlain, SecretRedaction.redact(key) == key, !(isClosed ? closed : prose).hasNames(key, self) else { return isClosed ? line(key, limit: 200) : text(key) }
         return isClosed ? vocabulary.filtered(key, isValue: true) : key
     }
 
@@ -215,9 +216,9 @@ struct BugReportRedactor: Sendable {
     // MARK: What the app wrote
 
     /// `raw` with the app's own words, numbers, times and labels, and nothing else.
-    func line(_ raw: String, limit: Int = 4000, isValue: Bool = false, isLate: @escaping @Sendable () -> Bool = { false }) -> String {
+    func line(_ raw: String, limit: Int = 4000, isLate: @escaping @Sendable () -> Bool = { false }) -> String {
         guard !raw.isEmpty else { return raw }
-        let out = lines(raw, limit: limit, isLate).map { closedLine($0, isValue: isValue, isLate) }.joined(separator: "\n")
+        let out = lines(raw, limit: limit, isLate).map { closedLine($0, isLate) }.joined(separator: "\n")
         return raw.count <= limit && out.count <= limit * 2 ? out : BugReportShape.clipped(out, limit)
     }
 
@@ -227,8 +228,17 @@ struct BugReportRedactor: Sendable {
         let source = raw.utf8.count > limit * 4 ? String(raw.prefix(limit * 4)) : raw
         return nested(Self.withoutKeys(Self.plain(source)), isClosed: true, isLate).components(separatedBy: "\n")
     }
-    private func closedLine(_ line: String, isValue: Bool = false, _ isLate: @escaping @Sendable () -> Bool) -> String {
-        closed.apply(line, self, isLate: isLate).map { Self.unmarked(vocabulary.filtered($0, names: names, isValue: isValue)) } ?? ""
+    private func closedLine(_ line: String, _ isLate: @escaping @Sendable () -> Bool) -> String {
+        closed.apply(line, self, isLate: isLate).map { Self.unmarked(vocabulary.filtered($0, names: names)) } ?? ""
+    }
+
+    /// `raw` without what stands in it between “ and ”, where the app quotes a title. To the last ”, as a
+    /// title can have one of its own; and to the end without any, as a title can be cut.
+    func quoting(_ raw: String, isLate: @escaping @Sendable () -> Bool = { false }) -> String {
+        guard let open = raw.firstIndex(of: "\u{201C}") else { return line(raw, isLate: isLate) }
+        let start = raw.index(after: open), end = raw[start...].lastIndex(of: "\u{201D}") ?? raw.endIndex, quoted = String(raw[start..<end])
+        // A file the person edited passes here a second time.
+        return line(String(raw[..<start]), isLate: isLate) + (BugReportShape.isLength(quoted) ? quoted : BugReportShape.length(quoted)) + line(String(raw[end...]), isLate: isLate)
     }
 
     /// The errors in what an agent or its program printed, each a sentence that is known beforehand with
@@ -241,7 +251,7 @@ struct BugReportRedactor: Sendable {
             let line = line.replacingOccurrences(of: BugReportVocabulary.edge, with: "")
             let exits = Self.exit.matches(in: line, range: NSRange(line.startIndex..., in: line)).map { (line as NSString).substring(with: $0.range) }
             for error in vocabulary.errors(in: line) + exits where !found.contains(where: { $0.contains(error) }) {
-                let shown = closedLine(error, isLate).replacingOccurrences(of: #"<(?:word|file|path|number)[^>]*>(?:[\s,;:.()"'-]*<(?:word|file|path|number)[^>]*>)+"#, with: "<words>", options: .regularExpression)
+                let shown = quoting(error, isLate: isLate).replacingOccurrences(of: #"<(?:word|file|path|number)[^>]*>(?:[\s,;:.()"'-]*<(?:word|file|path|number)[^>]*>)+"#, with: "<words>", options: .regularExpression)
                 if !found.contains(shown) { found.append(shown) }
             }
         }
@@ -469,27 +479,80 @@ struct BugReportRedactor: Sendable {
     /// character taken out, `[32m` stood right before the key it had coloured, and no rule knew it for the
     /// start of a word (second review, N1). Each leaves the mark of an edge (`BugReportRules.apply`).
     private static let codes: NSRegularExpression = {
-        let escape = #"(?:[\u001B\u241B]|\\{1,16}(?:u\{?0{0,6}1[bB]\}?|x1[bB]|033|e(?=[\[\]()PX^_]))|%(?:25){0,4}1[bB]|\^\[(?=\[[\d;?]|\]\d))"#
+        let escape = #"(?:[\u001B\u241B]|\\{1,16}(?:u\{?0{0,6}1[bB]\}?|x1[bB]|033|e(?=[\[\]()PX^_]|[78=>DEHMNOZ](?![a-z])))|%(?:25){0,4}1[bB]|\^\[(?=\[[\d;?]|\]\d|[78=>cDEHMNOZ][A-Za-z0-9_/-]{16}))"#
+        let short = #"(?:[\u009B]|\\{1,16}(?:u009[bB]|x9[bB]|233)|%(?:25){0,4}(?:C2%(?:25){0,4})?9[bB])"#
         let end = #"(?:[\u0007\u009C]|\\{1,16}(?:u0007|x07|007|a(?![a-z]))|\#(escape)\\{1,16})"#
         return try! NSRegularExpression(pattern: [
             // A title or a link, with its text: to its end, or to the line's.
             #"(?:\#(escape)[\]PX^_]|[\u009D\u0090\u0098\u009E\u009F])(?:(?!\#(end))[^\n]){0,2000}+(?:\#(end)|(?=\n)|\z|)"#,
-            // A code with its numbers. Without one only these four: any other letter is as likely text.
-            #"(?:\#(escape)\[|[\u009B]|\\{1,16}u009[bB])(?:[0-9:;<=>?]{1,64}[ -/]{0,4}[@-~]|[mKJH])"#,
-            #"\#(escape)([()*+][0-9A-Z])"#, escape, #"[\u009B\u0090\u009D]"#,
+            // A code with its numbers, if it has any, to its letter. The letter stays, between two edges, where
+            // it could be the key's own first: both `ESC[A` and the cut `ESC[` stand before `AKIA…`.
+            #"(?:\#(escape)\[|\#(short))[0-9:;<=>?]{0,64}[ -/]{0,4}(?:[mKJHhl]|([@-~]))"#,
+            // A code of one character, and the choice of an alphabet. They stay for the same reason.
+            #"\#(escape)([()*+][0-9A-Z]|[0-9A-Za-z=>])"#, escape, #"[\u009B\u0090\u009D]"#,
             // One whose escape character something has already taken out.
             #"\[\d{1,3}(?:;\d{1,3}){0,8}m(?!\])"#,
         ].joined(separator: "|"))
     }()
     private static let codeBytes: Set<UInt8> = [0x1B, UInt8(ascii: "\\"), UInt8(ascii: "%"), UInt8(ascii: "["), 0xC2, 0xE2, 0xEE]
 
-    private static func withoutCodes(_ raw: String, keepingMarks: Bool) -> String {
+    /// What can stand between two letters of a key and leave it a key to a reader: a thin space, an accent of
+    /// its own, half of a character, and those and others written out.
+    private static let split: NSRegularExpression = {
+        let mark = #"(?:[\p{M}\p{Cf}\u00A0\u2000-\u200A\u202F\u205F\u3000\uFFFD\uE004]|&(?:#\d{1,6}|#[xX][0-9A-Fa-f]{1,5}|[A-Za-z]{2,20});|\\{1,16}u(?:[dD][89A-Fa-f][0-9A-Fa-f]{2}|20[0-6][0-9A-Fa-f]|00[aA][0dD]|03[0-6][0-9A-Fa-f]|3000|[fF][eE][0fF][0-9A-Fa-f]|[fF]{3}[dD]))"#
+        return try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9_+/=.-])[A-Za-z0-9_+/=.-]{1,400}+(?:\#(mark){1,8}+[A-Za-z0-9_+/=.-]{1,400}+){1,400}+"#)
+    }()
+    private static let marks = try! NSRegularExpression(pattern: #"&#?[A-Za-z0-9]{1,20};|\\{1,16}u[0-9A-Fa-f]{4}|[^A-Za-z0-9_+/=.-]+"#)
+
+    /// `raw` with each key in one piece that something had split, and nothing else changed.
+    private static func withWholeKeys(_ raw: String) -> String {
+        guard raw.utf8.contains(where: { $0 > 0x7F || $0 == UInt8(ascii: "&") || $0 == UInt8(ascii: "\\") }) else { return raw }
+        // Apart from its accent, or `p` with one is a letter no key has.
+        let text = raw.decomposedStringWithCanonicalMapping as NSString
+        var out = "", at = 0
+        for match in split.matches(in: text as String, range: NSRange(location: 0, length: text.length)) {
+            let run = text.substring(with: match.range)
+            guard let whole = joinedKey(in: run) else { continue }
+            out += text.substring(with: NSRange(location: at, length: match.range.location - at)) + whole
+            at = match.range.location + match.range.length
+        }
+        return at == 0 ? raw : out + text.substring(from: at)
+    }
+
+    /// `run` from where a key starts in it without its marks, or nil when none does.
+    private static func joinedKey(in run: String) -> String? {
+        let text = run as NSString, gaps = marks.matches(in: run, range: NSRange(location: 0, length: text.length)).map(\.range)
+        var starts = [0] + gaps.map { $0.location + $0.length }
+        // A word or two can stand before it, joined to it by the same marks; nobody writes forty.
+        starts = Array(starts.prefix(40))
+        for start in starts {
+            let joined = marks.stringByReplacingMatches(in: run, range: NSRange(location: start, length: text.length - start), withTemplate: "")
+            let whole = (joined as NSString).substring(from: start)
+            if SecretRedaction.redact(whole) != whole { return text.substring(to: start) + whole }
+        }
+        return nil
+    }
+
+    /// The end of a code that was cut off with the text before it: `2mghp_…`.
+    private static let half = try! NSRegularExpression(pattern: #"\A(?:\[?[0-9;:?]{0,20}[@-~])(?=\S{12})"#)
+    private static func withEdgeAfterHalf(_ text: String) -> String {
+        guard let first = text.utf8.first, first == UInt8(ascii: "[") || first == UInt8(ascii: ";") || first == UInt8(ascii: "m") || (0x30...0x39).contains(first),
+              let match = half.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else { return text }
+        let head = (text as NSString).substring(with: match.range), rest = (text as NSString).substring(from: match.range.length), key = String(rest.prefix(400))
+        // Only before a key: an id that begins with digits must stay whole.
+        guard let start = SecretRedaction.redact(key).first, start == "[", key.first != "[" else { return text }
+        return head + "\u{E004}" + rest
+    }
+
+    private static func withoutCodes(_ raw: String, keepingMarks: Bool) -> String { withEdgeAfterHalf(withWholeKeys(withoutSequences(raw, keepingMarks: keepingMarks))) }
+
+    private static func withoutSequences(_ raw: String, keepingMarks: Bool) -> String {
         guard raw.utf8.contains(where: codeBytes.contains) else { return raw }
         // The marks are this file's own. The edge may come back in, from a string inside another.
         let text = keepingMarks || !raw.utf8.contains(0xEE) ? raw : String(String.UnicodeScalarView(raw.unicodeScalars.filter { !(0xE000...0xF8FF).contains($0.value) || $0.value == 0xE004 }))
         let range = NSRange(text.startIndex..., in: text)
         guard codes.firstMatch(in: text, range: range) != nil else { return text }
-        return codes.stringByReplacingMatches(in: text, range: range, withTemplate: "\u{E004}$1\u{E004}")
+        return codes.stringByReplacingMatches(in: text, range: range, withTemplate: "\u{E004}$1$2\u{E004}")
     }
 
     private static func unmarked(_ text: String) -> String {

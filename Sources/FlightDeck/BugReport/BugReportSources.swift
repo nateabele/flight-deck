@@ -44,7 +44,7 @@ struct BugReportSources: Sendable {
     }
 
     func rounds() throws -> Item {
-        try json("intake-rounds.json", "How each planning round went: which models ran, what failed, the planning notes with private details replaced, and where the runner is now.", try known("tape.json"))
+        try json("intake-rounds.json", "How each planning round went: which models ran, what failed, the planning notes with the private details Flight Deck recognizes replaced, and where the runner is now.", try known("tape.json"))
     }
 
     func plan() throws -> Item {
@@ -83,13 +83,13 @@ struct BugReportSources: Sendable {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path) else { continue }
             files[name] = ["bytes": attributes[.size] as? Int ?? 0, "modified": (attributes[.modificationDate] as? Date).map(Self.stamp) ?? ""]
         }
-        var out: [String: Any] = ["seats": seats, "files": files]
+        var out: [String: Any] = ["runs": seats, "files": files]
         out["accounts"] = Self.object(folder.appendingPathComponent("accounts.json"), in: folder)
         out["calibration"] = Self.object(folder.appendingPathComponent("calibration.json"), in: folder)
         for (key, name) in [("commands", "commands.jsonl"), ("threadCommands", "threads/commands.jsonl")] {
             out[key] = Self.read(folder.appendingPathComponent(name), in: folder, last: 200_000).map(Self.objects)
         }
-        return try json("intake-seats.json", "Each agent run of the planning request: start, end, exit code and any known error. What it printed is only counted: no code and no conversation.", out)
+        return try json("intake-runs.json", "Each agent run of the planning request: start, end, exit code and any known error. What it printed is only counted: no code and no conversation.", out)
     }
 
     func estimates() throws -> Item {

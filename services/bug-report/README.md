@@ -153,9 +153,12 @@ amounts taken off.
   wrote, the title too, is on quoted lines. Both have control, invisible and text-direction characters
   removed.
 - The app takes out what it recognizes before it sends, and shows the files first. A person's or a
-  company's name that it does not know can remain where people's own words are kept: in the plan, the
-  planning notes, the conversation when the sender turned it on, and the sender's title and
-  description.
+  company's name that it does not know can remain where people's own words are kept, and nowhere else:
+  the sender's title and description (`report.json`, the email and its subject), the contact line (the
+  email), the planning notes (`intake-rounds.json`), the plan (`intake-plan.md`), and the conversation
+  (`transcript.jsonl`) when the sender turned it on. Everything else is the app's own sentences and
+  values; of what agents printed, only errors known beforehand are kept (`intake.json`,
+  `intake-rounds.json`, `intake-runs.json`).
 
 ## Memory and plan
 

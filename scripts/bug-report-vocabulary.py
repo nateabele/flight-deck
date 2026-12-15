@@ -55,7 +55,7 @@ temporarily terminated termination time timed timeout token tokens too transient
 unrecognized unresolved unsafe unsupported updated usage usage user valid value version violation wait waited waiting warning writable write written wrong zero true false yes ok
 millisecond milliseconds minute minutes hour hours day days kilobyte kilobytes megabyte megabytes writes action taken event duration limit version""".split()
 
-TOOLS = """cat chmod chown curl ditto docker env find fish git grep kill launchctl launchd log lsof make mkdir node npm npx perl pgrep pkill python python3 rsync ruby sed sleep ssh sudo swift swiftc
+TOOLS = """cat chmod chown curl ditto docker env find fish git grep kill launchctl launchd log lsof make mkdir node npm npx perl pgrep pkill python python3 rsync sed sleep ssh sudo swift swiftc
 tail tailscale tar tmux tofu unzip xargs xcodebuild xcrun zip zsh bash sh brew cargo rustc abduco fdindex flightdeck claude codex gemini grok opencode agy anthropic openai google xai flight deck hostd
 br bv gh cd cp id ip js kb kib mb mib gb gib md ms io ui url urls vm vms cli api http https tcp udp tls ssl dns ssh json jsonl uuid utf ascii ansi pty tty eof fd mcp sse cpu gpu ram ttl usd utc gmt
 opus sonnet haiku fable mini pro flash lite nano max spark macos darwin linux arm64 x86 x86_64 amd64 aarch64 ios iphone ipad mac macbook
@@ -220,6 +220,8 @@ OPEN = re.compile(r'//|/\*|#*"""|#*"')
 LETTERS = re.compile(r"[A-Za-z][A-Za-z'’]*")
 ERROR = re.compile(r"(?i)error|fail|could not|couldn|cannot|can't|can’t|did not|didn|denied|refus|timed out|too long|not found|no such|invalid|unexpected|expired|exceed|limit|exit|missing|unreadable|unavailable|lost|stopped|rejected")
 RUN = re.compile(r"[A-Za-z0-9_]+(?:[./-][A-Za-z0-9_]+)+")
+# Where a planning request gets the reason it failed. Each sentence there is an error, whatever its words.
+FAILURE = re.compile(r"\bfail\(\s*id\s*,|\.failure\s*=|TurnFailure\(message:|func exportMessage|func describe\(_ error: RunnerStartError|var userMessage")
 FIELD = re.compile(r"\b([A-Za-z][A-Za-z_]{0,30})=")
 COMPOUND = re.compile(r"[a-z0-9][A-Z]|_|[A-Za-z]-[A-Za-z0-9]|[A-Z]{2}[a-z]|[a-z]\d")
 DECLARED = re.compile(r"\b(?:struct|class|enum|actor|protocol|func)\s+([A-Za-z_]\w*)")
@@ -315,6 +317,19 @@ def scan(source):
             bare.append('""')
 
 
+def statement(code, found):
+    """From a match of FAILURE to the end of its call, its function or its line with those that go on from it."""
+    rest = code[found.start():]
+    if found.group().startswith(("func", "var")):
+        return rest[:rest.find("\n    }")]
+    end = rest.find("\n")
+    while "(" in found.group() and (rest[:end].count("(") > rest[:end].count(")")) or re.match(r"\n\s*[?:+]", rest[end:]):
+        end = rest.find("\n", end + 1)
+        if end < 0:
+            return rest
+    return rest[:end]
+
+
 def files(folders_too=False):
     for folder in FOLDERS:
         for where, folders, names in os.walk(os.path.join(ROOT, folder)):
@@ -356,6 +371,10 @@ def vocabulary():
     for path in files():
         with open(path, encoding="utf-8") as file:
             literals, code, bare = scan(file.read())
+        if "/Intake/" in path or path.endswith("ChangeSetValidator.swift"):
+            for found in FAILURE.finditer(code):
+                for literal in scan(statement(code, found))[0]:
+                    template(literal, "e")
         for literal in literals:
             if REGEX.search(literal) or len(literal) > 6000:
                 continue
