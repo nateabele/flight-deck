@@ -1,22 +1,22 @@
 import Foundation
 
-/// What happened to a landing. A result names the merge it is about, so that a late one cannot
-/// count for another merge.
+/// What happened to a landing. A result names what it answers: the merge it is about, or the
+/// `source` and the main commit that were to be merged. One that answers something else, such as a
+/// build from before a Retry, changes nothing.
 public enum LandingEvent: Equatable, Sendable {
     /// `waves`: every closed wave that has not landed.
     case laneQuiet(tip: String, waves: Set<Int>)
     case turn(main: String)
-    /// The merge of the run's `source` with `main`.
-    case built(String, main: String)
-    case conflicted([String])
-    /// Main already has everything on the branch.
-    case nothingToLand
-    case resolved(String)
+    case built(String, from: String, main: String)
+    case conflicted([String], from: String, main: String)
+    /// Main already has everything in `from`.
+    case nothingToLand(from: String, main: String)
+    case resolved(String, from: String, main: String)
     case tested(GateVerdict, of: String)
-    case fixAssigned([String])
+    case fixAssigned([String], of: String)
     case fixesClosed
-    case notOurs
-    case landed
+    case notOurs(of: String)
+    case landed(String)
     case mainMoved(to: String, touchesOurs: Bool)
     /// A file that no agent holds stops the landing. Empty when that is over and only agents are
     /// still in the way, so the run stops asking for you.
@@ -34,6 +34,8 @@ public enum LandingPolicy {
     public static let mostRebuilds = 10
     /// How often one landing may conflict before it halts.
     public static let mostConflicts = 3
+    /// How many rounds of fixes a landing gets before another red test halts it.
+    public static let mostFixRounds = 5
 
     /// The run after `event`. An event that does not fit the stage changes nothing: after an app
     /// restart one can arrive late or twice.
@@ -64,7 +66,25 @@ public enum LandingPolicy {
             r.since = at
         }
 
-        if case .tested(_, let merge) = event, merge != run.merge { return run }
+        /// The branch failed its tests, by what the logs say or for an agent to find out.
+        func red(_ failures: [String]) {
+            r.failures = failures
+            if run.fixRounds < mostFixRounds {
+                go(.triage)
+            } else {
+                go(.halted, reason: "the branch still fails its tests after \(run.fixRounds) fixes")
+            }
+        }
+
+        switch event {
+        case .built(_, let source, let main), .conflicted(_, let source, let main), .nothingToLand(let source, let main),
+             .resolved(_, let source, let main):
+            if source != run.source || main != run.mainTip { return run }
+        case .tested(_, let merge), .fixAssigned(_, let merge), .notOurs(let merge), .landed(let merge):
+            if merge != run.merge { return run }
+        default:
+            break
+        }
         switch (run.stage, event) {
         case (.draining, .laneQuiet(let tip, let waves)):
             r.laneTip = tip
@@ -76,14 +96,14 @@ public enum LandingPolicy {
             r.mainTip = main
             go(.merging)
 
-        case (.merging, .built(let merge, let main)) where main == run.mainTip:
+        case (.merging, .built(let merge, _, _)):
             if run.passed {
                 r.merge = merge
                 go(.waitingForMain)
             } else {
                 test(merge)
             }
-        case (.merging, .conflicted(let paths)):
+        case (.merging, .conflicted(let paths, _, _)):
             r.conflicts = paths
             r.conflictCount += 1
             r.passed = false
@@ -95,9 +115,8 @@ public enum LandingPolicy {
         case (.merging, .nothingToLand):
             go(.landed)
 
-        // Tested even in a rebuild: what an agent wrote here, no test has seen. The run's own `source`
-        // is the answer to an earlier conflict, come late.
-        case (.conflict, .resolved(let merge)) where merge != run.source:
+        // Tested even in a rebuild: what an agent wrote here, no test has seen.
+        case (.conflict, .resolved(let merge, _, _)):
             r.source = merge
             test(merge)
 
@@ -111,30 +130,30 @@ public enum LandingPolicy {
             r.passed = true
             go(.waitingForMain)
         case (.retesting, .tested(.ours(let failures), _)), (.testingMain, .tested(.ours(let failures), _)):
-            r.failures = failures
-            go(.triage)
+            red(failures)
         case (.retesting, .tested(.undecided, _)), (.testingMain, .tested(.undecided, _)):
-            go(.triage)
+            red([])
         case (.retesting, .tested(.mainIsRed(let failures), _)), (.testingMain, .tested(.mainIsRed(let failures), _)):
             r.failures = failures
             go(.waitingForMain)
 
         // With no task to close, `fixing` would never end.
-        case (.triage, .fixAssigned(let tasks)) where !tasks.isEmpty:
+        case (.triage, .fixAssigned(let tasks, _)) where !tasks.isEmpty:
             r.fixes = tasks
+            r.fixRounds += 1
             go(.fixing)
         case (.triage, .notOurs):
             go(.waitingForMain)
         case (.fixing, .fixesClosed):
             startOver()
-        // The way out when a fix will never close, such as a deleted task.
-        case (.fixing, .retry(let open)):
-            r.fixes = run.fixes.filter(open.contains)
-            if r.fixes.isEmpty { startOver() }
+        // Even with fixes open: a person asked for it, and one that was deleted never closes.
+        case (.fixing, .retry):
+            startOver()
+            r.fixRounds = 0
 
         case (.waitingForMain, .landed):
             go(.landed)
-        case (.waitingForMain, .mainMoved(let main, let touchesOurs)):
+        case (.waitingForMain, .mainMoved(let main, let touchesOurs)) where main != run.mainTip:
             if run.passed, !touchesOurs, run.rebuilds < mostRebuilds {
                 r.rebuilds += 1
             } else {
@@ -156,6 +175,7 @@ public enum LandingPolicy {
             r.reason = what.isEmpty ? nil : what
 
         case (.halted, .retry(let open)):
+            r.fixRounds = 0
             let fixes = run.fixes.filter(open.contains)
             if fixes.isEmpty {
                 startOver()
