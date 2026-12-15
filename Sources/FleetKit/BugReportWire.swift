@@ -8,7 +8,7 @@ import Foundation
 //     bugReport.status   {id}                                                                 bugReport {report:{WireBugReport}}
 //
 // **There is no op that sends a report.** `open` makes a draft and a person sends it from the
-// app's own sheet, after seeing its files. A `bugReport.send` would let any agent mail out a
+// app's own sheet, after seeing its files. A `bugReport.send` would let any agent give out a
 // description of someone's projects on its own word.
 
 /// What an agent may ask to have reported. `kind` and `area` are strings, so a value this Mac does

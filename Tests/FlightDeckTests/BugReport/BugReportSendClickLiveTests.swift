@@ -56,6 +56,8 @@ final class BugReportSendClickLiveTests: XCTestCase {
             click(1)
             let failed = await reached { self.model.canTryAgain }
             XCTAssertTrue(failed, "the click reached Send, and Try again is there to be pressed")
+            // Drawn, too: the button takes no click until the window shows it enabled.
+            try await wait(0.3)
             XCTAssertEqual(sender.sent.count, before + 1)
             click(1)
             XCTAssertEqual(model.phase, .collecting, "the first click reached Try again")
