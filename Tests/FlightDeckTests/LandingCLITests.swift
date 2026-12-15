@@ -26,6 +26,10 @@ final class LandingCLITests: XCTestCase {
 
     /// A `flightdeck landing …`, past the fleet snapshot.
     private func run(_ args: String..., json: Bool = false, isTTY: Bool = true) throws -> FakeTransport {
+        try runArgs(args, json: json, isTTY: isTTY)
+    }
+
+    private func runArgs(_ args: [String], json: Bool = false, isTTY: Bool = true) throws -> FakeTransport {
         out = []; err = []; code = nil
         let transport = FakeTransport()
         let runner = CLIRunner(invocation: try CLIArguments.parse(["landing"] + args), transport: transport,
@@ -83,17 +87,64 @@ final class LandingCLITests: XCTestCase {
         XCTAssertThrowsError(try parse("file", "--title", "T", "--body", "x", "--file", "b.md", input: input))
     }
 
+    /// Each bad form is refused as a usage error, and says what is wrong.
     func testBadFormsAreUsageErrors() {
-        XCTAssertThrowsError(try parse())
-        XCTAssertThrowsError(try parse("nonsense"))
-        XCTAssertThrowsError(try parse("log"))
-        XCTAssertThrowsError(try parse("retry"))
-        XCTAssertThrowsError(try parse("blame", "--reason", "r"))
-        XCTAssertThrowsError(try parse("blame", "fd-1"))
-        XCTAssertThrowsError(try parse("file"))
-        XCTAssertThrowsError(try parse("file", "--title", ""))
-        XCTAssertThrowsError(try parse("not-ours"))
-        XCTAssertThrowsError(try parse("status", "--reason", "x"))
+        let bad: [(args: [String], says: String)] = [
+            ([], "missing subcommand"),
+            (["nonsense"], "unknown subcommand"),
+            (["log"], "missing intake"),
+            (["retry"], "missing intake"),
+            (["blame", "--reason", "r"], "missing task"),
+            (["blame", "fd-1"], "missing --reason"),
+            (["file"], "missing --title"),
+            (["file", "--title", ""], "--title"),
+            (["not-ours"], "missing --reason"),
+            (["status", "--reason", "x"], "unknown flag"),
+        ]
+        for form in bad {
+            XCTAssertThrowsError(try CLIArguments.parse(["landing"] + form.args), "\(form.args)") { error in
+                guard let usage = error as? CLIUsageError else { return XCTFail("\(form.args): \(error)") }
+                XCTAssertTrue("\(usage)".contains(form.says) || usage.message.contains(form.says), "\(form.args): \(usage.message)")
+            }
+        }
+    }
+
+    // MARK: text safety
+
+    /// Both kinds of quotes, a newline and a line that starts with "- ".
+    private let awkward = "it's \"bad\"\n- first\nsecond: $HOME `x`"
+
+    func testAwkwardTextArrivesWhole() throws {
+        let words = [awkward, "--no-ff breaks the table", "- starts like a list", "--"]
+        for text in words.dropLast() {
+            XCTAssertEqual(try parse("blame", "fd-1", "--reason", text), .landing(.blame(tasks: ["fd-1"], reason: text, intake: nil)))
+            XCTAssertEqual(try parse("not-ours", "--reason", text), .landing(.notOurs(reason: text, intake: nil)))
+            XCTAssertEqual(try parse("file", "--title", "T", "--body", text), .landing(.file(title: "T", body: text, intake: nil)))
+        }
+        XCTAssertEqual(try parse("file", "--title", "It's \"fine\"", "--body", "b"), .landing(.file(title: "It's \"fine\"", body: "b", intake: nil)))
+        XCTAssertEqual(try parse("file", "--title", "--no-ff, then what", "--body", "b"), .landing(.file(title: "--no-ff, then what", body: "b", intake: nil)))
+    }
+
+    func testAwkwardTextIsSentWhole() throws {
+        XCTAssertEqual(asked(try run("blame", "fd-1", "--reason", awkward))?.text, awkward)
+        XCTAssertEqual(asked(try run("not-ours", "--reason", "--no-ff broke it"))?.text, "--no-ff broke it")
+        let t = try run("file", "--title", "It's \"red\"", "--body", awkward)
+        XCTAssertEqual(asked(t), WireLandingRequest(op: "file", title: "It's \"red\"", text: awkward))
+    }
+
+    func testATitleOfOnlySpaceOrNewlinesIsRefused() {
+        for title in ["", "  ", "\n", " \n\t \n"] {
+            XCTAssertThrowsError(try parse("file", "--title", title), "[\(title)]") { XCTAssertTrue($0 is CLIUsageError) }
+        }
+    }
+
+    func testATitleWithANewlineIsRefused() {
+        for title in ["two\nlines", "trailing\n", "\nleading", "a\r\nb"] {
+            XCTAssertThrowsError(try parse("file", "--title", title), "[\(title)]") { error in
+                XCTAssertTrue(error is CLIUsageError)
+                XCTAssertTrue((error as? CLIUsageError)?.message.contains("one line") == true, "\(error)")
+            }
+        }
     }
 
     func testTheFourHaveTheirOwnHelpPage() throws {
@@ -299,8 +350,71 @@ final class LandingCLITests: XCTestCase {
         XCTAssertEqual(code, 69)
     }
 
-    func testUsageExitsTwo() {
-        XCTAssertThrowsError(try parse("blame", "fd-1")) { XCTAssertTrue($0 is CLIUsageError) }
+    func testUsageExitsTwoFromTheRunnerAndAsksNothing() throws {
+        for args in [["blame", "fd-1", "--reason", "r", "--intake", "Nope"], ["status", "nowhere"], ["resolved", "--intake", "Nope"]] {
+            let t = try runArgs(args)
+            XCTAssertEqual(code, 2, "\(args)")
+            XCTAssertFalse(err.isEmpty, "\(args)")
+            XCTAssertFalse(t.sent.contains { if case .req(_, .landing) = $0 { return true } else { return false } }, "\(args)")
+        }
+    }
+
+    // MARK: an answer this build does not know
+
+    private var everyVerb: [[String]] {
+        [["status"], ["log", "Parser"], ["retry", "Parser"], ["resolved"], ["blame", "fd-1", "--reason", "r"],
+         ["file", "--title", "T"], ["not-ours", "--reason", "r"]]
+    }
+
+    func testAnUnknownStatusIsARefusalForEveryVerb() throws {
+        for args in everyVerb {
+            let t = try runArgs(args)
+            answer(t, WireLandingReply(status: "somethingNewer", landings: [row(landing("queued", "Waiting"))]))
+            XCTAssertEqual(code, 1, "\(args)")
+            XCTAssertTrue(out.isEmpty, "\(args) printed \(out)")
+            XCTAssertFalse(err.joined().isEmpty, "\(args)")
+        }
+    }
+
+    // MARK: a socket that drops after the request
+
+    private func dropAfterTheRequest(_ args: [String]) throws {
+        let t = try runArgs(args)
+        XCTAssertNotNil(asked(t))
+        t.onDisconnect?(nil)
+    }
+
+    func testADropDuringAReadExits69() throws {
+        for args in [["status"], ["log", "Parser"]] {
+            try dropAfterTheRequest(args)
+            XCTAssertEqual(code, 69, "\(args)")
+            XCTAssertEqual(err, ["Flight Deck closed the connection. Try again."], "\(args)")
+        }
+    }
+
+    func testADropDuringAChangeSaysItMayHaveHappened() throws {
+        for args in [["retry", "Parser"], ["resolved"], ["blame", "fd-1", "--reason", "r"], ["file", "--title", "T"], ["not-ours", "--reason", "r"]] {
+            try dropAfterTheRequest(args)
+            XCTAssertEqual(code, 1, "\(args)")
+            XCTAssertEqual(err, ["Flight Deck closed the connection before it answered, so this may or may not have happened. Run `flightdeck landing status` to see."], "\(args)")
+        }
+    }
+
+    func testADropAfterTheAnswerChangesNothing() throws {
+        let t = try run("retry", "Parser")
+        answer(t, WireLandingReply(status: "ok", text: "Landing again."))
+        t.onDisconnect?(nil)
+        XCTAssertEqual(code, 0)
+        XCTAssertTrue(err.isEmpty)
+    }
+
+    func testARefusalAsksForJSONToo() throws {
+        let reply = WireLandingReply(status: "refused", text: "Nothing has stopped.")
+        let t = try run("retry", "Parser", json: true)
+        answer(t, reply)
+        XCTAssertEqual(code, 1)
+        XCTAssertEqual(out, [CLIOutput.json(reply)])
+        XCTAssertEqual(err, ["Nothing has stopped."])
     }
 
     // MARK: words

@@ -84,6 +84,8 @@ final class CLIRunner {
     private var intakeEditRunner: IntakeEditRunner?
     /// The lock verb in flight, which `lock wait` keeps alive across polls and an app restart.
     private var lockRunner: LockCommandRunner?
+    /// The landing verb in flight, which says what a dropped socket means for it.
+    private var landingRunner: LandingCommandRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -243,6 +245,7 @@ final class CLIRunner {
             guard delegateRunner.disconnected() else { return fail("disconnected") }
             return
         }
+        if case .landing = invocation.command, landingRunner?.disconnected() == true { return }
         switch invocation.command {
         case .tail, .wait, .lock(.wait):
             lockRunner?.disconnected()
@@ -458,13 +461,14 @@ final class CLIRunner {
             lockRunner = runner
             runner.start()
         case .landing(let command):
-            LandingCommandRunner(
+            let runner = LandingCommandRunner(
                 command: command, wantsJSON: wantsJSON, askedJSON: askedForJSON,
                 hooks: LandingRunnerHooks(
                     send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
                     out: out, err: err, fail: { self.fail($0, $1) }, finish: { self.finish($0) },
-                    resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) })
-            ).start()
+                    resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) }))
+            landingRunner = runner
+            runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
             // builds its own runner, for `account pick`/`switch`, once it knows the tab).

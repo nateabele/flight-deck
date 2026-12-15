@@ -65,7 +65,9 @@ enum LandingArguments {
                 default: throw CLIArguments.Cursor.unknownFlag(flag, in: verb)
                 }
             }
-            guard let title, !title.trimmingCharacters(in: .whitespaces).isEmpty else { throw CLIUsageError("\(verb): missing --title TEXT") }
+            guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CLIUsageError("\(verb): missing --title TEXT") }
+            // A title is one line: it heads a task, and a newline would start its description.
+            guard !title.contains(where: \.isNewline) else { throw CLIUsageError("\(verb): --title is one line; put the rest in --body") }
             let text = body == nil && file == nil ? nil : try input.resolve(inline: body, file: file, verb: verb)
             return .landing(.file(title: title, body: text, intake: intake))
         case "not-ours":
@@ -153,6 +155,10 @@ final class LandingCommandRunner {
     private let askedJSON: Bool
     private let hooks: LandingRunnerHooks
     private let now: () -> Date
+    /// A request is out and its answer has not come.
+    private var awaiting = false
+    /// What the request does: a read changes nothing, so a lost answer is only worth trying again.
+    private var changes = false
 
     init(command: LandingCommand, wantsJSON: Bool, askedJSON: Bool, hooks: LandingRunnerHooks, now: @escaping () -> Date = Date.init) {
         self.command = command
@@ -160,6 +166,20 @@ final class LandingCommandRunner {
         self.askedJSON = askedJSON
         self.hooks = hooks
         self.now = now
+    }
+
+    /// The socket dropped. True when this runner has ended the command because of it.
+    func disconnected() -> Bool {
+        guard awaiting else { return false }
+        awaiting = false
+        if changes {
+            hooks.err("Flight Deck closed the connection before it answered, so this may or may not have happened. Run `flightdeck landing status` to see.")
+            hooks.finish(1)
+        } else {
+            hooks.err("Flight Deck closed the connection. Try again.")
+            hooks.finish(69)
+        }
+        return true
     }
 
     func start() {
@@ -172,7 +192,8 @@ final class LandingCommandRunner {
                 project = id.uuidString
             }
             ask(WireLandingRequest(op: Op.status, project: project)) { [self] reply in
-                guard reply.status != LandingStatus.refused else { return refuse(reply) }
+                // Only what this build knows is shown: a newer app's status is a refusal, as for the other verbs.
+                guard reply.status == LandingStatus.ok || reply.status == LandingStatus.none else { return refuse(reply) }
                 if wantsJSON { hooks.out(CLIOutput.json(reply)) }
                 else if reply.landings.isEmpty { hooks.out(Self.said(reply, "No intake has a branch of its own.")) }
                 else { hooks.out(LandingOutput.table(reply.landings, now: now())) }
@@ -232,7 +253,10 @@ final class LandingCommandRunner {
 
     private func ask(_ request: WireLandingRequest, _ answered: @escaping (WireLandingReply) -> Void) {
         let cid = hooks.send(.landing(request))
+        awaiting = true
+        changes = !WireLandingRequest.Op.readOps.contains(request.op)
         hooks.expect(cid) { [self] frame in
+            awaiting = false
             switch frame {
             case .landing(_, let reply): answered(reply)
             case .err(_, let code, _) where LandingErrors.noLandings.contains(code):

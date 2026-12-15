@@ -1191,6 +1191,10 @@ public enum CLIHelp {
                     blame: the failure comes from these tasks, which go back to their agents with your reason.
                     file: the failure is not from this branch's tasks; open a new task with this title and body.
                     not-ours: the failure was on main already, for the reason you give; the landing goes on.
+
+                    A text of - alone is read from stdin, so a long reason or body can be piped in; any other \
+                    text, one that starts with - or -- too, is taken as it is. --title is always one line of \
+                    its own words and is never read from stdin.
                     """,
                     arguments: [("TASK", "a task id, as the task list shows it")],
                     options: [("--reason TEXT", "why; - reads stdin"),
