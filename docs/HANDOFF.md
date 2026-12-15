@@ -1,6 +1,6 @@
 # Flight Deck — Session Handoff
 
-> **Guided mode foundation (Plan 1 of 6, 2026-12-15) — built on `feat/guided-mode`, not merged.**
+> **Guided mode foundation (Plan 1 of 6, 2026-12-15) — built on `feat/guided-final`, not merged.**
 > A project can be put in guided mode (first-run "Do you write code?", Settings → Agents, per-project
 > override). Its tabs then get the guide pack, the guided environment and `fd-guide`, whatever agent
 > they run; each agent runs without permission dialogs where it can; and once the direction brief is

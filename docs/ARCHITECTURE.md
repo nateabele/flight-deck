@@ -676,24 +676,36 @@ the rails come in later plans, so nothing here raises a Need yet.
 **The switch.** `GuideMode` (`developer`, `guided`, `guidedExplain`) is `Preferences.guide`, answered by
 the first-run sheet ("Do you write code?": Yes, A little, No) and changed in Settings → Agents.
 `ProjectSettings.guided` overrides it per project (Settings → Projects), where an explicit Off keeps the
-record. `PreferencesStore.isGuided(project:)` and `explainsMore(project:)` are the only readers. The sheet
-is offered only when the app starts with no `sessions.json` and nothing answered
-(`FirstRun.shouldOffer`), so an upgrading user is never asked, and never under XCTest, where a modal
-sheet would break every live test. A tab's environment is fixed when its shell starts, so switching a
-project reaches a running tab only when its shell is started again; `GuideGate` reads the current
-preference, so it follows the switch at once.
+record. `PreferencesStore.isGuided(project:)` and `explainsMore(project:)` are the only readers.
+
+*The first run.* The sheet is offered when the app starts with no `sessions.json` and nothing answered
+(`FirstRun.shouldPresent`), so an upgrading user is never asked. A mode chosen in Settings is an answer.
+Once on screen the question is noted as pending, and a launch after a crash asks it again, since by then
+the first tab is in `sessions.json`. It is never offered under XCTest or with `-FlightDeckStateDir`, where a
+modal sheet would cover the terminal a test drives; `-FlightDeckOfferFirstRun YES` asks it there all the
+same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares.
+The first tab is already open behind the sheet, launched as a developer's. "No" and "A little" open a
+guided one beside it and close the first if nothing was done in it (`SessionStore.guideFirstTab`).
+
+*Switching later.* A tab's environment is fixed when its shell starts, so a project switched on reaches a
+running tab only when its shell starts again. Switched off, it reaches the tab's hooks at once: the app
+writes a marker file for the project in `<state directory>/guide-off/` (`GuideOffMarker`, named by a digest
+of the path), every guided tab was told where its own would be (`FD_GUIDE_OFF`), and `fd-guide` and the
+orientation hooks take a marker for "not guided". Switching on removes it. No marker means "as launched".
+`GuideGate` reads the current preference, so it follows the switch both ways.
 
 **GuideKit** is the rules, in a Swift 6 package of Foundation and CryptoKit only, so a hook starts fast
 and the package tests without the app (`scripts/test-guidekit.sh`, run first by `test-logic.sh`):
 
 | Type | What it decides |
 |---|---|
-| `GuideProject`, `GuideContext` | the nearest `.guide/` at or above a folder; whether a tab is guided, explains more, or is a worker, from its environment (only the exact values count) |
+| `GuideProject`, `GuideContext` | the nearest `.guide/` from a folder up to the tab's project and no higher; whether a tab is guided, explains more, or is a worker, from its environment (only the exact values count) |
+| `GuideOffMarker` | whether guided mode was switched off since the tab was launched |
 | `Brief` | the brief's state from two files, below |
-| `DecisionLog` | the append-only log |
-| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer (tail 400 characters) or a question, in that order, with the reason to give the agent |
+| `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
+| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so |
 | `ShellWords`, `CommandPolicy` | a command split into simple commands and judged by each one's own words; see "The gate" |
-| `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out |
+| `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out. It checks the environment first (a developer's tab costs no disk read), then the off marker, then the brief |
 | `HooksManifest` | the agent-neutral hook list (`hooks.manifest.json`) rendered as claude's `hooks.json`; a test pins the two together |
 | `FDGuideArguments` | the `fd-guide` command line |
 
@@ -704,15 +716,18 @@ project or no brief, 1 anything else. A hook never fails closed on its own error
 
 | Command | For |
 |---|---|
-| `brief status` | `{guided, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` |
+| `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists |
 | `brief show` · `brief confirm --via plan-approval\|card` | the brief; recording the person's approval |
 | `brief request-confirm` | raises the confirm card (below), for an agent with no plan approval |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
 | `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
 
-**The project's files** are in `.guide/`, found by walking up from the agent's folder:
-`direction.md` (the brief, committed), `direction.confirmed.json` and `decisions.md`. A confirmation
+**The project's files** are in `.guide/`, found by walking up from the agent's folder to the tab's project
+folder (`FD_GUIDE_ROOT`) and never above it: without that end, a brief in the home folder governed every
+project below. A git worktree outside the project uses its own `.guide/`, or the project's if it has none;
+any other folder outside is ignored, and the project's answers. `GuideGate` looks the same way, from the
+tab's transcript directory. The files are `direction.md` (the brief, committed), `direction.confirmed.json` and `decisions.md`. A confirmation
 holds the SHA-256 of the brief's exact bytes, whole-second time and `via`, so the brief is `confirmed`
 only while its bytes are the ones confirmed: any edit makes it `stale` until reconfirmed (an amendment),
 and a brief never confirmed, or with an unreadable confirmation file, is `draft`. Both leave the gates
@@ -720,7 +735,9 @@ open: a gate acts only on `confirmed`. A decision is `## <ISO time> — <what>` 
 and `To change` lines; newlines in a field fold to spaces, so no field can forge a heading, and a log
 that cannot be read makes the append throw rather than be overwritten.
 
-**The brief confirm card.** claude confirms through its own plan approval, and `guide-start` then runs
+**The brief confirm card.** *(Not in this branch yet: `flightdeck guide confirm-brief`, the sheet and the
+fallback for a missing `FLIGHTDECK_CLI` come with Task 15. Until then `request-confirm` confirms nothing.)*
+claude confirms through its own plan approval, and `guide-start` then runs
 `fd-guide brief confirm --via plan-approval`. An agent with no plan approval runs
 `fd-guide brief request-confirm`, which runs `flightdeck guide confirm-brief --project P --wait`. The app
 queues the request, one at a time (`BriefConfirmQueue`), and `BriefConfirmSheet` shows the brief with
@@ -735,15 +752,23 @@ tab is byte-identical to before):
 
 | Variable | Value |
 |---|---|
-| `FD_GUIDED` | `1` |
-| `FD_GUIDE_EXPLAIN` | `more` for "A little", else `normal` |
-| `FD_GUIDE_ROLE` | `worker` or `guide` |
+| `FD_GUIDED` | `1`. The pack's hooks, agy's start script and `fd-guide` do nothing guided without it |
+| `FD_GUIDE_ROLE` | `worker` or `guide`: which orientation, and whether the hooks gate |
+| `FD_GUIDE_ROOT` | the project's folder, where the search for `.guide/` ends |
+| `FD_GUIDE_OFF` | the project's off marker, whether or not it exists |
+| `FD_GUIDE_EXPLAIN` | `more` for "A little", else `normal`; `brief status` passes it on to the skills |
 | `FLIGHTDECK_GUIDE_BIN` | the bundled `fd-guide`, when it can run |
+
+One value is sent outside a guided project: `FD_GUIDED=0` (`GuideLaunch.standDown`), in the thread config of
+an ordinary codex thread on an account whose home already holds the guide skills. A bare `codex` typed in a
+guided tab starts the account's shared daemon with that tab's environment, and every thread's commands
+would then read `FD_GUIDED=1`. A developer whose account never ran a guided tab is sent nothing.
 
 The tab's shim directory also links `fd-guide` (`GuideLaunch.tools`), and since a rebuild removes every
 link it is not told about, `DelegationBootstrap` keeps each tab's extra tools and passes them again on
 every `.flightdeck/` change. A relaunched app drops the `FD_GUIDE` prefix from what it inherits
-(`LaunchEnvironment`), or a developer's tab opened from a guided one would be guided. **The worker
+(`LaunchEnvironment`; `FD_GUIDED` alone is enough to mark the launch as an agent's), or a developer's tab
+opened from a guided one would be guided. **The worker
 marker** is `Session.isSwarmWorker`: the tab was opened by the swarm's spawner (`swarmAgent`, saved in
 `sessions.json`), or carries an intake stamp. A worker keeps the command policy and the rails but loses
 both gates, because nobody is there to answer it and its `BLOCKED:` line is how the swarm hears it is
@@ -752,7 +777,8 @@ resumed from search opens as a person's tab.
 
 **The guide pack** (`Resources/GuidePlugin/`) is shaped like a claude plugin named `fd`:
 `skills/guide-start` (the intake conversation, the brief, and amendments) and `skills/guide-explain`
-(read-only explanations from the decision log), `context/guided-start.md` (the orientation),
+(read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
+`guided-worker.md` (a swarm worker's: decide, log, `BLOCKED:`, interview nobody),
 `hooks/hooks.json`, `hooks.manifest.json` and `bin/fd-guide-hook`. Every skill's first step is
 `fd-guide brief status`, and it stops unless that says the project is guided, because grok, agy and codex
 keep the skills in the account's home, where other projects see them. `fd-guide-hook` exits first unless
@@ -760,9 +786,11 @@ keep the skills in the account's home, where other projects see them. `fd-guide-
 runs claude from a copy under Application Support (`materializedDirectory`), because claude writes
 declarations into any plugin directory and a write into the signed bundle would break its signature; a
 failed copy falls back to the bundle, since a guided tab with no gate hooks is worse than a broken
-signature.
+signature. An app update refreshes the copy at startup (`refreshAtStartup`), and a guided claude tab still
+running from before reloads its plugins when it is next activated (`PluginReload`).
 
-How each agent receives the pack. Tabs of grok and agy are their own processes and see the tab's
+How each agent receives the pack. After the orientation, every agent but claude, and no worker, is also told
+where each skill's file is, for a home whose copy the person deleted (`GuideLaunch.skillFiles`). Tabs of grok and agy are their own processes and see the tab's
 variables. Codex and OpenCode run a session's commands in a shared server, so they are sent theirs:
 
 | Agent | Skills | Orientation | Variables |
@@ -771,7 +799,7 @@ variables. Codex and OpenCode run a session's commands in a shared server, so th
 | codex | `CodexBundledSkill.guideSet` copied into the account's codex home when a guided tab starts, then one `skills/list` with `forceReload` | a second item in the same `thread/inject_items` after the normal orientation (`CodexAdapter.guideOrientation`) | `shell_environment_policy.set` in the `config` of `thread/start` and `thread/resume` |
 | grok | copied into `$GROK_HOME` (`SessionStore.copyGuideSkills`) | a second file in `--rules "$(cat …)"` (`GrokAdapter.guideFile`) | the tab's |
 | agy | copied into `~/.gemini/config` | a second rendering in the orientation plugin, which `session-start.sh` prints only under `FD_GUIDED=1` | the tab's |
-| OpenCode | `skills.paths` on a server spawned with a guided tab on the account (`OpenCodeServing.guidePack`) | one message per new session with `noReply`, which starts no turn (`OpenCodeAdapter.prepare`) | the command itself: `FD_GUIDED=1 FD_GUIDE_EXPLAIN=… FD_GUIDE_ROLE=… '<path>/fd-guide' brief status`, written out in the message |
+| OpenCode | `skills.paths` on a server spawned with a guided tab on the account (`OpenCodeServing.guidePack`) | one message per new session with `noReply`, which starts no turn (`OpenCodeAdapter.prepare`) | the command itself: `FD_GUIDED=1 FD_GUIDE_EXPLAIN=… FD_GUIDE_OFF=… FD_GUIDE_ROLE=… FD_GUIDE_ROOT=… '<path>/fd-guide' brief status`, written out in the message |
 
 Codex: the skills are copied once per account per run, not with `launchSet`, so an account that never
 runs a guided tab never lists them; a restore installs once per account and names every guided folder in
@@ -779,7 +807,9 @@ one `skills/list`. The variables were probed on codex-cli 0.177.4 with `thread/s
 merges with the user's own `set`, ours winning on a name, but a user's `include_only` that does not list
 them drops them. `PATH` is not sent, so the orientation and `guide-start` say to run
 `"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found. A thread older than its project's guided switch
-gets no orientation, the rule the normal orientation has. Grok and agy: a new tab waits for the copy; a
+gets no orientation, the rule the normal orientation has. Whether an account's home holds the skills, for
+`FD_GUIDED=0` above, is looked up off the main actor at a tab's create, move or restore, and only a yes is
+remembered (`SessionStore.settleGuideSkills`). Grok and agy: a new tab waits for the copy; a
 restored one launches at once, so its copy races the agent's start. OpenCode: the message also names each
 guide skill's file, for a server that does not list them, and repeats the session's model and agent,
 which OpenCode would otherwise resolve again and write back to the session. A resumed session already
@@ -813,10 +843,17 @@ obeyed and that the stop payload carries the final text and an "already continui
 | agy, OpenCode | none: agy is unproven and OpenCode has no command hooks (FOLLOWUPS) | none |
 
 Codex runs a hook in the app-server, so the guided variables are written into the command, behind a
-test that the binary still exists. A worker's thread gets none of these hooks, and `FD_GUIDE_EXPLAIN` is
-left out on purpose: codex keeps one trusted hash per hook position (its event and place in the list) for
-every thread on the account, so two projects differing in it would undo each other's trust. For the same
-reason `ask-gate` is always the second `PreToolUse` group: the first is Flight Control's pre-edit hook, or
+test that the binary still exists. Codex keeps one trusted hash per hook position (its event and place in
+the list) for every thread on the account, so a command that differed between two projects would have them
+undo each other's trust. Nothing in it names a project:
+
+- `FD_GUIDE_ROOT=.` is read as the thread's folder, from the hook's payload. So a thread started in a
+  subfolder of its project has no native gate, only Flight Deck's.
+- `FD_GUIDE_OFF` is the folder of every project's marker, and the hook looks for the thread's own folder's,
+  and in a git worktree for that of the checkout it was made from.
+- `FD_GUIDE_EXPLAIN` is left out; the hooks do not read it.
+
+A worker's thread gets none of these hooks. For the same reason of trust `ask-gate` is always the second `PreToolUse` group: the first is Flight Control's pre-edit hook, or
 empty (`CodexAdapter.hooksTable`). Every grok on the account loads grok's file, and `fd-guide-hook` exits before doing
 anything without `FD_GUIDED=1`. A digest beside it (`hooks/.flightdeck-guide.managed`) keeps a file the
 user edited or deleted as they left it. Neither is installed by a Debug build.
@@ -844,7 +881,9 @@ read transcripts. It acts on a person's guided tab only while the brief is `conf
   Three denials for one message of theirs, and the dialog is theirs. The notification for a dialog the
   gate is about to answer is held a moment and posted if the tab is still waiting.
 
-**The approval policy.** It is an allow-list. It denies what a deny rule matches, with the reason and the
+**The approval policy.** *(Not true of this branch yet. As merged, a call in `KnownTool` is approved unless a
+deny rule matches its command or path; the allow-list below comes with the gate's next round, and guided
+grok, agy and OpenCode tabs must not ship before it.)* It is an allow-list. It denies what a deny rule matches, with the reason and the
 safe way; it approves only recognised ordinary development work inside the project; and it leaves
 everything else to the person, among them any command it cannot read in full. The deny rules and the
 recognised commands are `CommandPolicy` (GuideKit); `KnownTool` holds the exact shapes of grok's, agy's and

@@ -49,15 +49,42 @@ below it belong to it: the hooks that could not be installed, and what is left f
   variables and, for codex, the hooks. The same goes for a thread that already existed when its project
   became guided (the normal orientation has that rule too), and for a codex tab moved into a guided
   project, which gets its skills only at the next create, restore or account move.
+- **`FD_GUIDED=0` does not reach every ordinary codex thread.** An account that holds the guide skills
+  sends it to the threads Flight Deck starts or resumes (ARCHITECTURE.md). A thread the codex TUI starts
+  itself does not get it, nor does one already loaded when the account's first guided tab installs the
+  skills, nor one with a turn in flight during a restore, until Flight Deck next loads it. On a daemon that
+  a guided tab's shell started, a guide skill could act in such a thread. Read from the code, not tried.
+  An `include_only` in the user's codex config that leaves out `FD_GUIDED` should drop it too (not probed).
+  A home that does not answer in 2 seconds counts as holding no skills for that tab; the next tab asks again.
+- **An `opencode serve` on Flight Deck's recorded port would be joined.** The password is in an OpenCode tab's
+  shell, so a person who started one there by hand, after Flight Deck's own server had died, would hand its
+  environment to every session. Not guarded against.
 - **codex's variables can be dropped by the user's own config.** A `shell_environment_policy.include_only`
-  that does not list `FD_GUIDED`, `FD_GUIDE_EXPLAIN`, `FD_GUIDE_ROLE` and `FLIGHTDECK_GUIDE_BIN` removes
-  them on the shared daemon, and `guide-start` then stops at its first step. An approval, sandbox or
+  that does not list the `FD_GUIDE*` variables and `FLIGHTDECK_GUIDE_BIN` removes them on the shared daemon, and `guide-start` then stops at its first step. An approval, sandbox or
   reviewer set only in the user's `config.toml` is overridden in a guided project. A thread already
   loaded in the daemon keeps the config it was loaded with, so its hooks arrive at its next load.
-- **A running tab does not follow the switch.** Its environment is fixed when its shell starts, so
-  turning guided mode on or off reaches it only at the next shell start. On a reattach the shim
-  directory follows the current setting, so a shell that started guided in a project since switched
-  to developer loses its bare `fd-guide`; its hooks keep `FLIGHTDECK_GUIDE_BIN`.
+- **A running tab follows the switch halfway.** Switched on, it is guided only from its next shell start.
+  Switched off, its gates and skills stand down at once, but it keeps its `auto` permission mode, its guide
+  pack and the orientation it has already read until it is reopened. On a reattach the shim directory follows
+  the current setting, so a shell that started guided loses its bare `fd-guide`; its hooks keep
+  `FLIGHTDECK_GUIDE_BIN`. A tab moved to another project keeps reading the marker, and the folder, of the
+  project it was launched in.
+- **A codex thread in a subfolder of its project has no native gate.** Its hook command may not name the
+  project (codex trusts one command for all), so the hook looks only in the thread's own folder. Flight
+  Deck's gate still covers it. The off marker is looked up the same way, and for a git worktree also under
+  the checkout it was made from, so a worktree that is guided by its own setting loses its native gate when
+  that checkout is switched off.
+- **The first guided tab's small seams.** The tab that replaces the untouched first one is called "session 2".
+  A shell still running its startup files when the question is answered counts as in use, and the person
+  gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
+  argument moves the sessions, not the preferences.
+- **One reload after the first update that has it.** The guide pack's fingerprint is first recorded by the
+  release that brings `refreshAtStartup`, so guided claude tabs adopted by it may reload once for nothing.
+- **A guided project below the top of its repository commits nothing.** `guide-start` commits `.guide/` only
+  when the project's folder itself holds `.git`. Running `git` elsewhere opens the install dialog on a Mac
+  without the developer tools.
+- **agy's plugin names the app bundle's pack until a guided tab has made the owned copy.** A path inside the
+  bundle does not survive the app being moved.
 - **A restored grok or agy tab races the copy.** A restore launches at once, while the skills (and
   grok's hook file) are still being written, so the first restore after a project becomes guided can
   miss them until the next start. grok's `hooks/flightdeck-guide.json` also shows in `/hooks` in every
@@ -81,20 +108,11 @@ below it belong to it: the hooks that could not be installed, and what is left f
 
 **Small things the reviews deferred**
 
-- `DecisionLog.append` reads, then writes: two processes appending at once can drop an entry (`O_APPEND`
-  or a lock). `TurnJudge` does not strip an unterminated code fence, and no test pins its check order.
-- `HookRunner` locates the project twice and walks the filesystem before it checks the tab is guided,
-  which every hook start pays for; `fd-guide --project` is parsed and ignored for `hook`; and
-  `request-confirm` relays a signal death as an exit status.
-- `GuideMode` decodes strictly, so a future case that reached this build would reset every preference;
-  decode it tolerantly when a case is added. The Projects picker does not explain "guided", and neither
-  picker has been looked at on screen.
-- A user whose `sessions.json` is empty or corrupt sees the first-run sheet once, and clears itself.
-  The sheet's binding is untested, and `FirstRun.suppressedUnderTest` is an XCTest check in
-  production code.
+- `fd-guide --project` is parsed and ignored for `hook`, and `request-confirm` relays a signal death as an
+  exit status.
+- Neither guided picker has been looked at on screen. A user whose `sessions.json` is empty or corrupt sees
+  the first-run sheet once. `FirstRun.suppressedUnderTest` is an XCTest check in production code.
 - `SessionStore.options(for:project:)` materializes the guide pack on every call of a guided tab.
-- `scripts/adapterprobe/capabilities.py`'s docstring does not name the hook rows as an exception to its
-  own rule.
 
 ### Guide hooks that could not be installed in the agent (2026-12-15)
 
@@ -967,7 +985,12 @@ Known limits, not fixed here:
 - **No removal.** Nothing deletes `$GROK_HOME/hooks/flightdeck.json`, `commands/switch-account.md` or
   the codex trust entry when the app is uninstalled. The hook script ignores a prompt outside a
   Flight Deck tab, so a leftover is inert; a user who wants it gone deletes the two grok files and
-  the `hooks.state` table.
+  the `hooks.state` table. Guided mode leaves more, on each account that has run a guided tab: the skill
+  folders `flightdeck-guide-start` and `flightdeck-guide-explain` with their digest sidecars (in the codex and
+  grok homes' `skills/` and in `~/.gemini/config/skills/`), grok's `hooks/flightdeck-guide.json` with its digest
+  `hooks/.flightdeck-guide.managed`, and codex's two trust entries for `ask-gate` and `stop-gate`. Those hooks
+  do nothing without `FD_GUIDED=1`, or once the app is gone, but the skills stay listed in every project on
+  the account.
 - **A codex without the shared daemon** (older than 0.163.0) gets no hook, only the skill: its TUI
   runs its own app-server, where the hook would need a `-c` flag and a trust of its own.
 - **A CLI too old for the verb** exits 2 on the usage error, which both agents read as a block. The
