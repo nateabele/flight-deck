@@ -202,12 +202,23 @@ final class GuideGateWiringTests: XCTestCase {
 
     func testTheBriefIsFoundFromASubfolder() {
         let f = standUp()
-        let nested = f.store.newSession(in: project.appendingPathComponent("src")).id
+        let nested = f.store.newSession(in: project, transcriptDirectory: project.appendingPathComponent("src").path).id
         for tab in [f.tab, nested] {
             XCTAssertEqual(f.seams.projectRoot(of: tab)?.resolvingSymlinksInPath().path, project.resolvingSymlinksInPath().path)
         }
         let outside = f.store.newSession(in: root.appendingPathComponent("transcripts")).id
         XCTAssertNil(f.seams.projectRoot(of: outside))
+    }
+
+    /// The hooks stop at the project's folder, and so must this gate: a confirmed brief in the home
+    /// folder would otherwise have it refuse every project below that folder its first questions.
+    func testABriefAboveTheTabsProjectIsNotItsBrief() {
+        let f = standUp(), inner = project.appendingPathComponent("src")
+        let tab = f.store.newSession(in: inner).id
+        XCTAssertTrue(f.seams.isGuidedTab(tab))
+        XCTAssertNil(f.seams.projectRoot(of: tab))
+        let stepped = f.store.newSession(in: inner, transcriptDirectory: project.path).id
+        XCTAssertNil(f.seams.projectRoot(of: stepped), "an agent that works above its project")
     }
 
     // MARK: Dialogs

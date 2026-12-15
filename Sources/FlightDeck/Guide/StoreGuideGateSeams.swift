@@ -32,11 +32,12 @@ final class StoreGuideGateSeams: GuideGateSeams {
     }
 
     /// From where the agent works first, as the guide hooks do, so a worktree with its own brief is
-    /// held to that one. A worktree outside the project with none falls back to the project's.
+    /// held to that one. A worktree outside the project with none falls back to the project's. Never
+    /// above the project, where a brief is some other project's.
     func projectRoot(of id: UUID) -> URL? {
         guard let session = store?.session(for: id) else { return nil }
-        return [session.transcriptDirectory, session.workingDirectory].lazy
-            .compactMap { GuideProject.locate(from: URL(fileURLWithPath: $0, isDirectory: true)) }.first?.root
+        return GuideProject.locate(from: URL(fileURLWithPath: session.transcriptDirectory, isDirectory: true),
+                                   ceiling: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))?.root
     }
 
     func agent(of id: UUID) -> AgentID? { store?.agent(of: id) }
