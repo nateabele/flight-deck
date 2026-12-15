@@ -378,7 +378,8 @@ knobs (`FD_TEST_FILTER=ClassA,ClassB/testX`, `FD_SKIP_BUILD=1`, `FD_TEST_SHARDS`
 `FD_SKIP_MENUBAR`), the same `** SHARDED UNIT RUN PASSED/FAILED **` summary and the remote run's
 exit status. `FD_TEST_LOCAL=1` is the local path (it opens windows on this screen; the remote copy
 runs with it set, which is what stops the hand-off recursing). An unreachable host fails; it never
-falls back to this Mac.
+falls back to this Mac. The hand-off also sets `FD_LIVE_WINDOWS=1`; a class that must never open its
+window here, such as `BugReportSendClickLiveTests`, skips without it.
 
 | What it does | Why |
 |---|---|
