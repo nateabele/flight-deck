@@ -23,7 +23,12 @@ struct ProjectBounds: Sendable {
     // MARK: Paths
 
     func permits(_ path: String, from cwd: String, writing: Bool) -> Bool {
-        guard let place = place(path, from: cwd), !Self.isPrivate(typedNames(path), writing: writing) else { return false }
+        guard let place = place(path, from: cwd) else { return false }
+        // The brief, and nothing else in `.guide/`. An edit only makes it stale, and then a person has to
+        // confirm it again. Both ends, so that no link stands in for it.
+        let brief = "\(root)/.guide/direction.md"
+        if writing, place.entry == brief, place.target == brief { return true }
+        guard !Self.isPrivate(typedNames(path), writing: writing) else { return false }
         // A link to the project itself is as good as its target.
         return (place.target == root ? [root] : [place.entry, place.target]).allSatisfy { spot in
             if !writing, readable.contains(where: { Self.holds($0, spot) }) { return true }

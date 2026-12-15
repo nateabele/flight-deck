@@ -629,7 +629,7 @@ final class GuideGateTests: XCTestCase {
             (.grok, "write", ["file_path": "AGENTS.md", "content": "x"]), (.grok, "write", ["file_path": "src/HEAD", "content": "x"]),
             (.grok, "write", ["file_path": ".vscode/tasks.json", "content": "x"]), (.grok, "write", ["file_path": "/tmp/a", "content": "x"]),
             (.grok, "write", ["file_path": ".huſky/pre-commit", "content": "x"]), (.grok, "write", ["file_path": "\(p)/.guide/direction.conﬁrmed.json", "content": "x"]),
-            (.grok, "write", ["file_path": ".github/workflows/ci.yml", "content": "x"]), (.grok, "read_file", ["target_file": "\(p)/serviceAccountKey.json"]),
+            (.grok, "write", ["file_path": "\(p)/.guide/decisions.md", "content": "x"]), (.grok, "write", ["file_path": ".github/workflows/ci.yml", "content": "x"]), (.grok, "read_file", ["target_file": "\(p)/serviceAccountKey.json"]),
             (.grok, "run_terminal_command", ["command": "(git push --force)"]), (.grok, "run_terminal_command", ["command": "find ~ -delete"]),
             (.grok, "run_terminal_command", ["command": "terraform destroy -auto-approve"]),
             (.grok, "write", ["file_path": "~/.zshrc", "content": "x"]), (.grok, "write", ["file_path": "\(home)/.zshrc", "content": "x"]),
@@ -649,6 +649,7 @@ final class GuideGateTests: XCTestCase {
         for (agent, tool, input) in calls { XCTAssertNotEqual(decide(agent, tool, input), .allow, "\(tool) \(input)") }
         for (agent, tool, input) in [
             (.grok, "grep", ["pattern": "TODO", "path": "src", "glob": "**/*.{ts,tsx}"]), (.grok, "write", ["file_path": "src/a.ts", "content": "x"]),
+            (.grok, "write", ["file_path": "\(p)/.guide/direction.md", "content": "x"]), (.opencode, "edit", ["filepath": ".guide/direction.md", "diff": ""]),
             (.opencode, "glob", ["pattern": "\(p)/src/*"]), (.opencode, "grep", ["pattern": "TODO", "include": "*.ts"]),
         ] as [(AgentID, String, [String: Any])] { XCTAssertEqual(decide(agent, tool, input), .allow, "\(tool) \(input)") }
     }

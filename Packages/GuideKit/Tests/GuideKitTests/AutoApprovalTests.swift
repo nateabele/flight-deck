@@ -43,7 +43,10 @@ final class AutoApprovalTests: XCTestCase {
     /// asking git whether a command was safe was itself a way in. The gate reads files and starts nothing.
     func testTheGateStartsNoProcess() throws {
         let repository = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().pathComponents.dropLast(5).joined(separator: "/")
-        var files = ["KnownTool.swift", "PendingToolCall.swift"].map { "\(repository)/Sources/FlightDeck/Agents/\($0)" }
+        // What the gate calls outside these two folders: how a dialog's calls are read and put into words.
+        var files = ["Agents/KnownTool", "Agents/PendingToolCall", "Agents/ClaudePluginLocation", "Agents/Grok/GrokOpenPromptReader", "Agents/Gemini/GeminiOpenPromptReader",
+                     "Agents/Gemini/GeminiStepStore", "Agents/OpenCode/OpenCodeOpenPromptReader", "Fleet/PromptService", "Fleet/TimelineService", "Timeline/TranscriptPager",
+        ].map { "\(repository)/Sources/FlightDeck/\($0).swift" }
         for folder in ["Sources/FlightDeck/Guide", "Packages/GuideKit/Sources/GuideKit"] {
             let found = try FileManager.default.subpathsOfDirectory(atPath: "\(repository)/\(folder)").filter { $0.hasSuffix(".swift") }
             XCTAssertGreaterThan(found.count, 3, folder)
@@ -51,7 +54,8 @@ final class AutoApprovalTests: XCTestCase {
         }
         for file in files {
             let code = try String(contentsOfFile: file, encoding: .utf8).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-            for line in code { XCTAssertNil(line.firstMatch(of: /(Process|NSTask|posix_spawnp?|popen|execvp?|execve|ShellGit|NSAppleScript|dlopen)[(.]|(^|[^A-Za-z.])(system|fork)\(/), "\(file): \(line)") }
+            // `Process.TerminationReason` only names how the CLI that `fd-guide` ran had ended (`FlightDeckCLI`).
+            for line in code { XCTAssertNil(line.firstMatch(of: /(Process(?!\.TerminationReason)|NSTask|posix_spawnp?|popen|execvp?|execve|ShellGit|NSAppleScript|dlopen)[(.]|(^|[^A-Za-z.])(system|fork)\(/), "\(file): \(line)") }
         }
     }
 
@@ -110,7 +114,7 @@ final class AutoApprovalTests: XCTestCase {
         assert(.ask, writing: true, [
             ".huſky/pre-commit", ".HUSKY/pre-commit", ".git/hooks/x", ".github/workflows/ci.yml", ".github/CODEOWNERS", ".flightdeck/x", ".agents/skills/a/SKILL.md", ".agent/x",
             ".cursor/rules/a.mdc", ".claude/settings.json", ".gemini/a", ".grok/a", ".env", ".npmrc", ".vscode/tasks.json", ".circleci/config.yml", ".gitlab-ci.yml", ".gitattributes",
-            ".gitmodules", ".guide/direction.confirmed.json", ".guide/direction.conﬁrmed.json", ".guide/direction.md", "src/.hidden/a.ts", ".gitignore/a", ".env.example/a", "\u{2024}git/x",
+            ".gitmodules", ".guide/direction.confirmed.json", ".guide/direction.conﬁrmed.json", "src/.hidden/a.ts", ".gitignore/a", ".env.example/a", "\u{2024}git/x",
             "\(project.path)/.editorconfig", "./.husky/a",
             "lefthook.yml", "lefthook-local.yml", "Jenkinsfile", "ci/Jenkinsfile.prod", "JENKINSFILE", "azure-pipelines.yml", "azure-pipelines-pr.yml", "bitbucket-pipelines.yml", "appveyor.yml",
             "cloudbuild.yaml", "buildspec.yml", "codemagic.yaml", "bitrise.yml", "opencode.json",
@@ -127,6 +131,24 @@ final class AutoApprovalTests: XCTestCase {
         try FileManager.default.removeItem(at: project.appendingPathComponent("src/lib/HEAD"))
         try FileManager.default.createSymbolicLink(atPath: project.appendingPathComponent("src/lib/HEAD").path, withDestinationPath: "refs/heads/none")
         assert(.ask, writing: true, ["src/lib/config"])
+    }
+
+    /// The brief is the one thing in `.guide/` an agent may write: an edit only makes it stale, and a person
+    /// has to confirm it again. The confirmation, and a brief that is not this project's, are the person's.
+    func testOnlyTheBriefItselfIsWrittenInTheGuideFolder() throws {
+        let brief = ".guide/direction.md"
+        assert(.allow, writing: true, [brief, "./\(brief)", "\(project.path)/\(brief)"])
+        assert(.ask, writing: true, [".guide", ".guide/decisions.md", ".guide/direction.confirmed.json", ".guide/other.md", ".guide/direction.md.bak", ".guide/direction.md/x",
+                                     ".guide/x/direction.md", ".guide/../.guide/direction.md", "src/.guide/direction.md", "inner/.guide/direction.md", "\(home.path)/.guide/direction.md",
+                                     ".guide/direct\u{200B}ion.md", ".guide/d\u{131}rection.md"])
+        // A link in its place leads the write somewhere else.
+        let file = project.appendingPathComponent(brief), files = FileManager.default
+        try files.createSymbolicLink(atPath: file.path, withDestinationPath: "direction.confirmed.json")
+        assert(.ask, writing: true, [brief])
+        try files.removeItem(at: file)
+        try files.removeItem(at: file.deletingLastPathComponent())
+        try files.createSymbolicLink(atPath: file.deletingLastPathComponent().path, withDestinationPath: "src")
+        assert(.ask, writing: true, [brief])
     }
 
     func testANamePatternStaysInTheProject() throws {
