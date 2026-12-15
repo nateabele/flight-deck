@@ -120,16 +120,19 @@ enum AgentOrientation {
     /// conversation id. `SessionStore.createSession` calls this before such a tab launches,
     /// because that path never reaches `AgentAdapter.prepare`. codex installs from its stack
     /// (`SessionStore.startCodex`), claude and OpenCode take everything at launch, so they
-    /// need nothing here. Bounded, never throwing, skipped in Debug builds.
+    /// need nothing here. Bounded, never throwing, skipped in Debug builds. `materialized` is the
+    /// plugin copy the grok hooks name; tests pass a folder of their own, because the real one is
+    /// whatever build last refreshed it on this Mac.
     static func installForLaunch(agent: AgentID, home: URL, bundle: Bundle = .main,
-                                 debugBuild: Bool = SessionDaemon.isDebugBuild) async {
+                                 debugBuild: Bool = SessionDaemon.isDebugBuild,
+                                 materialized: URL = ClaudePluginLocation.materializedDirectory) async {
         switch agent {
         case .grok:
             await CodexBundledSkill.installOffMainActor(
                 skills: homeSkills, codexHome: home, bundle: bundle, debugBuild: debugBuild)
             // The same skip as the skills: the hook names the materialized plugin copy of THIS
             // build, and a Debug build rewriting it would repoint the release app's tabs.
-            if !debugBuild, let script = promptHookScript(bundle: bundle) {
+            if !debugBuild, let script = promptHookScript(bundle: bundle, materialized: materialized) {
                 await bounded(seconds: 2) { GrokHomeFiles.install(home: home, script: script) }
             }
         case .gemini:

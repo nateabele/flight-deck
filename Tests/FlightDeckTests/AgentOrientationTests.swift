@@ -73,7 +73,8 @@ final class AgentOrientationTests: XCTestCase {
     func testTheLaunchInstallPutsEachAgentsFilesWhereThatAgentLooks() async throws {
         let bundle = Bundle(for: Self.self)
         let grok = root.appendingPathComponent("grok", isDirectory: true)
-        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false)
+        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false,
+                                                materialized: root.appendingPathComponent("no-plugin-copy"))
         XCTAssertTrue(AgentOrientation.homeSkills.contains(.peerMessaging), "the orientation names it")
         for skill in AgentOrientation.homeSkills {
             XCTAssertTrue(FileManager.default.fileExists(

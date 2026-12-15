@@ -335,7 +335,8 @@ final class GrokHomeFilesTests: XCTestCase {
     func testInstallForLaunchPutsBothFilesInAGrokHomeAndNotInAGeminiOne() async throws {
         let bundle = Bundle(for: Self.self)
         let grok = home.appendingPathComponent("grok", isDirectory: true)
-        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false)
+        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false,
+                                                materialized: home.appendingPathComponent("no-plugin-copy"))
         XCTAssertNotNil(read("grok/commands/switch-account.md"))
         XCTAssertTrue(try XCTUnwrap(read("grok/hooks/flightdeck.json")).contains("lock-edit.sh' grok"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: grok.appendingPathComponent("skills/flightdeck-switch-account/SKILL.md").path))
