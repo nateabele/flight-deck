@@ -4289,7 +4289,7 @@ transcript growth resets them, except the failing clock. The first match wins:
 | Its process ended | Its task returns after 120 s, with no alert or Stalled before that |
 | Is at a dialog | Stalled, with an alert, after 30 min on a clock of its own |
 | Is out of usage | Stalled, with no alert, until the limit resets; live while mid-turn |
-| Has requests that keep failing | Stalled after 10 min, alert at 30 |
+| Has requests that keep failing | Stalled after 10 min, alert at 30. Never nudged: the API-error retry ladder types at it, and is on for an agent with a task whatever the preference says (`SessionStore.mayRetry`) |
 | Is working (mid-turn, or with subagents or background work) | Stalled, with an alert, after 60 min with no output |
 | Is silent | Nudged at 15 min, at most 3 times a claim; Stalled, with an alert, at 30 min; its task returns at 60, unless Flight Deck cannot read what it writes |
 
