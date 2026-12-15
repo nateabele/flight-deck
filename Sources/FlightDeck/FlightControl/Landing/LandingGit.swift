@@ -26,6 +26,8 @@ struct LandingGit: Sendable {
     /// Main's copy of this folder always wins: the one task store is in the main checkout.
     private static let tasks = ".beads"
     private static let landingName = "_landing"
+    /// Notes in a checkout's git directory, where no status shows them and an app restart does not lose them.
+    private static let asCheckedOut = "flight-deck-landing", partlyWritten = "flight-deck-partly"
     private static let noAnswer = "git did not answer"
     /// How many paths one command is given, well inside the argument limit.
     private static let batch = 200
@@ -107,10 +109,22 @@ struct LandingGit: Sendable {
         }
         // `-f` also drops a merge that was left unfinished; `-ff` a submodule that main does not have.
         if let why = await failure([["checkout", "-q", "-f", "--detach", main], ["clean", "-ffdq"]], in: landing) { return .failed(why) }
+        // Some files differ from their commit however they are checked out: CRLF in a `text` file, a raw file
+        // under an LFS pattern, two names that differ only in case. Git will not merge over one. A missing file
+        // it takes for an unchanged one, and the checkout at the end writes it again.
+        guard let odd = await differing(in: landing) else { return .failed(Self.noAnswer) }
+        for path in odd.keys where [S_IFREG, S_IFLNK].contains(Self.kind(landing + "/" + path)) {
+            try? FileManager.default.removeItem(atPath: landing + "/" + path)
+        }
         guard let merge = await git(["merge", "--no-ff", "--no-commit", lane], in: landing, within: limit) else { return .failed(Self.noAnswer) }
         // Exit 1 is a conflict, which may be in the task files only.
         guard merge.exitCode <= 1, await tip("MERGE_HEAD", in: landing) == lane else { return .failed(Self.words(merge)) }
-        return await commit(onto: main, message: message, amend: false, fresh: true, in: landing)
+        let built = await commit(onto: main, message: message, amend: false, fresh: true, in: landing)
+        if case .conflicts = built {
+            // `conclude` must tell the resolution from the files that always differ.
+            guard let odd = await differing(in: landing), await note(odd, as: Self.asCheckedOut, in: landing) else { return .failed(Self.noAnswer) }
+        }
+        return built
     }
 
     /// Commits the merge once its conflicts are resolved. It is the merge that is open in `landing`, which
@@ -144,9 +158,9 @@ struct LandingGit: Sendable {
         guard unknown.isEmpty else { return .failed("These new files are not in the merge: \(unknown.joined(separator: ", ")).") }
         // An edit made after the file was added is part of the resolution. A submodule is not: its folder is
         // still at main's commit, and adding it would undo the lane's.
-        guard let edited = await git(["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all"], in: landing),
-              edited.exitCode == 0 else { return .failed(Self.noAnswer) }
-        for paths in Self.batches(Set(Self.paths(edited)).sorted()) {
+        guard let edited = await differing(in: landing) else { return .failed(Self.noAnswer) }
+        let untouched = await noted(Self.asCheckedOut, in: landing)
+        for paths in Self.batches(edited.filter { !Self.isTask($0.key) && untouched[$0.key] != $0.value }.keys.sorted()) {
             if let why = await failure([["--literal-pathspecs", "add", "-u", "--"] + paths], in: landing) { return .failed(why) }
         }
         return await commit(onto: base, message: message, amend: amend, fresh: false, in: landing)
@@ -166,6 +180,7 @@ struct LandingGit: Sendable {
             if let why = await failure([["--literal-pathspecs", "clean", "-ffdq", "--", gone.path]], in: landing) { return .failed(why) }
         }
         guard conflicts.isEmpty else { return .conflicts(conflicts) }
+        guard let odd = await differing(in: landing) else { return .failed(Self.noAnswer) }
         if let why = await failure([["commit"] + (amend ? ["--amend"] : []) + ["-m", message]], in: landing) { return .failed(why) }
         // A hook can stage files.
         guard let same = await git(["diff", "--quiet", main, "HEAD", "--", Self.tasks], in: landing), same.exitCode <= 1 else {
@@ -176,39 +191,108 @@ struct LandingGit: Sendable {
         // The tests run on this folder, so it must be the merge: a hook may have written files and not staged them.
         guard let left = await git(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"], in: landing),
               left.exitCode == 0 else { return .failed(Self.noAnswer) }
-        let unlike = Self.records(left).map { String($0.dropFirst(3)) }
+        let unlike = await fingerprints(Self.records(left).map { String($0.dropFirst(3)) }, in: landing)
+            .filter { odd[$0.key] != $0.value }.keys.sorted()
         guard unlike.isEmpty else { return .failed("After the commit, these files differ from the merge: \(unlike.joined(separator: ", ")).") }
         guard let merge = await tip("HEAD", in: landing) else { return .failed(Self.noAnswer) }
         return .built(merge)
     }
 
-    /// Puts every submodule that is checked out under `folder` at the commit it has there. Answers why it
-    /// could not. Never `git submodule update`: it clones one that only another worktree has, and fetches.
+    /// The files that are not as the index has them, each with what it holds now.
+    private func differing(in landing: String) async -> [String: String]? {
+        guard let out = await git(["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all"], in: landing),
+              out.exitCode == 0 else { return nil }
+        return await fingerprints(Set(Self.records(out)).sorted(), in: landing)
+    }
+
+    private func fingerprints(_ paths: [String], in landing: String) async -> [String: String] {
+        var found: [String: String] = [:]
+        var files: [String] = []
+        for path in paths {
+            switch Self.kind(landing + "/" + path) {
+            case S_IFREG: files.append(path)
+            case S_IFLNK: found[path] = "link " + ((try? FileManager.default.destinationOfSymbolicLink(atPath: landing + "/" + path)) ?? "")
+            case nil: found[path] = "nothing"
+            default: found[path] = UUID().uuidString   // a folder equals nothing
+            }
+        }
+        for some in Self.batches(files) {
+            for (path, id) in zip(some, await contentIDs(some, filtered: false, in: landing)) { found[path] = id ?? UUID().uuidString }
+        }
+        return found
+    }
+
+    /// Puts every submodule that was ever checked out under `folder` at the commit it has there. Answers why
+    /// it could not. Never `git submodule update`: it clones one that only another worktree has, and fetches.
     private func moveSubmodules(in folder: String, force: Bool) async -> String? {
+        guard let listed = await git(["worktree", "list", "--porcelain", "-z"], in: folder), listed.exitCode == 0 else { return Self.noAnswer }
+        // The main checkout comes first.
+        let checkouts = Self.records(listed).filter { $0.hasPrefix("worktree ") }.map { String($0.dropFirst(9)) }
+            .filter { CheckoutPath.real($0) != CheckoutPath.real(folder) }
+        return await moveSubmodules(in: folder, copies: checkouts, force: force)
+    }
+
+    /// `copies`: where else on this disk the repository in `folder` is checked out.
+    private func moveSubmodules(in folder: String, copies: [String], force: Bool) async -> String? {
         guard let index = await git(["ls-files", "-z", "--stage"], in: folder), index.exitCode == 0 else { return Self.noAnswer }
         for entry in Self.records(index) where entry.hasPrefix(Change.submodule + " ") {
             // "<mode> <commit> <stage>\t<path>"
             guard let tab = entry.firstIndex(of: "\t") else { continue }
             let path = String(entry[entry.index(after: tab)...]), commit = String(entry[..<tab].split(separator: " ")[1])
             let inside = folder + "/" + path
-            guard Self.kind(inside + "/.git") != nil else { continue }
+            var force = force
+            if Self.kind(inside + "/.git") == nil {
+                guard await bringBack(path, in: folder) else { continue }
+                force = true
+            }
             // One that was copied from the main checkout still has its files there, and they would be overwritten.
             guard let top = await git(["rev-parse", "--show-toplevel"], in: inside), top.exitCode == 0,
                   let real = CheckoutPath.real(inside), CheckoutPath.real(Self.line(top)) == real else {
                 return "The submodule \(path) in the landing worktree is not a checkout of its own."
             }
-            guard let known = await git(["cat-file", "-e", commit + "^{commit}"], in: inside, offline: true) else { return Self.noAnswer }
-            guard known.exitCode == 0 else {
-                return "The submodule \(path) needs its commit \(commit.prefix(12)), which the landing worktree does not have."
-            }
+            let others = copies.map { $0 + "/" + path }
+            guard let known = await has(commit, in: inside, copies: others) else { return Self.noAnswer }
+            guard known else { return "The submodule \(path) needs its commit \(commit.prefix(12)), which no checkout of this project has." }
             let steps = force ? [["checkout", "-q", "-f", "--detach", commit], ["clean", "-ffdq"]] : [["checkout", "-q", "--detach", commit]]
             for step in steps {
                 guard let out = await git(step, in: inside, within: limit, offline: true) else { return Self.noAnswer }
                 if out.exitCode != 0 { return "The submodule \(path): \(Self.words(out))" }
             }
-            if let why = await moveSubmodules(in: inside, force: force) { return why }
+            if let why = await moveSubmodules(in: inside, copies: others, force: force) { return why }
         }
         return nil
+    }
+
+    /// Whether the submodule in `folder` has `commit`, after looking for it in its other copies on this disk.
+    private func has(_ commit: String, in folder: String, copies: [String]) async -> Bool? {
+        for copy in [nil] + copies.map(Optional.some) {
+            if let copy {
+                guard Self.kind(copy + "/.git") != nil else { continue }
+                // Only since version 2 may a commit that no branch has be asked for.
+                guard await git(["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", copy, commit],
+                                in: folder, within: limit, config: ["protocol.version": "2"], offline: true) != nil else { return nil }
+            }
+            guard let known = await git(["cat-file", "-e", commit + "^{commit}"], in: folder, offline: true) else { return nil }
+            if known.exitCode == 0 { return true }
+        }
+        return false
+    }
+
+    /// A lane that removes a submodule takes its folder away, and the next merge may have it again. Its
+    /// repository is still there. False when it was never checked out here.
+    private func bringBack(_ path: String, in folder: String) async -> Bool {
+        guard let names = await git(["config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"], in: folder),
+              let own = await git(["rev-parse", "--absolute-git-dir"], in: folder), own.exitCode == 0 else { return false }
+        // "submodule.<name>.path\n<path>"
+        guard let key = Self.records(names).first(where: { $0.hasSuffix("\n" + path) })?.dropLast(path.count + 1) else { return false }
+        let name = key.dropFirst("submodule.".count).dropLast(".path".count)
+        let repository = Self.line(own) + "/modules/" + name, inside = folder + "/" + path
+        guard !name.split(separator: "/").contains(".."), Self.kind(repository + "/HEAD") == S_IFREG,
+              (try? FileManager.default.contentsOfDirectory(atPath: inside))?.isEmpty != false,
+              (try? FileManager.default.createDirectory(atPath: inside, withIntermediateDirectories: true)) != nil,
+              (try? Data("gitdir: \(repository)\n".utf8).write(to: URL(fileURLWithPath: inside + "/.git"))) != nil else { return false }
+        // It may come back in another place.
+        return await git(["config", "-f", repository + "/config", "core.worktree", inside], in: folder)?.exitCode == 0
     }
 
     /// Why nothing may be built here, or nil. Building throws away every change in the folder, so it must
@@ -289,10 +373,16 @@ struct LandingGit: Sendable {
         guard let landed = await isAncestor(merge, of: old, in: top), let forward = await isAncestor(old, of: merge, in: top),
               let listed = await git(["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", old, merge], in: top),
               listed.exitCode == 0 else { return .failed(Self.noAnswer) }
-        if landed { return .landed }
+        if landed {
+            await forget(Self.partlyWritten, in: top)
+            return .landed
+        }
         guard forward else { return .mainMoved }
         let changes = Self.changes(listed)
         let there = Set(changes.map(\.path).filter { Self.kind(top + "/" + $0) != nil })
+        // An agent's edit may equal the merge. Only what git wrote, now or in an earlier try, is the landing's.
+        let same = await holding(changes, in: top)
+        let earlier = same.intersection(await noted(Self.partlyWritten, in: top).keys)
 
         // Git empties a submodule's folder to put a file there, edits and all.
         let replaced = changes.filter { $0.was == Change.submodule && $0.mode != Change.none && $0.mode != Change.submodule }.map(\.path)
@@ -305,20 +395,22 @@ struct LandingGit: Sendable {
         guard let missing = await git(["ls-files", "-d", "-z"], in: top), missing.exitCode == 0 else { return .failed(Self.noAnswer) }
         let deleted = Set(Self.records(missing))
         let ownLinks = Set(changes.filter { $0.was == Change.link }.map(\.path))
-        let gone = changes.map(\.path).filter { path in
+        let gone = changes.filter { $0.mode != Change.none }.map(\.path).filter { path in
             deleted.contains(path) || Self.linkAbove(path, in: top).map { !ownLinks.contains($0) } == true
         }
         guard gone.isEmpty else {
-            let written = await halfWritten(changes, before: nil, in: top)
-            return written.isEmpty ? .inTheWay("These files were deleted or moved here, without a commit: \(gone.joined(separator: ", ")).")
-                : .partly(written)
+            return earlier.isEmpty ? .inTheWay("These files were deleted or moved here, without a commit: \(gone.joined(separator: ", ")).")
+                : .partly(earlier.sorted())
         }
         // Never stopped: git killed while it writes the checkout leaves half a landing there.
         guard let out = await git(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", merge], in: top,
                                   within: limit, stop: false, config: Self.noMergeOptions(branch)) else {
             return await isAncestor(merge, of: branch, in: top) == true ? .landed : .failed(Self.noAnswer)
         }
-        if out.exitCode == 0 { return await arrived(merge, from: old, on: branch, words: Self.words(out), in: top) }
+        if out.exitCode == 0 {
+            await forget(Self.partlyWritten, in: top)
+            return await arrived(merge, from: old, on: branch, words: Self.words(out), in: top)
+        }
         // Also the exit code of a merge somebody has open and of a filter that failed, and then building
         // again would go on for ever.
         switch await isAncestor("HEAD", of: merge, in: top) {
@@ -326,8 +418,13 @@ struct LandingGit: Sendable {
         case nil: return .failed(Self.words(out))
         default: break
         }
-        let written = await halfWritten(changes, before: there, in: top)
-        guard written.isEmpty else { return .partly(written) }
+        // Git removes a file before it writes the new one.
+        let written = await holding(changes, in: top).subtracting(same).union(earlier)
+            .union(there.filter { Self.kind(top + "/" + $0) == nil })
+        guard written.isEmpty else {
+            _ = await note(Dictionary(uniqueKeysWithValues: written.map { ($0, "") }), as: Self.partlyWritten, in: top)
+            return .partly(written.sorted())
+        }
         if out.stderr.contains(lock) { return .busy }
         if out.exitCode == 1 { return .inTheWay(Self.words(out)) }
         return await isMidMerge(top) ? .inTheWay(Self.words(out)) : .failed(Self.words(out))
@@ -356,19 +453,19 @@ struct LandingGit: Sendable {
     /// `branch.<name>.mergeOptions` is added to every merge on that branch: `--squash` would leave the landing
     /// staged, and `-s ours` would make another merge. In the environment, since a branch's name may hold a
     /// "=", where `-c` would end the key. Git's short name starts with "heads/" when a tag has the same one.
-    private static func noMergeOptions(_ branch: String) -> [String] {
-        ([branch] + (branch.hasPrefix("heads/") ? [String(branch.dropFirst(6))] : [])).map { "branch.\($0).mergeOptions" }
+    private static func noMergeOptions(_ branch: String) -> [String: String] {
+        var settings = ["branch.\(branch).mergeOptions": ""]
+        if branch.hasPrefix("heads/") { settings["branch.\(branch.dropFirst(6)).mergeOptions"] = "" }
+        return settings
     }
 
-    /// What a fast-forward that failed left behind, when the branch has not moved: files that hold the
-    /// merge's content, and files that were there `before` and are gone. Asked again later, without `before`,
-    /// the written files still tell; an uncommitted edit that is the same to the byte reads as one of them.
-    private func halfWritten(_ changes: [Change], before: Set<String>?, in top: String) async -> [String] {
+    /// The changed files that hold the merge's content now.
+    private func holding(_ changes: [Change], in top: String) async -> Set<String> {
         var found: Set<String> = []
         let candidates = changes.filter { $0.id != $0.oldID && Self.linkAbove($0.path, in: top) == nil }
         let files = candidates.filter { $0.mode.hasPrefix("100") && Self.kind(top + "/" + $0.path) == S_IFREG }
         for some in Self.batches(files) {
-            let ids = await contentIDs(some.map(\.path), in: top)
+            let ids = await contentIDs(some.map(\.path), filtered: true, in: top)
             for (change, id) in zip(some, ids) where change.id == id { found.insert(change.path) }
         }
         for link in candidates where link.mode == Change.link && Self.kind(top + "/" + link.path) == S_IFLNK {
@@ -376,22 +473,18 @@ struct LandingGit: Sendable {
                   let target = try? FileManager.default.destinationOfSymbolicLink(atPath: top + "/" + link.path) else { continue }
             if blob.stdout == Data(target.utf8) { found.insert(link.path) }
         }
-        let gone = changes.filter { Self.kind(top + "/" + $0.path) == nil }
-        if let before { found.formUnion(gone.map(\.path).filter(before.contains)) }
-        // A file missing on its own may be somebody's deletion. Next to written ones, it is the merge's.
-        if !found.isEmpty { found.formUnion(gone.filter { $0.mode == Change.none }.map(\.path)) }
-        return found.sorted()
+        return found
     }
 
-    /// The id git would give each file now, after its filters; nil for one that cannot be read.
-    private func contentIDs(_ paths: [String], in top: String) async -> [String?] {
-        if let out = await git(["hash-object", "--"] + paths, in: top, within: limit), out.exitCode == 0 {
+    /// The id git would give each file now, after its filters or of its bytes; nil for one that cannot be read.
+    private func contentIDs(_ paths: [String], filtered: Bool, in top: String) async -> [String?] {
+        if let out = await git(["hash-object"] + (filtered ? [] : ["--no-filters"]) + ["--"] + paths, in: top, within: limit), out.exitCode == 0 {
             let ids = Self.line(out).components(separatedBy: "\n")
             if ids.count == paths.count { return ids }
         }
         guard paths.count > 1 else { return [nil] }
         var ids: [String?] = []
-        for path in paths { ids += await contentIDs([path], in: top) }
+        for path in paths { ids += await contentIDs([path], filtered: filtered, in: top) }
         return ids
     }
 
@@ -494,6 +587,26 @@ struct LandingGit: Sendable {
         stride(from: 0, to: all.count, by: batch).map { Array(all[$0..<min($0 + batch, all.count)]) }
     }
 
+    private func place(_ note: String, in checkout: String) async -> URL? {
+        guard let out = await git(["rev-parse", "--path-format=absolute", "--git-path", note], in: checkout), out.exitCode == 0 else { return nil }
+        return URL(fileURLWithPath: Self.line(out))
+    }
+
+    private func note(_ files: [String: String], as name: String, in checkout: String) async -> Bool {
+        guard let place = await place(name, in: checkout), let data = try? JSONEncoder().encode(files) else { return false }
+        return (try? data.write(to: place, options: .atomic)) != nil
+    }
+
+    private func noted(_ name: String, in checkout: String) async -> [String: String] {
+        guard let place = await place(name, in: checkout), let data = try? Data(contentsOf: place) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    private func forget(_ name: String, in checkout: String) async {
+        guard let place = await place(name, in: checkout) else { return }
+        try? FileManager.default.removeItem(at: place)
+    }
+
     // MARK: Running git
 
     private static func line(_ out: CommandResult) -> String {
@@ -514,8 +627,10 @@ struct LandingGit: Sendable {
 
     /// NUL-separated paths, without the task files.
     private static func paths(_ out: CommandResult) -> [String] {
-        records(out).filter { $0 != tasks && !$0.hasPrefix(tasks + "/") }
+        records(out).filter { !isTask($0) }
     }
+
+    private static func isTask(_ path: String) -> Bool { path == tasks || path.hasPrefix(tasks + "/") }
 
     /// Runs `steps` in order and answers what the first one that failed said.
     private func failure(_ steps: [[String]], in checkout: String, index: String? = nil) async -> String? {
@@ -527,21 +642,21 @@ struct LandingGit: Sendable {
     }
 
     /// Nil when git could not be started or has not finished in time. It is then stopped, unless `stop` is
-    /// false. Cancelling the caller does neither. `config` names settings to empty. `offline`: a commit that a
-    /// partial clone lacks is missing, not fetched.
+    /// false. Cancelling the caller does neither. `config` adds settings. `offline`: nothing
+    /// may use a network, not even for what a partial clone lacks.
     private func git(_ arguments: [String], in directory: String, index: String? = nil, within seconds: TimeInterval = patience,
-                     stop: Bool = true, config: [String] = [], offline: Bool = false) async -> CommandResult? {
+                     stop: Bool = true, config: [String: String] = [:], offline: Bool = false) async -> CommandResult? {
         // Nothing inherited may re-aim git at another repository or change what a pathspec means.
         var environment = await environment().filter { !$0.key.hasPrefix("GIT_") }
         environment["GIT_TERMINAL_PROMPT"] = "0"
         // A question never takes `index.lock` from an agent.
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         environment["GIT_INDEX_FILE"] = index
-        if offline { environment["GIT_NO_LAZY_FETCH"] = "1" }
+        if offline { (environment["GIT_NO_LAZY_FETCH"], environment["GIT_ALLOW_PROTOCOL"]) = ("1", "file") }
         if !config.isEmpty { environment["GIT_CONFIG_COUNT"] = String(config.count) }
-        for (number, key) in config.enumerated() {
-            environment["GIT_CONFIG_KEY_\(number)"] = key
-            environment["GIT_CONFIG_VALUE_\(number)"] = ""
+        for (number, setting) in config.enumerated() {
+            environment["GIT_CONFIG_KEY_\(number)"] = setting.key
+            environment["GIT_CONFIG_VALUE_\(number)"] = setting.value
         }
         let runner = runner, cwd = URL(fileURLWithPath: directory, isDirectory: true)
         let run = Task.detached { [environment] in
