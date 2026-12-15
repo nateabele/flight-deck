@@ -1,7 +1,7 @@
 import { UUID } from "./keys.ts";
 import { Refusal } from "./refusal.ts";
 
-export const MAX_META_BYTES = 16 * 1024;
+export const MAX_META_BYTES = 64 * 1024;
 
 const KINDS = ["bug", "struggle"] as const;
 const AREAS = ["planning", "tasks", "tabs", "phone", "hosts", "guided", "other"] as const;
@@ -21,12 +21,17 @@ export type ReportMeta = {
   files: { name: string; bytes: number }[];
 };
 
+/** One word, so a version cannot carry a sentence into the email or to an agent that reads it. */
+const VERSION = /^[0-9a-z][0-9a-z.+_-]{0,31}$/i;
+/** "26.1", or what macOS itself says: "Version 26.1 (Build 25B78)". */
+const MACOS = /^(?:macOS |Version )?\d{1,3}(?:\.\d{1,3}){0,2}(?: \((?:Build )?[0-9a-z]{1,12}\))?$/i;
+
 const bad = (field: string, wanted: string): Refusal => new Refusal(400, `meta.${field} must be ${wanted}`);
 
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
 
 /** Swift's `count` is graphemes and JavaScript's `length` is UTF-16 units, so a title of emoji that
- *  the app allowed would be refused here if this compared lengths. The 16 KB limit bounds the work. */
+ *  the app allowed would be refused here if this compared lengths. The 64 KB limit bounds the work. */
 function fits(text: string, limit: number): boolean {
   if (text.length <= limit) return true;
   let count = 0;
@@ -65,6 +70,12 @@ export function parseMeta(bytes: Uint8Array): { meta: ReportMeta; sentId: string
     return lower;
   };
 
+  const version = (field: string, pattern: RegExp, wanted: string): string => {
+    const value = raw[field];
+    if (typeof value !== "string" || !pattern.test(value)) throw bad(field, wanted);
+    return value;
+  };
+
   if (raw.v !== 1) throw bad("v", "1");
   const title = text("title", 200);
   if (title.trim() === "") throw bad("title", "filled in");
@@ -79,9 +90,9 @@ export function parseMeta(bytes: Uint8Array): { meta: ReportMeta; sentId: string
     description: text("description", 5000),
     // Swift's JSONEncoder leaves a nil optional out, so a missing contact means none.
     contact: raw.contact === undefined || raw.contact === null ? null : text("contact", 200),
-    appVersion: text("appVersion", 100),
-    build: text("build", 100),
-    macOS: text("macOS", 100),
+    appVersion: version("appVersion", VERSION, "a version of at most 32 characters, such as 1.4.0"),
+    build: version("build", VERSION, "a build of at most 32 characters, such as 812"),
+    macOS: version("macOS", MACOS, "a macOS version, such as 26.1"),
     sha256: matching("sha256", /^[0-9a-f]{64}$/, "64 hex digits"),
     files: raw.files.map((file: unknown) => {
       const { name, bytes } = (file ?? {}) as Record<string, unknown>;

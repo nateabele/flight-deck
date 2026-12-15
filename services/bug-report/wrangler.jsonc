@@ -29,7 +29,12 @@
   "vars": {
     "MAX_REPORTS_PER_DAY": 200,
     "MAX_BYTES_PER_DAY": 1000000000,
-    "MAX_REPORTS_PER_NETWORK_PER_DAY": 20
+    "MAX_REPORTS_PER_NETWORK_PER_DAY": 20,
+    // An attempt is a request whose `meta` was valid, whatever became of it. Each can cost ledger
+    // calls and R2 writes even when it is refused, so these bound the bill. README.md has the sums.
+    "MAX_ATTEMPTS_PER_DAY": 1000,
+    "MAX_ATTEMPTS_PER_NETWORK_PER_DAY": 100,
+    "MAX_LARGE_UPLOADS_PER_DAY": 200
   },
 
   // Hashing 25 MB takes far more than the Workers Free plan's 10 ms, so this service assumes Workers

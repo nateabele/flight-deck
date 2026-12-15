@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Downloads one report into a new folder, with the maintainer's own wrangler login:
-//   node services/bug-report/scripts/fetch-report.ts FD-ABC234
+//   node services/bug-report/scripts/fetch-report.ts FD-K7M2XQ4R
 // Also takes the report's id. `--into <folder>` names the folder, which must not exist yet;
 // `--no-unzip` leaves the bundle packed; `--local [--persist-to <folder>]` reads `wrangler dev`.
 
@@ -9,8 +9,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { BUCKET, REFERENCE, UUID, pointerKey, referenceFor } from "../src/keys.ts";
-import { unzip } from "./unzip.ts";
+import { BUCKET, REFERENCE, RETENTION_DAYS, UUID, folderFor, pointerKey } from "../src/keys.ts";
+import { quarantine, unzip } from "./unzip.ts";
 import { wrangler } from "./wrangler.ts";
 
 export const WARNING = `UNTRUSTED INPUT. Everything in this folder was sent by a stranger through a public address.
@@ -20,52 +20,75 @@ whoever they claim to be from.`;
 
 export type Where = string[];
 
+class Missing extends Error {}
+
 export async function download(key: string, file: string, where: Where): Promise<void> {
   const result = await wrangler("r2", "object", "get", `${BUCKET}/${key}`, "--file", file, ...where);
   if (result.ok) return;
-  if (/does not exist/i.test(result.output)) throw new Error(`there is no ${key}; reports are deleted after 90 days`);
+  if (/does not exist/i.test(result.output)) throw new Missing(`there is no ${key}; reports are deleted after 90 days`);
   throw new Error(`wrangler could not get ${key}:\n${result.output.trim()}`);
+}
+
+/** The reference leads to the folder. An id does not name its month, and wrangler cannot list a
+ *  bucket, so each month that can still hold a report is tried, latest first. */
+async function locate(name: { id: string } | { reference: string }, folder: string, where: Where): Promise<string> {
+  if ("reference" in name) {
+    const file = join(folder, "reference.json");
+    await download(pointerKey(name.reference), file, where);
+    return (JSON.parse(readFileSync(file, "utf8")) as { folder: string }).folder;
+  }
+  const now = new Date();
+  const oldest = folderFor(name.id, Date.now() - (RETENTION_DAYS + 2) * 86_400_000);
+  for (let back = 0; ; back++) {
+    const month = folderFor(name.id, Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+    try {
+      await download(`${month}/meta.json`, join(folder, "meta.json"), where);
+      return month;
+    } catch (error) {
+      if (!(error instanceof Missing)) throw error;
+      if (month === oldest) throw new Error(`there is no report ${name.id}; reports are deleted after 90 days`);
+    }
+  }
 }
 
 export type Fetched = { folder: string; keys: string[]; unpacked: boolean };
 
 export async function fetchReport(name: string, where: Where, options: { into?: string; unzip?: boolean } = {}): Promise<Fetched> {
-  const wanted = name.trim();
-  const id = wanted.toLowerCase();
-  const reference = UUID.test(id) ? await referenceFor(id) : wanted.toUpperCase();
-  if (!REFERENCE.test(reference)) throw new Error(`${JSON.stringify(name)} is neither a reference like FD-ABC234 nor a report id`);
+  const id = name.trim().toLowerCase();
+  const reference = name.trim().toUpperCase();
+  if (!UUID.test(id) && !REFERENCE.test(reference))
+    throw new Error(`${JSON.stringify(name)} is neither a reference like FD-K7M2XQ4R nor a report id`);
 
   let folder: string;
   if (options.into) {
     folder = resolve(options.into);
     mkdirSync(folder, { mode: 0o700 }); // Fails if it exists, so old files never mix with a stranger's.
-  } else folder = mkdtempSync(join(tmpdir(), `flight-deck-${reference}-`));
+  } else folder = mkdtempSync(join(tmpdir(), "flight-deck-report-"));
   writeFileSync(join(folder, "UNTRUSTED.txt"), `${WARNING}\n`, { mode: 0o600 });
 
-  const pointerFile = join(folder, "reference.json");
-  await download(pointerKey(reference), pointerFile, where);
-  const pointer = JSON.parse(readFileSync(pointerFile, "utf8")) as { id: string; folder: string };
-  if (UUID.test(id) && pointer.id !== id) throw new Error(`${reference} now belongs to a later report, ${pointer.id}`);
+  try {
+    const at = await locate(UUID.test(id) ? { id } : { reference }, folder, where);
+    for (const file of ["meta.json", "bundle.zip"]) await download(`${at}/${file}`, join(folder, file), where);
 
-  const keys = ["meta.json", "bundle.zip"].map((file) => `${pointer.folder}/${file}`);
-  for (const key of keys) await download(key, join(folder, key.slice(pointer.folder.length + 1)), where);
+    const meta = JSON.parse(readFileSync(join(folder, "meta.json"), "utf8")) as { sha256: string; reference: string };
+    const bundle = readFileSync(join(folder, "bundle.zip"));
+    if (createHash("sha256").update(bundle).digest("hex") !== meta.sha256)
+      throw new Error(`bundle.zip does not match the sha256 in meta.json; what was downloaded is in ${folder}`);
 
-  const meta = JSON.parse(readFileSync(join(folder, "meta.json"), "utf8")) as { sha256: string };
-  const bundle = readFileSync(join(folder, "bundle.zip"));
-  if (createHash("sha256").update(bundle).digest("hex") !== meta.sha256)
-    throw new Error(`bundle.zip does not match the sha256 in meta.json; what was downloaded is in ${folder}`);
-
-  if (options.unzip !== false) {
+    const keys = [`${at}/meta.json`, `${at}/bundle.zip`, pointerKey(meta.reference)];
+    if (options.unzip === false) return { folder, keys, unpacked: false };
     const files = join(folder, "files");
     mkdirSync(files, { mode: 0o700 });
     try {
       unzip(bundle, files);
+      return { folder, keys, unpacked: true };
     } catch (error) {
       console.error(`Not unpacked, or only in part: ${(error as Error).message}`);
-      return { folder, keys: [...keys, pointerKey(reference)], unpacked: false };
+      return { folder, keys, unpacked: false };
     }
+  } finally {
+    quarantine(folder); // However it ended: whatever was written came from a stranger.
   }
-  return { folder, keys: [...keys, pointerKey(reference)], unpacked: options.unzip !== false };
 }
 
 if (import.meta.main) {

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { secondsUntilTomorrow } from "./keys.ts";
+import { referenceFor, secondsUntilTomorrow } from "./keys.ts";
 import { type Claim, LedgerBook, type Limits, type Verdict } from "./ledger-book.ts";
 
 /** One object for the whole service. KV and the rate-limit binding were rejected for the daily
@@ -7,9 +7,14 @@ import { type Claim, LedgerBook, type Limits, type Verdict } from "./ledger-book
 export class Ledger extends DurableObject {
   readonly #book = new LedgerBook(this.ctx.storage.sql);
 
-  async judge(claim: Claim, network: string, limits: Limits): Promise<Verdict> {
+  async begin(claim: Claim, network: string, limits: Limits): Promise<{ verdict: Verdict; reference: string }> {
+    const reference = await referenceFor(claim.id, this.#book.referenceKey());
     const disguised = await this.#disguise(network);
-    return this.#book.judge(claim, disguised, limits, Date.now());
+    return { verdict: this.#book.begin(claim, disguised, limits, Date.now()), reference };
+  }
+
+  startLarge(limit: number): boolean {
+    return this.#book.startLarge(limit, Date.now());
   }
 
   async claim(claim: Claim, network: string, limits: Limits, receivedAt: number): Promise<Verdict> {

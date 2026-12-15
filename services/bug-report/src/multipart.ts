@@ -136,10 +136,18 @@ export async function discard(body: ReadableStream<Uint8Array> | null, maxBytes:
 }
 
 export async function collect(data: AsyncGenerator<Uint8Array, void>, limit: number, tooLong: string): Promise<Uint8Array> {
-  let whole: Uint8Array = new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let length = 0;
   for await (const chunk of data) {
-    if (whole.length + chunk.length > limit) throw new Refusal(413, tooLong);
-    whole = join(whole.slice(), chunk);
+    length += chunk.length;
+    if (length > limit) throw new Refusal(413, tooLong);
+    chunks.push(chunk.slice());
+  }
+  const whole = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    whole.set(chunk, at);
+    at += chunk.length;
   }
   return whole;
 }

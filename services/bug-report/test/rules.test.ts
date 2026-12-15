@@ -1,12 +1,13 @@
 // The parts that need no Workers runtime, and the cases that would take a day or 90 to reach in one.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
-import { unzip } from "../scripts/unzip.ts";
+import * as zips from "../scripts/unzip.ts";
 import { BUCKET, REFERENCE, RETENTION_DAYS, folderFor, referenceFor } from "../src/keys.ts";
 import { LedgerBook } from "../src/ledger-book.ts";
 import { boundaryOf, readMultipart } from "../src/multipart.ts";
@@ -17,7 +18,7 @@ import { multipart, zip } from "./samples.ts";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const NOON = Date.parse("2026-12-15T12:00:00Z");
-const LIMITS = { reports: 2, bytes: 1000, perNetwork: 2 };
+const LIMITS = { reports: 2, bytes: 1000, perNetwork: 2, attempts: 5, attemptsPerNetwork: 3 };
 
 function book(): { book: LedgerBook; db: DatabaseSync } {
   const db = new DatabaseSync(":memory:");
@@ -42,13 +43,13 @@ describe("the ledger", () => {
     const { book: ledger } = book();
     assert.equal(ledger.claim(claim("1", 1001), "n", LIMITS, NOON, NOON).kind, "full");
     assert.equal(ledger.claim(claim("1", 1000), "n", LIMITS, NOON, NOON).kind, "new");
-    assert.equal(ledger.judge(claim("2", 1), "n", LIMITS, NOON).kind, "full");
+    assert.equal(ledger.begin(claim("2", 1), "n", LIMITS, NOON).kind, "full");
   });
 
   test("a claim holds while it is being stored, however slow the upload was, then lapses", () => {
     const { book: ledger } = book();
     ledger.claim(claim("1"), "n", LIMITS, NOON - 30 * MINUTE, NOON);
-    assert.equal(ledger.judge(claim("1"), "n", LIMITS, NOON + MINUTE).kind, "storing");
+    assert.equal(ledger.begin(claim("1"), "n", LIMITS, NOON + MINUTE).kind, "storing");
     assert.equal(ledger.claim(claim("1"), "n", LIMITS, NOON, NOON + 6 * MINUTE).kind, "new");
   });
 
@@ -56,10 +57,28 @@ describe("the ledger", () => {
     const { book: ledger } = book();
     ledger.claim(claim("1"), "n", LIMITS, NOON - 30 * MINUTE, NOON);
     ledger.confirm("1");
-    assert.deepEqual(ledger.judge(claim("1"), "n", LIMITS, NOON + 40 * DAY), { kind: "stored", receivedAt: NOON - 30 * MINUTE });
-    assert.equal(ledger.judge(claim("1", 10, "b"), "n", LIMITS, NOON).kind, "conflict");
+    assert.deepEqual(ledger.begin(claim("1"), "n", LIMITS, NOON + 40 * DAY), { kind: "stored", receivedAt: NOON - 30 * MINUTE });
+    assert.equal(ledger.begin(claim("1", 10, "b"), "n", LIMITS, NOON).kind, "conflict");
     ledger.release("1");
-    assert.equal(ledger.judge(claim("1", 10, "b"), "n", LIMITS, NOON).kind, "new");
+    assert.equal(ledger.begin(claim("1", 10, "b"), "n", LIMITS, NOON).kind, "new");
+  });
+
+  test("counts every attempt but those from a network past its own number, and writes nothing once closed", () => {
+    const { book: ledger, db } = book();
+    const attempts = () => Number(db.prepare("SELECT attempts FROM days").get()!.attempts);
+    ledger.saltFor(NOON);
+    for (const network of ["a", "a", "a", "a", "b"]) ledger.begin(claim(network), network, LIMITS, NOON);
+    assert.equal(attempts(), 4);
+    assert.deepEqual(ledger.begin(claim("x"), "a", LIMITS, NOON), { kind: "closed", to: "network" });
+    ledger.begin(claim("x"), "b", LIMITS, NOON);
+    assert.deepEqual(ledger.begin(claim("x"), "c", LIMITS, NOON), { kind: "closed", to: "everyone" });
+    assert.equal(attempts(), 5);
+    assert.equal(ledger.startLarge(1, NOON), true);
+    assert.equal(ledger.startLarge(1, NOON), false);
+    ledger.saltFor(NOON + DAY);
+    assert.equal(ledger.begin(claim("x"), "a", LIMITS, NOON + DAY).kind, "new");
+    ledger.tidy(NOON + DAY);
+    assert.equal(db.prepare("SELECT * FROM networks").all().length, 1, "yesterday's are gone");
   });
 
   test("forgets the sender after a day and the report after 90", () => {
@@ -73,17 +92,23 @@ describe("the ledger", () => {
     assert.deepEqual(row(), { network: "n" });
     assert.equal(ledger.tidy(NOON + DAY), true);
     assert.deepEqual(row(), { network: null });
-    assert.equal(db.prepare("SELECT * FROM salts").all().length, 0);
+    assert.equal(db.prepare("SELECT * FROM days").all().length, 0);
     assert.notEqual(ledger.saltFor(NOON + DAY), salt);
     assert.equal(ledger.tidy(NOON + 90 * DAY), false);
   });
 });
 
-test("a reference is stable, readable, and different for a different id", async () => {
-  const first = await referenceFor("00000000-0000-4000-8000-000000000001");
+test("a reference is stable and readable, and only the ledger's key can work it out", async () => {
+  const [one, two] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"] as const;
+  const first = await referenceFor(one, "key");
+  assert.match(first, /^FD-[2-9A-HJKMNP-Z]{8}$/);
   assert.match(first, REFERENCE);
-  assert.equal(await referenceFor("00000000-0000-4000-8000-000000000001"), first);
-  assert.notEqual(await referenceFor("00000000-0000-4000-8000-000000000002"), first);
+  assert.equal(await referenceFor(one, "key"), first);
+  assert.notEqual(await referenceFor(two, "key"), first);
+  assert.notEqual(await referenceFor(one, "another key"), first);
+  const { book: ledger } = book();
+  assert.equal(ledger.referenceKey(), ledger.referenceKey());
+  assert.notEqual(ledger.referenceKey(), book().book.referenceKey());
 });
 
 test("the folder is the month the report came in, and the config names the same bucket", () => {
@@ -96,12 +121,13 @@ test("R2 deletes reports on the day the sender was told", () => {
   assert.equal(rules[0].deleteObjectsTransition.condition.maxAge, RETENTION_DAYS * 86_400);
 });
 
-test("an IPv6 address counts as its /64", () => {
+test("an IPv6 address counts as its /48", () => {
   assert.equal(networkOf("192.0.2.1"), "192.0.2.1");
   assert.equal(networkOf(null), "unknown");
-  for (const address of ["2001:db8:0:2::1", "2001:0db8:0000:0002:aaaa:bbbb:cccc:dddd", "2001:DB8::2:0:0:0:9"])
-    assert.equal(networkOf(address), "2001:db8:0:2::/64", address);
-  assert.equal(networkOf("::1"), "0:0:0:0::/64");
+  for (const address of ["2001:db8:0:2::1", "2001:0db8:0000:ffff:aaaa:bbbb:cccc:dddd", "2001:DB8::2:0:0:0:9"])
+    assert.equal(networkOf(address), "2001:db8:0::/48", address);
+  assert.equal(networkOf("::1"), "0:0:0::/48");
+  assert.equal(networkOf("1::2:3:4:5:6:7"), "1:0:2::/48");
 });
 
 describe("the multipart reader", () => {
@@ -155,7 +181,7 @@ describe("unpacking a stranger's zip", () => {
   let count = 0;
   const unpack = (bundle: Buffer, limit?: number) => {
     const into = mkdtempSync(join(scratch, `${count++}-`));
-    return { into, run: () => unzip(bundle, into, limit) };
+    return { into, run: () => zips.unzip(bundle, into, limit) };
   };
   const data = Buffer.from("hello");
 
@@ -167,13 +193,28 @@ describe("unpacking a stranger's zip", () => {
     assert.equal(readFileSync(join(into, "link"), "utf8"), "/etc/passwd", "a link is written as the text it holds");
   });
 
-  for (const name of ["../escaped", "a/../../escaped", "/escaped", "a//b", "..\\escaped", "./a", "a‮txt", "a\u0000b", ""])
+  for (const name of ["../escaped", "a/../../escaped", "/escaped", "a//b", "..\\escaped", "./a", "a\u202etxt", "a\u0000b", ""])
     test(`refuses the name ${JSON.stringify(name)}`, () => {
       const { into, run } = unpack(zip([{ name, data }]));
       assert.throws(run, /unsafe file name/);
       assert.deepEqual(readdirSync(into), []);
       assert.ok(!existsSync(join(scratch, "escaped")));
     });
+
+  for (const name of [".zshrc", "logs/.mcp.json", ".claude/settings.json", "CLAUDE.md", "logs/claude.MD", "Agents.md", "AGENT\u017f.md", "\uff23LAUDE.md", "GEMINI.md", "CLAUDE.local.md", "AGENTS.override.md", "SKILL.md", "mcp.json", "copilot-instructions.md"])
+    test(`refuses ${JSON.stringify(name)}, which a shell or an agent would obey`, () => {
+      const { into, run } = unpack(zip([{ name: "ok.txt", data }, { name, data }]));
+      assert.throws(run, /unsafe file name/);
+      assert.deepEqual(readdirSync(into), [], "names are checked before anything is written");
+    });
+
+  test("marks what came from a stranger, so macOS asks before opening it", { skip: process.platform !== "darwin" }, () => {
+    const { into, run } = unpack(zip([{ name: "logs/a.txt", data }]));
+    run();
+    zips.quarantine(into);
+    const mark = execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", join(into, "logs/a.txt")], { encoding: "utf8" });
+    assert.match(mark, /^0081;[0-9a-f]+;Flight Deck bug report;/);
+  });
 
   test("stops a bomb at the limit, whatever size the zip declares", () => {
     const bomb = zip([{ name: "a", data: Buffer.alloc(600_000) }, { name: "b", data: Buffer.alloc(600_000), declared: 1 }]);

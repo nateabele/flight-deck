@@ -34,7 +34,7 @@ function check(condition: unknown, what: string): asserts condition {
   console.log(`  ok  ${what}`);
 }
 async function until(what: string, condition: () => boolean | Promise<boolean>): Promise<void> {
-  for (const deadline = Date.now() + 60_000; Date.now() < deadline; await pause(1000)) {
+  for (const deadline = Date.now() + 60_000; Date.now() < deadline; await pause(2000)) { // Slower than the zone's rate-limiting rule.
     if (logs.exitCode !== null) break;
     if (await condition()) return;
   }
@@ -94,6 +94,8 @@ try {
   const fetched = await fetchReport(reference, where, { into: join(scratch, "report") });
   folder = fetched.keys[0]!.replace(/\/meta\.json$/, "");
   check(fetched.unpacked, "fetch-report finds meta.json and bundle.zip in R2, and the hash matches");
+  const byId = await fetchReport(meta.id, where, { into: join(scratch, "by-id"), unzip: false });
+  check(byId.keys.join() === fetched.keys.join(), "fetch-report finds the same report by its id");
 
   await until("the email", () => new RegExp(`email-[a-z-]+[^}]*${reference}`).test(logged));
   const outcome = new RegExp(`(email-[a-z-]+)[^}]*${reference}[^}]*`).exec(logged)!;

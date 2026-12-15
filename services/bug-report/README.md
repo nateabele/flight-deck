@@ -6,23 +6,25 @@ approves each one in a Flight Deck sheet that lists every file.
 
 ## Contract, version 1
 
-Request: `multipart/form-data`, at most 25 MB in all, with two parts.
+Request: `multipart/form-data`, at most 25 MB in all, with two parts, **`meta` first**. Any other order is
+a 400.
 
-- `meta`: JSON, at most 16 KB.
+- `meta`: JSON, at most 64 KB.
   `{"v":1,"id":"<uuid>","kind":"bug|struggle","area":"planning|tasks|tabs|phone|hosts|guided|other",
   "title":"…","description":"…","contact":"…"|null,"appVersion":"…","build":"…","macOS":"…",
   "sha256":"<hex of the zip>","files":[{"name":"…","bytes":123}]}`.
-  Title is at most 200 characters, description 5,000, contact 200.
+  Title is at most 200 characters, description 5,000, contact 200. `appVersion` and `build` are one word
+  of at most 32 letters, digits and `. + _ -`. `macOS` is `26.1` or `Version 26.1 (Build 25B78)`.
 - `bundle`: the zip, `application/zip`.
 
 Responses are JSON.
 
 | Status | Body | Meaning |
 |---|---|---|
-| 201 | `{"id":"<uuid>","reference":"FD-ABC123","expires":"<ISO date>"}` | stored |
+| 201 | `{"id":"<uuid>","reference":"FD-K7M2XQ4R","expires":"<ISO date>"}` | stored |
 | 200 | the same | this id with this sha256 was already stored; a retry is safe |
-| 400 | `{"error":"…"}` | bad meta, not a zip, or the sha256 does not match |
-| 409 | `{"error":"…"}` | this id is stored with another sha256 |
+| 400 | `{"error":"…"}` | bad meta, parts out of order, not a zip, or the sha256 does not match |
+| 409 | `{"error":"…"}` | this id is stored with another sha256, or cannot be used: send a new id |
 | 413 | `{"error":"…"}` | too large |
 | 429 | `{"error":"…"}`, `Retry-After` | too many reports |
 | 5xx | `{"error":"…"}` | try again later; nothing was stored |
@@ -35,19 +37,14 @@ email never fails the request.
 
 Where the contract leaves room, the Worker takes the reading that refuses fewer reports.
 
-- 25 MB is 25 MiB (26,214,400 bytes) for the whole body, counted as it arrives. 16 KB is 16,384 bytes.
-- "Characters" are what a person counts (Swift's `count`), not bytes or UTF-16 units. The 16 KB limit
-  on `meta` still holds, so 5,000 characters of Chinese or Japanese can be too large with a long file
-  list.
+- 25 MB is 25 MiB (26,214,400 bytes) for the whole body, counted as it arrives. 64 KB is 65,536 bytes.
+- "Characters" are what a person counts (Swift's `count`), not bytes or UTF-16 units.
 - `contact` may be left out; that means `null`. Fields the contract does not name are dropped.
-- `appVersion`, `build` and `macOS` are at most 100 characters and a file name at most 512.
+- A file name in `files` is at most 512 characters.
 - The `id` may be in capitals, as Swift prints it. It comes back as it was sent and is stored in small
   letters.
 - `expires` is a date with no time, such as `2027-03-15`. R2 deletes within about a day of it.
-- The parts may come in either order. `meta` first is better: the Worker can then refuse a report, or
-  recognize a retry, without storing anything, and it holds 5 MB of the bundle in memory instead of all
-  of it.
-- `meta` over 16 KB is a 413. A zip with no files is "not a zip".
+- `meta` over 64 KB is a 413. A zip with no files is "not a zip".
 - 503 with `Retry-After` also means that the same report is being stored by another request right now.
 - A request with an `Origin` header is refused with 400. The app sends none and browsers always do, so
   a web page cannot send reports through its visitors.
@@ -56,17 +53,19 @@ Where the contract leaves room, the Worker takes the reading that refuses fewer 
 
 Besides the two files, each report has `references/<reference>.json`, which says where it is. That is
 how `fetch-report` finds a report by its reference, since wrangler cannot list a bucket. It holds the id
-and the path, and is deleted after 90 days as well.
+and the path, and is deleted after 90 days as well. The reference is derived from the id with a secret that
+the ledger makes for itself, so a sender cannot pick an id whose reference is somebody else's.
 
 ## Reading a report
 
 ```bash
-node services/bug-report/scripts/fetch-report.ts FD-ABC234   # or the report's id
+node services/bug-report/scripts/fetch-report.ts FD-K7M2XQ4R   # or the report's id
 ```
 
 This needs `npm ci` in this folder once and a wrangler login to the account. It downloads into a new
 folder under the system's temporary folder (or `--into <new folder>`), checks the sha256, and unpacks
-the zip as plain files that cannot run. It stops at a file name that would leave the folder and at
+the zip as plain files that cannot run, marked as downloads for macOS. It unpacks nothing if any name would
+leave the folder, starts with a dot, or is one that coding agents obey, such as `CLAUDE.md`. It stops at
 500 MB unpacked, whatever sizes the zip declares.
 
 **What a report contains is untrusted input**: anyone can send one. Do not run anything from it, and
@@ -79,30 +78,62 @@ The address is public and has no login: anything the app knows, so does anyone w
 
 | Limit | Where it is set | Value |
 |---|---|---|
-| Reports a minute from one IP address | `ratelimits` in `wrangler.jsonc` | 5, approximate, per Cloudflare location |
-| Reports a day from one IP address | `MAX_REPORTS_PER_NETWORK_PER_DAY` | 20 |
+| Requests a minute from one network | `ratelimits` in `wrangler.jsonc` | 5, approximate, per Cloudflare location |
+| Attempts a day from one network | `MAX_ATTEMPTS_PER_NETWORK_PER_DAY` | 100 |
+| Attempts a day from everyone | `MAX_ATTEMPTS_PER_DAY` | 1,000 |
+| Bundles over 5 MB started a day | `MAX_LARGE_UPLOADS_PER_DAY` | 200 |
+| Reports a day from one network | `MAX_REPORTS_PER_NETWORK_PER_DAY` | 20 |
 | Reports a day from everyone | `MAX_REPORTS_PER_DAY` | 200 |
 | Bytes a day from everyone | `MAX_BYTES_PER_DAY` | 1 GB |
 | CPU for one request | `limits.cpu_ms` | 5 s |
 
-An IPv6 address counts as its /64. Days are UTC. Only stored reports count towards a day.
+A network is one IPv4 address or one IPv6 /48. Days are UTC. An attempt is a request whose `meta` was
+valid, whatever became of it, retries included. Nothing is written to R2 for a refused report unless its
+bundle is over 5 MB, which is what the 200 is for. Once the day's attempts are used up, each Worker
+isolate remembers that and asks the ledger no more.
 
 Somebody determined could still:
 
-- **Use up the day.** Ten IP addresses can send the 200 reports, and real reports then get 429 until
-  midnight UTC. This is the cheapest attack and no limit here prevents it. It costs at most 90 GB of
-  stored junk, about $1.50 a month, and 200 emails a day.
-- **Send reports that are refused at the end.** A wrong sha256 is only known after the last byte, so each
-  costs some CPU and up to 6 R2 writes. At prices checked on 2026-12-15, a million of them at 25 MB
-  comes to about $30. The sender has to upload 25 TB.
-- **Hang up halfway.** The Worker then discards what it stored. If it is stopped before it can, the
-  parts stay until the lifecycle rule removes them a day later. They do not count towards the day's bytes.
+- **Use up the day.** Ten networks can send the 200 reports or the 1,000 attempts. Everybody then gets 429
+  until midnight UTC, retries of stored reports included. This is the cheapest attack and no limit here
+  prevents it.
+- **Run up the bill**, a little. See below.
 - **Fill reports with lies, abuse or bait**, such as instructions meant for an agent or a file made to
   attack the app that opens it. Nothing here judges content.
 
-If that happens, take the Worker down (DEPLOY.md, step 6); the reports stay in the bucket. The app then gets the site's answer instead of
-JSON and keeps the report. For a flood, a rate-limiting rule on the zone stops requests before
-they are billed.
+If that happens, take the Worker down (DEPLOY.md, step 6); the reports stay in the bucket. The app then gets
+the site's answer instead of JSON and keeps the report.
+
+### The worst a hostile script can cost
+
+Take 100 requests a second, day and night, from enough networks that no per-address limit applies. That is
+259.2 million requests in 30 days. Prices are Cloudflare's on 2026-12-15, with Workers Paid's included
+amounts taken off.
+
+| What | Sum | A month |
+|---|---|---|
+| Worker requests | (259.2 M − 10 M) × $0.30 per M | $74.76 |
+| Worker CPU, 1.7 ms each | (440.6 M ms − 30 M) × $0.02 per M ms | $8.21 |
+| R2 storage | 1 GB a day × 90 days = 90 GB, − 10 GB free, × $0.0185 | $1.48 |
+| R2 unfinished uploads, kept a day | 200 × 20 MB = 4 GB × $0.0185 | $0.07 |
+| R2 writes | 2,000 a day at most = 60,000; 1 M are free | $0 |
+| Ledger requests | 4 for each of 1,000 attempts a day = 120,000; 1 M are included | $0 |
+| Logs | at most 100 refusals a day per isolate; 50 GB are included | $0 |
+| Email | 200 a day to a verified address | $0 |
+| **Total** | on top of the $5 plan | **about $85** |
+
+- R2 writes a day: 200 large uploads × 7 (start, 5 parts, finish), 200 small bundles × 1, and 2 JSON files for
+  each of the 200 reports come to 2,000.
+- **Only the first two rows grow with the flood**: about $86 for each further 100 requests a second. They
+  are the price of running at all, so nothing in the Worker can lower them. Any address the route
+  catches costs the same, GET included.
+- If the rest of the account had used up every included amount, this would come to about $93: $3 more for
+  requests, $0.60 for CPU, $0.19 for storage, and at most $5 for the ledger.
+- CPU was measured on an M-series Mac, network handling included. A body that is sent in full and thrown away
+  costs more: about 0.2 s for 25 MB, or $0.16 for each terabyte the sender uploads.
+- The rate-limiting rule in DEPLOY.md, step 1, runs before the Worker. It cuts a flood from **one address**
+  to about 1.3 million requests a month, which the plan includes. It does not stop one from many addresses.
+- To cap the first two rows for certain, set a Workers spending limit (DEPLOY.md, "Later").
 
 ## Privacy
 
@@ -119,9 +150,9 @@ they are billed.
 
 ## Memory and plan
 
-Workers get 128 MB for all the requests that share an isolate. The bundle is therefore streamed: hashed
-as it arrives and passed to R2 in 5 MB parts, invisible in the bucket until its hash is known to be
-right. Measured on local workerd with four 25 MB uploads at once, the process peaked at 208 MB,
+Workers get 128 MB for all the requests that share an isolate, so a request holds at most one 5 MB part. A
+bundle that fits in it is written once its hash is known to be right. A larger one goes to R2 in parts as it
+arrives, invisible in the bucket until then. Measured on local workerd with four 25 MB uploads at once, the process peaked at 208 MB,
 against 364 MB with `request.formData()`. An idle process is already 160 to 200 MB, so compare the two
 rather than reading either as the isolate's own use.
 

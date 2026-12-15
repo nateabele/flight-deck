@@ -22,17 +22,37 @@ Checked without changing anything, with `npm run preflight`, `dig` and wrangler'
   the Worker are free.
 - **The DNS records in step 5 clash with nothing.** The domain has no MX, SPF, DKIM or DMARC record, and
   nothing at `cf-bounce`.
+- The zone is on the Free plan, which allows one rate-limiting rule. Whether it already has one could not be
+  read with this login.
 - The site answers every path with its front page, `/bug-report` included, so no page is hidden.
 - Whether the account is on Workers Paid could not be read with this login.
 
-## 1. Turn on R2, and check the plan (a person, in the dashboard)
+## 1. Turn on R2, check the plan, add the rate-limiting rule (a person, in the dashboard)
 
 - **R2:** dash.cloudflare.com → R2 object storage → turn it on. It asks for a payment method.
   Free up to 10 GB stored.
 - **Plan:** Workers & Pages → Plans → **Workers Paid**, $5 a month for the whole account if it is not
   on already. Hashing a large report takes about ten times the CPU the Free plan allows.
+- **Rate-limiting rule:** flightdeckapp.dev → Security → Security rules → Create rule → Rate limiting rules.
+  wrangler has no command for this, and Cloudflare refuses this login's token for it, so a person has to do it.
+  Free.
 
-Undo: cancel either in the same place.
+  | Field | Value |
+  |---|---|
+  | Rule name | `bug-report flood` |
+  | When incoming requests match (Edit expression) | `starts_with(http.request.uri.path, "/bug-report")` |
+  | With the same characteristics | IP |
+  | When rate exceeds | 10 requests per 10 seconds |
+  | Then take action | Block, for 10 seconds |
+
+  It stops a flood from one address before the Worker runs, so before it is billed. The app sends one
+  request for each report, so a whole office behind one address stays far below it. If the zone's one
+  rule is already in use, leave that rule alone: the Worker's own limits hold without this one.
+
+  Check, after step 6: `for i in $(seq 15); do curl -s -o /dev/null -w '%{http_code} ' https://flightdeckapp.dev/bug-report; done`
+  ends in 429s. Cloudflare's counts lag a little, so run it twice before deciding that it does not work.
+
+Undo: cancel or delete each in the same place.
 
 ## 2. Verify the recipient (a person, in their inbox)
 
@@ -139,11 +159,14 @@ stored and ends with `LIVE TEST PASS`. If anything could not be deleted, it fail
 
 "Accepted" means that Cloudflare took the email, not that it arrived. **Look for two emails titled
 `SYNTHETIC LIVE TEST`**, in spam as well. Each test also leaves one line in the ledger, with no report text,
-which counts towards that day's 200 reports and is gone after 90 days.
+which counts towards that day's limits and is gone after 90 days.
 
 ## Later
 
 - New version: `../../scripts/test-bug-report.sh`, then `npx wrangler deploy`, then step 8.
 - Logs: the dashboard, under the Worker's Logs, or `npx wrangler tail`.
-- Spending: Cloudflare has an account-wide Workers spending limit (Billing → Spend Management). At the limit
-  it stops every Worker in the account, not just this one.
+- Spending: the Worker's own limits bound everything but Worker requests and CPU. At 100 hostile requests a
+  second, day and night, those two come to 249.2 M × $0.30 + 410.6 M ms × $0.02 = about $83 a month, and
+  the whole bill to about $85 plus the plan (the sums are in README.md). To cap that, set a Workers spending
+  limit: Billing → Spend Management. It covers exactly requests and CPU, and takes a while to act. At the
+  limit it stops **every** Worker in the account, not just this one.
