@@ -1176,7 +1176,7 @@ public enum CLIHelp {
                     arguments: [intakeArg]
                 ),
                 Page(
-                    name: "landing integrator", summary: "the Integrator's answers: resolved, blame, file, not-ours",
+                    name: "landing integrator", summary: "the Integrator: resolved, blame, file, not-ours",
                     usage: ["flightdeck landing resolved",
                             "flightdeck landing blame TASK... --reason TEXT",
                             "flightdeck landing file --title TEXT [--body TEXT]",
