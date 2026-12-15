@@ -35,6 +35,10 @@ final class GateRunnerTests: XCTestCase {
                    uptime: { ProcessInfo.processInfo.systemUptime + ahead })
     }
 
+    /// Every login shell of this Mac that a user is likely to have.
+    private static let shells = ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash", "/bin/ksh", "/opt/homebrew/bin/fish", "/usr/local/bin/fish"]
+        .filter(FileManager.default.isExecutableFile(atPath:))
+
     /// A child of the command that ignores SIGTERM and writes its pid to `child`.
     private static let stubborn = #"sh -c 'trap "" TERM; echo $$ > child; while :; do sleep 1; done' & "#
 
@@ -123,23 +127,74 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertEqual(all.first?.count, 99, "never half a line")
     }
 
+    /// A pass that is not one lands broken code. Each of these ends itself on a failure, and a login
+    /// shell that outlived its SIGTERM turned that into exit 0.
+    func testACommandThatEndsItselfNeverPasses() async throws {
+        let commands = ["false || kill 0", "false || kill $$", "fail() { kill $$; }; false || fail; echo ok",
+                        "(false || kill 0) & (sleep 1 || kill 0) & wait", "(sleep 0.5; kill $$) & sleep 1; echo ok"]
+        for shell in Self.shells {
+            let runner = runner(shell: shell)
+            var runs: [(String, UUID)] = []
+            for command in commands {
+                for _ in 0..<10 { runs.append((command, try start(command, on: runner))) }
+            }
+            for (command, id) in runs {
+                let state = try await end(of: id, on: runner)
+                XCTAssertEqual(state, .finished(143), "\(shell): \(command)")
+            }
+        }
+    }
+
     /// `trap "kill 0" EXIT` is how a script stops the servers it started. It reaches every process of
-    /// the script's group, so neither the wrapper nor the login shell may die of it.
+    /// the script's group.
     func testAScriptThatKillsItsOwnGroupKeepsItsResult() async throws {
+        try suite()
+        for shell in Self.shells {
+            let runner = runner(shell: shell)
+            for code in [0, 3] {
+                let id = try start("./suite.sh \(code)", on: runner)
+                let state = try await end(of: id, on: runner)
+                XCTAssertEqual(state, .finished(Int32(code)), shell)
+                XCTAssertTrue(runner.tail(id, lines: 50).hasSuffix("ran \(code)"), "no job lines: \(runner.tail(id, lines: 50))")
+            }
+        }
+    }
+
+    /// The shell around such a script dies with it. That reads as failed, and the log says why.
+    func testAScriptThatKillsTheShellAroundItFailsAndSaysWhy() async throws {
+        try suite()
+        for shell in Self.shells {
+            let runner = runner(shell: shell)
+            let id = try start("cd . && ./suite.sh 0", on: runner)
+            let state = try await end(of: id, on: runner)
+            XCTAssertEqual(state, .finished(143), shell)
+            XCTAssertEqual(runner.tail(id, lines: 1), "Flight Deck: the tests were ended by SIGTERM. If a script stops its own "
+                + "helpers with `kill 0`, make that script the whole test command.", shell)
+        }
+        let runner = runner()
+        let id = try start("printf 'no line break'; kill $$", on: runner)
+        _ = try await end(of: id, on: runner)
+        XCTAssertTrue(runner.tail(id, lines: 5).contains("no line break\n"), "on a line of its own")
+    }
+
+    private func suite() throws {
         let script = temp.appendingPathComponent("suite.sh")
         try "#!/bin/bash\ntrap \"kill 0\" EXIT\n/bin/sleep 60 &\necho \"ran $1\"\nexit $1\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let shells = ["/bin/sh", "/bin/bash", "/bin/zsh", "/opt/homebrew/bin/fish", "/usr/local/bin/fish"]
-        for shell in shells where FileManager.default.isExecutableFile(atPath: shell) {
+    }
+
+    /// A startup file that ends the shell, or replaces it, ends with 0 and has run no test.
+    func testALoginShellThatNeverRunsTheCommandDoesNotPass() async throws {
+        for name in [".profile", ".zprofile"] {
+            try "exit 0\n".write(to: temp.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        for shell in ["/bin/sh", "/bin/zsh"] {
             let runner = runner(shell: shell)
-            for (command, code, log) in [("./suite.sh 0", 0, "ran 0"), ("./suite.sh 3", 3, "ran 3"),
-                                         ("cd . && ./suite.sh 0", 0, "ran 0"), ("./suite.sh 4; echo after", 0, "ran 4\nafter")] {
-                let id = try start(command, on: runner)
-                let state = try await end(of: id, on: runner)
-                XCTAssertEqual(state, .finished(Int32(code)), "\(shell): \(command)")
-                XCTAssertTrue(runner.tail(id, lines: 50).hasSuffix(log), "no job lines: \(runner.tail(id, lines: 50))")
-            }
+            let id = try start("true", on: runner)
+            let state = try await end(of: id, on: runner)
+            XCTAssertEqual(state, .finished(125), shell)
+            XCTAssertEqual(runner.tail(id, lines: 1), "Flight Deck: the login shell ended before it ran the tests.", shell)
         }
     }
 
@@ -172,8 +227,20 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: runner.log(id), encoding: .utf8), direct)
     }
 
+    /// A shared command cannot depend on each user's login shell.
+    func testTheCommandIsShellSyntaxUnderEveryLoginShell() async throws {
+        let command = "x='a \"b\" $HOME'; if [ \"$x\" ]; then echo \"$x\"; fi\ncat <<'END'\n$x `y` \\\nEND\nexit 6"
+        for shell in Self.shells {
+            let runner = runner(shell: shell)
+            let id = try start(command, on: runner)
+            let state = try await end(of: id, on: runner)
+            XCTAssertEqual(state, .finished(6), shell)
+            XCTAssertTrue(runner.tail(id, lines: 50).hasSuffix("a \"b\" $HOME\n$x `y` \\"), "\(shell): \(runner.tail(id, lines: 50))")
+        }
+    }
+
     func testAnEmptyCommandIsNotAPassingTest() {
-        for command in ["", " \n\t "] {
+        for command in ["", " \n\t ", "# nothing yet", "\n  # one\r\n\n\t# two\n"] {
             XCTAssertThrowsError(try runner().start(command, in: temp.path, environment: [:]))
         }
     }
@@ -233,7 +300,9 @@ final class GateRunnerTests: XCTestCase {
             let mark = temp.appendingPathComponent("ran")
             let process = Process(), pipe = Pipe()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = ["-p", "-c", GateRunner.wrapper, "gate", "/bin/sh", "touch '\(mark.path)'", temp.path, "10"]
+            process.arguments = ["-p", "-c", GateRunner.wrapper, "gate", "/bin/sh", temp.path, "10"]
+            process.environment = ["FLIGHT_DECK_GATE_COMMAND": "/usr/bin/touch '\(mark.path)'",
+                                   "FLIGHT_DECK_GATE_STARTED": temp.path + "/started"]
             process.standardInput = pipe
             try process.run()
             try pipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
@@ -305,14 +374,82 @@ final class GateRunnerTests: XCTestCase {
         }
     }
 
-    /// The login shell outlives the SIGTERM of a `kill 0`, so it must not go on after a cancel.
     func testACancelledCommandDoesNotGoOnToItsNextStep() async throws {
-        let runner = runner(killGrace: 1)
-        let id = try start("echo $$ > up; sleep 30; echo next", on: runner)
-        _ = try await pid(in: "up")
+        for shell in Self.shells {
+            let runner = runner(shell: shell, killGrace: 1)
+            let id = try start("echo $$ > up; sleep 30; echo next", on: runner)
+            _ = try await pid(in: "up")
+            runner.cancel(id)
+            let state = try await end(of: id, on: runner)
+            XCTAssertEqual(state, .interrupted, shell)
+            XCTAssertFalse(runner.tail(id, lines: 10).contains("next"), shell)
+            try FileManager.default.removeItem(at: temp.appendingPathComponent("up"))
+        }
+    }
+
+    // MARK: - A process with a group of its own, as `timeout` and `set -m` make
+
+    func testACancelReachesAProcessWithItsOwnGroup() async throws {
+        let first = runner(killGrace: 1)
+        let id = try start("set -m; " + Self.stubborn + "wait", on: first)
+        let child = try await pid(in: "child")
+        XCTAssertNotEqual(getpgid(child), getpgid(getppid(of: child)))
+        first.cancel(id)
+        let next = runner(killGrace: 1)
+        XCTAssertEqual(next.state(id), .running)
+        let state = try await end(of: id, on: next)
+        XCTAssertFalse(isAlive(child), "it still had the worktree")
+        XCTAssertEqual(state, .interrupted)
+    }
+
+    func testACancelAsksAProcessWithItsOwnGroupFirst() async throws {
+        let runner = runner()
+        let id = try start(#"set -m; sh -c 'trap "echo > clean; exit" TERM; echo $$ > child; while :; do sleep 0.1; done' & wait"#, on: runner)
+        let child = try await pid(in: "child")
         runner.cancel(id)
         _ = try await end(of: id, on: runner)
-        XCTAssertFalse(runner.tail(id, lines: 10).contains("next"))
+        XCTAssertFalse(isAlive(child))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temp.appendingPathComponent("clean").path), "it could stop its servers")
+    }
+
+    func testANormalEndWaitsForAProcessWithItsOwnGroup() async throws {
+        let id = try start("set -m; " + Self.stubborn + "until [ -s child ]; do sleep 0.05; done; exit 5", on: runner(killGrace: 1))
+        let child = try await pid(in: "child")
+        // Long enough for the wrapper to be gone, so a new app finds only what it left behind.
+        try await eventually("the wrapper is gone") { (try? record(id).pid).map { !isAlive($0) } ?? false }
+        let next = runner(killGrace: 1)
+        XCTAssertEqual(next.state(id), .running)
+        XCTAssertTrue(isAlive(child))
+        let state = try await end(of: id, on: next)
+        XCTAssertFalse(isAlive(child))
+        XCTAssertEqual(state, .finished(5))
+    }
+
+    /// A daemon often starts as a session whose leader then exits. With the run's old pid, that looks
+    /// like what the run left behind.
+    func testAStrangersSessionUnderTheOldPidIsLeftAlone() async throws {
+        let runner = runner(killGrace: 0)
+        let other = try start("set -m; " + Self.stubborn + "until [ -s child ]; do sleep 0.05; done", on: runner)
+        let child = try await pid(in: "child")
+        let leader = try XCTUnwrap(record(other).pid)
+        try await eventually("the wrapper is gone") { !isAlive(leader) }
+
+        let id = try forge(pid: leader, startTime: 1)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3_600)],
+                                              ofItemAtPath: folder(id).appendingPathComponent("run.json").path)
+        XCTAssertEqual(runner.state(id), .interrupted)
+        runner.cancel(id)
+        XCTAssertEqual(runner.state(id), .interrupted)
+        XCTAssertTrue(isAlive(child), "not this run's, so never signalled")
+        let state = try await end(of: other, on: runner)
+        XCTAssertEqual(state, .finished(0))
+        XCTAssertFalse(isAlive(child))
+    }
+
+    private func getppid(of pid: pid_t) -> pid_t {
+        var info = proc_bsdinfo()
+        _ = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.stride))
+        return pid_t(info.pbi_ppid)
     }
 
     func testCancelAfterTheEndKeepsTheResult() async throws {
@@ -416,8 +553,8 @@ final class GateRunnerTests: XCTestCase {
             socket: "/s", shims: "/shims", cli: nil,
             integration: repo.appendingPathComponent("Resources/RouteShim", isDirectory: true))
         let runner = GateRunner(root: root, shell: "/bin/zsh")
-        let id = try runner.start("print -r -- $path[1] $path[2]", in: temp.path, environment: env)
+        let id = try runner.start("echo \"$PATH\"", in: temp.path, environment: env)
         _ = try await end(of: id, on: runner)
-        XCTAssertEqual(runner.tail(id, lines: 1), "/shims /user/first")
+        XCTAssertTrue(runner.tail(id, lines: 1).hasPrefix("/shims:/user/first:"), runner.tail(id, lines: 1))
     }
 }
