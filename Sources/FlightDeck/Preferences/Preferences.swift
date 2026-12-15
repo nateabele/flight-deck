@@ -111,6 +111,17 @@ struct GuidePreferences: Codable, Equatable {
         self.mode = mode
         self.firstRunAnswered = firstRunAnswered
     }
+
+    private enum CodingKeys: String, CodingKey { case mode, firstRunAnswered }
+
+    /// An unknown `mode` (a build that knows a newer one wrote it, then the user downgraded) reads
+    /// as nil, which is the developer default. Synthesized decoding would throw, and
+    /// `UserDefaultsPreferencesPersistence.load()` would then drop the whole blob and reset every flag.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try? c.decode(GuideMode.self, forKey: .mode)
+        firstRunAnswered = try c.decodeIfPresent(Bool.self, forKey: .firstRunAnswered)
+    }
 }
 
 /// Everything the Preferences window edits.

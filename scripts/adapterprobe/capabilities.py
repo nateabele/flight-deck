@@ -19,6 +19,13 @@ implements it exactly; a row must never reach for anything not on this list:
 own public surface (Task 2), not a fourth thing bolted on. Rows also read a handful of
 checked-in fixtures directly (plain `open()`), the same corpus `test_grammars.py` already reads
 from — that keeps "cheap" rows free of any live agent, per the design's §3.5 corpus rule.
+
+The guide hook rows are the exception to `ctx.probe` and `ctx.sandbox`: they call
+`hookprobe.probe(agent)` directly. `hookprobe` builds its own scratch home, runs the agent under
+`sandbox-exec` with real homes and the keychain refused, and strips the copied login's refresh token,
+because a hook has to be observed in one real model turn and that turn must not be able to sign the
+user out. The `ctx` sandbox does not give that confinement. One turn answers both the preToolUse and
+the stop row, so `_hook_report` runs it once per agent and the second row reads the first one's report.
 """
 import json
 import os

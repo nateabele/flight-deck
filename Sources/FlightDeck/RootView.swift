@@ -181,7 +181,8 @@ struct RootView: View {
     private var firstRunPresented: Binding<Bool> {
         Binding(
             get: {
-                firstRunOpen && !FirstRun.suppressedUnderTest && FirstRun.shouldOffer(
+                FirstRun.shouldPresent(
+                    open: firstRunOpen, suppressedUnderTest: FirstRun.suppressedUnderTest,
                     launchedWithoutSessions: store.launchedWithoutSessions,
                     answered: preferences?.firstRunAnswered ?? true)
             },

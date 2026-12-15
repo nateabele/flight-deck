@@ -34,6 +34,43 @@ final class GuidePreferencesTests: XCTestCase {
         XCTAssertFalse(store.isGuided(project: "/p"))
     }
 
+    /// A future build's mode must not make the whole blob fail: `load()` would reset every flag.
+    func testAnUnknownModeDecodesAsDeveloperAndKeepsTheRestOfTheBlob() throws {
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: try JSONEncoder().encode(Preferences(guide: GuidePreferences(mode: .guided, firstRunAnswered: true)))
+            ) as? [String: Any]
+        )
+        var guide = try XCTUnwrap(object["guide"] as? [String: Any])
+        guide["mode"] = "future"
+        object["guide"] = guide
+        let blob = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(Preferences.self, from: blob)
+        XCTAssertNil(decoded.guide?.mode)
+        XCTAssertEqual(decoded.guide?.firstRunAnswered, true)
+        let persistence = MemoryPersistence()
+        persistence.stored = decoded
+        XCTAssertEqual(PreferencesStore(persistence: persistence).guideMode, .developer)
+    }
+
+    /// Only a guided project's claude tab runs in `auto`. The pack itself is not asserted: it is
+    /// added only when the bundle carries one, and under xctest `Bundle.main` is not the app.
+    func testOptionsCarryAutoModeOnlyForAGuidedProject() {
+        let preferences = makeStore()
+        preferences.setProjectSettings("/guided", ProjectSettings(guided: true))
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences)
+
+        func permissionMode(_ project: String) -> FlagValue? {
+            guard case .success(.claude(let flags)) = store.launchOptions(for: .claude, project: project, overrides: nil) else {
+                XCTFail("claude options expected"); return nil
+            }
+            return flags.values["--permission-mode"]
+        }
+        XCTAssertEqual(permissionMode("/guided"), .value("auto"))
+        XCTAssertNil(permissionMode("/plain"))
+    }
+
     func testTheProjectOverrideWins() {
         let store = makeStore()
         store.guideMode = .guided
