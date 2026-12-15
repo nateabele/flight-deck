@@ -94,6 +94,27 @@ final class CLISessionResolverTests: XCTestCase {
         XCTAssertEqual(CLISessionResolver.project("here", in: makeFleet(), cwd: "/w/a/nested/src"), .success(projectB))
     }
 
+    /// A shell's directory is always the real one, while a project is kept under the path it was
+    /// opened by. Compared as text, `.` in a project opened through a symlink named the home folder's
+    /// project instead, so `lock list .` there showed no locks and `swarm ls .` no swarms.
+    func testDotFindsAProjectOpenedThroughASymlink() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cli-dot-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let real = root.appendingPathComponent("site"), link = root.appendingPathComponent("teaching/site")
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let fleet = FleetSnapshot(projects: [WireProject(id: projectA, name: "home", path: root.path, sessions: []),
+                                             WireProject(id: projectB, name: "site", path: link.path, sessions: [])])
+
+        XCTAssertEqual(CLISessionResolver.project(".", in: fleet, cwd: real.path), .success(projectB))
+        XCTAssertEqual(CLISessionResolver.project(".", in: fleet, cwd: real.path + "/src"), .success(projectB))
+        XCTAssertEqual(CLISessionResolver.project(real.path, in: fleet, cwd: "/irrelevant"), .success(projectB))
+        XCTAssertEqual(CLISessionResolver.project(link.path, in: fleet, cwd: "/irrelevant"), .success(projectB))
+        XCTAssertEqual(CLISessionResolver.project(".", in: fleet, cwd: root.path), .success(projectA))
+    }
+
     func testProjectByExactName() {
         XCTAssertEqual(CLISessionResolver.project("a", in: makeFleet(), cwd: "/irrelevant"), .success(projectA))
         XCTAssertEqual(CLISessionResolver.project("nested", in: makeFleet(), cwd: "/irrelevant"), .success(projectB))

@@ -204,11 +204,14 @@ repositories in about 12 s, with no refusal or warning, matching the dry run. Le
 - **The cutover's notice reached no working agent.** All three were in paused swarms, so they are in
   `untold`, and the report says "Flight Deck tries again when it next starts": a resume does not
   retry. They were told by hand with `flightdeck peer send`.
-- **`swarm pause` and `swarm resume` needed two tries for one swarm** (a project opened through a
-  symlinked path). Each first call exited 0 and changed nothing; the same calls on another project's
-  swarms worked the first time. Not investigated.
-- **`flightdeck lock list .` leaves out named locks** such as `merge:main`, held by the caller itself.
-  `lock why merge:main` shows them.
+- **`swarm ls` right after `swarm pause` or `resume` can show the state from before it.** The command
+  has worked by then (the swarm log has it at that second); the snapshot `ls` reads follows a moment
+  later. An earlier version of this note said that the commands needed two tries. They did not.
+- Fixed since: `.` named the wrong project in one opened through a symlink, so `lock list .` and
+  `swarm ls .` there were empty (an earlier version of this note blamed named locks).
+- Fixed since: a swarm agent whose turn ended on a temporary API error stayed stopped when **Retry
+  after API errors** was off. Its lease leaves failing requests to that ladder, so nothing else woke
+  it. An agent with a task now always has the ladder, except for rate limits, which the swarm handles.
 - **Agent Mail leaves untracked files the cutover does not touch:** its Windows launchers
   (`.githooks/*.cmd`, `*.ps1`) and its `__pycache__` in one project, and `.agent-mail.yaml` in five
   (tracked in two). All are inert.
@@ -2648,7 +2651,7 @@ Plan: [superpowers/plans/2026-09-21-multi-agent-search.md](superpowers/plans/202
 
 Spec: [superpowers/specs/2026-09-21-api-error-auto-retry-design.md](superpowers/specs/2026-09-21-api-error-auto-retry-design.md).
 An opt-in loop (**Retry after API errors**, off by default, in Shell & Environment →
-Recovery) that nudges an agent whose turn died on a transient API failure back to life on a
+Recovery; always on for a swarm agent that holds a task, rate limits excepted) that nudges an agent whose turn died on a transient API failure back to life on a
 backoff ladder, riding the existing `pendingPrompts` queue rather than a second typing path.
 
 - **The Mac shows the attempt number but no live countdown; the phone counts down.**

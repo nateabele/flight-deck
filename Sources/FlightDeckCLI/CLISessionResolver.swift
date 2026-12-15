@@ -73,8 +73,10 @@ public enum CLISessionResolver {
     ) -> Result<UUID, CLIResolveError> {
         if token == "." || token == "here" {
             // The longest ancestor wins: `/w/a` and `/w/a/nested` are both ancestors of
-            // `/w/a/nested/src`, and the nested one is the project actually current.
-            let ancestors = fleet.projects.filter { isAncestor($0.path, of: cwd) }
+            // `/w/a/nested/src`, and the nested one is the project actually current. Real paths:
+            // the shell's directory is one, and a project opened through a symlink is kept by its link.
+            let here = real(cwd)
+            let ancestors = fleet.projects.map { (id: $0.id, path: real($0.path)) }.filter { isAncestor($0.path, of: here) }
             if let closest = ancestors.max(by: { $0.path.count < $1.path.count }) {
                 return .success(closest.id)
             }
@@ -83,6 +85,9 @@ public enum CLISessionResolver {
 
         if let byPath = fleet.projects.first(where: { $0.path == token }) {
             return .success(byPath.id)
+        }
+        if token.hasPrefix("/"), let byRealPath = fleet.projects.first(where: { real($0.path) == real(token) }) {
+            return .success(byRealPath.id)
         }
 
         let nameMatches = fleet.projects.filter { $0.name == token }
@@ -103,6 +108,10 @@ public enum CLISessionResolver {
         }
 
         return .failure(.notFound(token))
+    }
+
+    private static func real(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
     /// `path` is `cwd` itself, or a directory containing it — `/w/a` is an ancestor of

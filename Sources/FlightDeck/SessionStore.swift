@@ -11597,6 +11597,22 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// Whether this tab's failure is for the retry ladder at all: the preference says so, or the tab
+    /// is a swarm agent with a task.
+    ///
+    /// Such an agent is retried whatever the preference says. The preference is opt-in because the
+    /// ladder types into a terminal, and the swarm types into this one already. And nothing else gets
+    /// it going: its lease never nudges an agent whose requests fail (`AgentLeasePolicy`), because the
+    /// ladder does. With the preference off, a ten-minute network failure at night kept a task with a
+    /// stopped agent for 6.5 hours (2026-12-15).
+    ///
+    /// Not its rate limits: the lease waits for the reset, or the task goes to another account.
+    private func mayRetry(_ error: SessionAPIError, for id: UUID) -> Bool {
+        if preferences?.autoRetriesAPIErrors == true { return true }
+        return swarmServiceIfBuilt?.holdsTask(id) == true
+            && !RateLimitClassifier.isRateLimit(status: error.status, kind: error.kind)
+    }
+
     /// Returns `error` with retry state attached, or with any retry state stripped when this
     /// failure must not be retried.
     ///
@@ -11616,7 +11632,7 @@ final class SessionStore: ObservableObject {
     /// starts a relaunched fleet at the floor.
     private func armed(_ error: SessionAPIError?, for id: UUID, attempt: Int? = nil) -> SessionAPIError? {
         guard var error else { return nil }
-        guard preferences?.autoRetriesAPIErrors == true,
+        guard mayRetry(error, for: id),
               // The user interrupted this tab by hand; see `retryInterrupted`.
               !retryInterrupted.contains(id),
               let session = session(for: id),
@@ -11651,14 +11667,11 @@ final class SessionStore: ObservableObject {
     /// unlike a restore's one-shot prompt, the next rung tries again.
     private func flushRetryBackoff() {
         let currentTime = now()
-        // Above the preference guard, not below it. `reapDecayedRetryEpisodes` is the only
-        // thing that ever drops an episode short of the tab closing, and the short-circuit
-        // below returns before reaching anything — so an episode created before a toggle-off
-        // used to linger for the life of the process, which is precisely the leak that
-        // function's own comment promises it prevents. Cheap here: it returns immediately on
+        // For every episode, whatever the preference says. This is the only thing that ever
+        // drops an episode short of the tab closing, so one created before a toggle-off would
+        // otherwise linger for the life of the process. Cheap here: it returns immediately on
         // an empty dictionary.
         reapDecayedRetryEpisodes(at: currentTime)
-        guard preferences?.autoRetriesAPIErrors == true else { return disarmAllRetries() }
         // Iterating `apiErrors` while `setAPIError` writes it is safe, and is left explicit
         // here because it reads like a bug: a Swift dictionary is a value type, so this walks
         // a copy taken when the loop began, and the writes below land on the property rather
@@ -11667,10 +11680,14 @@ final class SessionStore: ObservableObject {
         // it is that nothing in this body ever touches another tab's entry: each iteration
         // writes only `id`, after every read of `id` it is going to make.
         for (id, error) in apiErrors {
+            guard mayRetry(error, for: id) else {
+                disarmRetry(error, for: id)
+                continue
+            }
             guard let attempt = error.retryAttempt, let due = error.nextRetryAt else {
-                // Not armed, with the preference ON: either the failure arrived while the
-                // preference was off, or the toggle went off and `disarmAllRetries` stripped
-                // it. Arming here is what makes the toggle symmetric — off stops the loop on
+                // Not armed, though it may be retried: the failure arrived while the preference
+                // was off, the toggle went off and `disarmRetry` stripped it, or it was restored
+                // before the swarms were read. Arming here is what makes the toggle symmetric — off stops the loop on
                 // the next tick, on resumes it — and `armed` re-judges the failure on its own
                 // merits, so a permanent one stays unarmed at the cost of one refused call
                 // per tick. Exception: a tab latched in `retryInterrupted` stays unarmed
@@ -11744,21 +11761,18 @@ final class SessionStore: ObservableObject {
         setAPIError(id, armed(error, for: id))
     }
 
-    /// Strips retry state from every tab, without disturbing the errors themselves — the
-    /// badge is still true, only the loop stops. Reached when the preference goes off
-    /// mid-backoff, which is the one stop a user expects to be instant.
+    /// Strips a tab's retry state, without disturbing the error itself — the badge is still
+    /// true, only the loop stops. Reached when the preference goes off mid-backoff, which is the
+    /// one stop a user expects to be instant, and when a swarm agent's task is taken from it.
     ///
-    /// Runs on every tick while the preference is off, and that is cheap by construction:
-    /// only the FIRST tick after the toggle has anything to clear, because nothing can arm
-    /// while the preference is off. Every tick after it walks `apiErrors` — one entry per
-    /// *failed* tab, not per tab — matches no `where` clause, and emits nothing.
-    private func disarmAllRetries() {
-        for (id, error) in apiErrors where error.retryAttempt != nil {
-            var cleared = error
-            cleared.retryAttempt = nil
-            cleared.nextRetryAt = nil
-            setAPIError(id, cleared)
-        }
+    /// Runs on every tick while the tab may not be retried, and that is cheap by construction:
+    /// only the FIRST tick has anything to clear, because nothing can arm meanwhile.
+    private func disarmRetry(_ error: SessionAPIError, for id: UUID) {
+        guard error.retryAttempt != nil else { return }
+        var cleared = error
+        cleared.retryAttempt = nil
+        cleared.nextRetryAt = nil
+        setAPIError(id, cleared)
     }
 
     /// Claude → sidebar. Applied from the transcript watcher; never injects.
