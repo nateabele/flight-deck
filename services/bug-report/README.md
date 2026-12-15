@@ -153,12 +153,13 @@ amounts taken off.
   wrote, the title too, is on quoted lines. Both have control, invisible and text-direction characters
   removed.
 - The app takes out what it recognizes before it sends, and shows the files first. A person's or a
-  company's name that it does not know can remain where people's own words are kept, and nowhere else:
+  company's name that it does not know can remain where people's own words are kept:
   the sender's title and description (`report.json`, the email and its subject), the contact line (the
   email), the planning notes (`intake-rounds.json`), the plan (`intake-plan.md`), and the conversation
   (`transcript.jsonl`) when the sender turned it on. Everything else is the app's own sentences and
   values; of what agents printed, only errors known beforehand are kept (`intake.json`,
-  `intake-rounds.json`, `intake-runs.json`).
+  `intake-rounds.json`, `intake-runs.json`). A name that is also an ordinary word kept there (June, Max),
+  or that looks like one of the names Flight Deck gives agents (SilverLake), can remain in those too.
 
 ## Memory and plan
 

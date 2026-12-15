@@ -166,7 +166,7 @@ extension BugReportShape {
          "accounts": .list(all(each(.account, "id"), each(.code, "agent"), each(.number, "builtInHome", "removed", "signedInAsAnother"))),
          "tabs": .list(all(
             each(.id, "id", "intake", "conversation"), each(.place, "project"), each(.account, "account"), each(.date, "lastActiveAt"),
-            each(.code, "agent", "activity", "agentActivity", "terminalAttached"), each(.text, "waitingFor", "composer", "moving", "agentProcessStart"),
+            each(.code, "agent", "activity", "agentActivity", "terminalAttached", "composer", "moving"), each(.text, "waitingFor", "agentProcessStart"),
             each(.number, "isSubject", "swarmAgent", "titleCharacters", "inWorktree", "answerless", "subagents", "backgroundWork", "unread", "selected", "hasSurface", "hasShellProcess",
                  "shellPID", "agentPID", "watchesStatus", "asleep", "retryAttempt", "renamePending", "agentAlive"),
             ["apiError": apiError, "prompt": all(each(.id, "call"), each(.code, "unreadable"), each(.number, "inSubagent", "dialogFromHook")),
@@ -175,7 +175,7 @@ extension BugReportShape {
          "statusFiles": .list(all(each(.account, "account"), each(.id, "tab", "conversation"), each(.code, "activity"), each(.text, "waitingFor", "processStart", "pidStartedAt"),
                                   each(.date, "startedAt"), each(.number, "pid", "backgroundWork"))),
          "swarms": .list(all(each(.id, "id", "intake"), each(.place, "project"), each(.number, "freeSlots", "launchesAllowed", "isDriven"), each(.list(.task), "starting", "unsettledClaims"),
-                             ["agents": .list(all(each(.id, "session"), each(.text, "health"), each(.number, "blockedCharacters", "need", "contested"), each(.date, "blockedAt")))])),
+                             ["agents": .list(all(each(.id, "session"), each(.code, "health"), each(.number, "blockedCharacters", "need", "contested"), each(.date, "blockedAt")))])),
          "supervisor": all(each(.number, "passes", "firstPassDone"), ["refusals": .map(.id, .text)]),
          "intake": all(each(.id, "id"), each(.code, "state", "waitingToStart", "haltAsked"), each(.date, "waitingSince", "runnerHeartbeat", "unstaffedSince"), each(.text, "pause"),
                        each(.number, "editConflicts", "runnable", "graphRead"), each(.list(.task), "blockedTasks", "waitingTasks", "needTasks", "stalled", "active", "startingTasks"),

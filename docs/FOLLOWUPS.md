@@ -16,6 +16,10 @@ A report's free text keeps only words Flight Deck knows (ARCHITECTURE.md, "Bug r
   merge:main" arrives as "released <word>:<word>". Log values as `name=value`.
 - **Prose has only the pattern rules.** In the plan, the round notes and a conversation that was
   turned on, the name of a person or a company the app does not know is left as written.
+- **Rare terminal codes in prose still get through**, and can hide what stands against them: `ESC#8`,
+  `ESC%G`, `^[[A` written out, a code cut across two lines, and bold made with backspaces.
+- **An agent's known error keeps some words it was filled in with.** A value inside one, such as a file
+  name, loses all but its small words and its error words. Mask everything there but numbers and labels.
 - **A common project name costs readability.** With a project called `app` or `minutes`, the word is
   its label in every sentence. That is the ruling (R32), not an oversight.
 - **A system function's name can be masked in a crash.** The offset and the image's uuid are beside
