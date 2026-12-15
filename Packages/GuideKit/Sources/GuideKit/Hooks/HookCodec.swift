@@ -121,4 +121,12 @@ public enum HookCodecs {
         case .gemini, .opencode: return []
         }
     }
+
+    /// The tools with which the agent asks to plan first, and then puts a technical plan in front of the
+    /// person. Only claude has one. No capture of codex holds any: its plan mode is the person's to turn on,
+    /// and `update_plan` is a checklist that asks nobody. grok's only captured one, `exit_plan_mode`, leaves
+    /// the mode, and leaving is not refused: a person may have turned it on.
+    public static func planModeTools(for agent: HookAgent) -> Set<String> {
+        agent == .claude ? ["EnterPlanMode"] : []
+    }
 }
