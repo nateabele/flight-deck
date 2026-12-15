@@ -679,6 +679,12 @@ the first-run sheet ("Do you write code?": Yes, A little, No) and changed in Set
 `ProjectSettings.guided` overrides it per project (Settings → Projects), where an explicit Off keeps the
 record. `PreferencesStore.isGuided(project:)` and `explainsMore(project:)` are the only readers.
 
+*The welcome screen.* `FirstRunSheet` draws the question over `WelcomeScene`, an airfield drawn in one
+`Canvas`: the sky follows the answer pointed at, and the plane takes off before the sheet reports the
+answer (about a second; at once under Reduce Motion). The picture is hidden from VoiceOver, and each
+key carries its meaning in words. No answer is preselected, so Return does nothing until an arrow key
+has picked one.
+
 *The first run.* The sheet is offered when the app starts with no `sessions.json` and nothing answered
 (`FirstRun.shouldPresent`), so an upgrading user is never asked. A mode chosen in Settings is an answer.
 Once on screen the question is noted as pending, and a launch after a crash asks it again, since by then
