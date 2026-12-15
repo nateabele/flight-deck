@@ -652,52 +652,84 @@ final class FleetServiceTests: XCTestCase {
         }
     }
 
-    // MARK: - The `landing` execution, for a phone that does not know it
-
-    /// Every frame that carries an intake's `execution`, its summary with `needsAttention`.
-    private func executionFrames(_ execution: String, needsAttention: Bool) -> [ServerFrame] {
-        let project = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, at = Date(timeIntervalSince1970: 0)
-        let summary = WireIntakeSummary(id: project, title: "t", state: "released", needsAttention: needsAttention, createdAt: at,
-                                        execution: execution)
-        let wire = WireProject(id: project, name: "p", path: "/p", intakes: [summary])
-        return [.event(seq: 1, .projectIntakes(project: project, intakes: [summary])), .event(seq: 2, .projectAdded(wire, at: 0)),
-                .snapshot(seq: 3, fleet: FleetSnapshot(projects: [wire]), reason: .initial),
-                .intakeDetail(cid: 4, WireIntakeDetail(etag: "e", project: project, summary: summary, intent: "i", servedAt: at))]
+    /// "Agents in tabs may manage Flight Control: Nothing" stops a tab's `retry` at the socket, with the
+    /// code every other refusal uses, and neither the Integrator's answers nor a question.
+    func testATabMayNotRetryALandingWhenFlightControlIsReadOnly() async throws {
+        _ = try await standUp()
+        let service = try XCTUnwrap(service)
+        let socket = "/tmp/fdlr-\(UUID().uuidString.prefix(8)).sock"
+        try await service.startLocal(at: URL(fileURLWithPath: socket))
+        service.scopeLevel = { .full }
+        let tab = FleetClient(localCaller: ControlEnvironment.token(for: UUID(), secret: service.controlSecret))
+        defer { tab.disconnect() }
+        let ready = expectation(description: "snapshot")
+        var replies: [Int: String] = [:], answered: XCTestExpectation?
+        tab.onFrame = { frame in
+            if case .snapshot = frame { ready.fulfill() }
+            if case .err(let cid, let code, _) = frame { replies[cid] = code; answered?.fulfill() }
+        }
+        tab.connect(toLocal: socket, lastSeq: 0)
+        await fulfillment(of: [ready], timeout: 10)
+        for (setting, retry) in [(FlightControlScopeLevel.readOnly, "out_of_scope"), (.followsLevel, "not_implemented")] {
+            service.flightControlLevel = { setting }
+            let three = expectation(description: "three replies"); three.expectedFulfillmentCount = 3
+            answered = three
+            let cids = ["retry", "resolved", "status"].map { tab.send(FleetRequest.landing(WireLandingRequest(op: $0))) }
+            await fulfillment(of: [three], timeout: 10)
+            XCTAssertEqual(cids.map { replies[$0] }, [retry, "not_implemented", "not_implemented"], "\(setting)")
+        }
     }
 
-    private func reviewFrames(_ execution: String) -> [ServerFrame] {
-        let review = WireReleaseReview(state: "released", summary: "s", canRelease: false, releaseButton: "b", confirmation: "c",
-                                       execution: execution)
-        return [.intakeReview(cid: 5, review), .intakeTasks(cid: 6, WireIntakeTasks(review: review))]
+    // MARK: - The `landing` execution, for a phone that does not know it
+
+    /// Every frame that carries an intake's `execution`, for an intake in `state` whose landing
+    /// `landingNeedsYou`. A partial release always needs attention, whatever its landing does.
+    private func executionFrames(_ execution: String, state: String = "released", landingNeedsYou: Bool? = nil) -> [ServerFrame] {
+        let project = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, at = Date(timeIntervalSince1970: 0)
+        let summary = WireIntakeSummary(id: project, title: "t", state: state, needsAttention: state == "partiallyReleased", createdAt: at,
+                                        execution: execution, landingNeedsYou: landingNeedsYou)
+        let wire = WireProject(id: project, name: "p", path: "/p", intakes: [summary])
+        let review = WireReleaseReview(state: state, summary: "s", canRelease: false, releaseButton: "b", confirmation: "c",
+                                       execution: execution, landingNeedsYou: landingNeedsYou)
+        return [.event(seq: 1, .projectIntakes(project: project, intakes: [summary])), .event(seq: 2, .projectAdded(wire, at: 0)),
+                .snapshot(seq: 3, fleet: FleetSnapshot(projects: [wire]), reason: .initial),
+                .intakeDetail(cid: 4, WireIntakeDetail(etag: "e", project: project, summary: summary, intent: "i", servedAt: at)),
+                .intakeReview(cid: 5, review), .intakeTasks(cid: 6, WireIntakeTasks(review: review))]
     }
 
     /// A phone from before either capability, and a shipped one, which claims `executionStates`.
     private let phonesWithoutLanding: [Set<String>] = [[], Set(FleetCapability.supported)]
+    private let phonesWithLanding: [Set<String>] = [[FleetCapability.landingState],
+                                                    [FleetCapability.landingState, FleetCapability.executionStates]]
 
-    func testAPhoneThatDoesNotKnowLandingSeesExecuting() {
-        let landing = executionFrames("landing", needsAttention: false) + reviewFrames("landing")
-        let executing = executionFrames("executing", needsAttention: false) + reviewFrames("executing")
-        for caps in phonesWithoutLanding {
-            XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, executing, "\(caps)")
-        }
-        for caps: Set<String> in [[FleetCapability.landingState], [FleetCapability.landingState, FleetCapability.executionStates]] {
-            XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, landing, "\(caps)")
+    /// What every kind of phone gets for a landing that `needsYou`, in every frame.
+    private func assertLanding(needsYou: Bool?, reads expected: String, line: UInt = #line) {
+        for state in ["released", "partiallyReleased"] {
+            let landing = executionFrames("landing", state: state, landingNeedsYou: needsYou)
+            let older = executionFrames(expected, state: state, landingNeedsYou: needsYou)
+            for caps in phonesWithoutLanding {
+                XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, older, "\(state) \(caps)", line: line)
+            }
+            for caps in phonesWithLanding {
+                XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, landing, "\(state) \(caps)", line: line)
+            }
         }
     }
 
+    /// A partial release included: the intake needs attention, its landing does not.
+    func testAPhoneThatDoesNotKnowLandingSeesExecuting() {
+        assertLanding(needsYou: false, reads: "executing")
+        assertLanding(needsYou: nil, reads: "executing")
+    }
+
     func testAPhoneThatDoesNotKnowLandingSeesBlockedWhenItNeedsYou() {
-        let landing = executionFrames("landing", needsAttention: true), blocked = executionFrames("blocked", needsAttention: true)
-        for caps in phonesWithoutLanding {
-            XCTAssertEqual(landing.map { FleetService.adapted($0, caps: caps) }, blocked, "\(caps)")
-        }
-        XCTAssertEqual(landing.map { FleetService.adapted($0, caps: [FleetCapability.landingState]) }, landing)
+        assertLanding(needsYou: true, reads: "blocked")
     }
 
     /// The two capabilities are independent: neither one stands for the other's values.
     func testLandingChangesNothingForTheOtherExecutionStates() {
-        for needsAttention in [false, true] {
-            let stalled = executionFrames("stalled", needsAttention: needsAttention)
-            let blocked = executionFrames("blocked", needsAttention: needsAttention)
+        for state in ["released", "partiallyReleased"] {
+            let stalled = executionFrames("stalled", state: state), blocked = executionFrames("blocked", state: state)
             XCTAssertEqual(stalled.map { FleetService.adapted($0, caps: [FleetCapability.executionStates]) }, stalled)
             XCTAssertEqual(stalled.map { FleetService.adapted($0, caps: [FleetCapability.landingState]) }, blocked)
             XCTAssertEqual(stalled.map { FleetService.adapted($0, caps: []) }, blocked)

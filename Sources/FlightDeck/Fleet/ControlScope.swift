@@ -33,7 +33,8 @@ enum FlightControlScopeLevel: String, CaseIterable, Identifiable {
     /// A tab's agent manages Flight Control for the project its tab belongs to, and no other,
     /// unless `ControlScopeLevel` is read-only.
     case ownProject
-    /// A tab's agent reads Flight Control (requests are never refused) but changes none of it.
+    /// A tab's agent reads Flight Control but changes none of it. The only request this refuses is a
+    /// landing's `retry`: the others read, and the Integrator's answers are its job.
     case readOnly
 
     var id: String { rawValue }
@@ -249,7 +250,10 @@ enum ControlScope {
     /// that write follow the own-session rule instead (see their arm). Every other request only
     /// reads and is always allowed.
 
-    static func permits(_ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
+    static func permits(
+        _ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller,
+        flightControl: FlightControlScopeLevel = .followsLevel
+    ) -> Bool {
         // Before the full-scope and read shortcuts: a runner holds no tab's trust, so those
         // shortcuts do not apply to it.
         if case .intakeRunner = caller { return runnerPermits(request, level: level) }
@@ -295,14 +299,17 @@ enum ControlScope {
             case .invalid, .intakeRunner: return false
             }
         case .landing(let landing):
-            // `.lock`'s rule: `status` and `log` are open to every caller, and any other op, one this
-            // build does not know included, is a write. `resolved`, `blame`, `file` and `not-ours` are
-            // only for the project's Integrator tab or a person; which tab that is, the landing
-            // service knows and checks.
+            // `status` and `log` are open to every caller, as `.lock`'s reads are. The Integrator's
+            // answers pass for a session at every setting: the landing service alone knows which tab is
+            // the project's Integrator, and refuses the rest. Any other op, `retry` and one this build
+            // does not know, changes Flight Control, so either read-only setting refuses it to a session.
             guard !WireLandingRequest.Op.readOps.contains(landing.op) else { return true }
             switch caller {
             case .human: return true
-            case .session: return level != .readOnly
+            case .session:
+                if WireLandingRequest.Op.integratorOps.contains(landing.op) { return true }
+                // `.ownProject` needs the intake's project, so the landing service checks it.
+                return level != .readOnly && flightControl != .readOnly
             case .invalid, .intakeRunner: return false
             }
         case .hostList, .hostInfo:

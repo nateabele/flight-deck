@@ -754,18 +754,20 @@ final class FleetService: ObservableObject {
     /// `blocked` for Unstaffed, Stalled and Waiting on you (each needs attention) and `executing`
     /// for Starting, in every frame that carries one: the intake list (event, snapshot, a project
     /// added) and the intake detail, review and tasks replies. `landing` has its own capability,
-    /// because shipped phones claim `executionStates` and draw it as "done" all the same.
+    /// because shipped phones claim `executionStates` and draw it as "done" all the same: without it,
+    /// `blocked` when `landingNeedsYou` is true, and otherwise `executing`. Not `needsAttention`, which
+    /// is about the intake and always true for a partial release.
     nonisolated static func adapted(_ frame: ServerFrame, caps: Set<String>) -> ServerFrame {
         guard !caps.isSuperset(of: [FleetCapability.executionStates, FleetCapability.landingState]) else { return frame }
-        func execution(_ raw: String?, needsYou: Bool) -> String? {
+        func execution(_ raw: String?, landingNeedsYou: Bool?) -> String? {
             if raw == "landing" {
                 guard !caps.contains(FleetCapability.landingState) else { return raw }
-                return (needsYou ? IntakeDisplayStatus.Execution.blocked : .executing).rawValue
+                return (landingNeedsYou == true ? IntakeDisplayStatus.Execution.blocked : .executing).rawValue
             }
             return caps.contains(FleetCapability.executionStates) ? raw : legacyExecution(raw)
         }
         func summary(_ s: WireIntakeSummary) -> WireIntakeSummary {
-            var s = s; s.execution = execution(s.execution, needsYou: s.needsAttention); return s
+            var s = s; s.execution = execution(s.execution, landingNeedsYou: s.landingNeedsYou); return s
         }
         func project(_ p: WireProject) -> WireProject {
             var p = p; p.intakes = p.intakes?.map(summary); return p
@@ -782,12 +784,10 @@ final class FleetService: ObservableObject {
             detail.summary = summary(detail.summary)
             return .intakeDetail(cid: cid, detail)
         case .intakeReview(let cid, var review):
-            // A review does not say whether its landing needs the person. The phone words the intake
-            // from the detail's summary, which does, and uses this one only without it.
-            review.execution = execution(review.execution, needsYou: false)
+            review.execution = execution(review.execution, landingNeedsYou: review.landingNeedsYou)
             return .intakeReview(cid: cid, review)
         case .intakeTasks(let cid, var tasks):
-            tasks.review.execution = execution(tasks.review.execution, needsYou: false)
+            tasks.review.execution = execution(tasks.review.execution, landingNeedsYou: tasks.review.landingNeedsYou)
             return .intakeTasks(cid: cid, tasks)
         default:
             return frame
@@ -1014,7 +1014,7 @@ final class FleetService: ObservableObject {
             case .lock, .landing: lockCaller(client)
             default: controlCaller(client)
             }
-            guard ControlScope.permits(request, level: scopeLevel(), caller: caller) else {
+            guard ControlScope.permits(request, level: scopeLevel(), caller: caller, flightControl: flightControlLevel()) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
         }

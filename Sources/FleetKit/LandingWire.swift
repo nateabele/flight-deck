@@ -39,9 +39,12 @@ public struct WireLandingRequest: Codable, Equatable, Sendable {
         public static let status = "status", log = "log", retry = "retry"
         /// The answers of the project's Integrator tab, or of a person in its place.
         public static let resolved = "resolved", blame = "blame", file = "file", notOurs = "not-ours"
-        /// The ops that change nothing. **Every other op, an unknown one too, is a write**: a new
-        /// op is scoped as one until it is listed here.
+        /// The ops that change nothing. **An op in neither set, an unknown one too, is a write**: a
+        /// new op is scoped as one until it is listed here.
         public static let readOps: Set<String> = [status, log]
+        /// What only the project's Integrator tab, or a person, may send. Every session passes the scope
+        /// check with them, so the Mac's landing service must check which tab it is.
+        public static let integratorOps: Set<String> = [resolved, blame, file, notOurs]
     }
 
     public init(op: String, project: String? = nil, intake: String? = nil, tasks: [String]? = nil,

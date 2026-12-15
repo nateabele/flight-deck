@@ -45,6 +45,20 @@ final class LandingWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WireSwarm.self, from: JSONEncoder().encode(swarm)), swarm)
     }
 
+    func testAnIntakeWithoutLandingNeedsYouDecodesAndOneWithItRoundTrips() throws {
+        var summary = WireIntakeSummary(id: UUID(), title: "t", state: "released", needsAttention: false,
+                                        createdAt: Date(timeIntervalSince1970: 0), execution: "landing")
+        var review = WireReleaseReview(state: "released", summary: "s", canRelease: false, releaseButton: "b", confirmation: "c",
+                                       execution: "landing")
+        XCTAssertNil(try object(summary)["landingNeedsYou"]); XCTAssertNil(try object(review)["landingNeedsYou"])
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakeSummary.self, from: JSONEncoder().encode(summary)), summary)
+        XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(review)), review)
+        summary.landingNeedsYou = true; review.landingNeedsYou = true
+        XCTAssertEqual(try object(summary)["landingNeedsYou"] as? Bool, true)
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakeSummary.self, from: JSONEncoder().encode(summary)), summary)
+        XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(review)), review)
+    }
+
     /// Phones that predate the state get a value they can draw; this build's phone has no screen for
     /// it yet, so the default claim must not include it.
     func testTheLandingStateIsNotClaimedByDefault() {

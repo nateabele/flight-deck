@@ -251,23 +251,31 @@ final class ControlScopeTests: XCTestCase {
     }
 
     func testLandingScope() {
-        func permits(_ op: String, _ level: ControlScopeLevel, _ caller: ControlCaller) -> Bool {
-            ControlScope.permits(.landing(WireLandingRequest(op: op)), level: level, caller: caller)
+        func permits(_ op: String, _ level: ControlScopeLevel, _ fc: FlightControlScopeLevel, _ caller: ControlCaller) -> Bool {
+            ControlScope.permits(.landing(WireLandingRequest(op: op)), level: level, caller: caller, flightControl: fc)
         }
         let runner = ControlCaller.intakeRunner(myIntake)
-        let reads = ["status", "log"], writes = ["retry", "resolved", "blame", "file", "not-ours", "teleport", ""]
+        let reads = ["status", "log"], answers = ["resolved", "blame", "file", "not-ours"], writes = ["retry", "teleport", ""]
         for level in ControlScopeLevel.allCases {
-            for op in reads + writes {
-                XCTAssertTrue(permits(op, level, .human), "\(op) at \(level) from a human")
-                XCTAssertFalse(permits(op, level, runner), "a planning runner never: \(op) at \(level)")
-            }
-            for op in reads {
-                XCTAssertTrue(permits(op, level, .session(me)), "\(op) at \(level) from a session")
-                XCTAssertTrue(permits(op, level, .invalid), "\(op) at \(level) from an invalid caller")
-            }
-            for op in writes {
-                XCTAssertEqual(permits(op, level, .session(me)), level != .readOnly, "\(op) at \(level) from a session")
-                XCTAssertFalse(permits(op, level, .invalid), "\(op) at \(level) from an invalid caller")
+            for fc in FlightControlScopeLevel.allCases {
+                for op in reads + answers + writes {
+                    XCTAssertTrue(permits(op, level, fc, .human), "\(op) at \(level), \(fc) from a human")
+                    XCTAssertFalse(permits(op, level, fc, runner), "a planning runner never: \(op) at \(level), \(fc)")
+                }
+                for op in reads {
+                    XCTAssertTrue(permits(op, level, fc, .session(me)), "\(op) at \(level), \(fc) from a session")
+                    XCTAssertTrue(permits(op, level, fc, .invalid), "\(op) at \(level), \(fc) from an invalid caller")
+                }
+                // The service alone knows which tab is the Integrator's, so no setting here stops its answer.
+                for op in answers {
+                    XCTAssertTrue(permits(op, level, fc, .session(me)), "\(op) at \(level), \(fc) from a session")
+                    XCTAssertFalse(permits(op, level, fc, .invalid), "\(op) at \(level), \(fc) from an invalid caller")
+                }
+                for op in writes {
+                    XCTAssertEqual(permits(op, level, fc, .session(me)), level != .readOnly && fc != .readOnly,
+                                   "\(op) at \(level), \(fc) from a session")
+                    XCTAssertFalse(permits(op, level, fc, .invalid), "\(op) at \(level), \(fc) from an invalid caller")
+                }
             }
         }
     }

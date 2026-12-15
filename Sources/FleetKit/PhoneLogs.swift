@@ -207,8 +207,8 @@ public enum FleetCapability {
     public static let executionStates = "executionStates"
 
     /// This peer knows the intake `execution` value `landing`. Its own claim, because shipped phones
-    /// already send `executionStates`. A peer without it is sent `executing`, or `blocked` when the
-    /// landing needs the person (`FleetService.adapted`). Not in `supported` until the phone draws it.
+    /// already send `executionStates`. A peer without it is sent `executing`, or `blocked` when
+    /// `landingNeedsYou` is true (`FleetService.adapted`). Not in `supported` until the phone draws it.
     public static let landingState = "landingState"
 
     /// This peer decodes `ServerFrame.caughtUp`, the frame that ends a resume's replay. A
