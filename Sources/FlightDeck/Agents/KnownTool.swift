@@ -1,13 +1,14 @@
 import Foundation
+import GuideKit
 import IntakeKit
 
 /// The shape of one of an agent's own built-in tools: which input keys it takes, of which type, and
 /// which of them say what the call does.
 ///
-/// **The only calls `GuideGate` may approve**, and then only if `AutoApproval` finds every part of one
-/// safe. Two attempts at recognising a safe call by its looks each approved something they had not
-/// read: a command one level down, a path under a key nobody had thought of. So a call has to be
-/// exactly a shape below, and anything else, however harmless it looks, is the person's.
+/// **The only calls `GuideGate` may approve**, and then only if `AutoApproval` allows every part of one.
+/// Two attempts at recognising a safe call by its looks each approved something they had not read: a
+/// command one level down, a path under a key nobody had thought of. So a call has to be exactly a shape
+/// below, and anything else, however harmless it looks, is the person's.
 ///
 /// **A row needs evidence, named beside it.** A tool remembered from documentation or from another
 /// agent does not go in: agy's `replace_file_content` is missing because its binary carries several
@@ -16,13 +17,13 @@ struct KnownTool: Sendable {
     indirect enum Field: Sendable {
         /// A command line. Judged.
         case command
-        /// One path, or a list of them. Judged.
-        case path, paths
-        /// A pattern for paths, or a list of them. Judged: `/Users/x/.ssh/*` is as good as a path.
-        case pattern, patterns
+        /// Judged.
+        case path
+        /// A pattern for paths. Judged: `/Users/x/.ssh/*` is as good as a path.
+        case pattern
         /// Where the call starts. Judged, and what its relative paths are relative to.
         case directory
-        /// An address on the web. Not judged, but `file:///etc/passwd` is not one.
+        /// A page on the public web (`AutoApproval.isPublic`): not `file:`, this Mac or the router.
         case address
         /// What is written, looked for or said about the call. Not judged: a page about
         /// force-pushing is only a page.
@@ -72,6 +73,11 @@ struct KnownTool: Sendable {
     /// of each (`Fixtures/Grok/tool-calls.captured.jsonl` and its provenance). Its MCP tools are
     /// `server__tool` and are reached through `use_tool`. `monitor`, `workflow`, `scheduler_*` and
     /// `spawn_subagent` start work that goes on by itself, so they are left out.
+    ///
+    /// **`run_terminal_command` starts every command in the session's own folder**, whatever the last one
+    /// did with `cd`: probed in the TUI on 1.0.30 and 1.0.106 with the agent type xAI's models have, and headless
+    /// with six more (the fixture's provenance). The shell that keeps its folder is the `cursor` type's, and
+    /// its tool is called `Shell`. It must not be added here: `mkdir -p x` would be judged in one folder and run in another.
     private static let grok: [String: KnownTool] = [
         "run_terminal_command": .shell("command", ["description": .text, "timeout": .nullable(.number), "background": .flag]),
         "write": .writes("file_path", ["content": .text]),
@@ -88,13 +94,15 @@ struct KnownTool: Sendable {
     /// worked examples in its system prompt, its `json:"…"` field tags, and the four arguments its
     /// changelog says every tool takes. Its MCP tools are `mcp_…` or go through `call_mcp_tool`.
     ///
+    /// `Cwd` is required because agy's own schema requires it, and a call without one does not say where it runs.
     /// Not among `run_command`'s keys: `BypassSandbox`, which asks for more than the command says, and
     /// `RunPersistent` with its terminal id, which types into a shell that is already running.
     private static let gemini: [String: KnownTool] = {
         let everyTool: [String: Field] = ["explanation": .text, "toolAction": .text, "toolSummary": .text, "waitForPreviousTools": .flag]
         func with(_ own: [String: Field]) -> [String: Field] { own.merging(everyTool) { $1 } }
         return [
-            "run_command": .shell("CommandLine", with(["Cwd": .directory, "Blocking": .flag, "WaitMsBeforeAsync": .number])),
+            "run_command": KnownTool(use: .command, required: ["CommandLine": .command, "Cwd": .directory],
+                                     optional: with(["Blocking": .flag, "WaitMsBeforeAsync": .number])),
             "write_to_file": .writes("TargetFile", with(["CodeContent": .text, "Overwrite": .flag, "Append": .flag])),
             "view_file": .reads("AbsolutePath", with(["StartLine": .number, "EndLine": .number])),
         ]
@@ -109,11 +117,9 @@ struct KnownTool: Sendable {
     /// also send nothing, are not here. `edit` with `files`, a patch to several, is left out.
     private static let opencode: [String: [KnownTool]] = [
         "bash": [.shell("command")],
-        "external_directory": [
-            .shell("command", ["directories": .paths, "patterns": .patterns]),
-            // Raised by the tools that write as well, and nothing in it says which. The reader does.
-            .writes("filepath", ["parentDir": .path]),
-        ],
+        // Raised by the tools that write as well, and nothing in it says which. The reader does. A shell raises
+        // it too, for a command that names a place outside the project, and no such command is approved.
+        "external_directory": [.writes("filepath", ["parentDir": .path])],
         "edit": [.writes("filepath", ["diff": .text])],
         "glob": [KnownTool(use: .list, required: ["pattern": .pattern], optional: ["path": .path])],
         "grep": [KnownTool(use: .search, required: ["pattern": .text], optional: ["path": .path, "include": .pattern])],
@@ -135,12 +141,12 @@ struct KnownTool: Sendable {
         for (key, value) in input {
             guard let field = required[key] ?? optional[key], Self.value(value, is: field) else { return nil }
             if required[key] != nil, (value as? String)?.isBlank ?? false { return nil }
-            let texts = value as? [String] ?? [value as? String].compactMap { $0 }
+            guard let text = value as? String else { continue }
             switch field {
-            case .command: found.commands += texts
-            case .path, .paths, .nullable(.path): found.paths += texts
-            case .pattern, .patterns, .nullable(.pattern): found.patterns += texts
-            case .directory: found.directory = texts.first
+            case .command: found.commands.append(text)
+            case .path, .nullable(.path): found.paths.append(text)
+            case .pattern, .nullable(.pattern): found.patterns.append(text)
+            case .directory: found.directory = text
             default: break
             }
         }
@@ -151,9 +157,8 @@ struct KnownTool: Sendable {
         switch field {
         case .command: return !((value as? String)?.isBlank ?? true)
         case .path, .directory, .pattern: return (value as? String).map(isOnePath) ?? false
-        case .paths, .patterns: return (value as? [String]).map { !$0.isEmpty && $0.allSatisfy(isOnePath) } ?? false
         case .text: return value is String
-        case .address: return (value as? String).map { $0.hasPrefix("https://") || $0.hasPrefix("http://") } ?? false
+        case .address: return (value as? String).map(AutoApproval.isPublic) ?? false
         case .number: return (value as? NSNumber).map { !isFlag($0) } ?? false
         case .flag: return (value as? NSNumber).map(isFlag) ?? false
         case .nullable(let field): return value is NSNull || Self.value(value, is: field)

@@ -155,10 +155,17 @@ final class OpenCodeEventMapperTests: XCTestCase {
         XCTAssertTrue(line.contains(#""type":"prompt.resolved""#))
     }
 
-    func testTheStreamDropsDeltasBeforeDecodingThem() {
+    func testTheStreamDropsDeltasBeforeDecodingThem() throws {
         XCTAssertNil(OpenCodeEventStream.batch(fromLine:
             #"data: {"payload":{"type":"message.part.delta","properties":{"sessionID":"ses_a"}}}"#))
         XCTAssertNil(OpenCodeEventStream.batch(fromLine: ": keepalive"))
+        // Captured: the first report of a running tool carries what the model's provider said about the call, and
+        // was once taken for one with output. The third line is one with output.
+        let running = try String(contentsOf: OpenCodeFixtures.url("provider-metadata-events.captured", "jsonl"), encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(OpenCodeEventStream.batch(fromLine: "data: " + running[0])?.signals, [
+            .toolStarted(session: "ses_d857d1539ffe5HbPRDSejRpPw0", call: "call_fake_1797351736577",
+                         line: #"{"call":"call_fake_1797351736577","tool":"bash","type":"prompt.call","workdir":"src"}"#)])
+        XCTAssertNil(OpenCodeEventStream.batch(fromLine: "data: " + running[2]))
         // A running command's output, sent whole again for every piece of it.
         XCTAssertNil(OpenCodeEventStream.batch(fromLine: #"data: {"payload":{"type":"message.part.updated","properties":{"sessionID":"ses_a","part":{"type":"tool","tool":"bash","callID":"c","state":{"metadata":{"output":"x"},"status":"running","input":{"command":"ls"}}}}}}"#))
         let batch = OpenCodeEventStream.batch(fromLine:
