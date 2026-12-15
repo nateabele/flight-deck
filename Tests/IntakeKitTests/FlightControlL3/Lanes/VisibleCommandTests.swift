@@ -6,7 +6,7 @@ final class VisibleCommandTests: XCTestCase {
     private func shown(_ command: String) -> String { VisibleCommand.text(of: command) }
 
     func testAnOrdinaryCommandIsShownAsItIs() {
-        for command in ["./scripts/test.sh", "FOO=1 make test && echo 'done' | tee \"$LOG\"", "cd src/über; npm run test:ci"] {
+        for command in ["./scripts/test.sh", "FOO=1 make test && echo 'done' | tee \"$LOG\""] {
             XCTAssertEqual(shown(command), command)
             XCTAssertEqual(VisibleCommand.pieces(of: command), [.init(command)])
         }
@@ -28,6 +28,14 @@ final class VisibleCommandTests: XCTestCase {
             let text = shown("a\(String(Character(hidden)))b")
             XCTAssertTrue(text.contains(String(format: "⟨U+%04X", hidden.value)), text)
         }
+    }
+
+    /// One that looks like another, such as the Cyrillic а, would run something else than what is read.
+    func testEveryCharacterThatIsNotASCIIIsWrittenOut() {
+        XCTAssertEqual(shown("m\u{430}ke"), "m⟨U+0430 cyrillic small letter a⟩ke")
+        XCTAssertEqual(shown("cd src/über"), "cd src/⟨U+00FC latin small letter u with diaeresis⟩ber")
+        XCTAssertEqual(shown("a\u{2013}b"), "a⟨U+2013 en dash⟩b")
+        XCTAssertTrue(shown(String(UnicodeScalar(0x1F600)!)).hasPrefix("⟨U+1F600"))
     }
 
     /// Spaces that push the rest out of sight, or that stand where nobody sees them.

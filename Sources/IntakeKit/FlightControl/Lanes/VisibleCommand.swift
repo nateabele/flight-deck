@@ -1,8 +1,8 @@
 import Foundation
 
-/// A shell command as the person who approves it must read it: all of it, with each character that a screen
-/// hides, or that moves the ones around it, written out. One text stands for one command only, so that no
-/// command can pass for another.
+/// A shell command as the person who approves it must read it: all of it, with each character written out that
+/// a screen hides, that moves the ones around it, or that is not ASCII and so can look like another. One text
+/// stands for one command only, so that no command can pass for another.
 public enum VisibleCommand {
     public struct Piece: Equatable, Sendable {
         public var text: String
@@ -46,8 +46,7 @@ public enum VisibleCommand {
             // One between two words shows by itself. More of them can push the rest out of sight.
             func isBlank(_ j: Int) -> Bool { !all.indices.contains(j) || all[j] == " " || all[j] == "\n" }
             return isBlank(i - 1) || isBlank(i + 1) ? String(space) : nil
-        case space, lineBreak, opening, closing: return named(scalar)
-        default: return scalar.isASCII && scalar.value > 0x20 && scalar.value < 0x7F ? nil : isDeceptive(scalar) ? named(scalar) : nil
+        default: return scalar.value > 0x20 && scalar.value < 0x7F ? nil : named(scalar)
         }
     }
 
@@ -60,24 +59,5 @@ public enum VisibleCommand {
     private static func named(_ scalar: Unicode.Scalar) -> String {
         let name = controls[scalar.value] ?? scalar.properties.name
         return "\(opening)U+\(String(format: "%04X", scalar.value))\(name.map { " " + $0.lowercased() } ?? "")\(closing)"
-    }
-
-    /// Draws nothing, draws on its neighbour, or is drawn out of order.
-    private static func isDeceptive(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar.properties.isDefaultIgnorableCodePoint || scalar == "\u{2800}" { return true }
-        switch scalar.properties.generalCategory {
-        case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator, .spaceSeparator,
-             .nonspacingMark, .enclosingMark: return true
-        default: return isRightToLeft(scalar.value)
-        }
-    }
-
-    /// The blocks of the scripts that are written from right to left: their letters turn round what is
-    /// between them, also without a mark.
-    private static func isRightToLeft(_ value: UInt32) -> Bool {
-        switch value {
-        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: true
-        default: false
-        }
     }
 }
