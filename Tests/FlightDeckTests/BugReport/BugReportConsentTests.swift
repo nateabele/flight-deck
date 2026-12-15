@@ -237,8 +237,11 @@ final class BugReportConsentTests: XCTestCase {
         for folder in ["Sources", "Packages"] {
             let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
             for case let url as URL in files where url.pathExtension == "swift" && !url.path.contains("/.build/") {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                // Nothing below can match without one of these, and the app's other files are 20 MB.
+                let isRelevant = ["ugReport", "bug-report", "sender", "tryAgain", "submit"].contains(where: text.contains)
                 // The whole path, or two files of one name would be one file here.
-                code[String(url.path.dropFirst(root.path.count + 1))] = try String(contentsOf: url, encoding: .utf8)
+                code[String(url.path.dropFirst(root.path.count + 1))] = !isRelevant ? "" : text
                     .replacingOccurrences(of: "(?m)^\\s*//.*$", with: "", options: .regularExpression)
             }
         }

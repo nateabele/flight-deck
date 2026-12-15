@@ -33,11 +33,21 @@ struct BugReportNotice: View {
                 Text(Self.lead(kind))
                     .font(.callout.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
-                // Up here, not beside the buttons: in the narrowest sidebar it cut both their titles short.
-                if count > 1 {
-                    Spacer(minLength: 0)
-                    Text("1 of \(count)").font(.caption).foregroundStyle(.secondary).fixedSize()
+                // Up here, not beside the buttons: in the narrowest sidebar either cut both their titles short.
+                Spacer(minLength: 0)
+                if count > 1 { Text("1 of \(count)").font(.caption).foregroundStyle(.secondary).fixedSize() }
+                Menu {
+                    Button(Self.never, action: onNever)
+                        .accessibilityIdentifier("bug-report-notice-never")
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("bug-report-notice-more")
             }
             Text("“\(title)”")
                 .font(.caption).foregroundStyle(.secondary)
@@ -60,18 +70,6 @@ struct BugReportNotice: View {
                 Button("Don't send", action: onDecline)
                     .fixedSize()
                     .accessibilityIdentifier("bug-report-notice-decline")
-                Spacer(minLength: 0)
-                Menu {
-                    Button(Self.never, action: onNever)
-                        .accessibilityIdentifier("bug-report-notice-never")
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("bug-report-notice-more")
             }
             .controlSize(.small)
         }

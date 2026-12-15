@@ -194,6 +194,10 @@ final class BugReportDeskTests: XCTestCase {
         help.offer?.open()
         XCTAssertEqual(desk.sheet?.record, id)
         XCTAssertEqual(try desk.status(id, opener: tab).get().state, "drafted")
+        desk.sheet = nil
+        defaults.set(false, forKey: BugReportPreference.agentDraftsKey)
+        desk.reportFromHelp(about: nil, conversation: nil)
+        XCTAssertNil(desk.sheet?.offer, "turned off in Settings")
     }
 
     // MARK: The file

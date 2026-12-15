@@ -169,7 +169,8 @@ final class BugReportDesk: ObservableObject {
     /// A draft that waits is offered in the sheet, since what the person came to say may be in it.
     func reportFromHelp(about session: UUID?, conversation: String?) {
         guard sheet == nil else { return }
-        let waiting = waiting
+        // Turned off in Settings, what an agent wrote before is not brought up here either.
+        let waiting = BugReportPreference.allowsAgentDrafts(defaults) ? waiting : nil
         present(BugReportDraft(kind: .bug, area: .other, title: "", description: "", session: session), record: nil, conversation: conversation,
                 offer: waiting.map { record in
                     .init(title: record.text?.title ?? "", writer: writer(of: record)) { [weak self] in

@@ -92,7 +92,6 @@ final class BugReportViewTests: XCTestCase {
         let answers = NSHostingView(rootView: HStack(spacing: 8) {
             Button(BugReportNotice.review) {}
             Button("Don't send") {}
-            Image(systemName: "ellipsis.circle")
         }.controlSize(.small))
         XCTAssertLessThanOrEqual(answers.fittingSize.width + 16, 200 - 16)
         collector.release()
