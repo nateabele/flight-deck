@@ -1177,27 +1177,39 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "landing integrator", summary: "the Integrator's answers: resolved, blame, file, not-ours",
-                    usage: ["flightdeck landing resolved",
-                            "flightdeck landing blame TASK... --reason TEXT",
-                            "flightdeck landing file --title TEXT [--body TEXT]",
-                            "flightdeck landing not-ours --reason TEXT"],
+                    usage: ["flightdeck landing resolved [--about ID]",
+                            "flightdeck landing blame TASK... [--about ID] --reason TEXT",
+                            "flightdeck landing file [--about ID] --title TEXT [--body TEXT]",
+                            "flightdeck landing not-ours [--about ID] --reason TEXT"],
                     about: """
                     For the Integrator, the agent that Flight Deck asks when a landing needs a hand: a merge with \
                     conflicts, or a test that fails after the merge. It answers the question it was asked with one \
                     of these. Flight Deck knows which landing it is from the tab, and refuses these from anyone \
-                    else. Nothing here names an intake except for a person who answers in the Integrator's place.
+                    else. Nothing here names an intake except for a person who answers in the Integrator's place. \
+                    --about names the question, as Flight Deck gave it: an answer to an earlier one is refused, and \
+                    only a person may leave it out.
 
-                    resolved: the conflicts are resolved, or the failure is fixed, and the work is committed.
-                    blame: the failure comes from these tasks, which go back to their agents with your reason.
-                    file: the failure is not from this branch's tasks; open a new task with this title and body.
-                    not-ours: the failure was on main already, for the reason you give; the landing goes on.
+                    resolved: every conflict is settled, and each such file is added with git add. Flight Deck \
+                    commits the merge.
+
+                    blame: the failure comes from these tasks, which go back to an agent with your reason.
+
+                    file: the branch caused the failure, but no one task did; opens a new task on the branch.
+
+                    not-ours: the branch caused none of the failures, and the logs show that all the other tests \
+                    ran. Say for each failure why: main has it too, the machine failed in that one test, or the \
+                    test is flaky. The branch goes to main as it is.
+
+                    When none of these is true, or something that the branch did not cause stopped the tests \
+                    early, the Integrator writes a line that starts with BLOCKED: instead, and a person decides.
 
                     A text of - alone is read from stdin, so a long reason or body can be piped in; any other \
                     text, one that starts with - or -- too, is taken as it is. --title is always one line of \
                     its own words and is never read from stdin.
                     """,
                     arguments: [("TASK", "a task id, as the task list shows it")],
-                    options: [("--reason TEXT", "why; - reads stdin"),
+                    options: [("--about ID", "the question this answers; a person may leave it out, for the one that is open"),
+                              ("--reason TEXT", "why; - reads stdin"),
                               ("--title TEXT", "the new task's title"),
                               ("--body TEXT", "the new task's description; - reads stdin"),
                               ("--file PATH", "read the text of --body or --reason from a file instead"),
