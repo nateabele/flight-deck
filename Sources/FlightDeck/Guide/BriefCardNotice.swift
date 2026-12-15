@@ -18,8 +18,14 @@ extension SessionStore {
         guard cards != before else { return }
         briefCards = cards
         let active = appIsActive()
-        for tab in tabs where !active && cards[tab] != nil && cards[tab] != before[tab] { postBriefCard(tab) }
-        for tab in before.keys where cards[tab] == nil { notifier?.withdraw(sessionID: tab) }
+        // Not while the agent's own dialog or plan is open: the tab's one notification is about that, and a
+        // card can now close by itself with nobody there. `withdrawNotice` brings the card's up afterwards.
+        for tab in tabs where !active && cards[tab] != nil && cards[tab] != before[tab] && !agentWantsYou(tab) { postBriefCard(tab) }
+        for tab in before.keys where cards[tab] == nil && !agentWantsYou(tab) { notifier?.withdraw(sessionID: tab) }
+    }
+
+    private func agentWantsYou(_ tab: UUID) -> Bool {
+        SessionNotificationPolicy.Input(status: statuses[tab], planGate: planGates?.gate(for: tab)).wantsYou
     }
 
     /// Takes back the notification about the agent's own dialog or plan. A tab has one notification, so

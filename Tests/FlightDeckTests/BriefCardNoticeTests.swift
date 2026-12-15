@@ -105,6 +105,65 @@ final class BriefCardNoticeTests: XCTestCase {
         XCTAssertEqual(notices.up, [tab])
     }
 
+    /// Nobody answers, and the card goes all the same. Its notice would have called the person back to
+    /// nothing, and the tab would have looked as if it waited for good.
+    func testACardThatClosesByItselfTakesItsNoticeAndItsMarkWithIt() throws {
+        let store = makeStore(), shop = try project("shop"), tab = store.newSession(in: shop.root).id
+        let endings: [(String, () throws -> Void)] = [
+            ("deleted", { try FileManager.default.removeItem(at: shop.briefURL) }),
+            ("too long to show", { try Data(repeating: 0x61, count: BriefRequest.maxBytes + 1).write(to: shop.briefURL) }),
+            ("not text", { try Data([0xFF, 0xFE, 0x00]).write(to: shop.briefURL) }),
+            ("confirmed elsewhere", { try Brief.confirm(in: shop, via: "plan-approval", now: Date()) }),
+        ]
+        for (name, end) in endings {
+            try? FileManager.default.removeItem(at: shop.confirmationURL)
+            try Data("# Direction\n".utf8).write(to: shop.briefURL)
+            post(shop, for: tab, askers: [tab], in: store)
+            XCTAssertEqual(notices.up, [tab], name)
+            XCTAssertEqual(store.sidebarStatus(for: tab)?.activity, .waiting, name)
+            try end()
+            for _ in 0..<2 { store.briefConfirms.check() }   // one that cannot be shown is looked at twice
+            XCTAssertNil(store.briefConfirms.pending, name)
+            XCTAssertEqual(notices.up, [], name)
+            XCTAssertNil(store.sidebarStatus(for: tab), name)
+        }
+    }
+
+    /// It is the same card with other words on it, and the person has been told of it.
+    func testACardWhoseTextChangedStillWaitsAndIsNotToldAgain() throws {
+        let store = makeStore(), shop = try project("shop"), tab = store.newSession(in: shop.root).id
+        post(shop, for: tab, askers: [tab], in: store)
+        let changes: [(String, () throws -> Void)] = [
+            ("asked again", { [self] in post(shop, for: tab, askers: [tab], in: store) }),
+            ("answered for the old text", { [self] in try answer(store, true) }),
+        ]
+        for (name, change) in changes {
+            let card = try XCTUnwrap(store.briefConfirms.pending)
+            try Data("# \(name)\n".utf8).write(to: shop.briefURL)
+            try change()
+            let now = try XCTUnwrap(store.briefConfirms.pending, name)
+            XCTAssertEqual(now.id, card.id, name)
+            XCTAssertNotEqual(now.digest, card.digest, name)
+            XCTAssertEqual(notices.posted.count, 1, name)
+            XCTAssertEqual(notices.up, [tab], name)
+            XCTAssertEqual(store.sidebarStatus(for: tab)?.activity, .waiting, name)
+        }
+    }
+
+    /// The tab's one notification is then about the dialog, which still waits when the card is gone.
+    func testACardThatComesOrGoesBehindTheAgentsOwnDialogLeavesItsNotice() throws {
+        let store = makeStore(), shop = try project("shop"), tab = store.newSession(in: shop.root).id
+        store.applyRegistryForTesting([tab: SessionStatus(activity: .waiting, waitingFor: "permission prompt")])
+        let dialog = "Waiting for you — permission prompt"
+        post(shop, for: tab, askers: [tab], in: store)
+        XCTAssertEqual(notices.posted.map(\.body), [dialog])
+        try Brief.confirm(in: shop, via: "plan-approval", now: Date())
+        store.briefConfirms.check()
+        XCTAssertNil(store.briefConfirms.pending)
+        XCTAssertEqual(notices.posted.map(\.body), [dialog])
+        XCTAssertEqual(notices.up, [tab])
+    }
+
     /// An OpenCode server's commands do not say which tab they are for. Somebody still has to be told.
     func testACardFromAnUnknownTabIsToldForOneOfThoseThatMayHaveAsked() throws {
         let store = makeStore(), shop = try project("shop")
