@@ -56,15 +56,16 @@ struct RouteShims {
     /// moment in the middle of most edits; dropping the shims then would make a routed command
     /// silently run locally, while keeping them lets `route-exec` report the parse error.
     /// `extras` are linked even then: they do not come from the file, and a tab launched while
-    /// it is broken would otherwise lack them until the next good edit.
+    /// it is broken would otherwise lack them until the next good edit. No default, so a new
+    /// caller cannot forget them and unlink a guided tab's `fd-guide`.
     @discardableResult
-    func rebuild(session: UUID, projectRoot: URL, extras: [String: URL] = [:]) -> [String]? {
+    func rebuild(session: UUID, projectRoot: URL, extras: [String: URL]) -> [String]? {
         let names: [String]
         do {
             let config = try DelegateConfigParser.load(projectRoot: projectRoot)?.config ?? DelegateConfig()
             names = RouteMatcher(config: config).commandNames
         } catch {
-            if !extras.isEmpty { try? link(extras, session: session, keepingOthers: true) }
+            if !extras.isEmpty { try? link(routes: [], extras: extras, session: session, pruning: false) }
             return nil
         }
         do {
@@ -83,31 +84,34 @@ struct RouteShims {
     /// An extra wins over a route of the same name: routing `fd-guide` away would leave a guided
     /// tab's skills talking to a shim.
     func install(_ names: [String], session: UUID, extras: [String: URL] = [:]) throws {
-        let routes = Dictionary(names.map { ($0, script) }) { first, _ in first }
-        try link(routes.merging(extras) { _, extra in extra }, session: session, keepingOthers: false)
+        try link(routes: names, extras: extras, session: session, pruning: true)
     }
 
-    /// Points each name in `links` at its target, leaving a link that is already right untouched.
-    private func link(_ links: [String: URL], session: UUID, keepingOthers: Bool) throws {
+    /// Links `extras` before `routes`, and a route only where nothing is linked yet. On a
+    /// case-insensitive volume, the macOS default, routes for `make` and `Make` are one directory
+    /// entry: creating the second one threw, and whatever had not been linked by then, `fd-guide`
+    /// included, was left out. Either link runs the same script.
+    private func link(routes: [String], extras: [String: URL], session: UUID, pruning: Bool) throws {
         let fm = FileManager.default
         let dir = directory(for: session)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        var missing = links
-        for existing in try fm.contentsOfDirectory(atPath: dir.path) {
-            let path = dir.appendingPathComponent(existing).path
-            if let target = links[existing] {
-                if (try? fm.destinationOfSymbolicLink(atPath: path)) == target.path {
-                    missing[existing] = nil
-                    continue
-                }
-            } else if keepingOthers {
-                continue
+        func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+        // Not `fileExists`, which follows the link and calls a dangling one missing.
+        func target(_ name: String) -> String? { try? fm.destinationOfSymbolicLink(atPath: path(name)) }
+
+        if pruning {
+            let wanted = Set(routes)
+            for existing in try fm.contentsOfDirectory(atPath: dir.path) where extras[existing] == nil {
+                if wanted.contains(existing), target(existing) == script.path { continue }
+                try fm.removeItem(atPath: path(existing))
             }
-            try fm.removeItem(atPath: path)
         }
-        for (name, target) in missing {
-            try fm.createSymbolicLink(
-                atPath: dir.appendingPathComponent(name).path, withDestinationPath: target.path)
+        for (name, binary) in extras where target(name) != binary.path {
+            try? fm.removeItem(atPath: path(name))
+            try fm.createSymbolicLink(atPath: path(name), withDestinationPath: binary.path)
+        }
+        for name in routes where target(name) == nil {
+            try fm.createSymbolicLink(atPath: path(name), withDestinationPath: script.path)
         }
     }
 

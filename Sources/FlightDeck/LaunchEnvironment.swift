@@ -22,7 +22,10 @@ enum LaunchEnvironment {
     ]
 
     /// Dropped by prefix: session identity from claude, codex and Flight Deck's own tabs.
-    static let prefixes = ["CLAUDE_CODE_", "CODEX_", "FLIGHT_DECK_", "FLIGHTDECK_"]
+    /// `FD_GUIDE` is guided mode's three (`GuideLaunch`): inherited, `FD_GUIDED=1` would turn the
+    /// guide hooks on in every developer tab. Not all of `FD_`, which has overrides set on purpose
+    /// (`FD_AGENT_VM_HELPER`).
+    static let prefixes = ["CLAUDE_CODE_", "CODEX_", "FLIGHT_DECK_", "FLIGHTDECK_", "FD_GUIDE"]
 
     /// Dropped by name: the rest of what claude, codex and a Flight Deck tab inject.
     static let names: Set<String> = [

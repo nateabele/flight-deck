@@ -69,7 +69,7 @@ final class RouteShimsTests: XCTestCase {
     func testRebuildLinksOneShimPerRoutedCommand() throws {
         let session = UUID()
         let shims = shims()
-        let names = shims.rebuild(session: session, projectRoot: try project(Self.twoRoutes))
+        let names = shims.rebuild(session: session, projectRoot: try project(Self.twoRoutes), extras: [:])
         XCTAssertEqual(names, ["make", "xcodebuild"])
         XCTAssertEqual(try installed(shims.directory(for: session)),
                        ["make": Self.script.path, "xcodebuild": Self.script.path])
@@ -79,7 +79,7 @@ final class RouteShimsTests: XCTestCase {
         let session = UUID()
         let shims = shims()
         let root = try project(Self.twoRoutes)
-        shims.rebuild(session: session, projectRoot: root)
+        shims.rebuild(session: session, projectRoot: root, extras: [:])
         _ = try project("""
         [recipe.build]
         run = "make"
@@ -87,7 +87,7 @@ final class RouteShimsTests: XCTestCase {
         match = "make *"
         recipe = "build"
         """)
-        XCTAssertEqual(shims.rebuild(session: session, projectRoot: root), ["make"])
+        XCTAssertEqual(shims.rebuild(session: session, projectRoot: root, extras: [:]), ["make"])
         XCTAssertEqual(Array(try installed(shims.directory(for: session)).keys), ["make"])
     }
 
@@ -97,9 +97,9 @@ final class RouteShimsTests: XCTestCase {
         let session = UUID()
         let shims = shims()
         let root = try project(Self.twoRoutes)
-        shims.rebuild(session: session, projectRoot: root)
+        shims.rebuild(session: session, projectRoot: root, extras: [:])
         _ = try project("[[route]\nmatch = ")
-        XCTAssertNil(shims.rebuild(session: session, projectRoot: root))
+        XCTAssertNil(shims.rebuild(session: session, projectRoot: root, extras: [:]))
         XCTAssertEqual(Set(try installed(shims.directory(for: session)).keys), ["make", "xcodebuild"])
     }
 
@@ -108,7 +108,7 @@ final class RouteShimsTests: XCTestCase {
     func testNoConfigMeansAnEmptyDirectory() throws {
         let session = UUID()
         let shims = shims()
-        XCTAssertEqual(shims.rebuild(session: session, projectRoot: try project(nil)), [])
+        XCTAssertEqual(shims.rebuild(session: session, projectRoot: try project(nil), extras: [:]), [])
         XCTAssertEqual(try installed(shims.directory(for: session)), [:])
     }
 
@@ -137,7 +137,7 @@ final class RouteShimsTests: XCTestCase {
         let session = UUID()
         let shims = shims()
         let root = try project(Self.twoRoutes)
-        shims.rebuild(session: session, projectRoot: root)
+        shims.rebuild(session: session, projectRoot: root, extras: [:])
         _ = try project("[[route]\nmatch = ")
         let guide = URL(fileURLWithPath: "/Fake.app/Contents/MacOS/fd-guide")
         XCTAssertNil(shims.rebuild(session: session, projectRoot: root, extras: ["fd-guide": guide]))
@@ -145,12 +145,52 @@ final class RouteShimsTests: XCTestCase {
                        ["make": Self.script.path, "xcodebuild": Self.script.path, "fd-guide": guide.path])
     }
 
+    /// `make` and `Make` are one entry on a case-insensitive volume. Creating the second link threw,
+    /// so the rebuild stopped part way and `fd-guide` was missing or not by dictionary order.
+    func testRoutesThatDifferOnlyInCaseDoNotCostTheTabItsExtra() throws {
+        let session = UUID()
+        let shims = shims()
+        let root = try project("""
+        [recipe.build]
+        run = "make"
+        [[route]]
+        match = "make *"
+        recipe = "build"
+        [[route]]
+        match = "Make *"
+        recipe = "build"
+        """)
+        let dir = shims.directory(for: session)
+        let guide = URL(fileURLWithPath: "/Fake.app/Contents/MacOS/fd-guide")
+        // Twice: the second run meets the links the first one made.
+        for _ in 0..<2 {
+            let names = shims.rebuild(session: session, projectRoot: root, extras: ["fd-guide": guide])
+            XCTAssertEqual(Set(names ?? []), ["make", "Make"], "the rebuild finished")
+            XCTAssertEqual(try installed(dir)["fd-guide"], guide.path)
+            for name in ["make", "Make"] {
+                XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(
+                    atPath: dir.appendingPathComponent(name).path), Self.script.path)
+            }
+        }
+    }
+
+    /// A route that is the extra's name in another case, linked before the tab was guided, must
+    /// not keep the extra's place.
+    func testAnExtraReplacesACaseVariantRoute() throws {
+        let session = UUID()
+        let shims = shims()
+        let guide = URL(fileURLWithPath: "/Fake.app/Contents/MacOS/fd-guide")
+        try shims.install(["FD-Guide"], session: session)
+        try shims.install(["FD-Guide"], session: session, extras: ["fd-guide": guide])
+        XCTAssertEqual(try installed(shims.directory(for: session))["fd-guide"], guide.path)
+    }
+
     func testRemoveDeletesTheSessionsDirectoryOnly() throws {
         let shims = shims()
         let (a, b) = (UUID(), UUID())
         let root = try project(Self.twoRoutes)
-        shims.rebuild(session: a, projectRoot: root)
-        shims.rebuild(session: b, projectRoot: root)
+        shims.rebuild(session: a, projectRoot: root, extras: [:])
+        shims.rebuild(session: b, projectRoot: root, extras: [:])
         shims.remove(session: a)
         XCTAssertFalse(FileManager.default.fileExists(atPath: shims.directory(for: a).path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: shims.directory(for: b).path))

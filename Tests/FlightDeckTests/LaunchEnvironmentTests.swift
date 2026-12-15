@@ -14,6 +14,7 @@ final class LaunchEnvironmentTests: XCTestCase {
         "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "46a4", "CLAUDE_CODE_ENTRYPOINT": "cli",
         "CLAUDE_CONFIG_DIR": "/Users/x/.claude-work", "CLAUDE_PID": "68704", "AI_AGENT": "claude-code",
         "FLIGHT_DECK_SESSION_ID": "46A4", "FLIGHTDECK_CLI": "/Applications/x", "FD_OUTLOG_BUDGET": "4",
+        "FD_GUIDED": "1", "FD_GUIDE_EXPLAIN": "more", "FD_GUIDE_ROLE": "guide", "FD_AGENT_VM_HELPER": "/x/helper",
         "GIT_EDITOR": "true", "GIT_PAGER": "cat", "GH_PAGER": "cat",
     ]
 
@@ -23,6 +24,7 @@ final class LaunchEnvironmentTests: XCTestCase {
             "NO_COLOR", "CODEX_CI", "CODEX_THREAD_ID", "CODEX_HOME", "CLAUDECODE",
             "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", "CLAUDE_PID",
             "AI_AGENT", "FLIGHT_DECK_SESSION_ID", "FLIGHTDECK_CLI", "FD_OUTLOG_BUDGET",
+            "FD_GUIDED", "FD_GUIDE_EXPLAIN", "FD_GUIDE_ROLE",
             "GIT_EDITOR", "GIT_PAGER", "GH_PAGER",
         ])
     }

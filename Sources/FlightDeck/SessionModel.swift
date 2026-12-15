@@ -74,8 +74,9 @@ struct Session: Identifiable, Equatable {
     /// Whether a swarm's agent works in this tab, so no person is there to answer it. The one test
     /// for guided mode: the tab's `FD_GUIDE_ROLE` and the app's own gate must agree on it.
     ///
-    /// The intake stamp covers a worker launched by a build from before the mark: only a swarm's
-    /// agents are ever stamped (`SessionStore.stampSessionIntakes`).
+    /// The intake stamp covers an intake's swarm worker launched by a build from before the mark:
+    /// nothing else is ever stamped (`SessionStore.stampSessionIntakes`). A swarm with no intake
+    /// stamps nothing, so its workers from such a build read as a person's tabs.
     var isSwarmWorker: Bool { openedBySwarm || intake != nil }
 
     init(
