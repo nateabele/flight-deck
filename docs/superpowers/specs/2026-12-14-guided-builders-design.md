@@ -220,6 +220,9 @@ recurring costs. Those interruptions are batched in the Needs queue, never asked
   `~/Products/<name>` (the location can be changed in Settings) and registers it as a Flight Deck
   project first. The `guide-start` tab then opens in that folder, and bootstrap creates the repo in
   place. The conversation and the project are never in different folders. *(Designer's call.)*
+  *(As built, 2026-12-15, R35: "No" and "A little" open `~/Products/First product`. The home folder is never a
+  project, and `guide-start` gives each later product a folder of its own. No "New product" button and no
+  setting for the location yet.)*
 - **First-run setup.** After "No", the first tab runs `guide-setup`. It installs what the catalog
   needs, using Homebrew:
   - git, gh, node, uv and br

@@ -43,6 +43,21 @@ final class GuidePluginTests: XCTestCase {
         }
     }
 
+    /// `fd-guide brief status` reports the home folder as no project. Without its own step for that the
+    /// skill wrote the brief there, and the next product's went over it.
+    func testGuideStartGivesEachProductItsOwnFolder() throws {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        let skill = try String(contentsOf: GuidePluginLocation.skillFile("guide-start", in: pack), encoding: .utf8)
+        let section = "## Give a product its own folder"
+        XCTAssertTrue(skill.contains("If `project` is `null`, this tab is in the home folder. Never write a brief there."))
+        XCTAssertEqual(skill.components(separatedBy: "\"Give a product its own folder\"").count, 3, "from the home folder, and for a second product")
+        let steps = try XCTUnwrap(skill.components(separatedBy: section).dropFirst().first?.components(separatedBy: "\n## ").first)
+        // The verb as the CLI parses it, and the menu item as the app names it.
+        let move = try XCTUnwrap(steps.components(separatedBy: "`").first { $0.hasPrefix("flightdeck move") })
+        XCTAssertNoThrow(try CLIArguments.parse(Array(move.split(separator: " ").map(String.init).dropFirst())))
+        XCTAssertTrue(steps.contains("File > Add Project…"))
+    }
+
     // Why: CodexBundledSkillTests compares the ClaudePlugin skill folders with the launch set.
     func testTheGuidePackIsNotInTheClaudePlugin() throws {
         let claude = try XCTUnwrap(ClaudePluginLocation.directory(bundle: bundle)).appendingPathComponent("skills")

@@ -182,7 +182,6 @@ struct RootView: View {
         return store.launchPlan(id, only: Set(tasks))
     }
 
-    /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.
     /// `preferences` is not observed here, so `firstRunOpen` is what closes the sheet once
     /// answered; `firstRunAnswered` is what keeps it closed on every later launch.
     private var firstRunPresented: Binding<Bool> {
@@ -199,6 +198,7 @@ struct RootView: View {
         )
     }
 
+    /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.
     private func refocusTerminal() {
         if let id = store.selectedSessionID, let surface = store.surface(for: id) {
             Ghostty.moveFocus(to: surface)

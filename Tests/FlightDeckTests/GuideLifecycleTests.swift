@@ -59,6 +59,7 @@ final class GuideLifecycleTests: XCTestCase {
         store.guideBinary = { URL(fileURLWithPath: "/Fake.app/fd-guide") }
         store.guidePack = { nil }
         store.titleResolver = { _, _, done in done(nil) }
+        store.homeFolder = project("home")   // never the real ~/Products
         return store
     }
 
@@ -71,24 +72,61 @@ final class GuideLifecycleTests: XCTestCase {
 
     // MARK: The first tab
 
-    func testAnsweringNoReplacesTheUntouchedFirstTabWithAGuidedOne() throws {
-        for mode in [GuideMode.guided, .guidedExplain] {
-            let store = makeStore()
-            preferences.preferences.guide = nil
-            store.seedInitialSession(homeURL: project("home"))
-            let first = try XCTUnwrap(tabs(store).first)
-            assertGuided(provider.configs.last, false)
+    private var products: URL { project("home/Products") }
 
-            FirstRun.answer(mode, in: preferences, for: store)
-            XCTAssertEqual(tabs(store).count, 1)
-            let tab = try XCTUnwrap(tabs(store).first)
-            XCTAssertNotEqual(tab.id, first.id)
-            XCTAssertEqual(tab.workingDirectory, first.workingDirectory)
-            XCTAssertEqual(store.selectedSessionID, tab.id)
-            XCTAssertTrue(store.recentlyClosedSessions.isEmpty)
-            XCTAssertTrue(preferences.firstRunAnswered)
-            assertGuided(provider.configs.last)
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// The tab left after "No" to an untouched first tab that worked in `folder`.
+    private func replacement(of folder: String = "home", answering mode: GuideMode = .guided) throws -> (SessionStore, Session) {
+        let store = makeStore()
+        preferences.preferences.guide = nil
+        store.seedInitialSession(homeURL: project(folder))
+        let first = try XCTUnwrap(tabs(store).first)
+        assertGuided(provider.configs.last, false)
+        FirstRun.answer(mode, in: preferences, for: store)
+        XCTAssertEqual(tabs(store).count, 1)
+        let tab = try XCTUnwrap(tabs(store).first)
+        XCTAssertNotEqual(tab.id, first.id)
+        XCTAssertEqual(store.selectedSessionID, tab.id)
+        XCTAssertTrue(store.recentlyClosedSessions.isEmpty)
+        store.reopenLastClosed()
+        XCTAssertEqual(tabs(store).map(\.id), [tab.id], "nothing for ⌘⇧T to bring back either")
+        XCTAssertTrue(preferences.firstRunAnswered)
+        assertGuided(provider.configs.last)
+        return (store, tab)
+    }
+
+    /// In the home folder the brief went to `~/.guide`, the next product's over it, and no file edit was
+    /// approved. The second answer stands for a second product.
+    func testAnsweringNoOpensEachProductInAFolderOfItsOwn() throws {
+        for (mode, name) in [(GuideMode.guided, "First product"), (.guidedExplain, "First product 2")] {
+            let (store, tab) = try replacement(answering: mode)
+            let folder = products.appendingPathComponent(name)
+            XCTAssertEqual(store.repos.map(\.url.path), [folder.path], "the home folder is gone from the sidebar")
+            XCTAssertEqual(tab.workingDirectory, folder.path)
+            XCTAssertEqual(provider.configs.last?.workingDirectory, folder.path)
+            XCTAssertEqual(provider.configs.last?.environmentVariables["FD_GUIDE_ROOT"], folder.path)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [], "a plain folder, and no repository")
+            let brief = GuideProject(root: folder)
+            try FileManager.default.createDirectory(at: brief.guideDirectory, withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: brief.briefURL)
         }
+        XCTAssertEqual(try String(contentsOf: GuideProject(root: products.appendingPathComponent("First product")).briefURL, encoding: .utf8), "First product")
+        XCTAssertFalse(exists(project("home/.guide")))
+    }
+
+    func testWithNowhereToPutAProductTheGuidedTabStaysInTheHomeFolder() throws {
+        try Data().write(to: products)
+        let (store, tab) = try replacement()
+        XCTAssertEqual(store.repos.map(\.url.path), [project("home").path])
+        XCTAssertEqual(tab.workingDirectory, project("home").path)
+    }
+
+    /// `-FlightDeckSeedProjectDir`. The tab is in a project already.
+    func testAFirstTabThatIsNotInTheHomeFolderStaysInItsProject() throws {
+        let (_, tab) = try replacement(of: "other")
+        XCTAssertEqual(tab.workingDirectory, project("other").path)
+        XCTAssertFalse(exists(products))
     }
 
     func testAnsweringYesLeavesTheFirstTabAlone() {
@@ -97,6 +135,7 @@ final class GuideLifecycleTests: XCTestCase {
         let before = tabs(store)
         FirstRun.answer(.developer, in: preferences, for: store)
         XCTAssertEqual(tabs(store), before)
+        XCTAssertFalse(exists(products))
         XCTAssertEqual(provider.configs.count, 1)
         XCTAssertTrue(preferences.firstRunAnswered)
     }
@@ -111,6 +150,7 @@ final class GuideLifecycleTests: XCTestCase {
         XCTAssertEqual(tabs(store).map(\.id).first, first.id, line: line)
         XCTAssertEqual(tabs(store).count, 2, line: line)
         XCTAssertEqual(store.selectedSessionID, tabs(store).last?.id, line: line)
+        XCTAssertEqual(store.repos.map(\.url.lastPathComponent), ["home", "First product"], line: line)
         assertGuided(provider.configs.last, line: line)
     }
 
@@ -139,6 +179,7 @@ final class GuideLifecycleTests: XCTestCase {
         store.display = Asleep()
         FirstRun.answer(.guided, in: preferences, for: store)
         XCTAssertEqual(tabs(store), before)
+        XCTAssertEqual(try? FileManager.default.contentsOfDirectory(atPath: products.path), [], "no empty product left behind")
     }
 
     private struct SilentReporter: AgentLaunchFailureReporting { func report(_ error: AgentLaunchError) {} }

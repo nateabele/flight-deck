@@ -25,8 +25,27 @@ below it belong to it: the hooks that could not be installed, and what is left f
   `$(…)`, backticks and variable indirection are not analysed for it; the approval side no longer
   depends on that, since it approves no command at all. Plan 6 grows it.
 
+- **The phone is not told about a brief card.** The card is the Mac's own, so a paired phone gets neither a
+  banner nor the card, and shows the tab's agent status (usually working) while the Mac shows it waiting.
+  Someone away from the Mac finds out when they come back. It needs a wire event for the card, as
+  `planGateChanged` is for a plan, and an answer the phone may give: confirming has to mean the person read
+  the exact text, so the card's rules (`BriefConfirmSheet`) go with it.
+- **Claude without auto mode is not noticed.** Claude may report that auto mode is unavailable for a plan or a
+  model and fall back to ordinary permission dialogs. `GuideGate` leaves those to the person, so a guided tab
+  that should never ask then asks about every command, and nothing says why. Plan 3's doctor should check it:
+  start claude as a guided tab does, read the permission mode it reports, and say which plan or model has it.
+- **A new product still needs the menu for every agent but claude.** `flightdeck move` takes claude
+  conversations only and `flightdeck new` only an open project, so in those tabs `guide-start` makes the
+  folder and names File > Add Project…, which opens a claude tab there. A verb that opens a folder as a project
+  (`flightdeck new <path>`) would do it for all of them, and for a second product too. A home folder that is
+  guided by its own project setting, under a Mac that is not, moves a conversation into a folder that is not
+  guided.
+
 **Not proven**
 
+- **The move out of the home folder was not driven with a real claude.** `guide-start` runs `flightdeck move self`
+  and ends its turn on its next question; the move and the new tab's variables are tested, the model following
+  those steps is not.
 - **Nothing was driven against a live agent's dialog.** The gate's answers were tested on fixtures, on
   grok's scripted records (`Fixtures/Grok/tool-calls.captured.jsonl`) and on OpenCode 1.18.34's binary;
   agy's keys that no capture shows are from its binary. If a real call carries another key, that
@@ -80,6 +99,7 @@ below it belong to it: the hooks that could not be installed, and what is left f
   the checkout it was made from, so a worktree that is guided by its own setting loses its native gate when
   that checkout is switched off.
 - **The first guided tab's small seams.** The tab that replaces the untouched first one is called "session 2".
+  Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
   A shell still running its startup files when the question is answered counts as in use, and the person
   gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
   argument moves the sessions, not the preferences.

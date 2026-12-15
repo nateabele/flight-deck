@@ -28,6 +28,18 @@ final class HooksManifestTests: XCTestCase {
         XCTAssertEqual(command, "W ask-gate claude")
     }
 
+    func testThePlanModeMatchBecomesTheToolThatAsksToEnterIt() throws {
+        let hooks = HooksManifest.claudeHooks([HookBinding(event: .preToolUse, match: "planMode", run: "ask-gate")], wrapper: "W")
+        let pre = (hooks["hooks"] as! [String: Any])["PreToolUse"] as! [[String: Any]]
+        XCTAssertEqual(pre.first?["matcher"] as? String, "EnterPlanMode")
+    }
+
+    /// The binary refuses plan mode only if claude starts it for that tool.
+    func testTheShippedManifestGatesQuestionsAndPlanMode() throws {
+        let manifest = try HooksManifest.load(Data(contentsOf: packRoot.appendingPathComponent("hooks.manifest.json")))
+        XCTAssertEqual(manifest.filter { $0.run == "ask-gate" }.map(\.match), ["question", "planMode"])
+    }
+
     func testAnUnknownEventFailsToLoad() {
         let data = Data(#"[{"event":"nope","run":"x"}]"#.utf8)
         XCTAssertThrowsError(try HooksManifest.load(data))

@@ -26,7 +26,7 @@ public enum TurnJudge {
         .clickInstruction: "Your reply asks the person to do a step in a browser or app. If an agent can do it, do it. If only a person can (CAPTCHA, 2FA, card entry, accepting terms, an ID check, a password), finish everything else first, then state the step in one line and stop.",
         .handback: "Your reply hands a step back to the person. Run it yourself. If only a person can do it, state it in one line and stop.",
         .offer: "Your reply ends by offering or asking permission. The direction is confirmed: decide, record it with `fd-guide decide`, and continue.",
-        .question: "Your reply ends on a question. The direction is confirmed: choose the answer yourself, record it with `fd-guide decide`, and continue. Only a change of direction is asked, by amending the brief.",
+        .question: "Your reply ends on a question. The direction is confirmed: choose the answer yourself, record it with `fd-guide decide`, and continue. If only the person can know it (a code, a password), say what you need in one line, not as a question, and stop. Only a change of direction is asked, by amending the brief.",
     ]
 
     private static func verdict(_ rule: TurnVerdict.Rule) -> TurnVerdict {

@@ -49,6 +49,22 @@ final class TurnJudgeTests: XCTestCase {
         }
         XCTAssertTrue(TurnJudge.reasons[.clickInstruction]!.contains("in one line and stop"))
     }
+    /// Told only to choose the answer itself, an agent that needs a code from the person's phone could
+    /// make one up. The line it is told to write has to get through, or it is sent back once more.
+    func testWhatOnlyThePersonKnowsIsStatedAndPasses() {
+        let reason = TurnJudge.reasons[.question]!
+        XCTAssertTrue(reason.contains("If only the person can know it (a code, a password), say what you need in one line, not as a question, and stop."), reason)
+        XCTAssertEqual(v("What is the code Vercel sent to your phone?"), .question)
+        for line in [
+            "I need the 6-digit code Vercel sent to your phone.",
+            "The site is built. To deploy it I need the password for your Vercel account.",
+            "Waiting for the code in the email from GitHub.",
+        ] { XCTAssertNil(v(line), line) }
+    }
+    /// What `guide-start` has the agent say when Flight Deck cannot open the new product's tab for it.
+    func testTheMenuStepForANewProductPasses() {
+        XCTAssertNil(v("Choose File > Add Project… and pick the folder Card shop in Products."))
+    }
     func testAReportIsNotGated() { XCTAssertNil(v("Deployed. The site is live at https://acme.vercel.app.")) }
     func testAQuestionEarlierInTheReplyIsNotGated() { XCTAssertNil(v("Why was it slow? The index was missing. Fixed and deployed.")) }
     func testAQuestionMarkInsideACodeFenceIsNotAQuestion() { XCTAssertNil(v("Added the check:\n```\nif user?.id == nil {\n```")) }

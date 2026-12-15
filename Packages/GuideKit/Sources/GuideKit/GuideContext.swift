@@ -23,10 +23,12 @@ public struct GuideProject: Equatable, Sendable {
     }
 
     /// The project a tab started with `environment` works for. Before its first brief that is the
-    /// tab's own folder, where `.guide/` goes.
-    public static func current(environment: [String: String], cwd: URL) -> GuideProject? {
+    /// tab's own folder, where `.guide/` goes. Nil for a tab in the home folder (`locate`).
+    public static func current(environment: [String: String], cwd: URL,
+                               home: URL = FileManager.default.homeDirectoryForCurrentUser) -> GuideProject? {
         let ceiling = ceiling(environment: environment, cwd: cwd)
-        return locate(from: cwd, ceiling: ceiling) ?? ceiling.map(GuideProject.init(root:))
+        return locate(from: cwd, ceiling: ceiling, home: home)
+            ?? ceiling.flatMap { isSameFolder($0, home) ? nil : GuideProject(root: $0) }
     }
 
     /// The nearest folder holding `.guide/`, from `start` up to `ceiling` and never above it; nil if
@@ -37,17 +39,21 @@ public struct GuideProject: Equatable, Sendable {
     /// A worktree of the ceiling's repository has its own copy of `.guide/`, which is used if it is
     /// there. Everything else outside is ignored, and the ceiling's own `.guide/` answers.
     ///
-    /// With no ceiling the walk ends below `home` and `/`, which count only as the start itself.
+    /// With no ceiling the walk ends below `home` and `/`; the second counts only as the start itself.
+    ///
+    /// `home` is never a project, not even as the start or the ceiling. A person with two products and
+    /// no folder for either had both briefs in `~/.guide`, the second over the first.
     public static func locate(from start: URL, ceiling: URL? = nil,
                               home: URL = FileManager.default.homeDirectoryForCurrentUser) -> GuideProject? {
         // Links are resolved first: the parent of a linked folder is not the parent of the real one.
         let folders = ancestry(of: start.resolvingSymlinksInPath())
         func nearest(_ folders: some Sequence<URL>) -> GuideProject? {
-            folders.first { isFolder($0.appendingPathComponent(".guide").path) }.map(GuideProject.init(root:))
+            folders.first { isFolder($0.appendingPathComponent(".guide").path) && !isSameFolder($0, home) }
+                .map(GuideProject.init(root:))
         }
         guard let ceiling else {
-            let below = folders.dropFirst().prefix { $0.path != "/" && !isSameFolder($0, home) }
-            return nearest(folders.prefix(1) + below)
+            let below = folders.prefix { !isSameFolder($0, home) }
+            return nearest(below.prefix(1) + below.dropFirst().prefix { $0.path != "/" })
         }
         var own: ArraySlice<URL> = []
         if let top = folders.firstIndex(where: { isSameFolder($0, ceiling) }) {

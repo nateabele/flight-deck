@@ -4,7 +4,8 @@ import Foundation
 public struct HookBinding: Codable, Equatable, Sendable {
     public enum Event: String, Codable, Sendable { case sessionStart, preToolUse, stop }
     public var event: Event
-    /// `"question"` means the agent's question tools. Nil means every tool.
+    /// `"question"` means the agent's question tools, and `"planMode"` those that ask to enter plan
+    /// mode (`HookCodecs`). Nil means every tool.
     public var match: String?
     /// `"orientation"`, `"ask-gate"` or `"stop-gate"`.
     public var run: String
@@ -28,6 +29,7 @@ public enum HooksManifest {
     /// claude's `hooks.json` object for these bindings. `wrapper` is the command prefix; each
     /// command is `<wrapper> <run> claude`.
     public static func claudeHooks(_ bindings: [HookBinding], wrapper: String) -> [String: Any] {
+        func names(_ tools: Set<String>) -> String { tools.sorted().joined(separator: "|") }
         var byEvent: [String: [[String: Any]]] = [:]
         for binding in bindings {
             let name: String
@@ -40,7 +42,11 @@ public enum HooksManifest {
                 "hooks": [["type": "command", "command": "\(wrapper) \(binding.run) claude"]],
             ]
             if let match = binding.match {
-                group["matcher"] = match == "question" ? "AskUserQuestion" : match
+                group["matcher"] = switch match {
+                case "question": names(HookCodecs.questionTools(for: .claude))
+                case "planMode": names(HookCodecs.planModeTools(for: .claude))
+                default: match
+                }
             }
             byEvent[name, default: []].append(group)
         }

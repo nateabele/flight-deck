@@ -452,7 +452,14 @@ final class SessionStore: ObservableObject {
 
     /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
     /// presents them.
-    private(set) lazy var briefConfirms = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+    private(set) lazy var briefConfirms: BriefConfirmQueue = {
+        let queue = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+        queue.onChange = { [weak self] in self?.noteBriefCards() }
+        return queue
+    }()
+
+    /// The tabs whose agent waits for a brief card, and the card. Written by `noteBriefCards` alone.
+    @Published var briefCards: [UUID: UUID] = [:]
 
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
@@ -2840,6 +2847,9 @@ final class SessionStore: ObservableObject {
     /// exactly as before. Read at launch time, so it must be set before `restore()` — the
     /// convenience initializer takes it for that reason.
     var delegationHooks: DelegationSessionHooks?
+    /// The person's home folder, which no product may live in directly (`guideFirstTab`). A seam, so a
+    /// test never makes a folder in the real one.
+    var homeFolder = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
     /// Test seam: the `fd-guide` a guided tab is given. Under `xctest` the main bundle is not the
     /// app. Asked at each launch, so a tab opened after an app update gets that build's own.
     var guideBinary: () -> URL? = { GuideLaunch.bundledBinary() }
@@ -8441,7 +8451,9 @@ final class SessionStore: ObservableObject {
             movedAt: now(), reason: reason
         ), files: files)
     }
-    func closeProject(_ id: Repo.ID) {
+    /// - Parameter recordingHistory: false for a project the person never used (`guideFirstTab`), which
+    ///   ⌘⇧T would otherwise bring back.
+    func closeProject(_ id: Repo.ID, recordingHistory: Bool = true) {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return }
         // One history entry for the whole project, and the children below are closed with
         // `recordingHistory: false` so they do not each push one as well. That is what makes
@@ -8451,16 +8463,18 @@ final class SessionStore: ObservableObject {
         // Recorded before the closes, from the live repo: `closeSession` rewrites `repos`,
         // and by the end of the loop there is nothing left here to read.
         let repo = repos[index]
-        closedSessions.record(.project(ClosedSessionHistory.ClosedProject(
-            path: repo.url.path,
-            isCollapsed: repo.isCollapsed,
-            indexInSidebar: index,
-            sessions: repo.sessions.enumerated().map { offset, session in
-                ClosedSessionHistory.ClosedSession(
-                    session: session, projectPath: repo.url.path, indexInProject: offset
-                )
-            }
-        )))
+        if recordingHistory {
+            closedSessions.record(.project(ClosedSessionHistory.ClosedProject(
+                path: repo.url.path,
+                isCollapsed: repo.isCollapsed,
+                indexInSidebar: index,
+                sessions: repo.sessions.enumerated().map { offset, session in
+                    ClosedSessionHistory.ClosedSession(
+                        session: session, projectPath: repo.url.path, indexInProject: offset
+                    )
+                }
+            )))
+        }
         // Same one-entry argument, for `selectionHistory` rather than `closedSessions`: if the
         // selected tab lives in this project, each child close below lets `selectionAfterClosing`
         // pick a sibling, and — unsuppressed — every one of those picks would push its own Back
@@ -12820,7 +12834,7 @@ final class SessionStore: ObservableObject {
 
             events.append(.planGateChanged(id: id, gate: gate))
 
-            guard let notifier else { continue }
+            guard notifier != nil else { continue }
             let old = SessionNotificationPolicy.Input(status: statuses[id], planGate: previous)
             let new = SessionNotificationPolicy.Input(status: statuses[id], planGate: gate)
             switch SessionNotificationPolicy.action(old: old, new: new, appActive: active) {
@@ -12831,7 +12845,7 @@ final class SessionStore: ObservableObject {
                 heldNotifications.remove(id)
                 postPlanGate(id)
             case .withdraw:
-                notifier.withdraw(sessionID: id)
+                withdrawNotice(from: id)
             }
         }
         emit(events)
@@ -13052,7 +13066,7 @@ final class SessionStore: ObservableObject {
     /// One notification decision per session, over every edge this tick produced — so a
     /// session that vanished while waiting still gets its banner withdrawn.
     private func deliverNotifications(_ transitions: [StatusTransition]) {
-        guard let notifier else { return }
+        guard notifier != nil else { return }
         let active = appIsActive()
         for transition in transitions {
             let wasHeld = transition.new?.activity != .waiting && heldNotifications.remove(transition.id) != nil
@@ -13093,7 +13107,7 @@ final class SessionStore: ObservableObject {
                 }
                 postWaiting(transition.id, transition.new)
             case .withdraw:
-                notifier.withdraw(sessionID: transition.id)
+                withdrawNotice(from: transition.id)
             }
         }
     }

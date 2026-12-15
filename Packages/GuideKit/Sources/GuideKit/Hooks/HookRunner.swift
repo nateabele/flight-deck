@@ -1,12 +1,16 @@
 import Foundation
 
 /// Denies a question tool call once the direction is confirmed: the agent decides and records it
-/// instead of asking, so a person who cannot judge the options is never handed one.
+/// instead of asking, so a person who cannot judge the options is never handed one. Asking to enter plan
+/// mode is the same thing: the person is asked whether to plan, and then to approve the plan.
 public enum AskGate {
+    public static let planModeReason = "The direction is confirmed, so do not put a plan to the person. Plan it yourself, record the decisions with `fd-guide decide`, and continue. For a change of direction, edit `.guide/direction.md` first: the brief is then unconfirmed, and plan mode opens again."
+
     public static func decide(_ input: HookInput, agent: HookAgent, brief: BriefState) -> HookDecision {
-        guard brief.isConfirmed, let tool = input.toolName,
-              HookCodecs.questionTools(for: agent).contains(tool) else { return .allow }
-        return .deny(TurnJudge.reasons[.question] ?? "")
+        guard brief.isConfirmed, let tool = input.toolName else { return .allow }
+        if HookCodecs.questionTools(for: agent).contains(tool) { return .deny(TurnJudge.reasons[.question] ?? "") }
+        if HookCodecs.planModeTools(for: agent).contains(tool) { return .deny(planModeReason) }
+        return .allow
     }
 }
 

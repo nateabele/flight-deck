@@ -684,8 +684,19 @@ Once on screen the question is noted as pending, and a launch after a crash asks
 the first tab is in `sessions.json`. It is never offered under XCTest or with `-FlightDeckStateDir`, where a
 modal sheet would cover the terminal a test drives; `-FlightDeckOfferFirstRun YES` asks it there all the
 same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares.
-The first tab is already open behind the sheet, launched as a developer's. "No" and "A little" open a
-guided one beside it and close the first if nothing was done in it (`SessionStore.guideFirstTab`).
+The first tab is already open behind the sheet, in the home folder and launched as a developer's. "No" and
+"A little" make `~/Products/First product` (or `First product 2`, the next free name; a plain folder, no
+git), open a guided tab there as its own project and select it. The first tab, and the home folder's row with
+it, goes without a trace in Recently Closed if nothing was done in it, and stays if something was
+(`SessionStore.guideFirstTab`). When the folder cannot be made, the guided tab opens in the home folder.
+
+*One folder, one product.* The home folder is never a project (`GuideProject.locate`): a brief there would
+govern, and be overwritten by, every product. `fd-guide brief status` answers `"project": null` in a tab
+there, both gates stay open, and `guide-start` asks what the product is called, makes `~/Products/<name>`
+and moves the conversation into it with `flightdeck move self`, which opens the folder as a project and
+restarts claude with that project's variables. `move` takes claude conversations only, and `flightdeck new`
+only a project that is already open, so for another agent, and for a second product asked for in the first
+one's project, the skill names File > Add Project… instead.
 
 *Switching later.* A tab's environment is fixed when its shell starts, so a project switched on reaches a
 running tab only when its shell starts again. Switched off, it reaches the tab's hooks at once: the app
@@ -711,13 +722,14 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `FDGuideArguments` | the `fd-guide` command line |
 
 **`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
-GuideKit. Each command prints one JSON object (`brief show` prints the file). Exit codes: 2 usage, 3 no
-project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
+GuideKit. Each command prints one JSON object, with three exceptions: `brief show` prints the file, `brief
+request-confirm` prints the sentence `flightdeck guide confirm-brief` answers with, and a hook prints its
+decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
 `hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
 
 | Command | For |
 |---|---|
-| `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists |
+| `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
 | `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
 | `brief request-confirm` | raises the confirm card (below), for an agent with no plan approval |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
@@ -726,7 +738,7 @@ project or no brief, 1 anything else; `request-confirm` has its own, below. A ho
 
 **The project's files** are in `.guide/`, found by walking up from the agent's folder to the tab's project
 folder (`FD_GUIDE_ROOT`) and never above it: without that end, a brief in the home folder governed every
-project below. A git worktree outside the project uses its own `.guide/`, or the project's if it has none;
+project below. The home folder's own is never read. A git worktree outside the project uses its own `.guide/`, or the project's if it has none;
 any other folder outside is ignored, and the project's answers. `GuideGate` looks the same way, from the
 tab's transcript directory. The files are `direction.md` (the brief, committed), `direction.confirmed.json` and `decisions.md`. A confirmation
 holds the SHA-256 of the brief's exact bytes, whole-second time and `via`, so the brief is `confirmed`
@@ -758,6 +770,14 @@ new text is shown instead. Keep editing writes nothing. The card does not depend
 stops waiting leaves it up, and the answer is then typed to the tab that asked (`BriefAnswer`), which
 `GuideGate` counts neither as the person nor as its own redirect. It comes down when every tab that may have
 asked is closed, when the project is no longer guided, or when the app quits.
+
+The card is a sheet over Flight Deck's window, so a person in another app is told with a notification for the
+tab that asked ("Your direction is ready to confirm."), as for a ready plan: once for each card, none while
+the app is active, taken back with the answer or the card. A tab has one notification, so a dialog of the
+agent's own takes it over, and the card's returns when that is answered. The tab's row, and its project's when collapsed, show it as waiting for the person
+(`SessionStore.sidebarStatus`). Only what is drawn changes: `statuses` keeps the agent's own report, because
+prompts, moves and `GuideGate` go by it. Both are in `BriefCardNotice.swift`. A request that names no tab
+(OpenCode) is shown on the first tab that may have asked. The phone is told nothing (FOLLOWUPS).
 
 | Exit | `request-confirm` and `confirm-brief --wait` |
 |---|---|
@@ -840,6 +860,9 @@ agent's home follow the managed-folder contract above.
 mode for working without them where it has one:
 
 - *claude:* `--permission-mode auto`, unless the person or project set any permission flag.
+  Claude may say that auto mode is unavailable for the account's plan or the model, and go back to its
+  ordinary dialogs. `GuideGate` leaves claude's dialogs to the person, so such a tab asks about everything.
+  Nothing detects it yet (FOLLOWUPS).
 - *codex:* `approvalPolicy: on-request` with `approvalsReviewer: auto_review` (`GuideLaunch.codexOptions`),
   so codex's own reviewer answers and no dialog waits. Not `never`: that cannot escalate, so `npm`,
   `git push` and `gh` fail instead of being reviewed. It names no sandbox, so the control-socket grant
@@ -850,8 +873,8 @@ mode for working without them where it has one:
 - *grok, agy and OpenCode:* no such mode. `GuideGate` answers their dialogs about files, and the person those
   about commands.
 
-**Native hooks.** Two hooks run inside the agent: `fd-guide hook ask-gate` refuses a question tool, and
-`stop-gate` sends back a turn that ends on an offer or a question, once, and only while the direction is
+**Native hooks.** Two hooks run inside the agent: `fd-guide hook ask-gate` refuses a question tool and
+claude's `EnterPlanMode` (which asks the person, and then shows them a technical plan), and `stop-gate` sends back a turn that ends on an offer or a question, once, and only while the direction is
 confirmed. An agent gets them only if a real turn showed that both events fire, that the answers are
 obeyed and that the stop payload carries the final text and an "already continuing" flag
 (`scripts/adapterprobe/hookprobe.py`; matrix rows `hooks.pretooluse.deny` and `hooks.stop.block`).

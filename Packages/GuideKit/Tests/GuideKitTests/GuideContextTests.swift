@@ -95,16 +95,31 @@ final class GuideContextTests: XCTestCase {
         try write("gitdir: ../../app/.git/worktrees/feat\n", to: "trees/feat/.git")
         XCTAssertEqual(found(from: temp.appendingPathComponent("trees/feat"), root: "app"), "trees/feat")
     }
-    /// A tab started before the variable existed. A brief in the home folder must still not govern
-    /// everything below it; it counts only for an agent that works in the home folder itself.
-    func testWithoutAProjectTheHomeFolderCountsOnlyAsTheStart() throws {
+    /// The home folder holds every product, so a brief there would be each one's, and a second product
+    /// would overwrite the first's. It is no project: not where the search starts, not as the tab's own
+    /// folder, and not above a project.
+    func testTheHomeFolderIsNeverAProject() throws {
         let home = try folder("home"), app = try folder("home/work/app")
         try folder("home/.guide")
         try folder(".guide")
         XCTAssertNil(GuideProject.locate(from: app, home: home))
-        XCTAssertEqual(GuideProject.locate(from: home, home: home)?.root.lastPathComponent, "home")
+        XCTAssertNil(GuideProject.locate(from: home, home: home))
+        let tab = ["FD_GUIDE_ROOT": home.path]
+        for cwd in [home, app] {
+            XCTAssertNil(GuideProject.locate(from: cwd, ceiling: home, home: home))
+            XCTAssertNil(GuideProject.current(environment: tab, cwd: cwd, home: home))
+        }
         try folder("home/work/.guide")
         XCTAssertEqual(GuideProject.locate(from: app, home: home)?.root.lastPathComponent, "work")
+        XCTAssertEqual(GuideProject.current(environment: tab, cwd: app, home: home)?.root.lastPathComponent, "work")
+    }
+    /// Two products side by side: the second is not judged by the first's brief, nor written over it.
+    func testASecondProductHasItsOwnFolder() throws {
+        let home = try folder("home"), second = try folder("home/Products/Second")
+        try folder("home/Products/First/.guide")
+        let project = GuideProject.current(environment: ["FD_GUIDE_ROOT": second.path], cwd: second, home: home)
+        XCTAssertEqual(project?.root.lastPathComponent, "Second")
+        XCTAssertEqual(project.map { Brief.state(in: $0).label }, "absent")
     }
     /// Before its first brief a project is still known: it is where `guide-start` writes one.
     func testAProjectWithoutABriefIsTheTabsOwnFolder() throws {

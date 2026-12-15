@@ -145,7 +145,8 @@ final class StoreGuideGateSeams: GuideGateSeams {
         default: return false
         }
         if names.contains(where: record.contains) {
-            return GuideGate.stepRules.contains { TurnJudge.reasons[$0].map(record.contains) ?? false }
+            // A question's reason asks for the line too, for what only the person can know.
+            return GuideGate.stepRules.union([.question]).contains { TurnJudge.reasons[$0].map(record.contains) ?? false }
         }
         guard agent == .grok, record.contains(#""hook_execution""#), record.contains("flightdeck-guide"),
               let fields = (try? JSONSerialization.jsonObject(with: Data(record.utf8))) as? [String: Any],

@@ -2,8 +2,9 @@ import Foundation
 import GuideKit
 
 // Thin shell over GuideKit: parse, do one thing, print one JSON object, exit with the contract's
-// code (2 usage, 3 no project or brief, 1 anything else). `brief request-confirm` has codes of its
-// own (`FlightDeckCLI.exitCode`). All rules live in the package.
+// code (2 usage, 3 no project or brief, 1 anything else). `brief show` prints the file, and `brief
+// request-confirm` the sentence `flightdeck` answers with, under codes of its own
+// (`FlightDeckCLI.exitCode`). All rules live in the package.
 
 func emit(_ object: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
@@ -33,7 +34,9 @@ do {
 
 func requireProject() -> GuideProject {
     if let dir = invocation.project { return GuideProject(root: dir) }
-    guard let project = GuideProject.current(environment: environment, cwd: cwd) else { fail("fd-guide: no .guide/ folder here or above", code: 3) }
+    guard let project = GuideProject.current(environment: environment, cwd: cwd) else {
+        fail("fd-guide: no project here: no .guide/ folder, or only the home folder's, which is never one", code: 3)
+    }
     return project
 }
 

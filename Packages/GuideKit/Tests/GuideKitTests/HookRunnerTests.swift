@@ -46,6 +46,32 @@ final class HookRunnerTests: XCTestCase {
         }
     }
 
+    /// claude's "Enter plan mode?" and the plan after it put technical choices to a person who cannot
+    /// judge them. Until the brief is confirmed, plan mode is how claude has it approved. Leaving plan
+    /// mode is never refused: a person may have turned it on.
+    func testEnteringPlanModeIsDeniedOnlyOnceTheBriefIsConfirmed() throws {
+        func answer(_ tool: String, in p: URL, _ env: [String: String] = [:]) throws -> Data {
+            var payload = try JSONSerialization.jsonObject(with: fixture("pretooluse-askuserquestion", cwd: p)) as! [String: Any]
+            payload["tool_name"] = tool
+            payload["tool_input"] = [String: Any]()
+            return HookRunner.run(.askGate, agent: .claude, stdin: try JSONSerialization.data(withJSONObject: payload),
+                                  environment: guided.merging(env) { $1 }, cwd: p).stdout
+        }
+        let p = try confirmedProject()
+        let json = try JSONSerialization.jsonObject(with: answer("EnterPlanMode", in: p)) as! [String: [String: String]]
+        let reason = try XCTUnwrap(json["hookSpecificOutput"]?["permissionDecisionReason"])
+        XCTAssertEqual(json["hookSpecificOutput"]?["permissionDecision"], "deny")
+        XCTAssertTrue(reason.contains("`fd-guide decide`"), reason)
+        XCTAssertTrue(reason.contains("edit `.guide/direction.md` first"), reason)
+        XCTAssertEqual(try answer("ExitPlanMode", in: p), Data())
+        XCTAssertEqual(try answer("EnterPlanMode", in: p, ["FD_GUIDE_ROLE": "worker"]), Data())
+        // What the reason says opens it again.
+        try Data("# Changed\n".utf8).write(to: GuideProject(root: p).briefURL)
+        XCTAssertEqual(try answer("EnterPlanMode", in: p), Data())
+        XCTAssertEqual(try answer("EnterPlanMode", in: makeProject(brief: nil)), Data())
+        XCTAssertEqual(try answer("EnterPlanMode", in: makeProject(brief: "# Direction\n")), Data())
+    }
+
     func testANonQuestionToolIsNeverDenied() throws {
         let p = try confirmedProject()
         let r = HookRunner.run(.askGate, agent: .claude, stdin: fixture("pretooluse-bash", cwd: p), environment: guided, cwd: p)

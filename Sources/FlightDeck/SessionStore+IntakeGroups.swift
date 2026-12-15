@@ -159,7 +159,7 @@ extension SessionStore {
     /// most demanding thing any of them is doing (`collapsedStatus(forProjectAt:)`).
     func collapsedStatus(forSessions ids: [UUID]) -> SessionStatus? {
         guard var best = ids
-            .compactMap({ statuses[$0] })
+            .compactMap({ sidebarStatus(for: $0) })
             .filter({ $0.activity != .idle })
             .max(by: { $0.activity.summaryRank < $1.activity.summaryRank })
         else { return nil }
