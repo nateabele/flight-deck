@@ -271,7 +271,7 @@ extension CoverageSeries {
             // band word printed right above this line on the card.
             let met = latest.band == .saturated ? "Saturated" : "Coverage target met"
             return "\(met) at Refine 1. Consider removing the remaining \(refineRoundsRemaining) Refine rounds "
-                + "(Run ▸ Remove a Round, ⌘-)."
+                + "(Run ▸ Remove a Round)."
         }
         if let latest, latest.band == .noOverlap || latest.band == .manyLeft {
             return "Coverage is short. \(latest.familyA.displayName) and \(latest.familyB.displayName) are finding "

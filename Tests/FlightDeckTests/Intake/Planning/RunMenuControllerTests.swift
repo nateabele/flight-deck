@@ -57,14 +57,19 @@ final class RunMenuControllerTests: XCTestCase {
 
     private func fire(_ item: NSMenuItem) { _ = controller.perform(item.action!, with: item) }
 
-    func testTheItemsAndChordsFillTheShell() {
+    func testTheItemsFillTheShell() {
         XCTAssertEqual(shell.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title),
                        ["Step", "Next Major", "To Review", "Pause", "Stop", "Extend", "Remove a Round", "Annotate",
                         "Show Section Heatmap"])
-        XCTAssertEqual(item("Stop").keyEquivalent, ".")
-        XCTAssertEqual(item("Stop").keyEquivalentModifierMask, [.command])
-        XCTAssertEqual(item("Next Major").keyEquivalentModifierMask, [.command, .shift])
-        XCTAssertEqual(item("Annotate").keyEquivalentModifierMask, [.command, .option])
+    }
+
+    /// No item carries a chord (shortcut audit, 2026-12-14): eight planning chords sat in the ⌘/
+    /// overlay whether or not a plan was on screen, and held ⌘= and ⌘-. The control bar is the
+    /// way to drive a run; the menu stays as its keyboard and VoiceOver route.
+    func testNoItemCarriesAChord() {
+        for item in controller.items where !item.isSeparatorItem {
+            XCTAssertEqual(item.keyEquivalent, "", item.title)
+        }
     }
 
     func testNoRunOnScreenDisablesEverything() {

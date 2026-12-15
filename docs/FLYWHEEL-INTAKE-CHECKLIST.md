@@ -329,11 +329,9 @@ from scratch" above, paused mid-round where an item needs that.
 
 ### Control bar and transport
 
-- Every Run menu chord fires its labeled action and none collides with an existing Ghostty/app
-  binding: Step ⌘', Next Major ⇧⌘', To Review ⌥⌘', Pause ⇧⌘., Stop ⌘., Extend ⌘=, Remove a
-  Round ⌘-, Annotate ⌥⌘A.
-  **Expect:** all eight fire (⌘- must not shrink the terminal font instead); note any collision (ghostty can silently claim a chord as
-  `performable` — see the repo's `ghostty-claims-menu-shortcuts` lesson).
+- Pick each Run menu item (Step, Next Major, To Review, Pause, Stop, Extend, Remove a Round,
+  Annotate). **Expect:** each does what its control-bar button does, and is dimmed when that
+  button is dark. The items carry no chords (shortcut audit, 2026-12-14).
 - Hover a play button (Pause/Step/Next Major/To Review). **Expect:** the board and LCD preview
   its stop (label becomes WOULD STOP) without actually pausing.
 - Click a REFINE or POLISH bracket's + and − quickly several times, both mid-round and on a paused
@@ -355,7 +353,7 @@ from scratch" above, paused mid-round where an item needs that.
   a fragment like "CONV" or "DIVE".
 - Tab to a tape slot column. **Expect:** a visible system focus ring; Return/Space activates it
   the same as a click; losing key window (or minimizing) closes any open card.
-- Press ⌥⌘A with a plan selection, then again with none. **Expect:** Annotate opens scoped to
+- Pick Run ▸ Annotate with a plan selection, then again with none. **Expect:** Annotate opens scoped to
   the selected section, and to the whole plan with nothing selected.
 
 ### Departures board and tape

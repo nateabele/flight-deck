@@ -47,7 +47,8 @@ struct ShortcutOverlay: View {
 
     private static let corner = RoundedRectangle(cornerRadius: 16, style: .continuous)
     private static let hairline = Color.white.opacity(0.08)
-    /// Fits Flight Deck's whole menu (24 shortcuts in 2026-09) without scrolling.
+    /// Fits Flight Deck's own shortcuts (24 in 2026-09; about 30 after the 2026-12 audit) without
+    /// scrolling.
     private static let maxGridHeight: CGFloat = 560
 
     var body: some View {

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What the shaping live card can do right now: which transport buttons are lit (from
 /// `TransportRules`, via `ShapingModel.transport`) and how to press one. The control bar's keys
-/// and the Run menu both go through this, so a chord can never do something the button beside
+/// and the Run menu both go through this, so the menu can never do something the button beside
 /// it wouldn't.
 ///
 /// Equatable on the intake and the lit buttons, never the closure, so two renders of the same
@@ -40,7 +40,7 @@ struct PlanningActions: Equatable {
     /// (`PlanNotesController.annotate`).
     ///
     /// Stop only ASKS (`confirmStop`): it discards the round in flight, work already paid for,
-    /// and one ⌘. did that with no way back (spec §2: destructive actions are always confirmed).
+    /// and one keypress (⌘., before the 2026-12 audit took the chord off) did that with no way back (spec §2: destructive actions are always confirmed).
     /// The caller's dialog sends the stop. Both the bar's key and the Run menu press this, so
     /// neither can skip the question. Pause loses nothing and still acts at once.
     @MainActor
@@ -73,27 +73,25 @@ extension PlanningActions {
     }
 }
 
-/// The Run menu (spec §4): every transport command and round tool, with its chord — AppKit items
-/// inside the constant `RunMenuShell`, acting on the shaping run in the key window
-/// (`PaneMenus.planning`, fed by the detail pane's `PaneMenuAnchor`).
+/// The Run menu (spec §4): every transport command and round tool — AppKit items inside the
+/// constant `RunMenuShell`, acting on the shaping run in the key window (`PaneMenus.planning`,
+/// fed by the detail pane's `PaneMenuAnchor`).
+///
+/// **No chords** (shortcut audit, 2026-12-14). The items had eight — ⌘' ⇧⌘' ⌥⌘' ⇧⌘. ⌘. ⌘= ⌘-
+/// ⌥⌘A — which sat in the ⌘/ overlay whether or not a plan was on screen and held ⌘= and ⌘-.
+/// The control bar is how a run is driven; the menu stays as the keyboard and VoiceOver route
+/// to the same actions. ⌘= and ⌘- stay `unbind` in `GhosttyDefaults.conf` for font-size sync,
+/// not for this menu.
 ///
 /// **Why not a SwiftUI `Commands` over a focused value,** which is what this was: the value
 /// changed whenever a shaping plan came on or off screen and whenever the lit buttons changed
 /// mid-run, and every change made SwiftUI reconcile the main menu, blinking the Tools menu out and
 /// in (`AppKitMenuSlot`). Here the enabled state and the heatmap item's title are answered by
-/// `validateMenuItem` when the menu opens or a chord is pressed, so nothing is ever rebuilt.
+/// `validateMenuItem` when the menu opens, so nothing is ever rebuilt.
 ///
-/// **The chords, checked against Ghostty.** `Ghostty.SurfaceView.performKeyEquivalent` runs
-/// before the main menu and swallows any chord libghostty binds `performable`
-/// (`MenuKeyEquivalents`). None of these is in libghostty's macOS defaults
-/// (`vendor/ghostty/src/config/Config.zig`): ⌘' ⇧⌘' ⌥⌘' ⇧⌘. ⌘. and ⌥⌘A are unbound, and
-/// ⌘= (`increase_font_size`) and ⌘- (`decrease_font_size`) are already unbound in
-/// `GhosttyDefaults.conf`. An unbound chord falls through the surface to the menu. The spec's
-/// ⇧⌘A for Annotate is taken in-app by File ▸ Add Project…, so Annotate is ⌥⌘A.
-///
-/// **Why these items DO disable,** unlike `EditCommands`/`SearchCommands`: a disabled item's
-/// chord doesn't fire, and here that is the point — with no run on screen, or a button that's
-/// dark on the bar, ⌘. must not stop anything.
+/// **Why these items DO disable,** unlike `EditCommands`/`SearchCommands`: those stay enabled
+/// because a disabled item's chord doesn't fire. These have no chord, and with no run on screen,
+/// or a button that's dark on the bar, the item must not stop or step anything.
 @MainActor
 final class RunMenuController: NSObject, NSMenuItemValidation {
     let items: [NSMenuItem]
@@ -106,29 +104,25 @@ final class RunMenuController: NSObject, NSMenuItemValidation {
 
     init(registry: PaneMenuRegistry<PlanningActions> = PaneMenus.planning) {
         self.registry = registry
-        func item(_ title: String, _ button: TransportButton, _ key: String, _ modifiers: NSEvent.ModifierFlags) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: #selector(RunMenuController.press(_:)), keyEquivalent: key)
-            item.keyEquivalentModifierMask = modifiers
+        func item(_ title: String, _ button: TransportButton) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(RunMenuController.press(_:)), keyEquivalent: "")
             item.representedObject = button.menuTag
             return item
         }
-        // No chord: ⌥⌘H is Hide Others and ⇧⌘H is taken in terminals; the item is how the
-        // keyboard (and VoiceOver) reaches the heatmap at all, not a shortcut to it.
         heatmapItem = NSMenuItem(title: Self.heatmapTitle(open: false), action: #selector(RunMenuController.toggleHeatmap(_:)),
                                  keyEquivalent: "")
         items = [
-            item("Step", .step, "'", [.command]),
-            item("Next Major", .nextMajor, "'", [.command, .shift]),
-            item("To Review", .toReview, "'", [.command, .option]),
+            item("Step", .step),
+            item("Next Major", .nextMajor),
+            item("To Review", .toReview),
             .separator(),
-            // Stop takes ⌘., the Mac's "stop the operation" chord; Pause is its shifted neighbour.
-            item("Pause", .pause, ".", [.command, .shift]),
-            item("Stop", .stop, ".", [.command]),
+            item("Pause", .pause),
+            item("Stop", .stop),
             .separator(),
-            item("Extend", .extend, "=", [.command]),
-            // Extend's mirror, on the key beside it: takes back an unstarted round.
-            item("Remove a Round", .trim, "-", [.command]),
-            item("Annotate", .annotate, "a", [.command, .option]),
+            item("Extend", .extend),
+            // Extend's mirror: takes back an unstarted round.
+            item("Remove a Round", .trim),
+            item("Annotate", .annotate),
             .separator(),
             heatmapItem,
         ]

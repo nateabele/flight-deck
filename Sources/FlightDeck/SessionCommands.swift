@@ -94,5 +94,14 @@ struct SessionCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: .command)
         }
+
+        // SwiftUI's own group here is Close plus its ⌥-alternate Close All (⌥⌘W). Closing this
+        // app's only window quits it, so Close All was a second Quit on a chord one modifier from
+        // Close Session — and it sat in the ⌘/ overlay (shortcut audit, 2026-12-14). Replaced
+        // with Close alone, chordless as SwiftUI's was: Close Session above owns ⌘W and falls
+        // back to closing the key window itself.
+        CommandGroup(replacing: .saveItem) {
+            Button("Close") { NSApp.keyWindow?.performClose(nil) }
+        }
     }
 }

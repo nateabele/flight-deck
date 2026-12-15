@@ -853,6 +853,7 @@ private struct TaskFieldEditor: View {
             if focused { onFocus(nil) }
             save()
         }
+        .listsShortcuts(focused ? [ShortcutItem("Save \(TaskEditActions.name(field))", .return)] : [])
         .background {
             // ⌘↩ while this field has the keyboard; the review bar gives up Release's ⌘↩ meanwhile.
             if focused {

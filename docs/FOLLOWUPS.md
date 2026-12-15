@@ -3157,9 +3157,6 @@ flagged as most likely to differ from the tests. The maintainer's to run.
   covers the plan (final review #11, fixed without a live repro).
 - **Esc with the plan editor focused** closes the heatmap, then the round panel (see the
   planning-UI entry above).
-- **⌘- (Remove a Round) and ⌘= (Extend) reach the Run menu past the Ghostty surface**, rather
-  than changing the terminal font size. ⌘- is `unbind` in `GhosttyDefaults.conf`; the live key
-  path is unchecked.
 - **+/− and play/pause show at once with no bounce back** (`TapeOverlay`): measured 0–2 ms
   in-process, never on screen; `startRunner` still spawns on the main actor in the same turn as
   the click (measured ~0 ms, unmeasured in the GUI).

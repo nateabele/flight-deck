@@ -60,7 +60,7 @@ struct BlockedSection: View {
                 Spacer(minLength: 0)
                 Button("Send to \(blocker.agentName)") { submit() }
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .screenShortcut("Send to \(blocker.agentName)", KeyboardShortcut(.return, modifiers: .command))
                     .disabled(!canSend)
                     .help("Type these answers into the agent's tab (⌘↩)")
                     .accessibilityIdentifier("task-blocked-send")

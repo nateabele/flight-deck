@@ -152,6 +152,7 @@ struct TaskViews: View {
             .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelection() }
         }
         .background { shortcuts }
+        .listsShortcuts(listedShortcuts)
         .onAppear { publish() }
         .onDisappear { focus.clear(ifShowing: set) }
         .onChange(of: set) { old, new in
@@ -289,6 +290,18 @@ struct TaskViews: View {
         .controlSize(.small)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
+    }
+
+    /// `shortcuts`, and the ⌫ the focused view takes, as the ⌘/ overlay lists them.
+    private var listedShortcuts: [ShortcutItem] {
+        var items = TaskViewMode.allCases.enumerated().filter { modes.contains($0.element) }.map { index, mode in
+            ShortcutItem("Tasks as \(mode.title)", KeyEquivalent(Character("\(index + 1)")))
+        }
+        items.append(ShortcutItem("Search Tasks", "f"))
+        if editing != nil, state.mode != .board {
+            items.append(ShortcutItem("Drop Selected Task (in the \(state.mode.title.lowercased()))", .delete, []))
+        }
+        return items
     }
 
     /// ⌘1, ⌘2, ⌘3 and ⌘F, as buttons nothing sees.

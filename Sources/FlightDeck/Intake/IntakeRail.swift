@@ -268,7 +268,7 @@ struct IntakeComposer: View {
 
     private var triage: some View {
         Button("Triage", action: onTriage)
-            .keyboardShortcut(.return, modifiers: .command)
+            .screenShortcut("Triage", KeyboardShortcut(.return, modifiers: .command))
             .disabled(empty)
     }
 }

@@ -257,6 +257,9 @@ struct ProjectView: View {
 
             intakesColumn(collapsed: collapsed)
         }
+        // For the toolbar's toggle, listed from here: in full screen the toolbar is a window of
+        // its own, where the ⌘/ overlay would not find it.
+        .listsShortcuts([ShortcutItem(inspectorBinding.wrappedValue ? "Hide Inspector" : "Show Inspector", "i", [.command, .option])])
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 // The trailing counterpart of the list toggle (`listToggle`): `.primaryAction`
@@ -355,6 +358,7 @@ struct ProjectView: View {
             }
             .focused($listFocused)
             .background { if listFocused { planShortcuts } }
+            .listsShortcuts(listShortcuts)
             listFooter
             Divider()
             if composerExpanded {
@@ -388,7 +392,7 @@ struct ProjectView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .keyboardShortcut("s", modifiers: [.command, .option])
+        .screenShortcut(collapsed ? "Expand Intakes" : "Collapse Intakes", KeyboardShortcut("s", modifiers: [.command, .option]))
         .help(collapsed ? "Expand Intakes (⌥⌘S)" : "Collapse Intakes (⌥⌘S)")
         .accessibilityLabel(collapsed ? "Expand Intakes" : "Collapse Intakes")
         .accessibilityIdentifier("intake-list-toggle")
@@ -448,6 +452,15 @@ struct ProjectView: View {
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
+    }
+
+    /// `planShortcuts` as the ⌘/ overlay lists them: whenever a selected plan is in view, saying
+    /// where the focus has to be.
+    private var listShortcuts: [ShortcutItem] {
+        guard let id = selectionBinding.wrappedValue else { return [] }
+        return [ShortcutItem(intakeService.isArchived(id) ? "Unarchive Plan (in the list)" : "Archive Plan (in the list)",
+                             "a", [.control, .command]),
+                ShortcutItem("Move Plan to Trash (in the list)", .delete)]
     }
 
     /// Show Archived, and an action menu for the selected plan — the footer's controls, under

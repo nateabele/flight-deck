@@ -405,6 +405,12 @@ struct PlanSectionBody: View {
         return Loaded(checkpoint: checkpoint, text: plan, editable: shown.editable)
     }
 
+    /// `PlanNSTextView.performKeyEquivalent`'s fold chords, for the ⌘/ overlay.
+    private static let foldShortcuts = [
+        ShortcutItem("Fold Section (in the plan)", .leftArrow, [.command, .option]),
+        ShortcutItem("Unfold Section (in the plan)", .rightArrow, [.command, .option]),
+    ]
+
     @ViewBuilder private var content: some View {
         if let message {
             Text(message)
@@ -437,6 +443,7 @@ struct PlanSectionBody: View {
                 .observingText { (hooks.tasks ?? ownTaskFocus).plan(text: $0) }
                 .churnLane(shown.editable ? churn : nil)
                 .annotating(notes)
+                .listsShortcuts(Self.foldShortcuts)
                 .onChange(of: shown.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
                 // The inspector stops reading this editor's text, and a task set a chip put on the focus goes with the plan.
                 .onDisappear {
@@ -457,6 +464,7 @@ struct PlanSectionBody: View {
                 .links(projectPath: hooks.projectPath)
                 .visuals(hooks.visuals, checkpoint: diff.checkpoint)
                 .annotating(notes)
+                .listsShortcuts(Self.foldShortcuts)
                 .onChange(of: diff.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
         } else if mode == .taskGraph, let taskGraph {
             TaskViews(set: taskGraph, mode: hooks.taskViewMode(), focus: hooks.tasks ?? ownTaskFocus,
