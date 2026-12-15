@@ -213,12 +213,22 @@ struct ClaudeTextChannel: AgentTextChannel {
     /// claude queues what it receives. `CodexTextChannel.dialogFooterTokens` states the same
     /// constraint, where it is a live collision with codex's captured `esc to interrupt`.
     ///
-    /// The casing is claude's own, as printed, but **nothing rests on the comparison being
-    /// case-sensitive and no test pins it**: no composer capture in `Fixtures/Claude` carries
-    /// this phrase in any casing — the fourteen dialog footers are its only occurrences — and
-    /// `esc to interrupt` cannot contain `esc to cancel` at any casing anyway. Said plainly
-    /// because the reverse was claimed here before and was not true.
+    /// This is the casing claude printed until 2.1.347, which draws `esc to cancel`: see
+    /// `hasDialogFooter`.
     static let dialogFooterToken = "Esc to cancel"
+
+    /// claude's dialog footer in either casing. 2.1.347 draws its hints in lower case
+    /// (`enter to confirm · esc to cancel`, `workspace-trust-worktree-347.captured`), and matching only
+    /// the old casing let a prompt be typed into its folder-trust screen.
+    ///
+    /// The old casing matches anywhere. Any other must be a whole ` · `-separated segment of a line, as
+    /// in `ScreenPromptReader.isPanelHint`: codex and gemini print the phrase in lower case, and prose
+    /// about them in the scrollback must not refuse every injection.
+    static func hasDialogFooter(_ viewport: String) -> Bool {
+        viewport.contains(dialogFooterToken) || viewport.split(whereSeparator: { $0 == "\n" || $0 == "·" }).contains {
+            $0.trimmingCharacters(in: .whitespaces).lowercased() == dialogFooterToken.lowercased()
+        }
+    }
 
     /// **The one dialog shape in the corpus that carries no `Esc to cancel` footer at all:**
     /// `question-two-review`'s confirmation step — `Ready to submit your answers?` closed by
@@ -251,7 +261,7 @@ struct ClaudeTextChannel: AgentTextChannel {
     /// alone. Those words can appear in scrollback, and a veto that fires on scrollback refuses
     /// every injection for as long as they stay on screen.
     static func isKnownNonComposer(_ viewport: String) -> Bool {
-        viewport.contains(dialogFooterToken) || hasNumberedMarkerRow(viewport)
+        hasDialogFooter(viewport) || hasNumberedMarkerRow(viewport)
             || ScreenPromptReader.panel(inViewport: viewport) != nil
     }
 

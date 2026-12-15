@@ -19,7 +19,7 @@ final class ClaudeDialogVetoTests: XCTestCase {
         try TimelineFixtureTests.text("\(name).captured", in: "Claude")
     }
 
-    /// Twenty-two of these twenty-five carry `Esc to cancel`. The two review screens,
+    /// Most of these carry `Esc to cancel`, in lower case since claude 2.1.347. The two review screens,
     /// `question-two-review` and `question-typed-checkbox-review`, do not — their footer is
     /// `❯ 1. Submit answers` / `  2. Cancel`, caught only by the marker-plus-numbered-row rule. See `ClaudeTextChannel.hasNumberedMarkerRow`.
     /// Nor does `login-method` (claude 2.1.296's `/login` menu): it ends on its last row. Nor does
@@ -27,7 +27,7 @@ final class ClaudeDialogVetoTests: XCTestCase {
     /// `ScreenPromptReader.panel` alone.
     ///
     /// **Internal rather than private** so `ClaudeComposerDetectorTests` can hold the *other*
-    /// predicate to the same twenty-five screens — see its `testEveryDialogCaptureIsRefused`. One
+    /// predicate to the same screens — see its `testEveryDialogCaptureIsRefused`. One
     /// hand-written list, asserted twice: a dialog added here is covered by both gates at once,
     /// which is the whole reason the list is shared instead of copied.
     static let dialogs = [
@@ -40,6 +40,10 @@ final class ClaudeDialogVetoTests: XCTestCase {
         // claude 2.1.310's folder-trust screen, rows unnumbered — caught by `Esc to cancel` alone,
         // since the numbered-row rule has nothing to hold — `workspace-trust-310.captured.provenance.json`.
         "workspace-trust-310", "workspace-trust-310-yes-focused",
+        // claude 2.1.347's, in a linked worktree: the footer is now all lower case, and still the
+        // only thing that catches it — `workspace-trust-worktree-347.captured.provenance.json`.
+        "workspace-trust-worktree-347", "workspace-trust-worktree-347-yes-focused",
+        "workspace-trust-worktree-347-narrow",
         // claude 2.1.289, the "Type something" row — `typed-answers.captured.provenance.json`.
         "question-typed-focused", "question-typed-single", "question-typed-set",
         "question-typed-checkbox", "question-typed-checkbox-submit-focused",
@@ -225,14 +229,22 @@ final class ClaudeDialogVetoTests: XCTestCase {
     /// queueing what it receives. Codex's twin, `testEscToInterruptIsNeitherDialogToken`,
     /// pins it against a real capture.
     ///
-    /// **What it does NOT pin, stated so the next reader does not assume otherwise:
-    /// case-sensitivity.** Lowercasing both sides of the comparison leaves this green, because
-    /// `esc to interrupt` does not contain `esc to cancel` at any casing. Nor does any capture
-    /// pin it — the phrase appears only in the fifteen dialog footers. The comment here
-    /// previously claimed this test guarded that; it did not, and that claim is the same
-    /// defect class as the dead position check removed in `0744a9e`.
+    /// It does not pin the casing: `esc to interrupt` does not contain `esc to cancel` in any.
+    /// `testALowerCaseFooterVetoesButProseAboutOneDoesNot` does.
     func testEscToInterruptDoesNotMatchTheFooterToken() {
         XCTAssertFalse(ClaudeTextChannel.isKnownNonComposer("  esc to interrupt\n"))
+    }
+
+    /// The linked-worktree trust screens of 2.1.347 have no other shape that vetoes. The second half is
+    /// authored: a captured composer with a line of prose above it.
+    func testALowerCaseFooterVetoesButProseAboutOneDoesNot() throws {
+        let trust = try viewport("workspace-trust-worktree-347")
+        XCTAssertFalse(trust.contains(ClaudeTextChannel.dialogFooterToken))
+        XCTAssertFalse(ClaudeTextChannel.hasNumberedMarkerRow(trust))
+        XCTAssertTrue(ClaudeTextChannel.isKnownNonComposer(trust))
+
+        let prose = "⏺ codex draws `Press enter to confirm or esc to cancel` under its approvals.\n\n"
+        XCTAssertFalse(ClaudeTextChannel.isKnownNonComposer(prose + (try viewport("idle-empty-box"))))
     }
 
     // MARK: - Through the injector
