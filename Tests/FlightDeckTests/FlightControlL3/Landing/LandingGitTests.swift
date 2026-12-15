@@ -834,6 +834,61 @@ final class LandingGitTests: XCTestCase {
         XCTAssertNil(rig.read("shared.swift"))
     }
 
+    func testAFileDeletedHereAndByTheMergeIsNotInTheWay() async throws {
+        for lane in [false, true] {
+            try start()
+            let from = lane ? rig.main : rig.lane, to = lane ? rig.lane : rig.main
+            try rig.delete("shared.swift", in: from)
+            try rig.delete("parts", in: from)
+            try rig.commit("delete", in: from)
+            let merge = lane ? "" : try await build()
+            try rig.delete("shared.swift", in: to)
+            try FileManager.default.moveItem(at: to.appendingPathComponent("parts"), to: to.appendingPathComponent("pieces"))
+            if lane {
+                let updated = await update()
+                XCTAssertEqual(updated, .updated(try rig.tip("main")))
+            } else {
+                let landed = await land(merge)
+                XCTAssertEqual(landed, .landed)
+            }
+            XCTAssertEqual(rig.read("pieces/a.swift", in: to), "a\n")
+            XCTAssertEqual(try rig.git("status", "--porcelain", in: to), "?? pieces/")
+        }
+    }
+
+    /// An agent made the same change by hand. Git refuses, and wrote nothing.
+    func testAnEditThatEqualsTheMergeIsAnOrdinaryRefusal() async throws {
+        try laneEdits(["shared.swift", "new.swift", "main.swift"])
+        let merge = try await build()
+        for path in ["shared.swift", "new.swift"] {
+            try rig.write("lane\n", to: path)
+            for _ in 0..<2 {
+                let landed = await land(merge)
+                guard case .inTheWay(let words) = landed else { return XCTFail("\(path): \(landed)") }
+                XCTAssertTrue(words.contains(path), words)
+            }
+        }
+        // Next to one that was there already, only what git wrote is named.
+        try rig.git("checkout", "-q", "--", "shared.swift")
+        try rig.delete("new.swift")
+        XCTAssertEqual(chflags(rig.main.appendingPathComponent("shared.swift").path, UInt32(UF_IMMUTABLE)), 0)
+        let partly = await land(merge)
+        XCTAssertEqual(partly, .partly(["main.swift", "new.swift"]))
+        XCTAssertEqual(chflags(rig.main.appendingPathComponent("shared.swift").path, 0), 0)
+
+        // Once a person has put it right, the landing lands, and the next refusal is ordinary again.
+        try rig.git("checkout", "-q", "--", "main.swift")
+        try rig.delete("new.swift")
+        let landed = await land(merge)
+        XCTAssertEqual(landed, .landed)
+        try rig.write("lane 2\n", to: "main.swift", in: rig.lane)
+        try rig.commit("lane 2", in: rig.lane)
+        let next = try await build()
+        try rig.write("lane 2\n", to: "main.swift")
+        let refused = await land(next)
+        guard case .inTheWay = refused else { return XCTFail("\(refused)") }
+    }
+
     func testEditsInASubmoduleTheMergeReplacesAreInTheWay() async throws {
         for lane in [false, true] {
             for link in [false, true] {
@@ -994,21 +1049,141 @@ final class LandingGitTests: XCTestCase {
         XCTAssertEqual(rig.read("lib/lib.swift", in: rig.landing), "2\n")
         XCTAssertEqual(try rig.git("status", "--porcelain", "--ignore-submodules=none", in: rig.landing), "")
 
-        // A commit only the lane's copy has is not looked for on a network, and not passed over.
-        let lib = rig.lane.appendingPathComponent("lib")
-        try rig.write("3\n", to: "lib.swift", in: lib)
-        let third = try rig.commit("3", in: lib)
-        try rig.commit("bump again", in: rig.lane)
-        let missing = await git.build(main: "main", lane: LandingRig.branch, message: "m", in: rig.landing.path)
-        guard case .failed(let why) = missing else { return XCTFail("\(missing)") }
-        XCTAssertTrue(why.contains("lib") && why.contains(third.prefix(7)), why)
-
         // One that the lane removed leaves nothing behind, and comes back empty with main.
         try rig.git("rm", "-q", "-f", "lib", in: rig.lane)
         try rig.commit("no lib", in: rig.lane)
         let without = try await build()
         XCTAssertEqual(try rig.git("diff", "--name-only", "main", without), ".gitmodules\nlib")
         XCTAssertNil(rig.read("lib/lib.swift", in: rig.landing))
+    }
+
+    /// Nothing fetches into the landing worktree's own copy of a submodule.
+    func testASubmodulesNewCommitComesFromAnotherCheckout() async throws {
+        for bumped in ["main", "lane"] {
+            try start()
+            _ = try rig.addSubmodule()
+            // Its origin is gone, so a commit can only come from this disk.
+            try rig.delete("lib source", in: rig.root)
+            try laneEdits(["lane.swift"])
+            let from = bumped == "main" ? rig.main : rig.lane
+            try rig.write("3\n", to: "lib/lib.swift", in: from)
+            let commit = try rig.commit("3", in: from.appendingPathComponent("lib"))
+            try rig.git("add", "lib", in: from)
+            try rig.git("commit", "-q", "-m", "bump", in: from)
+            let merge = try await build()
+            XCTAssertEqual(try rig.lib(merge), commit, bumped)
+            XCTAssertEqual(rig.read("lib/lib.swift", in: rig.landing), "3\n", bumped)
+            XCTAssertEqual(try rig.git("status", "--porcelain", "--ignore-submodules=none", in: rig.landing), "", bumped)
+        }
+
+        let nowhere = String(repeating: "1", count: 40)
+        try rig.git("update-index", "--cacheinfo", "160000,\(nowhere),lib", in: rig.lane)
+        try rig.git("commit", "-q", "-m", "bump to nothing", in: rig.lane)
+        let missing = await git.build(main: "main", lane: LandingRig.branch, message: "m", in: rig.landing.path)
+        guard case .failed(let why) = missing else { return XCTFail("\(missing)") }
+        XCTAssertTrue(why.contains("lib") && why.contains(nowhere.prefix(12)), why)
+    }
+
+    func testASubmoduleComesBackAfterALaneThatRemovedIt() async throws {
+        _ = try rig.addSubmodule()
+        try laneEdits(["lane.swift"])
+        let keeps = try rig.tip(LandingRig.branch)
+        try rig.git("rm", "-q", "-f", "lib", in: rig.lane)
+        try rig.git("commit", "-q", "-m", "no lib", in: rig.lane)
+        _ = try await build()
+        XCTAssertNil(rig.read("lib/lib.swift", in: rig.landing))
+        _ = try await build(keeps)
+        XCTAssertEqual(rig.read("lib/lib.swift", in: rig.landing), "1\n")
+
+        // Nor is it lost when a lane moves it, and it finds its way back.
+        try rig.git("reset", "-q", "--hard", keeps, in: rig.lane)
+        try rig.git("submodule", "--quiet", "update", "--init", in: rig.lane)
+        try rig.git("mv", "lib", "vendor lib", in: rig.lane)
+        try rig.git("commit", "-q", "-a", "-m", "move lib", in: rig.lane)
+        _ = try await build()
+        XCTAssertEqual(rig.read("vendor lib/lib.swift", in: rig.landing), "1\n")
+        XCTAssertNil(rig.read("lib/lib.swift", in: rig.landing))
+        _ = try await build(keeps)
+        XCTAssertEqual(rig.read("lib/lib.swift", in: rig.landing), "1\n")
+    }
+
+    /// Files that git shows as modified however they are checked out.
+    private func addFilesThatAlwaysDiffer() throws {
+        try rig.write("a\r\nb\r\n", to: "crlf.txt")
+        try rig.write("raw\n", to: "raw.bin")
+        try rig.commit("before the rules")
+        try rig.git("config", "filter.f.clean", "sed s/^/clean:/")
+        try rig.git("config", "filter.f.smudge", "sed s/^clean://")
+        try rig.git("config", "filter.f.required", "true")
+        try rig.write("*.txt text\n*.bin filter=f\n", to: ".gitattributes")
+        var names = ["--add"]
+        for name in ["Same.md", "same.md"] {
+            try rig.write("\(name)\n", to: "parts/blob")
+            names += ["--cacheinfo", "100644,\(try rig.git("hash-object", "-w", "parts/blob")),\(name)"]
+        }
+        try rig.delete("parts/blob")
+        XCTAssertEqual(try rig.status(["update-index"] + names).0, 0)
+        try rig.git("add", ".gitattributes")
+        try rig.git("commit", "-q", "-m", "the rules")
+        try rig.git("merge", "-q", "--ff-only", "main", in: rig.lane)
+    }
+
+    /// In the commit, not on disk: the bytes git has.
+    private func blob(_ path: String, in commit: String) throws -> String { try rig.status(["cat-file", "blob", "\(commit):\(path)"]).1 }
+
+    func testAFileThatAlwaysDiffersStopsNoLanding() async throws {
+        try addFilesThatAlwaysDiffer()
+        func laneCommits(_ paths: String...) throws {
+            for path in paths { try rig.git("add", path, in: rig.lane) }
+            try rig.git("commit", "-q", "-m", "lane", in: rig.lane)
+        }
+        try rig.write("lane\n", to: "lane.swift", in: rig.lane)
+        try laneCommits("lane.swift")
+        for _ in 0..<2 {
+            let merge = try await build()
+            XCTAssertEqual(try rig.git("diff", "--name-only", "main", merge), "lane.swift")
+            XCTAssertNotEqual(try rig.git("status", "--porcelain", in: rig.landing), "", "this test needs a file that differs")
+        }
+        // What a hook does is still seen, also in such a file.
+        for path in ["main.swift", "crlf.txt", "raw.bin"] {
+            try rig.hook("pre-commit", "echo hook >> \(path)")
+            let merge = await git.build(main: "main", lane: LandingRig.branch, message: "m", in: rig.landing.path)
+            guard case .failed(let why) = merge else { return XCTFail("\(path): \(merge)") }
+            XCTAssertTrue(why.contains(path), why)
+        }
+        try rig.hook("pre-commit", "exit 0")
+
+        // A lane may change such a file, and may be the one that puts it right.
+        try rig.write("a\r\nlane\r\n", to: "crlf.txt", in: rig.lane)
+        try rig.write("lane\n", to: "raw.bin", in: rig.lane)
+        try laneCommits("crlf.txt", "raw.bin")
+        let merge = try await build()
+        XCTAssertEqual(try blob("crlf.txt", in: merge), "a\nlane\n")
+        XCTAssertEqual(try blob("raw.bin", in: merge), "clean:lane\n")
+        XCTAssertEqual(rig.read("raw.bin", in: rig.landing), "lane\n")
+    }
+
+    func testConcludeLeavesFilesThatAlwaysDifferAlone() async throws {
+        try addFilesThatAlwaysDiffer()
+        for edited in [false, true] {
+            for (dir, text) in [(rig.main, "main"), (rig.lane, "lane")] {
+                try rig.write("\(text) \(edited)\n", to: "shared.swift", in: dir)
+                try rig.git("add", "shared.swift", in: dir)
+                try rig.git("commit", "-q", "-m", "both", in: dir)
+            }
+            let built = await git.build(main: "main", lane: LandingRig.branch, message: "m", in: rig.landing.path)
+            XCTAssertEqual(built, .conflicts(["shared.swift"]))
+            try rig.write("both\n", to: "shared.swift", in: rig.landing)
+            try rig.git("add", "shared.swift", in: rig.landing)
+            if edited { try rig.write("a\r\nresolved\r\n", to: "crlf.txt", in: rig.landing) }
+            git = make()   // as after a restart
+            let done = await conclude()
+            guard case .built(let merge) = done else { return XCTFail("\(done)") }
+            XCTAssertEqual(try blob("crlf.txt", in: merge), edited ? "a\nresolved\n" : "a\r\nb\r\n")
+            XCTAssertEqual(try blob("raw.bin", in: merge), "raw\n")
+            XCTAssertEqual(try blob("Same.md", in: merge), "Same.md\n")
+            XCTAssertEqual(try blob("same.md", in: merge), "same.md\n")
+        }
     }
 
     /// A submodule folder that was copied, not checked out, still belongs to the main checkout's.
