@@ -102,6 +102,29 @@ final class HookRunnerTests: XCTestCase {
         XCTAssertNotEqual(ask(in: above), Data())
     }
 
+    /// The three checks in one tab: what it was launched as, then whether its project was switched off
+    /// since, then the brief, no higher than its folder. Each came from its own change, and one that
+    /// replaced another would leave its own test passing.
+    func testATabIsGatedOnlyWhenItsRoleItsMarkerAndItsOwnBriefAllSaySo() throws {
+        let project = try confirmedProject(), inner = project.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let markers = GuideOffMarker(folder: project.appendingPathComponent("state/guide-off"))
+        func denied(root: URL, _ changes: [String: String] = [:]) -> Bool {
+            let env = ["FD_GUIDED": "1", "FD_GUIDE_ROLE": "guide", "FD_GUIDE_ROOT": root.path,
+                       "FD_GUIDE_OFF": markers.file(for: root.path).path].merging(changes) { $1 }
+            return !HookRunner.run(.askGate, agent: .claude, stdin: fixture("pretooluse-askuserquestion", cwd: inner),
+                                   environment: env, cwd: URL(fileURLWithPath: "/")).stdout.isEmpty
+        }
+        XCTAssertTrue(denied(root: project))
+        XCTAssertFalse(denied(root: project, ["FD_GUIDED": "0"]))
+        XCTAssertFalse(denied(root: project, ["FD_GUIDE_ROLE": "worker"]))
+        XCTAssertFalse(denied(root: inner), "the brief is above this tab's project")
+        try markers.write(for: project.path)
+        XCTAssertFalse(denied(root: project))
+        markers.clear(for: project.path)
+        XCTAssertTrue(denied(root: project))
+    }
+
     func testStopAllowsWhileTheBriefIsADraft() throws {
         let p = try makeProject(brief: "# Direction\n")
         let r = HookRunner.run(.stopGate, agent: .claude, stdin: fixture("stop", cwd: p), environment: guided, cwd: p)
