@@ -23,16 +23,41 @@ enum SwarmStyle {
     }
 }
 
+/// What the phone says of a landing: the Mac's sentence, or its own when there is none to show.
+struct LandingNote: Equatable {
+    var text: String
+    var since: Date?
+    var needsYou: Bool
+}
+
 /// A branch on its way to main, in the Mac's own sentence.
 enum LandingStyle {
+    /// `intakeNeedsYou` is the intake's `landingNeedsYou`. It and the swarm come in events of their own, so
+    /// it can say that the landing stopped while the swarm has none, or still has one that went on.
+    static func note(_ landing: WireLanding?, intakeNeedsYou: Bool?) -> LandingNote? {
+        let stopped = intakeNeedsYou == true || landing?.needsYou == true
+        if let landing, let line = Self.line(landing), landing.needsYou == stopped {
+            return LandingNote(text: line, since: landing.since, needsYou: stopped)
+        }
+        return stopped ? LandingNote(text: "Its landing stopped", since: nil, needsYou: true) : nil
+    }
+    /// Why an intake's landing stopped, once its swarm says so.
+    static func reason(for intake: UUID, in swarms: [WireSwarm]) -> String? {
+        swarms.first { $0.intake == intake && $0.landing?.needsYou == true }?.landing.flatMap(line)
+    }
+    /// The Mac's sentence; a blank one is none.
+    private static func line(_ landing: WireLanding) -> String? {
+        let line = landing.line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.isEmpty ? nil : line
+    }
     /// No-break spaces around the dot: the clock wraps with the last word, not onto a line by itself.
-    static func text(_ landing: WireLanding, clock: String?) -> String {
-        [landing.line, clock].compactMap { $0 }.joined(separator: "\u{A0}·\u{A0}")
+    static func text(_ landing: LandingNote, clock: String?) -> String {
+        [landing.text, clock].compactMap { $0 }.joined(separator: "\u{A0}·\u{A0}")
     }
     /// As `IntakeRowStyle.clockIsIdle`: one that waits on you can wait for hours.
-    static func clockIsIdle(_ landing: WireLanding) -> Bool { landing.needsYou }
+    static func clockIsIdle(_ landing: LandingNote) -> Bool { landing.needsYou }
     /// The phone cannot retry or answer a landing, so it says where that is done.
-    static func onTheMac(_ landing: WireLanding) -> String? { landing.needsYou ? "Handle this on your Mac for now." : nil }
+    static func onTheMac(_ landing: LandingNote) -> String? { landing.needsYou ? "Handle this on your Mac for now." : nil }
 }
 
 /// What an intake's swarm adds to the intake's own row (the swarm card it replaces stays only for a
@@ -53,13 +78,14 @@ struct IntakeSwarmLine: Equatable {
     var control: Control?
     /// Its branch on the way to main: a line of its own under the rest, which stays. The intake's
     /// other tasks can go on, even under a landing that has stopped.
-    var landing: WireLanding?
+    var landing: LandingNote?
 
     /// `completed`: every task of the intake is done. Its swarm may still idle, but there is no work
     /// left for a pause to hold, so the row offers no control.
-    static func make(_ swarm: WireSwarm?, message: String?, completed: Bool = false) -> IntakeSwarmLine? {
-        guard let swarm else { return nil }
-        var line = IntakeSwarmLine(landing: swarm.landing)
+    static func make(_ swarm: WireSwarm?, message: String?, completed: Bool = false, landingNeedsYou: Bool? = nil) -> IntakeSwarmLine? {
+        let landing = LandingStyle.note(swarm?.landing, intakeNeedsYou: landingNeedsYou)
+        guard let swarm else { return landing.map { IntakeSwarmLine(landing: $0) } }
+        var line = IntakeSwarmLine(landing: landing)
         // Draining can do both; play resumes it, and the long press still offers Pause.
         if completed { line.control = nil }
         else if SwarmStyle.canResume(swarm) { line.control = .resume }
@@ -75,5 +101,18 @@ struct IntakeSwarmLine: Equatable {
             line.suffix = ETAFormat.duration(Double(eta))
         }
         return line
+    }
+}
+
+/// The branch and landing lines of the intake screen's card.
+struct IntakeBranchModel: Equatable {
+    let landing: LandingNote?
+    let onTheMac: String?
+    let branch: String?
+
+    init(swarm: WireSwarm?, landingNeedsYou: Bool?) {
+        landing = LandingStyle.note(swarm?.landing, intakeNeedsYou: landingNeedsYou)
+        onTheMac = landing.flatMap(LandingStyle.onTheMac)
+        branch = swarm.flatMap(SwarmStyle.branch)
     }
 }

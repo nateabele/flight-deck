@@ -57,21 +57,18 @@ struct ReleasedSummaryCard: View {
 struct IntakeBranchLines: View {
     let intake: UUID
     let fleet: FleetModel
+    /// The intake's own word on it (`WireIntakeSummary.landingNeedsYou`), which can come without the swarm's.
+    let landingNeedsYou: Bool?
     let offset: TimeInterval
     let frozenAt: Date?
 
     var body: some View {
-        let swarm = SwarmStyle.swarm(for: intake, in: fleet.fleet)
-        let branch = swarm.flatMap(SwarmStyle.branch)
-        if swarm?.landing != nil || branch != nil {
+        let model = IntakeBranchModel(swarm: SwarmStyle.swarm(for: intake, in: fleet.fleet), landingNeedsYou: landingNeedsYou)
+        if model.landing != nil || model.branch != nil {
             VStack(alignment: .leading, spacing: 4) {
-                if let landing = swarm?.landing {
-                    LandingLine(landing: landing, offset: offset, frozenAt: frozenAt)
-                    if let onTheMac = LandingStyle.onTheMac(landing) {
-                        Text(onTheMac).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if let branch {
+                if let landing = model.landing { LandingLine(landing: landing, offset: offset, frozenAt: frozenAt) }
+                if let onTheMac = model.onTheMac { Text(onTheMac).font(.caption).foregroundStyle(.secondary) }
+                if let branch = model.branch {
                     Text("On branch \(branch)").font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("intake-branch")
                 }

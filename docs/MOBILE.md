@@ -869,8 +869,10 @@ page.
     (change the same file on main three times while its tests run), with the phone on the Sessions
     list: the row turns orange, its count, time left and pause button stay, and one banner gives the
     Mac's line as the reason. The card says "Handle this on your Mac for now."; there is no Retry on
-    the phone. Wrong: a checkmark or an orange row while the landing goes on, a banner that says the
-    swarm paused, or a second banner for the same stop. Version skew: a phone from before this reads
+    the phone. Tap Retry on the Mac while the banner is up: the banner goes. Stop it again and, with
+    it stopped, let an agent block: a second banner says the intake is blocked. With VoiceOver on,
+    the reason is read even when it comes just after the banner. Wrong: a checkmark or an orange row
+    while the landing goes on, a banner that says the swarm paused, or a line that is only a clock. Version skew: a phone from before this reads
     "Executing", and "Blocked" for a landing that stopped.
 
 ## A second checklist: the iOS plumbing

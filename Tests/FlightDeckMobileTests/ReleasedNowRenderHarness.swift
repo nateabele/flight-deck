@@ -51,19 +51,24 @@ final class ReleasedNowRenderHarness: XCTestCase {
         }
         for style in [UIUserInterfaceStyle.light, .dark] {
             let name = style == .dark ? "dark" : "light"
-            let fleet = Landings.model()
-            try write(image(of: FleetListScreen(model: fleet), style: style, size: .large, height: 900), "landing-rows-\(name)")
-            try write(image(of: FleetListScreen(model: fleet), style: style, size: .accessibility3, height: 2600), "landing-rows-ax3-\(name)")
-            for (label, intake) in [("going", Landings.going), ("stopped", Landings.stopped), ("none", Landings.none),
-                                    ("partial", Landings.partial)] {
-                try write(landingScreen(intake, fleet: fleet, style: style, size: .large, height: 852), "landing-screen-\(label)-\(name)")
+            // A model per image: one with no Mac to reach gives up after a few seconds, and its screens fade. No
+            // image over 2,700 points: a taller one came back blank.
+            for (label, size, height) in [("", .large, 1000), ("-xxxl", .xxxLarge, 1500), ("-ax3", .accessibility3, 2700),
+                                          ("-ax5", .accessibility5, 2700)] as [(String, DynamicTypeSize, CGFloat)] {
+                try write(image(of: FleetListScreen(model: Landings.model()), style: style, size: size, height: height), "landing-rows\(label)-\(name)")
             }
-            try write(landingScreen(Landings.stopped, fleet: fleet, style: style, size: .accessibility3, height: 1500),
-                      "landing-screen-stopped-ax3-\(name)")
+            for (label, intake) in [("going", Landings.going), ("stopped", Landings.stopped), ("none", Landings.none),
+                                    ("partial", Landings.partial), ("unsaid", Landings.unsaid)] {
+                try write(landingScreen(intake, fleet: Landings.model(), style: style, size: .large, height: 852), "landing-screen-\(label)-\(name)")
+            }
+            for (label, intake) in [("stopped", Landings.stopped), ("unsaid", Landings.unsaid)] {
+                try write(landingScreen(intake, fleet: Landings.model(), style: style, size: .accessibility3, height: 1500),
+                          "landing-screen-\(label)-ax3-\(name)")
+            }
             let banner = try XCTUnwrap(BannerPolicy.banners(
                 previous: [Landings.stopped: Landings.summary(Landings.stopped, "History", "landing", needsYou: false)],
                 next: [Landings.summary(Landings.stopped, "History", "landing", needsYou: true)],
-                swarms: fleet.fleet.projects.flatMap { $0.swarms ?? [] }, project: "Project A", onScreen: nil).first)
+                swarms: Landings.model().fleet.projects.flatMap { $0.swarms ?? [] }, project: "Project A", onScreen: nil).first)
             try write(image(of: AttentionBanner(banner: banner, onOpen: {}, onDismiss: {}), style: style, size: .large, height: 140),
                       "landing-banner-\(name)")
         }
@@ -158,6 +163,8 @@ private final class ReleasedRenderFetcher: IntakeFetching, ReviewFetching {
 @MainActor
 private enum Landings {
     static let going = UUID(), stopped = UUID(), partial = UUID(), blocked = UUID(), newer = UUID(), none = UUID()
+    /// Its landing stopped, and no swarm says why.
+    static let unsaid = UUID()
 
     static func summary(_ id: UUID, _ title: String, _ execution: String, needsYou: Bool? = nil, attention: Bool? = nil,
                         state: String = "released") -> WireIntakeSummary {
@@ -180,6 +187,7 @@ private enum Landings {
             intakes: [summary(going, "Search across sessions", "landing", needsYou: false),
                       summary(stopped, "History", "landing", needsYou: true),
                       summary(partial, "Settings import", "landing", needsYou: true, state: "partiallyReleased"),
+                      summary(unsaid, "Offline drafts", "landing", needsYou: true),
                       summary(blocked, "Voice notes", "blocked", attention: true),
                       summary(newer, "From a newer Mac", "someFutureStatus"),
                       summary(none, "A Mac that sends no landing", "executing")],

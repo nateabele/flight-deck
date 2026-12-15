@@ -47,10 +47,21 @@ final class IntakeSwarmLineTests: XCTestCase {
                                       needsYou: needsYou)
             var s = swarm("running", eta: 40)
             s.landing = landing
-            XCTAssertEqual(IntakeSwarmLine.make(s, message: nil),
-                           IntakeSwarmLine(suffix: "~40m", control: .pause, landing: landing))
+            XCTAssertEqual(IntakeSwarmLine.make(s, message: nil, landingNeedsYou: needsYou),
+                           IntakeSwarmLine(suffix: "~40m", control: .pause,
+                                           landing: LandingNote(text: landing.line, since: landing.since, needsYou: needsYou)))
         }
         XCTAssertNil(IntakeSwarmLine.make(swarm("running"), message: nil)?.landing, "a Mac that sends none")
+    }
+
+    /// The intake says that its landing stopped: the row has a line for it whatever the swarm says, and
+    /// with no swarm at all.
+    func testAStoppedLandingHasALineWithoutTheSwarms() {
+        let stopped = LandingNote(text: "Its landing stopped", since: nil, needsYou: true)
+        XCTAssertEqual(IntakeSwarmLine.make(swarm("running", eta: 40), message: nil, landingNeedsYou: true),
+                       IntakeSwarmLine(suffix: "~40m", control: .pause, landing: stopped))
+        XCTAssertEqual(IntakeSwarmLine.make(nil, message: nil, landingNeedsYou: true), IntakeSwarmLine(landing: stopped))
+        XCTAssertNil(IntakeSwarmLine.make(nil, message: nil, landingNeedsYou: false))
     }
 
     func testARefusedCommandShowsInRed() {

@@ -255,7 +255,8 @@ struct IntakeScreen: View {
         if d.review == true, IntakeReviewModel.states.contains(d.summary.state) {
             IntakeReviewSections(intake: id, detail: d, model: review, commands: commands, live: frozenAt == nil,
                                  refresh: refreshReview,
-                                 branch: IntakeBranchLines(intake: id, fleet: fleet, offset: model.macClockOffset, frozenAt: frozenAt),
+                                 branch: IntakeBranchLines(intake: id, fleet: fleet, landingNeedsYou: d.summary.landingNeedsYou,
+                                                           offset: model.macClockOffset, frozenAt: frozenAt),
                                  open: { fleet.path.append(IntakeRoute.reviewTask(intake: id, task: $0)) })
         } else if d.summary.state == "review" {
             Section { Text("Review and release on your Mac for now.").font(.subheadline) }

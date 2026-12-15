@@ -50,19 +50,28 @@ struct SwarmCard: View {
 /// A landing in the Mac's words, with how long it has been at it. On its own timer, so a clock that
 /// ticks redraws this line and not the row or the list around it.
 struct LandingLine: View {
-    let landing: WireLanding
+    let landing: LandingNote
     /// As `IntakeRow`'s.
     let offset: TimeInterval
     let frozenAt: Date?
 
     var body: some View {
-        TimelineView(ClockSchedule(since: landing.since, offset: offset, frozenAt: frozenAt,
-                                   idle: LandingStyle.clockIsIdle(landing))) { context in
-            let clock = ClockPolicy.text(ClockPolicy.elapsed(since: landing.since, now: context.date, offset: offset, frozenAt: frozenAt))
-            Text(LandingStyle.text(landing, clock: clock))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(landing.needsYou ? Color.orange : Color.secondary)
+        Group {
+            if let since = landing.since {
+                TimelineView(ClockSchedule(since: since, offset: offset, frozenAt: frozenAt,
+                                           idle: LandingStyle.clockIsIdle(landing))) { context in
+                    line(clock: ClockPolicy.text(ClockPolicy.elapsed(since: since, now: context.date, offset: offset, frozenAt: frozenAt)))
+                }
+            } else {
+                line(clock: nil)
+            }
         }
         .accessibilityIdentifier("landing-line")
+    }
+
+    private func line(clock: String?) -> some View {
+        Text(LandingStyle.text(landing, clock: clock))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(landing.needsYou ? Color.orange : Color.secondary)
     }
 }

@@ -112,7 +112,14 @@ final class IntakeStyleTests: XCTestCase {
         XCTAssertEqual(IntakeRowStyle.pill(stopped), "Landing")
         XCTAssertEqual(IntakeRowStyle.fact(stopped, clock: nil), "3 of 8 tasks done")
         XCTAssertEqual(IntakeRowStyle.glyph(stopped).tone, .attention)
-        XCTAssertEqual(IntakeRowStyle.pill(landing(needsYou: false, state: "partiallyReleased")), "Partly released · Landing")
+    }
+
+    /// Both facts took three lines of the row. The intake's own screen has room for them.
+    func testAPartialReleasesRowSaysOnlyLandingAndItsScreenSaysBoth() {
+        let partial = landing(needsYou: false, state: "partiallyReleased")
+        XCTAssertEqual(IntakeRowStyle.pill(partial), "Landing")
+        XCTAssertEqual(IntakeRowStyle.stateWord(partial), "Partly released · Landing")
+        XCTAssertEqual(IntakeRowStyle.pill(s("partiallyReleased", execution: "executing")), "Partly released · Executing")
     }
 
     func testAnUnknownExecutionDrawsAsRunningAndCountsItsTasks() {
@@ -129,14 +136,49 @@ final class IntakeStyleTests: XCTestCase {
         }
         XCTAssertEqual(banners([swarm(UUID(), nil), swarm(after.id, stopped)]),
                        [IntakeBanner(id: after.id, project: "Project A", title: "Landing stopped: main changed the same files 3 times",
-                                     subtitle: "Project A · T")])
+                                     subtitle: "Project A · T", isLanding: true)])
         // The swarm travels in its own event. Until it comes, the phone has no line, or the line of a
         // landing that still went on: neither may be given as the reason.
         let noLine = [IntakeBanner(id: after.id, project: "Project A", title: "T is waiting: its landing stopped",
-                                   subtitle: "Project A · 3 of 8 tasks done")]
+                                   subtitle: "Project A · 3 of 8 tasks done", isLanding: true)]
         var going = stopped; going.line = "Landing wave 2 · running tests"; going.needsYou = false
         XCTAssertEqual(banners([]), noLine)
         XCTAssertEqual(banners([swarm(after.id, going)]), noLine)
+        for blank in ["", "   "] {
+            var silent = stopped; silent.line = blank
+            XCTAssertEqual(banners([swarm(after.id, silent)]), noLine, "a blank line is no line")
+        }
+    }
+
+    /// The intake needed you for its landing already, so `needsAttention` does not change when something
+    /// else needs you as well. That something is news all the same.
+    func testAnotherReasonIsStillAnnouncedWhileALandingNeedsYou() {
+        func titles(_ from: WireIntakeSummary, _ to: WireIntakeSummary) -> [String] {
+            BannerPolicy.banners(previous: [from.id: from], next: [to], swarms: [swarm(to.id, stopped)],
+                                 project: "p", onScreen: nil).map(\.title)
+        }
+        for state in ["released", "partiallyReleased"] {
+            let before = landing(needsYou: true, state: state, attention: true)
+            for (execution, words) in [("blocked", "is blocked"), ("waitingOnYou", "is waiting on you")] {
+                // With the landing's flag, and without: the field is only for an intake that reads Landing.
+                for flag in [true, nil] as [Bool?] {
+                    var after = before; after.execution = execution; after.landingNeedsYou = flag
+                    XCTAssertEqual(titles(before, after), ["T \(words)"], "\(state) \(execution)")
+                    XCTAssertEqual(titles(after, after), [], "the same reason again is not news")
+                }
+            }
+        }
+        let before = landing(needsYou: true)
+        for (execution, words) in [("stalled", "has stalled"), ("unstaffed", "has tasks with no agent")] {
+            var after = before; after.execution = execution; after.landingNeedsYou = nil
+            XCTAssertEqual(titles(before, after), ["T \(words)"])
+        }
+        // A partial release always needs attention: that it goes on again is not a reason.
+        let partial = landing(needsYou: true, state: "partiallyReleased", attention: true)
+        for execution in ["executing", "paused", "completed", "stalled"] {
+            var after = partial; after.execution = execution; after.landingNeedsYou = nil
+            XCTAssertEqual(titles(partial, after), [], execution)
+        }
     }
 
     /// A partial release always needs attention, so its landing stopping is the only change there is.
