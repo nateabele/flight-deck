@@ -5342,3 +5342,16 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
   (`RouteShimShellTests` ×9, `IntakeThreadServiceTests` ×2, `ProviderSandboxTests.testOpenCannotLaunchAnApp`,
   `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`), plus
   `ProjectViewPlanScrollLiveTests.testTheSameLineAtANewWidth`, which passed alone (6/6): flaky under the sharded load.
+
+## Phone timeline: long press selects text in place (2026-12-14)
+- **Scroll cost is not measured.** Every block is now a `UITextView` (`SelectableProseView`); a tool card has two,
+  a table one per visible cell. Profile a long session's scroll on a device (hitches, `sizeThatFits` time) before
+  adding more.
+- **A selection stops at each block's edge.** Prose, code, list, quote and table cell are separate text views, so
+  one drag cannot select across them. Copy Message in the edit menu covers the whole message.
+- **On-device check owed:** docs/MOBILE.md items 40 and 53 (long press in each block kind, no lift, a tool-card
+  tap still opens its detail). Covered on the simulator by `TimelineSelectionUITests`, not on a phone.
+- **The plan reader is unchanged**: its table cells still use `Text` with `.textSelection`, which lifts into a menu.
+- **Desktop swap not done by this closeout.** The only desktop change since the 06:49 swap is b94547811 (fc
+  re-estimate), committed 22:20 by another live session; FC Stalls / FC Task Flow / Keyboard Shortcuts were busy
+  and the checkout held their uncommitted desktop edits, so a swap from here risked clobbering theirs.
