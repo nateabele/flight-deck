@@ -79,6 +79,31 @@ final class LandingCLITests: XCTestCase {
                        .landing(.notOurs(reason: "the gate was red before", intake: nil)))
     }
 
+    /// The forms the Integrator's prompts give it, word for word.
+    func testTheFourCanNameTheirQuestion() throws {
+        XCTAssertEqual(try parse("resolved", "--about", "5d41402abc4b"), .landing(.resolved(intake: nil, about: "5d41402abc4b")))
+        XCTAssertEqual(try parse("blame", "fd-1", "--about", "9e107d9d372b", "--reason", "r"),
+                       .landing(.blame(tasks: ["fd-1"], reason: "r", intake: nil, about: "9e107d9d372b")))
+        XCTAssertEqual(try parse("file", "--about", "9e107d9d372b", "--title", "T", "--body", "b"),
+                       .landing(.file(title: "T", body: "b", intake: nil, about: "9e107d9d372b")))
+        XCTAssertEqual(try parse("not-ours", "--about", "9e107d9d372b", "--reason", "r"),
+                       .landing(.notOurs(reason: "r", intake: nil, about: "9e107d9d372b")))
+        XCTAssertEqual(try parse("resolved", "--intake", "Parser", "--about", "5d41402abc4b"),
+                       .landing(.resolved(intake: "Parser", about: "5d41402abc4b")))
+    }
+
+    /// Dropped, an empty id would turn the answer into one for whatever question is open.
+    func testAnEmptyQuestionIsRefused() {
+        for args in [["resolved"], ["blame", "fd-1", "--reason", "r"], ["file", "--title", "T"], ["not-ours", "--reason", "r"]] {
+            for end in [["--about"], ["--about", ""], ["--about", " "]] {
+                XCTAssertThrowsError(try CLIArguments.parse(["landing"] + args + end), "\(args + end)") { XCTAssertTrue($0 is CLIUsageError) }
+            }
+        }
+        for args in [["status"], ["log", "Parser"], ["retry", "Parser"]] {
+            XCTAssertThrowsError(try CLIArguments.parse(["landing"] + args + ["--about", "5d41402abc4b"]), "\(args)")
+        }
+    }
+
     func testABodyComesFromAFileAsPeerSendDoes() throws {
         let input = CLIInputs.MessageSource(readFile: { _ in "from a file\n" }, readStdin: { "from stdin" })
         XCTAssertEqual(try parse("file", "--title", "T", "--file", "b.md", input: input), .landing(.file(title: "T", body: "from a file", intake: nil)))
@@ -201,6 +226,27 @@ final class LandingCLITests: XCTestCase {
                        WireLandingRequest(op: "file", title: "Gate is red", text: "since Monday"))
         XCTAssertEqual(asked(try run("not-ours", "--reason", "red on main")), WireLandingRequest(op: "not-ours", text: "red on main"))
         XCTAssertEqual(asked(try run("resolved", "--intake", "Parser")), WireLandingRequest(op: "resolved", intake: intake.uuidString))
+    }
+
+    func testTheFourSendTheQuestionTheyAnswer() throws {
+        let about = "9e107d9d372b"
+        XCTAssertEqual(asked(try run("resolved", "--about", about)), WireLandingRequest(op: "resolved", about: about))
+        XCTAssertEqual(asked(try run("blame", "fd-1", "--reason", "r", "--about", about)),
+                       WireLandingRequest(op: "blame", tasks: ["fd-1"], text: "r", about: about))
+        XCTAssertEqual(asked(try run("file", "--title", "T", "--about", about)), WireLandingRequest(op: "file", title: "T", about: about))
+        XCTAssertEqual(asked(try run("not-ours", "--reason", "r", "--about", about)), WireLandingRequest(op: "not-ours", text: "r", about: about))
+    }
+
+    /// The Integrator commits nothing, and `not-ours` puts the branch on main: the page must not say otherwise.
+    func testTheHelpMatchesWhatTheAnswersDo() throws {
+        let page = CLIHelp.text(for: "landing integrator")
+        for verb in ["resolved", "blame TASK...", "file", "not-ours"] {
+            XCTAssertTrue(page.contains("flightdeck landing \(verb) [--about ID]"), "\(verb) in: \(page)")
+        }
+        XCTAssertTrue(page.contains("git add"))
+        XCTAssertFalse(page.contains("is committed"))
+        let flat = page.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for part in ["only a person may leave it out", "all the other tests ran", "BLOCKED:"] { XCTAssertTrue(flat.contains(part), "\(part) in: \(page)") }
     }
 
     // MARK: what is printed, per stage

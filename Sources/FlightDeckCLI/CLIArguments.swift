@@ -648,7 +648,7 @@ public enum CLIArguments {
         // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
         // Landing (LandingArguments).
-        "--reason", "--title", "--body",
+        "--reason", "--title", "--body", "--about",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
     ]
     private static let valueFlags = Set(valueFlagList)

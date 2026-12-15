@@ -28,6 +28,15 @@ final class LandingWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ServerFrame.self, from: JSONEncoder().encode(frame)), frame)
     }
 
+    func testAnAnswerCanNameTheQuestionItIsAbout() throws {
+        let request = FleetRequest.landing(WireLandingRequest(op: "not-ours", text: "why", about: "9e107d9d372b"))
+        XCTAssertEqual((try object(request)["landing"] as? [String: Any])?["about"] as? String, "9e107d9d372b")
+        XCTAssertEqual(try JSONDecoder().decode(FleetRequest.self, from: JSONEncoder().encode(request)), request)
+        let without = WireLandingRequest(op: "not-ours", text: "why")
+        XCTAssertNil(try object(without)["about"], "absent, not null")
+        XCTAssertEqual(try JSONDecoder().decode(WireLandingRequest.self, from: Data(#"{"op":"not-ours","text":"why"}"#.utf8)), without)
+    }
+
     func testAnUnknownLandingOpStillDecodes() throws {
         let text = #"{"op":"landing.request","landing":{"op":"teleport"}}"#
         XCTAssertEqual(try JSONDecoder().decode(FleetRequest.self, from: Data(text.utf8)), .landing(WireLandingRequest(op: "teleport")))
