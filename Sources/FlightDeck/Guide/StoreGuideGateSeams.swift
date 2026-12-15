@@ -117,6 +117,9 @@ final class StoreGuideGateSeams: GuideGateSeams {
         for line in lines.reversed() {
             if !hookAsked { hookAsked = hookAskedForTheStep(in: line.text, agent: agent, grokStops: &grokStops) }
             for item in agent.timelineItems(inLine: line.text, at: line.offset).reversed() where item.kind == .userTurn {
+                // The answer to the brief card, passed on. It carries the prefix but redirects nothing, and
+                // all the work comes after it: counted as the redirect, it would leave the gate silent.
+                if BriefAnswer.isTold(item.body.text) { continue }
                 if item.body.text.hasPrefix(GuideGate.followUpPrefix) {
                     hasFollowUp = true
                 } else if isThePersons(item.body.text, record: line.text, agent: agent) {

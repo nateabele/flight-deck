@@ -35,7 +35,11 @@ public enum BriefState: Equatable, Sendable {
     }
 }
 
-public enum BriefError: Error, Equatable { case noBrief }
+public enum BriefError: Error, Equatable {
+    case noBrief
+    /// The brief is no longer the text the person was shown.
+    case changed
+}
 
 public enum Brief {
     /// Lowercase hex SHA-256. Byte-exact on purpose: a whitespace-only edit still invalidates a
@@ -56,9 +60,14 @@ public enum Brief {
             : .stale(confirmation, currentDigest: current)
     }
 
+    /// `shown`, when given, is the digest of the text the person agreed to; any other brief is refused
+    /// and nothing is written. Compared here, against the one read that is then confirmed, because a
+    /// check made by the caller could pass just before the file changes.
     @discardableResult
-    public static func confirm(in project: GuideProject, via: String, now: Date) throws -> BriefConfirmation {
+    public static func confirm(in project: GuideProject, via: String, now: Date,
+                               expecting shown: String? = nil) throws -> BriefConfirmation {
         guard let data = try? Data(contentsOf: project.briefURL) else { throw BriefError.noBrief }
+        if let shown, shown != digest(of: data) { throw BriefError.changed }
         // The file stores whole seconds (ISO-8601), so truncate here: otherwise the value returned
         // differs from the one `state` reads back for any real Date().
         let whole = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))

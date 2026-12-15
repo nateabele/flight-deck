@@ -450,6 +450,10 @@ final class SessionStore: ObservableObject {
     /// cleared by the sheet. Transient, like the two above.
     @Published var accountGuardRequest: AccountGuardRequest?
 
+    /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
+    /// presents them.
+    private(set) lazy var briefConfirms = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
     /// keychain or a real home's login files, whatever else it exercises.
@@ -4324,6 +4328,10 @@ final class SessionStore: ObservableObject {
             // render, after the change has landed) recomputes.
             self?.accountMismatchCache = nil
             self?.objectWillChange.send()
+            // Guided mode may have been switched off under a brief card. After the change has landed.
+            if self?.briefConfirms.pending != nil {
+                Task { @MainActor [weak self] in self?.withdrawOrphanedBriefs() }
+            }
         }
         // `willSet` timing again: the value handed over is the new one, the store's still the old.
         guidedChangeForward = preferences?.$preferences.sink { [weak self] in self?.noteGuidedChange(to: $0) }

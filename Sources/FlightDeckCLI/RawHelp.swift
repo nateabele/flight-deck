@@ -85,6 +85,7 @@ enum RawHelp {
         Entry(op: "account.list", fields: "session", verb: "account list"),
         Entry(op: "account.switch", fields: "session target", verb: "account switch"),
         Entry(op: "account.pick", fields: "session", verb: "account pick"),
+        Entry(op: "guide.confirmBrief", fields: "project(path) [wait]", verb: "guide confirm-brief"),
         Entry(op: "session.commands", fields: "session"),
         Entry(op: "session.image", fields: "session data(base64) format"),
         Entry(op: "host.list", fields: "", verb: "host ls"),

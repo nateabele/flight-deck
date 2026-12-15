@@ -2,7 +2,8 @@ import Foundation
 import GuideKit
 
 // Thin shell over GuideKit: parse, do one thing, print one JSON object, exit with the contract's
-// code (2 usage, 3 no project or brief, 1 anything else). All rules live in the package.
+// code (2 usage, 3 no project or brief, 1 anything else). `brief request-confirm` has codes of its
+// own (`FlightDeckCLI.exitCode`). All rules live in the package.
 
 func emit(_ object: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
@@ -65,19 +66,19 @@ case .briefConfirm(let via):
 
 case .briefRequestConfirm:
     let project = requireProject()
-    guard let cli = environment["FLIGHTDECK_CLI"], !cli.isEmpty else {
-        fail("fd-guide: FLIGHTDECK_CLI is not set; run this from a Flight Deck tab", code: 1)
+    guard let cli = FlightDeckCLI.locate(environment: environment, guideExecutable: Bundle.main.executableURL) else {
+        fail("fd-guide: cannot find flightdeck; run this from a Flight Deck tab", code: FlightDeckCLI.unreachable)
     }
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: cli)
+    process.executableURL = cli
     process.arguments = ["guide", "confirm-brief", "--project", project.root.path, "--wait"]
     do {
         try process.run()
     } catch {
-        fail("fd-guide: cannot run \(cli): \(error.localizedDescription)", code: 1)
+        fail("fd-guide: cannot run \(cli.path): \(error.localizedDescription)", code: FlightDeckCLI.unreachable)
     }
     process.waitUntilExit()
-    exit(process.terminationStatus)
+    exit(FlightDeckCLI.exitCode(reason: process.terminationReason, status: process.terminationStatus))
 
 case .decide(let what, let why, let instead, let undo):
     do {

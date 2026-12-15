@@ -39,6 +39,18 @@ final class BriefTests: XCTestCase {
         XCTAssertThrowsError(try Brief.confirm(in: GuideProject(root: root), via: "card", now: Date(timeIntervalSince1970: 0))) {
             XCTAssertEqual($0 as? BriefError, .noBrief) }
     }
+    /// The card confirms the text it shows, so a brief edited since is refused and nothing is written.
+    func testConfirmingAnotherTextThanTheOneShownWritesNothing() throws {
+        let project = GuideProject(root: root)
+        try write("shown")
+        let shown = Brief.digest(of: Data("shown".utf8))
+        try write("edited since")
+        XCTAssertThrowsError(try Brief.confirm(in: project, via: "card", now: Date(), expecting: shown)) {
+            XCTAssertEqual($0 as? BriefError, .changed) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.confirmationURL.path))
+        try write("shown")
+        XCTAssertEqual(try Brief.confirm(in: project, via: "card", now: Date(), expecting: shown).digest, shown)
+    }
     func testAnUnreadableConfirmationIsTreatedAsADraft() throws {
         try write("x"); try Data("not json".utf8).write(to: GuideProject(root: root).confirmationURL)
         XCTAssertEqual(Brief.state(in: GuideProject(root: root)).label, "draft")

@@ -319,6 +319,13 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// than `PromptImageLimits.maxBytes`. `format` is the extension the phone encoded as
     /// (`png`, `jpeg`), a hint only: the Mac names the file from the bytes it was sent.
     case imageUpload(session: UUID, data: Data, format: String)
+    /// Puts the direction brief of the guided project at `project`, an absolute path, in front of
+    /// the Mac's user to confirm (`flightdeck guide confirm-brief`). With `wait` it is answered
+    /// `briefWaiting` and then `briefConfirmed` once they have; without, `ack` at once. The card stays
+    /// up if the caller goes first, and asking again joins it. A request, not a `FleetCommand`, because the answer is what the caller came for and a
+    /// command's `ack` cannot carry it. Only the local CLI asks; a Mac from before it answers
+    /// `unsupported`.
+    case guideConfirmBrief(project: String, wait: Bool)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -328,7 +335,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case threadID, since, fresh
         case visualID, revision, part
         case data, format
-        case task, lock
+        case task, lock, wait
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -363,6 +370,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case lock = "lock.request"
         case slashCommands = "session.commands"
         case imageUpload = "session.image"
+        case guideConfirmBrief = "guide.confirmBrief"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -480,6 +488,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(session, forKey: .session)
             try c.encode(data, forKey: .data)
             try c.encode(format, forKey: .format)
+        case .guideConfirmBrief(let project, let wait):
+            try c.encode(Op.guideConfirmBrief, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encode(wait, forKey: .wait)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -602,6 +614,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             self = .imageUpload(session: try c.decode(UUID.self, forKey: .session),
                                 data: try c.decode(Data.self, forKey: .data),
                                 format: try c.decodeIfPresent(String.self, forKey: .format) ?? "")
+        case .guideConfirmBrief:
+            self = .guideConfirmBrief(project: try c.decode(String.self, forKey: .project),
+                                      wait: try c.decodeIfPresent(Bool.self, forKey: .wait) ?? false)
         }
     }
 }

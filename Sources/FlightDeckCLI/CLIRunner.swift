@@ -60,7 +60,7 @@ final class CLIRunner {
     /// connection. `onReady` is needed as well as frames: a caught-up `tail --since` resume is
     /// answered with an empty replay, so a quiet fleet sends nothing at all, and judging by
     /// frames alone turned an app restart into 69.
-    private var reachedMac = false
+    private(set) var reachedMac = false
     private var dispatched = false
     /// Every exit path goes through `finish`, and this makes a second one a no-op — a late
     /// reply, a timeout racing an ack, or a disconnect after the answer must never print a
@@ -226,6 +226,15 @@ final class CLIRunner {
             // still runs, locally, exactly as it would have without the shim.
             return execReal(argv0, args)
         }
+        if case .guideConfirmBrief = invocation.command {
+            // Every way of losing the app is one answer to `guide-start`: the person was not asked.
+            if Self.isSandboxRefusal(error) {
+                err("flightdeck: the agent's sandbox blocked Flight Deck's control socket.")
+            } else if reachedMac {
+                err("flightdeck: Flight Deck quit before the brief was confirmed.")
+            }
+            return finish(69)
+        }
         if Self.isSandboxRefusal(error) { return finish(77) }
         if delegateRunner == nil, case .delegate(let command) = invocation.command,
            DelegateCommandRunner.isRunVerb(command) {
@@ -369,6 +378,8 @@ final class CLIRunner {
         case .accountSwitch(let token, let target):
             guard let id = sessionID(token) else { return }
             request(.accountSwitch(session: id, target: target))
+        case .guideConfirmBrief(let path, let wait):
+            confirmBrief(Self.absolutePath((path as NSString).expandingTildeInPath, cwd: context.cwd), wait: wait)
         case .accountPick(let token):
             guard let id = sessionID(token) else { return }
             request(.accountPick(session: id))
@@ -869,6 +880,8 @@ final class CLIRunner {
             case .lock(_, let reply): self.out(CLIOutput.json(reply))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
+            // `confirmBrief` reads its own reply, for the exit status; here only to be complete.
+            case .briefConfirmed, .briefWaiting: self.out(CLIOutput.line(frame))
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
@@ -910,6 +923,40 @@ final class CLIRunner {
                 self.out(CLIOutput.line(frame))
             }
             self.finish(0)
+        }
+    }
+
+    /// `guide confirm-brief`: `guide-start` acts on the exit status alone. 0 confirmed (or, without
+    /// `wait`, the card is asked for), 2 a project or brief Flight Deck refuses, 3 no brief, 69 the person was not
+    /// asked or could not answer. 1 is only ever "Keep editing": a failure sharing it would send the
+    /// agent back to a brief the person never turned down.
+    private func confirmBrief(_ path: String, wait: Bool) {
+        let cid = transport.send(.guideConfirmBrief(project: path, wait: wait))
+        replies[cid] = { frame in
+            switch frame {
+            case .briefConfirmed(_, let confirmed):
+                self.out(self.askedForJSON ? "{\"confirmed\":\(confirmed)}"
+                         : confirmed ? "The brief is confirmed." : "Not confirmed: the person chose to keep editing.")
+                self.finish(confirmed ? 0 : 1)
+            case .briefWaiting(_, let tellsTab):
+                // Said before anything else, because an agent's time limit may cut this command off.
+                self.err("flightdeck: waiting for the person to confirm the direction. It is safe to stop waiting: "
+                         + (tellsTab ? "Flight Deck will tell the agent their answer."
+                                     : "the card stays up, and running this again waits for the same answer."))
+            case .ack: self.finish(0)
+            case .err(_, let code, let message):
+                let status: Int32 = switch code {
+                case "no_brief": 3
+                case "unknown_project", "not_guided", "out_of_scope", "brief_too_long", "brief_not_text": 2
+                default: 69
+                }
+                let outOfScope = code == "out_of_scope" ? "Flight Deck’s settings do not let this tab ask about that project." : nil
+                self.err("flightdeck: \(message ?? outOfScope ?? code)")
+                self.finish(status)
+            default:
+                self.err("flightdeck: unexpected_reply")
+                self.finish(69)
+            }
         }
     }
 

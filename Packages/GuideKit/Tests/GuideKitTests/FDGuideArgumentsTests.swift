@@ -6,7 +6,9 @@ final class FDGuideArgumentsTests: XCTestCase {
         XCTAssertEqual(try FDGuideArguments.parse(["brief", "status"]).command, .briefStatus)
         XCTAssertEqual(try FDGuideArguments.parse(["brief", "show"]).command, .briefShow)
         XCTAssertEqual(try FDGuideArguments.parse(["brief", "request-confirm"]).command, .briefRequestConfirm)
-        XCTAssertEqual(try FDGuideArguments.parse(["brief", "confirm", "--via", "card"]).command, .briefConfirm(via: "card"))
+        // The app writes that one itself, once the person has answered its card.
+        XCTAssertThrowsError(try FDGuideArguments.parse(["brief", "confirm", "--via", "card"]))
+        XCTAssertFalse(FDGuideArguments.usage.contains("card"))
         XCTAssertEqual(try FDGuideArguments.parse(["brief", "confirm", "--via", "plan-approval"]).command,
                        .briefConfirm(via: "plan-approval"))
         XCTAssertEqual(try FDGuideArguments.parse(["decide", "--what", "A", "--why", "B", "--undo", "C"]).command,

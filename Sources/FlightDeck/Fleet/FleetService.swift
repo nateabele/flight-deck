@@ -1,6 +1,7 @@
 import Combine
 import FleetKit
 import Foundation
+import GuideKit
 import IntakeKit
 import Network
 import OSLog
@@ -586,7 +587,14 @@ final class FleetService: ObservableObject {
             // A closed tab takes its services down with it (§6.2): nothing should keep a port
             // forwarded for a session that no longer exists.
             for entry in batch {
-                if case .sessionRemoved(let id) = entry.event { self.delegation?.sessionClosed(id) }
+                switch entry.event {
+                case .sessionRemoved(let id):
+                    self.delegation?.sessionClosed(id)
+                    self.store.withdrawOrphanedBriefs()
+                case .projectRemoved:
+                    self.store.withdrawOrphanedBriefs()
+                default: break
+                }
             }
             // Logged and sent in one block on the socket queue, so a `hello` answered there
             // sees either the whole batch in the log it hands out or none of it and the
@@ -1310,6 +1318,10 @@ final class FleetService: ObservableObject {
             // is a later `requestAccountSwitch` made by the picker itself.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             reply(.accountSwitched(cid: cid, store.requestAccountPick(session)))
+        case .guideConfirmBrief(let path, let wait):
+            // Local only, for `accountPick`'s reason.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            confirmBrief(at: path, wait: wait, caller: controlCaller(client), cid: cid, cancellation: cancellation, reply)
         case .swarmOptions(let project, let intake):
             guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
             guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
@@ -1368,6 +1380,48 @@ final class FleetService: ObservableObject {
             let session: UUID? = if case .session(let id) = controlCaller(client) { id } else { nil }
             infra.handle(request, session: session, cid: cid, reply: reply)
         }
+    }
+
+    /// Puts up the card for the brief at `path`. A `Task`, because the answer is the person's and may
+    /// take minutes: everything else on the socket is served meanwhile.
+    private func confirmBrief(
+        at path: String, wait: Bool, caller: ControlCaller, cid: Int,
+        cancellation: ReplyCancellation?, _ reply: @escaping (ServerFrame) -> Void
+    ) {
+        let tab: UUID? = if case .session(let id) = caller { id } else { nil }
+        let project: BriefProject
+        switch store.briefProject(at: path, caller: tab, ownProjectOnly: tab != nil && scopeLevel() == .ownSession) {
+        case .success(let found): project = found
+        case .failure(let refusal): return reply(.err(cid: cid, code: refusal.code, message: refusal.message))
+        }
+        let failure = { (error: Error) -> ServerFrame in
+            switch error {
+            case BriefError.noBrief:
+                .err(cid: cid, code: "no_brief", message: "\(project.root.path) has no direction brief to confirm.")
+            case let unshowable as BriefUnshowable:
+                .err(cid: cid, code: unshowable.code, message: unshowable.message)
+            default:
+                .err(cid: cid, code: "withdrawn", message: "The request was withdrawn: the tab that asked was closed, or the project is no longer guided.")
+            }
+        }
+        // Said now rather than from behind another project's card.
+        let brief = GuideProject(root: project.root)
+        let isConfirmed = Brief.state(in: brief).isConfirmed
+        if !isConfirmed {
+            do { _ = try BriefRequest.read(brief) } catch { return reply(failure(error)) }
+        }
+        guard wait else {
+            store.briefConfirms.post(project: project.root, tab: tab, askers: project.askers)
+            return reply(.ack(cid: cid))
+        }
+        if !isConfirmed { reply(.briefWaiting(cid: cid, tellsTab: tab != nil)) }
+        let asking = Task { @MainActor [store] in
+            do {
+                reply(.briefConfirmed(cid: cid, confirmed: try await store.briefConfirms.request(project: project.root, tab: tab, askers: project.askers)))
+            } catch { reply(failure(error)) }
+        }
+        // Stops only the waiting; the card stays for the person (`BriefConfirmQueue`).
+        cancellation?.onCancel { asking.cancel() }
     }
 
     private func publishPhonePresence() {

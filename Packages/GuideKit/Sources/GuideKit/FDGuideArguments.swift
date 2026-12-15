@@ -4,7 +4,7 @@ import Foundation
 /// spawning the binary.
 public enum FDGuideCommand: Equatable, Sendable {
     case briefStatus, briefShow
-    case briefConfirm(via: String)                 // "plan-approval" | "card"
+    case briefConfirm(via: String)                 // "plan-approval"
     case briefRequestConfirm                       // asks Flight Deck for the card (Task 15)
     case decide(what: String, why: String, instead: String?, undo: String)
     case gateJudge(raisedNeed: Bool)               // final text on stdin
@@ -29,13 +29,11 @@ public enum FDGuideArguments {
     public static let usage = """
         usage: fd-guide [--project DIR] <command>
           brief status | show | request-confirm
-          brief confirm --via plan-approval|card
+          brief confirm --via plan-approval
           decide --what W --why Y --undo U [--instead I]
           gate judge [--raised-need]        (final text on stdin)
           hook ask-gate|stop-gate --agent claude|codex|grok|gemini|opencode   (payload on stdin)
         """
-
-    private static let vias: Set<String> = ["plan-approval", "card"]
 
     public static func parse(_ argv: [String]) throws -> FDGuideInvocation {
         do {
@@ -113,7 +111,9 @@ public enum FDGuideArguments {
         case ["brief", "confirm"]:
             try only(["--via"])
             let via = try require("--via")
-            guard vias.contains(via) else { throw FDGuideUsageError(message: "--via must be plan-approval or card") }
+            // "card" is the app's to write, after the person answered its card. Taken from a command line
+            // it would let an agent confirm its own brief and say the person had.
+            guard via == "plan-approval" else { throw FDGuideUsageError(message: "--via must be plan-approval") }
             command = .briefConfirm(via: via)
         case ["decide"]:
             try only(["--what", "--why", "--undo", "--instead"])
