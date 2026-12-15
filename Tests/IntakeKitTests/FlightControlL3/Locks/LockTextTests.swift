@@ -9,11 +9,14 @@ final class LockTextTests: XCTestCase {
                   since: t0, touchedAt: t0, sawDirty: false, byHand: false)
     }
 
+    var landing: LandingHold { LandingHold(run: UUID(), branch: "fc/search-1a2b3c4d", paths: ["a.swift"], since: t0) }
+
     func testNoMessageNamesAWayAround() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let all = [LockText.denied(held[0]), LockText.denied(entry("x", task: nil)), LockText.refusedCommit(held),
                    LockText.denied(held[0], isOpen: { _ in false }), LockText.refusedCommit(held, isOpen: { _ in false }),
-                   LockText.deadlock(held, with: "BlueLake"), LockText.unreachable]
+                   LockText.deadlock(held, with: "BlueLake"), LockText.unreachable, LockText.landing(landing, path: "a.swift"),
+                   LockText.deadlock(held, landing: landing), LockText.deadlock([byHand("a.swift"), held[0]], landing: landing)]
         for text in all {
             let low = text.lowercased()
             for word in ["bypass", "no-verify", "override", "skip", "disable", "hookspath", "unset"] {
@@ -33,6 +36,43 @@ final class LockTextTests: XCTestCase {
         - Wait for it: flightdeck lock wait ':/Sources/a.swift'
         """)
         XCTAssertTrue(LockText.denied(entry("a", task: nil)).hasPrefix("Flight Deck: a is being edited by CopperDuck, who has not"))
+    }
+
+    func testALandingNamesItsBranchAndEveryWayForward() throws {
+        XCTAssertEqual(LockText.landing(landing, path: "Sources/a.swift"), """
+        Flight Deck: Sources/a.swift is about to change on main: the branch fc/search-1a2b3c4d is landing.
+        Do one of these:
+        - Commit your own finished work now, naming only your files.
+        - Work in another file.
+        - Wait for it: flightdeck lock wait ":/Sources/a.swift"
+        """)
+        // The second has marks joined to its backticks, which a shell reads as backticks all the same.
+        for odd in [#"it's $id `id` "x" \ $(id).swift"#, "a`\u{301}echo ran`\u{301}.swift"] {
+            XCTAssertEqual(try arguments("Wait for it", in: LockText.landing(landing, path: odd)), ["lock", "wait", ":/" + odd])
+        }
+    }
+
+    func byHand(_ resource: String) -> LockEntry {
+        var e = entry(resource)
+        e.byHand = true
+        return e
+    }
+
+    func testACircleThroughALandingSaysHowToEndIt() throws {
+        let start = "Waiting would never end: the branch fc/search-1a2b3c4d is waiting to land until "
+        XCTAssertEqual(LockText.deadlock([entry("a.swift"), entry("b.swift")], landing: landing),
+                       start + "a.swift, b.swift, which you hold, are committed. Commit those files first, then wait again.")
+        XCTAssertEqual(LockText.deadlock([byHand("a.swift")], landing: landing),
+                       start + #"a.swift, which you hold, are committed. Release those locks first (flightdeck lock release ":/a.swift"), then wait again."#)
+        XCTAssertEqual(LockText.deadlock([entry("a.swift"), byHand("b.swift"), byHand("c.swift")], landing: landing),
+                       start + "a.swift, b.swift, c.swift, which you hold, are committed. Commit those files first, then wait again. "
+                           + #"Release those locks first (flightdeck lock release ":/b.swift" ":/c.swift"), then wait again."#)
+    }
+
+    /// `lock wait` takes a token without `byHand`, and no commit frees a token or a pattern.
+    func testALockNoCommitFreesIsReleased() {
+        let text = LockText.deadlock([entry("stack:db"), entry("Sources/**")], landing: landing)
+        XCTAssertTrue(text.hasSuffix(#"are committed. Release those locks first (flightdeck lock release "stack:db" ":/Sources/**"), then wait again."#), text)
     }
 
     func testRefusedCommitListsAtMostTenThenTheRest() {
