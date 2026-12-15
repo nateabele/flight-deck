@@ -47,10 +47,11 @@ Write these five sections. Keep them short. Use plain words.
 
 ## Confirm in any other agent
 
-Run `fd-guide brief request-confirm`. Flight Deck shows the person one card. The command ends when they answer, so give it a long time limit. Go by its exit code:
+Run `fd-guide brief request-confirm`. Flight Deck shows the person one card. The command ends when they answer, so give it a long time limit. It is safe to stop waiting: the card stays up, and Flight Deck sends you the person's answer as a message. If no message comes, run the command again to wait for the same card. Go by its exit code:
 
 - 0: the brief is confirmed. Go to "After a confirmation".
 - 1: the person wants to keep editing. Ask what to change. Change the brief. Run the command again.
+- 2: Flight Deck refused, and the message says why. If the brief is too long, shorten it and run the command again. If not, do what 69 says.
 - 3: there is no brief. Write it. Run the command again.
 - 69, any other code, or no answer in time: run `fd-guide brief status`. If it does not say `confirmed`, tell the person in one line that the brief is not confirmed yet, and stop.
 

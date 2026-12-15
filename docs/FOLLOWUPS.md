@@ -104,6 +104,11 @@ below it belong to it: the hooks that could not be installed, and what is left f
   queue (behind a draft, say), the next turn is let off once. A worktree outside the project whose
   checkout has no `.guide/` uses the project's brief. A claude wake that carries no origin mark counts
   as the person's message.
+- **The brief card's loose ends.** An agent that keeps a timed-out command running in the background still
+  counts as waiting, so the answer goes to that command and not to its tab. A brief made unshowable (too long,
+  not text, deleted) after the card was asked for closes the card at the next click, and nobody is told. An
+  older `flightdeck` found through `FLIGHTDECK_CLI` or `PATH` exits 2, which reads as a refused project. The
+  sheet, its one-second hold and Cmd-Q under it have not been seen in the running app.
 - **A tool that gains a key goes to the person.** An agent update that adds a key to a tool the gate
   approves sends that tool's dialogs to the person until its `KnownTool` row is updated.
 - **OpenCode stalls, unexplained.** A private `opencode` 1.18.34 server stopped answering for 30 to 83
@@ -113,8 +118,7 @@ below it belong to it: the hooks that could not be installed, and what is left f
 
 **Small things the reviews deferred**
 
-- `fd-guide --project` is parsed and ignored for `hook`, and `request-confirm` relays a signal death as an
-  exit status.
+- `fd-guide --project` is parsed and ignored for `hook`.
 - Neither guided picker has been looked at on screen. A user whose `sessions.json` is empty or corrupt sees
   the first-run sheet once. `FirstRun.suppressedUnderTest` is an XCTest check in production code.
 - `SessionStore.options(for:project:)` materializes the guide pack on every call of a guided tab.
@@ -189,10 +193,10 @@ which spends one model turn.
 - **Compaction can summarise the orientation away.** It is an ordinary message in the session's history,
   sent once. When OpenCode compacts a long session, the rules and the full command survive only as far
   as the summary keeps them, and nothing sends them again.
-- **`fd-guide brief request-confirm` needs `FLIGHTDECK_CLI`, a tab variable the server does not have.**
-  Until the fallback to the `flightdeck` beside `fd-guide` (the confirm card's task) is in a build, it
-  exits 1 in an OpenCode or shared-codex session, and `guide-start` ends with it for every agent but
-  claude. `brief status` and `decide` never needed it. Check it in an OpenCode session once built.
+- **OpenCode is never told the answer to a brief card it stopped waiting for.** Its shared server's commands do
+  not say which tab they are for, so Flight Deck has no tab to tell. After a time limit the agent has to run
+  `fd-guide brief request-confirm` again, which waits for the same card; the CLI and `guide-start` both say so.
+  Closing this needs OpenCode's session id in the command's environment.
 - **Not tried with a real model:** whether OpenCode writes the full command when a skill says `fd-guide`.
   Threads begun in the OpenCode TUI are in the list above.
 

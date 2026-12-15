@@ -712,13 +712,13 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 
 **`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
 GuideKit. Each command prints one JSON object (`brief show` prints the file). Exit codes: 2 usage, 3 no
-project or no brief, 1 anything else. A hook never fails closed on its own error, so a malformed
+project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
 `hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
 
 | Command | For |
 |---|---|
 | `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists |
-| `brief show` · `brief confirm --via plan-approval\|card` | the brief; recording the person's approval |
+| `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
 | `brief request-confirm` | raises the confirm card (below), for an agent with no plan approval |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
@@ -736,17 +736,36 @@ open: a gate acts only on `confirmed`. A decision is `## <ISO time> — <what>` 
 and `To change` lines; newlines in a field fold to spaces, so no field can forge a heading, and a log
 that cannot be read makes the append throw rather than be overwritten.
 
-**The brief confirm card.** *(Not in this branch yet: `flightdeck guide confirm-brief`, the sheet and the
-fallback for a missing `FLIGHTDECK_CLI` come with Task 15. Until then `request-confirm` confirms nothing.)*
-claude confirms through its own plan approval, and `guide-start` then runs
-`fd-guide brief confirm --via plan-approval`. An agent with no plan approval runs
-`fd-guide brief request-confirm`, which runs `flightdeck guide confirm-brief --project P --wait`. The app
-queues the request, one at a time (`BriefConfirmQueue`), and `BriefConfirmSheet` shows the brief with
-"Confirm" and "Keep editing". Confirm writes the confirmation with `via: card`; Keep editing writes
-nothing. The CLI exits 0 when confirmed, 1 on Keep editing and 3 with no brief; an app too old to know
-the command drops the socket (69), which `request-confirm` relays, since app and CLI ship together.
-`request-confirm` finds the CLI through `FLIGHTDECK_CLI`, or the `flightdeck` beside its own executable
-when that is unset, as it is in the shared codex and OpenCode servers.
+**The brief confirm card.** claude confirms through its own plan approval, and `guide-start` then runs
+`fd-guide brief confirm --via plan-approval`, the only `--via` the command line takes: `card` is the app's to
+write, or an agent could confirm its own brief and say the person had. An agent with no plan approval runs
+`fd-guide brief request-confirm`, which runs `flightdeck guide confirm-brief --project P --wait`. It finds
+that CLI through `FLIGHTDECK_CLI`, then beside its own executable, then on `PATH` (`FlightDeckCLI.locate`),
+because the commands of a shared codex or OpenCode server have no such variable.
+
+On the control socket this is the request `guide.confirmBrief {project, wait}` (`FleetRequest`), so an older
+app answers `unsupported` and keeps the connection. The replies are `briefWaiting`, once a card is up, and
+`briefConfirmed {confirmed}`; without `wait` it is `ack`. It is local only, `.readOnly` refuses it,
+`.ownSession` allows the caller's own project, and an intake runner may never ask. `SessionStore.briefProject`
+accepts a project that is open and guided, or a worktree one of its tabs works in, and looks for the brief
+no higher than that project. `BriefConfirmQueue` shows one card at a time, and a second request for a brief
+joins its card.
+
+The card (`BriefConfirmSheet`) shows the brief's source, with nothing hidden and unprintable characters
+spelled out, and two buttons with no keyboard shortcut, disabled for a second after any text appears. Confirm
+writes the confirmation with `via: card`, and only for the exact bytes on the card; if the file changed, the
+new text is shown instead. Keep editing writes nothing. The card does not depend on the command: a CLI that
+stops waiting leaves it up, and the answer is then typed to the tab that asked (`BriefAnswer`), which
+`GuideGate` counts neither as the person nor as its own redirect. It comes down when every tab that may have
+asked is closed, when the project is no longer guided, or when the app quits.
+
+| Exit | `request-confirm` and `confirm-brief --wait` |
+|---|---|
+| 0 | confirmed |
+| 1 | the person chose Keep editing, and nothing else |
+| 2 | refused: not open or not guided, outside the tab's scope, a brief over 32 KB or not text, or a usage error |
+| 3 | no brief |
+| 69 | nobody answered: the app is absent or quit, `flightdeck` is missing or was killed |
 
 **The tab's environment** (`GuideLaunch.environment`; empty outside a guided project, so a developer
 tab is byte-identical to before):
