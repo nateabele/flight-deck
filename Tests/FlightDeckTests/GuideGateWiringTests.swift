@@ -515,7 +515,8 @@ final class GuideGateWiringTests: XCTestCase {
         func asked(_ agent: AgentID, _ records: [String]) -> Bool {
             StoreGuideGateSeams.origin(in: records.enumerated().map { SourceLine(offset: $0.offset * 1000, text: $0.element) }, agent: agent).hookAskedForTheStep
         }
-        for rule in [TurnVerdict.Rule.clickInstruction, .handback] {
+        // A question's reason asks for such a line too: "Please enter the code" is then what it asked for.
+        for rule in [TurnVerdict.Rule.clickInstruction, .handback, .question] {
             for (agent, records) in Self.hookBlocks(rule) { XCTAssertTrue(asked(agent, records), "\(agent) \(rule)") }
         }
         for (agent, records) in Self.hookBlocks(.offer) { XCTAssertFalse(asked(agent, records), "\(agent): it was told to decide") }
