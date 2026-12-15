@@ -14,7 +14,7 @@ public struct TurnVerdict: Equatable, Sendable {
 public enum TurnJudge {
     /// nil = the turn may end. Checked in this order: clickInstruction, handback, offer, question.
     public static func judge(finalText: String, raisedNeedThisTurn: Bool) -> TurnVerdict? {
-        if !raisedNeedThisTurn, matches(clickInstruction, finalText) { return verdict(.clickInstruction) }
+        if !raisedNeedThisTurn, endsOnAStep(finalText) { return verdict(.clickInstruction) }
         if matches(handback, finalText) { return verdict(.handback) }
         // Only the tail: "want me to" early in a long report is narration, not how the turn ends.
         if matches(offer, String(finalText.suffix(400))) { return verdict(.offer) }
@@ -23,8 +23,8 @@ public enum TurnJudge {
     }
 
     public static let reasons: [TurnVerdict.Rule: String] = [
-        .clickInstruction: "Your reply asks the person to do a step in a browser or app. If an agent can do it, do it. If only a person can (CAPTCHA, 2FA, card entry, accepting terms, an ID check, a password), raise it with `flightdeck need raise --kind handoff` and keep working on everything else.",
-        .handback: "Your reply hands a step back to the person. Run it yourself. Only steps that need a person go to the Needs queue.",
+        .clickInstruction: "Your reply asks the person to do a step in a browser or app. If an agent can do it, do it. If only a person can (CAPTCHA, 2FA, card entry, accepting terms, an ID check, a password), finish everything else first, then state the step in one line and stop.",
+        .handback: "Your reply hands a step back to the person. Run it yourself. If only a person can do it, state it in one line and stop.",
         .offer: "Your reply ends by offering or asking permission. The direction is confirmed: decide, record it with `fd-guide decide`, and continue.",
         .question: "Your reply ends on a question. The direction is confirmed: choose the answer yourself, record it with `fd-guide decide`, and continue. Only a change of direction is asked, by amending the brief.",
     ]
@@ -48,8 +48,13 @@ public enum TurnJudge {
         #"(yours to (run|do|make|try)|you can (now )?run|please run|you'?ll need to run|"#
         + #"your (one )?manual step|paste (it|the output|the result)|in the replit shell|"#
         + #"run (this|the following) (yourself|in your terminal))"#)
+    // Held against one sentence at a time, from its first word. A report uses the same words about the
+    // product ("visitors can now sign in"), and only an instruction starts with the verb.
+    private static let stepLead = #"^(?:(?:now|then|next|first|finally|and|so|just|please)\b,?\s+)*"#
+        + #"(?:you(?:['’]ll| will)?\s+(?:(?:now|still|just)\s+)?(?:need|have)\s+to\s+)?"#
     private static let clickInstruction = regex(
-        #"\b(go to|open|visit|head to)\b.{0,80}\b(click|tap|press|select|sign in|log in)\b|"#
+        stepLead + #"(?:go to|open|visit|head to)\b.{0,80}(?:\band\b|\bthen\b|,)\s+(?:then\s+)?(?:click|tap|press|select|sign in|log in)\b|"#
+        + stepLead
         + #"\bplease (click|tap|sign in|log in|enter)\b"#)
     // A fence may span lines, so `.` must match newlines.
     private static let codeFence = regex("```.*?```", dotAll: true)
@@ -65,13 +70,38 @@ public enum TurnJudge {
         re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
-    /// A `?` inside a code fence or a quoted line is something the agent showed, not asked.
-    private static func endsOnQuestion(_ text: String) -> Bool {
+    /// The last sentences, since a step named early in a long report is not how the turn ends.
+    private static func endsOnAStep(_ text: String) -> Bool {
+        var length = 0
+        for sentence in prose(text).flatMap(sentences).reversed() {
+            guard length < 400 else { return false }
+            if matches(clickInstruction, sentence) { return true }
+            length += sentence.count
+        }
+        return false
+    }
+
+    /// A line's sentences without their bullets, numbers and emphasis. Quotes stay, because a quoted
+    /// sentence is a label the agent is naming.
+    private static func sentences(_ line: String) -> [String] {
+        sentenceEnd.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "\n")
+            .replacingOccurrences(of: "*", with: "").split(separator: "\n")
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t#_-•.()0123456789")) }
+    }
+
+    private static let sentenceEnd = regex(#"(?<=[.!?])[)"'”’*_]*\s+"#)
+
+    /// The lines the agent wrote itself. One inside a code fence or quoted with `>` is something it
+    /// showed, not said.
+    private static func prose(_ text: String) -> [String] {
         let unfenced = codeFence.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
-        let lines = unfenced.split(whereSeparator: \.isNewline)
+        return unfenced.split(whereSeparator: \.isNewline).map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }
-        guard let last = lines.last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return false }
+    }
+
+    private static func endsOnQuestion(_ text: String) -> Bool {
+        guard let last = prose(text).last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return false }
         let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "*_`)")))
         return trimmed.hasSuffix("?")
     }
