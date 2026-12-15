@@ -4,10 +4,11 @@ import Foundation
 /// checks before it does anything, and the `fd-guide` command itself.
 ///
 /// Pure, so "a developer tab gets nothing" is one assertion rather than a promise spread over the
-/// launch path. `SessionStore.launchEnvironment(for:adapter:orphaned:)` is the one caller.
+/// launch path. `SessionStore` is the one caller.
 enum GuideLaunch {
     static let guidedKey = "FD_GUIDED", explainKey = "FD_GUIDE_EXPLAIN", binKey = "FLIGHTDECK_GUIDE_BIN", roleKey = "FD_GUIDE_ROLE"
 
+    /// Used twice: as the tab's own environment, and as a codex thread's (`CodexAdapter.guideEnvironment`).
     /// Empty for a project that is not guided, so a developer tab's environment is byte-identical to today's.
     ///
     /// `worker` is `Session.isSwarmWorker`. A worker keeps the rails and loses the gates: it has
@@ -46,15 +47,18 @@ enum GuideLaunch {
         return .claude(flags)
     }
 
-    /// Codex's half of the same permission profile: no approval dialogs, inside codex's own
-    /// workspace sandbox. `never` alone would leave an untrusted folder on codex's read-only
-    /// default, where every edit fails and nothing asks. Each field is filled only when the person
-    /// and the project left it unset, so a stricter or looser choice of theirs stands.
+    /// Codex's equivalent of claude's `auto` mode: it asks when its sandbox blocks something, and
+    /// its own reviewer answers, so no dialog waits for a person. Not `never`, under which a
+    /// blocked `npm install` or `git push` just fails with no way to ask. And no sandbox of ours: an
+    /// explicit one makes `CodexControlAccess` drop the grant that lets the tab reach `flightdeck`.
+    ///
+    /// All or nothing. Once the person or project chose any of the three, all three stay theirs,
+    /// because a profile mixed from their choice and ours is one nobody picked.
     static func codexOptions(_ o: CodexThreadOptions, guided: Bool) -> CodexThreadOptions {
-        guard guided else { return o }
+        guard guided, o.approvalPolicy == nil, o.sandbox == nil, o.approvalsReviewer == nil else { return o }
         var options = o
-        options.approvalPolicy = o.approvalPolicy ?? "never"
-        options.sandbox = o.sandbox ?? "workspace-write"
+        options.approvalPolicy = "on-request"
+        options.approvalsReviewer = "auto_review"
         return options
     }
 

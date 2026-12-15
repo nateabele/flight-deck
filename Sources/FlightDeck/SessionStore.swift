@@ -1734,7 +1734,7 @@ final class SessionStore: ObservableObject {
             let instance = instance(for: updated)
             let prepared = try? await preparedAdapter(for: instance)
             if let prepared { await installGuideSkills(for: updated, using: prepared) }
-            let adapter = guiding(prepared ?? self.adapter(for: instance), project: updated.workingDirectory)
+            let adapter = guiding(prepared ?? self.adapter(for: instance), for: updated)
             var binding = adapter.binding(for: updated)
             if prepared != nil, let settled = try? await adapter.rebind(for: updated, options: options) {
                 binding = settled
@@ -3797,10 +3797,7 @@ final class SessionStore: ObservableObject {
         // After the Shell pane for the same reason: a role typed there must not switch off the
         // gates of a guided tab. Adds nothing to a tab whose project is not guided.
         let guided = preferences?.isGuided(project: session.workingDirectory) ?? false
-        let guideBinary = guided ? self.guideBinary() : nil
-        for (key, value) in GuideLaunch.environment(
-            guided: guided, explainMore: preferences?.explainsMore(project: session.workingDirectory) ?? false,
-            worker: session.isSwarmWorker, guideBinary: guideBinary) { environment[key] = value }
+        for (key, value) in guideEnvironment(for: session) { environment[key] = value }
         // After the Shell pane, so the shim directory goes in front of whatever `PATH` the
         // user configured there rather than being replaced by it. This also (re)builds the
         // tab's shim directory, the one side effect this function has: every surface a tab
@@ -3810,9 +3807,17 @@ final class SessionStore: ObservableObject {
             environment = delegationHooks.launchEnvironment(
                 environment, session: session.id,
                 projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true),
-                extraTools: GuideLaunch.tools(guided: guided, guideBinary: guideBinary))
+                extraTools: GuideLaunch.tools(guided: guided, guideBinary: guided ? guideBinary() : nil))
         }
         return environment
+    }
+
+    /// The guided variables for this tab, or none when its project is not guided.
+    private func guideEnvironment(for session: Session) -> [String: String] {
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return [:] }
+        return GuideLaunch.environment(
+            guided: true, explainMore: preferences?.explainsMore(project: session.workingDirectory) ?? false,
+            worker: session.isSwarmWorker, guideBinary: guideBinary())
     }
 
     /// Replaces an inert terminal with a working one.
@@ -4549,10 +4554,12 @@ final class SessionStore: ObservableObject {
         // Stamped with its account here, which is also what keys the app-server this
         // negotiation runs against — see `instance` below and `newSession` for why the stamp
         // cannot be deferred.
-        let draft = Session(
+        var draft = Session(
             title: nextSessionTitle(), workingDirectory: directory, transcriptDirectory: transcriptDirectory,
             agent: agent, accountID: account?.id
         )
+        // Before `prepare`, which tells a guided codex thread whether it is a worker.
+        draft.openedBySwarm = openedBySwarm
         let options = launchOptions
         // Resolved once, from the draft, and used for every registry the creation touches:
         // the adapter it prepares against, the app-server it holds open, and the teardown it
@@ -4596,7 +4603,7 @@ final class SessionStore: ObservableObject {
         do {
             let prepared = try await preparedAdapter(for: instance)
             await installGuideSkills(for: draft, using: prepared)
-            binding = try await guiding(prepared, project: directory).prepare(for: draft, options: options)
+            binding = try await guiding(prepared, for: draft).prepare(for: draft, options: options)
         } catch {
             let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
@@ -5135,11 +5142,13 @@ final class SessionStore: ObservableObject {
         return makeCodexStackIfNeeded(account: instance.account).adapter
     }
 
-    /// `adapter` as a thread of `project` must be started with: a codex adapter carrying the
-    /// guided orientation when the project is guided, and unchanged otherwise. A copy, because
-    /// the account's own adapter also starts threads for projects that are not guided.
-    private func guiding(_ adapter: any AgentAdapter, project: String) -> any AgentAdapter {
-        guard preferences?.isGuided(project: project) ?? false, var codex = adapter as? CodexAdapter else { return adapter }
+    /// `adapter` as this tab's thread must be started or resumed with: a codex adapter carrying
+    /// the guided orientation and variables when its project is guided, and unchanged otherwise.
+    /// A copy, because the account's own adapter also serves projects that are not guided.
+    private func guiding(_ adapter: any AgentAdapter, for session: Session) -> any AgentAdapter {
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false,
+              var codex = adapter as? CodexAdapter else { return adapter }
+        codex.guideEnvironment = guideEnvironment(for: session)
         codex.guideOrientation = GuideLaunch.orientationText(guidePack: guidePack())
         return codex
     }
@@ -6198,8 +6207,9 @@ final class SessionStore: ObservableObject {
             // Benign, and the same answer either way: no `rebind`, no title read, the pin it
             // already had is typed — the degraded path's own contract.
             let prepared = preparedPerAccount[instance] ?? nil
-            // Guided for `rebind`'s sake, which starts a fresh thread when the pinned one is gone.
-            let adapter = guiding(prepared ?? self.adapter(for: instance), project: session.workingDirectory)
+            // Guided for `rebind`'s sake: it sends the tab's variables with `thread/resume`, and
+            // starts a fresh thread when the pinned one is gone.
+            let adapter = guiding(prepared ?? self.adapter(for: instance), for: session)
             // The tab's own agent: codex and OpenCode both restore through here (every agent
             // that negotiates identity does), and OpenCode's `rebind` creates a fresh session
             // with these options when the pinned one was deleted.

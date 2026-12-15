@@ -589,10 +589,19 @@ tab's extra tools and passes them again on every `.flightdeck/` change. `FD_GUID
 A guided codex tab also gets `CodexBundledSkill.guideSet`, copied from `Resources/GuidePlugin` into its
 account's codex home when the tab starts (not with `launchSet`, so an account that never runs a guided
 tab never lists them; once there they stay, and check `FD_GUIDED` themselves). A new thread gets the
-pack's `context/guided-start.md` as a second developer message after the normal orientation, and
-`GuideLaunch.codexOptions` runs it with approval policy `never` in the `workspace-write` sandbox unless
-the person or project chose otherwise. An explicit sandbox turns off the control-socket grant
-(`CodexControlAccess`), so a guided codex tab on these defaults cannot reach `flightdeck` from its sandbox.
+pack's `context/guided-start.md` as a second developer message after the normal orientation.
+
+*Permissions.* `GuideLaunch.codexOptions` gives it codex's equivalent of claude's `auto` mode:
+`approvalPolicy: on-request` with `approvalsReviewer: auto_review`, so codex's own reviewer answers and
+no dialog waits. It names no sandbox, so the control-socket grant (`CodexControlAccess`) still applies.
+If the person or project chose any of approval, sandbox or reviewer, all three stay as they are.
+
+*Variables.* On the shared daemon a thread's commands run in the app-server's environment, not the
+tab's, so `CodexAdapter.sessionParams` also sends the variables above as `shell_environment_policy.set`
+in the `config` of `thread/start` and `thread/resume`. Probed on codex-cli 0.177.4 with
+`thread/shellCommand`: the table merges with the user's own `set`, ours winning on the same name, but a
+user's `include_only` that does not list them drops them. `PATH` is not sent, so the orientation and
+`guide-start` say to run `"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found.
 
 **Agents learn it from a skill** (spec §9). Claude gets `Resources/ClaudePlugin/skills/delegate/`
 through the plugin it is already launched with (`/flight-deck:delegate`); codex gets the same file

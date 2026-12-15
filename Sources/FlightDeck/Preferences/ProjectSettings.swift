@@ -112,7 +112,7 @@ extension AgentOptions {
         case .claude(let flags): return flags.isEmpty
         case .codex(let options):
             return options.model == nil && options.sandbox == nil
-                && options.approvalPolicy == nil && options.addDirs.isEmpty
+                && options.approvalPolicy == nil && options.approvalsReviewer == nil && options.addDirs.isEmpty
         // No fields yet, so nothing to override; `==` keeps this right once fields arrive.
         case .grok(let options): return options == GrokOptions()
         case .gemini(let options): return options == GeminiOptions()

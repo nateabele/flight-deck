@@ -45,16 +45,22 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertEqual(CodexBundledSkill.guideSet, [.guideStart, .guideExplain])
     }
 
-    func testGuidedCodexRunsWithoutApprovals() {
-        let options = GuideLaunch.codexOptions(.init(), guided: true)
-        XCTAssertEqual(options, CodexThreadOptions(sandbox: "workspace-write", approvalPolicy: "never"))
+    /// Codex asks, and its own reviewer answers, so nothing waits on a person and nothing the
+    /// sandbox blocks is a dead end. No sandbox is named: naming one drops the control-socket grant.
+    func testGuidedCodexIsReviewedByCodexItself() {
+        let options = GuideLaunch.codexOptions(.init(model: "m"), guided: true)
+        XCTAssertEqual(options, CodexThreadOptions(model: "m", approvalPolicy: "on-request", approvalsReviewer: "auto_review"))
+        let socket = URL(fileURLWithPath: "/s/control.sock")
+        XCTAssertFalse(CodexControlAccess.configOverrides(socket: socket, options: options).isEmpty)
+        XCTAssertFalse(CodexControlAccess.launchFlags(socket: socket, options: options).isEmpty)
     }
 
+    /// One permission choice of theirs keeps all three as they are: a half-mixed profile is nobody's.
     func testAPersonsCodexChoiceIsKept() {
-        let asks = GuideLaunch.codexOptions(.init(model: "m", approvalPolicy: "on-request"), guided: true)
-        XCTAssertEqual(asks, CodexThreadOptions(model: "m", sandbox: "workspace-write", approvalPolicy: "on-request"))
-        let reads = GuideLaunch.codexOptions(.init(sandbox: "read-only"), guided: true)
-        XCTAssertEqual(reads, CodexThreadOptions(sandbox: "read-only", approvalPolicy: "never"))
+        for chosen in [CodexThreadOptions(approvalPolicy: "never"), CodexThreadOptions(sandbox: "read-only"),
+                       CodexThreadOptions(approvalsReviewer: "user")] {
+            XCTAssertEqual(GuideLaunch.codexOptions(chosen, guided: true), chosen)
+        }
     }
 
     func testNotGuidedIsUnchanged() {
@@ -81,6 +87,25 @@ final class GuideCodexTests: XCTestCase {
 
     private var account: UUID? { preferences.resolvedAccountID(for: .codex, in: nil) }
 
+    private static let guideEnvironment = GuideLaunch.environment(
+        guided: true, explainMore: false, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"))
+
+    /// What the last `method` request set in the thread's shell environment.
+    private func sentEnvironment(_ method: String) -> [String: String]? {
+        let config = transport.lastParams[method]?["config"] as? [String: Any]
+        return (config?["shell_environment_policy"] as? [String: Any])?["set"] as? [String: String]
+    }
+
+    /// One codex tab of the guided project, as a previous run saved it.
+    private func restoring() -> FakePersistence {
+        let tab = UUID(), persistence = FakePersistence()
+        persistence.stored = SessionSnapshot(
+            sessions: [.init(id: tab, title: "t", workingDirectory: project("guided"), pinnedConversationID: UUID(),
+                             agent: .codex, transcriptPath: "/r/old.jsonl")],
+            selectedSessionID: tab, sessionCounter: 1)
+        return persistence
+    }
+
     /// The texts of the last `thread/inject_items`, in order.
     private func injected() -> [String] {
         (transport.lastParams["thread/inject_items"]?["items"] as? [[String: Any]] ?? [])
@@ -95,6 +120,7 @@ final class GuideCodexTests: XCTestCase {
         store.codexIndexURLOverride = temp.appendingPathComponent("session_index.jsonl")
         store.launchFailureReporter = SilentReporter()
         store.guidePack = { [bundle] in GuidePluginLocation.directory(bundle: bundle) }
+        store.guideBinary = { URL(fileURLWithPath: "/Fake.app/fd-guide") }
         store.installCodexGuideSkills = { [weak self] in self?.installs.append($0) }
         var adapter = CodexAdapter(rpc: CodexRPC(transport: transport), rolloutExists: { _ in true })
         adapter.orientation = "normal"
@@ -112,8 +138,10 @@ final class GuideCodexTests: XCTestCase {
 
         _ = try await store.createSession(agent: .codex, in: guided).get()
         XCTAssertEqual(injected(), ["normal", try XCTUnwrap(GuideLaunch.orientationText(guidePack: store.guidePack()))])
-        XCTAssertEqual(transport.lastParams["thread/start"]?["approvalPolicy"] as? String, "never")
-        XCTAssertEqual(transport.lastParams["thread/start"]?["sandbox"] as? String, "workspace-write")
+        XCTAssertEqual(transport.lastParams["thread/start"]?["approvalPolicy"] as? String, "on-request")
+        XCTAssertEqual(transport.lastParams["thread/start"]?["approvalsReviewer"] as? String, "auto_review")
+        XCTAssertNil(transport.lastParams["thread/start"]?["sandbox"])
+        XCTAssertEqual(sentEnvironment("thread/start"), Self.guideEnvironment)
         XCTAssertEqual(installs, [account.flatMap { preferences.account(id: $0)?.home } ?? AgentID.codex.builtInHome])
         // The running daemon is told about the new skills before the thread that needs them starts.
         XCTAssertEqual(transport.lastParams["skills/list"]?["cwds"] as? [String], [guided])
@@ -123,8 +151,7 @@ final class GuideCodexTests: XCTestCase {
         _ = try await store.createSession(agent: .codex, in: plain).get()
         XCTAssertEqual(transport.lastParams["thread/start"]?["cwd"] as? String, plain)
         XCTAssertEqual(injected(), ["normal"])
-        XCTAssertNil(transport.lastParams["thread/start"]?["approvalPolicy"])
-        XCTAssertNil(transport.lastParams["thread/start"]?["sandbox"])
+        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"], "a developer's thread is untouched")
         XCTAssertEqual(installs.count, 1)
         XCTAssertEqual(transport.methods.filter { $0 == "skills/list" }.count, 1)
     }
@@ -132,29 +159,66 @@ final class GuideCodexTests: XCTestCase {
     /// A restored guided tab gets the skills before its pin is settled, and a thread that has to be
     /// replaced because the old one is gone starts out guided like any other.
     func testARestoredGuidedTabIsGuidedToo() async throws {
-        let tab = UUID()
-        let persistence = FakePersistence()
-        persistence.stored = SessionSnapshot(
-            sessions: [.init(id: tab, title: "t", workingDirectory: project("guided"), pinnedConversationID: UUID(),
-                             agent: .codex, transcriptPath: "/r/old.jsonl")],
-            selectedSessionID: tab, sessionCounter: 1)
         transport.threadMissing = true
-        let store = makeStore(persistence: persistence)
+        let store = makeStore(persistence: restoring())
 
         XCTAssertTrue(store.restore(directoryExists: { _ in true }))
         await store.codexRestoreTask?.value
 
         XCTAssertEqual(installs.count, 1)
         XCTAssertEqual(injected(), ["normal", try XCTUnwrap(GuideLaunch.orientationText(guidePack: store.guidePack()))])
-        XCTAssertEqual(transport.lastParams["thread/start"]?["approvalPolicy"] as? String, "never")
+        XCTAssertEqual(transport.lastParams["thread/start"]?["approvalsReviewer"] as? String, "auto_review")
+        XCTAssertEqual(sentEnvironment("thread/start"), Self.guideEnvironment)
         XCTAssertLessThan(try XCTUnwrap(transport.methods.firstIndex(of: "skills/list")),
                           try XCTUnwrap(transport.methods.firstIndex(of: "thread/read")))
+    }
+
+    /// The daemon's own environment names whichever tab started it, so a restored thread needs the
+    /// variables on `thread/resume` as much as a new one does on `thread/start`.
+    func testAResumedGuidedThreadIsSentTheVariables() async throws {
+        let store = makeStore(persistence: restoring())
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertEqual(sentEnvironment("thread/resume"), Self.guideEnvironment)
+        XCTAssertFalse(transport.methods.contains("thread/start"))
+    }
+
+    /// A worker has nobody to answer it. Sent the `guide` role, its thread would be gated.
+    func testASwarmWorkersThreadIsToldItIsAWorker() async throws {
+        let store = makeStore()
+        _ = try await store.createSession(agent: .codex, in: project("guided"), openedBySwarm: true).get()
+        XCTAssertEqual(sentEnvironment("thread/start")?[GuideLaunch.roleKey], "worker")
+    }
+
+    /// Merged beside the grant and the user's own settings, and only on the shared daemon: a TUI
+    /// with its own app-server already runs commands in the tab's environment.
+    func testTheVariablesJoinTheOtherConfigAndOnlyOnTheSharedDaemon() throws {
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: transport))
+        adapter.guideEnvironment = Self.guideEnvironment
+        adapter.controlSocket = URL(fileURLWithPath: "/s/control.sock")
+        adapter.controlAccessSupported = true
+        let options = AgentOptions.codex(CodexThreadOptions(reasoningEffort: "high"))
+        XCTAssertNil((adapter.sessionParams(options, cwd: "/p")["config"] as? [String: Any])?["shell_environment_policy"])
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        let config = try XCTUnwrap(adapter.sessionParams(options, cwd: "/p")["config"] as? [String: Any])
+        XCTAssertEqual((config["shell_environment_policy"] as? [String: Any])?["set"] as? [String: String], Self.guideEnvironment)
+        XCTAssertEqual(config["model_reasoning_effort"] as? String, "high")
+        XCTAssertEqual(config["default_permissions"] as? String, "flightdeck")
+    }
+
+    /// `PATH` is not sent to the daemon, so an agent there finds the command only by this variable.
+    func testTheGuideSaysHowToRunTheCommandWhenItIsNotOnPath() throws {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        for file in ["context/guided-start.md", "skills/guide-start/SKILL.md"] {
+            let text = try String(contentsOf: pack.appendingPathComponent(file), encoding: .utf8)
+            XCTAssertTrue(text.contains(#""$\#(GuideLaunch.binKey)""#), file)
+        }
     }
 
     /// A TUI with its own app-server reads its settings from the command line alone.
     func testTheFlagPathCarriesTheProfileToo() {
         let options = GuideLaunch.codexOptions(.init(), guided: true)
         XCTAssertEqual(options.launchArguments,
-                       ["--sandbox", "'workspace-write'", "--config", #"'approval_policy="never"'"#])
+                       ["--config", #"'approval_policy="on-request"'"#, "--config", #"'approvals_reviewer="auto_review"'"#])
     }
 }

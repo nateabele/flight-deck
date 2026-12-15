@@ -198,8 +198,15 @@ struct CodexAdapter: AgentAdapter {
 
     /// The guided orientation (`GuideLaunch.orientationText`), sent after `orientation`. Nil unless
     /// this copy of the adapter starts a thread for a guided project: the account's adapter is
-    /// shared by projects that are not, so `SessionStore.guiding` sets it on a copy per thread.
+    /// shared by projects that are not, so `SessionStore.guiding` sets it on a copy per tab.
     var guideOrientation: String?
+
+    /// The guided variables (`GuideLaunch.environment`) for this thread's commands, set with
+    /// `guideOrientation` and empty like it. On the shared daemon a command runs in the
+    /// app-server's environment, which is whichever tab started it, so a tab's own variables never
+    /// reach its thread. Probed on codex-cli 0.177.4: the table merges with the user's own
+    /// `shell_environment_policy.set`, and a thread started without it on the same server sees none.
+    var guideEnvironment: [String: String] = [:]
 
     /// The `/switch-account` hook given to every thread on the shared daemon, or nil for none (a
     /// Debug build, a bundle without the plugin, a codex with no shared daemon). Set by
@@ -458,6 +465,11 @@ struct CodexAdapter: AgentAdapter {
             if !grant.isEmpty {
                 params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(grant) { current, _ in current }
             }
+        }
+        // Daemon only: a TUI with its own app-server runs commands in the tab's own environment.
+        if sharedSocketPath != nil, !guideEnvironment.isEmpty {
+            params["config"] = (params["config"] as? [String: Any] ?? [:])
+                .merging(["shell_environment_policy": ["set": guideEnvironment]]) { current, _ in current }
         }
         // Daemon only: the hook runs in the app-server, and a `codex resume` TUI with its own
         // app-server would need it as a flag and a trust of its own.
