@@ -45,6 +45,7 @@ case .briefStatus:
     let context = GuideContext.current(environment: environment, cwd: cwd)
     emit(["guided": context.guided,
           "role": environment["FD_GUIDE_ROLE"] ?? NSNull(),
+          "explain": context.explainMore ? "more" : "normal",
           "brief": project.map { Brief.state(in: $0).label } ?? "absent",
           "project": project?.root.path ?? NSNull()])
 

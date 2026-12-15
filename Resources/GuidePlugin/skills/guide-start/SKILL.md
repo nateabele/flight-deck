@@ -64,4 +64,4 @@ Run `fd-guide brief request-confirm`. Flight Deck shows the person one card. The
 
 1. If you changed an earlier brief, log the change: `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`.
 2. If the project folder holds `.git`, commit the guide's files and no others. In that folder, run `git add .guide` and then `git commit -m "Confirm the direction" -- .guide`. If that fails, go on.
-3. Start the work in the brief. Do not ask the person anything an agent can do. Decide, and log each decision with `fd-guide decide`. When only a person can do a thing, say it in one line and stop.
+3. Start the work in the brief. Do not ask the person anything an agent can do. Decide, and log each decision with `fd-guide decide`. When only a person can do a thing, say it in one line and stop. If `brief status` said `explain` is `more`, end each piece of work with a few plain sentences on what you did and why.

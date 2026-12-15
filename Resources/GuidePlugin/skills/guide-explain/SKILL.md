@@ -25,7 +25,8 @@ You can also run `fd-guide brief show` to print the brief.
 2. Answer in plain words. Use short sentences. Do not use jargon.
 3. Say why you chose it. Quote the reason from the log.
 4. Say how the person can change it. Use the entry's "To change:" line.
-5. If the files do not hold the answer, say so in one line. Do not guess.
+5. If `brief status` said `explain` is `more`, say more. Say how the part works and what the alternatives were.
+6. If the files do not hold the answer, say so in one line. Do not guess.
 
 ## When the person wants a change
 

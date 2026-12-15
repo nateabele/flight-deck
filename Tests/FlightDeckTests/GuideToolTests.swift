@@ -68,6 +68,12 @@ final class GuideToolTests: XCTestCase {
                        "a plain codex thread on a daemon that a guided tab started")
     }
 
+    /// "A little" asks for more explanation, and this answer is how the skills hear of it on every agent.
+    func testBriefStatusSaysHowMuchToExplain() throws {
+        XCTAssertEqual(try status(environment("one"))["explain"] as? String, "normal")
+        XCTAssertEqual(try status(environment("one", explainMore: true))["explain"] as? String, "more")
+    }
+
     /// Codex trusts one command for all its threads, so every project's is the same text, and the gate
     /// still has to answer for the thread's own project. Run as codex runs it: from the app-server, which
     /// here was started by a tab of some other project, with the thread's folder only in the payload.
