@@ -33,6 +33,14 @@ public enum DecisionLog {
         }
         let fm = FileManager.default
         try fm.createDirectory(at: project.guideDirectory, withIntermediateDirectories: true)
+        // Two processes (two guided tabs of one project) read-modify-write the same file; without a
+        // lock the later write drops the earlier entry. The lock is on the `.guide/` directory itself,
+        // so there is no lock file for a repo to commit.
+        let fd = open(project.guideDirectory.path, O_RDONLY)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { flock(fd, LOCK_UN) }
         // Only a missing file gets the header. Treating a failed read of an existing log as "absent"
         // would rewrite it as header + one entry and destroy every earlier decision.
         let existing = fm.fileExists(atPath: project.decisionsURL.path)

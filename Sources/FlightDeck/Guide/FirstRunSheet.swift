@@ -8,6 +8,13 @@ enum FirstRun {
         launchedWithoutSessions && !answered
     }
 
+    /// Whether the sheet is up: `open` is the view's own flag (cleared once answered), and
+    /// `suppressedUnderTest` is passed in so every combination can be tested under XCTest itself.
+    static func shouldPresent(open: Bool, suppressedUnderTest: Bool,
+                              launchedWithoutSessions: Bool, answered: Bool) -> Bool {
+        open && !suppressedUnderTest && shouldOffer(launchedWithoutSessions: launchedWithoutSessions, answered: answered)
+    }
+
     /// Under XCTest the app (or a hosted `RootView`) has no restored sessions either, and a modal
     /// sheet over that window would break every live test and the menu-bar gate.
     static var suppressedUnderTest: Bool {

@@ -9,6 +9,22 @@ final class FirstRunTests: XCTestCase {
         XCTAssertFalse(FirstRun.shouldOffer(launchedWithoutSessions: true, answered: true))
     }
 
+    func testPresentedOnlyWhenOpenNotSuppressedAndOffered() {
+        for open in [true, false] {
+            for suppressed in [true, false] {
+                for fresh in [true, false] {
+                    for answered in [true, false] {
+                        XCTAssertEqual(
+                            FirstRun.shouldPresent(open: open, suppressedUnderTest: suppressed,
+                                                   launchedWithoutSessions: fresh, answered: answered),
+                            open && !suppressed && fresh && !answered,
+                            "open=\(open) suppressed=\(suppressed) fresh=\(fresh) answered=\(answered)")
+                    }
+                }
+            }
+        }
+    }
+
     func testRecordingAnAnswerSetsTheModeAndCloses() {
         let prefs = PreferencesStore(persistence: nil)
         XCTAssertFalse(prefs.firstRunAnswered)

@@ -15,8 +15,18 @@ final class GuideContextTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".guide"), withIntermediateDirectories: true)
         XCTAssertEqual(GuideProject.locate(from: deep)?.root.standardizedFileURL, root.standardizedFileURL)
     }
+    /// The regression was an endless walk at "/". The walk runs off the test thread so a return of
+    /// the bug fails in two seconds instead of hanging the suite (the stuck thread is abandoned).
     func testLocateReturnsNilWhenNoGuideFolderIsAbove() {
-        XCTAssertNil(GuideProject.locate(from: URL(fileURLWithPath: "/nowhere-\(UUID())/deep")))
+        let done = expectation(description: "locate returns")
+        nonisolated(unsafe) var found: GuideProject?
+        let start = URL(fileURLWithPath: "/nowhere-\(UUID())/deep")
+        DispatchQueue.global().async {
+            found = GuideProject.locate(from: start)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+        XCTAssertNil(found)
     }
     func testExplainAndWorkerFlagsNeedTheirExactValues() {
         let cwd = URL(fileURLWithPath: "/")

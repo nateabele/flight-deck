@@ -84,6 +84,34 @@ final class DecisionLogTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), before)
     }
 
+    func testAnEmptyInsteadRendersNoLine() {
+        XCTAssertFalse(DecisionLog.render(decision("Use Supabase auth", instead: "  \n")).contains("Instead of"))
+        XCTAssertFalse(DecisionLog.render(decision("Use Supabase auth", instead: "")).contains("Instead of"))
+    }
+
+    func testAWhatContainingTheSeparatorRoundTrips() throws {
+        let d = decision("Use A — not B")
+        try DecisionLog.append(d, to: project)
+        XCTAssertEqual(DecisionLog.entries(in: project), [d])
+    }
+
+    func testConcurrentAppendsLoseNothingAndLeaveNoLockFile() throws {
+        let count = 40
+        let p = project
+        var failures = 0
+        let gate = NSLock()
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            do { try DecisionLog.append(self.decision("Choice \(i)", at: 1_797_000_000 + TimeInterval(i)), to: p) }
+            catch { gate.lock(); failures += 1; gate.unlock() }
+        }
+        XCTAssertEqual(failures, 0)
+        XCTAssertEqual(Set(DecisionLog.entries(in: p).map(\.what)), Set((0..<count).map { "Choice \($0)" }))
+        XCTAssertEqual(DecisionLog.entries(in: p).count, count)
+        // The lock is on the directory, so nothing for a repo to commit besides the log itself.
+        let names = try FileManager.default.contentsOfDirectory(atPath: p.guideDirectory.path)
+        XCTAssertEqual(names, ["decisions.md"])
+    }
+
     func testNoFileMeansNoEntries() {
         XCTAssertEqual(DecisionLog.entries(in: project), [])
     }

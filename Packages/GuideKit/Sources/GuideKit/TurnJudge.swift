@@ -51,8 +51,9 @@ public enum TurnJudge {
     private static let clickInstruction = regex(
         #"\b(go to|open|visit|head to)\b.{0,80}\b(click|tap|press|select|sign in|log in)\b|"#
         + #"\bplease (click|tap|sign in|log in|enter)\b"#)
-    // A fence may span lines, so `.` must match newlines.
-    private static let codeFence = regex("```.*?```", dotAll: true)
+    // A fence may span lines, so `.` must match newlines. An unterminated fence runs to the end of
+    // the text: a half-written block's `?` is code, not a question.
+    private static let codeFence = regex("```.*?(```|$)", dotAll: true)
 
     private static func regex(_ pattern: String, dotAll: Bool = false) -> NSRegularExpression {
         var options: NSRegularExpression.Options = [.caseInsensitive]

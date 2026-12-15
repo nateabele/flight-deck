@@ -191,6 +191,9 @@ struct ProjectsSettingsTab: View {
                             }
                             .labelsHidden()
                             .accessibilityIdentifier("project-guided-picker")
+                            Text("Guided mode has the agent speak in plain language, make routine choices itself and record them, and hand you only what needs a person.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
 
                         // One row per agent with a choice to make, not just the agent being

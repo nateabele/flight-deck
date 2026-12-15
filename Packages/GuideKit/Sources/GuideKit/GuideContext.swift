@@ -37,11 +37,15 @@ public struct GuideContext: Equatable, Sendable {
     public let isWorker: Bool
     public let project: GuideProject?
 
+    /// The environment-only half, so a hook can rule a tab out before walking the filesystem.
+    public static func isGuided(environment: [String: String]) -> Bool { environment["FD_GUIDED"] == "1" }
+    public static func isWorker(environment: [String: String]) -> Bool { environment["FD_GUIDE_ROLE"] == "worker" }
+
     public static func current(environment: [String: String], cwd: URL) -> GuideContext {
         GuideContext(
-            guided: environment["FD_GUIDED"] == "1",
+            guided: isGuided(environment: environment),
             explainMore: environment["FD_GUIDE_EXPLAIN"] == "more",
-            isWorker: environment["FD_GUIDE_ROLE"] == "worker",
+            isWorker: isWorker(environment: environment),
             project: GuideProject.locate(from: cwd))
     }
 }
