@@ -109,6 +109,10 @@ final class SwarmService: ObservableObject {
     var onWorktreeReady: (String, String) -> Void = { _, _ in }
     /// Whether Flight Control is on for a project.
     var isEnabled: (String) -> Bool = { _ in true }
+    /// The landing service, once it is attached; the screens ask it what lands.
+    weak var landings: (any LandingSurface)?
+    /// A landing began, moved on or ended: what shows swarms draws again.
+    func landingChanged() { publish() }
     /// Whether a lane has work that is not on main. The landing service sets it. Until then git is asked
     /// whether main has the lane's commits.
     var hasUnlandedWork: ((UUID) async -> Bool)?
