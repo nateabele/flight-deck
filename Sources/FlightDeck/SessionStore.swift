@@ -2840,6 +2840,9 @@ final class SessionStore: ObservableObject {
     /// exactly as before. Read at launch time, so it must be set before `restore()` — the
     /// convenience initializer takes it for that reason.
     var delegationHooks: DelegationSessionHooks?
+    /// The person's home folder, which no product may live in directly (`guideFirstTab`). A seam, so a
+    /// test never makes a folder in the real one.
+    var homeFolder = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
     /// Test seam: the `fd-guide` a guided tab is given. Under `xctest` the main bundle is not the
     /// app. Asked at each launch, so a tab opened after an app update gets that build's own.
     var guideBinary: () -> URL? = { GuideLaunch.bundledBinary() }
@@ -8441,7 +8444,9 @@ final class SessionStore: ObservableObject {
             movedAt: now(), reason: reason
         ), files: files)
     }
-    func closeProject(_ id: Repo.ID) {
+    /// - Parameter recordingHistory: false for a project the person never used (`guideFirstTab`), which
+    ///   ⌘⇧T would otherwise bring back.
+    func closeProject(_ id: Repo.ID, recordingHistory: Bool = true) {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return }
         // One history entry for the whole project, and the children below are closed with
         // `recordingHistory: false` so they do not each push one as well. That is what makes
@@ -8451,16 +8456,18 @@ final class SessionStore: ObservableObject {
         // Recorded before the closes, from the live repo: `closeSession` rewrites `repos`,
         // and by the end of the loop there is nothing left here to read.
         let repo = repos[index]
-        closedSessions.record(.project(ClosedSessionHistory.ClosedProject(
-            path: repo.url.path,
-            isCollapsed: repo.isCollapsed,
-            indexInSidebar: index,
-            sessions: repo.sessions.enumerated().map { offset, session in
-                ClosedSessionHistory.ClosedSession(
-                    session: session, projectPath: repo.url.path, indexInProject: offset
-                )
-            }
-        )))
+        if recordingHistory {
+            closedSessions.record(.project(ClosedSessionHistory.ClosedProject(
+                path: repo.url.path,
+                isCollapsed: repo.isCollapsed,
+                indexInSidebar: index,
+                sessions: repo.sessions.enumerated().map { offset, session in
+                    ClosedSessionHistory.ClosedSession(
+                        session: session, projectPath: repo.url.path, indexInProject: offset
+                    )
+                }
+            )))
+        }
         // Same one-entry argument, for `selectionHistory` rather than `closedSessions`: if the
         // selected tab lives in this project, each child close below lets `selectionAfterClosing`
         // pick a sibling, and — unsuppressed — every one of those picks would push its own Back

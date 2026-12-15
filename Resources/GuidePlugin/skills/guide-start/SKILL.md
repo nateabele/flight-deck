@@ -12,12 +12,22 @@ This skill writes the direction brief and gets the person to confirm it. It is t
 1. Run `fd-guide brief status`. If `fd-guide` is not found, run `"$FLIGHTDECK_GUIDE_BIN"` in its place, here and below.
 2. Continue only if it returns `guided: true`. If it does not, or neither command runs, the project is not guided. Stop using this skill and do what the person asked as you normally would.
 3. If `role` is `worker`, stop using this skill. No person answers in your chat. Go on with your task.
-4. The brief is `.guide/direction.md` in the folder that `project` names. Use that folder even when you work in another one.
-5. Go by what `brief` says:
+4. If `project` is `null`, this tab is in the home folder. Never write a brief there. Go to "Give a product its own folder".
+5. The brief is `.guide/direction.md` in the folder that `project` names. Use that folder even when you work in another one.
+6. Go by what `brief` says:
    - `absent`: go to "Ask".
    - `draft`: read the brief. Ask only for what is missing. Then confirm it.
    - `stale`: a change awaits confirmation. Read the brief. Then go to step 2 of "Change the direction later".
-   - `confirmed`: if the person asked for something outside the brief, go to "Change the direction later". If not, stop. Do not ask anything.
+   - `confirmed`: if the person asked for something outside the brief, go to "Change the direction later". If they asked for a different product, go to "Give a product its own folder". If neither, stop. Do not ask anything.
+
+## Give a product its own folder
+
+One folder holds one product and one brief. Never write a second product's brief over the first one's.
+
+1. Get a short name for the product. In the home folder, ask what it is called. In another product's project, take the name from the person's words and do not ask.
+2. Run `mkdir -p ~/Products`. Then run `mkdir ~/Products/"NAME"`. If that fails because the folder exists, add a number to the name and try again. Never use a folder that was there before.
+3. In claude, in the home folder, run `flightdeck move self ~/Products/"NAME"`. If it succeeds, Flight Deck moves this conversation into that folder. End your turn with the first question of "Ask". When you go on, start this skill again from step 1 of "Before you start".
+4. In every other case, or if the move fails, tell the person in one line: "Choose File > Add Project… and pick the folder NAME in Products." Then stop. The new tab starts there.
 
 ## Ask
 
