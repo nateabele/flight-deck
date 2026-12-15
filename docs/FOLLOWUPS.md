@@ -5311,9 +5311,8 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
   section A tables into one, on the Mac as well as the phone.
 
 ## Agent sessions grouped under their intake (2026-12-10)
-- **The phone's single status row is designed, not built.** The swarm card under an intake goes away; the intake
-  row's own line is the only status, with a 30pt pause/play button before the ›. Mockup:
-  `docs/superpowers/mockups/2026-12-10-phone-intake-status-row.html`. Waiting on the user's sign-off.
+- **The phone's single status row shipped** (6e90ca58e): the intake's swarm is its row's pause/play button, its
+  time left and its banner. The fact keeps "N of M tasks done" rather than the mockup's shorter "N of M done".
 - **A tab is stamped with its intake from swarm records and logs** (`Session.intake`). A task tab that no swarm
   record or log names (opened by hand for an intake's task) stays loose; there is no way to set the stamp by hand.
 - **Stamps are never cleared**, so a tab reused for another intake's task keeps its first intake.
