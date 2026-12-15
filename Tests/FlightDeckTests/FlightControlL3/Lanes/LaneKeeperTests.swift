@@ -103,6 +103,20 @@ final class LaneKeeperTests: XCTestCase {
         }
     }
 
+    /// Stop Using Branches: no new branch, and an intake that has one goes on in it.
+    func testAfterAStopNewIntakesShareMainAndOldOnesGoOn() {
+        let stopped = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(LaneSettings(gate: "true")) }, setup: rig.setup.setup,
+                                 laneStarted: { _ in }, isStopped: { _ in true })
+        func choose(_ previous: SwarmRecord?) -> LaneKeeper.Choice {
+            stopped.choose(project: rig.project, intake: intake, title: "t", others: [record()], previous: previous)
+        }
+        XCTAssertEqual(choose(nil), .main(note: "separate branches are turned off"))
+        let previous = record(.stopped, index: 3, made: true)
+        XCTAssertEqual(choose(previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3))
+        XCTAssertFalse(stopped.isSetUp(rig.project))
+        XCTAssertTrue(keeper.isSetUp(rig.project))
+    }
+
     func testTwoLanesNeverShareAnIndex() {
         func index(_ others: [SwarmRecord], _ previous: SwarmRecord? = nil) -> Int? {
             guard case .branch(_, _, let index) = choose(others, previous: previous) else { return nil }

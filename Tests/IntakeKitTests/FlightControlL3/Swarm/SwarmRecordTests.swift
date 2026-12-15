@@ -211,6 +211,7 @@ final class SwarmRecordTests: XCTestCase {
         var record = laneRecord()
         record.laneNote = "separate branches are not set up"
         record.laneMade = true
+        record.keptBecause = "its worktree is locked"
         record.setupRun = UUID()
         record.hold = SwarmHold(kind: .landing, reason: "landing wave 2")
         var agent = SwarmAgentRecord(session: UUID(), agentName: "BlueLake", block: block(), lease: nil, task: "t", state: .working, stateSince: at)

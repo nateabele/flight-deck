@@ -5,7 +5,12 @@ import IntakeKit
 /// What an intake's card says under its swarm about the way of its work to main: the landing first, because
 /// it can need the person, then the branch. No lines for an intake that has main to itself.
 struct LaneCard: Equatable {
-    enum Action: Equatable { case showLog, retry, setUp }
+    enum Action: Equatable {
+        case showLog, retry, setUp
+        /// Starts the swarm of a branch that nothing lands any more.
+        case land
+        case showFolder
+    }
 
     struct Line: Equatable {
         enum Subject: String { case landing, code, branch }
@@ -25,8 +30,8 @@ struct LaneCard: Equatable {
         var allTasksClosed = false
         /// The project got its branches after this swarm started.
         var isSetUp = false
-        /// Why the branch of a swarm that landed is still there.
-        var keptBecause: String? = nil
+        /// The lane's folder is there.
+        var hasFolder = false
     }
 
     var lines: [Line] = []
@@ -56,12 +61,15 @@ struct LaneCard: Equatable {
         if record.state == .stopped {
             guard record.isLaneMade else { return nil }
             guard record.stopCause != .finished else {
-                return facts.keptBecause.map { Line(subject: .branch, text: "Branch \(name) has landed and is kept: \($0)") }
+                guard let why = record.keptBecause else { return nil }
+                guard facts.hasFolder else { return Line(subject: .branch, text: "Branch \(name) has landed and is kept: \(why)") }
+                let folder = (record.checkout as NSString).abbreviatingWithTildeInPath
+                return Line(subject: .branch, text: "Branch \(name) has landed. Its folder \(folder) is kept: \(why)", actions: [.showFolder])
             }
-            // With a landing line, that one says what stopped. With open tasks, Run Tasks… goes on in the branch.
-            let text = "Branch \(name) is kept until its work lands"
-            guard facts.landing == nil else { return Line(subject: .branch, text: text) }
-            return Line(subject: .branch, text: "Stopped. " + text, actions: facts.allTasksClosed ? [.retry] : [])
+            // The header says that it is paused. A stopped landing has a Retry of its own, and with open tasks
+            // Run Tasks… goes on in the branch.
+            return Line(subject: .branch, text: "Branch \(name) is kept until its work lands",
+                        actions: facts.landing == nil && facts.allTasksClosed ? [.land] : [])
         }
         if record.hold?.kind == .preparing {
             // The banner says why there is none, unless it is only about the restart.
@@ -131,14 +139,6 @@ extension SwarmService {
         return laneKeeper.choose(project: project, intake: intake, title: intakeTitle(intake) ?? "",
                                  others: records(forProject: project).filter { $0.intake != intake },
                                  previous: record(project: project, intake: intake), isOpen: { !self.isClosed($0, project) })
-    }
-
-    /// Why the branch of a swarm that landed was not removed, as its log has it.
-    func keptBecause(_ record: SwarmRecord) -> String? {
-        guard let lane = record.laneRef, record.state == .stopped, record.stopCause == .finished, record.isLaneMade,
-              let last = store.log(swarm: record.id).last(where: { $0.kind == .lane })?.detail else { return nil }
-        let start = LaneKeeper.kept(lane, because: "")
-        return last.hasPrefix(start) ? String(last.dropFirst(start.count)) : nil
     }
 
     /// The newest log of the project's tests.

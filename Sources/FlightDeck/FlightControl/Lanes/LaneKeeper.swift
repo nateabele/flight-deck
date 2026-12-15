@@ -28,6 +28,8 @@ final class LaneKeeper {
     private let settings: (String) -> LaneReadiness
     private let setup: Setup
     private let exists: (String) -> Bool
+    /// The person stopped using separate branches in the project: those that exist go on, no new one is cut.
+    private let isStopped: (String) -> Bool
     /// The project gets a branch lane. Before its branch is cut (`LaneVisibility.laneStarted`).
     private let laneStarted: (String) -> Void
 
@@ -43,10 +45,10 @@ final class LaneKeeper {
     private let limit: Duration
 
     init(worktrees: LaneWorktree, git: LandingGit, settings: @escaping (String) -> LaneReadiness, setup: Setup,
-         laneStarted: @escaping (String) -> Void, limit: Duration = .seconds(600),
+         laneStarted: @escaping (String) -> Void, isStopped: @escaping (String) -> Bool = { _ in false }, limit: Duration = .seconds(600),
          exists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
         self.worktrees = worktrees; self.git = git; self.settings = settings; self.setup = setup
-        self.laneStarted = laneStarted; self.limit = limit; self.exists = exists
+        self.laneStarted = laneStarted; self.isStopped = isStopped; self.limit = limit; self.exists = exists
     }
 
     // MARK: Choosing
@@ -55,7 +57,7 @@ final class LaneKeeper {
     /// 1. Its intake's last swarm had a branch that is still there: that one.
     /// 2. Its intake's last swarm has agents on open tasks in the main checkout: there, with their edits.
     /// 3. No other swarm is live, or it runs no intake: the main checkout.
-    /// 4. A branch of its own, if the project is set up for that.
+    /// 4. A branch of its own, if the project is set up for that and the person did not stop using branches.
     /// 5. The main checkout, with a note that says why.
     ///
     /// `others`: the project's other swarms, stopped ones too, because a lane that was kept keeps its number.
@@ -76,6 +78,7 @@ final class LaneKeeper {
         if let previous, previous.laneRef == nil, previous.agents.contains(where: { $0.task.map(isOpen) ?? false }) {
             return .main(note: Self.tasksInMain)
         }
+        guard !isStopped(project) else { return .main(note: Self.stopped) }
         switch settings(project) {
         case .ready:
             return .branch(name: LaneNames.branch(title: title, intake: intake),
@@ -88,11 +91,13 @@ final class LaneKeeper {
 
     static let tasksInMain = "its agents still have tasks in the main checkout"
 
-    /// Whether the project is set up for branches. Reads its settings file.
-    func readiness(_ project: String) -> LaneReadiness { settings(project) }
+    static let stopped = "separate branches are turned off"
 
-    /// What a swarm's log says of a branch that has landed and was not removed.
-    static func kept(_ lane: LaneRef, because why: String) -> String { "\(lane.branch) is kept in \(lane.worktree): \(why)" }
+    /// Whether a new intake could get a branch here. Reads the project's settings file.
+    func isSetUp(_ project: String) -> Bool {
+        if !isStopped(project), case .ready = settings(project) { return true }
+        return false
+    }
 
     /// Whether a worktree is there, and is not being removed.
     func hasWorktree(_ path: String) -> Bool { removing[path] == nil && exists(path) }

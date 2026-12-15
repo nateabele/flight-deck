@@ -82,7 +82,6 @@ final class LaneRenderTests: XCTestCase {
         var hasLog = false
         var statuses = ["open", "in_progress", "closed"]
         var view = IntakeSwarmView(active: ["t2"], runnable: true)
-        var log: String?
         var hasSwarm = true
     }
 
@@ -129,8 +128,8 @@ final class LaneRenderTests: XCTestCase {
                   statuses: ["open", "open", "closed"], view: IntakeSwarmView(pause: .byHand, runnable: true)),
             Scene(name: "stopped swarm, every task closed, branch kept", change: { Self.onBranch(&$0); $0.state = .stopped; $0.stopCause = .byHand },
                   statuses: ["closed", "closed", "closed"], view: IntakeSwarmView(pause: .byHand)),
-            Scene(name: "landed, branch kept", change: { Self.onBranch(&$0); $0.state = .stopped; $0.stopCause = .finished },
-                  statuses: ["closed", "closed", "closed"], view: IntakeSwarmView(), log: "it has uncommitted changes"),
+            Scene(name: "landed, branch kept", change: { Self.onBranch(&$0); $0.state = .stopped; $0.stopCause = .finished; $0.keptBecause = "it has uncommitted changes" },
+                  statuses: ["closed", "closed", "closed"], view: IntakeSwarmView()),
         ]
     }
 
@@ -157,6 +156,9 @@ final class LaneRenderTests: XCTestCase {
                                  registry: RoutingCapabilityRegistry([]), clock: nil, now: { Date() })
         swarm.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds, allocator: rig.allocator,
                                                capacity: rig.capacity)
+        swarm.laneKeeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .notSetUp },
+                                      setup: .init(start: { _, _ in UUID() }, state: { _ in .running }, cancel: { _ in }, log: { _ in URL(fileURLWithPath: "/log") }),
+                                      laneStarted: { _ in }, exists: { _ in true })
         // A restored swarm is paused until the reconciler's first pass: back to the state of its scene.
         for case let record? in records where record.state != .stopped {
             swarm.controller(id: record.id)?.change { $0.state = record.state; $0.banner = record.banner; $0.agents = record.agents; $0.hold = record.hold }
@@ -167,9 +169,6 @@ final class LaneRenderTests: XCTestCase {
             guard let record else { continue }
             landings.views[record.id] = scene.landing
             if scene.hasLog { landings.logs[record.id] = URL(fileURLWithPath: "/tmp/log") }
-            if let why = scene.log, let lane = record.laneRef {
-                rig.store.append(SwarmLogEntry(at: Date(), kind: .lane, detail: LaneKeeper.kept(lane, because: why)), swarm: record.id)
-            }
         }
         let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
@@ -197,7 +196,12 @@ final class LaneRenderTests: XCTestCase {
                 SwarmRowChips(annotation: SwarmAnnotations.integrator)
             }.padding()
             let halted = try XCTUnwrap(zip(records, scenes).first { $0.1.name.hasPrefix("stopped while") }?.0)
-            let refused = LaneCardLines(swarm: swarm, record: halted, status: nil, refusal: "The Integrator's tab asks whether you trust its folder. Answer it there, then retry")
+            landings.refusal = "The Integrator's tab asks whether you trust its folder. Answer it there, then retry"
+            swarm.laneDesk.files.exists = { _ in false }
+            swarm.laneDesk.perform(.retry, record: halted, service: swarm)
+            while !swarm.laneDesk.retrying.isEmpty { await Task.yield() }
+            swarm.laneDesk.perform(.showLog, record: halted, service: swarm)
+            let refused = LaneCardLines(swarm: swarm, record: halted, status: nil)
             try write([("Retry that could not start", try await draw(refused.padding(), size: NSSize(width: 560, height: 110), appearance: appearance))], as: "retry-\(suffix)")
             try write([("rail, list row, sidebar chip", try await draw(marks, size: NSSize(width: 780, height: 90), appearance: appearance))], as: "marks-\(suffix)")
         }
@@ -210,14 +214,14 @@ final class LaneRenderTests: XCTestCase {
                                     failurePattern: "^FAIL: (\\S+)", stackName: "web", main: "main")
         let scan = LaneScan(ignored: [.init(path: ".env", bytes: 1_240), .init(path: "vendor/artifacts", bytes: 212_000_000),
                                       .init(path: "node_modules", bytes: 911_000_000), .init(path: "build", bytes: 1_400_000_000)],
-                            proposal: LaneSettings(copy: [".env", "vendor/artifacts"], gate: "scripts/test.sh", main: "main"), branches: ["main"])
+                            proposal: LaneSettings(copy: [".env", "vendor/artifacts"], gate: "scripts/test.sh", main: "main"))
         func model(_ file: LaneSettingsLoad, approved: String? = nil, _ then: (LaneSetupModel) -> Void = { _ in }) async -> LaneSetupModel {
             let desk = LaneSettingsSectionTests.Desk()
             desk.file = file; desk.approved = approved; desk.scan = scan; desk.log = URL(fileURLWithPath: "/tmp/log")
             desks.append(desk)
             let model = desk.model()
             then(model)
-            while model.isScanning { await Task.yield() }
+            while model.isScanning || model.isChecking { await Task.yield() }
             return model
         }
         var long = settings
@@ -227,27 +231,44 @@ final class LaneRenderTests: XCTestCase {
         let incomplete = await model(.missing) { $0.open() }
         incomplete.draft.gate = ""
         let looking = LaneSetupModel(.init(load: { .missing }, save: { _ in }, approved: { nil }, approve: { _ in },
-                                           scan: { try? await Task.sleep(for: .seconds(600)); return scan }))
+                                           scan: { _ in try? await Task.sleep(for: .seconds(600)); return scan }))
         looking.open()
         let perBranch = await model(.loaded(settings), approved: settings.commandDigest) { $0.open() }
         perBranch.draft.stack = .perLane
         perBranch.draft.failurePattern = "^FAIL (.+"
         perBranch.tryPattern()
+        var wrong = settings
+        wrong.main = "trunk"
+        var missing = settings
+        missing.copy = [".env", "config/secrets.json", "vendor/artifacts"]
+        let changed = await model(.loaded(settings)) { $0.open() }
+        desks.last?.file = .loaded(long)
+        changed.approve()
+        let stopped = await model(.loaded(settings), approved: settings.commandDigest)
+        stopped.stopUsing()
+        let gone = await model(.missing)
+        desks.last?.hasFolder = false
+        gone.open()
         let rows: [(String, LaneSetupModel, CGFloat)] = [
-            ("not set up", await model(.missing), 110), ("looking", looking, 150), ("proposal", proposal, 640), ("proposal, no test command", incomplete, 640),
-            ("needs approval", await model(.loaded(settings)), 110), ("needs approval, open", await model(.loaded(settings)) { $0.open() }, 320),
+            ("not set up", await model(.missing), 110), ("looking", looking, 150), ("proposal", proposal, 720), ("proposal, no test command", incomplete, 720),
+            ("needs approval", await model(.loaded(settings)), 110), ("needs approval, open", await model(.loaded(settings)) { $0.open() }, 380),
             ("changed since approved", await model(.loaded(settings), approved: "old"), 110),
-            ("changed, open, with hidden characters", await model(.loaded(long), approved: "old") { $0.open() }, 480),
+            ("changed, open, with hidden characters", await model(.loaded(long), approved: "old") { $0.open() }, 540),
             ("approved", await model(.loaded(settings), approved: settings.commandDigest), 110),
-            ("approved, open", await model(.loaded(settings), approved: settings.commandDigest) { $0.open() }, 640),
-            ("one stack for each branch, a wrong pattern", perBranch, 640),
+            ("approved, open", await model(.loaded(settings), approved: settings.commandDigest) { $0.open() }, 720),
+            ("one stack for each branch, a wrong pattern", perBranch, 720),
+            ("settings with a problem, open", await model(.loaded(wrong)) { $0.open() }, 380),
+            ("changed while it was open", changed, 130),
+            ("a copy that is not found", await model(.loaded(missing), approved: missing.commandDigest) { $0.open() }, 760),
+            ("not used any more", stopped, 110),
+            ("folder gone", gone, 130),
             ("invalid file", await model(.invalid("stackName must be 1 to 32 of a-z, 0-9 and -")), 110),
         ]
         for (suffix, appearance) in Self.appearances {
             for (width, size) in [(CGFloat(720), "wide"), (520, "narrow")] {
                 var drawn: [(String, NSBitmapImageRep)] = []
                 for (name, model, height) in rows {
-                    let form = Form { LaneSettingsSection(project: "/p", preferences: PreferencesStore(persistence: nil), model: model) }.formStyle(.grouped)
+                    let form = Form { LaneSettingsSection(project: "/tmp/orchard", preferences: PreferencesStore(persistence: nil), model: model) }.formStyle(.grouped)
                     drawn.append((name, try await draw(form, size: NSSize(width: width, height: height), appearance: appearance)))
                 }
                 try write(drawn, as: "settings-\(size)-\(suffix)")

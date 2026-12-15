@@ -826,6 +826,20 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(try r.swarm(b).laneMade, false)
     }
 
+    /// The card shows the reason, and must not read the swarm's log for it.
+    func testWhyALandedBranchIsKeptIsSavedWithTheSwarm() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        try await r.git("worktree", "lock", swarm.checkout, in: r.project)
+        r.close("b1")
+        r.quitAfterTheEnd(of: swarm)
+        r.service.retireFinishedLanes()
+        await r.settle()
+        XCTAssertTrue(r.exists(swarm.checkout))
+        XCTAssertEqual(try r.swarm(b).keptBecause, "its worktree is locked")
+        XCTAssertEqual(r.rig.store.load().first { $0.id == swarm.id }?.keptBecause, "its worktree is locked")
+    }
+
     /// Also a tab that an earlier swarm of the intake opened, which no record names any more. Right after a
     /// start nobody knows yet what a tab does.
     func testALaneIsNotRemovedUnderATabThatWorks() async throws {

@@ -14,11 +14,18 @@ final class LaneSetupModel: ObservableObject {
         /// The digest of the commands that the person approved last, in their own preferences.
         var approved: () -> String?
         var approve: (String) -> Void
-        var scan: () async -> LaneScan
+        /// `copy` is what the settings copy now.
+        var scan: (_ copy: [String]) async -> LaneScan
+        /// The local branches; nil when git cannot say.
+        var branches: () async -> Set<String>? = { nil }
         var lastLog: () -> URL? = { nil }
+        /// The person stopped using branches, and did not approve the commands again since.
+        var isStopped: () -> Bool = { false }
+        var stop: () -> Void = {}
+        var folderExists: () -> Bool = { true }
     }
 
-    enum State: Equatable { case notSetUp, needsApproval(isChanged: Bool), ready, invalid(String) }
+    enum State: Equatable { case notSetUp, needsApproval(isChanged: Bool), ready, stopped, invalid(String) }
 
     enum Step: Equatable {
         case closed
@@ -35,6 +42,8 @@ final class LaneSetupModel: ObservableObject {
     struct File: Identifiable, Equatable {
         var path: String
         var bytes: Int64?
+        /// Nothing in the checkout matches it.
+        var isMissing = false
         var id: String { path }
     }
 
@@ -45,7 +54,8 @@ final class LaneSetupModel: ObservableObject {
     }
     /// Nothing was saved for the project before.
     @Published private(set) var isProposal = false
-    /// What can be copied: first what was chosen when the fields were opened, then the rest.
+    /// What can be copied: first what was chosen when the section was opened, then the rest. Every entry of the
+    /// draft's `copy` is in one of them: what is copied and not shown could be a file nobody wants copied.
     @Published private(set) var chosenFiles: [File] = []
     @Published private(set) var otherFiles: [File] = []
     @Published private(set) var isScanning = false
@@ -58,21 +68,27 @@ final class LaneSetupModel: ObservableObject {
     private let inputs: Inputs
     private var loaded = LaneSettingsLoad.missing
     private var scan: LaneScan?
+    @Published private var branches: Set<String>?
+    /// The branches are being read, which the settings' main branch is checked against.
+    @Published private(set) var isChecking = false
     private var work: Task<Void, Never>?
+    private var reading: Task<Void, Never>?
 
     init(_ inputs: Inputs) {
         self.inputs = inputs
         refresh()
     }
 
-    /// Reads the file again. Not under a person who edits: `finish` compares.
+    /// Reads the file again. Not under a person who edits: `finish` compares. Commands that are shown for
+    /// approval and are not in the file any more are taken away.
     func refresh() {
+        if case .reviewing = step, inputs.load() != loaded { return giveUp() }
         guard step == .closed else { return }
         loaded = inputs.load()
         let approved = inputs.approved()
         state = switch LaneReadiness.of(loaded, approved: approved) {
         case .notSetUp: .notSetUp
-        case .needsApproval: .needsApproval(isChanged: approved != nil)
+        case .needsApproval: inputs.isStopped() ? .stopped : .needsApproval(isChanged: approved != nil)
         case .ready: .ready
         case .invalid(let why): .invalid(why)
         }
@@ -84,9 +100,11 @@ final class LaneSetupModel: ObservableObject {
         refresh()
         guard step == .closed else { return }
         note = nil
+        guard inputs.folderExists() else { note = "The project's folder is gone"; return }
+        if case .invalid = state {} else { readBranches() }
         switch state {
         case .invalid: break
-        case .needsApproval: if case .loaded(let settings) = loaded { step = .reviewing(Self.cleaned(settings)) }
+        case .needsApproval, .stopped: if case .loaded(let settings) = loaded { step = .reviewing(Self.cleaned(settings)) }
         case .ready: if case .loaded(let settings) = loaded { edit(settings) }
         case .notSetUp:
             isProposal = true
@@ -106,7 +124,15 @@ final class LaneSetupModel: ObservableObject {
         isProposal = false
         work?.cancel()
         work = nil
+        reading?.cancel()
+        reading = nil
         isScanning = false
+        isChecking = false
+        // All of it is as old as the last look: the file, the folders and the branches change meanwhile.
+        scan = nil
+        branches = nil
+        chosenFiles = []
+        otherFiles = []
         trial = nil
         note = nil
         refresh()
@@ -128,7 +154,7 @@ final class LaneSetupModel: ObservableObject {
 
     /// Either shows the commands for approval, or saves at once when they are as they were approved.
     func finish() {
-        guard step == .editing, problem == nil else { return }
+        guard step == .editing, problem == nil, !isChecking else { return }
         note = nil
         let settings = Self.cleaned(draft)
         switch finishes {
@@ -137,8 +163,27 @@ final class LaneSetupModel: ObservableObject {
         }
     }
 
+    /// Whether what is shown for approval can be approved.
+    var canApprove: Bool {
+        guard case .reviewing = step else { return false }
+        return !isChecking && problem == nil
+    }
+
+    /// What the review says of the files.
+    static func copies(_ settings: LaneSettings) -> String {
+        guard !settings.copy.isEmpty else { return "Copies no files" }
+        return "Copies \(settings.copy.count) file\(settings.copy.count == 1 ? "" : "s"): " + settings.copy.joined(separator: ", ")
+    }
+
+    /// No new branch is cut. The approval stays with those that exist, until they have landed.
+    func stopUsing() {
+        guard state == .ready else { return }
+        inputs.stop()
+        close()
+    }
+
     func approve() {
-        guard case .reviewing(let shown) = step, write(shown) else { return }
+        guard canApprove, case .reviewing(let shown) = step, write(shown) else { return }
         inputs.approve(shown.commandDigest)
         close()
     }
@@ -146,18 +191,20 @@ final class LaneSetupModel: ObservableObject {
     /// Whether the file now says `settings`.
     private func write(_ settings: LaneSettings) -> Bool {
         let now = inputs.load()
-        guard now == loaded else {
-            close()
-            open()
-            note = "The settings changed while they were open. This is what they say now."
-            return false
-        }
+        guard now == loaded else { giveUp(); return false }
         guard now != .loaded(settings) else { return true }
         do { try inputs.save(settings) } catch {
             note = "Could not save: \((error as? LaneSettingsUnwritable)?.why ?? error.localizedDescription)"
             return false
         }
         return true
+    }
+
+    /// Somebody changed the file. Closed, and not shown anew at once: the button that approves would be under
+    /// the person's finger while the commands above it change.
+    private func giveUp() {
+        close()
+        note = "The settings changed while they were open, and nothing was saved."
     }
 
     // MARK: The draft
@@ -183,9 +230,13 @@ final class LaneSetupModel: ObservableObject {
     /// False for a draft that says what the file says, with its commands approved.
     var hasChanges: Bool { finishes == .review || loaded != .loaded(Self.cleaned(draft)) }
 
-    /// Why the draft cannot be used yet.
+    /// Why the settings on the screen cannot be used.
     var problem: String? {
-        let settings = Self.cleaned(draft)
+        if case .reviewing(let shown) = step { return problem(of: shown) }
+        return problem(of: Self.cleaned(draft))
+    }
+
+    private func problem(of settings: LaneSettings) -> String? {
         // A shell passes a comment, and every landing would pass its tests.
         guard settings.gate.components(separatedBy: "\n").contains(where: {
             let line = $0.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -197,7 +248,7 @@ final class LaneSetupModel: ObservableObject {
         }
         if let main = settings.main {
             guard LaneSettings.validBranch(main) else { return "“\(main)” is not a branch name" }
-            if let branches = scan?.branches, !branches.contains(main) { return "There is no branch \(main) in this project" }
+            if let branches, !branches.contains(main) { return "There is no branch \(main) in this project" }
         }
         return settings.copy.lazy.compactMap(LaneSettings.copyProblem).first
     }
@@ -215,17 +266,31 @@ final class LaneSetupModel: ObservableObject {
     var copiedBytes: Int64 { (chosenFiles + otherFiles).filter(copies).compactMap(\.bytes).reduce(0, +) }
 
     private func listFiles() {
-        let sizes = Dictionary((scan?.ignored ?? []).map { ($0.path, $0.bytes) }) { first, _ in first }
+        let ignored = Dictionary((scan?.ignored ?? []).map { ($0.path, $0.bytes) }) { first, _ in first }
         // Those that are listed stay where they are while a person ticks them.
-        let chosen = chosenFiles.isEmpty ? draft.copy : chosenFiles.map(\.path)
-        chosenFiles = chosen.map { File(path: $0, bytes: sizes[$0]) }
-        otherFiles = sizes.keys.filter { !chosen.contains($0) }.sorted().map { File(path: $0, bytes: sizes[$0]) }
+        let listed = chosenFiles.map(\.path)
+        let chosen = listed + draft.copy.filter { !listed.contains($0) && !(ignored[$0] != nil && otherFiles.map(\.path).contains($0)) }
+        chosenFiles = chosen.map { path in
+            let bytes = ignored[path] ?? scan?.others[path]
+            return File(path: path, bytes: bytes, isMissing: scan != nil && bytes == nil)
+        }
+        otherFiles = ignored.keys.filter { !chosen.contains($0) }.sorted().map { File(path: $0, bytes: ignored[$0]) }
+    }
+
+    private func readBranches() {
+        isChecking = true
+        reading = Task { [weak self, inputs] in
+            let branches = await inputs.branches()
+            guard !Task.isCancelled, let self else { return }
+            self.branches = branches
+            isChecking = false
+        }
     }
 
     private func look(_ then: @escaping (LaneScan) -> Void) {
         isScanning = true
-        work = Task { [weak self, inputs] in
-            let scan = await inputs.scan()
+        work = Task { [weak self, inputs, draft] in
+            let scan = await inputs.scan(draft.copy)
             guard !Task.isCancelled, let self else { return }
             self.scan = scan
             isScanning = false
@@ -286,8 +351,22 @@ extension LaneSetupModel.Inputs {
                     approve: { digest in
                         var settings = preferences.projectSettings(project)
                         settings.laneCommandsApproved = digest
+                        settings.laneCommandsFinishing = nil
                         preferences.setProjectSettings(project, settings)
                     },
-                    scan: { await LaneScan.run(project: project) }, lastLog: lastLog)
+                    scan: { await LaneScan.run(project: project, copy: $0) },
+                    branches: { await LandingGit().branches(in: project).map { Set($0.tips.keys) } },
+                    lastLog: lastLog,
+                    isStopped: { preferences.projectSettings(project).hasStoppedLanes },
+                    stop: {
+                        var settings = preferences.projectSettings(project)
+                        settings.laneCommandsFinishing = settings.laneCommandsApproved
+                        settings.laneCommandsApproved = nil
+                        preferences.setProjectSettings(project, settings)
+                    },
+                    folderExists: {
+                        var isFolder: ObjCBool = false
+                        return FileManager.default.fileExists(atPath: project, isDirectory: &isFolder) && isFolder.boolValue
+                    })
     }
 }

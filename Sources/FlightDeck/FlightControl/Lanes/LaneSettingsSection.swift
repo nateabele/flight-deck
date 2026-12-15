@@ -23,7 +23,7 @@ struct LaneSettingsSection: View {
     }
 
     var body: some View {
-        Section("Parallel intakes") {
+        Section("Parallel intakes in \(URL(fileURLWithPath: project).lastPathComponent)") {
             header
             switch model.step {
             case .closed: EmptyView()
@@ -56,6 +56,9 @@ struct LaneSettingsSection: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lanes-detail")
+                if model.step == .closed, let note = model.note {
+                    LaneCaption(note, needsYou: true).accessibilityIdentifier("lanes-note")
+                }
             }
             Spacer(minLength: 12)
             Button(text.button, action: press)
@@ -84,6 +87,8 @@ struct LaneSettingsSection: View {
 
 /// The section's first row.
 enum LaneSettingsText {
+    static let place = "These settings are kept in .flightdeck/lanes.json in this project."
+
     struct Header: Equatable {
         var title: String
         var detail: String
@@ -115,6 +120,8 @@ enum LaneSettingsText {
                    detail: "The commands do not run until you approve them. A second intake shares main until then.", needsYou: true, button: "Review…")
         case .ready:
             Header(title: "Ready", detail: "A second intake works on its own branch. Each finished wave lands on main after the project's tests pass.", button: "Edit…")
+        case .stopped:
+            Header(title: "Not used", detail: "New intakes share main. Branches that exist go on until their work has landed.", button: "Use Again…")
         case .invalid(let why):
             Header(title: "The settings file cannot be used", detail: "\(why). Flight Deck does not write over it: correct it, or delete it and set up again.",
                    needsYou: true, button: "Show File")
@@ -136,6 +143,18 @@ private struct LaneSettingsFields: View {
         TextField("Main branch", text: text(\.main), prompt: Text("Found by git"))
             .accessibilityIdentifier("lanes-main")
         finish
+        if model.state == .ready { stop }
+    }
+
+    /// What it does stands beside it, and an approval undoes it, so it asks nothing more.
+    private var stop: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            LaneCaption("New intakes share main again. Branches that exist go on until their work has landed.")
+            Spacer(minLength: 0)
+            Button("Stop Using Branches") { model.stopUsing() }
+                .fixedSize()
+                .accessibilityIdentifier("lanes-stop")
+        }
     }
 
     /// A command's field: only what is typed is in the command's type, not the field's name.
@@ -160,7 +179,8 @@ private struct LaneSettingsFields: View {
                     Text(Self.size(model.copiedBytes)).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            LaneCaption("Git ignores these, so a new branch does not have them. A copy takes no space on the disk until it changes.")
+            LaneCaption("Git ignores these, so a new branch does not have them. They can hold passwords: the branch's agents can read the copies, "
+                            + "and git ignores them there too. A copy takes no space on the disk until it changes.")
             ForEach(model.chosenFiles, content: file)
             if !model.otherFiles.isEmpty {
                 if showsOthers { ForEach(model.otherFiles, content: file) }
@@ -182,7 +202,9 @@ private struct LaneSettingsFields: View {
             .toggleStyle(.checkbox)
             .accessibilityIdentifier("lanes-file-\(file.path)")
             Spacer(minLength: 12)
-            if let bytes = file.bytes { Text(Self.size(bytes)).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+            if let size = file.isMissing ? "not found" : file.bytes.map(Self.size) {
+                Text(size).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
         }
     }
 
@@ -241,13 +263,11 @@ private struct LaneSettingsFields: View {
 
     private var finish: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if let text = model.note ?? model.problem {
-                LaneCaption(text, needsYou: true).accessibilityIdentifier("lanes-problem")
-            }
+            LaneStanding(model: model)
             Spacer(minLength: 0)
             Button(model.finishes == .review ? "Review Commands…" : "Save") { model.finish() }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.problem != nil || !model.hasChanges)
+                .disabled(model.problem != nil || model.isChecking || !model.hasChanges)
                 .accessibilityIdentifier("lanes-finish")
         }
     }
@@ -271,16 +291,24 @@ private struct LaneCommandReview: View {
             }
             LaneExactCommand(title: "Tests, before each landing", command: settings.gate)
             if [settings.setup ?? "", settings.gate].contains(where: { VisibleCommand.pieces(of: $0).contains(where: \.isNamed) }) {
-                LaneCaption("What is orange stands for a character that does not show by itself.")
+                LaneCaption("What is orange names a character that does not show, or that can pass for another.")
             }
+            // No line limit: each file that is copied is named.
+            Text(LaneExactCommand.styled(LaneSetupModel.copies(settings)))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("lanes-copies")
         }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if let note = model.note { LaneCaption(note, needsYou: true).accessibilityIdentifier("lanes-problem") }
+            LaneStanding(model: model)
             Spacer(minLength: 0)
             Button("Edit") { model.edit() }
+                .fixedSize()
                 .accessibilityIdentifier("lanes-edit")
             Button("Approve These Commands") { model.approve() }
                 .buttonStyle(.borderedProminent)
+                .fixedSize()
+                .disabled(!model.canApprove)
                 .accessibilityIdentifier("lanes-approve")
         }
     }
@@ -310,6 +338,19 @@ struct LaneExactCommand: View {
             var part = AttributedString(piece.text)
             if piece.isNamed { part.foregroundColor = providerWarningColor }
             whole += part
+        }
+    }
+}
+
+/// Beside the button that ends the fields or the review: what is wrong, else where the settings go.
+private struct LaneStanding: View {
+    @ObservedObject var model: LaneSetupModel
+
+    var body: some View {
+        if let text = model.note ?? (model.isChecking ? nil : model.problem) {
+            LaneCaption(text, needsYou: true).accessibilityIdentifier("lanes-problem")
+        } else {
+            LaneCaption(LaneSettingsText.place).accessibilityIdentifier("lanes-place")
         }
     }
 }

@@ -9,11 +9,13 @@ final class FakeLandings: LandingSurface {
     var views: [UUID: WireLanding] = [:]
     var logs: [UUID: URL] = [:]
     var refusal: String?
+    /// Runs inside `retry`, before it answers.
+    var duringRetry: (() -> Void)?
     var integrator: UUID?
     private(set) var retried: [UUID] = []
     func view(_ swarm: UUID) -> WireLanding? { views[swarm] }
     func log(_ swarm: UUID) -> URL? { logs[swarm] }
-    func retry(_ swarm: UUID) async -> String? { retried.append(swarm); return refusal }
+    func retry(_ swarm: UUID) async -> String? { retried.append(swarm); duringRetry?(); return refusal }
     func isIntegrator(_ session: UUID) -> Bool { session == integrator }
 }
 
@@ -145,24 +147,31 @@ final class LaneCardTests: XCTestCase {
     func testAStoppedSwarmWithABranchSaysThatItIsKept() {
         var stopped = record(.stopped)
         stopped.stopCause = .byHand
-        let text = "Stopped. Branch \(branch) is kept until its work lands"
+        let text = "Branch \(branch) is kept until its work lands"
         XCTAssertEqual(lines(stopped), [.init(subject: .branch, text: text)], "Run Tasks… goes on in it")
-        XCTAssertEqual(lines(stopped) { $0.allTasksClosed = true }, [.init(subject: .branch, text: text, actions: [.retry])],
+        XCTAssertEqual(lines(stopped) { $0.allTasksClosed = true }, [.init(subject: .branch, text: text, actions: [.land])],
                        "nothing is left to run, only to land")
+        XCTAssertEqual(LaneLine.title(.land), "Land Its Work")
         let halted = landing(.halted, "Landing stopped: its tests fail", needsYou: true)
         XCTAssertEqual(lines(stopped) { $0.landing = halted; $0.allTasksClosed = true },
                        [.init(subject: .landing, text: halted.line, needsYou: true, actions: [.retry]),
-                        .init(subject: .branch, text: "Branch \(branch) is kept until its work lands")], "one Retry, and Stopped once")
+                        .init(subject: .branch, text: text)], "one button that starts it")
     }
 
     func testABranchThatLandedIsShownOnlyWhenItWasKept() {
         var landed = record(.stopped)
         landed.stopCause = .finished
         XCTAssertEqual(lines(landed), [])
-        XCTAssertEqual(lines(landed) { $0.keptBecause = "it has uncommitted changes" }.map(\.text),
-                       ["Branch \(branch) has landed and is kept: it has uncommitted changes"])
+        landed.keptBecause = "it has uncommitted changes"
+        XCTAssertEqual(lines(landed) { $0.hasFolder = true },
+                       [.init(subject: .branch, text: "Branch \(branch) has landed. Its folder /p.fc/history-1a2b3c4d is kept: it has uncommitted changes",
+                              actions: [.showFolder])])
+        landed.lane = .branch(name: branch, worktree: NSHomeDirectory() + "/p.fc/x")
+        XCTAssertTrue(lines(landed) { $0.hasFolder = true }[0].text.contains(" ~/p.fc/x "), "as a person writes it")
+        landed.keptBecause = "only its branch is left: git stopped with exit code 1"
+        XCTAssertEqual(lines(landed), [.init(subject: .branch, text: "Branch \(branch) has landed and is kept: only its branch is left: git stopped with exit code 1")])
         landed.laneMade = false
-        XCTAssertEqual(lines(landed) { $0.keptBecause = "x" }, [], "it is gone")
+        XCTAssertEqual(lines(landed), [], "it is gone")
     }
 
     // MARK: The release
@@ -207,16 +216,89 @@ final class LaneCardTests: XCTestCase {
         }
     }
 
-    func testTheReasonForAKeptBranchComesFromTheLog() throws {
-        var landed = record(.stopped)
-        landed.stopCause = .finished
-        let (service, _, rig) = service([landed])
-        XCTAssertNil(service.keptBecause(landed))
-        rig.store.append(SwarmLogEntry(at: now, kind: .lane, detail: LaneKeeper.kept(try XCTUnwrap(landed.laneRef), because: "its worktree is locked")),
-                         swarm: landed.id)
-        XCTAssertEqual(service.keptBecause(landed), "its worktree is locked")
-        rig.store.append(SwarmLogEntry(at: now, kind: .lane, detail: "works on \(branch)"), swarm: landed.id)
-        XCTAssertNil(service.keptBecause(landed), "it was used again since")
+    // MARK: The buttons
+
+    private func desk(_ record: SwarmRecord) -> (SwarmService, FakeLandings, LaneDesk) {
+        let (service, landings, rig) = service([record])
+        rigs.append(rig)
+        return (service, landings, service.laneDesk)
+    }
+    private var rigs: [SwarmRig] = []
+
+    private func settle(_ desk: LaneDesk) async { for _ in 0..<500 where !desk.retrying.isEmpty { await Task.yield() } }
+
+    /// The reason is gone from the screen otherwise before anybody has read it: a landing that stands still is
+    /// still reported again and again.
+    func testRetrysAnswerStaysWhileTheLandingNeedsYou() async {
+        let record = record()
+        let (service, landings, desk) = desk(record)
+        landings.views[record.id] = landing(.halted, "Landing stopped: its tests fail", needsYou: true)
+        landings.refusal = "the Integrator's tab asks whether you trust its folder"
+        desk.perform(.retry, record: record, service: service)
+        await settle(desk)
+        XCTAssertEqual(desk.answer(.retry, swarm: record.id), landings.refusal)
+        landings.views[record.id] = landing(.halted, "Landing stopped: its tests fail again", minutes: 1, needsYou: true)
+        service.landingChanged()
+        XCTAssertEqual(desk.answer(.retry, swarm: record.id), landings.refusal, "it still needs you")
+
+        landings.duringRetry = { XCTAssertNil(desk.answer(.retry, swarm: record.id), "a new Retry has started") }
+        desk.perform(.retry, record: record, service: service)
+        desk.perform(.retry, record: record, service: service)
+        await settle(desk)
+        XCTAssertEqual(landings.retried.count, 2, "one at a time")
+        landings.views[record.id] = landing(.testing, "Landing wave 2 · running tests")
+        service.landingChanged()
+        XCTAssertNil(desk.answer(.retry, swarm: record.id))
+    }
+
+    func testTheAnswerForABranchThatNothingLandsStays() async {
+        var record = record(.stopped)
+        record.stopCause = .byHand
+        let (service, landings, desk) = desk(record)
+        landings.refusal = "another swarm runs this intake"
+        desk.perform(.land, record: record, service: service)
+        await settle(desk)
+        XCTAssertEqual(landings.retried, [record.id])
+        service.landingChanged()
+        XCTAssertEqual(desk.answer(.land, swarm: record.id), landings.refusal)
+    }
+
+    func testALogThatIsGoneSaysSo() {
+        let record = record()
+        let (service, landings, desk) = desk(record)
+        landings.logs[record.id] = URL(fileURLWithPath: "/tmp/log")
+        var opened: [URL] = [], isThere = false
+        desk.files = .init(exists: { _ in isThere }, open: { opened.append($0) }, reveal: { _ in })
+        desk.perform(.showLog, record: record, service: service)
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(desk.answer(.showLog, swarm: record.id), "The log is gone")
+        isThere = true
+        desk.perform(.showLog, record: record, service: service)
+        XCTAssertEqual(opened, [URL(fileURLWithPath: "/tmp/log")])
+        XCTAssertNil(desk.answer(.showLog, swarm: record.id))
+    }
+
+    func testAFolderThatIsGoneSaysSo() {
+        let record = record(.stopped)
+        let (service, _, desk) = desk(record)
+        var shown: [String] = []
+        desk.files = .init(exists: { _ in shown.isEmpty }, open: { _ in }, reveal: { shown.append($0.path) })
+        desk.perform(.showFolder, record: record, service: service)
+        XCTAssertEqual(shown, ["/p.fc/history-1a2b3c4d"])
+        desk.perform(.showFolder, record: record, service: service)
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertEqual(desk.answer(.showFolder, swarm: record.id), "The folder is gone")
+    }
+
+    func testSetUpThatCannotOpenSaysWhy() {
+        let record = record(onBranch: false)
+        let (service, _, desk) = desk(record)
+        service.openLaneSettings = { _ in "The project's folder is gone" }
+        desk.perform(.setUp, record: record, service: service)
+        XCTAssertEqual(desk.answer(.setUp, swarm: record.id), "The project's folder is gone")
+        service.openLaneSettings = { _ in nil }
+        desk.perform(.setUp, record: record, service: service)
+        XCTAssertNil(desk.answer(.setUp, swarm: record.id))
     }
 
     func testTheCardsSummaryLeavesOutWhatHasItsOwnLine() {

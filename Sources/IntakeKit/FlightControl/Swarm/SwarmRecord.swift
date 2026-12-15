@@ -330,6 +330,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// have worked on its branch, so it is kept, also when somebody deletes its folder. Read it through
     /// `isLaneMade`: an older build keeps `lane` and drops this, and a lane it saved must not read as removed.
     public var laneMade: Bool? = nil
+    /// Why the lane was not removed after its work landed.
+    public var keptBecause: String? = nil
     /// The run of the lane's setup command (`GateRunner`), which goes on while the app restarts.
     public var setupRun: UUID? = nil
     public var hold: SwarmHold? = nil
@@ -395,6 +397,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         laneIndex = try c.decodeIfPresent(Int.self, forKey: .laneIndex)
         laneNote = try c.decodeIfPresent(String.self, forKey: .laneNote)
         laneMade = try c.decodeIfPresent(Bool.self, forKey: .laneMade)
+        keptBecause = try c.decodeIfPresent(String.self, forKey: .keptBecause)
         setupRun = try c.decodeIfPresent(UUID.self, forKey: .setupRun)
         hold = try c.decodeIfPresent(SwarmHold.self, forKey: .hold)
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []

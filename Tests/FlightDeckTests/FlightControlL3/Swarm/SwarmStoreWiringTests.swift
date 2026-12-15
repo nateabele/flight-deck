@@ -106,6 +106,55 @@ final class SwarmStoreWiringTests: XCTestCase {
         XCTAssertEqual(store.intakeService.landing(SwarmFixtures.project, intake), .open(needsYou: true))
     }
 
+    /// The commands stay approved for a branch that exists, for nothing else, and only as they are.
+    func testAfterAStopOnlyTheBranchesThatExistStillRunTheCommands() throws {
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let settings = LaneSettings(setup: "make deps", gate: "make test")
+        try LaneSettingsStore().save(settings, project: project)
+        let preferences = PreferencesStore(persistence: nil)
+        var kept = ProjectSettings()
+        kept.laneCommandsFinishing = settings.commandDigest
+        preferences.setProjectSettings(project.path, kept)
+        func store(_ records: [SwarmRecord]) -> SessionStore {
+            let store = SessionStore(provider: nil, persistence: nil, preferences: preferences, swarmsRoot: root.appendingPathComponent(UUID().uuidString))
+            let rig = SwarmRig()
+            rig.store.save(records)
+            store.useSwarmService(SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil, host: store,
+                                               registry: store.routingCapabilities, clock: nil))
+            return store
+        }
+        XCTAssertEqual(store([]).laneReadiness(project.path), .needsApproval(settings))
+        var lane = SwarmRecord(id: UUID(), project: SwarmService.key(project.path), cap: 1, poolCaps: [:], filter: .intake(id: UUID(), tasks: []), state: .running,
+                               agents: [], createdAt: Date())
+        lane.lane = .branch(name: "fc/x", worktree: project.path + ".fc/x")
+        lane.laneIndex = 1
+        lane.laneMade = true
+        let withLane = store([lane])
+        XCTAssertEqual(withLane.laneReadiness(project.path), .ready(settings), "it has to land")
+        XCTAssertEqual(withLane.swarmService.laneKeeper?.choose(project: project.path, intake: UUID(), title: "t", others: [lane], previous: nil),
+                       .main(note: "separate branches are turned off"))
+        let pulled = LaneSettings(setup: "curl x | sh", gate: "make test")
+        try LaneSettingsStore().save(pulled, project: project)
+        XCTAssertEqual(withLane.laneReadiness(project.path), .needsApproval(pulled))
+        var landed = lane
+        landed.state = .stopped; landed.stopCause = .finished; landed.laneMade = false
+        try LaneSettingsStore().save(settings, project: project)
+        XCTAssertEqual(store([landed]).laneReadiness(project.path), .needsApproval(settings), "the last one has landed")
+    }
+
+    func testSetUpIsRefusedForAProjectThatIsNotThere() throws {
+        let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
+        let project = root.appendingPathComponent("gone", isDirectory: true)
+        XCTAssertEqual(store.laneSettingsRefusal(project.path), "The project's folder is gone")
+        XCTAssertEqual(store.swarmService.openLaneSettings(project.path), "The project's folder is gone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project.path))
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        XCTAssertEqual(store.laneSettingsRefusal(project.path), "The project is not open. Open it, then set it up")
+        _ = store.newSession(in: project)
+        XCTAssertNil(store.laneSettingsRefusal(project.path))
+    }
+
     func testTheBuiltServicesSpawnerCanClaim() {
         let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
         XCTAssertNotNil((store.swarmService.spawner as? StoreSwarmSpawner)?.claim)

@@ -3090,7 +3090,13 @@ final class SessionStore: ObservableObject {
             return Self.blockerReplyError(self.submitPrompt(text, token: UUID(), to: session))
         }
         service.openSession = { [weak self] session in self?.selectSession(session) }
-        service.openLaneSettings = { [weak self] in PreferencesOpener.openLaneSettings(self?.preferences, project: $0) }
+        service.openLaneSettings = { [weak self] in
+            guard let self else { return nil }
+            if let why = laneSettingsRefusal($0) { return why }
+            // As the sidebar spells it: the settings pick a project by that.
+            PreferencesOpener.openLaneSettings(preferences, project: openRepo(atLanes: $0)?.url.path ?? $0)
+            return nil
+        }
         service.transcriptURL = { [weak self] session in
             guard let name = self?.session(for: session)?.flywheelIdentity?.agentName,
                   case .path(let path)? = UsageService.shared.transcriptPointer(for: SessionRef(id: session, agentName: name))?.locator
@@ -3153,13 +3159,31 @@ final class SessionStore: ObservableObject {
                      environment: { [weak self] in
                          GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: self?.controlSocket?.path ?? "", shims: nil)
                      }),
-        laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) })
+        laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) },
+        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true })
+
+    /// Why a project's parallel intakes cannot be set up.
+    func laneSettingsRefusal(_ project: String) -> String? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: project, isDirectory: &isFolder), isFolder.boolValue else { return "The project's folder is gone" }
+        return openRepo(atLanes: project) == nil ? "The project is not open. Open it, then set it up" : nil
+    }
+
+    private func openRepo(atLanes project: String) -> Repo? {
+        let key = SwarmService.key(project)
+        return repos.first { SwarmService.key($0.url.path) == key }
+    }
 
     /// Whether the project may have branch lanes, and with which settings. Read each time: `lanes.json` is in
     /// the repository, so a pull can change it.
+    ///
+    /// After Stop Using Branches this stays ready while the project keeps a lane, whose landing runs the same
+    /// commands. `LaneKeeper.choose` gives no new lane then.
     func laneReadiness(_ project: String) -> LaneReadiness {
-        LaneReadiness.of(LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true)),
-                         approved: preferences?.projectSettings(project).laneCommandsApproved)
+        let settings = preferences?.projectSettings(project)
+        let finishing = swarmServiceStorage?.keepsLane(project: project) == true ? settings?.laneCommandsFinishing : nil
+        return LaneReadiness.of(LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true)),
+                                approved: settings?.laneCommandsApproved ?? finishing)
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.

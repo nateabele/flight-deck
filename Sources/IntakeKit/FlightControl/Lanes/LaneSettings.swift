@@ -138,6 +138,11 @@ public struct LaneSettingsStore: Sendable {
     /// Refuses while the current file is invalid: it is the user's to fix, and a save from
     /// Settings' view would destroy it. Also refuses settings `load` would reject.
     public func save(_ s: LaneSettings, project: URL) throws {
+        // Not made again: a project that somebody deleted or moved would come back as an empty folder.
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: project.path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw LaneSettingsUnwritable(why: "the project's folder is gone")
+        }
         if case .invalid(let why) = load(project: project) { throw LaneSettingsUnwritable(why: why) }
         if let problem = s.problem { throw LaneSettingsUnwritable(why: problem) }
         let url = Self.fileURL(project: project)

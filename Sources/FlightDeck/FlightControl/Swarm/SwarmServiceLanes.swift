@@ -195,7 +195,9 @@ extension SwarmService {
         case .removed:
             text = "\(lane.branch) is on \(main), so its worktree is in the Trash and its branch is gone"
             laneRemoved(record.id)
-        case .kept(let why): text = LaneKeeper.kept(lane, because: why)
+        case .kept(let why):
+            laneKept(record.id, because: why)
+            text = "\(lane.branch) is kept in \(lane.worktree): \(why)"
         }
         // One that is kept is tried at each start of the app, and said once.
         if store.log(swarm: record.id).last(where: { $0.kind == .lane })?.detail != text {

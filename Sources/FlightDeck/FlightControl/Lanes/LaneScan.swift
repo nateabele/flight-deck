@@ -7,17 +7,17 @@ struct LaneScan: Equatable, Sendable {
     /// What git ignores and a branch may get a copy of, with sizes.
     var ignored: [LaneProposal.Ignored] = []
     var proposal = LaneSettings()
-    /// The local branches; nil when git could not say.
-    var branches: Set<String>?
+    /// The sizes of what was asked for beside that, when something in the checkout matches it.
+    var others: [String: Int64] = [:]
 
     /// A script that names a folder is short. This is only against a file that is no script.
     private static let longestScript = 1_000_000
 
-    static func run(project: String, runner: CommandRunner = SystemCommandRunner(), git: LandingGit = LandingGit()) async -> LaneScan {
+    /// `copy`: what the settings copy now, which need not be a path that git lists.
+    static func run(project: String, copy: [String] = [], runner: CommandRunner = SystemCommandRunner(), git: LandingGit = LandingGit()) async -> LaneScan {
         async let ignored = LaneWorktree(runner: runner).ignored(in: project)
         async let files = tracked(in: project, runner: runner)
         async let main = git.branch(of: project)
-        async let branches = git.branches(in: project)
         let root = URL(fileURLWithPath: project, isDirectory: true)
         let scripts = await files.filter { $0.hasPrefix("scripts/") }.compactMap { path -> String? in
             let url = root.appendingPathComponent(path)
@@ -26,9 +26,10 @@ struct LaneScan: Equatable, Sendable {
             return try? String(contentsOf: url, encoding: .utf8)
         }
         let copyable = await ignored.filter { LaneSettings.copyProblem($0.path) == nil }
+        let listed = Set(copyable.map(\.path))
         return await LaneScan(ignored: copyable,
                               proposal: LaneProposal.propose(ignored: copyable, files: files, scripts: scripts, main: main),
-                              branches: branches.map { Set($0.tips.keys) })
+                              others: LaneWorktree(runner: runner).sizes(of: copy.filter { !listed.contains($0) }, in: project))
     }
 
     private static func tracked(in project: String, runner: CommandRunner) async -> Set<String> {

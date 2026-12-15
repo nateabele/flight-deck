@@ -340,13 +340,20 @@ private struct ReleaseLaneLine: View {
     let intake: UUID
     @Environment(\.controlActiveState) private var window
     @State private var line: LaneCard.Line?
+    /// Why Set Up… opened nothing.
+    @State private var refusal: String?
 
     private struct Asked: Equatable { var live: [UUID], isActive: Bool }
 
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            if let line { LaneLine(line: line) { _ in swarm.openLaneSettings(project) } }
+            if let line {
+                VStack(alignment: .trailing, spacing: 4) {
+                    LaneLine(line: line) { _ in refusal = swarm.openLaneSettings(project) }
+                    if let refusal { LaneAnswer(text: refusal) }
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, line == nil ? 0 : 10)
