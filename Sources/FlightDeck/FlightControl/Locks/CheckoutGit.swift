@@ -125,10 +125,19 @@ enum CheckoutPath {
 
     /// `path` relative to `checkout` (a real path), or nil when it is not a file of that checkout:
     /// outside it, in `.git`, or in a worktree or repository nested in it.
-    static func relative(_ path: String, to checkout: String) -> String? {
+    static func relative(_ path: String, to checkout: String) -> String? { real(path).flatMap { relative(real: $0, to: checkout) } }
+
+    /// Whether a real path is below `checkout`, also in a worktree or repository nested there.
+    static func isBelow(_ checkout: String, real full: String) -> Bool { below(checkout, full) != nil }
+
+    private static func below(_ checkout: String, _ full: String) -> String? {
         let prefix = checkout.hasSuffix("/") ? checkout : checkout + "/"
-        guard let full = real(path), full.hasPrefix(prefix), full.count > prefix.count else { return nil }
-        let relative = String(full.dropFirst(prefix.count))
+        return full.hasPrefix(prefix) && full.count > prefix.count ? String(full.dropFirst(prefix.count)) : nil
+    }
+
+    /// The same for a path that is already real, which can be tried against several checkouts.
+    static func relative(real full: String, to checkout: String) -> String? {
+        guard let relative = below(checkout, full) else { return nil }
         var folder = checkout
         let parts = relative.split(separator: "/")
         if parts.first?.lowercased() == ".git" { return nil }

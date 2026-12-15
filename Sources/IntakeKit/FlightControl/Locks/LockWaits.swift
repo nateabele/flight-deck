@@ -22,27 +22,38 @@ public struct LockWaits: Sendable {
         (waits[session] ?? [:]).values.filter { $0.until > now }.sorted { $0.holder.lane < $1.holder.lane }
     }
 
-    /// The caller's own entries that the chain of live waiters is waiting for; nil when waiting is safe.
-    /// Walks from the holders that block the caller through each one's live wait. A landing in the chain
-    /// waits for every agent in its way. A cycle exists only if the walk reaches an entry of
-    /// the caller's, in any lane, or of its task's last agent. Expired waits are ignored.
-    public func deadlock(caller: LockHolder, on resources: [String], table: LockTable, now: Date) -> [LockEntry]? {
-        func waitedFor(by holder: LockHolder, on resources: [String]) -> [LockEntry] {
-            table.blocking(resources, mode: .exclusive, by: holder)
-                + table.landings(blocking: resources, by: holder).flatMap { table.inTheWay(of: $0.run) }
+    /// A circle of waits that the caller would close.
+    public struct Circle: Equatable, Sendable {
+        /// The caller's own entries that the chain is waiting for, in any lane, or of its task's last agent.
+        public var mine: [LockEntry]
+        /// A landing that the chain goes through on the way to them.
+        public var landing: LandingHold?
+    }
+
+    /// Nil when waiting is safe. Walks from the holders that block the caller through each one's live
+    /// wait. A landing in the chain waits for every agent in its way. Expired waits are ignored.
+    public func circle(caller: LockHolder, on resources: [String], table: LockTable, now: Date) -> Circle? {
+        func waitedFor(by holder: LockHolder, on resources: [String], through landing: LandingHold?) -> [(entry: LockEntry, landing: LandingHold?)] {
+            table.blocking(resources, mode: .exclusive, by: holder).map { ($0, landing) }
+                + table.landings(blocking: resources, by: holder).flatMap { hold in table.inTheWay(of: hold.run).map { ($0, hold) } }
         }
-        var mine: [LockEntry] = []
+        var circle = Circle(mine: [], landing: nil)
         var seen: Set<UUID> = []
-        var queue = waitedFor(by: caller, on: resources)
+        var queue = waitedFor(by: caller, on: resources, through: nil)
         while !queue.isEmpty {
-            let e = queue.removeFirst()
+            let (e, landing) = queue.removeFirst()
             if e.holder.session == caller.session || LockTable.owns(caller, e) {
-                if !mine.contains(e) { mine.append(e) }
+                if !circle.mine.contains(e) { circle.mine.append(e); circle.landing = circle.landing ?? landing }
                 continue
             }
             guard seen.insert(e.holder.session).inserted else { continue }
-            for w in live(e.holder.session, now) { queue += waitedFor(by: w.holder, on: w.resources) }
+            for w in live(e.holder.session, now) { queue += waitedFor(by: w.holder, on: w.resources, through: landing) }
         }
-        return mine.isEmpty ? nil : mine
+        return circle.mine.isEmpty ? nil : circle
+    }
+
+    /// The caller's own entries in that circle.
+    public func deadlock(caller: LockHolder, on resources: [String], table: LockTable, now: Date) -> [LockEntry]? {
+        circle(caller: caller, on: resources, table: table, now: now)?.mine
     }
 }

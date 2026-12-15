@@ -4,14 +4,34 @@ import IntakeKit
 import OSLog
 
 /// The lock tables on disk, one small file per project: `<root>/locks/<16 hex of SHA-256(project)>.json`,
-/// holding `{"v":1,"project":…,"locks":[…]}`. `root` is the directory `swarms.json` is in.
+/// holding `{"v":1,"project":…,"locks":[…],"landings":[…]}`. `root` is the directory `swarms.json` is in.
 @MainActor
 final class LockStore {
     /// The `v` this build writes and understands.
-    static let fileVersion = 1
+    nonisolated static let fileVersion = 1
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "locks")
 
-    private struct File: Codable { var v: Int; var project: String; var locks: [LockEntry] }
+    private struct File: Codable {
+        var v: Int
+        var project: String
+        var locks: [LockEntry]
+        /// Left out when there is none. An app from before landings reads the file without it, so `v` is the same.
+        var landings: [LandingHold]?
+
+        init(_ table: LockTable, project: String) {
+            v = LockStore.fileVersion; self.project = project; locks = table.entries
+            landings = table.holds.isEmpty ? nil : table.holds
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            v = try c.decode(Int.self, forKey: .v)
+            project = try c.decode(String.self, forKey: .project)
+            locks = try c.decode([LockEntry].self, forKey: .locks)
+            // A landing is held again from its own record. The locks beside it have no other copy.
+            landings = try? c.decodeIfPresent([LandingHold].self, forKey: .landings)
+        }
+    }
     private struct Version: Decodable { var v: Int }
 
     private let directory: URL
@@ -41,7 +61,7 @@ final class LockStore {
             if let version = try? JSONDecoder().decode(Version.self, from: data), version.v > Self.fileVersion {
                 moveAside(url, as: "v\(version.v)", reason: "was written by a newer Flight Deck (v\(version.v))")
             } else if let file = try? JSONDecoder().decode(File.self, from: data) {
-                tables[file.project] = LockTable(file.locks)
+                tables[file.project] = LockTable(file.locks, holds: file.landings ?? [])
             } else {
                 moveAside(url, as: "corrupt", reason: "did not decode")
             }
@@ -58,7 +78,7 @@ final class LockStore {
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(File(v: Self.fileVersion, project: project, locks: table.entries))
+            try encoder.encode(File(table, project: project))
                 .write(to: directory.appendingPathComponent("\(digest).json"), options: .atomic)
             return true
         } catch {

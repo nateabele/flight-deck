@@ -46,63 +46,75 @@ public enum LockText {
     /// "<path> is being edited by <agent> (task <id>)", with no full stop.
     public static func editing(_ e: LockEntry) -> String { "\(shown(e.resource)) is being edited by \(who(e))" }
 
+    // `top`, in each of these, is the top of the checkout a lock is in, where that is not the reader's own.
+
     /// `isOpen`: whether a holder's tab is, so that it can be asked.
-    public static func denied(_ e: LockEntry, isOpen: (UUID) -> Bool = { _ in true }) -> String {
+    public static func denied(_ e: LockEntry, top: String? = nil, isOpen: (UUID) -> Bool = { _ in true }) -> String {
         """
         Flight Deck: \(editing(e)), who has not committed it yet.
         Do one of these:
         - Commit your own finished work now, naming only your files.
         - Work in another file.
-        \(commands(e, isOpen).joined(separator: "\n"))
+        \(commands(e, top, isOpen).joined(separator: "\n"))
         """
     }
 
-    /// A resource as `flightdeck lock` takes it. `:/` is the top of the checkout, whatever folder the agent is in.
-    private static func argument(_ resource: String) -> String {
-        LockTable.isToken(resource) ? shown(resource) : ":/" + shown(resource)
+    /// A resource as `flightdeck lock` takes it. `:/` is the top of the checkout that the agent is in,
+    /// whatever its folder, so a file in another checkout needs its whole path.
+    private static func argument(_ resource: String, _ top: String?) -> String {
+        shown(LockTable.isToken(resource) ? resource : (top.map { $0 + "/" } ?? ":/") + resource)
     }
 
     /// How to ask the holder, and how to wait. `peer send` finds a tab by its title or id, and a holder's
     /// title need not be its name, so it is given the id.
-    private static func commands(_ e: LockEntry, _ isOpen: (UUID) -> Bool) -> [String] {
+    private static func commands(_ e: LockEntry, _ top: String?, _ isOpen: (UUID) -> Bool) -> [String] {
         let session = e.holder.session
-        let file = argument(e.resource)
+        let file = argument(e.resource, top)
         let ask = "- Ask \(shownName(e.holder.agentName)): flightdeck peer send \(quoted(session.uuidString.lowercased())) '<your message>'"
         return (isOpen(session) ? [ask] : []) + ["- Wait for it: flightdeck lock wait \(quoted(file))"]
     }
 
-    public static func refusedCommit(_ held: [LockEntry], isOpen: (UUID) -> Bool = { _ in true }) -> String {
+    public static func refusedCommit(_ held: [LockEntry], top: String? = nil, isOpen: (UUID) -> Bool = { _ in true }) -> String {
         var lines = held.prefix(10).map { "Flight Deck refused this commit: \(editing($0))." }
         if held.count > 10 { lines.append("+\(held.count - 10) more") }
         lines.append("Commit only your own files: git commit -m '…' -- <your files>")
-        if let first = held.first { lines += commands(first, isOpen) }
+        if let first = held.first { lines += commands(first, top, isOpen) }
         return lines.joined(separator: "\n")
     }
 
-    public static func deadlock(_ mine: [LockEntry], with other: String) -> String {
-        "Waiting would never end: \(shownName(other)) is waiting for \(mine.map { shown($0.resource) }.joined(separator: ", ")), which you hold. Commit those files first, then wait again."
+    public static func deadlock(_ mine: [LockEntry], with other: String, top: (LockEntry) -> String? = { _ in nil }) -> String {
+        "Waiting would never end: \(shownName(other)) is waiting for \(names(mine, top)), which you hold." + waysOut(mine, top)
     }
 
-    /// The same where the circle goes through a landing. A lock that no commit frees must be released.
-    public static func deadlock(_ mine: [LockEntry], landing hold: LandingHold) -> String {
-        var text = "Waiting would never end: the branch \(shown(hold.branch)) is waiting to land until \(mine.map { shown($0.resource) }.joined(separator: ", ")), which you hold, are committed."
+    /// The same where the circle goes through a landing.
+    public static func deadlock(_ mine: [LockEntry], landing hold: LandingHold, top: (LockEntry) -> String? = { _ in nil }) -> String {
+        "Waiting would never end: the branch \(shown(hold.branch)) is waiting to land until \(names(mine, top)), which you hold, are committed."
+            + waysOut(mine, top)
+    }
+
+    private static func names(_ mine: [LockEntry], _ top: (LockEntry) -> String?) -> String {
+        mine.map { e in shown(LockTable.isToken(e.resource) ? e.resource : (top(e).map { $0 + "/" } ?? "") + e.resource) }.joined(separator: ", ")
+    }
+
+    /// How to end a circle of waits. A lock that no commit frees must be released.
+    private static func waysOut(_ mine: [LockEntry], _ top: (LockEntry) -> String?) -> String {
         let byCommit = mine.filter(LockTable.endsWithACommit), byRelease = mine.filter { !LockTable.endsWithACommit($0) }
-        if !byCommit.isEmpty { text += " Commit those files first, then wait again." }
+        var text = byCommit.isEmpty ? "" : " Commit those files first, then wait again."
         if !byRelease.isEmpty {
-            let names = byRelease.map { doubleQuoted(argument($0.resource)) }.joined(separator: " ")
+            let names = byRelease.map { doubleQuoted(argument($0.resource, top($0))) }.joined(separator: " ")
             text += " Release those locks first (flightdeck lock release \(names)), then wait again."
         }
         return text
     }
 
     /// To an agent that a landing stops. There is nobody to ask: the landing ends on its own.
-    public static func landing(_ hold: LandingHold, path: String) -> String {
+    public static func landing(_ hold: LandingHold, path: String, top: String? = nil) -> String {
         """
         Flight Deck: \(shown(path)) is about to change on main: the branch \(shown(hold.branch)) is landing.
         Do one of these:
         - Commit your own finished work now, naming only your files.
         - Work in another file.
-        - Wait for it: flightdeck lock wait \(doubleQuoted(":/" + shown(path)))
+        - Wait for it: flightdeck lock wait \(doubleQuoted(argument(path, top)))
         """
     }
 

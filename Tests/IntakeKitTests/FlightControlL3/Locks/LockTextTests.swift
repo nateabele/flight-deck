@@ -75,6 +75,32 @@ final class LockTextTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix(#"are committed. Release those locks first (flightdeck lock release "stack:db" ":/Sources/**"), then wait again."#), text)
     }
 
+    /// The same two ways out where no landing is involved.
+    func testACircleOfAgentsSaysHowToEndIt() {
+        let start = "Waiting would never end: BlueLake is waiting for "
+        XCTAssertEqual(LockText.deadlock([byHand("a.swift")], with: "BlueLake"),
+                       start + #"a.swift, which you hold. Release those locks first (flightdeck lock release ":/a.swift"), then wait again."#)
+        XCTAssertEqual(LockText.deadlock([entry("a.swift"), entry("stack:db")], with: "BlueLake"),
+                       start + "a.swift, stack:db, which you hold. Commit those files first, then wait again. "
+                           + #"Release those locks first (flightdeck lock release "stack:db"), then wait again."#)
+    }
+
+    /// `:/` is the top of the reader's own checkout. A file in another one needs its whole path.
+    func testAFileInAnotherCheckoutIsNamedInFull() throws {
+        let top = "/tmp/it's a \"repo\" $id"
+        let e = entry("a.swift"), hand = byHand("b.swift"), token = byHand("stack:db")
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.denied(e, top: top)), ["lock", "wait", top + "/a.swift"])
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.denied(token, top: top)), ["lock", "wait", "stack:db"])
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.refusedCommit([e], top: top)), ["lock", "wait", top + "/a.swift"])
+        XCTAssertEqual(try arguments("Wait for it", in: LockText.landing(landing, path: "a.swift", top: top)), ["lock", "wait", top + "/a.swift"])
+        let main = { (e: LockEntry) in e.resource == "c.swift" ? nil : "/main" }
+        for text in [LockText.deadlock([e, hand, byHand("c.swift"), token], with: "BlueLake", top: main),
+                     LockText.deadlock([e, hand, byHand("c.swift"), token], landing: landing, top: main)] {
+            XCTAssertTrue(text.contains(" /main/a.swift, /main/b.swift, c.swift, stack:db, which you hold"), text)
+            XCTAssertTrue(text.contains(#"(flightdeck lock release "/main/b.swift" ":/c.swift" "stack:db")"#), text)
+        }
+    }
+
     func testRefusedCommitListsAtMostTenThenTheRest() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let lines = LockText.refusedCommit(held).components(separatedBy: "\n")
