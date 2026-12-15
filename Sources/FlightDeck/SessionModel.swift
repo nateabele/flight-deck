@@ -63,6 +63,20 @@ struct Session: Identifiable, Equatable {
     /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
     /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
     var intake: UUID?
+    /// Whether the swarm opened this tab (`StoreSwarmSpawner`), set at birth and never changed.
+    /// Persisted via `SessionSnapshot.Entry.openedBySwarm`. Read `isSwarmWorker`, not this.
+    ///
+    /// On the tab, and not looked up in the swarm's records (`SwarmService.agentRecord`), because
+    /// the records cannot answer when it matters: an agent is recorded only after its tab has
+    /// launched, a restored tab is relaunched before the records are loaded, and a stopped swarm's
+    /// record is dropped when a new one replaces it, while its tabs stay open.
+    var openedBySwarm = false
+    /// Whether a swarm's agent works in this tab, so no person is there to answer it. The one test
+    /// for guided mode: the tab's `FD_GUIDE_ROLE` and the app's own gate must agree on it.
+    ///
+    /// The intake stamp covers a worker launched by a build from before the mark: only a swarm's
+    /// agents are ever stamped (`SessionStore.stampSessionIntakes`).
+    var isSwarmWorker: Bool { openedBySwarm || intake != nil }
 
     init(
         id: UUID = UUID(),

@@ -55,40 +55,59 @@ struct RouteShims {
     /// Returns nil, changing nothing, when the file does not parse. A config is invalid for a
     /// moment in the middle of most edits; dropping the shims then would make a routed command
     /// silently run locally, while keeping them lets `route-exec` report the parse error.
+    /// `extras` are linked even then: they do not come from the file, and a tab launched while
+    /// it is broken would otherwise lack them until the next good edit.
     @discardableResult
-    func rebuild(session: UUID, projectRoot: URL) -> [String]? {
+    func rebuild(session: UUID, projectRoot: URL, extras: [String: URL] = [:]) -> [String]? {
         let names: [String]
         do {
             let config = try DelegateConfigParser.load(projectRoot: projectRoot)?.config ?? DelegateConfig()
             names = RouteMatcher(config: config).commandNames
         } catch {
+            if !extras.isEmpty { try? link(extras, session: session, keepingOthers: true) }
             return nil
         }
         do {
-            try install(names, session: session)
+            try install(names, session: session, extras: extras)
         } catch {
             return nil
         }
         return names
     }
 
-    /// Makes the directory hold exactly one link per name, each pointing at `script`.
-    /// Everything in the directory is ours, so anything else is removed.
-    func install(_ names: [String], session: UUID) throws {
+    /// Makes the directory hold exactly one link per name, each pointing at `script`, and one per
+    /// extra (`fd-guide` in a guided tab), pointing at its own binary. Everything in the directory
+    /// is ours, so anything else is removed — which is why every caller must pass the extras each
+    /// time, not only at launch.
+    ///
+    /// An extra wins over a route of the same name: routing `fd-guide` away would leave a guided
+    /// tab's skills talking to a shim.
+    func install(_ names: [String], session: UUID, extras: [String: URL] = [:]) throws {
+        let routes = Dictionary(names.map { ($0, script) }) { first, _ in first }
+        try link(routes.merging(extras) { _, extra in extra }, session: session, keepingOthers: false)
+    }
+
+    /// Points each name in `links` at its target, leaving a link that is already right untouched.
+    private func link(_ links: [String: URL], session: UUID, keepingOthers: Bool) throws {
         let fm = FileManager.default
         let dir = directory(for: session)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let wanted = Set(names)
+        var missing = links
         for existing in try fm.contentsOfDirectory(atPath: dir.path) {
             let path = dir.appendingPathComponent(existing).path
-            if wanted.contains(existing), (try? fm.destinationOfSymbolicLink(atPath: path)) == script.path {
+            if let target = links[existing] {
+                if (try? fm.destinationOfSymbolicLink(atPath: path)) == target.path {
+                    missing[existing] = nil
+                    continue
+                }
+            } else if keepingOthers {
                 continue
             }
             try fm.removeItem(atPath: path)
         }
-        for name in names where !fm.fileExists(atPath: dir.appendingPathComponent(name).path) {
+        for (name, target) in missing {
             try fm.createSymbolicLink(
-                atPath: dir.appendingPathComponent(name).path, withDestinationPath: script.path)
+                atPath: dir.appendingPathComponent(name).path, withDestinationPath: target.path)
         }
     }
 

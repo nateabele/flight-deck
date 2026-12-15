@@ -1,0 +1,40 @@
+import Foundation
+
+/// What a tab in a guided project is launched with: the variables every guide hook and skill
+/// checks before it does anything, and the `fd-guide` command itself.
+///
+/// Pure, so "a developer tab gets nothing" is one assertion rather than a promise spread over the
+/// launch path. `SessionStore.launchEnvironment(for:adapter:orphaned:)` is the one caller.
+enum GuideLaunch {
+    static let guidedKey = "FD_GUIDED", explainKey = "FD_GUIDE_EXPLAIN", binKey = "FLIGHTDECK_GUIDE_BIN", roleKey = "FD_GUIDE_ROLE"
+
+    /// Empty for a project that is not guided, so a developer tab's environment is byte-identical to today's.
+    ///
+    /// `worker` is `Session.isSwarmWorker`. A worker keeps the rails and loses the gates: it has
+    /// nobody to answer it, and its `BLOCKED:` line is how the swarm hears that it needs something.
+    static func environment(guided: Bool, explainMore: Bool, worker: Bool, guideBinary: URL?) -> [String: String] {
+        guard guided else { return [:] }
+        var environment = [
+            guidedKey: "1",
+            explainKey: explainMore ? "more" : "normal",
+            roleKey: worker ? "worker" : "guide",
+        ]
+        if let guideBinary { environment[binKey] = guideBinary.path }
+        return environment
+    }
+
+    /// The commands to link into the tab's shim directory (`RouteShims.install`). The skills run a
+    /// bare `fd-guide`, and nothing else puts `Contents/MacOS` on a tab's `PATH`.
+    static func tools(guided: Bool, guideBinary: URL?) -> [String: URL] {
+        guard guided, let guideBinary else { return [:] }
+        return ["fd-guide": guideBinary]
+    }
+
+    /// `Contents/MacOS/fd-guide`, beside the CLI. Nil unless it can run, so a bundle built without
+    /// it names no binary instead of one every hook would fail to start.
+    static func bundledBinary(bundle: Bundle = .main) -> URL? {
+        guard let url = bundle.url(forAuxiliaryExecutable: "fd-guide"),
+              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        return url
+    }
+}

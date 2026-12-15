@@ -579,6 +579,13 @@ shim directory ended 40th of 43 entries, under zsh 18th), so the shell re-prepen
 user's own files first, bash through `PROMPT_COMMAND`, each also on every prompt. Tested with real
 login shells; **unverified live** in a real tab.
 
+A guided tab's directory also holds `fd-guide`, linked straight to `Contents/MacOS/fd-guide`, and its
+environment carries `FD_GUIDED`, `FD_GUIDE_EXPLAIN`, `FD_GUIDE_ROLE` and `FLIGHTDECK_GUIDE_BIN`
+(`GuideLaunch`). A rebuild removes every link it is not told about, so `DelegationBootstrap` keeps each
+tab's extra tools and passes them again on every `.flightdeck/` change. `FD_GUIDE_ROLE` is `worker` when
+`Session.isSwarmWorker` is true: the tab was opened by the swarm's spawner (`openedBySwarm`, saved in
+`sessions.json`), or it has an intake stamp. A tab in a project that is not guided gets none of this.
+
 **Agents learn it from a skill** (spec §9). Claude gets `Resources/ClaudePlugin/skills/delegate/`
 through the plugin it is already launched with (`/flight-deck:delegate`); codex gets the same file
 copied to `$CODEX_HOME/skills/flightdeck-delegate/` (`CodexDelegateSkill`, which leaves a copy the

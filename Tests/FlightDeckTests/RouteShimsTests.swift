@@ -112,6 +112,39 @@ final class RouteShimsTests: XCTestCase {
         XCTAssertEqual(try installed(shims.directory(for: session)), [:])
     }
 
+    func testInstallKeepsExtraLinksAndStillPrunesStrangers() throws {
+        let session = UUID()
+        let shims = shims()
+        let dir = shims.directory(for: session)
+        let guide = URL(fileURLWithPath: "/Fake.app/Contents/MacOS/fd-guide")
+        try shims.install(["make"], session: session, extras: ["fd-guide": guide])
+        try Data().write(to: dir.appendingPathComponent("stranger"))
+
+        try shims.install(["cargo"], session: session, extras: ["fd-guide": guide])
+        XCTAssertEqual(try installed(dir), ["cargo": Self.script.path, "fd-guide": guide.path])
+
+        // The app moved: the link follows it, and a tab no longer given the tool loses it.
+        let moved = URL(fileURLWithPath: "/Moved.app/Contents/MacOS/fd-guide")
+        try shims.install(["cargo"], session: session, extras: ["fd-guide": moved])
+        XCTAssertEqual(try installed(dir), ["cargo": Self.script.path, "fd-guide": moved.path])
+        try shims.install(["cargo"], session: session)
+        XCTAssertEqual(try installed(dir), ["cargo": Self.script.path])
+    }
+
+    /// The tool has nothing to do with `delegate.toml`, so a file broken at launch must not take it
+    /// off the tab's `PATH`; the routes still stay exactly as they were.
+    func testAnUnparseableConfigStillLinksTheExtras() throws {
+        let session = UUID()
+        let shims = shims()
+        let root = try project(Self.twoRoutes)
+        shims.rebuild(session: session, projectRoot: root)
+        _ = try project("[[route]\nmatch = ")
+        let guide = URL(fileURLWithPath: "/Fake.app/Contents/MacOS/fd-guide")
+        XCTAssertNil(shims.rebuild(session: session, projectRoot: root, extras: ["fd-guide": guide]))
+        XCTAssertEqual(try installed(shims.directory(for: session)),
+                       ["make": Self.script.path, "xcodebuild": Self.script.path, "fd-guide": guide.path])
+    }
+
     func testRemoveDeletesTheSessionsDirectoryOnly() throws {
         let shims = shims()
         let (a, b) = (UUID(), UUID())

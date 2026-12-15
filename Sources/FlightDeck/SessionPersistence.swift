@@ -75,6 +75,9 @@ struct SessionSnapshot: Codable, Equatable {
         /// Mirrors `Session.intake`. Absent for a tab no intake's swarm ran, and optional for the
         /// same reason as the fields above.
         var intake: UUID?
+        /// Mirrors `Session.openedBySwarm`. Absent rather than false for every other tab, and
+        /// optional for the same reason as the fields above.
+        var openedBySwarm: Bool?
 
         init(
             id: UUID,
@@ -92,7 +95,8 @@ struct SessionSnapshot: Codable, Equatable {
             flywheelAgentName: String? = nil,
             cloudSessionID: String? = nil,
             launchOverrides: LaunchOverrides? = nil,
-            intake: UUID? = nil
+            intake: UUID? = nil,
+            openedBySwarm: Bool? = nil
         ) {
             self.id = id
             self.title = title
@@ -110,6 +114,7 @@ struct SessionSnapshot: Codable, Equatable {
             self.cloudSessionID = cloudSessionID
             self.launchOverrides = launchOverrides
             self.intake = intake
+            self.openedBySwarm = openedBySwarm
         }
     }
 

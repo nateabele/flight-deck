@@ -1,3 +1,4 @@
+import IntakeKit
 import XCTest
 @testable import FlightDeck
 
@@ -344,6 +345,33 @@ final class FlywheelSpawnTests: XCTestCase {
         // — the same argv shape `FlywheelCoordinatorTests` pins.
         XCTAssertEqual(fake.argv.first?[safeFlywheelIndex: 6], "codex-cli",
                        "codex boots under its own `--program`, not claude's")
+    }
+
+    /// The mark guided mode tells a worker by (`Session.isSwarmWorker`), through the real spawner
+    /// and both creation branches. Only the spawner's tabs get it: a person's tab in the same
+    /// Agent Mail project has an identity too, and must stay gated.
+    func testOnlyATabTheSwarmOpensIsMarkedAsAWorker() async throws {
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let store = makeStore(preferences: preferences,
+                              coordinator: FlywheelCoordinator(runner: FakeRunner(stdout: Self.blueFalconJSON)))
+        let accountID = preferences.account(for: .codex, project: url.path)?.id
+        store.overrideAdapter(
+            CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
+            for: .codex, account: accountID
+        )
+        let spawner = StoreSwarmSpawner.live(store: store)
+
+        for agent in [AgentID.claude, .codex] {
+            let block = ExecutionBlock(kind: "tests", agent: agent, model: "m", knobs: [:], pool: "p",
+                                       source: AssignmentSource(by: .rule, reason: "r", at: Date()))
+            let ref = try await spawner.createAgent(task: TaskRef(id: "fx-a", project: url), block: block, lease: nil).get()
+            XCTAssertEqual(store.session(for: ref.id)?.isSwarmWorker, true, "\(agent)")
+
+            let byHand = try await store.createSession(agent: agent, in: url.path).get()
+            XCTAssertEqual(store.session(for: byHand)?.isSwarmWorker, false, "\(agent)")
+        }
     }
 
     /// The codex-branch counterpart of `testABootFailureRefusesTheTabAndLeavesNoOrphanedSession`.

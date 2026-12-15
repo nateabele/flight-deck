@@ -108,7 +108,9 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             create: { [weak store] agent, dir, account, overrides in
                 guard let store else { return .failure(.agentFailed(agent: agent.displayName, why: "the app is shutting down")) }
                 // `selecting: false`: a swarm spawn must never move the desk's selection.
-                return await store.createSession(agent: agent, in: dir, account: account, selecting: false, overrides: overrides)
+                // Marked here because the mark has to be on the tab before it launches; see `Session.openedBySwarm`.
+                return await store.createSession(agent: agent, in: dir, account: account, selecting: false,
+                                                 overrides: overrides, openedBySwarm: true)
             },
             exists: { [weak store] in store?.sessionExists($0) ?? false },
             // A tab the hand-off spawn opened and then could not use. Not offered to ⌘⇧T: it

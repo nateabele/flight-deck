@@ -2790,6 +2790,9 @@ final class SessionStore: ObservableObject {
     /// exactly as before. Read at launch time, so it must be set before `restore()` — the
     /// convenience initializer takes it for that reason.
     var delegationHooks: DelegationSessionHooks?
+    /// Test seam: the `fd-guide` a guided tab is given. Under `xctest` the main bundle is not the
+    /// app. Asked at each launch, so a tab opened after an app update gets that build's own.
+    var guideBinary: () -> URL? = { GuideLaunch.bundledBinary() }
     /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
     var infraHooks: InfraSessionHooks?
 
@@ -3774,6 +3777,13 @@ final class SessionStore: ObservableObject {
             for (key, value) in ControlEnvironment.variables(
                 for: session.id, socket: controlSocket, secret: controlSecret) { environment[key] = value }
         }
+        // After the Shell pane for the same reason: a role typed there must not switch off the
+        // gates of a guided tab. Adds nothing to a tab whose project is not guided.
+        let guided = preferences?.isGuided(project: session.workingDirectory) ?? false
+        let guideBinary = guided ? self.guideBinary() : nil
+        for (key, value) in GuideLaunch.environment(
+            guided: guided, explainMore: preferences?.explainsMore(project: session.workingDirectory) ?? false,
+            worker: session.isSwarmWorker, guideBinary: guideBinary) { environment[key] = value }
         // After the Shell pane, so the shim directory goes in front of whatever `PATH` the
         // user configured there rather than being replaced by it. This also (re)builds the
         // tab's shim directory, the one side effect this function has: every surface a tab
@@ -3782,7 +3792,8 @@ final class SessionStore: ObservableObject {
         if let delegationHooks {
             environment = delegationHooks.launchEnvironment(
                 environment, session: session.id,
-                projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))
+                projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true),
+                extraTools: GuideLaunch.tools(guided: guided, guideBinary: guideBinary))
         }
         return environment
     }
@@ -4349,7 +4360,8 @@ final class SessionStore: ObservableObject {
         in url: URL, at index: Int? = nil, account explicit: UUID? = nil,
         waking: DisplayWakePolicy = .wakeIfNeeded, selecting: Bool = true,
         flywheelIdentity: FlywheelIdentity? = nil, overrides: LaunchOverrides? = nil,
-        agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil
+        agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil,
+        openedBySwarm: Bool = false
     ) -> Session {
         guard ensureTerminalCreatable(waking) else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: true))
@@ -4387,6 +4399,7 @@ final class SessionStore: ObservableObject {
             agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity
         )
         session.launchOverrides = Self.kept(overrides)
+        session.openedBySwarm = openedBySwarm
         let adapter = adapter(for: instance(for: session))
         // `createSession` has already refused an override this agent cannot apply, so a failure
         // here is unreachable from it; the plain preferences are the right answer for any other
@@ -4428,7 +4441,8 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func createSession(
         agent: AgentID, in directory: String, at index: Int? = nil, account explicit: UUID? = nil,
-        selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil
+        selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil,
+        openedBySwarm: Bool = false
     ) async -> Result<UUID, AgentLaunchError> {
         // Before anything else, covering both branches below: the codex branch calls
         // `addSession` directly rather than routing through `newSession(in:)`, so it does not
@@ -4502,7 +4516,7 @@ final class SessionStore: ObservableObject {
             let created = newSession(
                 in: url, at: index, account: explicit, selecting: selecting,
                 flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution,
-                transcriptDirectory: transcriptDirectory
+                transcriptDirectory: transcriptDirectory, openedBySwarm: openedBySwarm
             )
             // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
             // already told the user. Its unfiled draft is not a tab, so this is not a success.
@@ -4600,6 +4614,7 @@ final class SessionStore: ObservableObject {
             flywheelIdentity: fwIdentity
         )
         session.launchOverrides = Self.kept(overrides)
+        session.openedBySwarm = openedBySwarm
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
@@ -5720,6 +5735,7 @@ final class SessionStore: ObservableObject {
             )
             session.launchOverrides = entry.launchOverrides
             session.intake = entry.intake
+            session.openedBySwarm = entry.openedBySwarm ?? false
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6459,7 +6475,9 @@ final class SessionStore: ObservableObject {
                     flywheelAgentName: $0.flywheelIdentity?.agentName,
                     cloudSessionID: $0.cloudSessionID?.rawValue,
                     launchOverrides: $0.launchOverrides,
-                    intake: $0.intake
+                    intake: $0.intake,
+                    // `nil` rather than `false` so the common case adds no noise.
+                    openedBySwarm: $0.openedBySwarm ? true : nil
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
