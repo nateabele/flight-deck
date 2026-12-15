@@ -24,6 +24,11 @@ final class BriefTests: XCTestCase {
         XCTAssertTrue(Brief.state(in: GuideProject(root: root)).isConfirmed)
         XCTAssertEqual(c.via, "card")
     }
+    func testConfirmingWithAFractionalSecondDateReadsBackEqual() throws {
+        try write("# Direction\n")
+        let c = try Brief.confirm(in: GuideProject(root: root), via: "card", now: Date(timeIntervalSince1970: 1_700_000_000.789))
+        XCTAssertEqual(Brief.state(in: GuideProject(root: root)), .confirmed(c))
+    }
     func testEditingAConfirmedBriefMakesItStale() throws {
         try write("# Direction\n"); let c = try Brief.confirm(in: GuideProject(root: root), via: "card", now: Date(timeIntervalSince1970: 0))
         try write("# Direction\n ")   // whitespace-only edit still counts

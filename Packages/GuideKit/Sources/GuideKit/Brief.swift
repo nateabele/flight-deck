@@ -59,7 +59,10 @@ public enum Brief {
     @discardableResult
     public static func confirm(in project: GuideProject, via: String, now: Date) throws -> BriefConfirmation {
         guard let data = try? Data(contentsOf: project.briefURL) else { throw BriefError.noBrief }
-        let confirmation = BriefConfirmation(digest: digest(of: data), confirmedAt: now, via: via)
+        // The file stores whole seconds (ISO-8601), so truncate here: otherwise the value returned
+        // differs from the one `state` reads back for any real Date().
+        let whole = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        let confirmation = BriefConfirmation(digest: digest(of: data), confirmedAt: whole, via: via)
         try encoder.encode(confirmation).write(to: project.confirmationURL, options: .atomic)
         return confirmation
     }
