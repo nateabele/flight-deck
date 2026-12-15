@@ -5,9 +5,100 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
-## Guide hooks that could not be installed in the agent (2026-12-15)
+## Guided mode foundation (2026-12-15)
 
-Flight Deck's own gate covers these tabs (Task 14 of the guided-mode plan adds it). Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
+What Plan 1 ([plan](superpowers/plans/2026-12-14-guided-mode-foundation.md),
+[ARCHITECTURE.md](ARCHITECTURE.md) "Guided mode") left open, from its task reports. The two sections
+below it belong to it: the hooks that could not be installed, and what is left for OpenCode.
+
+**Not built yet**
+
+- **The follow-up line is not dimmed.** The spec (§6) shows Flight Deck's redirect as a dimmed system
+  line. The timeline and the phone show it as the person's own message. `GuideGate.followUpPrefix`
+  (`Flight Deck guide: `) is the marker a renderer can key on; `StoreGuideGateSeams` already reads it.
+- **`raisedNeedThisTurn` is always false until `flightdeck need` (Plan 2).** A turn that ends "go to X and
+  click Y" is blocked even when the same turn raised a Need for that step, by the stop hook and by the
+  gate alike.
+- **The rails are a short list.** `CommandPolicy` is applied only to the dialogs `GuideGate` answers
+  (grok, agy, OpenCode). No claude or codex command passes through it: their own `auto` classifier and
+  reviewer are the rails there, workers included. The deny list is deliberately small, and `eval`,
+  `$(…)`, backticks and variable indirection are not analysed for it; the approval side no longer
+  depends on that, since it approves only plain commands (see ARCHITECTURE.md). Plan 6 grows it.
+
+**Not proven**
+
+- **Nothing was driven against a live agent's dialog.** The gate's answers were tested on fixtures, on
+  grok's scripted records (`Fixtures/Grok/tool-calls.captured.jsonl`) and on OpenCode 1.18.34's binary;
+  agy's keys that no capture shows are from its binary. If a real call carries another key, that
+  dialog goes to the person, which is the safe direction but looks like the gate stopped working.
+- **agy has never run a turn under guided mode.** Google refuses this Mac's account (details below), so
+  its hooks, its `SessionStart` on a resumed session and its dialogs are unproven. agy's `ask_question`
+  and `ask_permission` are left to the person, because no capture shows those dialogs and an allow
+  would choose the first row, so an agy question dialog is not redirected; its turn endings are. agy
+  also reports no interrupt, so an Esc after a finished-looking reply with no tool row after it can
+  still be gated.
+- **codex, through a model:** whether its own shell tool sees the variables that `thread/shellCommand`
+  did, whether its reviewer approves what a guided project needs, whether a `--remote` TUI keeps
+  `auto_review`, and whether it obeys a guide skill's "stop unless guided" step. Not tried with a real
+  model. claude's probe was run with a scripted endpoint in its own screen, not with a real model.
+
+**Limits worth knowing**
+
+- **Threads begun inside a codex or OpenCode TUI get nothing.** `/new` there makes a thread or session
+  that Flight Deck did not create, and only the app's own creation path sends the orientation, the
+  variables and, for codex, the hooks. The same goes for a thread that already existed when its project
+  became guided (the normal orientation has that rule too), and for a codex tab moved into a guided
+  project, which gets its skills only at the next create, restore or account move.
+- **codex's variables can be dropped by the user's own config.** A `shell_environment_policy.include_only`
+  that does not list `FD_GUIDED`, `FD_GUIDE_EXPLAIN`, `FD_GUIDE_ROLE` and `FLIGHTDECK_GUIDE_BIN` removes
+  them on the shared daemon, and `guide-start` then stops at its first step. An approval, sandbox or
+  reviewer set only in the user's `config.toml` is overridden in a guided project. A thread already
+  loaded in the daemon keeps the config it was loaded with, so its hooks arrive at its next load.
+- **A running tab does not follow the switch.** Its environment is fixed when its shell starts, so
+  turning guided mode on or off reaches it only at the next shell start. On a reattach the shim
+  directory follows the current setting, so a shell that started guided in a project since switched
+  to developer loses its bare `fd-guide`; its hooks keep `FLIGHTDECK_GUIDE_BIN`.
+- **A restored grok or agy tab races the copy.** A restore launches at once, while the skills (and
+  grok's hook file) are still being written, so the first restore after a project becomes guided can
+  miss them until the next start. grok's `hooks/flightdeck-guide.json` also shows in `/hooks` in every
+  grok on the account once a guided tab has run there; `fd-guide-hook` does nothing outside a guided tab.
+- **A worker stays a worker.** The mark is set at birth, so a worker a person takes over is never gated,
+  and a worker's conversation resumed from search opens as a person's tab and is.
+- **The phone's "needs you" banner can show for a dialog the gate answers.** It is worked out on the
+  phone from the fleet's `waiting` state, not from the notification the Mac holds back for 1.5 to 7.5
+  seconds, so the gate cannot hold it. The Mac's own notification is held, and posted if the dialog is
+  still there.
+- **A queued redirect that expires is not replaced.** If a follow-up waits out its 15 minutes in the
+  queue (behind a draft, say), the next turn is let off once. A worktree outside the project whose
+  checkout has no `.guide/` uses the project's brief. A claude wake that carries no origin mark counts
+  as the person's message.
+- **A tool that gains a key goes to the person.** An agent update that adds a key to a tool the gate
+  approves sends that tool's dialogs to the person until its `KnownTool` row is updated.
+- **OpenCode stalls, unexplained.** A private `opencode` 1.18.34 server stopped answering for 30 to 83
+  seconds in some probe runs, with and without the guide command. The cause is not known.
+- **`full` probe baseline.** `scripts/adapterprobe/baseline.json` has no cells for the two new hook rows,
+  so a full-tier run reports them as new until the next reviewed `--update-baseline`.
+
+**Small things the reviews deferred**
+
+- `DecisionLog.append` reads, then writes: two processes appending at once can drop an entry (`O_APPEND`
+  or a lock). `TurnJudge` does not strip an unterminated code fence, and no test pins its check order.
+- `HookRunner` locates the project twice and walks the filesystem before it checks the tab is guided,
+  which every hook start pays for; `fd-guide --project` is parsed and ignored for `hook`; and
+  `request-confirm` relays a signal death as an exit status.
+- `GuideMode` decodes strictly, so a future case that reached this build would reset every preference;
+  decode it tolerantly when a case is added. The Projects picker does not explain "guided", and neither
+  picker has been looked at on screen.
+- A user whose `sessions.json` is empty or corrupt sees the first-run sheet once, and clears itself.
+  The sheet's binding is untested, and `FirstRun.suppressedUnderTest` is an XCTest check in
+  production code.
+- `SessionStore.options(for:project:)` materializes the guide pack on every call of a guided tab.
+- `scripts/adapterprobe/capabilities.py`'s docstring does not name the hook rows as an exception to its
+  own rule.
+
+### Guide hooks that could not be installed in the agent (2026-12-15)
+
+Flight Deck's own gate (`GuideGate`) covers these tabs, with the limits above. Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
 which spends one model turn.
 
 - **agy: neither the before-tool nor the end-of-turn hook is proven.** On 1.5.31 Google refuses this Mac's
@@ -41,7 +132,7 @@ which spends one model turn.
 - **codex below 0.163.0 gets no guide hooks.** They go on the shared daemon's threads, like the
   `/switch-account` hook, and an older codex has no shared daemon.
 
-## Guided OpenCode tabs: what is left (2026-12-15)
+### Guided OpenCode tabs: what is left (2026-12-15)
 
 - **A server that is already running never gets the guide skills.** They are put in `skills.paths` only
   when the server is spawned with a guided tab on the account. If the first guided project comes later,
@@ -57,12 +148,12 @@ which spends one model turn.
 - **Compaction can summarise the orientation away.** It is an ordinary message in the session's history,
   sent once. When OpenCode compacts a long session, the rules and the full command survive only as far
   as the summary keeps them, and nothing sends them again.
-- **A session begun inside the OpenCode TUI gets no orientation.** `/new` there makes a session that
-  Flight Deck did not create, and only `OpenCodeAdapter.prepare` sends the message.
-- **`fd-guide brief request-confirm` fails in an OpenCode session.** It needs `FLIGHTDECK_CLI`, which is
-  a tab variable, and the server does not have it. `guide-start` ends with that command for every agent
-  but claude, so the confirm card cannot be raised from there. `brief status` and `decide` do not need it.
+- **`fd-guide brief request-confirm` needs `FLIGHTDECK_CLI`, a tab variable the server does not have.**
+  Until the fallback to the `flightdeck` beside `fd-guide` (the confirm card's task) is in a build, it
+  exits 1 in an OpenCode or shared-codex session, and `guide-start` ends with it for every agent but
+  claude. `brief status` and `decide` never needed it. Check it in an OpenCode session once built.
 - **Not tried with a real model:** whether OpenCode writes the full command when a skill says `fd-guide`.
+  Threads begun in the OpenCode TUI are in the list above.
 
 ## Lost phone message to a detached tab: what is left (2026-12-12)
 

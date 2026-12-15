@@ -1,6 +1,6 @@
 # Guide: Flight Deck for semi-technical builders
 
-Status: approved 2026-12-14. Builder check done; its open questions were answered by the
+Status: approved 2026-12-14; Plan 1 built. Builder check done; its open questions were answered by the
 maintainer (decisions 6–9) or settled as designer's calls.
 
 ## Why
@@ -44,13 +44,13 @@ recurring costs. Those interruptions are batched in the Needs queue, never asked
    Both are batched in the Needs queue.
 6. **GitHub Pro through a `spend` Need.** Guided repos are private. Branch protection on a private
    repo needs GitHub Pro (about 4 USD a month), so bootstrap raises it as one `spend` Need. Until the
-   person approves it, enforcement is local only: the rails hooks and `guide:ship`'s merge gate (§8).
+   person approves it, enforcement is local only: the rails hooks and `guide-ship`'s merge gate (§8).
 7. **Free while building, paid at launch.** The person builds and previews on free tiers. A "go live
    for real users" milestone raises the paid upgrades that a real product needs, as one batched
    `spend` Need. Examples are Vercel Pro, because Hobby is for non-commercial use, and Supabase Pro,
    because free projects pause after about a week idle.
 8. **The target is the Claude Max plan, for `/chrome`.** The sign-up helper needs `/chrome`, so it
-   needs a claude account. `guide:setup` checks that account's plan, and raises a `spend` Need to
+   needs a claude account. `guide-setup` checks that account's plan, and raises a `spend` Need to
    upgrade when the plan is lower. For every other agent, setup only checks that the account works.
 9. **Metered costs get one budget ceiling.** One `spend` Need approves a monthly ceiling per project,
    wired to `BudgetSettings`. This covers cloud infra hours and APIs billed by usage. Runs inside the
@@ -158,7 +158,8 @@ recurring costs. Those interruptions are batched in the Needs queue, never asked
   - "A little" also turns guided mode on, and sets `guide.explain = more`, which tells the skills to
     explain what they did in more depth.
 
-  The form appears once, and Settings → General can change the answer later.
+  The form appears once, and Settings → General can change the answer later. *(As built, 2026-12-15:
+  Settings → Agents, and a per-project "Guided" picker in Settings → Projects.)*
 - **What guided mode turns on.**
   1. **A guide pack, delivered to every agent.** `Resources/GuidePlugin/` holds:
      - the guide skills (§2)
@@ -179,17 +180,36 @@ recurring costs. Those interruptions are batched in the Needs queue, never asked
      sidecar, a folder the user edited left alone). It is kept apart from `ClaudePlugin/skills/`, so
      developer tabs never load it. `CodexBundledSkillTests` gets an explicit exclusion that names it.
      *(Designer's call.)*
+
+     *As built, 2026-12-15.* There is no `guideInstaller` capability: `GuideLaunch` and `SessionStore`
+     deliver the pack per agent, as ARCHITECTURE.md "Guided mode" tables. OpenCode gets `skills.paths`
+     and a message that starts no turn, not an `instructions` entry or a plugin. Hooks exist for
+     claude, codex and grok only; Flight Deck's own gate covers the rest.
   2. **A permission profile per agent.** A permission dialog is a prompt, so every agent runs a
      guided permission profile, a new `AgentAdapter` field. It is the agent's own mode for running
      without dialogs inside the project:
      - claude: `--permission-mode auto`, which keeps claude's own classifier under the rails
-     - codex: an approval policy of never, with the workspace sandbox
+     - codex: an approval policy of `on-request` with `approvals_reviewer = auto_review` (codex
+       0.147.0 and newer), and no sandbox of ours. `never` cannot escalate, so `npm install`, `git
+       push`, `gh` and the `flightdeck` CLI would fail instead of being reviewed, and an explicit
+       sandbox makes Flight Deck drop the control-socket grant. `auto_review` is codex's own
+       reviewer, the counterpart of claude's `auto` classifier.
      - the others: whatever their adapter measures as the equivalent
 
      A dialog that still appears is answered by `promptResponder` and `dialogDriver` under the
      guide's policy: allow work inside the project and the vault verbs, and deny anything the rails
      forbid, with the reason. `scripts/test-adapters.sh` gains a probe per agent that the profile
      leaves no dialog unanswered.
+
+     *As built, 2026-12-15 (R16, R17, R22).* Flight Deck answers only the dialogs of grok, agy and
+     OpenCode, which have no mode that runs without dialogs. A dialog from claude's `auto` or
+     codex's `auto_review` is one the agent's own reviewer chose to put to a person, and approving it
+     here would overrule that reviewer, so it is the person's. The policy is not "allow all but what
+     the rails forbid". It denies what a deny rule matches, with the reason; it approves only a
+     recognised ordinary development call inside the project; and it leaves everything else to the
+     person, including a command it cannot read in full, because a deny list is blind to the part it
+     cannot see. The vault verbs wait for Plan 2. The per-agent "no dialog is left unanswered" probe
+     was not built; the hook rows of `scripts/adapterprobe/hookprobe.py` are the only per-agent probes.
   3. **The new-project default.** A guided project's "new session" opens a tab on the guide's
      `start` skill, with the project's agent: the first-run default, or whatever the project assigns.
   4. **Swarm workers.** Workers in a guided project may be any agent. They get the guide pack's rails
@@ -197,9 +217,9 @@ recurring costs. Those interruptions are batched in the Needs queue, never asked
      existing route: its `BLOCKED:` becomes a Need, and its slot goes to the next ready task.
 - **Where the project lives.** "New product" in guided mode creates the project folder under
   `~/Products/<name>` (the location can be changed in Settings) and registers it as a Flight Deck
-  project first. The `guide:start` tab then opens in that folder, and bootstrap creates the repo in
+  project first. The `guide-start` tab then opens in that folder, and bootstrap creates the repo in
   place. The conversation and the project are never in different folders. *(Designer's call.)*
-- **First-run setup.** After "No", the first tab runs `guide:setup`. It installs what the catalog
+- **First-run setup.** After "No", the first tab runs `guide-setup`. It installs what the catalog
   needs, using Homebrew:
   - git, gh, node, uv and br
   - the Chrome extension check
@@ -239,15 +259,15 @@ The skills live in `Resources/GuidePlugin/skills/`. Each one is invoked by the a
 
 | Skill | Does |
 |---|---|
-| `guide:start` | The intake conversation. It asks what the product is for and who uses it, in the person's words. It maps that to a catalog stack and writes the direction brief (§5). It is the only place open questions are allowed. |
-| `guide:setup` | Machine prerequisites (above). It is idempotent, and every other skill reruns it as a check. |
-| `guide:bootstrap` | Creates the repo from the stack's template, the GitHub remote, CI, branch protection, environments and the first deploy (§4). |
-| `guide:accounts` | The `/chrome` concierge. It signs up for each service the stack needs, picks plans, fetches keys into the vault and wires them up (§7). |
-| `guide:ship` | The everyday loop for any change: branch, build, test, rails review, PR, merge, deploy, verify, then a plain-language update (§8). It sends feature-sized work to Flight Control. |
-| `guide:rails` | Architecture and security checks: the per-change review, the weekly sweep, and the drift report (§9). |
-| `guide:explain` | Explains anything the person asks about: what a decision means, what broke, what something costs. It is read-only. |
+| `guide-start` | The intake conversation. It asks what the product is for and who uses it, in the person's words. It maps that to a catalog stack and writes the direction brief (§5). It is the only place open questions are allowed. |
+| `guide-setup` | Machine prerequisites (above). It is idempotent, and every other skill reruns it as a check. |
+| `guide-bootstrap` | Creates the repo from the stack's template, the GitHub remote, CI, branch protection, environments and the first deploy (§4). |
+| `guide-accounts` | The `/chrome` concierge. It signs up for each service the stack needs, picks plans, fetches keys into the vault and wires them up (§7). |
+| `guide-ship` | The everyday loop for any change: branch, build, test, rails review, PR, merge, deploy, verify, then a plain-language update (§8). It sends feature-sized work to Flight Control. |
+| `guide-rails` | Architecture and security checks: the per-change review, the weekly sweep, and the drift report (§9). |
+| `guide-explain` | Explains anything the person asks about: what a decision means, what broke, what something costs. It is read-only. |
 
-`guide:start` decides when a stack fits. When no catalog entry fits, it says so plainly in the brief
+`guide-start` decides when a stack fits. When no catalog entry fits, it says so plainly in the brief
 and offers the closest stack, or none. It never improvises an uncatalogued stack in guided mode.
 
 ### 2a. The tools
@@ -279,18 +299,18 @@ calls its tools rather than writing the steps out as shell commands for the mode
 
 | Tool | Paired skill | Does |
 |---|---|---|
-| `fd-guide doctor [--fix]` | `guide:setup` | Checks the prerequisites (git, gh, node, uv, br, Chrome and its extension, claude login and plan). `--fix` installs Homebrew first by the route order in §1 when it is missing, then installs through it, and reports each step that needs a person (the macOS password, the Installer click-through, the pasted Terminal command, the Command Line Tools dialog, the extension install) as a `handoff` item for the skill to raise as a Need. |
-| `fd-guide catalog ls\|show STACK\|validate` | `guide:start`, `guide:bootstrap` | Reads `Resources/Guide/catalog`. `show` prints a stack's services, its secrets with where each goes, its cost model and its when-to-pick rules. `validate` is also the catalog's test entry. |
-| `fd-guide new STACK DIR --name N` | `guide:bootstrap` | Renders `template/` into `DIR`, with substitutions, `git init` and `br init`. |
-| `fd-guide bootstrap DIR [--step S]` | `guide:bootstrap` | Runs the steps in §4 in order: `gh repo create`, branch protection through `gh api` once Pro is met, environments, the first deploy. It records each step's state in `.guide/bootstrap.json`, so a rerun resumes at the first step not done. |
-| `fd-guide check [--ci]` | `guide:ship`, `guide:rails` | Runs the stack's `checks.toml`: gitleaks, osv-scanner, semgrep, boundary lint, and the stack's own checks such as RLS coverage. It returns structured findings. CI runs the same command with `--ci`, so a local pass and a CI pass mean the same thing. The checkers are fetched and pinned by SHA-256, the way `ToolResolver`/`ToolPins` pin tofu. |
-| `fd-guide probe key SERVICE NAME` · `probe deploy` · `rollback` | `guide:accounts`, `guide:ship` | Runs a key's verification probe from `service.toml` (the value goes in through the vault, never on argv). Runs the stack's health probe after a deploy, and rolls back to the previous build. |
-| `fd-guide decide --what … --why … --undo …` | every skill | Appends one entry to `.guide/decisions.md` in a fixed format that `guide:explain` and the sweep parse. |
-| `fd-guide brief show\|status` | the gate, `guide:start` | Reports whether `.guide/direction.md` is confirmed, and prints it. |
+| `fd-guide doctor [--fix]` | `guide-setup` | Checks the prerequisites (git, gh, node, uv, br, Chrome and its extension, claude login and plan). `--fix` installs Homebrew first by the route order in §1 when it is missing, then installs through it, and reports each step that needs a person (the macOS password, the Installer click-through, the pasted Terminal command, the Command Line Tools dialog, the extension install) as a `handoff` item for the skill to raise as a Need. |
+| `fd-guide catalog ls\|show STACK\|validate` | `guide-start`, `guide-bootstrap` | Reads `Resources/Guide/catalog`. `show` prints a stack's services, its secrets with where each goes, its cost model and its when-to-pick rules. `validate` is also the catalog's test entry. |
+| `fd-guide new STACK DIR --name N` | `guide-bootstrap` | Renders `template/` into `DIR`, with substitutions, `git init` and `br init`. |
+| `fd-guide bootstrap DIR [--step S]` | `guide-bootstrap` | Runs the steps in §4 in order: `gh repo create`, branch protection through `gh api` once Pro is met, environments, the first deploy. It records each step's state in `.guide/bootstrap.json`, so a rerun resumes at the first step not done. |
+| `fd-guide check [--ci]` | `guide-ship`, `guide-rails` | Runs the stack's `checks.toml`: gitleaks, osv-scanner, semgrep, boundary lint, and the stack's own checks such as RLS coverage. It returns structured findings. CI runs the same command with `--ci`, so a local pass and a CI pass mean the same thing. The checkers are fetched and pinned by SHA-256, the way `ToolResolver`/`ToolPins` pin tofu. |
+| `fd-guide probe key SERVICE NAME` · `probe deploy` · `rollback` | `guide-accounts`, `guide-ship` | Runs a key's verification probe from `service.toml` (the value goes in through the vault, never on argv). Runs the stack's health probe after a deploy, and rolls back to the previous build. |
+| `fd-guide decide --what … --why … --undo …` | every skill | Appends one entry to `.guide/decisions.md` in a fixed format that `guide-explain` and the sweep parse. |
+| `fd-guide brief show\|status` | the gate, `guide-start` | Reports whether `.guide/direction.md` is confirmed, and prints it. |
 | `fd-guide hook ask-gate\|stop-gate\|rails` | every agent's hooks | The question gate, the end-of-turn gate ported from `stop-gate.py` into Swift (§6), and the rails deny list (§9). It is one implementation, with a reader and writer for each agent's hook payload. |
 | `fd-guide gate judge` | Flight Deck's own gate | Reads a turn's final message, and reports whether it ends on a question, an offer or a step handed back. This is the same rule as `stop-gate`. Flight Deck's own gate calls it (§6). |
 | `git` shim | every agent | A per-tab `PATH` shim, built like the route shims (`DelegationBootstrap`, `Resources/RouteShim/`). In a guided project it refuses skipped hooks, force-pushes, and direct pushes to `main`, then runs the real `git`. |
-| `flightdeck secret …` | `guide:accounts`, templates | The vault (§10). |
+| `flightdeck secret …` | `guide-accounts`, templates | The vault (§10). |
 | `flightdeck need …` | every skill | Raises and lists Needs from a normal tab (§6). |
 
 The skills themselves stay short. Each one says when to call which tool, how to read the tool's JSON,
@@ -301,7 +321,7 @@ and what to tell the person.
 The catalog is bundled at `Resources/Guide/catalog/<stack>/`, as a folder reference like
 `Resources/Infra/presets/`. Each entry holds:
 
-- `stack.toml`: its name, a one-line pitch and when-to-pick rules for `guide:start`, the services it
+- `stack.toml`: its name, a one-line pitch and when-to-pick rules for `guide-start`, the services it
   needs (with references to `Resources/Guide/services/<service>/`), the secrets it needs by name and
   where each goes, its CI workflow, its deploy targets and its cost model (free-tier limits, then the
   first paid step).
@@ -328,7 +348,7 @@ selectors, because dashboards change their UI. Each flow records the date it was
 
 ### 4. Bootstrap
 
-Bootstrap runs `guide:bootstrap` once the brief is confirmed. The agent does all of it:
+Bootstrap runs `guide-bootstrap` once the brief is confirmed. The agent does all of it:
 
 1. Create the local repo from `template/` and run `br init`. The Needs and Flight Control features need
    beads.
@@ -338,7 +358,7 @@ Bootstrap runs `guide:bootstrap` once the brief is confirmed. The agent does all
    branch protection on `main`: PR required, CI checks required, no force push, linear history. No
    human review is required, because the rails review is the reviewer (§9). Until then, enforcement
    is local only: the rails hooks deny direct pushes to `main` and merges past a failing check, and
-   `guide:ship` merges only after every required check is green. The weekly sweep reports once on
+   `guide-ship` merges only after every required check is green. The weekly sweep reports once on
    which kind of enforcement is in force. *(Designer's call: how it behaves before approval.)*
 4. Set up environments: preview, one per PR where the host supports it (Vercel, Cloudflare Pages, EAS
    channels), and production on merge to `main`.
@@ -363,9 +383,9 @@ Bootstrap runs `guide:bootstrap` once the brief is confirmed. The agent does all
   `fd-guide brief show`. That confirmation is the "confirmed direction" the gate keys on.
 - **The decision log.** `.guide/decisions.md` is committed and append-only. Every choice the agent
   makes instead of asking goes here: what it chose, the alternatives in a line, why, and how to change
-  it ("say: use Postgres arrays instead"). `guide:explain` reads it.
+  it ("say: use Postgres arrays instead"). `guide-explain` reads it.
 - **Changing direction.** When the person asks for something outside the brief, such as a new
-  platform, payments, or a different audience, `guide:start` amends the brief, and the person confirms
+  platform, payments, or a different audience, `guide-start` amends the brief, and the person confirms
   the amendment the same way. Inside the brief, the agent never asks.
 
 ### 6. The ask-gate (never prompt for what an agent can do)
@@ -375,7 +395,7 @@ There are three sources of interruption. All three are gated once `.guide/direct
 1. **Questions the agent asks.** The gate has two layers, so every agent is covered.
    - **Native hooks, where the agent has them.** A hook before the tool runs denies the agent's
      question tool. That tool is `AskUserQuestion` in claude, and whatever each adapter names in the
-     others. It is denied unless it comes from `guide:start` amending the brief, and the deny tells
+     others. It is denied unless it comes from `guide-start` amending the brief, and the deny tells
      the agent to decide, log the decision with `fd-guide decide`, and continue. An end-of-turn hook
      (`fd-guide hook stop-gate`, ported from `stop-gate.py`) blocks a turn that ends on a question, an
      offer, or a step handed back that the agent could run. It also blocks a turn that ends "please go
@@ -389,7 +409,14 @@ There are three sources of interruption. All three are gated once `.guide/direct
      question. On an agent whose native hooks cover the case, this layer finds nothing to do.
      *(Designer's call: this layer is what makes the rule independent of the agent, and it is built
      first.)*
-2. **Permission dialogs.** See the permission profile per agent and `promptResponder` (§1).
+
+   *As built, 2026-12-15.* The turn judge runs inside Flight Deck (`GuideGate` calls `TurnJudge`
+   directly), not through the `fd-guide gate judge` process, which stays as a command. A person's
+   message gets one redirect, and a question dialog is dismissed with that message as the reason. The
+   follow-up opens with `GuideGate.followUpPrefix`, but the timeline and the phone do not yet dim it
+   (FOLLOWUPS, "Guided mode foundation").
+2. **Permission dialogs.** See the permission profile per agent and `promptResponder` (§1), and its
+   "As built" note: only grok, agy and OpenCode dialogs are answered, and by an allow-list (R16, R22).
 3. **Things only a human can do.** These go to the Needs queue. They are never asked in chat.
 
 **Need kinds.** The guide uses the existing kinds `credential`, `access`, `approval` and `signoff`,
@@ -418,7 +445,7 @@ the site permissions in its own UI. The ask-gate and `promptResponder` cannot an
 therefore **starts with a feasibility probe** on one real sign-up flow, run with a throwaway identity
 and with the maintainer present. The probe records which confirmations fire on the claude version
 Flight Deck pins. The plan is as follows. *(Designer's call.)*
-- `guide:setup` grants the extension's site permissions for every service domain in the catalog, up
+- `guide-setup` grants the extension's site permissions for every service domain in the catalog, up
   front, as one `handoff` Need.
 - A confirmation that still fires during a sign-up becomes part of that service's batched `handoff`
   Need, never one Need per confirmation.
@@ -446,7 +473,7 @@ need raised outside an intake.
 
 ### 7. The accounts concierge (`/chrome`)
 
-The concierge runs `guide:accounts`, per service the stack names, in Chrome via claude's `/chrome`.
+The concierge runs `guide-accounts`, per service the stack names, in Chrome via claude's `/chrome`.
 
 **It works from any guide tab.** When the guide tab already runs claude, it does the browser work
 itself. With any other agent, the guide tab opens a claude **helper tab** in the same project
@@ -476,7 +503,7 @@ the run is done. With no claude account at all, every service runs as `concierge
 Each run leaves a record in `.guide/accounts.md`: service, account identity, plan, what was
 connected, and the date. It holds no secrets.
 
-### 8. The development process (`guide:ship`)
+### 8. The development process (`guide-ship`)
 
 Every change, however small, follows the same path:
 
@@ -494,7 +521,7 @@ Every change, however small, follows the same path:
     cost if anything.
 
 **Go-live.** The brief names what "ready for real users" means. When the product meets it, or when
-the person says to launch, `guide:ship` raises the `launch` spend Need (decision 7). Production keeps
+the person says to launch, `guide-ship` raises the `launch` spend Need (decision 7). Production keeps
 deploying on the free tiers in the meantime, as a preview of the real thing. When the launch Need is
 met, the agent applies the upgrades and logs them. *(Designer's call: the trigger.)*
 
@@ -503,7 +530,7 @@ tasks. The agent creates a Flight Control intake with `flightdeck intake create`
 itself, answers the intake's clarifying questions from the brief and the decision log, and reviews and
 releases the change set itself. In a guided project the change-set review is agent work, not a prompt,
 so it starts the swarm. Clarifying questions the brief cannot answer are a brief amendment (§5),
-asked once by `guide:start`. Needs that the intake planning finds land in the same queue.
+asked once by `guide-start`. Needs that the intake planning finds land in the same queue.
 
 ### 9. Rails (architecture and security)
 
@@ -546,7 +573,7 @@ There are four layers. Each stack's `checks.toml` fills in the specifics.
    a logged reason that the weekly sweep re-checks.)*
 4. **Review.** Before every merge, a second agent runs a rails review against the stack's rules and the
    diff, using the `code-review` skill with the rails as its rubric. Blocking findings get fixed before
-   the PR opens. Once a week, or after every tenth merge, the `guide:rails` sweep reads the whole repo
+   the PR opens. Once a week, or after every tenth merge, the `guide-rails` sweep reads the whole repo
    for architecture drift, stale dependencies, rails changes and their reasons, and the cost run-rate.
    It writes a short plain-language report into the tab. It raises a `signoff` Need only for a
    finding the agent cannot fix by itself.
@@ -589,7 +616,7 @@ project and name.
   4. accounts for that stack's services, starting with the `/chrome` feasibility probe (§6)
   5. the remaining stacks
   6. the rails sweep
-- How `guide:setup` detects the Claude plan.
+- How `guide-setup` detects the Claude plan.
 - Each agent's question tool, hook events and dialog-free permission mode, measured by
   `test-adapters.sh`, and how `guideInstaller` maps the hooks manifest onto each agent.
 - The internal layout of `fd-guide`: one Swift target with subcommand files, and whether any pure
