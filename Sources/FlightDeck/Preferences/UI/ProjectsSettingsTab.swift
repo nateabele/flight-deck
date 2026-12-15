@@ -191,7 +191,7 @@ struct ProjectsSettingsTab: View {
                             }
                             .labelsHidden()
                             .accessibilityIdentifier("project-guided-picker")
-                            Text("Guided mode has the agent speak in plain language, make routine choices itself and record them, and hand you only what needs a person.")
+                            Text("Guided mode has the agent speak in plain language, make routine choices itself and record them, and hand you only what needs a person. With Grok, Gemini or OpenCode you have to approve every command yourself, so choose Claude or Codex if you don't write code.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

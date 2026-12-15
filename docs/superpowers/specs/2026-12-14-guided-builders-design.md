@@ -201,15 +201,16 @@ recurring costs. Those interruptions are batched in the Needs queue, never asked
      forbid, with the reason. `scripts/test-adapters.sh` gains a probe per agent that the profile
      leaves no dialog unanswered.
 
-     *As built, 2026-12-15 (R16, R17, R22).* Flight Deck answers only the dialogs of grok, agy and
+     *As built, 2026-12-15 (R16, R17, R22, R31).* Flight Deck answers only the dialogs of grok, agy and
      OpenCode, which have no mode that runs without dialogs. A dialog from claude's `auto` or
      codex's `auto_review` is one the agent's own reviewer chose to put to a person, and approving it
      here would overrule that reviewer, so it is the person's. The policy is not "allow all but what
-     the rails forbid". It denies what a deny rule matches, with the reason; it approves only a
-     recognised ordinary development call inside the project; and it leaves everything else to the
-     person, including a command it cannot read in full, because a deny list is blind to the part it
-     cannot see. The vault verbs wait for Plan 2. The per-agent "no dialog is left unanswered" probe
-     was not built; the hook rows of `scripts/adapterprobe/hookprobe.py` are the only per-agent probes.
+     the rails forbid". It denies what a deny rule matches, with the reason; it approves a file inside
+     the project or a public web page; and it leaves everything else to the person. **That is every
+     shell command, `fd-guide`'s included (R31):** an agent that can edit the project decides what
+     even `git status` runs there. So guided grok, Gemini and OpenCode tabs ask often, and claude or
+     codex is recommended for a person who is not an engineer. The vault verbs wait for Plan 2. The
+     per-agent "no dialog is left unanswered" probe was not built; the hook rows of `scripts/adapterprobe/hookprobe.py` are the only per-agent probes.
   3. **The new-project default.** A guided project's "new session" opens a tab on the guide's
      `start` skill, with the project's agent: the first-run default, or whatever the project assigns.
   4. **Swarm workers.** Workers in a guided project may be any agent. They get the guide pack's rails
@@ -416,7 +417,8 @@ There are three sources of interruption. All three are gated once `.guide/direct
    follow-up opens with `GuideGate.followUpPrefix`, but the timeline and the phone do not yet dim it
    (FOLLOWUPS, "Guided mode foundation").
 2. **Permission dialogs.** See the permission profile per agent and `promptResponder` (§1), and its
-   "As built" note: only grok, agy and OpenCode dialogs are answered, and by an allow-list (R16, R22).
+   "As built" note: only grok, agy and OpenCode dialogs are answered, and never one about a
+   shell command (R16, R22, R31).
 3. **Things only a human can do.** These go to the Needs queue. They are never asked in chat.
 
 **Need kinds.** The guide uses the existing kinds `credential`, `access`, `approval` and `signoff`,

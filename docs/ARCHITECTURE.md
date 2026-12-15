@@ -705,7 +705,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
 | `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so |
 | `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
-| `AutoApproval`, `CommandTemplates`, `ProjectBounds` | what may be approved with nobody asked: a fixed list of commands, and files inside the project; see "The approval policy" |
+| `AutoApproval`, `ProjectBounds` | what may be approved with nobody asked: files inside the project and public pages, never a command; see "The approval policy" |
 | `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out. It checks the environment first (a developer's tab costs no disk read), then the off marker, then the brief |
 | `HooksManifest` | the agent-neutral hook list (`hooks.manifest.json`) rendered as claude's `hooks.json`; a test pins the two together |
 | `FDGuideArguments` | the `fd-guide` command line |
@@ -847,7 +847,8 @@ mode for working without them where it has one:
   approval, sandbox or reviewer in Flight Deck, all three stay theirs. A choice in the user's own
   `config.toml` is not seen, and is overridden. Below codex 0.147.0
   (`CodexVersionProbe.approvalsReviewerMinimumVersion`) the profile is left off.
-- *grok, agy and OpenCode:* no such mode. Their dialogs are answered by `GuideGate`.
+- *grok, agy and OpenCode:* no such mode. `GuideGate` answers their dialogs about files, and the person those
+  about commands.
 
 **Native hooks.** Two hooks run inside the agent: `fd-guide hook ask-gate` refuses a question tool, and
 `stop-gate` sends back a turn that ends on an offer or a question, once, and only while the direction is
@@ -903,15 +904,19 @@ read transcripts. It acts on a person's guided tab only while the brief is `conf
   Three denials for one message of theirs, and the dialog is theirs. The notification for a dialog the
   gate is about to answer is held a moment and posted if the tab is still waiting.
 
-**The approval policy.** It is an allow-list with three answers. `CommandPolicy`'s deny rules refuse what is
-worth refusing, with the reason and the safe way. `AutoApproval` approves a shell command only when it is, word
-for word, one of the rows in `CommandTemplates`, the type that holds the list (some rows also need
-something of the project: its own repository, no changed secrets, a push to the branch's own name), and a
-file only when `ProjectBounds` finds it inside the tab's own project folder or git worktree. That folder is
-`GuideGateSeams.workspace(of:)` and never the folder a brief was found in. Everything else is the person's. `KnownTool`
-holds the exact shapes of grok's, agy's and OpenCode's own built-in tools that may be approved at all, and
-any other tool, key or MCP call is the person's. So these three ask often; FOLLOWUPS says why the way to
-widen it is containment and not more rows. An agent that
+**The approval policy.** It has three answers. `CommandPolicy`'s deny rules refuse what is worth refusing, with
+the reason and the safe way. `AutoApproval` approves a file when `ProjectBounds` finds it inside the tab's own
+project folder or git worktree (`GuideGateSeams.workspace(of:)`, never the folder a brief was found in), and a
+public `https` page. Everything else is the person's, among it secrets, hooks, CI files, what agents are told
+to read, and all of `.guide/` but the brief itself: `.guide/direction.md` may be edited, since that only makes
+it stale until a person confirms it. `KnownTool` holds the exact shapes of grok's, agy's and OpenCode's own
+built-in tools that may be approved at all, and any other tool, key or MCP call is the person's.
+
+**No shell command is ever approved, and the gate starts no program itself** (`testTheGateStartsNoProcess`
+reads the code it runs). So in a guided grok, Gemini (agy) or OpenCode tab the person answers every shell
+dialog that is not refused, `fd-guide` commands included. claude and codex have reviewers of their own and
+ask rarely, so **one of those two is the agent to give a person who is not an engineer**; Settings → Projects
+says so. FOLLOWUPS has why there is no list of safe commands, and what would widen this. An agent that
 updates and adds a key to a tool sends that tool's dialogs to the person until its row is updated.
 
 Probed with real agents where one was available, and still **not driven against a live agent's

@@ -23,7 +23,7 @@ below it belong to it: the hooks that could not be installed, and what is left f
   (grok, agy, OpenCode). No claude or codex command passes through it: their own `auto` classifier and
   reviewer are the rails there, workers included. The deny list is deliberately small, and `eval`,
   `$(…)`, backticks and variable indirection are not analysed for it; the approval side no longer
-  depends on that, since it approves only the exact rows of `CommandTemplates`. Plan 6 grows it.
+  depends on that, since it approves no command at all. Plan 6 grows it.
 
 **Not proven**
 
@@ -151,7 +151,8 @@ which spends one model turn.
   calls are open. After the first answer the newest open call can keep the same id while the next card is
   up, and answering that id again could approve a card nobody judged. The person is notified instead.
 - **No shell command is ever approved in a guided grok, agy or OpenCode tab.** The person answers each one,
-  apart from those a `CommandPolicy` rule refuses. Four designs approved some, and a review broke each: deny
+  `fd-guide` commands included, apart from those a `CommandPolicy` rule refuses. So claude or codex is the
+  agent to recommend to someone who is not an engineer. Four designs approved some, and a review broke each: deny
   rules alone, a list of known tools, a shell parser with a table of every program's options, and last 26 exact
   lines matched word for word. Judging text fails because the program decides what its words mean
   (`uv run <url>`, `pytest --cov-report=xml:<path>`). Matching whole lines fails too, because the agent can edit
