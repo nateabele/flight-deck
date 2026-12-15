@@ -86,14 +86,9 @@ struct FleetListScreen: View {
                                 let members = groups.byIntake[intake.id] ?? []
                                 let isOpen = members.isEmpty || !collapsedIntakes.contains(intake.id)
                                 let swarm = cards.byIntake[intake.id]
+                                // The intake's swarm has no card of its own: its control, time left
+                                // and reason live on the intake's row (`IntakeSwarmLine`).
                                 intakeRow(intake, members: members, isOpen: isOpen, swarm: swarm, project: project)
-                                // Inside the group, above its agents, so Pause stays with the work
-                                // it pauses. A closed group hides it; its row's long press keeps
-                                // Pause and Resume.
-                                if let swarm, isOpen {
-                                    swarmCard(swarm, project: project, title: nil,
-                                              insets: members.isEmpty ? Self.rowInsets : Self.groupCardInsets)
-                                }
                                 if isOpen {
                                     ForEach(members) { session in
                                         sessionRow(session, swarm: SwarmStyle.agent(for: session.id, in: project),
@@ -491,14 +486,22 @@ struct FleetListScreen: View {
                     .accessibilityLabel(isOpen ? "Collapse \(intake.title)" : "Expand \(intake.title)")
                     .accessibilityIdentifier("intake-group-toggle")
                 }
+                let key = swarm.map { $0.id ?? project.id }
                 IntakeRow(summary: intake, offset: model.flightControl.macClockOffset, frozenAt: frozenAt,
-                          collapsed: isOpen ? nil : .init(count: members.count, status: IntakeGroupStyle.status(members)))
+                          collapsed: isOpen ? nil : .init(count: members.count, status: IntakeGroupStyle.status(members)),
+                          swarm: IntakeSwarmLine.make(swarm, message: key.flatMap { model.swarmMessages[$0] },
+                                                      completed: intake.execution == "completed"),
+                          swarmBusy: key.map { model.swarmInFlight.contains($0) } ?? false,
+                          onSwarmControl: { control in
+                              model.setSwarmPaused(control == .pause, project: project.id, swarm: swarm?.id)
+                          })
             }
         }
         .listRowInsets(Self.intakeInsets)
         .contextMenu {
-            // A closed group hides its swarm card, so its controls move here.
-            if !isOpen, let swarm {
+            // The row's button does one thing at a time; the long press offers both (Pause now for a
+            // draining swarm, whose button resumes).
+            if let swarm {
                 let key = swarm.id ?? project.id
                 if SwarmStyle.canPause(swarm) {
                     Button {
@@ -533,8 +536,6 @@ struct FleetListScreen: View {
     static let intakeInsets = EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 16)
     /// A grouped session's status glyph (18pt wide) centred under the intake's 26pt tile.
     static let groupSessionInsets = EdgeInsets(top: 6, leading: chevronColumn + 4, bottom: 6, trailing: 16)
-    /// A grouped swarm card starts where its sessions' titles do.
-    static let groupCardInsets = EdgeInsets(top: 6, leading: chevronColumn + 4 + 18 + 8, bottom: 6, trailing: 16)
 
     /// Ordered intakes for a project's section; empty when collapsed or when there are none.
     static func intakeRows(_ project: WireProject) -> [WireIntakeSummary] {

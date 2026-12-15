@@ -20,6 +20,9 @@ final class IntakeGroupsUITests: XCTestCase {
         let child = row(app, "fc-locks-hooks")
         XCTAssertTrue(child.waitForExistence(timeout: 20), "a swarm agent is listed under its intake")
         add(XCTAttachment(screenshot: app.screenshot()))
+        // An intake's swarm is its row's one control, not a card of its own.
+        XCTAssertTrue(app.buttons["intake-swarm-control"].exists, "the intake row carries its swarm's pause")
+        XCTAssertFalse(app.staticTexts["swarm-card-title"].exists, "no swarm card under an intake that has a row")
 
         app.buttons["Collapse FC parallel intakes, phase 2"].tap()
         XCTAssertTrue(app.buttons["Expand FC parallel intakes, phase 2"].waitForExistence(timeout: 5))
@@ -32,7 +35,11 @@ final class IntakeGroupsUITests: XCTestCase {
         app.buttons["Expand FC parallel intakes, phase 2"].tap()
         XCTAssertTrue(child.waitForExistence(timeout: 5), "opening shows them again")
 
-        row(app, "BLOCKED").tap()
+        // The pill's own text: the row's children are separate elements now (its pause button is
+        // one), so "a label containing BLOCKED" no longer names one element.
+        let pill = app.staticTexts["BLOCKED"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        pill.tap()
         XCTAssertTrue(app.navigationBars.buttons["Sessions"].waitForExistence(timeout: 5),
                       "the rest of the row pushes the intake screen")
         add(XCTAttachment(screenshot: app.screenshot()))

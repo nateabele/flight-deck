@@ -11,6 +11,11 @@ struct IntakeRow: View {
     /// thing they are doing, drawn before the ask badge so a closed group never hides a session
     /// that needs you.
     var collapsed: Collapsed? = nil
+    /// The intake's swarm, folded into this row (`IntakeSwarmLine`): its pause or resume control,
+    /// its time left, its reason when it stopped. Nil for an intake with no live swarm.
+    var swarm: IntakeSwarmLine? = nil
+    var swarmBusy = false
+    var onSwarmControl: (IntakeSwarmLine.Control) -> Void = { _ in }
 
     struct Collapsed: Equatable {
         let count: Int
@@ -43,10 +48,14 @@ struct IntakeRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(summary.title).font(.body).lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(IntakeRowStyle.pill(summary).uppercased())
+                    Text((swarm?.pill ?? IntakeRowStyle.pill(summary)).uppercased())
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(Self.color(glyph.tone))
-                    if let fact = IntakeRowStyle.fact(summary, clock: clock) {
+                        .foregroundStyle(swarm?.pill == nil ? Self.color(glyph.tone) : Color.secondary)
+                    if let fact = swarm?.fact {
+                        Text(fact).font(.caption).lineLimit(1)
+                            .foregroundStyle(swarm?.tone == .error ? Color.red : Color.orange)
+                    } else if let fact = [IntakeRowStyle.fact(summary, clock: clock), swarm?.suffix]
+                        .compactMap({ $0 }).joined(separator: " · ").nonEmpty {
                         Text(fact).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -79,8 +88,25 @@ struct IntakeRow: View {
                     .foregroundStyle(.black)
                     .accessibilityLabel(badge)
             }
+            if let control = swarm?.control {
+                // Borderless, like the group chevron: it takes its own tap inside the link's row.
+                Button { onSwarmControl(control) } label: {
+                    Image(systemName: control == .pause ? "pause.fill" : "play.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(control == .pause ? Color.primary : Color.green)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(control == .pause ? Color.secondary.opacity(0.18) : Color.green.opacity(0.2)))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(swarmBusy)
+                .opacity(swarmBusy ? 0.35 : 1)
+                .accessibilityLabel(control == .pause ? "Pause swarm" : "Resume swarm")
+                .accessibilityIdentifier("intake-swarm-control")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     static func collapsedLabel(_ c: Collapsed) -> String {
@@ -100,4 +126,8 @@ struct IntakeRow: View {
         case .quiet: .secondary
         }
     }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
