@@ -99,8 +99,10 @@ final class LaneRig {
     func relaunch() {
         service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil, host: rig.host,
                                registry: RoutingCapabilityRegistry([]), clock: nil, now: { [rig] in rig.now })
-        let git = LandingGit(runner: runner, environment: { ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") } })
-        visibility = LaneVisibility(root: rig.store.root, git: git, now: { [rig] in rig.now })
+        let environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        let git = LandingGit(runner: runner, environment: { environment })
+        visibility = LaneVisibility(root: rig.store.root, git: git, now: { [rig] in rig.now },
+                                    branchGit: BranchGit(runner: runner, environment: { environment }))
         let trash = root.appendingPathComponent("trash")
         service.laneKeeper = LaneKeeper(
             worktrees: LaneWorktree(runner: runner, loginPath: { nil }, trash: { url in

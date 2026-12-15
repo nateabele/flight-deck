@@ -322,7 +322,8 @@ final class SwarmLaneTests: XCTestCase {
         for i in saved.indices { saved[i].laneIndex = nil; saved[i].laneMade = nil; saved[i].hold = nil }
         r.rig.store.save(saved)
         r.relaunch()
-        XCTAssertEqual(try r.swarm(b).laneRef, before.laneRef)
+        XCTAssertEqual(try r.swarm(b).lane, before.lane)
+        XCTAssertEqual(try r.swarm(b).laneIndex, 1, "or the next lane would get its number")
         XCTAssertEqual(r.service.lanes(project: r.project).map(\.root), [before.checkout])
         await r.pass()
         await stop(before)
