@@ -112,10 +112,10 @@ final class OpenCodeEventStream {
     nonisolated static func batch(fromLine line: String, now: Date = Date()) -> OpenCodeEventBatch? {
         guard line.hasPrefix("data:") else { return nil }
         // Cheap rejects first: deltas and heartbeats are the overwhelming majority of lines.
-        if line.contains("\"message.part.delta\"") || line.contains("\"server.heartbeat\"")
-            || line.contains("\"message.part.updated\"") {
-            return nil
-        }
+        if line.contains("\"message.part.delta\"") || line.contains("\"server.heartbeat\"") { return nil }
+        // Of the part updates only a tool's start matters (`toolStarted`). It has no `metadata` yet;
+        // those that follow do, and carry all the output so far, again and again.
+        if line.contains("\"message.part.updated\""), !line.contains("\"status\":\"running\"") || line.contains("\"metadata\"") { return nil }
         let json = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
         let signals = OpenCodeEventMapper.signals(inEventJSON: json, now: now)
         guard !signals.isEmpty else { return nil }

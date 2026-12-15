@@ -11,6 +11,15 @@ struct TurnOrigin: Equatable, Sendable {
     let hasFollowUp: Bool
 }
 
+/// The bounds a tab's calls are judged by.
+struct GuideWorkspace: Equatable, Sendable {
+    /// The tab's project folder in Flight Deck, or the worktree of it the agent works in. **Never the
+    /// folder a `.guide/` was found in**: one in the home folder would make everything there the project.
+    let root: String
+    /// Where the agent works, and what its relative paths start from.
+    let directory: String
+}
+
 /// What `GuideGate` asks of the app. `StoreGuideGateSeams` is the real one.
 @MainActor
 protocol GuideGateSeams: AnyObject {
@@ -18,8 +27,11 @@ protocol GuideGateSeams: AnyObject {
     func isGuidedTab(_ id: UUID) -> Bool
     /// A swarm worker's tab in a guided project. It keeps the command policy and loses the gates.
     func isGuidedWorker(_ id: UUID) -> Bool
-    /// The folder holding the `.guide/` this tab works under. Reads the disk.
+    /// The folder holding the `.guide/` this tab works under, for finding its brief and nothing else.
+    /// Reads the disk.
     func projectRoot(of id: UUID) -> URL?
+    /// What this tab may touch without asking, and where it works. Reads the disk.
+    func workspace(of id: UUID) -> GuideWorkspace?
     func agent(of id: UUID) -> AgentID?
     func isIdle(_ id: UUID) -> Bool
     /// Whether a message for this tab is accepted but not typed yet, the gate's own included.
@@ -51,7 +63,8 @@ protocol GuideGateSeams: AnyObject {
 /// Once the direction is confirmed, a question put to the person is the agent handing back a choice
 /// it was given. So when a guided tab's turn ends on one, the tab gets one message telling the agent
 /// to decide; a question dialog is dismissed with the same message; and where the agent has no way
-/// to run without permission dialogs, `CommandPolicy` answers them.
+/// to run without permission dialogs, `CommandPolicy` refuses what is worth refusing with a reason,
+/// `AutoApproval` approves what is proven safe, and the person gets the rest.
 ///
 /// An agent whose own guide hooks already refused the question or the ending leaves nothing here to
 /// do: its next stop is clean.
@@ -321,23 +334,48 @@ final class GuideGate {
     }
 
     private func judge(_ open: OpenPrompt, in id: UUID) async -> PolicyDecision? {
-        let decision = Self.decide(seams.pendingCalls(for: open, in: id))
+        let decision = Self.decide(seams.pendingCalls(for: open, in: id), in: seams.workspace(of: id))
         guard case .deny? = decision else { return decision }
         if let origin = await seams.turnOrigin(of: id) { _ = tally(id, origin) }
         // The same refusal a fourth time changes nothing, and the person can.
         return tallies[id]?.denials ?? 0 < Self.maxDenials ? decision : nil
     }
 
-    /// The policy's answer for a dialog that may be showing any of `calls`, or nil to leave it to the
-    /// person. Anything found may refuse; only a call of a known shape may be approved (`KnownTool`).
-    static func decide(_ calls: [PendingToolCall]) -> PolicyDecision? {
+    /// The answer for a dialog that may be showing any of `calls`, or nil to leave it to the person.
+    /// Anything found may refuse. To approve, every call has to be of a known shape (`KnownTool`) and
+    /// every part of it safe (`AutoApproval`).
+    static func decide(_ calls: [PendingToolCall], in workspace: GuideWorkspace?) -> PolicyDecision? {
         for call in calls {
-            for text in call.commands + call.paths {
+            // An unfinished `/Users/x/.ssh` is the folder too.
+            for text in call.commands + call.paths + call.patterns + [call.directory].compactMap({ $0.map { $0 + "/" } }) {
                 let decision = CommandPolicy.decide(tool: call.tool, summary: text)
                 if decision != .allow { return decision }
             }
         }
-        return !calls.isEmpty && calls.allSatisfy(\.isKnown) ? .allow : nil
+        guard !calls.isEmpty, let workspace, let rules = AutoApproval(
+            projectRoot: workspace.root, readable: [GuidePluginLocation.materializedDirectory.path]) else { return nil }
+        return calls.allSatisfy { isSafe($0, in: workspace.directory, by: rules) } ? .allow : nil
+    }
+
+    private static func isSafe(_ call: PendingToolCall, in directory: String, by rules: AutoApproval) -> Bool {
+        guard let use = call.use else { return false }
+        func inside(_ path: String, _ folder: String) -> String { path.hasPrefix("/") || path.hasPrefix("~") ? path : "\(folder)/\(path)" }
+        var here = directory
+        if let start = call.directory {
+            guard rules.judge(path: start, from: directory, writing: true) == .allow else { return false }
+            here = inside(start, directory)
+        }
+        guard call.commands.allSatisfy({ rules.judge(command: $0, from: here) == .allow }),
+              call.paths.allSatisfy({ rules.judge(path: $0, from: here, writing: use != .read) == .allow }) else { return false }
+        switch use {
+        case .list, .search:
+            // A pattern starts from the folder that was named.
+            let folder = call.paths.first ?? "."
+            return call.patterns.allSatisfy { rules.judge(pattern: $0, from: inside(folder, here)) == .allow }
+                && (use == .list || rules.judge(searching: folder, from: here) == .allow)
+        case .command, .read, .write, .web:
+            return call.patterns.allSatisfy { rules.judge(pattern: $0, from: here) == .allow }
+        }
     }
 
     // MARK: Following up

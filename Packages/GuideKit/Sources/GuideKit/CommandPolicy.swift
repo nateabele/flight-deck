@@ -8,7 +8,10 @@ public enum PolicyDecision: Equatable, Sendable { case allow, deny(String) }
 ///
 /// The command is split into simple commands (`ShellWords`) and each is judged by its own words.
 /// A single regex over the whole line either missed `rm -rf ~;` and `rm -rf "/"`, or read the
-/// `-f` of a later `tail -f` as a force-push; and what this allows, GuideGate auto-approves.
+/// `-f` of a later `tail -f` as a force-push.
+///
+/// **`.allow` here means only that nothing matched.** It is no reason to approve a command for somebody;
+/// `AutoApproval` decides that.
 ///
 /// This list is deliberately minimal. Plan 6 grows it from each stack's `checks.toml`.
 public enum CommandPolicy {
@@ -16,9 +19,8 @@ public enum CommandPolicy {
     /// case-insensitive, so `GIT PUSH --FORCE` is no way around it.
     public static func decide(tool: String?, summary: String?) -> PolicyDecision {
         guard let summary, !summary.isEmpty else { return .allow }
-        let text = summary.lowercased()
-        if text.contains("/.ssh/") { return .deny(Reason.ssh) }
-        return judge(text, depth: 0)
+        if summary.lowercased().contains("/.ssh/") { return .deny(Reason.ssh) }
+        return judge(summary, depth: 0)
     }
 
     private enum Reason {
@@ -41,9 +43,11 @@ public enum CommandPolicy {
     /// `depth` bounds `bash -c '…'` nesting, so a hostile string cannot recurse without end.
     private static func judge(_ text: String, depth: Int) -> PolicyDecision {
         for pipeline in ShellWords.pipelines(text) {
-            let commands = pipeline.map(unwrapped)
-            for command in commands {
+            let commands = pipeline.map { unwrapped($0.map { $0.lowercased() }) }
+            for (command, typed) in zip(commands, pipeline) {
                 if command.contains("--no-verify") { return .deny(Reason.noVerify) }
+                // As typed: on `git commit`, `-S` takes a key and `-s` takes nothing.
+                if command.first.map(basename) == "git", skipsHooks(Array(typed.suffix(command.count).dropFirst())) { return .deny(Reason.noVerify) }
                 if let reason = reasonToDeny(command, depth: depth) { return .deny(reason) }
             }
             if pipesDownloadIntoShell(commands) { return .deny(Reason.pipeToShell) }
@@ -99,13 +103,55 @@ public enum CommandPolicy {
         word.hasPrefix("-") && !word.hasPrefix("--") && word.dropFirst().contains("c")
     }
 
+    /// Where git's subcommand is. Global options come before it, and some take a separate value.
+    private static func subcommandIndex(_ args: [String]) -> Int {
+        var i = 0
+        while i < args.count, args[i].hasPrefix("-") {
+            i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"].contains(args[i]) ? 2 : 1
+        }
+        return i
+    }
+
+    /// The ways around a project's hooks other than the long flag: `git commit -n`, and
+    /// `core.hooksPath` set for one command or for good. Reading that setting is fine.
+    private static func skipsHooks(_ args: [String]) -> Bool {
+        let key = "core.hookspath"
+        let i = subcommandIndex(args)
+        if args.prefix(i).contains(where: { $0.lowercased().hasPrefix(key + "=") || $0.lowercased().hasPrefix("--config-env=\(key)=") }) { return true }
+        // `-c` was the last word, and its value is missing from the count above.
+        guard i < args.count else { return false }
+        var rest = args[(i + 1)...]
+        switch args[i].lowercased() {
+        case "config":
+            let words = rest.map { $0.lowercased() }
+            guard let at = words.firstIndex(of: key) else { return false }
+            return at + 1 < words.count || words[..<at].contains { ["set", "unset", "--unset", "--unset-all", "--add", "--replace-all"].contains($0) }
+        case "commit":
+            let longWithValue: Set<String> = ["--message", "--file", "--author", "--date", "--template", "--reuse-message", "--reedit-message",
+                                              "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"]
+            while let arg = rest.popFirst() {
+                if arg == "--" { return false }
+                if longWithValue.contains(arg) { rest = rest.dropFirst(); continue }
+                guard arg.hasPrefix("-"), !arg.hasPrefix("--") else { continue }
+                // `-anm text` is `-a -n -m text`, and the `n` of `-mn` is the message.
+                for (offset, letter) in arg.dropFirst().enumerated() {
+                    if letter == "n" { return true }
+                    if "mFCct".contains(letter) {
+                        if offset == arg.count - 2 { rest = rest.dropFirst() }
+                        break
+                    }
+                    if "uS".contains(letter) { break }
+                }
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
     /// `git [-C dir] [-c k=v] push … --force | --force-with-lease | -f | -uf | +refspec`.
     private static func isForcePush(_ args: [String]) -> Bool {
-        var i = 0
-        // Global options come before the subcommand; -C and -c take a separate value.
-        while i < args.count, args[i].hasPrefix("-") {
-            i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace"].contains(args[i]) ? 2 : 1
-        }
+        let i = subcommandIndex(args)
         guard i < args.count, args[i] == "push" else { return false }
         for arg in args[(i + 1)...] {
             if arg == "--force" || arg == "--force-if-includes" || arg.hasPrefix("--force-with-lease") { return true }

@@ -51,6 +51,23 @@ final class CommandPolicyTests: XCTestCase {
         XCTAssertTrue(CommandPolicy.decide(tool: "Bash", summary: "git commit -n --no-verify -m x").isDeny)
     }
 
+    /// `-n` is the short form of the same flag on `git commit` and something else everywhere else, and
+    /// pointing git at another hooks folder skips the project's just as well.
+    func testTheOtherWaysToSkipHooksAreDeniedToo() {
+        for s in ["git commit -n -m x", "git commit -nm x", "git commit -anm 'x'", "git commit -m x -n", "git commit -sn", "git -C app commit -n",
+                  "git -c core.hooksPath=/dev/null commit -m x", "git -c CORE.HOOKSPATH= commit", "git --config-env=core.hooksPath=X commit",
+                  "git --config-env core.hooksPath=X commit", "git config core.hooksPath /dev/null", "git config --global core.hookspath x",
+                  "git config --unset core.hooksPath", "git config set core.hooksPath x"] {
+            guard case .deny(let reason) = CommandPolicy.decide(tool: "Bash", summary: s) else { XCTFail(s); continue }
+            XCTAssertTrue(reason.contains("hooks"), s)
+        }
+        for s in ["git push -n", "git log -n 5", "git commit -m -n", "git commit -mn", "git commit -m 'use -n here'", "git commit -F -n", "git commit -SABCN -m x",
+                  "git commit --message -n", "git commit -m x -- -n", "git config core.hooksPath", "git config --get core.hooksPath", "git config get core.hooksPath",
+                  "git add -n .", "git commit -m 'set core.hooksPath'", "git -c user.name=n commit -m x"] {
+            XCTAssertEqual(CommandPolicy.decide(tool: "Bash", summary: s), .allow, s)
+        }
+    }
+
     func testOrdinaryWorkIsAllowed() {
         XCTAssertEqual(CommandPolicy.decide(tool: "Bash", summary: "npm test"), .allow)
         XCTAssertEqual(CommandPolicy.decide(tool: nil, summary: nil), .allow)

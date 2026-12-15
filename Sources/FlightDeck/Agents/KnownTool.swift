@@ -4,11 +4,10 @@ import IntakeKit
 /// The shape of one of an agent's own built-in tools: which input keys it takes, of which type, and
 /// which of them say what the call does.
 ///
-/// **The only calls `CommandPolicy` may approve.** The policy is a list of what to refuse, so its
-/// silence means yes only where everything that matters was put in front of it. Two attempts at
-/// recognising a safe call by its looks each approved something they had not read: a command one
-/// level down, a path under a key nobody had thought of. So a call is approved when it is exactly a
-/// shape below, and anything else, however harmless it looks, is the person's.
+/// **The only calls `GuideGate` may approve**, and then only if `AutoApproval` finds every part of one
+/// safe. Two attempts at recognising a safe call by its looks each approved something they had not
+/// read: a command one level down, a path under a key nobody had thought of. So a call has to be
+/// exactly a shape below, and anything else, however harmless it looks, is the person's.
 ///
 /// **A row needs evidence, named beside it.** A tool remembered from documentation or from another
 /// agent does not go in: agy's `replace_file_content` is missing because its binary carries several
@@ -19,26 +18,43 @@ struct KnownTool: Sendable {
         case command
         /// One path, or a list of them. Judged.
         case path, paths
+        /// A pattern for paths, or a list of them. Judged: `/Users/x/.ssh/*` is as good as a path.
+        case pattern, patterns
+        /// Where the call starts. Judged, and what its relative paths are relative to.
+        case directory
+        /// An address on the web. Not judged, but `file:///etc/passwd` is not one.
+        case address
         /// What is written, looked for or said about the call. Not judged: a page about
         /// force-pushing is only a page.
-        case text, texts
+        case text
         case number, flag
         /// A field whose schema allows null, which agents do send for an argument left out.
         case nullable(Field)
     }
 
+    /// What the tool does with its paths.
+    enum Use: Sendable {
+        case command, write, read
+        /// Finds files by name.
+        case list
+        /// Prints what is in them, from a whole folder at once.
+        case search
+        case web
+    }
+
+    let use: Use
     /// Present, and not blank where it is text.
     let required: [String: Field]
     let optional: [String: Field]
 
     static func shell(_ key: String, _ optional: [String: Field] = [:]) -> KnownTool {
-        KnownTool(required: [key: .command], optional: optional)
+        KnownTool(use: .command, required: [key: .command], optional: optional)
     }
-    static func file(_ key: String, _ optional: [String: Field] = [:]) -> KnownTool {
-        KnownTool(required: [key: .path], optional: optional)
+    static func writes(_ key: String, _ optional: [String: Field] = [:]) -> KnownTool {
+        KnownTool(use: .write, required: [key: .path], optional: optional)
     }
-    static func lookup(_ key: String, _ optional: [String: Field] = [:]) -> KnownTool {
-        KnownTool(required: [key: .text], optional: optional)
+    static func reads(_ key: String, _ optional: [String: Field] = [:]) -> KnownTool {
+        KnownTool(use: .read, required: [key: .path], optional: optional)
     }
 
     /// The shapes a tool of this name takes in `agent`; more than one where the agent asks about two
@@ -58,12 +74,12 @@ struct KnownTool: Sendable {
     /// `spawn_subagent` start work that goes on by itself, so they are left out.
     private static let grok: [String: KnownTool] = [
         "run_terminal_command": .shell("command", ["description": .text, "timeout": .nullable(.number), "background": .flag]),
-        "write": .file("file_path", ["content": .text]),
-        "search_replace": .file("file_path", ["old_string": .text, "new_string": .text, "replace_all": .flag]),
-        "read_file": .file("target_file", ["offset": .number, "limit": .number, "pages": .nullable(.text), "format": .nullable(.text)]),
-        "list_dir": .file("target_directory"),
-        "grep": .lookup("pattern", [
-            "path": .nullable(.path), "glob": .nullable(.text), "type": .nullable(.text), "head_limit": .number,
+        "write": .writes("file_path", ["content": .text]),
+        "search_replace": .writes("file_path", ["old_string": .text, "new_string": .text, "replace_all": .flag]),
+        "read_file": .reads("target_file", ["offset": .number, "limit": .number, "pages": .nullable(.text), "format": .nullable(.text)]),
+        "list_dir": .reads("target_directory"),
+        "grep": KnownTool(use: .search, required: ["pattern": .text], optional: [
+            "path": .nullable(.path), "glob": .nullable(.pattern), "type": .nullable(.text), "head_limit": .number,
             "-A": .number, "-B": .number, "-C": .number, "-i": .flag, "multiline": .flag]),
     ]
 
@@ -78,9 +94,9 @@ struct KnownTool: Sendable {
         let everyTool: [String: Field] = ["explanation": .text, "toolAction": .text, "toolSummary": .text, "waitForPreviousTools": .flag]
         func with(_ own: [String: Field]) -> [String: Field] { own.merging(everyTool) { $1 } }
         return [
-            "run_command": .shell("CommandLine", with(["Cwd": .path, "Blocking": .flag, "WaitMsBeforeAsync": .number])),
-            "write_to_file": .file("TargetFile", with(["CodeContent": .text, "Overwrite": .flag, "Append": .flag])),
-            "view_file": .file("AbsolutePath", with(["StartLine": .number, "EndLine": .number])),
+            "run_command": .shell("CommandLine", with(["Cwd": .directory, "Blocking": .flag, "WaitMsBeforeAsync": .number])),
+            "write_to_file": .writes("TargetFile", with(["CodeContent": .text, "Overwrite": .flag, "Append": .flag])),
+            "view_file": .reads("AbsolutePath", with(["StartLine": .number, "EndLine": .number])),
         ]
     }()
 
@@ -94,51 +110,60 @@ struct KnownTool: Sendable {
     private static let opencode: [String: [KnownTool]] = [
         "bash": [.shell("command")],
         "external_directory": [
-            .shell("command", ["directories": .paths, "patterns": .texts]),
-            .file("filepath", ["parentDir": .path]),
+            .shell("command", ["directories": .paths, "patterns": .patterns]),
+            // Raised by the tools that write as well, and nothing in it says which. The reader does.
+            .writes("filepath", ["parentDir": .path]),
         ],
-        "edit": [.file("filepath", ["diff": .text])],
-        "glob": [.lookup("pattern", ["path": .path])],
-        "grep": [.lookup("pattern", ["path": .path, "include": .text])],
-        "webfetch": [.lookup("url", ["format": .text, "timeout": .number])],
-        "websearch": [.lookup("query", [
+        "edit": [.writes("filepath", ["diff": .text])],
+        "glob": [KnownTool(use: .list, required: ["pattern": .pattern], optional: ["path": .path])],
+        "grep": [KnownTool(use: .search, required: ["pattern": .text], optional: ["path": .path, "include": .pattern])],
+        "webfetch": [KnownTool(use: .web, required: ["url": .address], optional: ["format": .text, "timeout": .number])],
+        "websearch": [KnownTool(use: .web, required: ["query": .text], optional: [
             "numResults": .number, "livecrawl": .text, "type": .text, "contextMaxCharacters": .number, "provider": .text])],
     ]
 
+    struct Judged {
+        var commands: [String] = [], paths: [String] = [], patterns: [String] = []
+        var directory: String?
+    }
+
     /// The text to judge in `input`, or nil when it is not exactly this shape: a key missing, a key
     /// too many, or a value of another type.
-    func judged(_ input: [String: Any]) -> (commands: [String], paths: [String])? {
+    func judged(_ input: [String: Any]) -> Judged? {
         guard required.keys.allSatisfy({ input[$0] != nil }) else { return nil }
-        var commands: [String] = [], paths: [String] = []
+        var found = Judged()
         for (key, value) in input {
             guard let field = required[key] ?? optional[key], Self.value(value, is: field) else { return nil }
             if required[key] != nil, (value as? String)?.isBlank ?? false { return nil }
+            let texts = value as? [String] ?? [value as? String].compactMap { $0 }
             switch field {
-            case .command: commands.append(value as? String ?? "")
-            case .path, .nullable(.path): paths += [value as? String].compactMap { $0 }
-            case .paths: paths += value as? [String] ?? []
+            case .command: found.commands += texts
+            case .path, .paths, .nullable(.path): found.paths += texts
+            case .pattern, .patterns, .nullable(.pattern): found.patterns += texts
+            case .directory: found.directory = texts.first
             default: break
             }
         }
-        return (commands, paths)
+        return found
     }
 
     private static func value(_ value: Any, is field: Field) -> Bool {
         switch field {
         case .command: return !((value as? String)?.isBlank ?? true)
-        case .path: return (value as? String).map(isOnePath) ?? false
-        case .paths: return (value as? [String]).map { !$0.isEmpty && $0.allSatisfy(isOnePath) } ?? false
+        case .path, .directory, .pattern: return (value as? String).map(isOnePath) ?? false
+        case .paths, .patterns: return (value as? [String]).map { !$0.isEmpty && $0.allSatisfy(isOnePath) } ?? false
         case .text: return value is String
-        case .texts: return value is [String]
+        case .address: return (value as? String).map { $0.hasPrefix("https://") || $0.hasPrefix("http://") } ?? false
         case .number: return (value as? NSNumber).map { !isFlag($0) } ?? false
         case .flag: return (value as? NSNumber).map(isFlag) ?? false
         case .nullable(let field): return value is NSNull || Self.value(value, is: field)
         }
     }
 
-    /// Not two in one string, which would be judged as a file that does not exist.
+    /// Not two in one string, which would be judged as a file that does not exist, and not one with
+    /// blanks around it, which one program trims and the next takes as they are.
     private static func isOnePath(_ text: String) -> Bool {
-        !text.isBlank && text.utf8.count <= 4096 && !text.contains(where: \.isNewline)
+        !text.isBlank && text == text.trimmingCharacters(in: .whitespacesAndNewlines) && text.utf8.count <= 4096 && !text.contains(where: \.isNewline)
     }
 
     /// JSON's `true` and `1` both arrive as `NSNumber`, and `as? Bool` takes either.

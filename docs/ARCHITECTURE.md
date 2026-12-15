@@ -1593,7 +1593,10 @@ claude tab closes, so two logins' registries are never merged into one scan.
   consumers, among them `applyReadState` (the sidebar's unread dot), `deliverNotifications`
   (`SessionNotificationPolicy`), `cancelSupersededPrompts` (drops a queued "Keep going"
   the moment a resumed session reports `busy` or `waiting` on its own), and `GuideGate` (guided
-  tabs only, and not Flight Deck's own `/reload-plugins`). `persist()` runs
+  tabs only, and not Flight Deck's own `/reload-plugins`). For a permission dialog of grok, agy or
+  OpenCode the gate has three answers: refuse with a reason (`CommandPolicy`), approve what is proven
+  safe inside the tab's own project folder or worktree (`KnownTool`, then GuideKit's `AutoApproval`), or
+  leave it to the person. `persist()` runs
   after all of them, so the on-disk snapshot's `activity` and `unread` fields reflect the same
   tick the sidebar just drew.
 - **`SessionNotifier`** — behind the `Notifying` protocol, because
@@ -1754,7 +1757,8 @@ which tab they act for from `TargetedInjector`, the addressed `TextInjecting` th
 hands every channel. Identity is negotiated and **derived**: OpenCode mints `ses_…` ids and
 accepts none, so the store's `UUID` is a name-based UUID of it (`OpenCodeIdentity`). History
 lives in SQLite, so `OpenCodeMirror` keeps one append-only JSONL file per session — settled
-messages plus `prompt.asked`/`prompt.resolved` records for requests OpenCode never persists —
+messages plus `prompt.asked`/`prompt.resolved` records for requests OpenCode never persists, and a
+`prompt.call` record for the call each permission is for (its tool and `workdir`, which the request omits) —
 and the timeline pager, ⌘K, the prompt reader (`transcriptCarriesOpenPrompt` is true), Flight
 Control's `AgentOutputScan` and the hand-off transcript pointer read that file like any other
 transcript. A subagent is a child session; `OpenCodeRuntime` folds children onto the root tab.

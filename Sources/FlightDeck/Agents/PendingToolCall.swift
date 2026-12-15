@@ -13,25 +13,35 @@ struct PendingToolCall: Equatable, Sendable {
     let commands: [String]
     /// The paths, likewise.
     let paths: [String]
-    /// Whether this is exactly a call of one of the agent's own tools (`KnownTool`), so `commands` and
-    /// `paths` are all there is to judge. Without it they can only count against the call.
-    let isKnown: Bool
+    /// The patterns for paths in a known tool's input.
+    let patterns: [String]
+    /// Where the call starts, when that is not where the tab does.
+    let directory: String?
+    /// What this does, when it is exactly a call of one of the agent's own tools (`KnownTool`). Then the
+    /// fields above are all there is to judge; when nil they can only count against the call.
+    let use: KnownTool.Use?
+
+    var isKnown: Bool { use != nil }
 
     /// `isBuiltIn` is false when the agent's own record says the tool is somebody else's, whatever
-    /// its name.
-    init(agent: AgentID, tool: String, input: [String: Any], isBuiltIn: Bool = true) {
+    /// its name. `directory` and `onlyReads` are what the record says beside the input.
+    init(agent: AgentID, tool: String, input: [String: Any], isBuiltIn: Bool = true, directory: String? = nil, onlyReads: Bool = false) {
         self.tool = tool
         let shapes = isBuiltIn ? KnownTool.shapes(of: tool, in: agent) : []
-        if let judged = shapes.lazy.compactMap({ $0.judged(input) }).first {
+        if let (shape, judged) = shapes.lazy.compactMap({ shape in shape.judged(input).map { (shape, $0) } }).first {
             commands = judged.commands
             paths = judged.paths.map(InputSearch.readable)
-            isKnown = true
+            patterns = judged.patterns
+            self.directory = judged.directory ?? directory
+            use = onlyReads && shape.use == .write ? .read : shape.use
         } else {
             var search = InputSearch()
             search.read(input)
             commands = search.commands
             paths = search.paths
-            isKnown = false
+            patterns = []
+            self.directory = directory
+            use = nil
         }
     }
 }

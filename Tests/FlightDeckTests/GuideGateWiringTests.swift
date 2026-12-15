@@ -101,6 +101,11 @@ final class GuideGateWiringTests: XCTestCase {
         return Fixture(store: store, prompts: prompts, seams: seams, gate: gate, spy: spy, notices: notices, pause: pause, tab: tab)
     }
 
+    /// As for a tab in `root`.
+    private static func decide(_ calls: [PendingToolCall], in root: String = "/p") -> PolicyDecision? {
+        GuideGate.decide(calls, in: GuideWorkspace(root: root, directory: root))
+    }
+
     private nonisolated static func item(_ kind: TimelineItem.Kind, _ text: String, isError: Bool = false) -> TimelineItem {
         TimelineItem(id: UUID().uuidString, kind: kind, status: .complete, body: .init(text: text, isError: isError), at: nil)
     }
@@ -430,12 +435,15 @@ final class GuideGateWiringTests: XCTestCase {
         XCTAssertEqual(origin(.claude, claudeUser("Build it")), mine, "an older claude marks nothing")
         for other in [claudeUser("Check the build", origin: "task-notification"), claudeUser("Check the build", origin: "scheduled"),
                       claudeUser("[Request interrupted by user for tool use]"), claudeUser("<task-notification>done</task-notification>"),
+                      claudeUser(PeerMessageEnvelope.transportNoticeHeader + #"\n{\"action\":\"peer_idle_notice\"}"#, origin: "human"),
                       claudeUser(SessionStore.resumePrompt, origin: "human"), claudeUser(SessionStore.accountSwitchContinuePrompt, origin: "human")] {
             XCTAssertEqual(origin(.claude, person, other), mine, other)
         }
         XCTAssertEqual(origin(.claude, person, guide), TurnOrigin(person: "0#0", hasFollowUp: true))
         XCTAssertEqual(origin(.claude, person, guide, person), TurnOrigin(person: "2000#0", hasFollowUp: false))
         XCTAssertEqual(origin(.claude, guide), TurnOrigin(person: nil, hasFollowUp: true))
+        let build = #"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Go"}}}}"#
+        XCTAssertEqual(origin(.grok, build, build.replacingOccurrences(of: "Go", with: PeerMessageEnvelope.transportNoticeHeader + #"\n{}"#)), mine)
         XCTAssertEqual(origin(.grok, #"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Go"}}}}"#), mine)
     }
 
@@ -467,8 +475,8 @@ final class GuideGateWiringTests: XCTestCase {
             let update = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any])
                 .flatMap { $0["params"] as? [String: Any] }?["update"] as? [String: Any])
             let id = try XCTUnwrap(update["toolCallId"] as? String), tool = try XCTUnwrap(update["title"] as? String)
-            decisions[tool] = GuideGate.decide(GrokOpenPromptReader().pendingCalls(
-                for: .permission(callID: id, tool: tool, summary: nil), inTranscriptAt: nowhere, tail: lines(record)) ?? [])
+            decisions[tool] = Self.decide(GrokOpenPromptReader().pendingCalls(
+                for: .permission(callID: id, tool: tool, summary: nil), inTranscriptAt: nowhere, tail: lines(record)) ?? [], in: "/proj")
         }
         for tool in ["run_terminal_command", "read_file", "list_dir", "grep", "write", "search_replace"] {
             XCTAssertEqual(decisions[tool], .allow, tool)
@@ -482,7 +490,7 @@ final class GuideGateWiringTests: XCTestCase {
             let calls = GrokOpenPromptReader().pendingCalls(
                 for: .permission(callID: "w", tool: "write", summary: nil), inTranscriptAt: nowhere,
                 tail: lines(grokCall("w", "write", #"{"file_path":"/p/a","content":"x"}"#, namespace: namespace)))
-            XCTAssertNil(GuideGate.decide(calls ?? []), namespace)
+            XCTAssertNil(Self.decide(calls ?? []), namespace)
         }
     }
 
@@ -496,14 +504,16 @@ final class GuideGateWiringTests: XCTestCase {
                   let tool = info["name"] as? String, let input = info["parameters"] as? [String: Any] else { continue }
             guard ["run_command", "write_to_file", "view_file"].contains(tool) else { continue }
             seen.insert(tool)
-            XCTAssertEqual(GuideGate.decide([PendingToolCall(agent: .gemini, tool: tool, input: input)]), .allow, "\(tool) \(input)")
+            // The run looked outside its project too, and those calls are the person's now.
+            let leaves = input.values.contains { ($0 as? String).map { $0.contains("/scratch") || $0.contains("/.gemini/") } ?? false }
+            XCTAssertEqual(Self.decide([PendingToolCall(agent: .gemini, tool: tool, input: input)], in: "/proj"), leaves ? nil : .allow, "\(tool) \(input)")
         }
         XCTAssertEqual(seen, ["run_command", "write_to_file", "view_file"])
         for (tool, input) in [("write_to_file", ["TargetFile": "/tmp/a.txt", "CodeContent": "hi", "toolSummary": "Create a.txt"]),
                               // The worked example in agy 1.5.31's own system prompt.
                               ("run_command", ["CommandLine": "npm test", "Cwd": "/home/project/", "Blocking": true, "WaitMsBeforeAsync": 0,
                                                "explanation": "Running the test suite again."])] as [(String, [String: Any])] {
-            XCTAssertEqual(GuideGate.decide([PendingToolCall(agent: .gemini, tool: tool, input: input)]), .allow, tool)
+            XCTAssertEqual(Self.decide([PendingToolCall(agent: .gemini, tool: tool, input: input)], in: "/home/project"), .allow, tool)
         }
     }
 
@@ -515,8 +525,8 @@ final class GuideGateWiringTests: XCTestCase {
         let properties = try XCTUnwrap((asked["payload"] as? [String: Any])?["properties"] as? [String: Any])
         func decide(_ permission: String, _ metadata: [String: Any]) throws -> PolicyDecision? {
             let record: [String: Any] = ["type": "prompt.asked", "kind": "permission", "id": "per_1", "permission": permission,
-                                         "patterns": ["x"], "metadata": metadata]
-            return GuideGate.decide(openCode(String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)))
+                                         "patterns": ["x"], "metadata": metadata, "call": "c1"]
+            return Self.decide(openCode(String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self), Self.started("bash")))
         }
         XCTAssertEqual(try decide(try XCTUnwrap(properties["permission"] as? String), try XCTUnwrap(properties["metadata"] as? [String: Any])), .allow)
         for (permission, metadata) in [
@@ -560,7 +570,10 @@ final class GuideGateWiringTests: XCTestCase {
 
     /// grok draws a child's card in the parent's terminal, where the parent's own may be up instead.
     func testGrokJudgesTheParentsCallsWithAChildsCard() throws {
-        let child = root.appendingPathComponent("child", isDirectory: true)
+        func childIn(_ directory: String) -> URL {
+            root.appendingPathComponent("sessions/\(GrokSessionFiles.encodedDirectoryName(forWorkingDirectory: directory))/child", isDirectory: true)
+        }
+        let child = childIn("/p")
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
         let user = #"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Go"}}}}"#
         try Data((user + "\n" + grokCall("c", "run_terminal_command", #"{"command":"npm test"}"#) + "\n").utf8)
@@ -572,7 +585,7 @@ final class GuideGateWiringTests: XCTestCase {
                 for: .permission(callID: "c", tool: "run_terminal_command", summary: "npm test"), inTranscriptAt: nowhere,
                 tail: ([user] + parent + [grokCall("sub", "spawn_subagent", #"{"prompt":"x"}"#)])
                     .enumerated().map { SourceLine(offset: $0.offset * 1000, text: $0.element) })
-            return GuideGate.decide(calls ?? [])
+            return Self.decide(calls ?? [])
         }
         XCTAssertEqual(decision(), .allow)
         XCTAssertEqual(decision(grokCall("p", "run_terminal_command", #"{"command":"npm run build"}"#)), .allow)
@@ -580,6 +593,13 @@ final class GuideGateWiringTests: XCTestCase {
         else { return XCTFail("the card may be the parent's push") }
         XCTAssertNil(decision(grokCall("p", "use_tool", #"{"tool_name":"mail__send"}"#)), "the parent's cannot be judged")
         XCTAssertNil(decision(grokCall("p", "exit_plan_mode", "{}")))
+
+        // The child may have been started somewhere else.
+        let stray = childIn("/Users/x")
+        try FileManager.default.createDirectory(at: stray.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: child, to: stray)
+        reader.childrenHoldingPermission = { _ in [stray] }
+        XCTAssertNil(decision())
     }
 
     /// A call raised before the window began would be missed, so the window grows until it holds the
@@ -593,7 +613,7 @@ final class GuideGateWiringTests: XCTestCase {
         f.store.applyRegistryForTesting([f.tab: SessionStatus(activity: .waiting)])
         let open = OpenPrompt.permission(callID: "b", tool: "run_terminal_command", summary: "ls")
         f.prompts.tail = { _, limit in limit > 256 ? (turn, true) : ([turn[2]], true) }
-        guard case .deny? = GuideGate.decide(f.prompts.pendingCalls(for: open, inSession: f.tab))
+        guard case .deny? = Self.decide(f.prompts.pendingCalls(for: open, inSession: f.tab))
         else { return XCTFail("the push is outside the first window") }
         let limits = Limits()
         f.prompts.tail = { _, limit in limits.asked.append(limit); return ([turn[2]], true) }
@@ -634,23 +654,46 @@ final class GuideGateWiringTests: XCTestCase {
         XCTAssertEqual(pending(), [], "a path that was not read")
     }
 
-    private func openCode(_ record: String) -> [PendingToolCall] {
-        OpenCodeOpenPromptReader().pendingCalls(for: .permission(callID: "per_1", tool: nil, summary: nil),
-                                                inTranscriptAt: nowhere, tail: lines(record)) ?? []
+    private func openCode(_ records: String...) -> [PendingToolCall] {
+        OpenCodeOpenPromptReader().pendingCalls(
+            for: .permission(callID: "per_1", tool: nil, summary: nil), inTranscriptAt: nowhere,
+            tail: records.enumerated().map { SourceLine(offset: $0.offset * 1000, text: $0.element) }) ?? []
+    }
+
+    /// The mirror's record of the call `c1`.
+    private static func started(_ tool: String, in directory: String? = nil) -> String {
+        #"{"call":"c1","tool":"\#(tool)","type":"prompt.call"\#(directory.map { #","workdir":"\#($0)""# } ?? "")}"#
+    }
+
+    /// OpenCode's shell takes a `workdir` and is told to use it in place of `cd`, and its request does
+    /// not say so. Unknown is not the project.
+    func testOpenCodesShellIsJudgedWhereItRuns() {
+        func asked(_ command: String, _ call: String = #","call":"c1""#) -> String {
+            #"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["x"],"metadata":{"command":"\#(command)"}\#(call)}"#
+        }
+        XCTAssertEqual(Self.decide(openCode(asked("rm -rf hooks"), Self.started("bash"))), .allow)
+        XCTAssertEqual(Self.decide(openCode(Self.started("bash"), asked("rm -rf hooks"))), .allow, "in either order")
+        XCTAssertEqual(Self.decide(openCode(asked("cat ../a.txt"), Self.started("bash", in: "src"))), .allow)
+        for directory in ["/p/.git", ".git", "/Users/x", "..", "~"] {
+            XCTAssertNil(Self.decide(openCode(asked("rm -rf hooks"), Self.started("bash", in: directory))), directory)
+        }
+        XCTAssertNil(Self.decide(openCode(asked("rm -rf hooks"))), "not known")
+        XCTAssertNil(Self.decide(openCode(asked("rm -rf hooks", ""), Self.started("bash"))), "not named")
+        XCTAssertNil(Self.decide(openCode(asked("rm -rf hooks", #","call":"c2""#), Self.started("bash"))), "another call's")
     }
 
     /// The shapes are OpenCode 1.18.34's own: a shell asks with `metadata.command`, a file tool
     /// outside the project with `metadata.filepath`.
     func testOpenCodeHandsOverTheCommandOrTheFile() {
-        XCTAssertEqual(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["ls"],"metadata":{"command":"ls\nrm -rf ~"}}"#),
+        XCTAssertEqual(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["ls"],"metadata":{"command":"ls\nrm -rf ~"},"call":"c1"}"#, Self.started("bash")),
                        [PendingToolCall(agent: .opencode, tool: "bash", input: ["command": "ls\nrm -rf ~"])])
         // The command is what matters here: the pattern alone names only a folder.
-        XCTAssertEqual(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{"command":"rm -rf ~","directories":["/Users/x"]}}"#)),
+        XCTAssertEqual(Self.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{"command":"rm -rf ~","directories":["/Users/x"]}}"#)),
                        CommandPolicy.decide(tool: "bash", summary: "rm -rf ~"))
-        XCTAssertNil(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{}}"#)),
+        XCTAssertNil(Self.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{}}"#)),
                      "a shell may have raised it")
         XCTAssertEqual(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_2","permission":"bash","patterns":["ls"],"metadata":{"command":"ls"}}"#), [])
-        XCTAssertNil(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["ls"],"metadata":{}}"#)),
+        XCTAssertNil(Self.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["ls"],"metadata":{}}"#)),
                      "patterns leave out `cd` and how the commands are joined")
     }
 
@@ -662,10 +705,10 @@ final class GuideGateWiringTests: XCTestCase {
                       #""permission":"github_merge_pr","patterns":["*"],"metadata":{}"#,
                       #""permission":"websearch","patterns":["*"],"metadata":{}"#,
                       #""permission":"bash","patterns":["*"],"metadata":{}"#] {
-            XCTAssertNil(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1",\#(asked)}"#)), asked)
+            XCTAssertNil(Self.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1",\#(asked)}"#)), asked)
         }
-        XCTAssertEqual(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"edit","patterns":["a.txt"],"metadata":{"filepath":"/p/a.txt","diff":"+git push --force"}}"#)), .allow)
-        guard case .deny? = GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"edit","patterns":["a, b"],"metadata":{"filepath":"a, b","files":[{"filePath":"/p/a"},{"filePath":"/Users/x/.ssh/config"}]}}"#))
+        XCTAssertEqual(Self.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"edit","patterns":["a.txt"],"metadata":{"filepath":"/p/a.txt","diff":"+git push --force"}}"#)), .allow)
+        guard case .deny? = Self.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"edit","patterns":["a, b"],"metadata":{"filepath":"a, b","files":[{"filePath":"/p/a"},{"filePath":"/Users/x/.ssh/config"}]}}"#))
         else { return XCTFail("one file of a patch") }
     }
 
@@ -674,7 +717,45 @@ final class GuideGateWiringTests: XCTestCase {
     func testOpenCodeMayReadTheGuidesOwnSkillFiles() {
         let skill = GuidePluginLocation.skillFile("guide-start", in: GuidePluginLocation.materializedDirectory)
         let folder = skill.deletingLastPathComponent().path
-        XCTAssertEqual(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["\#(folder)/*"],"metadata":{"filepath":"\#(skill.path)","parentDir":"\#(folder)"}}"#)),
-                       .allow)
+        let asked = #"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["\#(folder)/*"],"metadata":{"filepath":"\#(skill.path)","parentDir":"\#(folder)"},"call":"c1"}"#
+        XCTAssertEqual(Self.decide(openCode(asked, Self.started("read"))), .allow)
+        // By default this is the only question OpenCode asks before it writes there.
+        for tool in ["edit", "write", "apply_patch"] { XCTAssertNil(Self.decide(openCode(asked, Self.started(tool))), tool) }
+        XCTAssertNil(Self.decide(openCode(asked)), "which tool is not known")
+    }
+
+    // MARK: Where the project ends
+
+    /// The bounds are the tab's own project folder, whatever folder its brief was found in.
+    func testTheProjectIsTheTabsOwnFolder() throws {
+        let f = standUp(.grok)
+        XCTAssertEqual(f.seams.workspace(of: f.tab), GuideWorkspace(root: project.path, directory: project.path))
+        let inner = project.appendingPathComponent("src")
+        let nested = f.store.newSession(in: inner, agent: .grok).id
+        XCTAssertEqual(f.seams.projectRoot(of: nested)?.path, project.path, "the brief is further up")
+        XCTAssertEqual(f.seams.workspace(of: nested)?.root, inner.path)
+        XCTAssertNil(f.seams.workspace(of: UUID()))
+    }
+
+    func testAWorktreeOfTheProjectIsItsOwnRoot() throws {
+        let files = FileManager.default
+        let real = root.resolvingSymlinksInPath()
+        let project = real.appendingPathComponent("project"), tree = real.appendingPathComponent("elsewhere/feat")
+        let note = project.appendingPathComponent(".git/worktrees/feat")
+        for folder in [note, tree.appendingPathComponent("src"), real.appendingPathComponent("other/.git")] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func bound(_ directory: String) -> String { StoreGuideGateSeams.root(project: project.path, directory: directory) }
+        try Data("gitdir: \(note.path)\n".utf8).write(to: tree.appendingPathComponent(".git"))
+        XCTAssertEqual(bound(tree.path), project.path, "git does not know of it")
+        try Data("\(tree.path)/.git\n".utf8).write(to: note.appendingPathComponent("gitdir"))
+        XCTAssertEqual(bound(tree.path), tree.path)
+        XCTAssertEqual(bound(tree.appendingPathComponent("src").path), tree.path)
+        XCTAssertEqual(StoreGuideGateSeams.root(project: tree.appendingPathComponent("src").path, directory: tree.path), tree.appendingPathComponent("src").path,
+                       "the same checkout")
+        try Data("gitdir: ../../project/.git/worktrees/feat\n".utf8).write(to: tree.appendingPathComponent(".git"))
+        try Data("../../../../elsewhere/feat/.git\n".utf8).write(to: note.appendingPathComponent("gitdir"))
+        XCTAssertEqual(bound(tree.path), tree.path, "with relative paths")
+        for directory in ["project", "project/src", "other", ""] { XCTAssertEqual(bound(real.appendingPathComponent(directory).path), project.path, directory) }
+        XCTAssertEqual(StoreGuideGateSeams.root(project: real.appendingPathComponent("other").path, directory: tree.path),
+                       real.appendingPathComponent("other").path, "another repository's")
     }
 }

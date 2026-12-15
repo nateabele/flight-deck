@@ -7,7 +7,7 @@ carried forward on trust.
 
 ## Guide hooks that could not be installed in the agent (2026-12-15)
 
-Flight Deck's own gate covers these tabs (Task 14 of the guided-mode plan adds it). Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
+Flight Deck's own gate (`GuideGate`) covers these tabs. Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
 which spends one model turn.
 
 - **agy: neither the before-tool nor the end-of-turn hook is proven.** On 1.5.31 Google refuses this Mac's
@@ -32,7 +32,20 @@ which spends one model turn.
   gate answers one dialog per call id, and neither agent's files say whose card is on screen, only which
   calls are open. After the first answer the newest open call can keep the same id while the next card is
   up, and answering that id again could approve a card nobody judged. The person is notified instead.
-- **Some of the agents' own tools are still asked about.** The gate approves only calls in `KnownTool`,
+- **The gate approves a short list, and the person gets the rest.** A shell command is answered only when
+  `AutoApproval` can prove it safe: plain commands, programs and options in GuideKit's `Programs`, every
+  path in the tab's project or a temp folder, and no secrets or hooks files. So a guided grok, agy or
+  OpenCode tab shows more dialogs than a claude or codex one. Asked about on purpose: `$VARIABLES`,
+  here-documents, `sed -i`, `awk`, `jq`, `make`, `docker`, `cargo`, `go`, `.venv/bin/…`, and every deploy.
+  Add to `Programs` from dialogs people really see, with a line in `AutoApprovalTests` for what stays out.
+- **A script of the project's is run unread.** `npm test`, `node src/x.js` and `python x.py` do whatever the
+  project's own files say, and the agent may have just written those. Only the name is looked at
+  (`npm run deploy` is asked about).
+- **grok may keep its shell's folder from one command to the next.** Its 1.0.30 binary holds both texts:
+  "Shell state (cwd, env vars) persists" and "Each command runs in a fresh shell". Which one a tab gets
+  was not probed. If it persists and the person approves a `cd` out of the project, later relative paths are
+  still judged from the tab's folder: `rm -rf build` would be approved and run over there.
+- **Some of the agents' own tools are still asked about.** A known tool is one in `KnownTool`,
   and a tool goes there once its input has been seen. Missing: agy's `replace_file_content` and
   `multi_replace_file_content` (its 1.5.31 binary has several variants of their keys), and grok's web
   tools, which it does not offer a custom model. To add grok's, run `grok -p` against a scripted
@@ -46,8 +59,9 @@ which spends one model turn.
 - **A server that is already running never gets the guide skills.** They are put in `skills.paths` only
   when the server is spawned with a guided tab on the account. If the first guided project comes later,
   or the server was adopted from before, OpenCode does not list them, so the session's orientation names
-  each skill's file to read instead. The files are outside the project, so OpenCode asks the person for
-  `external_directory` permission at the first read (probed on 1.18.34, default permissions). Closing
+  each skill's file to read instead. The files are outside the project, so OpenCode asks for
+  `external_directory` permission at the first read (probed on 1.18.34, default permissions), and
+  `GuideGate` answers it once the brief is confirmed. Before that the person does. Closing
   the account's last OpenCode tab stops the server, and the next one lists the skills. Also probed on
   1.18.34: no request adds a skills path to a running server. `PATCH /config` answers 200, writes a
   `config.json` into the project folder and changes no skill list.

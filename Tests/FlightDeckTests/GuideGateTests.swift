@@ -37,6 +37,8 @@ final class GuideGateTests: XCTestCase {
         func isGuidedTab(_ id: UUID) -> Bool { guided && !worker }
         func isGuidedWorker(_ id: UUID) -> Bool { guided && worker }
         func projectRoot(of id: UUID) -> URL? { URL(fileURLWithPath: "/p") }
+        var place: GuideWorkspace? = GuideGateTests.place
+        func workspace(of id: UUID) -> GuideWorkspace? { place }
         func agent(of id: UUID) -> AgentID? { agentID }
         func isIdle(_ id: UUID) -> Bool { idle }
         func hasQueuedPrompt(_ id: UUID) -> Bool { queued || followUpQueued }
@@ -71,6 +73,8 @@ final class GuideGateTests: XCTestCase {
             return true
         }
     }
+
+    fileprivate nonisolated static let place = GuideWorkspace(root: "/p", directory: "/p")
 
     private let tab = UUID()
     private let seams = FakeSeams()
@@ -553,14 +557,57 @@ final class GuideGateTests: XCTestCase {
 
     func testEveryCallTheDialogMayShowIsJudged() {
         let safe = Self.shell(.grok, "ls"), force = Self.shell(.grok, "git push -f")
-        XCTAssertEqual(GuideGate.decide([safe, safe]), .allow)
-        guard case .deny? = GuideGate.decide([safe, force]) else { return XCTFail("the card on screen may be the push") }
-        XCTAssertNil(GuideGate.decide([safe, PendingToolCall(agent: .grok, tool: "use_tool", input: [:])]), "one of them cannot be read")
-        XCTAssertNil(GuideGate.decide([]))
+        XCTAssertEqual(GuideGate.decide([safe, safe], in: Self.place), .allow)
+        guard case .deny? = GuideGate.decide([safe, force], in: Self.place) else { return XCTFail("the card on screen may be the push") }
+        XCTAssertNil(GuideGate.decide([safe, PendingToolCall(agent: .grok, tool: "use_tool", input: [:])], in: Self.place), "one of them cannot be read")
+        XCTAssertNil(GuideGate.decide([], in: Self.place))
     }
 
     private func decide(_ agent: AgentID, _ tool: String, _ input: [String: Any]) -> PolicyDecision? {
-        GuideGate.decide([PendingToolCall(agent: agent, tool: tool, input: input)])
+        GuideGate.decide([PendingToolCall(agent: agent, tool: tool, input: input)], in: Self.place)
+    }
+
+    /// A shell command that no deny rule fits is still not approved unless it is proven safe, and a file
+    /// only inside the project.
+    func testACallIsApprovedOnlyInsideTheProject() {
+        let home = NSHomeDirectory()
+        let calls: [(AgentID, String, [String: Any])] = [
+            (.gemini, "run_command", ["CommandLine": "rm -rf *", "Cwd": "/Users/x"]), (.gemini, "run_command", ["CommandLine": "ls", "Cwd": "/Users/x"]),
+            (.gemini, "run_command", ["CommandLine": "ls", "Cwd": "../x"]), (.gemini, "run_command", ["CommandLine": "cat config", "Cwd": "/p/.git"]),
+            (.grok, "run_terminal_command", ["command": "(git push --force)"]), (.grok, "run_terminal_command", ["command": "find ~ -delete"]),
+            (.grok, "run_terminal_command", ["command": "terraform destroy -auto-approve"]),
+            (.grok, "write", ["file_path": "~/.zshrc", "content": "x"]), (.grok, "write", ["file_path": "\(home)/.zshrc", "content": "x"]),
+            (.grok, "write", ["file_path": "~/Library/LaunchAgents/a.plist", "content": "x"]), (.grok, "write", ["file_path": "/p/.git/hooks/pre-commit", "content": "x"]),
+            (.grok, "read_file", ["target_file": "~/.aws/credentials"]), (.grok, "read_file", ["target_file": "/p/.env"]), (.grok, "list_dir", ["target_directory": "/Users/x"]),
+            (.grok, "grep", ["pattern": ".*", "path": "/Users/x"]), (.grok, "grep", ["pattern": ".*", "glob": "/Users/x/.ssh/*"]), (.grok, "grep", ["pattern": ".*", "glob": "**/.env*"]),
+            (.opencode, "grep", ["pattern": ".*", "path": "/Users/x", "include": "**/.ssh/*"]), (.opencode, "grep", ["pattern": ".*", "include": "../**"]),
+            (.opencode, "grep", ["pattern": ".*", "include": "**/.ssh/*"]), (.opencode, "glob", ["pattern": "/Users/x/.ssh/*"]), (.opencode, "glob", ["pattern": "/Users/x/*"]),
+            (.opencode, "glob", ["pattern": "*", "path": "/Users/x"]), (.opencode, "external_directory", ["filepath": "\(home)/.ssh", "parentDir": home]),
+            (.opencode, "external_directory", ["filepath": "\(home)/.zshrc", "parentDir": home]),
+            (.opencode, "external_directory", ["command": "ls", "directories": ["\(home)/.ssh"], "patterns": ["\(home)/.ssh/*"]]),
+            (.opencode, "external_directory", ["command": "ls /tmp", "directories": ["/tmp"], "patterns": ["/Users/x/*"]]),
+            (.opencode, "edit", ["filepath": "/Users/x/a", "diff": ""]), (.opencode, "webfetch", ["url": "file:///etc/passwd"]),
+        ]
+        for (agent, tool, input) in calls { XCTAssertNotEqual(decide(agent, tool, input), .allow, "\(tool) \(input)") }
+        for (agent, tool, input) in [
+            (.gemini, "run_command", ["CommandLine": "cat ../a.txt", "Cwd": "/p/src"]), (.gemini, "run_command", ["CommandLine": "npm test", "Cwd": "src"]),
+            (.grok, "grep", ["pattern": "TODO", "path": "src", "glob": "**/*.{ts,tsx}"]), (.grok, "write", ["file_path": "src/a.ts", "content": "x"]),
+            (.opencode, "glob", ["pattern": "/p/src/*"]), (.opencode, "grep", ["pattern": "TODO", "include": "*.ts"]),
+        ] as [(AgentID, String, [String: Any])] { XCTAssertEqual(decide(agent, tool, input), .allow, "\(tool) \(input)") }
+    }
+
+    /// A `.guide/` in the home folder is no reason to call everything there the project.
+    func testNothingIsApprovedWithoutAProjectOfItsOwn() async {
+        let calls = [Self.shell(.grok, "ls"), PendingToolCall(agent: .grok, tool: "write", input: ["file_path": "a.txt", "content": "x"])]
+        for root in [NSHomeDirectory(), "/Users", "/"] {
+            for call in calls { XCTAssertNil(GuideGate.decide([call], in: GuideWorkspace(root: root, directory: root)), root) }
+        }
+        XCTAssertNil(GuideGate.decide([calls[0]], in: nil))
+        seams.agentID = .grok
+        seams.place = GuideWorkspace(root: NSHomeDirectory(), directory: NSHomeDirectory())
+        seams.prompt = permission("npm test")
+        await observeAndSettle(edge(.busy, .waiting))
+        XCTAssertEqual(seams.attempts, 0)
     }
 
     /// Every input the two reviews found approved, and their neighbours. Asked of all three agents,

@@ -73,7 +73,9 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
             // A child's first message is its only one, so its whole file is the turn.
             let lines = GrokSubagents.tailLines(of: child.appendingPathComponent(GrokSessionFiles.transcriptName), maxBytes: 8 << 20)
             // A child known to hold a card, with no call to show for it, is one that cannot be judged.
-            guard let held = Self.openCalls(in: lines), !held.isEmpty else { return [] }
+            // It has a directory of its own, which the folder its session is in is named after.
+            guard let directory = child.deletingLastPathComponent().lastPathComponent.removingPercentEncoding, directory.hasPrefix("/"),
+                  let held = Self.openCalls(in: lines, directory: directory), !held.isEmpty else { return [] }
             calls += held
         }
         guard calls.contains(where: { $0.id == open.callID }),
@@ -88,7 +90,7 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
 
     /// Nil when `lines` does not reach back to the start of the turn: a call from before them may be
     /// the one on screen. Without the calls that only wait on a child, which raise no card.
-    private static func openCalls(in lines: [SourceLine]) -> [(id: String, call: PendingToolCall)]? {
+    private static func openCalls(in lines: [SourceLine], directory: String? = nil) -> [(id: String, call: PendingToolCall)]? {
         let items = lines.flatMap { GrokTimelineMapper.items(inLine: $0.text, at: $0.offset) }
         let start = items.lastIndex { $0.kind == .userTurn }
         guard start != nil || lines.first?.offset == 0 else { return nil }
@@ -104,7 +106,7 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
             guard !GrokSubagents.waitingTools.contains(tool) else { return nil }
             let own = (update["_meta"] as? [String: Any])?["x.ai/tool"] as? [String: Any]
             return (id, PendingToolCall(agent: .grok, tool: tool, input: update["rawInput"] as? [String: Any] ?? [:],
-                                        isBuiltIn: ownNamespaces.contains(own?["namespace"] as? String ?? "")))
+                                        isBuiltIn: ownNamespaces.contains(own?["namespace"] as? String ?? ""), directory: directory))
         }
     }
 
