@@ -28,3 +28,39 @@ final class GuidePluginTests: XCTestCase {
         XCTAssertFalse(folders.contains { $0.hasPrefix("guide-") })
     }
 }
+
+// Why: a hook must never fail closed on its own error, and outside a guided tab it must say nothing.
+extension GuidePluginTests {
+    private func runWrapper(_ args: [String], env: [String: String]) throws -> (status: Int32, out: String) {
+        let dir = try XCTUnwrap(GuidePluginLocation.directory(bundle: Bundle(for: Self.self)))
+        let p = Process()
+        p.executableURL = dir.appendingPathComponent("bin/fd-guide-hook")
+        p.arguments = args
+        p.environment = env
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardInput = FileHandle.nullDevice
+        try p.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    func testAMissingBinaryAllowsWithNoOutput() throws {
+        let r = try runWrapper(["stop-gate", "claude"],
+                               env: ["FLIGHTDECK_GUIDE_BIN": "/nonexistent", "PATH": "/usr/bin:/bin"])
+        XCTAssertEqual(r.status, 0)
+        XCTAssertEqual(r.out, "")
+    }
+
+    func testOrientationPrintsOnlyInAGuidedTab() throws {
+        let dir = try XCTUnwrap(GuidePluginLocation.directory(bundle: Bundle(for: Self.self)))
+        let text = try String(contentsOf: dir.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
+        let guided = try runWrapper(["orientation", "claude"], env: ["FD_GUIDED": "1", "PATH": "/usr/bin:/bin"])
+        XCTAssertEqual(guided.status, 0)
+        XCTAssertEqual(guided.out, text)
+        let plain = try runWrapper(["orientation", "claude"], env: ["PATH": "/usr/bin:/bin"])
+        XCTAssertEqual(plain.status, 0)
+        XCTAssertEqual(plain.out, "")
+    }
+}

@@ -12,6 +12,7 @@ This skill writes the direction brief and gets the person to confirm it. It is t
 1. Run `fd-guide brief status`.
 2. Continue only if it returns `guided: true`. If it does not, stop. The project is not guided.
 3. If the status is `confirmed` and the person asked for nothing new, stop. Do not ask anything.
+4. If the status is `stale`, an amendment awaits confirmation. Go to "Write the brief" and confirm the amendment.
 
 ## Ask
 
@@ -26,7 +27,7 @@ Write `.guide/direction.md` with these five sections:
 1. **Product.** What the product is and who it is for, in the person's words.
 2. **Stack.** The chosen stack and why. Until the stack catalog exists, write: "to be chosen from the catalog".
 3. **Scope.** What is in scope now. What is later or out.
-4. **Cost.** Free tiers while you build. Paid upgrades go to one `spend` Need at the go-live milestone. Name a monthly ceiling for metered costs. Every other new recurring cost is its own `spend` Need.
+4. **Cost.** Free tiers while you build. Name a monthly ceiling for metered costs. Until `flightdeck need` exists, state each paid upgrade and each new recurring cost in one line in the brief.
 5. **Cares.** Anything the person said they care about: look, tone, platforms.
 
 Keep the brief short. Use plain words. Write it first, before you ask for confirmation.
@@ -39,8 +40,9 @@ Claude's plan mode lets you write only the plan file. Follow this order:
 2. Call EnterPlanMode.
 3. Put the brief in the plan file.
 4. Call ExitPlanMode. The person approves or changes the plan.
-5. If the person approved with changes, update `.guide/direction.md` to match.
-6. Run `fd-guide brief confirm --via plan-approval`.
+5. If the person rejects the plan or asks for changes, do NOT run `brief confirm`. Edit `.guide/direction.md`. Then repeat from step 2.
+6. If the person approved with changes, update `.guide/direction.md` to match.
+7. Only after an approval, run `fd-guide brief confirm --via plan-approval`.
 
 ## Confirm in any other agent
 
@@ -50,8 +52,8 @@ Run `fd-guide brief request-confirm`. Flight Deck shows the person one confirm c
 
 1. Edit `.guide/direction.md`.
 2. Confirm again, the same way as above.
-3. Log the change with `fd-guide decide`.
+3. Log the change: `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`.
 
 ## After the brief is confirmed
 
-Do not ask the person anything an agent can do. Decide. Log each decision with `fd-guide decide`. When only a person can do a thing, say it in one line and stop.
+Do not ask the person anything an agent can do. Decide. Log each decision with `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`. When only a person can do a thing, say it in one line and stop.

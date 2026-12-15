@@ -19,9 +19,12 @@ You can also run `fd-guide brief show` to print the brief.
 1. Read the file that holds the answer.
 2. Answer in plain words. Use short sentences. Do not use jargon.
 3. Say why you chose it. Quote the reason from the log.
-4. Say how the person can change it. Use the "say:" line from the entry.
+4. Say how the person can change it. Use the entry's "To change:" line.
 5. If the files do not hold the answer, say so in one line. Do not guess.
 
 ## When the person wants a change
 
-Do not make the change in this skill. Tell the person the one sentence to say. If the change is outside the brief, run the `guide-start` skill.
+This skill only reads. Finish the explanation first. Then act:
+
+- If the change is inside the brief, make it as ordinary work. Log it with `fd-guide decide --what "…" --why "…" --undo "say: …" [--instead "…"]`.
+- If the change is outside the brief, run the `guide-start` skill.
