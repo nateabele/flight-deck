@@ -108,7 +108,7 @@ final class FleetService: ObservableObject {
     /// never touch a host need not build a registry; the app always passes one, and a nil
     /// here answers `hosts_unavailable` rather than an empty list that would claim no host
     /// is paired.
-    private let hosts: HostService?
+    let hosts: HostService?
     /// `host.changed` events for `hosts`; nil without one.
     private var hostEvents: HostEventRelay?
     /// Answers `delegate.*` and `recipe.*` (spec §5). Set by the app once its host links are

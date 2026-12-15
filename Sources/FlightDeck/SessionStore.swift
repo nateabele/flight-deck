@@ -14016,3 +14016,30 @@ extension SessionStore: SessionCommandSink {}
 struct NewTabRefusal: Error {
     let error: AgentLaunchError?
 }
+
+/// What a bug report (`BugReportSnapshot`) can learn only from this file's private state. Reads,
+/// and builds nothing: no lazy service, no surface, no re-attach.
+extension SessionStore {
+    struct ReportFacts {
+        var hasSurface: Bool
+        /// The status registry of this tab's account is being read. Without it the tab shows no status.
+        var watchesStatus: Bool
+        var composer: ComposerReadiness
+        var anchor: ConversationPin.Anchor?
+        var renamePending: Bool
+        var retryAttempt: Int?
+    }
+
+    func reportFacts(_ session: Session) -> ReportFacts {
+        let account = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) ?? session.accountID
+        return ReportFacts(
+            hasSurface: surfaces[session.id] != nil, watchesStatus: statusWatchers[account] != nil || statusWatchers[session.accountID] != nil,
+            composer: composerReadinessByTab[session.id] ?? .unknown, anchor: anchors[session.id],
+            renamePending: pendingRenames[session.id] != nil, retryAttempt: retryEpisodes[session.id]?.attempt)
+    }
+
+    /// Every account's rows as last scanned, before they are merged by pid.
+    var reportRegistryRows: [(account: UUID?, row: ClaudeStatusFile.Entry)] {
+        registryRows.flatMap { account, rows in rows.values.sorted { $0.pid < $1.pid }.map { (account, $0) } }
+    }
+}

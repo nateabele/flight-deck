@@ -4493,6 +4493,46 @@ folder. See HANDOFF §5.5. `CodexBundledSkill(name:)` copies a skill folder and 
 `.flightdeck-managed` digest sidecar.
 
 
+## Bug reports (`Sources/FlightDeck/BugReport/`, `services/bug-report/`)
+
+A report about Flight Deck itself: enough local state to diagnose it, with secrets and private data
+taken out. **It always asks before submitting.** `BugReportCollector` prepares files and makes no
+network call; `BugReportSender.send` is called only by the person's press of Send, once per press.
+Nothing is queued, and nothing is sent again after `send` returns. Before uploading, `send` checks
+that the zip still has the sha256 the person was shown, and refuses if not.
+
+| File | What |
+|---|---|
+| `BugReportLiveState.swift` | `BugReportSnapshot.take`, the one step on the main actor: what only memory knows. `completed` adds the facts that cost a system call per tab, off it. |
+| `BugReportSources.swift` | What is read from disk, one function per file in the bundle. No folder is walked for whatever it holds, and no database is opened. |
+| `BugReportShape.swift` | The allow-list of fields for each JSON file. A field the app starts writing later stays out until it is listed here. |
+| `BugReportLog.swift` | The unified log through `log show`, in slices, newest first, because `OSLogStore` gives an app only its present process. |
+| `BugReportRedactor.swift` | The last step for every file: secrets, environment values, URLs' logins and queries, people, machines, addresses, paths, other projects. JSON is redacted by value, so it stays JSON. |
+| `BugReportFolder.swift` | `Bug Reports/<id>/{files,bundle.zip}`, mode 0700, deleted on discard, after a successful send and after 7 days (checked at launch and every 6 hours). |
+| `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
+
+The bundle holds `report.json` (version, draft, files, what was trimmed or left out),
+`live-state.json`, `swarms.json`, `task-leases.json`, `saved-tabs.json`, `lost-messages.jsonl`,
+`hosts.json`, `crashes.json` and `app-log.jsonl`; with a planning request, `intake.json`,
+`intake-rounds.json`, `intake-seats.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
+request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
+source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure. Text people
+wrote is kept only for the request the report is about; elsewhere its length is. The report's own
+project is `project-1`, and other projects and machines are `project-2`, `host-1` and so on.
+
+To decide what a report must hold, ask which fact settled a past bug:
+
+| Bug | Deciding fact | Where the report has it |
+|---|---|---|
+| A live agent shown as absent (`2898117a0`) | a status file naming a pid that started later | `live-state.json`: `statusFiles[].startedAt` beside `pidStartedAt` |
+| A phone message never typed (`d896ab134`) | no client attached to the tab's daemon | `live-state.json`: `tabs[].terminalAttached`, `queued` |
+| A task held 6.5 hours by a stopped agent (`444898e75`) | a standing API error with automatic retry off | `live-state.json`: `tabs[].apiError`, `settings.retryAPIErrors`; `task-leases.json`: `failing` |
+| A swarm frozen by a hung `br` (`512a9b5f5`) | a child process minutes old | `live-state.json`: `commandsRunning` |
+| A swarm that never recovers from a lost prompt (`adf450aaa`) | an agent that never began its turn | `swarms.json`: `turnSeen`, `launchRetry`; `swarm-log.jsonl` |
+
+`BugReportCollectorTests` plants a canary of every private kind in every source and greps the
+unzipped bundle. **Add a source, and add its canary to `BugReportFixture`.**
+
 ## Not yet built (design, not code)
 
 **The shared code index and the context engine** are design only — see the
