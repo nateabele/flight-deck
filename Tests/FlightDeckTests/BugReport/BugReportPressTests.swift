@@ -124,6 +124,29 @@ final class BugReportPressTests: XCTestCase {
         }
     }
 
+    /// The report waited behind another sheet, gathered and long since "read". It comes up in that one's
+    /// place, so the second half of a double click there would land on its Send.
+    func testAReportThatWaitedBehindAnotherSheetIsReadOnlyOnceItIsUp() async throws {
+        let model = model()
+        try await read(model)
+        XCTAssertTrue(model.canSend)
+        let host = NSHostingView(rootView: BugReportSheet(model: model))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        // Never ordered in: no window appears.
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let isNew = await reached(1) { !model.canSend }
+        XCTAssertTrue(isNew, "Send was on the moment the sheet came up")
+        model.send()
+        XCTAssertEqual(sender.sent.count, 0)
+        try await wait(1200)
+        XCTAssertTrue(model.canSend)
+        window.contentView = nil
+        model.putAway()
+    }
+
     // MARK: Escape
 
     /// Escape is Cancel while it is being sent and "Don't send" after. Twice quickly must not say no to

@@ -27,6 +27,7 @@ struct BugReportSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bug-report-sheet")
         .onChange(of: model.phase) { saveError = nil }
+        .onAppear(perform: model.cameUp)
         .alert("Discard what you wrote?", isPresented: $model.asksToDiscard) {
             Button("Keep editing", role: .cancel) {}
             Button("Discard", role: .destructive, action: model.discardAndClose)
