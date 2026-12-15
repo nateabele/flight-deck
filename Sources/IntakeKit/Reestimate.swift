@@ -122,6 +122,26 @@ public enum Reestimate {
         """
     }
 
+    /// One estimator turn's request: read-only in the project, with the folders and files the
+    /// intake's request named (`NamedPaths`). The prompt file is in the intake's own folder, which
+    /// the policy grants as the schema's folder; it is not listed as a named file, because the
+    /// deny list covers Flight Deck's data and every runtime refuses a named path it covers.
+    public static func request(seat: ModelChoice, project: URL, schema: URL, promptFile: URL, prompt: String,
+                               resume: String?, account: AgentAccountRef?, namedPaths: [String]) -> HeadlessRequest {
+        let named = NamedPaths.split(namedPaths)
+        return HeadlessRequest(agent: seat.agent, model: seat.model, effort: seat.effort, cwd: project,
+                               readableDirs: named.folders, prompt: prompt + NamedPaths.promptSection(namedPaths),
+                               schemaFile: schema, schemaJSON: schemaJSON, resumeSessionID: resume,
+                               access: .readOnly, account: account, readableFiles: named.files, namedFolders: named.folders)
+    }
+
+    /// Why a turn could not start, for the swarm log: the error's first line, the home folder
+    /// shortened to `~`, at most 160 characters.
+    public static func failureReason(_ error: Error, home: String = NSHomeDirectory()) -> String {
+        let line = String(describing: error).split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return String(line.replacingOccurrences(of: home, with: "~").prefix(160))
+    }
+
     private static func finishedLine(_ task: TaskFacts) -> String {
         var line = "- \(task.id) \"\(task.title)\" (\(kindAndWave(task))): "
         if let actual = task.actual {
