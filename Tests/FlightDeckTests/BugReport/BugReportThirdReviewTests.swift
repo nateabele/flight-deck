@@ -62,6 +62,13 @@ final class BugReportThirdReviewTests: XCTestCase {
         assertGone(["grace"], from: ops)
     }
 
+    func testL2TheAppsOwnStatesStayAsTheyAre() throws {
+        for health in ["live", "unknown", "stalled: silent for 30 minutes"] {
+            let live: [String: Any] = ["tabs": [["composer": "live", "moving": "account"]], "swarms": [["agents": [["health": health]]]]]
+            XCTAssertEqual(BugReportShape.liveState.cut(live, by: redactor) as? NSDictionary, live as NSDictionary)
+        }
+    }
+
     // MARK: L3
 
     private static let key = "ghp_" + String(repeating: "a1B2", count: 9)
