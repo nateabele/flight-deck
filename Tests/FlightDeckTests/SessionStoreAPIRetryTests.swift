@@ -22,6 +22,7 @@ import FleetKit
 /// | Tab closed | `testClosingTheTabClearsRetryState` |
 /// | Preference off | `testNothingArmsWhenThePreferenceIsOff`, and
 ///   `testTurningThePreferenceOffMidBackoffStopsIt` for the mid-outage toggle |
+/// | Preference off, for a swarm agent with no task | `testASwarmAgentWithNothingToDoIsNotRetriedWithThePreferenceOff` |
 /// | Nothing types twice | `testOneTickInsideASettleWindowTypesOnce` |
 ///
 /// **And the stop that is not a stop: the backoff itself.** The nudge is a user record, so
@@ -104,7 +105,7 @@ final class SessionStoreAPIRetryTests: XCTestCase {
         /// Attached by every builder below, and the reason is `FleetReplicator`'s own doc
         /// comment: the drift assertion only fires in a test that installs one, so "a feature
         /// landing new mutation sites has to bring the check to them". This feature lands
-        /// three — `flushRetryBackoff`'s due branch, its re-arm branch, and `disarmAllRetries`
+        /// three — `flushRetryBackoff`'s due branch, its re-arm branch, and `disarmRetry`
         /// — and before this was attached not one line of them ever ran under the assertion,
         /// which is the entire compatibility argument for riding retry state inside
         /// `SessionAPIError` instead of adding a `FleetEvent` case.
@@ -900,14 +901,14 @@ final class SessionStoreAPIRetryTests: XCTestCase {
     }
 
     /// The reap has to run while the preference is OFF too, which is the one path that used
-    /// to skip it: `flushRetryBackoff` short-circuited to `disarmAllRetries()` before ever
+    /// to skip it: `flushRetryBackoff` used to return early with the preference off, before ever
     /// reaching the reap, so an episode created before a toggle-off lingered for the life of
     /// the process. Bounded and harmless, but the reap's own doc comment promises exactly the
     /// leak prevention that path skipped.
     ///
     /// Two ticks, not one, and that is the mechanism rather than padding: on the first tick
     /// the error is still armed, and the reap deliberately never drops an armed episode. The
-    /// same tick's `disarmAllRetries` strips the schedule, so the second tick judges it on age
+    /// same tick's `disarmRetry` strips the schedule, so the second tick judges it on age
     /// alone.
     func testAnEpisodeIsReapedEvenWhileThePreferenceIsOff() {
         let harness = makeHarness()
@@ -1082,6 +1083,86 @@ final class SessionStoreAPIRetryTests: XCTestCase {
         XCTAssertTrue(harness.spy.events.isEmpty, "not one keystroke while the preference is off")
     }
 
+    // MARK: - Swarm agents
+
+    /// Puts `tab` in a swarm as the agent working on `task`, through the swarms file, as a relaunch
+    /// finds it.
+    private func putInSwarm(_ harness: Harness, task: String? = "fx-1", state: SwarmAgentState = .working,
+                            swarm: SwarmState = .running) -> SwarmService {
+        var record = SwarmRecord(id: UUID(), project: tmp.path, cap: 2, poolCaps: [:], filter: .allReady,
+                                 state: swarm, agents: [], createdAt: harness.time)
+        record.agents = [SwarmAgentRecord(session: harness.tab, agentName: "BlueLake", block: SwarmFixtures.block(),
+                                          lease: nil, task: task, state: state, stateSince: harness.time)]
+        SwarmStore(root: harness.store.resolvedSwarmsRoot).save([record])
+        return harness.store.swarmService
+    }
+
+    /// The stall this is for (2026-12-15): the network was down for ten minutes at night, the
+    /// agent's turn ended on it, and its task sat with it for 6.5 hours. The swarm never nudges an
+    /// agent whose requests fail, because the retry ladder does that; and the ladder was off.
+    func testASwarmAgentWithATaskIsRetriedWithThePreferenceOff() {
+        let harness = makeHarness(autoRetry: false)
+        _ = putInSwarm(harness)
+
+        harness.store.apply(.apiError(Self.transient), to: harness.tab)
+
+        assertDue(harness.store.apiErrors[harness.tab]?.nextRetryAt, rung: 30, from: harness.time)
+        harness.store.maintenanceTickForTesting()
+        XCTAssertEqual(harness.store.apiErrors[harness.tab]?.retryAttempt, 1, "a tick before it is due keeps it armed")
+        XCTAssertTrue(harness.spy.events.isEmpty)
+
+        harness.time += 34
+        harness.store.maintenanceTickForTesting()
+        XCTAssertEqual(harness.store.apiErrors[harness.tab]?.retryAttempt, 2)
+        harness.store.maintenanceTickForTesting()
+        XCTAssertEqual(harness.spy.sent, [resumeText(for: .claude)])
+    }
+
+    /// Restore runs before the swarms are read, so nothing can arm there.
+    func testASwarmAgentsFailureFromBeforeARelaunchIsRetriedOnceTheSwarmsAreRead() {
+        let harness = makeRestoredHarness(apiError: Self.transient, autoRetry: false)
+        XCTAssertNil(harness.store.apiErrors[harness.tab]?.retryAttempt)
+
+        _ = putInSwarm(harness)
+        harness.store.maintenanceTickForTesting()
+
+        assertDue(harness.store.apiErrors[harness.tab]?.nextRetryAt, rung: 30, from: harness.time)
+    }
+
+    func testASwarmAgentWithNothingToDoIsNotRetriedWithThePreferenceOff() {
+        let cases: [(String?, SwarmAgentState, SwarmState)] = [(nil, .idle, .running), ("fx-1", .done, .running),
+                                                               ("fx-1", .working, .stopped)]
+        for (task, state, swarm) in cases {
+            let harness = makeHarness(autoRetry: false)
+            _ = putInSwarm(harness, task: task, state: state, swarm: swarm)
+            harness.store.apply(.apiError(Self.transient), to: harness.tab)
+            harness.store.maintenanceTickForTesting()
+            XCTAssertNil(harness.store.apiErrors[harness.tab]?.retryAttempt, "\(String(describing: task)) \(state) \(swarm)")
+        }
+    }
+
+    /// The swarm waits for the limit's reset itself, or hands the task to another account.
+    func testASwarmAgentsRateLimitIsLeftToTheSwarmWithThePreferenceOff() {
+        let harness = makeHarness(autoRetry: false)
+        _ = putInSwarm(harness)
+        harness.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit", isTransient: true)), to: harness.tab)
+        harness.store.maintenanceTickForTesting()
+        XCTAssertNil(harness.store.apiErrors[harness.tab]?.retryAttempt)
+    }
+
+    func testASwarmAgentThatLosesItsTaskIsNotRetriedAnyMore() {
+        let harness = makeHarness(autoRetry: false)
+        let service = putInSwarm(harness)
+        harness.store.apply(.apiError(Self.transient), to: harness.tab)
+        XCTAssertEqual(harness.store.apiErrors[harness.tab]?.retryAttempt, 1)
+
+        service.beginHandoff(project: tmp.path, task: "fx-1")
+        harness.store.maintenanceTickForTesting()
+
+        XCTAssertNotNil(harness.store.apiErrors[harness.tab], "the badge stays")
+        XCTAssertNil(harness.store.apiErrors[harness.tab]?.retryAttempt, "its task is moving to another agent")
+    }
+
     // MARK: - Emission
 
     /// **The proof behind the "no new `FleetEvent` case" decision.** Riding retry state inside
@@ -1141,7 +1222,7 @@ final class SessionStoreAPIRetryTests: XCTestCase {
         harness.store.maintenanceTickForTesting()
         harness.store.maintenanceTickForTesting()
         XCTAssertEqual(harness.apiErrorEmissions(), 3,
-                       "`disarmAllRetries` runs on every tick while the preference is off; "
+                       "`disarmRetry` runs on every tick while the preference is off; "
                        + "it must have nothing left to say after the first")
 
         // And the tab closes.

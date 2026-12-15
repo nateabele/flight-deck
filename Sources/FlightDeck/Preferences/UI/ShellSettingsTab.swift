@@ -155,7 +155,7 @@ struct ShellSettingsTab: View {
                     )
                 )
                 .accessibilityIdentifier("prefs-auto-retry-api-errors")
-                Text("When a turn stops because the API was overloaded or rate-limited, Flight Deck waits and then types \"\(SessionStore.resumePrompt)\" into the session, backing off up to 15 minutes between tries until it succeeds. Only failures the agent reports as temporary are retried, and anything you type cancels it.")
+                Text("When a turn stops because the API was overloaded or rate-limited, Flight Deck waits and then types \"\(SessionStore.resumePrompt)\" into the session, backing off up to 15 minutes between tries until it succeeds. Only failures the agent reports as temporary are retried, and anything you type cancels it. A swarm's agent that holds a task is retried after a temporary failure even with this off; its rate limits are left to the swarm.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
