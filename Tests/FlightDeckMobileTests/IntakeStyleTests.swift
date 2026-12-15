@@ -86,6 +86,78 @@ final class IntakeStyleTests: XCTestCase {
         XCTAssertEqual(IntakeRowStyle.stateWord(s("released", execution: "someFutureStatus")), "Released")
     }
 
+    // MARK: Landing
+
+    private func landing(needsYou: Bool?, state: String = "released", attention: Bool? = nil) -> WireIntakeSummary {
+        var s = s(state, attention: attention ?? (needsYou == true), released: 8, execution: "landing", tasksDone: 3)
+        s.landingNeedsYou = needsYou
+        return s
+    }
+
+    private func swarm(_ intake: UUID, _ landing: WireLanding?, lane: String? = "fc/history-1a2b3c4d") -> WireSwarm {
+        WireSwarm(state: "running", summary: "swarm 2/3", banner: nil, agents: [], meters: [], waiting: 0,
+                  id: UUID(), intake: intake, lane: lane, landing: landing)
+    }
+
+    private let stopped = WireLanding(stage: "halted", line: "Landing stopped: main changed the same files 3 times",
+                                      wave: 2, since: Date(timeIntervalSinceReferenceDate: 0), needsYou: true)
+
+    func testALandingSaysSoAndKeepsTheTaskCount() {
+        let going = landing(needsYou: false)
+        XCTAssertEqual(IntakeRowStyle.pill(going), "Landing")
+        XCTAssertEqual(IntakeRowStyle.fact(going, clock: nil), "3 of 8 tasks done")
+        XCTAssertEqual(IntakeRowStyle.glyph(going), IntakeGlyph(symbol: "airplane.arrival", tone: .quiet))
+        // Stopped, its other tasks can go on: the same word and count, and only the colour asks.
+        let stopped = landing(needsYou: true)
+        XCTAssertEqual(IntakeRowStyle.pill(stopped), "Landing")
+        XCTAssertEqual(IntakeRowStyle.fact(stopped, clock: nil), "3 of 8 tasks done")
+        XCTAssertEqual(IntakeRowStyle.glyph(stopped).tone, .attention)
+        XCTAssertEqual(IntakeRowStyle.pill(landing(needsYou: false, state: "partiallyReleased")), "Partly released · Landing")
+    }
+
+    func testAnUnknownExecutionDrawsAsRunningAndCountsItsTasks() {
+        let newer = s("released", released: 6, execution: "someFutureStatus", tasksDone: 2)
+        XCTAssertEqual(IntakeRowStyle.glyph(newer), IntakeGlyph(symbol: "bolt.fill", tone: .live))
+        XCTAssertEqual(IntakeRowStyle.fact(newer, clock: nil), "2 of 6 tasks done")
+    }
+
+    func testAStoppedLandingsBannerIsTheMacsOwnLine() {
+        let before = landing(needsYou: false)
+        var after = before; after.landingNeedsYou = true; after.needsAttention = true
+        func banners(_ swarms: [WireSwarm]) -> [IntakeBanner] {
+            BannerPolicy.banners(previous: [before.id: before], next: [after], swarms: swarms, project: "Project A", onScreen: nil)
+        }
+        XCTAssertEqual(banners([swarm(UUID(), nil), swarm(after.id, stopped)]),
+                       [IntakeBanner(id: after.id, project: "Project A", title: "Landing stopped: main changed the same files 3 times",
+                                     subtitle: "Project A · T")])
+        // The swarm travels in its own event. Until it comes, the phone has no line, or the line of a
+        // landing that still went on: neither may be given as the reason.
+        let noLine = [IntakeBanner(id: after.id, project: "Project A", title: "T is waiting: its landing stopped",
+                                   subtitle: "Project A · 3 of 8 tasks done")]
+        var going = stopped; going.line = "Landing wave 2 · running tests"; going.needsYou = false
+        XCTAssertEqual(banners([]), noLine)
+        XCTAssertEqual(banners([swarm(after.id, going)]), noLine)
+    }
+
+    /// A partial release always needs attention, so its landing stopping is the only change there is.
+    func testAStoppedLandingIsAnnouncedOnceForAPartialReleaseToo() {
+        let before = landing(needsYou: nil, state: "partiallyReleased", attention: true)
+        var after = before; after.landingNeedsYou = true
+        func titles(_ from: WireIntakeSummary, _ to: WireIntakeSummary) -> [String] {
+            BannerPolicy.banners(previous: [from.id: from], next: [to], swarms: [swarm(to.id, stopped)],
+                                 project: "p", onScreen: nil).map(\.title)
+        }
+        XCTAssertEqual(titles(before, after), [stopped.line])
+        XCTAssertEqual(titles(after, after), [], "already stopped: no second banner")
+        XCTAssertEqual(titles(after, before), [], "it goes on again: nothing to announce")
+    }
+
+    func testALandingThatGoesOnByItselfRaisesNoBanner() {
+        let before = s("released", released: 8, execution: "executing", tasksDone: 3)
+        var after = before; after.execution = "landing"; after.landingNeedsYou = false
+        XCTAssertEqual(BannerPolicy.banners(previous: [before.id: before], next: [after], project: "p", onScreen: nil), [])
+    }
+
     func testRowsOrderNeedsYouThenFlyingThenTheRestNewestFirst() {
         let old = s("released", created: 1), attention = s("needsAnswers", attention: true, created: 2),
             running = s("shaping", run: "running", created: 3), paused = s("shaping", run: "paused", created: 4),

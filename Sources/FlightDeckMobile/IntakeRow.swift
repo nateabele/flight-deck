@@ -16,6 +16,7 @@ struct IntakeRow: View {
     var swarm: IntakeSwarmLine? = nil
     var swarmBusy = false
     var onSwarmControl: (IntakeSwarmLine.Control) -> Void = { _ in }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     struct Collapsed: Equatable {
         let count: Int
@@ -58,6 +59,12 @@ struct IntakeRow: View {
                         .compactMap({ $0 }).joined(separator: " · ").nonEmpty {
                         Text(fact).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                     }
+                }
+                if let landing = swarm?.landing {
+                    // Why a landing stopped comes last in the Mac's sentence, and one line cut it. At the
+                    // accessibility sizes two did as well.
+                    LandingLine(landing: landing, offset: offset, frozenAt: frozenAt)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
             }
             Spacer(minLength: 0)

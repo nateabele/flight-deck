@@ -67,11 +67,23 @@ final class FlightControlModel {
 
     /// A live `project.intakes` event, heard after the connector folded it into `fleet`.
     func intakesChanged(project: UUID, intakes: [WireIntakeSummary]?, fleet: FleetSnapshot) {
-        let name = fleet.projects.first { $0.id == project }?.name ?? ""
-        let fresh = BannerPolicy.banners(previous: known, next: intakes ?? [], project: name, onScreen: onScreen)
+        let folded = fleet.projects.first { $0.id == project }
+        let fresh = BannerPolicy.banners(previous: known, next: intakes ?? [], swarms: folded?.swarms ?? [],
+                                         project: folded?.name ?? "", onScreen: onScreen)
         for s in intakes ?? [] { known[s.id] = s }
         banners.removeAll { b in fresh.contains { $0.id == b.id } }
         banners.append(contentsOf: fresh)
+    }
+
+    /// A live `project.swarms` event. It can come after the intake's own, and it alone says why a
+    /// landing stopped, so a banner still up for one gets its reason here.
+    func swarmsChanged(_ swarms: [WireSwarm]) {
+        guard !banners.isEmpty else { return }
+        banners = banners.map { banner in
+            guard let s = known[banner.id], s.landingNeedsYou == true,
+                  swarms.contains(where: { $0.intake == s.id && $0.landing?.needsYou == true }) else { return banner }
+            return BannerPolicy.landingStopped(s, swarms: swarms, project: banner.project)
+        }
     }
 
     /// Forget everything learned from one pairing (unpair): queued banners, the on-screen

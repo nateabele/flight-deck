@@ -90,8 +90,7 @@ enum IntakeRowStyle {
             case ("completed", _?): return count == 1 ? "1 task done" : "All \(tasks) done"
             case ("waiting", let done?):
                 return "\(done) of \(tasks) done" + (s.waitingOn.map { " · waits on \($0)" } ?? "")
-            case ("executing", let done?), ("starting", let done?), ("blocked", let done?), ("waitingOnYou", let done?),
-                 ("stalled", let done?), ("unstaffed", let done?), ("paused", let done?): return "\(done) of \(tasks) done"
+            case (_?, let done?): return "\(done) of \(tasks) done"
             default: return "Released \(tasks)"
             }
         case "shaping":
@@ -115,12 +114,17 @@ struct IntakeBanner: Equatable, Identifiable {
 
 /// In-app attention (spec §4.2, D4). A banner is a TRANSITION heard live: an intake the phone
 /// already knew, which did not need you, now does. Never from a snapshot — a reconnect would
-/// otherwise announce everything already waiting — and never over that intake's own screen.
+/// otherwise announce everything already waiting — and never over that intake's own screen. A
+/// landing that stops is a transition of its own: a partial release already needed you.
 enum BannerPolicy {
     static func banners(previous: [UUID: WireIntakeSummary], next: [WireIntakeSummary],
-                        project: String, onScreen: UUID?) -> [IntakeBanner] {
+                        swarms: [WireSwarm] = [], project: String, onScreen: UUID?) -> [IntakeBanner] {
         next.compactMap { s in
-            guard s.needsAttention, let before = previous[s.id], !before.needsAttention, s.id != onScreen else { return nil }
+            guard let before = previous[s.id], s.id != onScreen else { return nil }
+            if s.landingNeedsYou == true {
+                return before.landingNeedsYou == true ? nil : landingStopped(s, swarms: swarms, project: project)
+            }
+            guard s.needsAttention, !before.needsAttention else { return nil }
             let words: String = switch s.state {
             case "needsAnswers": "needs answers"
             case "awaitingChoice": "is ready to plan"
@@ -131,10 +135,23 @@ enum BannerPolicy {
             case "released": "is waiting: its swarm paused"
             default: "is paused"
             }
-            // No fact → just the project: the state word would only repeat the title's words.
-            let subtitle = IntakeRowStyle.fact(s, clock: nil).map { "\(project) · \($0)" } ?? project
-            return IntakeBanner(id: s.id, project: project, title: "\(s.title) \(words)", subtitle: subtitle)
+            return banner(s, words, project: project)
         }
+    }
+
+    /// The Mac's own line says why. Only the swarm has it, and the swarm comes in an event of its own:
+    /// until it does, the words say no more than the phone knows (`FlightControlModel.swarmsChanged`).
+    static func landingStopped(_ s: WireIntakeSummary, swarms: [WireSwarm], project: String) -> IntakeBanner {
+        let landing = swarms.first { $0.intake == s.id && $0.landing?.needsYou == true }?.landing
+        guard let landing else { return banner(s, "is waiting: its landing stopped", project: project) }
+        // The line is the title, which has two lines to show it on; the subtitle is cut at one.
+        return IntakeBanner(id: s.id, project: project, title: landing.line, subtitle: "\(project) · \(s.title)")
+    }
+
+    private static func banner(_ s: WireIntakeSummary, _ words: String, project: String) -> IntakeBanner {
+        // No fact → just the project: the state word would only repeat the title's words.
+        let subtitle = IntakeRowStyle.fact(s, clock: nil).map { "\(project) · \($0)" } ?? project
+        return IntakeBanner(id: s.id, project: project, title: "\(s.title) \(words)", subtitle: subtitle)
     }
 }
 

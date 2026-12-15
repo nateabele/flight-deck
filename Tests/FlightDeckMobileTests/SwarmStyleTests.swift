@@ -34,4 +34,49 @@ final class SwarmStyleTests: XCTestCase {
         XCTAssertFalse(SwarmStyle.canPause(swarm))
         XCTAssertEqual(swarm.meters.map(SwarmStyle.meterText), ["claude-subs · Work · 84%", "local · slot 1 · no reading"])
     }
+
+    // MARK: Landing
+
+    private let going = WireLanding(stage: "testing", line: "Landing wave 2 · running tests", wave: 2,
+                                    since: Date(timeIntervalSinceReferenceDate: 0), needsYou: false)
+    private var stopped: WireLanding {
+        WireLanding(stage: "halted", line: "Landing stopped: main changed the same files 3 times", wave: 2,
+                    since: Date(timeIntervalSinceReferenceDate: 0), needsYou: true)
+    }
+
+    func testALandingIsTheMacsLineAndTheTimeTheRowsClockShows() {
+        // No-break spaces hold the clock to the last word: alone on a second line it read as a fact of its own.
+        XCTAssertEqual(LandingStyle.text(going, clock: ClockPolicy.text(252)), "Landing wave 2 · running tests\u{A0}·\u{A0}4:12")
+        XCTAssertEqual(LandingStyle.text(going, clock: nil), "Landing wave 2 · running tests")
+    }
+
+    func testOnlyALandingThatGoesOnTicksEverySecond() {
+        XCTAssertFalse(LandingStyle.clockIsIdle(going))
+        XCTAssertTrue(LandingStyle.clockIsIdle(stopped))
+    }
+
+    /// The phone has no Retry, so a landing that needs you has to say where to go.
+    func testOnlyAStoppedLandingSendsYouToTheMac() {
+        XCTAssertNil(LandingStyle.onTheMac(going))
+        XCTAssertEqual(LandingStyle.onTheMac(stopped), "Handle this on your Mac for now.")
+    }
+
+    func testTheBranchIsShownButMainIsNot() {
+        var s = swarm
+        XCTAssertNil(SwarmStyle.branch(s), "a Mac that sends no lane")
+        s.lane = "main"
+        XCTAssertNil(SwarmStyle.branch(s))
+        s.lane = "fc/history-1a2b3c4d"
+        XCTAssertEqual(SwarmStyle.branch(s), "fc/history-1a2b3c4d")
+    }
+
+    func testAnIntakesSwarmIsFoundInAnyProject() {
+        let intake = UUID()
+        var mine = swarm, other = swarm
+        mine.intake = intake; other.intake = UUID()
+        let fleet = FleetSnapshot(projects: [WireProject(id: UUID(), name: "a", path: "/a"),
+                                             WireProject(id: UUID(), name: "b", path: "/b", swarms: [swarm, other, mine])])
+        XCTAssertEqual(SwarmStyle.swarm(for: intake, in: fleet), mine)
+        XCTAssertNil(SwarmStyle.swarm(for: UUID(), in: fleet))
+    }
 }

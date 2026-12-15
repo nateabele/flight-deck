@@ -862,9 +862,20 @@ page.
     first loads (every distinct path is one zero-byte `file.read`, at most four at a time:
     `FilePathIndex`).
 
+107. **Watch a branch land.** Run two intakes in one project, so the second works on its own branch,
+    and let a wave of the second one finish. Its row reads "LANDING" in grey with the task count,
+    and under it the Mac's line and a running clock ("Landing wave 2 · running tests · 4:12"). Its
+    screen's card adds "On branch fc/…", which the row does not show. Then make the landing stop
+    (change the same file on main three times while its tests run), with the phone on the Sessions
+    list: the row turns orange, its count, time left and pause button stay, and one banner gives the
+    Mac's line as the reason. The card says "Handle this on your Mac for now."; there is no Retry on
+    the phone. Wrong: a checkmark or an orange row while the landing goes on, a banner that says the
+    swarm paused, or a second banner for the same stop. Version skew: a phone from before this reads
+    "Executing", and "Blocked" for a landing that stopped.
+
 ## A second checklist: the iOS plumbing
 
-The hundred and two items above test the *feature* — that pairing, replication, resume, revocation,
+The hundred and seven items above test the *feature* — that pairing, replication, resume, revocation,
 typing into and answering a live agent, and watching and steering Flight Control behave. These fifteen test the *app*, and they are
 separated because they have a different character: each one was identified during review or
 execution as something no amount of reading or type-checking on the build machine could settle,

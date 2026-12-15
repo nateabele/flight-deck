@@ -39,6 +39,20 @@ final class IntakeSwarmLineTests: XCTestCase {
         XCTAssertEqual(IntakeSwarmLine.make(swarm("idle"), message: nil, completed: true), IntakeSwarmLine())
     }
 
+    /// The landing is a line of its own: the fact, the time left and the control stay, because the
+    /// intake's other tasks can go on, even under a landing that has stopped.
+    func testALandingIsAddedAndTakesNothingAway() {
+        for needsYou in [false, true] {
+            let landing = WireLanding(stage: "s", line: "Landing wave 2 · running tests", since: Date(timeIntervalSinceReferenceDate: 0),
+                                      needsYou: needsYou)
+            var s = swarm("running", eta: 40)
+            s.landing = landing
+            XCTAssertEqual(IntakeSwarmLine.make(s, message: nil),
+                           IntakeSwarmLine(suffix: "~40m", control: .pause, landing: landing))
+        }
+        XCTAssertNil(IntakeSwarmLine.make(swarm("running"), message: nil)?.landing, "a Mac that sends none")
+    }
+
     func testARefusedCommandShowsInRed() {
         XCTAssertEqual(IntakeSwarmLine.make(swarm("running", eta: 40), message: "Couldn't pause"),
                        IntakeSwarmLine(fact: "Couldn't pause", tone: .error, control: .pause))
