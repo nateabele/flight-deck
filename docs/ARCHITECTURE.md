@@ -4520,6 +4520,8 @@ file that may name the sender.
   as they left it. While sending, the text cannot be edited and Cancel stops the upload; closing the
   sheet stops it too. For a second after anything on the sheet changes, Send and Try again do nothing,
   so a double press cannot send what nobody has read; nor is Escape a "no" in the second after Cancel.
+  That second starts again when the sheet comes up, since a report may be gathered while another sheet is
+  in front of it.
 - The title and description go beside the zip, and on by email, so `BugReportBundle` carries them as
   the collector redacted them and `BugReportSender` sends those, never the draft's. When they differ
   from what was typed, the sheet shows the text that goes, with each replacement marked.
