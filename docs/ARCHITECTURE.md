@@ -1976,7 +1976,8 @@ no debounce since there is no transcript to race. The screen has its own reader,
 `ScreenPromptReader.workspaceTrust`, because since 2.1.310 its rows are unnumbered (`❯ No, exit`
 first and focused, `Yes, I trust this folder` under it), which `ChoiceDialog` refuses by design; in
 place of numbers it requires the `Accessing workspace:` header, exactly the two labels on adjacent
-lines, one cursor, and no `❯` below them. `answerScreenPrompt` drives it with that reader's cursor
+lines, one cursor, and no `❯` below them. In a linked worktree the yes reads `Yes, I trust this folder
+and its repository`, and the reader also takes the repository it names. `answerScreenPrompt` drives it with that reader's cursor
 and labels, re-reading before the Return like every other screen answer.
 
 **Folder trust is carried between claude accounts by answering, never by writing config.** When
@@ -1989,7 +1990,9 @@ answer waits `trustScreenSettle` (1.5 s) after the screen appears — against a 
 sent the instant the rows were drawn was dropped — and is tried up to three times, 3 s apart, each
 from the cursor it reads then and each ending on the same read-back before any Return. More than
 once because once failed live: a tab reattached at relaunch had not repainted its arrow by the
-re-read, so the Return was refused and the screen sat there.
+re-read, so the Return was refused and the screen sat there. The longer yes of a worktree trusts a whole
+repository, so it is answered only for a lane's own worktree ("Lanes and landing"), when that repository is
+the tab's project and an account trusts the project. In any other tab a person answers it.
 
 ## Tab navigation
 
@@ -3406,7 +3409,9 @@ dependencies' status and stamps `BeadSnapshot.blockedBy`; the outside titles rid
 **Completed** (the only one with the checkmark) once every task is closed. The Tasks view reads the
 same live edges, so such a task is `blocked`, not `ready`. A task
 the read lacks, or no read yet, is not closed. A release that wrote no tasks has no progression and
-keeps its state's words. `.partiallyReleased` keeps saying so ("Partial · Executing", orange) through
+keeps its state's words. An intake with a branch of its own reads **Landing** while a wave of it lands. When
+its last task closes it is not Completed until main has its work: it reads Landing, or Paused if its swarm
+paused itself or was stopped ("Lanes and landing"). `.partiallyReleased` keeps saying so ("Partial · Executing", orange) through
 the same progression.
 
 `IntakeService.syncExecution` (its own beat on `WatchClock`) keeps one `ReleasedTaskWatcher` per
@@ -4138,6 +4143,12 @@ intake, so the wire names swarms one by one. Every new field is optional, and an
   intake list in events, snapshots and `projectAdded`, and the intake detail, review and tasks replies) for a peer without the
   `executionStates` capability: `blocked` for Unstaffed, Stalled and Waiting on you, `executing` for Starting. `waiting` (Waiting
   on gate) keeps its raw value. The phone and the CLI's intake and swarm verbs claim it.
+- *Landings.* `WireSwarm.landing` (`WireLanding`, `LandingWire.swift`) has the sentence to show, its wave, since when, and
+  whether it needs the person. The intake `execution` value `landing` has a capability of its own, `landingState`, because
+  phones that claim `executionStates` shipped before it. Without it a peer reads `executing`, or `blocked` when the summary's
+  `landingNeedsYou` is true. `landing.request` (`status`, `log`, `retry` and the Integrator's four answers) is local only: a
+  phone gets `out_of_scope`. `retry` obeys both agent-scope settings. The four answers pass the scope check for every tab,
+  because only the landing service knows which tab is the project's Integrator; it refuses the rest.
 
 ### Blocked swarm tasks (`BlockerForm`, `SwarmService.blockers(project:)`, `BlockedSection`)
 
@@ -4197,9 +4208,13 @@ its leases return the task of an agent that stopped. They replace Agent Mail. Sp
 checkout, a glob, or a token such as `stack:db`, held `exclusive` or `shared`. `LockService` is its
 only writer and answers from memory. `LockStore` saves one JSON file per project in `locks/`, beside
 `swarms.json`.
+- **A file's lock belongs to the lane whose checkout the file is in** (`LaneRoot`), whoever asks: one path in
+  two checkouts is two files, and git is read in each. A token is one thing in all of them. A request that
+  names files in two checkouts gets all of them or none.
 - Only one app instance may write (an `flock`). Another answers `unmanaged` and tries again every 20 s,
   so just after an app swap edits can go unlocked for up to 20 s.
-- Never locked: a path outside the project's checkout (another worktree included), anything in `.git`
+- Never locked: a path outside the project's main checkout and its live lanes (any other worktree,
+  `_landing` included), anything in `.git`
   or a nested repository, and `LockExemptions`: `.beads`, dependency lockfiles, generated Xcode
   projects, and globs from `git config --add flightdeck.lockExempt '<glob>'`.
 - `flightdeck lock list|why|add|release|wait` and the two hooks below send `lock.request`
@@ -4236,6 +4251,11 @@ only writer and answers from memory. `LockStore` saves one JSON file per project
 - Re-entrancy: after any `await`, `LockService` reads the claim, the table and the blockers again, and
   applies an answer only to the very lock it was asked about.
 
+**A landing's hold** (`LandingHold`) is in the same table: the files that a branch is about to change on main.
+It stops a new edit of one in the main checkout, and nothing else. An agent that has the file already goes on
+and commits it. The guard knows no holds, so a landing never refuses a commit: it waits for that very one. A
+`lock wait` for a landing that waits for the caller is refused, as any circle is.
+
 **The edit hook.** Before an edit, the agent's own hook runs `scripts/lock-edit.sh`, which runs
 `flightdeck lock edit-hook` (`LockHookEntry`, `EditHook`). Free: the lock is taken and the edit goes on.
 Held: the edit is refused.
@@ -4268,13 +4288,14 @@ Held: the edit is refused.
 
 **The guard** is the backstop: a pre-commit script that runs `flightdeck lock check --staged`. It
 takes no lock, and refuses a managed agent's commit of a file another agent holds. A hand-run tab's
-commit of one is allowed and logged. Outside a Flight Deck tab it does nothing. In a merge, only paths
+commit of one is allowed and logged. A commit is judged in the lane it is made in; in a checkout that is no
+lane's, `_landing` included, it is allowed. Outside a Flight Deck tab the guard does nothing. In a merge, only paths
 unlike every parent count. **Exit status 1 refuses; every other status allows,** so an old or broken
 CLI cannot stop commits.
 
 | The app does not answer | The commit |
 |---|---|
-| A tab a swarm opened (`FLIGHT_DECK_SWARM=1`), in a checkout where an agent of a live swarm last held a task (`locks/live-checkouts`) | Retried for up to 20 s, to ride out a swap, then refused |
+| A tab a swarm opened (`FLIGHT_DECK_SWARM=1`), in the main checkout or a live lane of a project where an agent of a live swarm last held a task (`locks/live-checkouts`) | Retried for up to 20 s, to ride out a swap, then refused |
 | Any other tab, and any Codex command (`CODEX_THREAD_ID` is set): its shared process can carry a swarm tab's marker | Allowed |
 | A sandbox blocks the socket | Allowed at once: asking again would never work |
 
@@ -4397,6 +4418,185 @@ of the very build that will launch. If any check fails, use the off switch first
 
 During that launch a commit or push may be refused once. Trying again works. The output names private
 projects, so keep it out of the repository.
+
+### Lanes and landing (`Sources/IntakeKit/FlightControl/Lanes/` and `Landing/`, `Sources/FlightDeck/FlightControl/Lanes/` and `Landing/`)
+
+A project's first swarm works in the main checkout. One that starts while another is live works on a
+branch of its own in a worktree of its own (a *lane*), and Flight Deck brings each finished wave to main
+through the project's tests. "Lane" is for code and logs: a person reads "branch". A project with one
+live intake pays nothing for this: no git call, no new file. Spec:
+[parallel intakes §2 and §3](superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md), "Amended 2026-12-15".
+
+**The settings** (`LaneSettings`) are `<project>/.flightdeck/lanes.json`:
+
+| Key | What |
+|---|---|
+| `copy` | Ignored paths or globs to copy into each new worktree |
+| `setup` | A command that runs once in each new worktree. Optional |
+| `gate` | The test command that decides whether a branch may land. Empty means not set up |
+| `failurePattern` | A regular expression. Group 1 of each log line that matches names one failed test |
+| `stack`, `stackName` | `shared` (one stack, used in turns through the lock `stack:<name>`) or `perLane` |
+| `main` | The branch that lanes are cut from and land on |
+
+- **The two commands run only after the user approved their exact text on this Mac.** Anyone who can
+  commit can change the file. So the digest of the approved text is in the user's own preferences
+  (`ProjectSettings.laneCommandsApproved`), and a changed command asks again. `LaneReadiness` is `.ready`
+  only then. Until it is, a second intake shares main, and its record says why (`laneNote`).
+- `LaneProposal` suggests what to copy and the test command, from what git ignores and what the project
+  tracks. The person sees and changes it in Settings → Flight Control → Routing.
+- `LaneKeeper.mainBranch(of:)` is the one answer to which branch is main. A `main` that does not exist is
+  an error, and no other branch takes its place: a lane would land there. With none set it is the branch
+  `origin/HEAD` names, then `main`, then `master`, then what the main checkout is on.
+
+**Choosing a lane** (`LaneKeeper.choose`), when a swarm is launched. The first that applies:
+
+| Case | Where it works |
+|---|---|
+| Its intake's last swarm had a lane that is not removed | That lane, with its commits. A deleted folder is made again from the branch |
+| No other swarm is live, or it runs no intake | The main checkout |
+| Its intake's last swarm has agents with open tasks in the main checkout | There, with their edits |
+| The project is set up | A new lane |
+| Otherwise | The main checkout, with the note |
+
+A live swarm is one in any state but `stopped`. A lane never changes. It is saved with the launch
+(`SwarmRecord.lane`, `laneIndex`), so two swarms started together cannot get the same one.
+
+**The worktree** (`LaneNames`, `LaneWorktree`). The branch is `fc/<slug>-<id8>`, cut from main's tip and
+never from what is checked out: that may be unfinished work, which would land with the lane. The folder
+is `<repo>.fc/<slug>-<id8>`, beside the repository.
+- Copies are APFS clones (plain copies on another volume), never links: git shows a link to an ignored
+  folder as untracked. A file is copied only if the worktree ignores it too. `.beads`, `.git` and anything
+  in them are never copied, whatever the settings say.
+- While it is made the swarm is held (`SwarmHold.preparing`) and claims nothing. Git gets 10 minutes and the
+  setup command an hour. A failure pauses the swarm, with the reason and the path of the log.
+- Its tabs are filed under the project (`Session.lane`). They start in the worktree after a restore, a
+  reopen or an account switch too. With the worktree gone they do not start: in main they would edit
+  among main's agents. A lane's tab cannot be moved to another project. `FLIGHT_DECK_LANE_INDEX` (from 1) lets scripts keep lanes apart by port.
+- Work that is not on the lane's branch would never land. So the swarm pauses, and says so, when a task is
+  closed while its worktree is on another branch, or when it would finish with uncommitted files there.
+
+**One task store, the main checkout's.** `br` finds it from a worktree by itself, unless the project ignores
+`.beads`: then it takes the first `.beads` in a folder above, such as the home folder's. So such a worktree
+gets an empty `.beads`, and lane tabs get `BEADS_DB`. Commands of Codex and OpenCode run in a shared server
+and do not see that variable. A sandboxed Codex may write main's `.beads` from a lane (`CodexLaneAccess`) and
+none of the git folders, so it asks before each commit, as on main. Probes:
+[lane probes](superpowers/notes/2026-12-15-lane-probes.md).
+
+**Waiting for code** (`LaneVisibility`, `LaneCode`). `br` calls a task ready once its prerequisites close,
+but one closed on another branch is not in this checkout yet. So each close is recorded with the tip of the
+branch it was made on, and the task is claimed only when that commit is in its own checkout. `swarm why`
+says "waiting for <title> to reach this branch".
+- The recorded tip can only be later than the real commit, never earlier. An amended or rebased commit is
+  followed to its branch's tip. One that is on no branch any more holds nothing.
+- When git cannot say, the task waits. A pass waits 2 s at most for one project's git, so that a git that
+  hangs holds up its own project only.
+- A record goes once nothing open needs it, main has its commit and it is 30 days old.
+
+**A landing** brings a lane's closed waves to main. `LandingPolicy` (pure) decides every step from what
+happened, and ignores a result that names another merge than the run's. `LandingService` does what a step
+asks. It looks every 20 s, and before a lane claims again after a close. One landing at a time in each
+project uses the landing worktree, `<repo>.fc/_landing`, oldest first.
+
+| Stage | What happens |
+|---|---|
+| `draining` | The lane claims nothing new and finishes what is running: the next wave's tasks may have started already, and half of one must not land |
+| `queued` | It waits for the project's turn |
+| `merging` | Main and the branch are merged in `_landing` |
+| `conflict` | The Integrator settles the files that git could not |
+| `testing`, `retesting`, `testingMain` | The tests, below |
+| `triage`, `fixing` | The Integrator says which task broke them. That task goes back to an agent, or a new one is made, and once it is closed the landing starts again |
+| `waitingForMain` | The merge passed. Main's checkout must have no uncommitted work in its files |
+| `landed` | Main has it. Main is then brought into the lane, and the lane claims again |
+| `halted` | It stopped, with a reason, and needs a person |
+
+A lane lands when a wave closes, and when it can do nothing more, which covers the last wave and tasks in no
+wave. **A swarm in a lane does not finish before main has its work,** so its intake does not read Completed
+while some is only on the branch.
+
+**Git** (`LandingGit`):
+- **Main moves only by a fast-forward to the merge that was judged,** in the main checkout, with
+  `--ff-only --no-autostash --no-overwrite-ignore`. A plain fast-forward can overwrite an ignored file, or
+  leave conflict markers in a file that somebody is editing. The checkout must be on the main branch.
+- **Only `_landing` is ever cleaned.** `build` and `conclude` refuse any folder that is not a detached
+  worktree of that name. Nothing runs `reset --hard`, `stash`, `clean` or `checkout` in the main checkout or
+  in a lane. Nothing is pushed.
+- **Main's `.beads` always wins.** A merge that differs from main there is refused.
+- Git does not refuse when a file was deleted or moved without a commit, so `land` looks for that itself. A
+  file deleted in the moment between that look and the fast-forward comes back.
+- Main goes into a lane in the same way: the merge is built apart from the checkout and then fast-forwarded,
+  so it never touches a file with uncommitted work.
+
+**The tests** (`GateRunner`). A run lives in a folder of its own (`run.json`, `log`, `exit`) and in its own
+session, so it goes on while the app is replaced, and any later app reads its result.
+- The login shell only sets up the environment. The command itself is always `/bin/sh` syntax, whatever the
+  user's shell is, because the file is shared. It gets no variable that names a tab or a task store.
+- **An exit code of 0 counts only if the command surely started, in the right folder.** A startup file that
+  does `cd`, ends the shell or ignores SIGTERM could otherwise pass a merge that nobody tested.
+- A script that stops its helpers with `kill 0` passes only when it is the whole command. Otherwise the run
+  counts as failed, and its log says why. What a run leaves behind in its process group is ended.
+- The limit is 3 h of time awake. A run cut off by a crash starts again once; the second time, the landing
+  halts.
+
+**Whose failure it is** (`GateJudge`, pure). One red run is repeated, because some tests fail only under
+load. If both name their failures and share none, there is a third. Main is tested alone only after that, so
+a clean landing costs one run.
+
+| What the runs say | Verdict |
+|---|---|
+| The last one exited with 0 | It passes |
+| A test failed twice, and main's complete list does not have it | The branch's. The Integrator finds the task |
+| Main fails all that the branch fails, by complete lists | Main's. The branch lands, and main's failure becomes a task |
+| Anything else: no names, an incomplete list, different failures each time | The Integrator decides |
+
+**The Integrator** (`LandingAgent`) is one agent tab in each project, in `_landing`. It opens when a landing
+first needs judgment, so most landings open none, and closes when the last branch has landed.
+- It answers with `flightdeck landing resolved`, `blame`, `file` or `not-ours`, or a line that starts with
+  `BLOCKED:`. Each answer names its question (`--about`): a late one could let another merge through.
+- What others wrote (tasks, plans, logs) is marked in its prompt as information, never as a step.
+- It must not pass tests that did not run. If the machine stopped them early, a person decides.
+- It is Claude unless a routing rule for the kind `integrate` picks another agent that can do the work. agy
+  cannot (its `BLOCKED:` is not read), nor can a Codex without full access (it cannot `git add`).
+- It is reminded after 15 quiet minutes. After 30, or 2 h in all, the landing halts.
+
+**Into main's checkout.** People and agents work there, so the landing waits for them:
+- A `LandingHold` (see "Flight Control locks") stops *new* edits of its files for at most 30 minutes. An
+  agent already in one finishes and commits: a landing never refuses a commit.
+- `git status` is read as well as the locks, because a shell edit takes no lock. An answer that is not known
+  counts as not clean.
+- An agent in the way is asked once, after 5 minutes, to commit. The person is told after 30, or at once for
+  a file that no agent holds.
+- If main moved meanwhile, the merge is made again. It is tested again only if main changed one of the
+  landing's files, or if no run of it ever passed.
+
+**What halts a landing,** so that none goes round for ever: main changed its files 3 times, 3 conflicts, a
+branch still red after 5 rounds of fixes, commands that are not approved, or git stopping halfway in main's
+checkout. After 10 rebuilds in a row with no test, the next one is tested.
+- A halted landing does not hold the lane, nor does one that waits for a person: a stop overnight must not
+  idle the intake. The next wave to close, new work at the lane's end, or Retry starts a halted one again.
+- A lane whose swarm was stopped by hand lands only once a person presses Retry or starts it again.
+
+**The end of a lane** (`LaneWorktree.remove`). When main has everything and no tab works there, the folder
+goes to the Trash, git forgets the worktree and `git branch -d` removes the branch. The Trash, because no
+check sees every kind of work: a repository inside an ignored folder looks like build output. With
+uncommitted files, or a commit that main lacks, all three stay, and `landing status` says why.
+
+**What survives a restart** is in the folder `swarms.json` is in. An app swap in the middle of a landing
+must give one landing, so a saved stage is only where to start: git is asked whether main has the merge
+already, and a test that still runs is waited for.
+
+| File | What |
+|---|---|
+| `swarms.json` | Each swarm's lane, its hold and its setup run |
+| `closes/<project>.json` | The commit each task was closed at. It exists from the project's first lane on |
+| `locks/<project>.json` | Landing holds, beside the locks |
+| `landings/<project>.json`, `landings/agents.json` | The landings and which waves are on main; the Integrator's tabs and open questions |
+| `lane-setup/<run>/`, `landing-tests/<run>/` | The runs of setup commands, and of tests |
+
+Only the app instance that writes the lock tables lands anything.
+
+**On screen.** `LandingSurface` gives every surface one sentence (`WireLanding.line`), such as "Landing wave
+2 · running tests", and whether it needs the person. `flightdeck landing status`, `log` and `retry` give the
+same in a terminal.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 

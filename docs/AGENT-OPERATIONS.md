@@ -346,6 +346,7 @@ account. They cost money by the hour, and every guard below exists because the f
 | Paired controllers (host side) | `~/Library/Application Support/Flight Deck Host/controllers.json`, mode 0600 in a 0700 directory (Linux: `$XDG_DATA_HOME` or `~/.local/share/flightdeck-hostd`) |
 | Delegated runs (controller side) | `~/Library/Application Support/Flight Deck/delegation.json` (the run registry), `delegation/` beside it (each run's output copy and result bundles), `route-shims/<session id>/` (per-tab shims, rebuilt at launch) |
 | Delegated work (host side) | Under the hostd's state root: `workspaces/<controller slot>/` (object stores and checkouts, cleared only by `flightdeck host prune`) and `runs/<id>/` (spooled output, pruned after 24 h) |
+| Flight Control's swarms, locks and branches | `~/Library/Application Support/Flight Deck/`: `swarms.json`, `locks/`, `closes/` (the commit each task was closed at), `landings/`, and the logs in `lane-setup/` and `landing-tests/`. A project's settings for separate branches are in the project, `.flightdeck/lanes.json`; the approval of their commands is in Preferences |
 | Cloud machines (controller side) | `~/Library/Application Support/Flight Deck/infra.json` (the machines), `infra-ledger.json` (spend, kept after a machine is gone), `infra-controller.json` (this state directory's controller id), `infra/<name>/` (each machine's OpenTofu workdir **and state**); the Tailscale OAuth client in the Keychain. Managed tools under `tools/` beside them, except the AWS CLI, under `~/Library/Caches/dev.flightdeck/tools/aws` |
 
 - **Never `defaults delete dev.flightdeck.FlightDeck`.** It nukes preferences; it used to nuke
@@ -499,7 +500,7 @@ attachments`) before you suspect the app:
   exited) sat over the Settings toolbar for hours. Every click on the Flight Control tab hit the
   alert, so all six `RoutingUITests` and `CapacityUITests` failed with "the Flight Control tab
   did not open", on every commit. The Flight Control classes now refuse to click a tab or
-  section that a Little Snitch, system-alert or SecurityAgent window covers, and fail naming
+  section that a Little Snitch, system-alert, SecurityAgent or f.lux window covers, and fail naming
   that window (`clickUnlessCovered`): a click that lands on such an alert can answer it. Only a
   person at that Mac can dismiss it, or add the rule that stops it recurring.
 - *A locked screen or a sleeping display.* Every case fails at launch with "Failed to activate
@@ -567,8 +568,34 @@ with the user's say-so).
 - **quillmap mutators are unsafe in a worktree** — they report success while writing to the main
   checkout. Use the built-in `Edit` there.
 
+### Flight Control's own worktrees (`<repo>.fc/`)
+
+When a second intake runs in a project that is set up for it, its agents work on a branch of their own.
+Flight Deck makes and removes everything in `<repo>.fc/`, the folder beside the repository:
+
+| Folder | What |
+|---|---|
+| `<repo>.fc/<slug>-<id8>` | One intake's worktree, on the branch `fc/<slug>-<id8>`. The branch can hold the only copy of finished work |
+| `<repo>.fc/_landing` | Where a branch is merged with main and the project's tests run, with no branch checked out |
+
+- **Nobody works in `_landing` by hand.** Every landing starts with `git checkout -f` and `git clean` there,
+  so your edits and new files there are lost. A new file there can also stop a landing. Only the Integrator's tab
+  works in it, when Flight Deck asks it to.
+- **Never delete, move, rename or prune these folders, and never delete an `fc/` branch.** To see what one
+  waits for, run `flightdeck landing status`. Once main has all of its work, Flight Deck moves the folder to
+  the Trash and deletes the branch itself.
+- **If your tab works in one, commit there, on its branch.** Work on another branch never lands, and the swarm
+  pauses. Do not merge main into it or it into main: Flight Deck does both.
+- **Never copy `.beads` into a worktree.** A `beads.db` there silently becomes a second task store. `br` uses
+  the main checkout's from any of these folders.
+- **Leave the main checkout on its main branch.** A landing waits while it is on another one.
+
 ## 7. Shared checkout
 
 Several agent sessions edit this one checkout concurrently. Never `git stash`, `git checkout
 .`, or revert blind — you will silently destroy another session's in-flight work. Check
 `git status`/`git diff` and, if changes aren't yours, leave them alone.
+
+In a project with separate branches, main can also move under you: a landing fast-forwards it in this checkout.
+It never touches a file with uncommitted changes, it waits for them. So commit finished work soon, and name your
+files. If Flight Deck asks you to commit a file because a branch waits for it, finish the change first.
