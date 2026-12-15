@@ -15,6 +15,8 @@ struct RootView: View {
     @StateObject private var overlayModel = ToolOverlayModel()
     @StateObject private var overlayMonitor = ToolOverlayInputMonitorBox()
     @State private var shortcutGroups: [ShortcutGroup]?
+    /// Cleared by the answer, which also sets `firstRunAnswered`; the sheet has no other way out.
+    @State private var firstRunOpen = true
 
     /// Which node `DependencyDAGOverlay.onSelectNode` last picked, independent of the
     /// focused tab's own bead — the overlay lets you browse the graph without jumping
@@ -123,6 +125,14 @@ struct RootView: View {
         .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
             AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
         }
+        // Asked once, on a true first launch. Answering is the only exit
+        // (`interactiveDismissDisabled`), and the answer sets `firstRunAnswered`.
+        .sheet(isPresented: firstRunPresented, onDismiss: refocusTerminal) {
+            FirstRunSheet { mode in
+                if let preferences { FirstRun.record(mode, in: preferences) }
+                firstRunOpen = false
+            }
+        }
         // Over the whole window, not the detail column: the scrim has to cover the sidebar too,
         // or a click there would change the selection behind an overlay the user is reading.
         .overlay {
@@ -166,6 +176,19 @@ struct RootView: View {
     }
 
     /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.
+    /// `preferences` is not observed here, so `firstRunOpen` is what closes the sheet once
+    /// answered; `firstRunAnswered` is what keeps it closed on every later launch.
+    private var firstRunPresented: Binding<Bool> {
+        Binding(
+            get: {
+                firstRunOpen && !FirstRun.suppressedUnderTest && FirstRun.shouldOffer(
+                    launchedWithoutSessions: store.launchedWithoutSessions,
+                    answered: preferences?.firstRunAnswered ?? true)
+            },
+            set: { if !$0 { firstRunOpen = false } }
+        )
+    }
+
     private func refocusTerminal() {
         if let id = store.selectedSessionID, let surface = store.surface(for: id) {
             Ghostty.moveFocus(to: surface)

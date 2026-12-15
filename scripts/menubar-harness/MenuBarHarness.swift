@@ -30,6 +30,9 @@ enum Fixture {
         let prefs = PreferencesStore(persistence: nil)
         // No real accounts: the rows must not depend on this Mac's logins.
         prefs.preferences.accounts = []
+        // The harness is not an XCTest process and its null persistence reads as a first launch;
+        // an unanswered first-run sheet would sit over the window the gate drives.
+        prefs.firstRunAnswered = true
         return prefs
     }()
     static let store = SessionStore(provider: nil, persistence: NullPersistence(), preferences: prefs, intakesRoot: root)

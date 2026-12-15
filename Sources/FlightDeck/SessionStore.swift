@@ -426,6 +426,11 @@ final class SessionStore: ObservableObject {
     /// resolve `focusedObserveProjection()` against until the fleet reconnects anyway.
     @Published var observeDAGPresented = false
 
+    /// True when this launch found nothing to restore and was not a reset run: the one moment
+    /// the first-run question is asked (`FirstRun.shouldOffer`). An upgrading user has a
+    /// `sessions.json`, so it is false for them.
+    private(set) var launchedWithoutSessions = false
+
     /// The launch sheet `RootView` presents. Set from the project header's "Run Ready Tasks…"
     /// and a released intake's "Run Tasks…".
     @Published var swarmLaunchRequest: SwarmLaunchRequest?
@@ -4228,7 +4233,11 @@ final class SessionStore: ObservableObject {
         // the previous run's records with this one's. The sweep itself is async and may land
         // well after that write; it works from this snapshot, not from disk.
         let previousRun = persistence?.load()
-        if resetState || !restore() {
+        let restored = !resetState && restore()
+        // Only a true first launch asks "Do you write code?": nothing on disk to restore, and
+        // not a reset run (UITests), whose window a modal sheet would block.
+        launchedWithoutSessions = !resetState && !restored
+        if !restored {
             if let override = SessionStore.seedDirectoryOverride {
                 seedInitialSession(homeURL: override)
             } else {
