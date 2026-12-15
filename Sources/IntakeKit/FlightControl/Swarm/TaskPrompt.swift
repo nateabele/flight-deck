@@ -40,6 +40,11 @@ public enum TaskPrompt {
             + "never switch branches, and never edit files in another checkout of this project."
     }
 
+    static func rule(ofStack stack: String) -> String {
+        let stack = LockText.shown(stack)
+        return "Before you use the \(stack) stack, run `flightdeck lock add stack:\(stack)`, and release it when you are done."
+    }
+
     /// `stack` is the name of the one stack that all lanes of the project share, if they do.
     public static func text(for task: TaskDetail, lane: LaneRef? = nil, stack: String? = nil) -> String {
         let head = "Your task is \(task.id): \(clean(task.title))."
@@ -52,7 +57,7 @@ public enum TaskPrompt {
             """
         let rules = [
             lane.map(rule),
-            stack.map(LockText.shown).map { "Before you use the \($0) stack, run `flightdeck lock add stack:\($0)`, and release it when you are done." },
+            stack.map(rule(ofStack:)),
         ].compactMap { $0 }
         var description = clean(task.description).trimmingCharacters(in: .whitespacesAndNewlines)
         var acceptance = clean(task.acceptance).trimmingCharacters(in: .whitespacesAndNewlines)

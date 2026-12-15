@@ -119,6 +119,7 @@ final class FlightControlGraph {
         host.kindLookup = { [weak routing] block, project in routing?.kind(for: block, project: project) }
         host.catalogProvider = { [weak routing] in await routing?.catalogs() ?? AdapterCatalogs([]) }
         host.locks = { [weak swarm] in swarm?.locks }
+        host.stackLookup = { [weak swarm] in swarm?.sharedStack(project: $0.project.path) }
         let allocator = self.allocator
         let now = self.now
         host.onHandedOff = { [weak swarm, weak host] done in

@@ -1268,4 +1268,42 @@ final class LandingGitTests: XCTestCase {
         XCTAssertNil(rig.read(".beads/beads.db", in: rig.landing))
         XCTAssertEqual(rig.read(".beads/issues.jsonl", in: rig.landing), "a1\n")
     }
+
+    // MARK: Which branch is main
+
+    /// The setting, then what the remote calls its default, then the usual names, then what is checked out.
+    func testWhichBranchIsMain() async throws {
+        let rig = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        let environment = rig.environment
+        let git = LandingGit(environment: { environment })
+        func main(_ name: String? = nil) async -> LandingGit.Main { await git.mainBranch(named: name, in: rig.main.path) }
+        try rig.git("checkout", "-q", "-b", "wip")
+        var answer = await main()
+        XCTAssertEqual(answer, .branch("main"), "whatever is checked out")
+        try rig.git("branch", "develop")
+        answer = await main("develop")
+        XCTAssertEqual(answer, .branch("develop"))
+        answer = await main("gone")
+        XCTAssertEqual(answer, .missing("there is no branch gone, which the project's settings name as main"), "never another one instead")
+
+        try rig.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        try rig.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        answer = await main()
+        XCTAssertEqual(answer, .branch("develop"))
+        try rig.git("branch", "-D", "develop")
+        answer = await main()
+        XCTAssertEqual(answer, .branch("main"), "there is no local one of that name")
+        try rig.git("branch", "-m", "main", "master")
+        answer = await main()
+        XCTAssertEqual(answer, .branch("master"))
+        try rig.git("branch", "-D", "master")
+        answer = await main()
+        XCTAssertEqual(answer, .branch("wip"))
+        try rig.git("checkout", "-q", "--detach")
+        answer = await main()
+        XCTAssertEqual(answer, .missing("the main checkout is on no branch"))
+        answer = await git.mainBranch(named: nil, in: rig.root.path)
+        XCTAssertEqual(answer, .unknown, "git could not say")
+    }
 }

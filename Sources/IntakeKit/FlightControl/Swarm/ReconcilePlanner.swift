@@ -20,16 +20,18 @@ public struct ReconcileSwarm: Equatable, Sendable {
     public var full: String?
     /// Why it starts nothing for now (`SwarmHold.reason`).
     public var hold: String?
+    /// It has a branch lane that was not removed.
+    public var keepsLane: Bool
 
     public init(id: UUID, intake: UUID?, state: SwarmState, stopCause: SwarmStopCause? = nil,
                 banner: String? = nil, members: [String] = [], waitingOn: [String] = [],
                 working: [String: String] = [:], starting: Set<String> = [],
                 waiting: [String: String] = [:], unroutable: [String: String] = [:], full: String? = nil,
-                hold: String? = nil) {
+                hold: String? = nil, keepsLane: Bool = false) {
         self.id = id; self.intake = intake; self.state = state; self.stopCause = stopCause
         self.banner = banner; self.members = members; self.waitingOn = waitingOn
         self.working = working; self.starting = starting; self.waiting = waiting
-        self.unroutable = unroutable; self.full = full; self.hold = hold
+        self.unroutable = unroutable; self.full = full; self.hold = hold; self.keepsLane = keepsLane
     }
 }
 
@@ -145,6 +147,10 @@ public enum ReconcilePlanner {
             let newestStopped = swarms.last { $0.intake == intake.id && $0.state == .stopped }
             let hidden = hidden[live?.id ?? newestStopped?.id ?? intake.id] ?? [:]
             let anyReady = members.contains { isReady($0, in: graph, hidden: hidden) }
+            // A lane gets main's code only while its swarm is live (`LandingService`), so one that waits for
+            // nothing but that must be live. In the main checkout the code arrives by itself.
+            let keepsLane = live?.keepsLane ?? newestStopped?.keepsLane ?? false
+            let hasWork = anyReady || (keepsLane && members.contains { isReady($0, in: graph) })
             let anyActive = members.contains { graph.beads[$0]?.status == "in_progress" || starting.contains($0) }
             let titles = (anyReady || anyActive) ? [] : holdingTitles(members, graph: graph, hidden: hidden)
             if !titles.isEmpty { waitingOn[intake.id] = titles }
@@ -154,8 +160,8 @@ public enum ReconcilePlanner {
                 if live.members.sorted() != sortedMembers || live.waitingOn.sorted() != titles {
                     actions.append(.setMembers(swarm: live.id, members: sortedMembers, waitingOn: titles))
                 }
-                if live.state == .idle && anyReady { actions.append(.wake(swarm: live.id)) }
-            } else if anyReady {
+                if live.state == .idle && hasWork { actions.append(.wake(swarm: live.id)) }
+            } else if hasWork {
                 if newestStopped?.stopCause == .byHand {
                     noSwarmReason = TaskWhy.stoppedByHand
                 } else if newestStopped?.stopCause == .turnedOff {

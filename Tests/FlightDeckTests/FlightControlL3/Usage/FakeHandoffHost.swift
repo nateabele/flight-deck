@@ -38,6 +38,8 @@ final class FakeHandoffHost: HandoffHost {
     func requestConfirmation(_ request: HandoffRequest) { events.append("confirm"); confirmations.append(request) }
     func kind(for block: ExecutionBlock, project: URL) -> TaskKind? { kinds[block.kind] }
     func catalogs() async -> AdapterCatalogs { AdapterCatalogs([]) }
+    var stack: String?
+    func sharedStack(for task: TaskRef) -> String? { stack }
     func reservedFiles(of session: SessionRef) -> [String]? { reserved }
     func reassign(task: TaskRef, to agentName: String) async -> String? {
         events.append("reassign"); reassigned.append((task.id, agentName)); return reassignWarning

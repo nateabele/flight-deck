@@ -48,4 +48,9 @@ final class LaneProposalTests: XCTestCase {
         XCTAssertEqual(gate(["package.json"]), "npm test")
         XCTAssertEqual(gate(["README.md"]), "")
     }
+
+    func testTheBranchThatIsCheckedOutIsProposed() {
+        XCTAssertEqual(LaneProposal.propose(ignored: [], files: [], scripts: [], main: "develop").main, "develop")
+        XCTAssertNil(LaneProposal.propose(ignored: [], files: [], scripts: []).main)
+    }
 }

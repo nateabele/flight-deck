@@ -290,6 +290,9 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .noSwarm("Flight Control turned off"))
 
         r.service.flightControlTurnedOn(project: r.project)
+        // Observe starts again, and tells each swarm what is in progress.
+        await r.service.applyProjections([SwarmService.key(r.project): FlywheelProjection(agents: [], reservations: [], depEdges: [],
+                                                                                          beadsByID: [:], lanesUnavailable: [])])
         r.rig.now += ReconcilerTiming.period
         await r.pass()
         XCTAssertNotNil(r.live(a))

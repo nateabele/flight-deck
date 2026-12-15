@@ -15,29 +15,28 @@ extension SwarmService {
         guard let laneKeeper else { return }
         let others = records(forProject: record.project).filter { $0.id != previous?.id }
         let title = record.intake.flatMap { intakeTitle($0) } ?? ""
-        switch laneKeeper.choose(project: record.project, intake: record.intake, title: title, others: others, previous: previous) {
+        switch laneKeeper.choose(project: record.project, intake: record.intake, title: title, others: others, previous: previous,
+                                  isOpen: { !isClosed($0, record.project) }) {
         case .main(let note): record.laneNote = note
         case .branch(let name, let worktree, let index):
             record.lane = .branch(name: name, worktree: worktree)
             record.laneIndex = index
-            record.laneMade = false
-            if let previous, previous.lane == record.lane {
-                record.laneMade = previous.isLaneMade
-                record.setupRun = previous.setupRun
-            }
-            // One that was made already, and is still there, is ready.
-            if !record.isLaneMade || !laneKeeper.hasWorktree(worktree) {
-                record.hold = .preparing
-                if record.isLaneMade { record.setupRun = nil }
-            }
+            let last = previous?.lane == record.lane ? previous : nil, isThere = laneKeeper.hasWorktree(worktree)
+            record.laneMade = last?.isLaneMade ?? false
+            // Ready as it is only when that was saved: an older build drops it, also in the middle of a setup.
+            if last?.laneMade != true || !isThere { record.hold = .preparing }
+            // The setup of a folder that somebody deleted says nothing about the next one.
+            record.setupRun = last?.laneMade == true && !isThere ? nil : last?.setupRun
         }
     }
 
-    /// Gives each saved lane that has no number the lowest free one: an older build keeps the lane only.
+    /// An older build keeps a swarm's `lane` and drops the rest. Such a lane gets the lowest free number, and
+    /// one at work is made ready again: its folder is there before its copies and its setup are.
     static func numberLanes(_ records: inout [SwarmRecord]) {
         for i in records.indices where records[i].keepsLane && records[i].laneIndex == nil {
             let taken = Set(records.filter { $0.keepsLane && $0.project == records[i].project }.compactMap(\.laneIndex))
             records[i].laneIndex = (1...).first { !taken.contains($0) }
+            if records[i].state != .stopped, records[i].hold == nil { records[i].hold = .preparing }
         }
     }
 
@@ -68,8 +67,14 @@ extension SwarmService {
             .sorted { $0.lane < $1.lane }
     }
 
-    /// Whether the project has a branch lane that is at work or was never removed.
-    func keepsLane(project: String) -> Bool { records(forProject: project).contains(where: \.keepsLane) }
+    /// Whether the project has a branch lane that is at work or was never removed. Asked for each ready task
+    /// on each tick, so a Mac with no lane must not pay for it.
+    func keepsLane(project: String) -> Bool {
+        let lanes = records.values.filter(\.keepsLane)
+        guard !lanes.isEmpty else { return false }
+        let key = Self.key(project)
+        return lanes.contains { Self.key($0.project) == key }
+    }
 
     func sharedStack(project: String) -> String? { keepsLane(project: project) ? laneKeeper?.sharedStack(project) : nil }
 
@@ -132,8 +137,6 @@ extension SwarmService {
     func waitsForCode(_ task: String, swarm id: UUID) -> TaskWhy? {
         guard let record = record(id: id), keepsLane(project: record.project) else { return nil }
         let key = Self.key(record.project)
-        // With no intake listed nobody reads the project's tasks, and there would be no end to the wait.
-        if let reconciled, !reconciled.contains(key) { return nil }
         guard let reading = code[key], reading.checkouts[id] == LaneCode.checkout(of: record),
               ReconcilePlanner.isReady(task, in: reading.graph) else { return .waiting(Self.codeUnread) }
         guard let missing = reading.hidden[id]?[task] else { return nil }
@@ -154,13 +157,24 @@ extension SwarmService {
         record.state == .stopped && record.stopCause == .finished && record.isLaneMade
     }
 
-    /// Removes the lanes that finished, each once no agent works in it. One that is kept is tried again when
-    /// the app starts.
+    /// How long after the app started a tab that has said nothing yet may still turn out to work.
+    static let tabsKnownAfter: TimeInterval = 120
+
+    /// Whether a tab of the lane works, or may: any open tab that works there, also one that an earlier swarm
+    /// of the intake opened and no record names any more.
+    func isAtWork(_ swarm: SwarmRecord) -> Bool {
+        guard let lane = swarm.laneRef, let host else { return false }
+        let tabs = Set(swarm.agents.map(\.session)).union(host.tabs(inLane: lane.worktree)).filter(host.sessionExists)
+        let isNew = currentTime.timeIntervalSince(startedAt) < Self.tabsKnownAfter
+        return tabs.contains { host.isAgentWorking($0) || (isNew && !host.knowsActivity($0)) }
+    }
+
+    /// Removes the lanes that finished, each once nothing works in it.
     func retireFinishedLanes() {
         guard let laneKeeper else { return }
         for id in retiring {
             guard let record = record(id: id), Self.isRetirable(record) else { retiring.remove(id); continue }
-            guard !record.agents.contains(where: { host?.isAgentWorking($0.session) == true }) else { continue }
+            guard !isAtWork(record) else { continue }
             retiring.remove(id)
             track { [weak self] in await self?.retire(record, with: laneKeeper) }
         }
@@ -168,20 +182,18 @@ extension SwarmService {
 
     private func retire(_ record: SwarmRecord, with keeper: LaneKeeper) async {
         guard let lane = record.laneRef else { return }
-        let removal: LaneWorktree.Removal
-        if await isUnlanded(record.id) {
-            removal = .kept("it may have work that is not on main")
-        } else {
-            let main: String?
-            if let mainBranch { main = await mainBranch(record.project) } else { main = await keeper.mainBranch(of: record.project) }
-            // Its intake may have started again meanwhile, in the same lane.
-            guard self.record(id: record.id) != nil else { return }
-            if let main { removal = await keeper.retire(record, main: main) } else { removal = .kept("the main checkout is on no branch") }
-        }
+        // Asked again: an agent may have gone on after it closed its last task.
+        let place = keeper.hasWorktree(lane.worktree) ? await keeper.place(record) : .clean
+        let isUnlanded = place == .clean ? await isUnlanded(record.id) : true
+        let main = isUnlanded ? nil : await keeper.mainBranch(of: record.project)
+        // Its intake may have started again meanwhile, in the same lane.
+        guard let now = self.record(id: record.id), Self.isRetirable(now) else { return }
+        guard !isAtWork(record) else { retiring.insert(record.id); return }
+        guard case .branch(let main)? = main else { return landAgain(record) }
         let text: String
-        switch removal {
+        switch await keeper.retire(record, main: main) {
         case .removed:
-            text = "\(lane.branch) is on main, so its worktree is in the Trash and its branch is gone"
+            text = "\(lane.branch) is on \(main), so its worktree is in the Trash and its branch is gone"
             laneRemoved(record.id)
         case .kept(let why): text = "\(lane.branch) is kept in \(lane.worktree): \(why)"
         }
@@ -190,4 +202,41 @@ extension SwarmService {
             store.append(SwarmLogEntry(at: currentTime, kind: .lane, detail: text), swarm: record.id)
         }
     }
+
+    /// A finished swarm has work that is not on main after all. It goes on waiting for its landing, or pauses
+    /// over what is not committed, as if it had not finished.
+    private func landAgain(_ record: SwarmRecord) {
+        guard let swarm = startAgain(record.id) else { return }
+        setHold(.lastWave, swarm: swarm.id)
+    }
+
+    /// Starts the swarm of a stopped record again as it was, in its lane. Nil where Flight Control is off, or
+    /// another swarm runs its intake.
+    @discardableResult
+    func startAgain(_ id: UUID) -> SwarmRecord? {
+        guard let record = record(id: id), record.state == .stopped, isEnabled(record.project) else { return nil }
+        return launch(project: record.project, cap: record.cap, poolCaps: record.poolCaps, filter: record.filter, autoCap: record.autoCap)
+    }
+
+    /// Notices lanes that a person removed by hand, or an app that was quit in the middle of it. Git is asked
+    /// only about a stopped lane whose folder is gone.
+    func forgetGoneLanes(project key: String) {
+        guard let laneKeeper else { return }
+        for record in records.values where record.state == .stopped && record.isLaneMade && Self.key(record.project) == key {
+            guard !retiring.contains(record.id), !laneKeeper.hasWorktree(record.checkout) else { continue }
+            track { [weak self] in
+                guard await laneKeeper.hasNoBranch(record), let self, self.record(id: record.id)?.state == .stopped else { return }
+                laneRemoved(record.id)
+            }
+        }
+    }
+
+    /// The projects that keep a lane and have a live swarm, whose task graph is therefore needed, whether or
+    /// not an intake of theirs is listed.
+    var laneProjects: [String] {
+        let keeping = Set(records.values.filter(\.keepsLane).map { Self.key($0.project) })
+        guard !keeping.isEmpty else { return [] }
+        return keeping.intersection(records.values.filter { $0.state != .stopped }.map { Self.key($0.project) }).sorted()
+    }
+
 }

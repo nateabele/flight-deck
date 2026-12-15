@@ -62,9 +62,21 @@ final class LaneKeeperTests: XCTestCase {
     func testAgentsThatHoldTasksInMainKeepTheirSwarmThere() {
         var previous = record(.stopped)
         previous.agents = [rig.rig.agent("BlueLake", state: .done, task: "t")]
-        XCTAssertEqual(choose([record()], previous: previous), .main(note: nil))
+        XCTAssertEqual(choose([record()], previous: previous), .main(note: "its agents still have tasks in the main checkout"))
         previous.agents[0].task = nil
         XCTAssertEqual(choose([record()], previous: previous), own)
+    }
+
+    /// A stopped swarm's agents keep the tasks they had, also those that were closed long ago.
+    func testOnlyOpenTasksKeepASwarmInMainAndItSaysSo() {
+        var previous = record(.stopped)
+        previous.agents = [rig.rig.agent("BlueLake", state: .done, task: "t")]
+        func choose(open: Bool, _ others: [SwarmRecord]) -> LaneKeeper.Choice {
+            keeper.choose(project: rig.project, intake: intake, title: "Über History!", others: others, previous: previous, isOpen: { $0 == "t" && open })
+        }
+        XCTAssertEqual(choose(open: true, [record()]), .main(note: "its agents still have tasks in the main checkout"))
+        XCTAssertEqual(choose(open: false, [record()]), own)
+        XCTAssertEqual(choose(open: true, []), .main(note: nil), "it shares main with nobody")
     }
 
     func testTheOnlyLiveSwarmTakesMain() {
@@ -156,9 +168,50 @@ final class LaneKeeperTests: XCTestCase {
         try await rig.git("merge", "-q", "fc/old-1", in: rig.project)
         unlanded = await keeper.hasUnlandedWork(lane)
         XCTAssertFalse(unlanded)
+        try await rig.git("checkout", "-q", "-b", "wip", "HEAD~1", in: rig.project)
+        unlanded = await keeper.hasUnlandedWork(lane)
+        XCTAssertFalse(unlanded, "main has it, whatever is checked out")
+        try await rig.commit("more", in: lane.checkout)
+        try await rig.git("merge", "-q", "-m", "x", "fc/old-1", in: rig.project)
+        unlanded = await keeper.hasUnlandedWork(lane)
+        XCTAssertTrue(unlanded, "another branch is not main")
         try FileManager.default.moveItem(atPath: rig.project + "/.git", toPath: rig.project + "/away")
         unlanded = await keeper.hasUnlandedWork(lane)
         XCTAssertTrue(unlanded, "git could not say")
+    }
+
+    /// What is checked out belongs to a person, and would land with the lane.
+    func testALaneIsCutFromMainWhateverIsCheckedOut() async throws {
+        try await rig.git("checkout", "-q", "-b", "wip", in: rig.project)
+        try await rig.commit("half", in: rig.project)
+        try await rig.git("branch", "develop", "main", in: rig.project)
+        let first = record(index: 1), second = record(index: 2)
+        _ = await keeper.prepare(first)
+        XCTAssertTrue(rig.exists(first.checkout + "/first.swift"))
+        XCTAssertFalse(rig.exists(first.checkout + "/half.swift"))
+
+        let other = try await rig.git("commit-tree", "-p", "main", "-m", "develop", "wip^{tree}", in: rig.project)
+        try await rig.git("branch", "-f", "develop", other, in: rig.project)
+        rig.readiness = .ready(LaneSettings(gate: "true", main: "develop"))
+        _ = await keeper.prepare(second)
+        let parent = try await rig.git("rev-parse", "HEAD", in: second.checkout)
+        XCTAssertEqual(parent, other)
+
+        rig.readiness = .ready(LaneSettings(gate: "true", main: "gone"))
+        let refused = await keeper.prepare(record(index: 3))
+        XCTAssertEqual(refused, .failure(.init(why: "there is no branch gone, which the project's settings name as main")))
+    }
+
+    /// Somebody merged the lane and deleted its branch by hand. That is not "git could not say".
+    func testALaneWithNoBranchHasNothingToLand() async throws {
+        let lane = record(index: 1)
+        _ = await keeper.prepare(lane)
+        try await rig.git("worktree", "remove", lane.checkout, in: rig.project)
+        try await rig.git("branch", "-D", "fc/old-1", in: rig.project)
+        let unlanded = await keeper.hasUnlandedWork(lane)
+        XCTAssertFalse(unlanded)
+        let removal = await keeper.retire(lane, main: "main")
+        XCTAssertEqual(removal, .removed)
     }
 }
 

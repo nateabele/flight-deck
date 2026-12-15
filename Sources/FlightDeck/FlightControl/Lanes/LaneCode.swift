@@ -48,9 +48,10 @@ final class LaneCode {
     }
 
     /// The answers for one pass. The questions are asked at the same time, so that a git that hangs holds up
-    /// its own project only, and the pass for at most `patience`.
+    /// its own project only, and one pass for at most `patience`: the next do not wait for it again.
     func answers(to questions: [Question]) async -> [String: Answer] {
         var answers: [String: Answer] = [:]
+        let wereLate = late
         for question in questions {
             let project = question.project
             guard swarms(project).contains(where: \.keepsLane) else {
@@ -64,7 +65,7 @@ final class LaneCode {
         let deadline = ContinuousClock.now + patience
         for question in questions where answers[question.project] == nil {
             let project = question.project
-            if done[project] == nil, let running = running[project] { await Self.wait(for: running, until: deadline) }
+            if done[project] == nil, !wereLate.contains(project), let running = running[project] { await Self.wait(for: running, until: deadline) }
             guard let reading = done.removeValue(forKey: project) else {
                 late.insert(project)
                 answers[project] = .late
@@ -177,7 +178,11 @@ final class LaneCode {
     private func checkouts(_ question: Question) -> [UUID: String] {
         let swarms = swarms(question.project)
         var checkouts: [UUID: String] = [:]
-        for swarm in swarms where swarm.state != .stopped { checkouts[swarm.id] = Self.checkout(of: swarm) }
+        for swarm in swarms where swarm.state != .stopped {
+            let checkout = Self.checkout(of: swarm)
+            // Its folder was deleted, and is made again soon. Until then it is as with a stopped one, below.
+            if checkout == swarm.project || exists(checkout) { checkouts[swarm.id] = checkout }
+        }
         for intake in question.intakes {
             guard let swarm = Self.newest(of: intake.id, swarms) else { checkouts[intake.id] = question.project; continue }
             guard swarm.state == .stopped else { continue }

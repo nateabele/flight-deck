@@ -41,6 +41,10 @@ final class SwarmController {
         /// Whether a lane has work that main lacks. Only asked about a lane. Yes unless somebody knows better:
         /// a lane that finished is removed.
         var hasUnlandedWork: (UUID) async -> Bool = { _ in true }
+        /// How the lane's worktree stands to its branch; nil when git could not say.
+        var place: (SwarmRecord) async -> LandingGit.Place? = { _ in nil }
+        /// Whether a tab of the lane works, or may: it can still commit.
+        var isAtWork: (SwarmRecord) -> Bool = { _ in false }
         /// An agent of this swarm closed the task.
         var closed: (String, SwarmRecord) async -> Void = { _, _ in }
         /// Makes the lane's worktree (`LaneKeeper.prepare`), and ends that when the swarm is stopped.
@@ -97,12 +101,19 @@ final class SwarmController {
     /// the task's is not known until an agent on that config gets to work (`blameFailedLaunches`), or three
     /// in a row do not.
     private var failedLaunches: [String: [(task: String, session: UUID)]] = [:]
-    /// Its worktree being made (`SwarmControllerLane.swift`), and when it last asked what is left to land.
-    var preparing: Task<Void, Never>?
+    /// Its lane's work under way, one thing at a time (`SwarmControllerLane.swift`): making the worktree,
+    /// looking at it, or asking whether all is landed.
+    var laneTask: Task<Void, Never>?
+    /// When it last asked what is left to land.
     var unlandedAskedAt: Date?
+    /// Whether to look at the lane's worktree before anything is claimed, also when the swarm starts. How
+    /// often that was set tells a look from before the last close.
+    var looksFirst: Bool { didSet { if looksFirst { looksAsked += 1 } } }
+    var looksAsked = 0
 
     init(record: SwarmRecord, store: SwarmStore, deps: Dependencies, now: @escaping () -> Date = Date.init) {
         self.record = record; self.store = store; self.deps = deps; self.now = now
+        looksFirst = record.laneRef != nil
     }
 
     var project: URL { URL(fileURLWithPath: record.project, isDirectory: true) }
@@ -118,6 +129,8 @@ final class SwarmController {
         return min(freeSlots, max(0, 1 - launches.count - unproven))
     }
     var inFlightTasks: Set<String> { Set(launches.keys) }
+    /// No agent is on a task and none is being started.
+    var isQuiet: Bool { record.activeCount == 0 && launches.isEmpty && pendingSpawnCount == 0 }
     /// Whether it may start work: a held swarm goes on with what it has, and takes nothing new.
     var mayClaim: Bool { record.state == .running && record.hold == nil }
     /// Tasks whose claim failed, or may have landed: br has not said yet.
@@ -140,7 +153,9 @@ final class SwarmController {
         switch record.state {
         case .running: if laneIsReady() { await fillSlots() }
         case .draining: finishDrainIfIdle()
-        case .paused, .idle, .stopped: break
+        // A parked lane's worktree is made again too: until then nothing can say what its tasks wait for.
+        case .idle: _ = laneIsReady()
+        case .paused, .stopped: break
         }
         changed()
     }
@@ -166,7 +181,7 @@ final class SwarmController {
                 launchWorked(agent)
                 log(.close, task: task, session: agent.session, detail: agent.agentName)
                 freeLocks(task: task, because: "task \(task) was closed")
-                await deps.closed(task, record)
+                await noteClose(task)
                 freed = true
             } else if reading.status == "in_progress", reading.assignee == agent.agentName {
                 continue
@@ -367,8 +382,8 @@ final class SwarmController {
             guard record.state == .running else { return }
             switch SwarmPlanner.ending(members: members, statuses: statuses) {
             case .finish:
-                if await hasWaveToLand() { return }
-                guard record.state == .running else { return }
+                // Git has to be asked, and nobody who waits for this tick may wait for that.
+                if record.laneRef != nil { return finishLane() }
                 stop(reason: members == nil ? "nothing left to do" : "every task is closed", cause: .finished)
             case .park:
                 if record.hold == .lastWave { setHold(nil) }
@@ -425,6 +440,8 @@ final class SwarmController {
         record.spawnFailures = [:]
         failedLaunches = [:]
         record.launchRetry = nil
+        looksFirst = record.laneRef != nil
+        unlandedAskedAt = nil
         log(.resume)
         changed()
         await tick()
@@ -1334,7 +1351,7 @@ final class SwarmController {
         }
         // By this agent, that is: one it was only about to claim may have been closed elsewhere.
         for (task, reading) in readings where reading.status == "closed" && reading.assignee == agent.agentName {
-            await deps.closed(task, record)
+            await noteClose(task)
         }
         var allReopened = true
         for (task, reading) in readings where shouldReopen(reading) {

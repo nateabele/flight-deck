@@ -660,4 +660,23 @@ final class LaneVisibilityTests: XCTestCase {
         waits = await hidden(in: rig.main)
         XCTAssertEqual(waits, held)
     }
+
+    /// A lane's agent went to another branch, or to none, and closed the task there. The lane's own branch
+    /// does not have that code, and nobody knows yet which commit will.
+    func testACloseOffTheLanesBranchIsUnsureUntilItIsBack() async throws {
+        for (task, away) in [("p1", "side"), ("p2", nil)] {
+            if let away { try rig.git("checkout", "-q", "-b", away, in: rig.lane) } else { try rig.git("checkout", "-q", "--detach", in: rig.lane) }
+            let commit = try rig.commit(task, in: rig.lane), graph = graph([("a1", task)], closed: [task])
+            await closeInLane(task)
+            var waits = await hidden(in: rig.main, graph)
+            XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: task, unsure: true)])
+            try rig.git("checkout", "-q", VisibilityRig.branch, in: rig.lane)
+            try rig.git("merge", "-q", commit, in: rig.lane)
+            waits = await hidden(in: rig.main, graph)
+            XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: task)])
+            try rig.git("merge", "-q", commit, in: rig.main)
+            waits = await hidden(in: rig.main, graph)
+            XCTAssertEqual(waits, [:])
+        }
+    }
 }

@@ -202,7 +202,9 @@ final class SwarmReconciler {
     private func passOnce() async {
         passCount += 1
         let all = inputs.intakes()
-        let byProject = Dictionary(grouping: all) { SwarmService.key($0.project) }
+        var byProject = Dictionary(grouping: all) { SwarmService.key($0.project) }
+        // Run Ready Tasks needs to know what waits for a lane's code, also when no intake is left there.
+        for project in builtService?.laneProjects ?? [] where byProject[project] == nil { byProject[project] = [] }
         var nextPlans: [String: ReconcilePlan] = [:]
         var nextViews: [UUID: IntakeSwarmView] = [:]
         var next = timers
@@ -214,28 +216,30 @@ final class SwarmReconciler {
             inputs.graph(project).map { LaneCode.Question(project: project, graph: $0, intakes: intakes) }
         }
         let answers = await builtService?.laneCode?.answers(to: graphs) ?? [:]
-        builtService?.reconciled = Set(byProject.keys)
         for (project, intakes) in projects {
             // Again: the projects before this one may have taken a while.
             var graph = inputs.graph(project)
             var hidden: [UUID: [String: HiddenCode]] = [:]
+            // Git is slow to say which code is where. Nothing is claimed there meanwhile (`waitsForCode`), so the
+            // restored swarms need not wait for it.
+            var isLate = false
             switch answers[project] {
             case .reading(let reading)?:
                 graph = reading.graph
                 hidden = reading.hidden
                 builtService?.setCode(reading, project: project)
-            case .late?: graph = nil
+            case .late?: isLate = true
             case .noLane?, nil: builtService?.setCode(nil, project: project)
             }
-            guard let graph else {
-                unread = true
-                // No read yet, or git is slow to say which code is where: keep what the last plan said rather
-                // than forgetting it.
+            builtService?.forgetGoneLanes(project: project)
+            guard let graph, !isLate else {
+                if !isLate, !intakes.isEmpty { unread = true }
+                // No read yet: keep what the last plan said rather than forgetting it.
                 if let previous = plans[project] { nextPlans[project] = previous }
                 for intake in intakes { nextViews[intake.id] = views[intake.id] }
                 continue
             }
-            if backfilled.insert(project).inserted { await inputs.backfill(project, graph) }
+            if !intakes.isEmpty, backfilled.insert(project).inserted { await inputs.backfill(project, graph) }
             let hasMembers = SwarmMembership.resolve(intakes, graph: graph).values.contains { !$0.isEmpty }
             let service = hasMembers ? inputs.service() : builtService
             let swarms = service?.reconcileSnapshots(forProject: project) ?? []
@@ -386,7 +390,7 @@ final class SwarmReconciler {
         }
         return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled, quiet: quiet,
                                runnable: plan.waitingOn[intake] == nil, unstaffedSince: timers.unstaffedSince[intake],
-                               waitingSince: timers.waitingSince[intake])
+                               waitingSince: timers.waitingSince[intake], hasLanePaused: live?.laneRef != nil && live?.state == .paused)
     }
 
     /// Sets `since[key]` when the condition starts, keeps it while it holds, clears it when it ends.

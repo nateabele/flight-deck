@@ -13,6 +13,10 @@ protocol SwarmHost: AnyObject {
     func agentProcessEnded(_ id: UUID) -> Bool
     /// The tab's agent asks whether to trust the folder it was started in.
     func waitsForFolderTrust(_ id: UUID) -> Bool
+    /// Every open tab that works in the lane at `worktree`, whichever swarm opened it.
+    func tabs(inLane worktree: String) -> [UUID]
+    /// Whether it is known what the tab's agent does. Right after an app start it is not.
+    func knowsActivity(_ id: UUID) -> Bool
     /// A prompt can get to the tab without lighting the display: it is awake, or can be woken.
     func canReach(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
@@ -40,6 +44,12 @@ extension SessionStore: SwarmHost {
     }
 
     func agentProcessEnded(_ id: UUID) -> Bool { agentProcessWatch.ended(id) }
+
+    func tabs(inLane worktree: String) -> [UUID] {
+        repos.flatMap(\.sessions).filter { $0.lane?.worktree == worktree }.map(\.id)
+    }
+
+    func knowsActivity(_ id: UUID) -> Bool { status(for: id) != nil }
 
     func waitsForFolderTrust(_ id: UUID) -> Bool { status(for: id)?.waitingFor == "folder trust" }
 

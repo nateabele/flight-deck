@@ -71,6 +71,31 @@ final class SwarmLaneTests: XCTestCase {
         try assertNothingNew(1)
     }
 
+    /// The same work with and without the parts for lanes: br is asked the same, in the same order.
+    func testAProjectWithOneIntakeAsksBrNothingNew() async throws {
+        func work(hasLanes: Bool) async throws -> [String] {
+            let r = try LaneRig()
+            defer { r.remove() }
+            r.hasLanes = hasLanes
+            try await r.start()
+            r.open("a1"); r.open("a2", after: ["a1"])
+            r.intakes = [ReleasedIntakeRef(id: UUID(), project: SwarmService.key(r.project), releasedAt: r.rig.now, idMap: ["1": "a1", "2": "a2"])]
+            await r.pass()
+            r.close("a1"); r.open("a2")
+            await r.observe()
+            await r.pass()
+            r.close("a2")
+            await r.observe()
+            await r.pass()
+            let br = r.rig.backend
+            return r.rig.log.entries + ["\(br.readyCalls) \(br.statusCalls) \(br.statusListCalls) \(br.openNeedsCalls) \(br.dirtyAsked.count)",
+                                        "\(try r.swarm(r.intakes[0]).stopCause as Any)"]
+        }
+        let before = try await work(hasLanes: false), now = try await work(hasLanes: true)
+        XCTAssertEqual(now, before)
+        XCTAssertTrue(before.contains("claim a2 Agent1") || before.contains("claim a2 Agent2"), "\(before)")
+    }
+
     func testAProjectThatIsNotSetUpSharesMainAndSaysSo() async throws {
         r.readiness = .notSetUp
         let (a, b) = try await r.two()
@@ -287,6 +312,27 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.claimed.filter { $0 == "b1" }.count, 2)
     }
 
+    /// Nothing is ready, so nothing else would start it, and its commits are not on main.
+    func testTurnOnGoesOnWithALaneWhoseTasksAreAllClosed() async throws {
+        let (_, b) = try await r.two()
+        let before = try r.swarm(b)
+        try await finish("b1", in: before)
+        _ = await r.service.turnOff(project: r.project)
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).state, .stopped)
+        r.service.flightControlTurnedOn(project: r.project)
+        await r.settle()
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).state, .running)
+        XCTAssertEqual(try r.swarm(b).hold, .lastWave)
+        XCTAssertEqual(try r.swarm(b).lane, before.lane)
+
+        await stop(try r.swarm(b))
+        r.service.flightControlTurnedOn(project: r.project)
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).stopCause, .byHand, "a person stopped it")
+    }
+
     func testADeletedWorktreeIsMadeAgainFromItsBranch() async throws {
         r.readiness = .ready(LaneSettings(setup: "make deps", gate: "true"))
         let (_, b) = try await r.two(["a1"], ["b1", "b2", "b3"])
@@ -318,17 +364,132 @@ final class SwarmLaneTests: XCTestCase {
         let (_, b) = try await r.two()
         let before = try r.swarm(b)
         try await r.commit("half", in: before.checkout)
-        var saved = r.rig.store.load()
-        for i in saved.indices { saved[i].laneIndex = nil; saved[i].laneMade = nil; saved[i].hold = nil }
-        r.rig.store.save(saved)
-        r.relaunch()
+        r.saveAsAnOlderBuild()
         XCTAssertEqual(try r.swarm(b).lane, before.lane)
         XCTAssertEqual(try r.swarm(b).laneIndex, 1, "or the next lane would get its number")
-        XCTAssertEqual(r.service.lanes(project: r.project).map(\.root), [before.checkout])
         await r.pass()
+        XCTAssertEqual(r.service.lanes(project: r.project).map(\.root), [before.checkout])
         await stop(before)
         let after = try await run(b, ["b1"])
         XCTAssertEqual(after.laneRef, before.laneRef)
+    }
+
+    /// The same, for one that was not ready: the folder is there before its copies and its setup are.
+    func testAHalfMadeLaneSavedByAnOlderBuildIsMadeReadyFirst() async throws {
+        r.readiness = .ready(LaneSettings(setup: "make deps", gate: "true"))
+        r.setup.outcome = .finished(3)
+        let (_, b) = try await r.two()
+        XCTAssertEqual(try r.swarm(b).state, .paused)
+        r.saveAsAnOlderBuild()
+        r.service.resume(swarm: try r.swarm(b).id)
+        await r.settle()
+        await r.pass()
+        XCTAssertEqual(r.setup.runs.count, 2)
+        XCTAssertFalse(r.claimed.contains("b1"), "its setup failed again")
+
+        await stop(try r.swarm(b))
+        r.saveAsAnOlderBuild()
+        r.setup.outcome = .finished(0)
+        let after = try await run(b, ["b1"])
+        XCTAssertEqual(r.setup.runs.count, 3, "also when it was stopped before it was ready")
+        XCTAssertNil(after.hold)
+    }
+
+    /// A person landed a lane and deleted it, or the app was quit in the middle of its removal.
+    func testALaneWhoseBranchIsGoneIsGone() async throws {
+        let (a, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        await stop(swarm)
+        try await r.git("worktree", "remove", swarm.checkout, in: r.project)
+        await r.pass()
+        XCTAssertTrue(try r.swarm(b).keepsLane, "its branch is there")
+        try await r.git("branch", "-D", swarm.laneRef!.branch, in: r.project)
+        await r.pass()
+        XCTAssertFalse(try r.swarm(b).keepsLane)
+        r.runner.forget()
+        await r.pass()
+        XCTAssertEqual(r.runner.calls, [], "the project is as it was before lanes")
+        await stop(try r.swarm(a))
+        let alone = try await run(b, ["b1"])
+        XCTAssertEqual(alone.lane, .main)
+    }
+
+    /// An older build drops that a lane was removed.
+    func testARemovedLaneSavedByAnOlderBuildIsNotKept() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        r.close("b1")
+        await r.observe()
+        XCTAssertFalse(r.exists(swarm.checkout))
+        r.saveAsAnOlderBuild()
+        XCTAssertTrue(try r.swarm(b).keepsLane)
+        r.service.retireFinishedLanes()
+        await r.settle()
+        XCTAssertFalse(try r.swarm(b).keepsLane)
+        XCTAssertEqual(r.log(swarm).filter { $0.contains("is kept in") }, [])
+    }
+
+    /// A hold from a newer build, on a swarm in main and on a lane.
+    func testAnUnknownHoldEnds() async throws {
+        let (a, b) = try await r.two()
+        var saved = r.rig.store.load()
+        for i in saved.indices { saved[i].hold = SwarmHold(kind: .preparing, reason: "waiting for a helper") }
+        r.rig.store.save(saved)
+        r.relaunch()
+        await r.pass()
+        await r.pass()
+        XCTAssertNil(try r.swarm(a).hold)
+        XCTAssertNil(try r.swarm(b).hold)
+    }
+
+    func testTwoLanesWorkSideBySide() async throws {
+        let (_, b) = try await r.two()
+        let c = r.release(["c1"], title: "Über History!")
+        await r.pass()
+        await r.pass()
+        let lanes = [try r.swarm(b), try r.swarm(c)].compactMap(\.laneRef)
+        XCTAssertEqual(lanes.map(\.index), [1, 2])
+        XCTAssertEqual(Set(lanes.map(\.branch)).count, 2)
+        XCTAssertEqual(r.claimed, ["a1", "b1", "c1"])
+        XCTAssertEqual(Set(r.service.lanes(project: r.project).map(\.root)), Set(lanes.map(\.worktree)))
+        XCTAssertEqual(r.rig.launcher.created.map(\.lane), [nil, lanes[0], lanes[1]])
+    }
+
+    /// Git never comes back, for example from a disk that is gone.
+    func testMakingAWorktreeGivesUp() async throws {
+        r.limit = .milliseconds(200)
+        r.relaunch()
+        _ = r.release(["a1"], title: "Search")
+        await r.pass()
+        r.runner.hold { _ in true }
+        let b = r.release(["b1"], title: "History")
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).state, .paused)
+        XCTAssertEqual(try r.swarm(b).banner, "Its worktree could not be made: git was not done after 10 minutes")
+        r.runner.hold { _ in false }
+        r.limit = .seconds(600)
+        r.relaunch()
+        r.service.resume(swarm: try r.swarm(b).id)
+        await r.settle()
+        await r.pass()
+        XCTAssertTrue(r.claimed.contains("b1"))
+    }
+
+    func testAStopEndsAWorktreeThatIsNeverDone() async throws {
+        _ = r.release(["a1"], title: "Search")
+        await r.pass()
+        r.runner.hold { _ in true }
+        let b = r.release(["b1"], title: "History")
+        r.rig.now += 21
+        await r.reconciler.pass()
+        while r.runner.calls.isEmpty { try await Task.sleep(nanoseconds: 2_000_000) }
+        r.service.stop(swarm: try r.swarm(b).id)
+        let service = r.service!
+        let ended = await r.ends(within: 20) { await service.settle() }
+        XCTAssertTrue(ended)
+        XCTAssertNil(try r.swarm(b).banner)
+        r.runner.hold { _ in false }
+        await r.settle()
     }
 
     // MARK: Waiting for code
@@ -444,6 +605,87 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.why("a2"), "waiting for Task b1 to reach this branch")
     }
 
+    /// Run Ready Tasks has no intake, and here none is left that anyone would read.
+    func testRunReadyTasksWaitsForAKeptLanesCode() async throws {
+        let (a, b) = try await r.two()
+        let lane = try r.swarm(b)
+        try await finish("b1", in: lane)
+        await stop(try r.swarm(b)); await stop(try r.swarm(a))
+        r.intakes = []
+        await r.pass()
+        XCTAssertEqual(r.service.laneProjects, [], "nothing runs there")
+        r.open("t1", after: ["b1"])
+        _ = r.service.launch(project: r.project, cap: 2, poolCaps: [:], filter: .allReady)
+        XCTAssertEqual(r.service.laneProjects, [SwarmService.key(r.project)])
+        await r.settle()
+        XCTAssertFalse(r.claimed.contains("t1"), "nobody has read the project yet")
+        await r.pass()
+        XCTAssertFalse(r.claimed.contains("t1"))
+        XCTAssertEqual(r.service.liveRecords(forProject: r.project).first?.waiting,
+                       [WaitingTask(task: "t1", reason: "waiting for Task b1 to reach this branch")])
+        try await r.git("merge", "-q", lane.laneRef!.branch, in: r.project)
+        await r.pass()
+        XCTAssertTrue(r.claimed.contains("t1"))
+    }
+
+    /// Its tasks all wait for main's code, and only a live lane is brought up to date.
+    func testALaneThatWaitsForCodeStartsAgainAfterTurnOn() async throws {
+        let (a, b) = try await r.two()
+        _ = await r.service.turnOff(project: r.project)
+        try await r.commit("a1", in: r.project)
+        r.close("a1")
+        r.open("b1", after: ["a1"])
+        r.service.flightControlTurnedOn(project: r.project)
+        await r.pass()
+        await r.pass()
+        XCTAssertNil(r.service.liveRecord(project: r.project, intake: a.id))
+        let live = try XCTUnwrap(r.service.liveRecord(project: r.project, intake: b.id))
+        XCTAssertNotNil(live.laneRef)
+        XCTAssertEqual(r.why("b1"), "waiting for Task a1 to reach this branch")
+        XCTAssertEqual(r.service.code[SwarmService.key(r.project)]?.hidden[live.id]?.keys.sorted(), ["b1"], "which the landing reads")
+    }
+
+    func testAParkedLaneMakesItsDeletedWorktreeAgain() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        r.graph.beads["gate"] = BeadSnapshot(id: "gate", title: "Sign-off", status: "deferred", labels: ["need"])
+        try await finish("b1", in: swarm)
+        r.open("b2", after: ["b1", "gate"])
+        r.intakes[1].idMap["2"] = "b2"
+        await r.pass()
+        await r.tick()
+        XCTAssertEqual(try r.swarm(b).state, .idle, "precondition")
+        try FileManager.default.removeItem(atPath: swarm.checkout)
+        r.close("gate")
+        r.open("b2", after: ["b1", "gate"])
+        await r.pass()
+        await r.tick()
+        await r.pass()
+        XCTAssertTrue(r.exists(swarm.checkout + "/b1.swift"))
+        XCTAssertTrue(r.claimed.contains("b2"), r.why("b2"))
+    }
+
+    /// A pass waits for a git that is late once, not at each pass.
+    func testALateProjectIsNotWaitedForAgain() async throws {
+        let (_, b) = try await r.two()
+        try await finish("b1", in: r.swarm(b))
+        r.open("a2", after: ["b1"])
+        r.intakes[0].idMap["2"] = "a2"
+        r.patience = .seconds(2)
+        r.relaunch()
+        let project = r.project
+        r.runner.hold { $0.hasPrefix(project) }
+        r.rig.now += 21
+        await r.reconciler.pass()
+        XCTAssertTrue(r.reconciler.firstPassDone, "the others' swarms go on")
+        r.rig.now += 21
+        let start = ContinuousClock.now
+        await r.reconciler.pass()
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        r.runner.hold { _ in false }
+        await r.settle()
+    }
+
     // MARK: Landing and the end
 
     func testASwarmWithUnlandedWorkDoesNotFinish() async throws {
@@ -521,36 +763,177 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(try r.swarm(b).stopCause, .finished)
     }
 
-    /// The app was quit between the end and the removal, or an agent was still at work in the folder.
-    func testAFinishedLaneIsRemovedLater() async throws {
+    /// An agent closes its task before its turn ends, and may still commit.
+    func testALaneDoesNotFinishWhileAnAgentWorks() async throws {
         let (_, b) = try await r.two()
         let swarm = try r.swarm(b), agent = swarm.agents[0].session
         r.rig.host.busy.insert(agent)
         r.close("b1")
         await r.observe()
-        XCTAssertEqual(try r.swarm(b).stopCause, .finished)
-        XCTAssertTrue(r.exists(swarm.checkout), "its agent works there")
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).state, .running)
+        try await r.commit("late", in: swarm.checkout)
         r.rig.host.busy = []
-        r.relaunch()
+        await r.tick()
+        XCTAssertEqual(try r.swarm(b).state, .running)
+        XCTAssertEqual(try r.swarm(b).hold, .lastWave)
+    }
+
+    /// The lane got a commit between its end and its removal. Nobody else would ever land it.
+    func testWorkFoundAtTheRemovalBringsTheSwarmBack() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        r.rig.host.statusless.insert(swarm.agents[0].session)
+        r.close("b1")
+        r.quitAfterTheEnd(of: swarm)
+        try await r.commit("late", in: swarm.checkout)
+        r.rig.now += 300
+        r.service.retireFinishedLanes()
+        await r.settle()
+        let back = try r.swarm(b)
+        XCTAssertEqual(back.state, .running)
+        XCTAssertEqual(back.hold, .lastWave)
+        XCTAssertEqual(back.lane, swarm.lane)
+        XCTAssertTrue(r.exists(swarm.checkout))
+        XCTAssertEqual(r.service.records(forProject: r.project).filter { $0.intake == b.id }.count, 1)
+
+        r.quitAfterTheEnd(of: back)
+        r.service.isEnabled = { _ in false }
+        r.service.retireFinishedLanes()
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).state, .stopped, "Flight Control is off there")
+    }
+
+    /// The app was quit between the end and the removal.
+    func testAFinishedLaneIsRemovedLater() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        r.close("b1")
+        r.quitAfterTheEnd(of: swarm)
         r.service.retireFinishedLanes()
         await r.settle()
         XCTAssertFalse(r.exists(swarm.checkout))
+        XCTAssertEqual(try r.swarm(b).laneMade, false)
     }
 
-    func testALaneWithUncommittedWorkIsKeptAndSaysWhyOnce() async throws {
+    /// Also a tab that an earlier swarm of the intake opened, which no record names any more. Right after a
+    /// start nobody knows yet what a tab does.
+    func testALaneIsNotRemovedUnderATabThatWorks() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b), old = UUID()
+        r.close("b1")
+        r.quitAfterTheEnd(of: swarm)
+        r.rig.host.existing.insert(old)
+        r.rig.host.laneTabs[swarm.checkout] = [old]
+        func tryNow() async { r.service.retireFinishedLanes(); await r.settle() }
+        r.rig.host.statusless = [old]
+        await tryNow()
+        XCTAssertTrue(r.exists(swarm.checkout), "not known yet")
+        r.rig.host.statusless = []
+        r.rig.host.busy = [old]
+        r.rig.now += 300
+        await tryNow()
+        XCTAssertTrue(r.exists(swarm.checkout), "it works")
+        r.rig.host.busy = []
+        r.rig.host.statusless = [old]
+        await tryNow()
+        XCTAssertFalse(r.exists(swarm.checkout), "a tab whose agent ended never says anything")
+    }
+
+    /// Committed on the branch, or it is not done: what only lies in the folder never lands.
+    func testALaneWithUncommittedWorkPausesAndDoesNotFinish() async throws {
         let (_, b) = try await r.two()
         let swarm = try r.swarm(b)
-        try Data("x".utf8).write(to: URL(fileURLWithPath: swarm.checkout + "/loose.swift"))
+        try Data("*.log\n".utf8).write(to: URL(fileURLWithPath: r.project + "/.git/info/exclude"))
+        func write(_ names: [String]) throws {
+            for name in names { try Data("x".utf8).write(to: URL(fileURLWithPath: swarm.checkout + "/" + name)) }
+        }
+        try write(["b.swift", "a.swift", "run.log"])
         r.close("b1")
         await r.observe()
-        for _ in 0..<2 {
-            r.relaunch()
-            r.service.retireFinishedLanes()
-            await r.settle()
+        XCTAssertEqual(try r.swarm(b).state, .paused)
+        XCTAssertEqual(try r.swarm(b).banner, "Its worktree has changes nobody committed: a.swift, b.swift")
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: b.id)?.hasLanePaused, true, "or the intake reads Completed")
+        try write(["c.swift", "d.swift", "e.swift", "f.swift"])
+        r.service.resume(swarm: swarm.id)
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).banner, "Its worktree has changes nobody committed: a.swift, b.swift and 4 more", "Resume looks again")
+
+        try await r.git("add", "-A", in: swarm.checkout)
+        try await r.git("commit", "-qm", "all", in: swarm.checkout)
+        r.service.resume(swarm: swarm.id)
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).state, .running)
+        XCTAssertEqual(try r.swarm(b).hold, .lastWave)
+        try Data("y".utf8).write(to: URL(fileURLWithPath: swarm.checkout + "/a.swift"))
+        r.rig.now += SwarmController.landedPoll
+        await r.tick()
+        XCTAssertEqual(try r.swarm(b).banner, "Its worktree has changes nobody committed: a.swift", "also while it waits to land")
+    }
+
+    /// An agent of the lane went to a branch of its own. What it closes there is not on the lane's.
+    func testACloseOffTheBranchPausesTheSwarm() async throws {
+        let (_, b) = try await r.two(["a1"], ["b1", "b2", "b3"])
+        let swarm = try r.swarm(b), branch = swarm.laneRef!.branch
+        try await r.git("checkout", "-q", "-b", "side", in: swarm.checkout)
+        let commit = try await r.commit("b1", in: swarm.checkout)
+        try Data("x".utf8).write(to: URL(fileURLWithPath: swarm.checkout + "/other.swift"))
+        r.close("b1")
+        r.open("a2", after: ["b1"])
+        r.intakes[0].idMap["2"] = "a2"
+        await r.observe()
+        XCTAssertEqual(try r.swarm(b).state, .paused)
+        XCTAssertEqual(try r.swarm(b).banner, "Its worktree is on side, not on \(branch)")
+        await r.pass()
+        XCTAssertFalse(r.claimed.contains("a2"))
+        XCTAssertEqual(r.why("a2"), "waiting: git could not say whether Task b1 has reached this branch")
+        XCTAssertFalse(r.claimed.contains("b3"))
+
+        r.service.resume(swarm: swarm.id)
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).state, .paused, "Resume looks again before anything is claimed")
+        XCTAssertFalse(r.claimed.contains("b3"))
+
+        try await r.git("checkout", "-q", "--detach", in: swarm.checkout)
+        r.service.resume(swarm: swarm.id)
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).banner, "Its worktree is on no branch, not on \(branch)")
+
+        try await r.git("checkout", "-q", branch, in: swarm.checkout)
+        try await r.git("merge", "-q", commit, in: swarm.checkout)
+        r.service.resume(swarm: swarm.id)
+        await r.settle()
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).state, .running)
+        XCTAssertTrue(r.claimed.contains("b3"))
+        XCTAssertEqual(r.why("a2"), "waiting for Task b1 to reach this branch", "the close was read again")
+    }
+
+    /// The other agents of a lane have open files whenever one of them closes a task.
+    func testACloseBesideUncommittedFilesPausesNothing() async throws {
+        let (_, b) = try await r.two(["a1"], ["b1", "b2", "b3"])
+        let swarm = try r.swarm(b)
+        try Data("x".utf8).write(to: URL(fileURLWithPath: swarm.checkout + "/other.swift"))
+        r.close("b1")
+        await r.observe()
+        await r.pass()
+        XCTAssertEqual(try r.swarm(b).state, .running)
+        XCTAssertTrue(r.claimed.contains("b3"))
+    }
+
+    /// Observe's updates reach one project after the other.
+    func testAHangingGitDoesNotHoldUpObserve() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        r.close("b1")
+        r.runner.hold { _ in true }
+        let ended = await r.ends(within: 10) { [r] in
+            await r!.service.controller(id: swarm.id)?.taskSetChanged(inProgress: [])
         }
-        let text = "\(swarm.laneRef!.branch) is kept in \(swarm.checkout): it has uncommitted changes"
-        XCTAssertEqual(r.log(swarm).filter { $0 == text }.count, 1)
-        XCTAssertTrue(r.exists(swarm.checkout + "/loose.swift"))
+        XCTAssertTrue(ended)
+        r.runner.hold { _ in false }
+        await r.settle()
     }
 
     // MARK: What others are told

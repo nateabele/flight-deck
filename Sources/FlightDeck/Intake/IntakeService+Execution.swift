@@ -62,7 +62,12 @@ extension IntakeService {
             executionWatches[key]?.watcher.stop()
             executionWatches[key] = ExecutionWatch(watcher: releasedTaskWatcher(project: group[0].projectPath, ids: ids), ids: ids)
         }
-        for key in executionWatches.keys where byProject[key] == nil {
+        let lanes = Set(laneProjects().map(Self.projectKey)).subtracting(byProject.keys)
+        for key in lanes where executionWatches[key]?.ids != [] {
+            executionWatches[key]?.watcher.stop()
+            executionWatches[key] = ExecutionWatch(watcher: releasedTaskWatcher(project: key, ids: []), ids: [])
+        }
+        for key in executionWatches.keys where byProject[key] == nil && !lanes.contains(key) {
             executionWatches.removeValue(forKey: key)?.watcher.stop()
         }
         var reads: [UUID: ExecutionRead] = [:]

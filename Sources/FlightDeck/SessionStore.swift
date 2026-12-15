@@ -3105,6 +3105,10 @@ final class SessionStore: ObservableObject {
         }
         service.laneCode?.onLate = { [weak self] in self?.triggerSwarmReconciler() }
         service.intakeTitle = { [weak self] in self?.intakeService.intake($0).map { $0.title ?? $0.intent } }
+        service.isEnabled = { [weak self] in self?.preferences?.projectSettings($0).flywheelEnabled == true }
+        service.isClosed = { [weak self] task, project in
+            self?.intakeService.projectGraph(project)?.beads[task].map { IntakeDisplayStatus.isClosed($0.status) } ?? false
+        }
         service.onWorktreeReady = { [weak self] project, worktree in self?.lockService.prepare(project: project, root: worktree) }
         liveLane = { [weak service] in service?.lane(conversation: $0, folder: $1) }
         // The hand-off spawn claims through the same backend the swarm does. Captured by value:
@@ -3381,6 +3385,7 @@ final class SessionStore: ObservableObject {
         service.needTasks = { [weak self] project in
             (self?.swarmServiceIfBuilt?.needBlockers(forProject: project).values).map { Set($0.joined()) } ?? []
         }
+        service.laneProjects = { [weak self] in self?.swarmServiceIfBuilt?.laneProjects ?? [] }
         service.phoneSendBlockerReply = { [weak self] text, session in
             SwarmService.sendBlockerReply(text, to: session, via: self?.swarmServiceIfBuilt, missing: "No swarm is running on this Mac.")
         }

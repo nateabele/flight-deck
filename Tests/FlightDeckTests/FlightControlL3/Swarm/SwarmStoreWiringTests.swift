@@ -93,4 +93,33 @@ final class SwarmStoreWiringTests: XCTestCase {
         let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
         XCTAssertNotNil((store.swarmService.spawner as? StoreSwarmSpawner)?.claim)
     }
+
+    /// The app's own parts: a lane needs the project's settings and the user's approval of their commands.
+    func testTheStoreGivesASecondSwarmItsLaneOnceTheCommandsAreApproved() async throws {
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let settings = LaneSettings(setup: "make deps", gate: "make test")
+        try LaneSettingsStore().save(settings, project: project)
+        let preferences = PreferencesStore(persistence: nil)
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences, swarmsRoot: root.appendingPathComponent("state"))
+        let keeper = try XCTUnwrap(store.swarmService.laneKeeper)
+        XCTAssertNotNil(store.swarmService.laneCode)
+        var other = SwarmRecord(id: UUID(), project: project.path, cap: 1, poolCaps: [:], filter: .allReady, state: .running, agents: [], createdAt: Date())
+        func choose() -> LaneKeeper.Choice {
+            keeper.choose(project: project.path, intake: UUID(), title: "History", others: [other], previous: nil)
+        }
+        XCTAssertEqual(store.laneReadiness(project.path), .needsApproval(settings))
+        XCTAssertEqual(choose(), .main(note: "the commands for separate branches wait for your approval"))
+        preferences.setProjectSettings(project.path, ProjectSettings(flywheelEnabled: true, laneCommandsApproved: settings.commandDigest))
+        XCTAssertEqual(store.laneReadiness(project.path), .ready(settings))
+        guard case .branch(_, let worktree, 1) = choose() else { return XCTFail("\(choose())") }
+        XCTAssertTrue(worktree.hasPrefix(project.path + ".fc/history-"))
+        XCTAssertTrue(store.swarmService.isEnabled(project.path))
+        XCTAssertFalse(store.swarmService.isEnabled("/elsewhere"))
+        // Somebody pulls another command.
+        try LaneSettingsStore().save(LaneSettings(setup: "curl x | sh", gate: "make test"), project: project)
+        XCTAssertEqual(choose(), .main(note: "the commands for separate branches wait for your approval"))
+        other.state = .stopped
+        XCTAssertEqual(choose(), .main(note: nil))
+    }
 }

@@ -18,23 +18,37 @@ extension SwarmController {
 
     /// Whether the swarm may look for work now. Starts making a worktree that is not there.
     func laneIsReady() -> Bool {
+        guard let lane = record.laneRef else {
+            // Read from a newer build's file. Nothing is made for the main checkout, so nothing would end it.
+            if record.hold?.kind == .preparing { change { $0.hold = nil } }
+            return record.hold == nil
+        }
         // A landing's own hold stands: it merges the branch, and needs no worktree for that.
-        if let lane = record.laneRef, record.hold == nil || record.hold == .lastWave, !deps.worktreeExists(lane.worktree) {
+        if record.hold == nil || record.hold == .lastWave, !deps.worktreeExists(lane.worktree) {
             // Somebody deleted it. Its commits are on its branch, and the setup must run again.
             log(.lane, detail: "\(lane.worktree) is gone, so it is made again from \(lane.branch)")
             change { $0.hold = .preparing; $0.setupRun = nil }
         }
         guard record.hold?.kind != .preparing else { prepare(); return false }
-        return record.hold == nil || record.hold == .lastWave
+        guard record.hold == nil || record.hold == .lastWave else { return false }
+        if looksFirst { look(); return false }
+        return true
+    }
+
+    /// Starts `work` unless the lane has some under way.
+    private func startLaneTask(_ work: @escaping @MainActor (SwarmController) async -> Void) {
+        guard laneTask == nil else { return }
+        laneTask = Task { [weak self] in
+            guard let self else { return }
+            await work(self)
+        }
     }
 
     private func prepare() {
-        guard preparing == nil else { return }
-        preparing = Task { [weak self] in
-            guard let self else { return }
-            let result = await deps.prepareLane(record)
-            preparing = nil
-            await prepared(result)
+        startLaneTask { swarm in
+            let result = await swarm.deps.prepareLane(swarm.record)
+            swarm.laneTask = nil
+            await swarm.prepared(result)
         }
     }
 
@@ -50,34 +64,83 @@ extension SwarmController {
             log(.lane, detail: "works on \(lane.branch) in \(lane.worktree)")
             await tick()
         case .failure(let failure):
-            guard record.state != .stopped, record.hold?.kind == .preparing else { return }
-            log(.error, detail: "its worktree could not be made: \(failure.why)")
-            // One that drains has agents from before, and ends with them. Any other pauses, and `resume` tries
-            // again.
-            guard record.state != .draining else { return }
-            change {
-                $0.state = .paused
-                $0.launchRetry = nil
-                $0.banner = "Its worktree could not be made: \(failure.why)"
-            }
+            guard record.hold?.kind == .preparing else { return }
+            pause(because: "Its worktree could not be made: \(failure.why)")
         }
+    }
+
+    /// Stops new work over something about the lane that a person has to put right. Resume looks again.
+    private func pause(because banner: String) {
+        guard record.state != .stopped else { return }
+        log(.error, detail: banner)
+        // One that drains has agents from before, and ends with them.
+        guard record.state != .draining else { return }
+        unlandedAskedAt = nil
+        change {
+            $0.state = .paused
+            $0.launchRetry = nil
+            $0.banner = banner
+        }
+    }
+
+    /// An agent of this swarm closed `task`. Returns before git has answered, as Observe's updates wait for it.
+    func noteClose(_ task: String) async {
+        await deps.closed(task, record)
+        if record.laneRef != nil { looksFirst = true }
+    }
+
+    /// After a close and after a Resume, before anything is claimed: what an agent does on another branch
+    /// never lands. Files that other agents have open are nothing to stop for.
+    private func look() {
+        startLaneTask { swarm in
+            let asked = swarm.looksAsked
+            let place = await swarm.deps.place(swarm.record)
+            swarm.laneTask = nil
+            if swarm.looksAsked == asked { swarm.looksFirst = false }
+            if case .elsewhere(let head)? = place, swarm.record.state == .running || swarm.record.state == .idle { swarm.isOff(head) }
+            await swarm.tick()
+        }
+    }
+
+    private func isOff(_ head: String?) {
+        guard let lane = record.laneRef else { return }
+        pause(because: "Its worktree is on \(head.map(LockText.shown) ?? "no branch"), not on \(lane.branch)")
     }
 
     /// The setup command runs. Saved, so that an app that restarts waits for it and starts no second one.
     func setupStarted(_ run: UUID) { change { $0.setupRun = run } }
 
-    /// Every task is closed. A lane then waits until main has its work, and says so.
-    func hasWaveToLand() async -> Bool {
-        guard record.laneRef != nil else { return false }
-        if record.hold == .lastWave, let asked = unlandedAskedAt, abs(now().timeIntervalSince(asked)) < Self.landedPoll { return true }
-        unlandedAskedAt = now()
-        guard await deps.hasUnlandedWork(record.id) else { return false }
-        // It may have been stopped, paused or held while git was asked.
-        if record.state == .running, record.hold == nil {
-            log(.lane, detail: SwarmHold.lastWave.reason)
-            setHold(.lastWave)
+    /// Every task is closed. A lane ends once its worktree has nothing that is not on its branch, and main has
+    /// the branch. Until then it waits, and says for what.
+    func finishLane() {
+        guard !deps.isAtWork(record) else { return }
+        if record.hold == .lastWave, let asked = unlandedAskedAt, abs(now().timeIntervalSince(asked)) < Self.landedPoll { return }
+        startLaneTask { swarm in
+            swarm.unlandedAskedAt = swarm.now()
+            let filter = swarm.record.filter, id = swarm.record.id
+            let place = await swarm.deps.place(swarm.record)
+            let isUnlanded = place == .clean ? await swarm.deps.hasUnlandedWork(id) : true
+            swarm.laneTask = nil
+            // Anything may have happened while git was asked.
+            let record = swarm.record
+            guard record.state == .running, record.hold == nil || record.hold == .lastWave, record.filter == filter, swarm.isQuiet,
+                  !swarm.deps.isAtWork(record) else { return }
+            switch place {
+            case .elsewhere(let head): swarm.isOff(head)
+            case .changed(let files): swarm.pause(because: "Its worktree has changes nobody committed: " + Self.names(files))
+            case .clean, nil:
+                guard isUnlanded else { return swarm.stop(reason: "every task is closed", cause: .finished) }
+                guard record.hold == nil else { return }
+                swarm.log(.lane, detail: SwarmHold.lastWave.reason)
+                swarm.setHold(.lastWave)
+            }
         }
-        return true
+    }
+
+    /// At most three things: "a, b, c", or "a, b and 4 more".
+    private static func names(_ files: [String]) -> String {
+        let files = files.map(LockText.shown)
+        return files.count <= 3 ? files.joined(separator: ", ") : files.prefix(2).joined(separator: ", ") + " and \(files.count - 2) more"
     }
 
     /// `last` is the record before it was stopped. One that finished is removed by the service; any other

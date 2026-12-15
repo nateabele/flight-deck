@@ -237,6 +237,10 @@ final class FakeSwarmHost: SwarmHost {
     var unreachable: Set<UUID> = []
     /// Tabs that ask whether to trust their folder.
     var askTrust: Set<UUID> = []
+    /// Tabs of a lane that no swarm's record names, by worktree.
+    var laneTabs: [String: [UUID]] = [:]
+    func tabs(inLane worktree: String) -> [UUID] { laneTabs[worktree] ?? [] }
+    func knowsActivity(_ id: UUID) -> Bool { !statusless.contains(id) }
     func waitsForFolderTrust(_ id: UUID) -> Bool { askTrust.contains(id) }
     private(set) var askedEnded: [UUID] = []
     func agentProcessEnded(_ id: UUID) -> Bool { askedEnded.append(id); return ended.contains(id) }

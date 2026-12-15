@@ -33,28 +33,35 @@ final class LaneKeeper {
 
     /// By worktree: two swarms can want the same one, when an intake is stopped and started again.
     private var making: [String: (swarm: UUID, task: Task<Result<Void, Failure>, Never>)] = [:]
+    /// Ends git's part of that.
+    private var giveUp: [String: () -> Void] = [:]
     private var removing: [String: Task<LaneWorktree.Removal, Never>] = [:]
     /// Swarms that were stopped while their worktree was made.
     private var stopped: Set<UUID> = []
 
+    /// How long making one worktree may take, its setup command not counted.
+    private let limit: Duration
+
     init(worktrees: LaneWorktree, git: LandingGit, settings: @escaping (String) -> LaneReadiness, setup: Setup,
-         laneStarted: @escaping (String) -> Void,
+         laneStarted: @escaping (String) -> Void, limit: Duration = .seconds(600),
          exists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
         self.worktrees = worktrees; self.git = git; self.settings = settings; self.setup = setup
-        self.laneStarted = laneStarted; self.exists = exists
+        self.laneStarted = laneStarted; self.limit = limit; self.exists = exists
     }
 
     // MARK: Choosing
 
     /// Where a swarm that is launched now works. The first that applies:
     /// 1. Its intake's last swarm had a branch that is still there: that one.
-    /// 2. Its intake's last swarm has agents on tasks in the main checkout: there, with their edits.
+    /// 2. Its intake's last swarm has agents on open tasks in the main checkout: there, with their edits.
     /// 3. No other swarm is live, or it runs no intake: the main checkout.
     /// 4. A branch of its own, if the project is set up for that.
     /// 5. The main checkout, with a note that says why.
     ///
     /// `others`: the project's other swarms, stopped ones too, because a lane that was kept keeps its number.
-    func choose(project: String, intake: UUID?, title: String, others: [SwarmRecord], previous: SwarmRecord?) -> Choice {
+    /// `isOpen`: a stopped swarm's agents keep the tasks they had, also those that were closed since.
+    func choose(project: String, intake: UUID?, title: String, others: [SwarmRecord], previous: SwarmRecord?,
+                isOpen: (String) -> Bool = { _ in true }) -> Choice {
         let taken = Set(others.filter(\.keepsLane).compactMap(\.laneIndex))
         let free = (1...).first { !taken.contains($0) } ?? 1
         if let previous, let lane = previous.laneRef {
@@ -64,10 +71,11 @@ final class LaneKeeper {
                 let index = previous.laneIndex.flatMap { taken.contains($0) ? nil : $0 } ?? free
                 return .branch(name: lane.branch, worktree: lane.worktree, index: index)
             }
-        } else if let previous, previous.agents.contains(where: { $0.task != nil }) {
-            return .main(note: nil)
         }
         guard let intake, others.contains(where: { $0.state != .stopped }) else { return .main(note: nil) }
+        if let previous, previous.laneRef == nil, previous.agents.contains(where: { $0.task.map(isOpen) ?? false }) {
+            return .main(note: "its agents still have tasks in the main checkout")
+        }
         switch settings(project) {
         case .ready:
             return .branch(name: LaneNames.branch(title: title, intake: intake),
@@ -123,11 +131,7 @@ final class LaneKeeper {
         case .invalid(let why): return .failure(Failure(why: why))
         }
         laneStarted(record.project)
-        do {
-            try await worktrees.create(checkout: record.project, branch: lane.branch, path: lane.worktree, base: "HEAD", copy: settings.copy)
-        } catch {
-            return .failure(Failure(why: Self.describe(error)))
-        }
+        if case .failure(let failure) = await create(record, lane, settings) { return .failure(failure) }
         guard let command = settings.setup?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty else { return .success(()) }
         // From before the app restarted, or from before the swarm was stopped. One that failed is tried again.
         if let last = record.setupRun, await end(of: last) == .finished(0) { return .success(()) }
@@ -147,6 +151,41 @@ final class LaneKeeper {
         }
     }
 
+    /// The branch is cut from main, never from what the main checkout is on: that may be somebody's
+    /// unfinished work, which would land with the lane.
+    ///
+    /// Answers after `limit` whatever git does, and at once when the swarm is stopped: a disk that went away
+    /// can keep git for ever, and everybody who waits for this worktree with it.
+    private func create(_ record: SwarmRecord, _ lane: LaneRef, _ settings: LaneSettings) async -> Result<Void, Failure> {
+        let (answers, answer) = AsyncStream.makeStream(of: Result<Void, Failure>.self)
+        let work = Task { [worktrees, git] in
+            switch await git.mainBranch(named: settings.main, in: record.project) {
+            case .missing(let why): answer.yield(.failure(Failure(why: why)))
+            case .unknown: answer.yield(.failure(Failure(why: "git could not say which branch is main")))
+            case .branch(let main):
+                do {
+                    try Task.checkCancellation()
+                    try await worktrees.create(checkout: record.project, branch: lane.branch, path: lane.worktree, base: "refs/heads/" + main,
+                                               copy: settings.copy)
+                    answer.yield(.success(()))
+                } catch { answer.yield(.failure(Failure(why: Self.describe(error)))) }
+            }
+        }
+        func end(because why: String) {
+            // First, or the cancelled work could answer before it.
+            answer.yield(.failure(Failure(why: why)))
+            work.cancel()
+        }
+        let timer = Task { [limit] in
+            guard (try? await Task.sleep(for: limit)) != nil else { return }
+            end(because: "git was not done after 10 minutes")
+        }
+        giveUp[lane.worktree] = { end(because: "the swarm was stopped") }
+        defer { timer.cancel(); giveUp[lane.worktree] = nil }
+        for await first in answers { return first }
+        return .failure(Failure(why: "the swarm was stopped"))
+    }
+
     private func end(of run: UUID) async -> GateRunner.State {
         while true {
             let state = setup.state(run)
@@ -155,10 +194,11 @@ final class LaneKeeper {
         }
     }
 
-    /// The swarm was stopped. Its worktree stays as it is, and its setup command is ended.
+    /// The swarm was stopped. Its worktree stays as it is, and what still makes it is ended.
     func stop(_ record: SwarmRecord) {
-        guard record.laneRef != nil else { return }
+        guard let lane = record.laneRef else { return }
         stopped.insert(record.id)
+        if making[lane.worktree]?.swarm == record.id { giveUp[lane.worktree]?() }
         if let run = record.setupRun { setup.cancel(run) }
     }
 
@@ -174,15 +214,37 @@ final class LaneKeeper {
 
     // MARK: Ending
 
-    /// Whether the branch has commits that the main checkout's branch lacks. True also when git cannot say:
-    /// a lane that is thought to have landed is removed.
+    /// Whether the branch has commits that main lacks. True also when git cannot say: a lane that is thought
+    /// to have landed is removed. A lane with no branch any more has nothing.
     func hasUnlandedWork(_ record: SwarmRecord) async -> Bool {
         guard let lane = record.laneRef else { return false }
-        guard let tip = await git.tip("refs/heads/" + lane.branch, in: record.project) else { return true }
-        return await git.contains(tip, in: "HEAD", checkout: record.project) != true
+        guard let branches = await git.branches(in: record.project) else { return true }
+        guard let tip = branches.tips[lane.branch] else { return false }
+        guard case .branch(let main) = await mainBranch(of: record.project) else { return true }
+        return await git.contains(tip, in: "refs/heads/" + main, checkout: record.project) != true
     }
 
-    func mainBranch(of project: String) async -> String? { await git.branch(of: project) }
+    /// Whether the lane's branch is gone. False when git cannot say.
+    func hasNoBranch(_ record: SwarmRecord) async -> Bool {
+        guard let lane = record.laneRef, let branches = await git.branches(in: record.project) else { return false }
+        return branches.tips[lane.branch] == nil
+    }
+
+    /// The one answer to which branch is main in a project, for everybody who cuts, compares or lands.
+    func mainBranch(of project: String) async -> LandingGit.Main {
+        switch settings(project) {
+        case .ready(let settings), .needsApproval(let settings): await git.mainBranch(named: settings.main, in: project)
+        case .notSetUp: await git.mainBranch(named: nil, in: project)
+        // It may name another one than the usual.
+        case .invalid: .unknown
+        }
+    }
+
+    /// How the lane's worktree stands to its branch; nil when git cannot say.
+    func place(_ record: SwarmRecord) async -> LandingGit.Place? {
+        guard let lane = record.laneRef else { return nil }
+        return await git.place(of: lane.worktree, on: lane.branch)
+    }
 
     /// Removes a lane that has landed (`LaneWorktree.remove`, which looks again whether it may).
     func retire(_ record: SwarmRecord, main: String) async -> LaneWorktree.Removal {

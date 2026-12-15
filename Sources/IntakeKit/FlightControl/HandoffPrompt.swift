@@ -6,7 +6,8 @@ import Foundation
 public enum HandoffPrompt {
     private static let maxFiles = 20
 
-    public static func render(_ r: HandoffRequest) -> String {
+    /// `stack` as in `TaskPrompt.text`.
+    public static func render(_ r: HandoffRequest, stack: String? = nil) -> String {
         var lines = ["You are continuing task \(r.task.id), started by \(r.oldAgent), which stopped because its account reached its usage limit."]
         if let t = r.transcript {
             switch t.locator {
@@ -21,6 +22,7 @@ public enum HandoffPrompt {
             lines.append("Its transcript is not available. Lean on `git diff` and the task's notes in `br show \(r.task.id)` to understand what was done and decided.")
         }
         if let lane = r.task.lane { lines.append(TaskPrompt.rule(of: lane)) }
+        if let stack { lines.append(TaskPrompt.rule(ofStack: stack)) }
         // Only a branch's checkout is named: the agent starts in either one, but it may look for the
         // work in the main checkout, which its tab is filed under.
         let place = r.task.lane.map { " in \(LockText.shown($0.worktree))" } ?? ""

@@ -304,4 +304,18 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertEqual(s.execution, .executing)
         XCTAssertFalse(s.needsAttention(now: now))
     }
+
+    /// Every task is closed, and some of the work is not on main. Completed would hide that.
+    func testALaneThatPausedItselfIsNotCompleted() {
+        let since = Date(timeIntervalSince1970: 1_800_000_000), closed = statuses("closed", "closed", "closed")
+        func derive(_ pause: IntakeSwarmView.Pause, lane: Bool) -> IntakeDisplayStatus {
+            IntakeDisplayStatus.derive(released(), taskStatuses: closed, swarm: IntakeSwarmView(pause: pause, hasLanePaused: lane), now: since)
+        }
+        let stuck = derive(.system(banner: "Its worktree has changes nobody committed: a.swift", since: since), lane: true)
+        XCTAssertEqual(stuck.execution, .paused)
+        XCTAssertEqual(stuck.done, 3)
+        XCTAssertEqual(stuck.attentionAt, since.addingTimeInterval(HonestStateTiming.systemPauseAlertAfter))
+        XCTAssertEqual(derive(.system(banner: "x", since: since), lane: false).execution, .completed, "as before")
+        XCTAssertEqual(derive(.byHand, lane: false).execution, .completed)
+    }
 }

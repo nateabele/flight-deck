@@ -25,9 +25,13 @@ public struct IntakeSwarmView: Equatable, Sendable {
     public var runnable: Bool
     public var unstaffedSince: Date?
     public var waitingSince: Date?
+    /// It works on a branch of its own and paused itself: what it did may not all be on main.
+    public var hasLanePaused: Bool
 
     public init(pause: Pause = .none, active: Set<String> = [], starting: Set<String> = [], stalled: Set<String> = [],
-                quiet: Set<String> = [], runnable: Bool = false, unstaffedSince: Date? = nil, waitingSince: Date? = nil) {
+                quiet: Set<String> = [], runnable: Bool = false, unstaffedSince: Date? = nil, waitingSince: Date? = nil,
+                hasLanePaused: Bool = false) {
+        self.hasLanePaused = hasLanePaused
         self.pause = pause; self.active = active; self.starting = starting; self.stalled = stalled; self.quiet = quiet
         self.runnable = runnable; self.unstaffedSince = unstaffedSince; self.waitingSince = waitingSince
     }
@@ -102,7 +106,8 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
     ///    or is `deferred`. The swarm has no task to run, and neither Resume nor time changes that.
     /// 3. Paused: the swarm is paused, and something is running or ready that waits on a Resume.
     /// 4. Executing: otherwise.
-    /// Completed (every task closed) comes before all of these.
+    /// Completed (every task closed) comes before all of these, unless the intake works on a branch of its
+    /// own and its swarm paused itself: then it is Paused, because not all of its work is on main.
     ///
     /// With a `swarm` view (nil keeps the rules above), open tasks follow, first match wins:
     /// Blocked; Waiting on you (an open task in `needTasks`); Stalled (a holder is stalled; one that
@@ -139,7 +144,11 @@ public struct IntakeDisplayStatus: Equatable, Sendable {
         let stalled = swarm?.stalled.subtracting(ids.subtracting(open)) ?? []
         let quiet = stalled.isSubset(of: swarm?.quiet ?? [])
         let execution: Execution
-        if open.isEmpty {
+        if open.isEmpty, let swarm, swarm.hasLanePaused, case .system(_, let since) = swarm.pause {
+            // The banner says which work is missing.
+            execution = .paused
+            attentionAt = since.addingTimeInterval(HonestStateTiming.systemPauseAlertAfter)
+        } else if open.isEmpty {
             execution = .completed
         } else if blocked {
             execution = .blocked

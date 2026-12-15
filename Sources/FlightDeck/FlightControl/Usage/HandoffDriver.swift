@@ -188,7 +188,7 @@ final class HandoffDriver: HandoffDecisionSink {
 
         var request = original
         if let files = host.reservedFiles(of: agent.session) { request.reservedFiles = files }
-        let result = await spawner.spawn(task: request.task, block: block, lease: lease, firstPrompt: HandoffPrompt.render(request))
+        let result = await spawner.spawn(task: request.task, block: block, lease: lease, firstPrompt: HandoffPrompt.render(request, stack: host.sharedStack(for: request.task)))
 
         switch result {
         case .failure(let error):

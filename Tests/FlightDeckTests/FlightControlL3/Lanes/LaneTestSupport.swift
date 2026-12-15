@@ -75,6 +75,9 @@ final class LaneRig {
     private(set) var visibility: LaneVisibility!
     private(set) var reconciler: SwarmReconciler!
     var patience: Duration = .seconds(20)
+    var limit: Duration = .seconds(600)
+    /// Without lanes at all, as before them.
+    var hasLanes = true
 
     init() throws {
         let made = FileManager.default.temporaryDirectory.appendingPathComponent("lane-rig-\(UUID().uuidString)")
@@ -104,7 +107,7 @@ final class LaneRig {
         visibility = LaneVisibility(root: rig.store.root, git: git, now: { [rig] in rig.now },
                                     branchGit: BranchGit(runner: runner, environment: { environment }))
         let trash = root.appendingPathComponent("trash")
-        service.laneKeeper = LaneKeeper(
+        if hasLanes { service.laneKeeper = LaneKeeper(
             worktrees: LaneWorktree(runner: runner, loginPath: { nil }, trash: { url in
                 try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
                 try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent("\(UUID().uuidString)-\(url.lastPathComponent)"))
@@ -112,9 +115,10 @@ final class LaneRig {
             git: git,
             settings: { [unowned self] _ in settingsAsked += 1; return readiness },
             setup: setup.setup,
-            laneStarted: { [visibility = visibility!] in visibility.laneStarted(project: $0) })
-        service.laneCode = LaneCode(visibility: visibility, swarms: { [weak service = service!] in service?.records(forProject: $0) ?? [] },
-                                    patience: patience)
+            laneStarted: { [visibility = visibility!] in visibility.laneStarted(project: $0) }, limit: limit) }
+        if hasLanes { service.laneCode = LaneCode(visibility: visibility, swarms: { [weak service = service!] in service?.records(forProject: $0) ?? [] },
+                                    patience: patience) }
+        service.isClosed = { [unowned self] task, _ in graph.beads[task]?.status == "closed" }
         service.intakeTitle = { [unowned self] in titles[$0] }
         service.onWorktreeReady = { [unowned self] in ready.append($1) }
         service.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
@@ -147,16 +151,58 @@ final class LaneRig {
         await settle()
     }
 
+    /// Whether `body` ends within `seconds`. It goes on after that.
+    func ends(within seconds: Double, _ body: @escaping @MainActor () async -> Void) async -> Bool {
+        let (ends, end) = AsyncStream.makeStream(of: Bool.self)
+        Task { await body(); end.yield(true) }
+        let timer = Task { try? await Task.sleep(for: .seconds(seconds)); end.yield(false) }
+        defer { timer.cancel() }
+        for await ended in ends { return ended }
+        return false
+    }
+
+    /// The app was quit right after the swarm ended, before its lane was removed.
+    func quitAfterTheEnd(of swarm: SwarmRecord) {
+        var saved = rig.store.load()
+        for i in saved.indices where saved[i].id == swarm.id {
+            saved[i].state = .stopped; saved[i].stopCause = .finished; saved[i].hold = nil; saved[i].banner = nil
+            for j in saved[i].agents.indices { saved[i].agents[j].state = .done; saved[i].agents[j].task = nil }
+        }
+        rig.store.save(saved)
+        relaunch()
+    }
+
+    /// As a build from before lanes writes the file: it keeps `lane` and drops the rest.
+    func saveAsAnOlderBuild() {
+        var saved = rig.store.load()
+        for i in saved.indices {
+            saved[i].laneIndex = nil; saved[i].laneNote = nil; saved[i].laneMade = nil; saved[i].setupRun = nil; saved[i].hold = nil
+        }
+        rig.store.save(saved)
+        relaunch()
+    }
+
     /// The service's clock beat, and all that follows.
     func tick() async {
         for record in service.allRecords { await service.controller(id: record.id)?.tick() }
         await settle()
     }
 
-    func settle() async {
-        await reconciler.settle()
-        await service.settle()
-        await service.laneCode?.settle()
+    /// What never ends must fail its test, and not hold up all the others.
+    func settle(file: StaticString = #filePath, line: UInt = #line) async {
+        let (ends, end) = AsyncStream.makeStream(of: Bool.self)
+        let work = Task {
+            await reconciler.settle()
+            await service.settle()
+            await service.laneCode?.settle()
+            end.yield(true)
+        }
+        let timer = Task { try? await Task.sleep(for: .seconds(60)); end.yield(false) }
+        defer { work.cancel(); timer.cancel() }
+        for await ended in ends {
+            if !ended { XCTFail("something is still running after a minute", file: file, line: line) }
+            return
+        }
     }
 
     /// An intake with these tasks, open and ready unless the graph says otherwise.
