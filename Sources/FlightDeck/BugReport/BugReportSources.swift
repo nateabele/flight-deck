@@ -15,6 +15,8 @@ struct BugReportSources: Sendable {
         /// A log, whose oldest lines go first when there is too much.
         var isLog = false
         var limit = 2_000_000
+        /// Text people or agents wrote, not facts about the app.
+        var quotesPeople = false
     }
 
     var places: BugReportCollector.Places
@@ -40,12 +42,12 @@ struct BugReportSources: Sendable {
     func intakeRecord() throws -> Item {
         guard let intake else { throw Missing(why: "the planning request was not found on this Mac") }
         return try json("intake.json", "The planning request this report is about: what you asked for, the questions and answers, the tasks it proposed, and any error.",
-                        BugReportShape.intake.cut(intake, words: true))
+                        BugReportShape.intake.cut(intake, words: true), quotesPeople: true)
     }
 
     func rounds() throws -> Item {
         try json("intake-rounds.json", "How each planning round went: which models ran, what failed, and where the runner is now.",
-                 BugReportShape.tape.cut(try known("tape.json"), words: true))
+                 BugReportShape.tape.cut(try known("tape.json"), words: true), quotesPeople: true)
     }
 
     func plan() throws -> Item {
@@ -55,7 +57,7 @@ struct BugReportSources: Sendable {
         let latest = ((try? FileManager.default.contentsOfDirectory(atPath: checkpoints.path)) ?? []).compactMap(Int.init).max()
         let candidates = [latest.map { checkpoints.appendingPathComponent("\($0)/plan.md") }, folder.appendingPathComponent("work/plan.md")].compactMap { $0 }
         guard let data = candidates.lazy.compactMap({ Self.read($0, last: 1_500_000) }).first else { throw Missing(why: "this planning request has no plan yet") }
-        return Item(name: "intake-plan.md", why: "The plan as it stands.", data: data)
+        return Item(name: "intake-plan.md", why: "The plan as it stands.", data: data, quotesPeople: true)
     }
 
     /// One entry per agent run of the request: how it ended and its last words, not its output,
@@ -92,7 +94,7 @@ struct BugReportSources: Sendable {
         for (key, name) in [("commands", "commands.jsonl"), ("threadCommands", "threads/commands.jsonl")] {
             out[key] = Self.read(folder.appendingPathComponent(name), last: 200_000).map(Self.objects)?.compactMap { BugReportShape.command.cut($0, words: false) }
         }
-        return try json("intake-seats.json", "Each agent run of the planning request: start, end, exit code, error and the end of its error output. No code and no conversation.", out)
+        return try json("intake-seats.json", "Each agent run of the planning request: start, end, exit code, error and the end of its error output. No code and no conversation.", out, quotesPeople: true)
     }
 
     func estimates() throws -> Item {
@@ -233,7 +235,7 @@ struct BugReportSources: Sendable {
         let lines = Self.objects(data).map(Self.shortened)
         guard !lines.isEmpty else { throw Missing(why: "the conversation is in a form this report cannot hold") }
         return Item(name: "transcript.jsonl", why: "The last part of this tab's conversation, because you turned it on. It can hold your code.",
-                    data: Self.lines(lines), isLog: true)
+                    data: Self.lines(lines), isLog: true, quotesPeople: true)
     }
 
     /// Pictures, encrypted reasoning and whole files pasted into a conversation say nothing about
@@ -247,9 +249,9 @@ struct BugReportSources: Sendable {
 
     // MARK: Reading
 
-    private func json(_ name: String, _ why: String, _ value: Any?) throws -> Item {
+    private func json(_ name: String, _ why: String, _ value: Any?, quotesPeople: Bool = false) throws -> Item {
         guard let value else { throw Missing(why: "it was not in the form this build writes") }
-        return Item(name: name, why: why, data: BugReportRedactor.encode(value, pretty: true))
+        return Item(name: name, why: why, data: BugReportRedactor.encode(value, pretty: true), quotesPeople: quotesPeople)
     }
 
     private func state(_ name: String, _ absent: String) throws -> [String: Any] {

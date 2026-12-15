@@ -70,7 +70,9 @@ extension BugReportShape {
             ["title": .words, "apiError": apiError, "launchOverrides": all(values("model"), ["knobs": .map(.value)])])),
     ])
 
-    static let lease = all(values("id", "pool"), ["account": all(values("id", "harness", "label"))])
+    /// Not the account's `label`: the user wrote it, and it may name a company. The redactor turns
+    /// the `id` into `account-1`.
+    static let lease = all(values("id", "pool"), ["account": all(values("id", "harness"))])
     static let swarm = all(
         values("id", "project", "cap", "autoCap", "state", "stopCause", "createdAt"),
         ["poolCaps": .map(.value), "spawnFailures": .map(.value), "ranking": .list(.value),
@@ -148,7 +150,7 @@ extension BugReportShape {
     /// The end of an agent's output says why a run ended; everything before it is the user's code.
     static let seatEvent = all(values("type", "subtype", "is_error", "duration_ms", "num_turns", "stop_reason", "exit_code"),
                                ["result": .text(2000), "error": .text(2000)])
-    static let seatAccounts = all(["agents": .map(all(values("accountID", "label"), ["lease": lease]))])
+    static let seatAccounts = all(["agents": .map(all(values("accountID"), ["lease": lease]))])
     static let calibration = all(values("agentWallTimeCount", "legacyRatio", "machineWide", "medianMinutes", "ratio", "sampleCount"), ["medianByKind": .map(.value)])
     static let estimate = all(values("at", "task", "from", "to", "basis", "source"))
     static let command = all(values("seq", "at"), ["command": all(values("kind"))])

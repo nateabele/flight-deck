@@ -30,6 +30,19 @@ struct BugReportRedactor: Sendable {
         /// What the user calls each paired host, with its label.
         var hosts: [String: String] = [:]
         var projects: [Project] = []
+        var accounts: [Account] = []
+    }
+
+    /// One login of one agent. People name these for whoever pays (`Acme`), so the report has
+    /// `account-1` for the name and for the id alike.
+    struct Account: Sendable, Equatable {
+        var id: String
+        var label: String
+        /// The name the user gave it, and its organization's.
+        var names: [String] = []
+        /// The names that are also words of the language, replaced only as written: a login called
+        /// `Target` must not cost the report every "target".
+        var ordinaryNames: Set<String> = []
     }
 
     let identity: Identity
@@ -151,6 +164,18 @@ struct BugReportRedactor: Sendable {
             Replacement(#"(?i)(?<![\w@/.-])[a-z0-9][a-z0-9._+-]*@(?=\s|$)"#, "<email>"),
         ]
 
+        // Accounts, by id in every file at once, so a label means one login throughout the report.
+        let accounts = Dictionary(who.accounts.map { ($0.id.lowercased(), $0.label) }) { first, _ in first }
+        if !accounts.isEmpty {
+            steps.append(Replacement("(?i)(?<![A-Za-z0-9])(?:\(accounts.keys.sorted().map(quote).joined(separator: "|")))(?![A-Za-z0-9])", { groups in accounts[groups[0].lowercased()] ?? groups[0] }))
+        }
+        let named = who.accounts.flatMap { account in account.names.map { (name: $0, account: account) } }
+        for (name, account) in named.sorted(by: { $0.name.count > $1.name.count }) where name.count > 1 && !commonWords.contains(name.lowercased()) {
+            let isOrdinary = name.count < 5 || account.ordinaryNames.contains(name)
+            guard !isOrdinary || name.contains(where: \.isUppercase) else { continue }
+            steps.append(Replacement((isOrdinary ? "" : "(?i)") + word(name), { _ in account.label }))
+        }
+
         // Paths. Claude files a project's conversations under its path with every other character a
         // dash, so the folder name alone spells the whole path out.
         steps.append(Replacement(#"(?<![A-Za-z0-9])-(?:Users|home|Volumes)-[A-Za-z0-9-]+"#, "<project-folder>"))
@@ -223,6 +248,7 @@ struct BugReportRedactor: Sendable {
         "flightdeck", "fleet", "host", "hosts", "intake", "main", "master", "mobile", "phone", "planning", "plugin", "plugins", "project",
         "projects", "release", "runner", "scripts", "server", "session", "sessions", "shell", "source", "state", "status", "swarm",
         "task", "tasks", "terminal", "test", "tests", "tools", "user", "users", "admin", "guest", "root", "work", "working", "waiting", "idle", "busy",
+        "personal", "private", "home", "default", "business", "team", "company", "client", "backup", "spare", "second", "local", "other",
     ]
 
     /// What a host name ends in. A list, because `SessionStore.swift` and `ops.count` have the same

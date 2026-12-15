@@ -16,6 +16,7 @@ struct BugReportSnapshot: Sendable {
     /// The conversation of the tab the report is about.
     var transcript: URL?
     var hostNames: [String] = []
+    var accounts: [BugReportRedactor.Account] = []
     /// What is left to look up on disk, off the main actor.
     var tabs: [Tab] = []
 }
@@ -58,7 +59,7 @@ struct BugReportLiveState: Encodable, Sendable {
         var deferred: Prompt?
         var renamePending: Bool
     }
-    struct Account: Encodable, Sendable { var id: UUID; var agent, label: String; var builtInHome, removed, signedInAsAnother: Bool }
+    struct Account: Encodable, Sendable { var id: UUID; var agent: String; var builtInHome, removed, signedInAsAnother: Bool }
     /// A row of an agent's own status registry. Two can name one pid, and one can name a pid that
     /// another program has had since.
     struct StatusFile: Encodable, Sendable {
@@ -149,7 +150,7 @@ extension BugReportSnapshot {
             displayCanDraw: store.display.isDrawable, settings: settings(store.preferences),
             projects: store.repos.map { project($0, store, isSubject: $0.url.path == subjectProject) },
             accounts: (store.preferences?.preferences.accounts ?? []).map { account in
-                Live.Account(id: account.id, agent: account.agent.rawValue, label: account.displayName,
+                Live.Account(id: account.id, agent: account.agent.rawValue,
                              builtInHome: account.home.deletingLastPathComponent().path == NSHomeDirectory() && account.home.lastPathComponent == ".\(account.agent.rawValue)",
                              removed: account.removedAt != nil,
                              signedInAsAnother: account.pinnedIdentity?.loginKey != nil && account.cachedIdentity?.loginKey != nil
@@ -168,7 +169,19 @@ extension BugReportSnapshot {
             live: (try? encoder.encode(state)) ?? Data(), projects: store.repos.map(\.url.path), subjectProject: subjectProject,
             transcript: subjectTab.flatMap { transcript($0, store) },
             hostNames: (hosts?.registry.hosts ?? []).map(\.name) + (fleet?.infra?.registry.machines ?? []).map(\.name),
+            accounts: accounts(store.preferences?.preferences.accounts ?? []),
             tabs: sessions.map { Tab(id: $0.id, transcript: transcript($0, store)?.path) })
+    }
+
+    /// Numbered in the order Settings lists them, removed ones too: a tab can still name one.
+    static func accounts(_ accounts: [AgentAccount]) -> [BugReportRedactor.Account] {
+        accounts.enumerated().map { index, account in
+            let identities = [account.pinnedIdentity, account.cachedIdentity, account.observedIdentity]
+            let names = Set(([account.displayName] + identities.map { $0?.organization })
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+            return .init(id: account.id.uuidString, label: "account-\(index + 1)", names: names.sorted(),
+                         ordinaryNames: names.filter(BugReportCollector.isOrdinary))
+        }
     }
 
     @MainActor private static func transcript(_ session: Session, _ store: SessionStore) -> URL? {
