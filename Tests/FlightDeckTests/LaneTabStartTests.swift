@@ -255,6 +255,31 @@ final class LaneTabStartTests: XCTestCase {
         }
     }
 
+    // MARK: A lane that the saved tabs do not name
+
+    /// An older build was installed for a while: it saved the tabs without their lanes. Started in the main
+    /// checkout, the agent would work among those of main.
+    func testALostLaneComesBackFromTheSwarm() throws {
+        var kept = entry(at: main), removed = entry(at: main), own = entry(at: main)
+        kept.lane = nil; removed.lane = nil
+        own.swarmAgent = nil; own.lane = nil
+        for tab in [kept, removed, own] { try write("history", tab.id, in: main) }
+        func swarm(_ session: UUID, made: Bool?) -> SwarmRecord {
+            var record = SwarmRecord(id: UUID(), project: main, cap: 1, poolCaps: [:], filter: .intake(id: UUID(), tasks: ["t"]), state: .stopped,
+                                     agents: [SwarmAgentRecord(session: session, agentName: "BlueLake", block: SwarmFixtures.block(), lease: nil,
+                                                               task: "t", state: .done, stateSince: Date())], createdAt: Date())
+            record.lane = .branch(name: lane.branch, worktree: lane.worktree)
+            record.laneMade = made
+            return record
+        }
+        let store = store([kept, removed, own])
+        SwarmStore(root: store.resolvedSwarmsRoot).save([swarm(kept.id, made: nil), swarm(removed.id, made: false)])
+        defer { try? FileManager.default.removeItem(at: store.resolvedSwarmsRoot) }
+        XCTAssertTrue(store.restore())
+        XCTAssertEqual([kept, removed, own].map { store.session(for: $0.id)?.lane }, [lane, nil, nil])
+        XCTAssertEqual(provider.configs.map(\.workingDirectory), [lane.worktree, main, main])
+    }
+
     // MARK: M4, from search
 
     func testAConversationOfALiveLaneOpensInTheLane() throws {
@@ -270,7 +295,7 @@ final class LaneTabStartTests: XCTestCase {
         XCTAssertNil(store.session(for: plain)?.lane, "nobody knows the live lanes yet")
         store.closeSession(plain)
 
-        store.liveLane = { [lane] in asked.append($0); return lane }
+        store.liveLane = { [lane] in asked.append($1); XCTAssertEqual($0, conversation); return lane }
         let opened = try XCTUnwrap(open())
         XCTAssertEqual(asked, [lane.worktree])
         XCTAssertEqual(store.session(for: opened)?.lane, lane)

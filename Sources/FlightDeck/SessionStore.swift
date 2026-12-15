@@ -799,9 +799,9 @@ final class SessionStore: ObservableObject {
     /// Test seam: whether a lane's worktree is still on disk.
     var laneWorktreeExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
 
-    /// The live lane whose worktree has this folder in it. A conversation opened from search has no
-    /// record of its lane, and this gives it back. Nil until something keeps a list of live lanes.
-    var liveLane: (String) -> LaneRef? = { _ in nil }
+    /// The lane that this conversation, or else this folder, belongs to. A conversation opened from search
+    /// has no record of its lane, and this gives it back (`SwarmService.lane`). Nil until there are swarms.
+    var liveLane: (_ conversation: UUID, _ folder: String) -> LaneRef? = { _, _ in nil }
 
     /// What ⌘⇧T walks back through. Not `@Published` and never persisted: nothing renders it,
     /// and a relaunch already restores the deck you left — a stack that survived one would
@@ -3099,6 +3099,14 @@ final class SessionStore: ObservableObject {
         service.turnEvidence = { [weak self, weak service] session, since in
             self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
         }
+        if service.laneKeeper == nil { service.laneKeeper = laneKeeper }
+        if service.laneCode == nil {
+            service.laneCode = LaneCode(visibility: laneVisibility, swarms: { [weak service] in service?.records(forProject: $0) ?? [] })
+        }
+        service.laneCode?.onLate = { [weak self] in self?.triggerSwarmReconciler() }
+        service.intakeTitle = { [weak self] in self?.intakeService.intake($0).map { $0.title ?? $0.intent } }
+        service.onWorktreeReady = { [weak self] project, worktree in self?.lockService.prepare(project: project, root: worktree) }
+        liveLane = { [weak service] in service?.lane(conversation: $0, folder: $1) }
         // The hand-off spawn claims through the same backend the swarm does. Captured by value:
         // the service owns the spawner, so capturing the service here would be a retain cycle.
         if let spawner = service.spawner as? StoreSwarmSpawner, spawner.claim == nil {
@@ -3124,6 +3132,29 @@ final class SessionStore: ObservableObject {
             self?.objectWillChange.send()
             self?.scheduleSwarmRefresh()
         }
+    }
+
+    /// The git of lanes and landings, and the commits at which tasks were closed (`closes/` beside
+    /// `swarms.json`, made with a project's first branch lane).
+    let landingGit = LandingGit()
+    private(set) lazy var laneVisibility = LaneVisibility(root: resolvedSwarmsRoot, git: landingGit, now: { [weak self] in self?.now() ?? Date() })
+
+    /// Makes and removes the worktrees of branch lanes. Their setup commands run apart from the landings'
+    /// tests, whose runs are kept by other rules.
+    private lazy var laneKeeper = LaneKeeper(
+        worktrees: LaneWorktree(), git: landingGit,
+        settings: { [weak self] project in self?.laneReadiness(project) ?? .notSetUp },
+        setup: .live(gates: GateRunner(root: resolvedSwarmsRoot.appendingPathComponent("lane-setup", isDirectory: true), limit: 3_600),
+                     environment: { [weak self] in
+                         GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: self?.controlSocket?.path ?? "", shims: nil)
+                     }),
+        laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) })
+
+    /// Whether the project may have branch lanes, and with which settings. Read each time: `lanes.json` is in
+    /// the repository, so a pull can change it.
+    func laneReadiness(_ project: String) -> LaneReadiness {
+        LaneReadiness.of(LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true)),
+                         approved: preferences?.projectSettings(project).laneCommandsApproved)
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.
@@ -3188,10 +3219,24 @@ final class SessionStore: ObservableObject {
         let hasSwarms = exists("swarms.json")
         // Its agents went on editing while the app was down: their next edits must find the locks ready.
         if hasSwarms {
-            for record in swarmService.allRecords where record.state != .stopped { lockService.prepare(project: record.project) }
+            for record in swarmService.allRecords where record.state != .stopped {
+                lockService.prepare(project: record.project, root: record.hasWorktree ? record.checkout : nil)
+            }
         }
         // What a crash left is put right, swarms or not.
         if hasSwarms || exists("locks/" + LiveCheckouts.fileName) { lockService.liveProjects = liveSwarmProjects }
+    }
+
+    /// Tab → the branch lane it works in, as the swarms were saved. Only of lanes that were not removed.
+    private func savedLanes() -> [UUID: LaneRef] {
+        guard FileManager.default.fileExists(atPath: resolvedSwarmsRoot.appendingPathComponent("swarms.json").path) else { return [:] }
+        var lanes: [UUID: LaneRef] = [:]
+        var records = SwarmStore(root: resolvedSwarmsRoot).load()
+        SwarmService.numberLanes(&records)
+        for record in records where record.isLaneMade {
+            for agent in record.agents { lanes[agent.session] = record.laneRef }
+        }
+        return lanes
     }
 
     /// Where an agent of a live swarm holds a task.
@@ -3217,6 +3262,7 @@ final class SessionStore: ObservableObject {
                 tab: { [weak self] in self?.lockTab($0) },
                 working: { [weak self] in self?.isAgentWorking($0) ?? false },
                 isEnabled: { [weak self] in self?.preferences?.projectSettings($0).flywheelEnabled == true },
+                lanes: { [weak self] in self?.swarmServiceIfBuilt?.lanes(project: $0) ?? [] },
                 // No swarm service, nothing to ask: not known, so the lock stays.
                 taskClosed: { [weak self] task, project in
                     await self?.swarmServiceIfBuilt?.backend.status(task, project: URL(fileURLWithPath: project, isDirectory: true))
@@ -3234,7 +3280,8 @@ final class SessionStore: ObservableObject {
     /// none can be refused too (`formerAgent`).
     private func lockClaim(_ id: UUID) -> LockService.Managed? {
         guard let (record, agent) = swarmServiceIfBuilt?.agentRecord(id), record.state != .stopped, let task = agent.task else { return nil }
-        return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: "main"), project: record.project)
+        return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: record.lockLane),
+                     project: record.project, root: record.checkout)
     }
 
     private func lockTab(_ id: UUID) -> (name: String, project: String)? {
@@ -5860,9 +5907,13 @@ final class SessionStore: ObservableObject {
             _ = ensureTerminalCreatable()
         }
 
+        // An older build saves no lane. The swarm's record still has it, and the swarm is not up yet.
+        let lanes = snapshot.sessions.contains { $0.swarmAgent == true && $0.lane == nil } ? savedLanes() : [:]
+
         // Pass two: file the sessions. `insertSession` appends a repo for any working
         // directory pass one did not cover, which is what keeps a v1 snapshot working.
         for entry in snapshot.sessions where directoryExists(entry.workingDirectory) {
+            let savedLane = entry.lane ?? lanes[entry.id]
             let url = URL(fileURLWithPath: entry.workingDirectory, isDirectory: true)
             let conversationID = entry.pinnedConversationID ?? entry.id
             // Absent means the snapshot predates the split, when the one field meant both.
@@ -5876,7 +5927,7 @@ final class SessionStore: ObservableObject {
             // tick happened to retarget it.
             //
             // A lane's tab has only its worktree to go back to, and no other folder (`readyInLane` below).
-            let transcriptDirectory = directoryExists(recorded) ? recorded : entry.lane?.worktree ?? entry.workingDirectory
+            let transcriptDirectory = directoryExists(recorded) ? recorded : savedLane?.worktree ?? entry.workingDirectory
             var session = Session(
                 id: entry.id,
                 title: entry.title,
@@ -5894,7 +5945,7 @@ final class SessionStore: ObservableObject {
             )
             session.launchOverrides = entry.launchOverrides
             session.swarmAgent = entry.swarmAgent ?? false
-            session.lane = entry.lane
+            session.lane = savedLane
             session.intake = entry.intake
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
@@ -8135,7 +8186,7 @@ final class SessionStore: ObservableObject {
             transcriptPath: transcriptPath.isEmpty ? nil : transcriptPath,
             cloudSessionID: cloudSessionID
         )
-        session.lane = liveLane(session.transcriptDirectory)
+        session.lane = liveLane(session.pinnedConversationID, session.transcriptDirectory)
         if let move = pendingMove {
             switch performResumeMove(move, of: session, conversationID: conversationID) {
             case .moved(let moved):

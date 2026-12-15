@@ -205,4 +205,16 @@ final class ReconcilePlannerTests: XCTestCase {
         busy.working = ["a1": "ann"]
         XCTAssertEqual(plan(afterP1, [busy], hidden: [s: onP1]).why["a1"], .running(agent: "ann"))
     }
+
+    func testAHeldSwarmsReadyWorkSaysWhyAndIsNotUnstaffed() {
+        var held = swarm(.running)
+        held.hold = "landing wave 2"
+        let p = plan(graph([bead("a1")]), [held])
+        XCTAssertEqual(p.why["a1"], .waiting("landing wave 2"))
+        XCTAssertEqual(p.unstaffed[a], [])
+        XCTAssertEqual(p.actions, [])
+        held.state = .paused
+        held.banner = "Its worktree could not be made: the disk is full"
+        XCTAssertEqual(plan(graph([bead("a1")]), [held]).why["a1"], .swarmPaused(byHand: false, banner: held.banner), "what a person can act on comes first")
+    }
 }

@@ -81,6 +81,7 @@ enum SwarmAnnotations {
         if let first = stalled.first {
             parts = ["swarm stalled on \(first)\(stalled.count > 1 ? " and \(stalled.count - 1) more" : "") · \(counts)"]
         }
+        if let hold = record.hold { parts.append(hold.reason) }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
@@ -157,7 +158,8 @@ extension SwarmService {
     func formerAgent(_ session: UUID) -> LockService.Managed? {
         guard let (record, agent) = agentRecord(session), record.state != .stopped,
               agent.task == nil, agent.neverPrompted != true else { return nil }
-        return .init(holder: LockHolder(session: session, agentName: agent.agentName, task: nil, lane: "main"), project: record.project)
+        return .init(holder: LockHolder(session: session, agentName: agent.agentName, task: nil, lane: record.lockLane),
+                     project: record.project, root: record.checkout)
     }
 
     func lastActiveAt(for session: UUID) -> Date? { host?.lastActiveAt(for: session) }

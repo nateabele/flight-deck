@@ -18,15 +18,18 @@ public struct ReconcileSwarm: Equatable, Sendable {
     public var unroutable: [String: String]
     /// Why it can start nothing more, when every slot is in use.
     public var full: String?
+    /// Why it starts nothing for now (`SwarmHold.reason`).
+    public var hold: String?
 
     public init(id: UUID, intake: UUID?, state: SwarmState, stopCause: SwarmStopCause? = nil,
                 banner: String? = nil, members: [String] = [], waitingOn: [String] = [],
                 working: [String: String] = [:], starting: Set<String> = [],
-                waiting: [String: String] = [:], unroutable: [String: String] = [:], full: String? = nil) {
+                waiting: [String: String] = [:], unroutable: [String: String] = [:], full: String? = nil,
+                hold: String? = nil) {
         self.id = id; self.intake = intake; self.state = state; self.stopCause = stopCause
         self.banner = banner; self.members = members; self.waitingOn = waitingOn
         self.working = working; self.starting = starting; self.waiting = waiting
-        self.unroutable = unroutable; self.full = full
+        self.unroutable = unroutable; self.full = full; self.hold = hold
     }
 }
 
@@ -230,6 +233,7 @@ public enum ReconcilePlanner {
                 let byHand = live.banner == nil
                 return .swarmPaused(byHand: byHand, banner: live.banner)
             }
+            if let reason = live.hold, ready { return .waiting(reason) }
             if live.state == .idle && ready { return .swarmIdle }
             if let reason = live.waiting[id] { return .waiting(reason) }
             if let reason = live.unroutable[id] { return .unroutable(reason) }

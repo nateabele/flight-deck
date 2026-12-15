@@ -208,10 +208,29 @@ final class SwarmReconciler {
         var next = timers
         let at = now()
         var unread = false
-        for (project, intakes) in byProject.sorted(by: { $0.key < $1.key }) {
-            guard let graph = inputs.graph(project) else {
+        let projects = byProject.sorted { $0.key < $1.key }
+        // Before any project is planned: which tasks wait for code, for those with a branch lane.
+        let graphs = projects.compactMap { project, intakes in
+            inputs.graph(project).map { LaneCode.Question(project: project, graph: $0, intakes: intakes) }
+        }
+        let answers = await builtService?.laneCode?.answers(to: graphs) ?? [:]
+        builtService?.reconciled = Set(byProject.keys)
+        for (project, intakes) in projects {
+            // Again: the projects before this one may have taken a while.
+            var graph = inputs.graph(project)
+            var hidden: [UUID: [String: HiddenCode]] = [:]
+            switch answers[project] {
+            case .reading(let reading)?:
+                graph = reading.graph
+                hidden = reading.hidden
+                builtService?.setCode(reading, project: project)
+            case .late?: graph = nil
+            case .noLane?, nil: builtService?.setCode(nil, project: project)
+            }
+            guard let graph else {
                 unread = true
-                // No read yet: keep what the last plan said rather than forgetting it.
+                // No read yet, or git is slow to say which code is where: keep what the last plan said rather
+                // than forgetting it.
                 if let previous = plans[project] { nextPlans[project] = previous }
                 for intake in intakes { nextViews[intake.id] = views[intake.id] }
                 continue
@@ -220,7 +239,7 @@ final class SwarmReconciler {
             let hasMembers = SwarmMembership.resolve(intakes, graph: graph).values.contains { !$0.isEmpty }
             let service = hasMembers ? inputs.service() : builtService
             let swarms = service?.reconcileSnapshots(forProject: project) ?? []
-            let plan = ReconcilePlanner.plan(intakes: intakes, graph: graph, swarms: swarms, refusals: refusals)
+            let plan = ReconcilePlanner.plan(intakes: intakes, graph: graph, swarms: swarms, refusals: refusals, hidden: hidden)
             await run(plan.actions, intakes: intakes, swarms: swarms, service: service)
             nextPlans[project] = plan
 

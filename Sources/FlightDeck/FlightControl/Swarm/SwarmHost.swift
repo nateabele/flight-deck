@@ -11,6 +11,8 @@ protocol SwarmHost: AnyObject {
     func isAgentWorking(_ id: UUID) -> Bool
     /// The tab's agent process is known to have ended. False when that cannot be told.
     func agentProcessEnded(_ id: UUID) -> Bool
+    /// The tab's agent asks whether to trust the folder it was started in.
+    func waitsForFolderTrust(_ id: UUID) -> Bool
     /// A prompt can get to the tab without lighting the display: it is awake, or can be woken.
     func canReach(_ id: UUID) -> Bool
     func wakeIfAsleep(_ id: UUID)
@@ -38,6 +40,8 @@ extension SessionStore: SwarmHost {
     }
 
     func agentProcessEnded(_ id: UUID) -> Bool { agentProcessWatch.ended(id) }
+
+    func waitsForFolderTrust(_ id: UUID) -> Bool { status(for: id)?.waitingFor == "folder trust" }
 
     /// A frozen tab's terminal is built again when it wakes, which needs a display that is on.
     func canReach(_ id: UUID) -> Bool { !sleepController.asleep.contains(id) || canCreateTerminal }
