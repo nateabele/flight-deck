@@ -660,36 +660,6 @@ Files written into an agent's home follow the managed-folder contract of `CodexB
 `flightdeck-` prefix, a digest sidecar, a folder the user edited or deleted left alone, and nothing
 written by a Debug build.
 
-## Bug reports
-
-A person sends a report about Flight Deck itself from a sheet that lists every file in it. Two ways
-lead there: Help → Report a Problem…, and an agent's draft (the `bug-report` skill, `flightdeck
-bug-report open`). The wire to the server is `services/bug-report/README.md`.
-
-**The rule: it always asks before it submits a report.** One press of Send (or of Try again after a
-failure) is one submission, of the bundle the sheet shows at that moment. No consent is remembered,
-no key sends, and nothing is sent on closing, after a time, on quitting, on a relaunch or by a
-queued retry. Neither the CLI, the control socket nor a phone can submit, confirm or press Send:
-the only ops are `bugReport.open` and `bugReport.status`, both refused to a phone. A change that
-adds another way to submit breaks the rule. `BugReportConsentTests` holds it.
-
-- `BugReportSheetModel` is the sheet's logic and the one type that calls `BugReportSending`. Any
-  edit, and the "Include this conversation" toggle, collects again and keeps Send off until the new
-  list is up, because the collector may write the text into the bundle. Collections run one at a
-  time. A bundle made after a send was tried gets a new report id: the server refuses (409) an id
-  it already holds with other files, and an answer that was lost may have been a 201.
-- `BugReportDesk` (`SessionStore.bugReports`) holds the drafts and the limits on asking, which are
-  the app's because a skill is only advice: one report per tab and area, and after a "no" none from
-  that tab again (`declined`). `bug-reports.json`, 0600 beside `sessions.json`, carries both over a
-  relaunch, since a tab's agent outlives the app; an answered report keeps no text.
-- `BugReportNoticeSlot` is the quiet notice above the sidebar's New Session button. It takes no
-  focus and opens no window; its "Send…" opens the sheet. The `FlightDeckAgentBugReports` setting
-  (Settings → Devices, and the notice's menu) only stops agents from writing drafts (`reports_off`).
-- A sent report's reference reaches the agent only through `bug-report status`, which tells a tab
-  about its own drafts. Nothing is typed into a tab.
-- `BugReportWiring` is the one place that picks the real collector and sender. Until they are
-  returned there, the sheet opens and says this build cannot send reports yet.
-
 ## Cloud infra hosts (sub-project E)
 
 `flightdeck infra up <name>` creates a machine in the user's own AWS or GCP account with OpenTofu,
@@ -4526,21 +4496,61 @@ folder. See HANDOFF §5.5. `CodexBundledSkill(name:)` copies a skill folder and 
 
 ## Bug reports (`Sources/FlightDeck/BugReport/`, `services/bug-report/`)
 
-A report about Flight Deck itself: enough local state to diagnose it, with secrets and private data
-taken out. **It always asks before submitting.** `BugReportCollector` prepares files and makes no
-network call; `BugReportSender.send` is called only by the person's press of Send, once per press.
-Nothing is queued, and nothing is sent again after `send` returns. Before uploading, `send` checks
-that the zip still has the sha256 the person was shown, and refuses if not.
+A person sends a report about Flight Deck itself from a sheet that lists every file in it: enough
+local state to diagnose a fault, with secrets and private data taken out. Two ways lead there: Help →
+Report a Problem…, and an agent's draft (the `bug-report` skill, `flightdeck bug-report open`). The
+wire to the server is `services/bug-report/README.md`.
+
+**The rule: it always asks before it submits a report.** One press of Send (or of Try again after a
+failure) is one submission, of exactly what the sheet shows at that moment. No consent is remembered,
+no key sends, and nothing is sent on closing, after a time, on quitting, on a relaunch or by a
+queued retry. Neither the CLI, the control socket nor a phone can submit, confirm or press Send:
+the only ops are `bugReport.open` and `bugReport.status`, both refused to a phone. A change that
+adds another way to submit breaks the rule. `BugReportConsentTests` holds it, with a list of every
+file that may name the sender.
+
+- `BugReportSheetModel` is the sheet's logic and the one type that calls `BugReportSending`. Before
+  it does, it checks that the bundle was made from what the boxes say now, and that the folder still
+  holds the files listed. If not, it makes the bundle again and waits for another press. A file the
+  person deleted in the Finder stays out (a line in `report.json` says so), and one they edited goes
+  as they left it. While sending, the text cannot be edited and Cancel stops the upload; closing the
+  sheet stops it too.
+- The title and description go beside the zip, and on by email, so `BugReportBundle` carries them as
+  the collector redacted them and `BugReportSender` sends those, never the draft's. When they differ
+  from what was typed, the sheet shows the text that goes, with each replacement marked.
+- Every bundle has its own report id, kept only for retries of that bundle: the server refuses (409)
+  an id it holds with other files, and an answer that was lost may have been a 201.
+- `BugReportDesk` (`SessionStore.bugReports`) holds the drafts and the limits on asking, which are
+  the app's because a skill is only advice: one waiting draft per area whoever wrote it, three
+  waiting in all (`too_many_waiting`), one a day from a tab for an area it has reported
+  (`already_reported`), and after a "no", which answers all that tab has waiting, none from it again
+  (`declined`). A caller with no tab counts as one asker whose "no" lasts a day. `bug-reports.json`,
+  0600 beside `sessions.json`, carries this over a relaunch, since a tab's agent outlives the app; an
+  answered report keeps no text, and a state this build does not know reads as a "no".
+- An agent's text is cleaned on the way in (`BugReportWords.visible`): what a reader cannot see does
+  not go. The notice and the sheet say whose it is, attributed as carefully as a lock request
+  (`FleetService.lockCaller`).
+- `BugReportNoticeSlot` is the quiet notice above the sidebar's New Session button. It takes no
+  focus and opens no window; its "Review…" opens the sheet. A click in the first second after it
+  changes counts for nothing. The `FlightDeckAgentBugReports` setting (Settings → Devices, and the
+  notice's menu) only stops agents from writing drafts (`reports_off`).
+- A sent report's reference reaches the agent only through `bug-report status`, which tells a tab
+  about its own drafts. Nothing is typed into a tab.
+
+`BugReportCollector` prepares files and makes no network call. One is made for each sheet. Its first
+`collect` gathers and redacts everything slow and keeps it in memory; each later one (a change of
+words, the conversation toggle) writes `report.json`, the files and the zip again. The log is read for
+at most 15 s; if that was not enough, `report.json` says which hours are incomplete.
 
 | File | What |
 |---|---|
 | `BugReportLiveState.swift` | `BugReportSnapshot.take`, the one step on the main actor: what only memory knows. `completed` adds the facts that cost a system call per tab, off it. |
 | `BugReportSources.swift` | What is read from disk, one function per file in the bundle. No folder is walked for whatever it holds, and no database is opened. |
 | `BugReportShape.swift` | The allow-list of fields for each JSON file. A field the app starts writing later stays out until it is listed here. |
-| `BugReportLog.swift` | The unified log through `log show`, in slices, newest first, because `OSLogStore` gives an app only its present process. |
+| `BugReportLog.swift` | The unified log through `log show`, in slices read side by side, because `OSLogStore` gives an app only its present process. `BugReportProcess.swift` runs it, and `ditto`, under a time limit. |
 | `BugReportRedactor.swift` | The last step for every file: secrets, environment values, URLs' logins and queries, people, machines, addresses, paths, other projects. JSON is redacted by value, so it stays JSON. |
 | `BugReportFolder.swift` | `Bug Reports/<id>/{files,bundle.zip}`, mode 0700, deleted on discard, after a successful send and after 7 days (checked at launch and every 6 hours). |
-| `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
+| `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect, and all of it within 3 minutes of the press. It checks the zip's sha256 before it uploads. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
 
 The bundle holds `report.json` (version, draft, files, what was trimmed or left out),
 `live-state.json`, `swarms.json`, `task-leases.json`, `saved-tabs.json`, `lost-messages.jsonl`,
@@ -4549,7 +4559,9 @@ The bundle holds `report.json` (version, draft, files, what was trimmed or left 
 request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
 source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure. Text people
 wrote is kept only for the request the report is about; elsewhere its length is. The report's own
-project is `project-1`, and other projects and machines are `project-2`, `host-1` and so on.
+project is `project-1`; other projects, agent accounts and machines are `project-2`, `account-1`,
+`host-1` and so on, since people name those after clients. Names inside a plan or a conversation are
+not found by any pattern, and the sheet says so.
 
 To decide what a report must hold, ask which fact settled a past bug:
 

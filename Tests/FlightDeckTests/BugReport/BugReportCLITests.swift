@@ -100,7 +100,7 @@ final class BugReportCLITests: XCTestCase {
 
     func testStatusPrintsTheStateAndTheReference() throws {
         let id = UUID()
-        for (state, reference, line) in [("drafted", nil, "drafted"), ("sent", "FD-ABC123", "sent FD-ABC123"), ("declined", nil, "declined")] {
+        for (state, reference, line) in [("drafted", nil, "drafted"), ("sent", "FD-K7M2XQ4R", "sent FD-K7M2XQ4R"), ("declined", nil, "declined")] {
             out = []
             let t = run(.bugReport(.status(id: id)))
             guard case .req(let cid, .bugReportStatus(id: id)) = t.sent.last else { return XCTFail("\(t.sent)") }
@@ -110,7 +110,7 @@ final class BugReportCLITests: XCTestCase {
         out = []
         let t = run(.bugReport(.status(id: id)), json: true)
         guard case .req(let cid, _) = t.sent.last else { return XCTFail("\(t.sent)") }
-        let report = WireBugReport(id: id, state: "sent", reference: "FD-ABC123")
+        let report = WireBugReport(id: id, state: "sent", reference: "FD-K7M2XQ4R")
         t.push(.bugReport(cid: cid, report))
         XCTAssertEqual(try JSONDecoder().decode(WireBugReport.self, from: Data(out.joined().utf8)), report)
     }
@@ -180,5 +180,61 @@ final class BugReportCLITests: XCTestCase {
         guard case .err(_, "unknown_report", _) = try await ask(.bugReportStatus(id: report.id), as: UUID()) else { return XCTFail("not its own") }
         harness.store.bugReports.decline(report.id)
         guard case .err(_, "declined", _) = try await ask(.bugReportOpen(draft), as: mine) else { return XCTFail("asked again after a no") }
+    }
+
+    /// Codex's tabs share one process, which holds the token of whichever tab started it. The draft,
+    /// and the "no", belong to the tab whose thread asked, or to nobody.
+    func testACodexTabsDraftIsItsOwnWhoeverStartedCodex() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bug-codex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let preferences = PreferencesStore(persistence: nil)
+        let store = SessionStore(provider: nil, persistence: nil, preferences: preferences)
+        store.codexIndexURLOverride = folder.appendingPathComponent("session_index.jsonl")
+        let adapter = CodexAdapter(rpc: CodexRPC(transport: ScriptedCodex()), rolloutExists: { _ in true })
+        // Preferences' own account, not nil: an override nothing finds would start the real codex.
+        let account = try XCTUnwrap(preferences.account(for: .codex, project: folder.path)?.id)
+        for key in [account, nil] { store.overrideAdapter(adapter, for: .codex, account: key) }
+        let codex = try await store.createSession(agent: .codex, in: folder.path, selecting: false).get()
+        let thread = try XCTUnwrap(store.session(for: codex)?.pinnedConversationID)
+
+        let harness = FleetTestHarness(store: store)
+        harness.service.scopeLevel = { .full }
+        let path = "/tmp/fdcdx-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: path))
+        defer { harness.service.stop(); unlink(path) }
+        func open(_ area: String, thread: UUID) async throws -> ServerFrame? {
+            // A tab that was closed since started codex.
+            let token = ControlEnvironment.token(for: UUID(), secret: harness.service.controlSecret)
+            let client = FleetClient(localCaller: token + "#codex-thread=" + thread.uuidString.lowercased())
+            defer { client.disconnect() }
+            var cid: Int?, reply: ServerFrame?, isReady = false
+            client.onFrame = { frame in
+                if case .snapshot = frame { isReady = true }
+                if let cid, frame.correlationID == cid { reply = frame }
+            }
+            client.connect(toLocal: path, lastSeq: 0)
+            _ = await reached { isReady }
+            cid = client.send(.bugReportOpen(WireBugReportDraft(kind: "bug", area: area, title: "t", description: "d")))
+            _ = await reached { reply != nil }
+            return reply
+        }
+
+        guard case .bugReport(_, let report)? = try await open("tabs", thread: thread) else { return XCTFail("no draft") }
+        XCTAssertEqual(store.bugReports.records.map(\.opener), [codex])
+        store.bugReports.decline(report.id)
+        guard case .err(_, "declined", _)? = try await open("phone", thread: thread) else { return XCTFail("asked again after a no") }
+        guard case .err(_, "out_of_scope", _)? = try await open("phone", thread: UUID()) else { return XCTFail("a thread no tab has is nobody's") }
+        XCTAssertEqual(store.bugReports.records.count, 1)
+    }
+}
+
+/// codex's app-server: one thread, always the same.
+private final class ScriptedCodex: CodexTransport {
+    var onLine: ((String) -> Void)?
+    func send(_ line: String) {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = object["id"] as? Int else { return }
+        let thread = #"{"thread":{"id":"01a01269-baa6-7493-8d15-8fa21bcb602c","cwd":"/tmp","path":"/r/x.jsonl"}}"#
+        onLine?(#"{"id":\#(id),"result":\#(object["method"] as? String == "thread/start" ? thread : "{}")}"#)
     }
 }

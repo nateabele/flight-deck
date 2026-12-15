@@ -690,7 +690,7 @@ struct SessionSidebar: View {
                 }
             }
             .padding(8)
-            .modifier(BugReportNoticeSlot(desk: store.bugReports, title: { store.title(of: $0) }))
+            .modifier(BugReportNoticeSlot(desk: store.bugReports))
             // Opaque, deliberately not a material. Sidebar rows scroll UNDERNEATH this inset,
             // and `.regularMaterial` (what the floating overlays elsewhere use) blurs sibling
             // content rather than hiding it — session titles read straight through the

@@ -14,20 +14,20 @@ final class BugReportSenderTests: XCTestCase {
     }
     override func tearDown() async throws { stub.stop(); try? FileManager.default.removeItem(at: folder) }
 
-    private func bundle(_ contents: Data = Data("PK\u{3}\u{4}zip".utf8)) throws -> BugReportBundle {
+    private func bundle(_ contents: Data = Data("PK\u{3}\u{4}zip".utf8), title: String = "It stopped", description: String = "at ~/<path>.md") throws -> BugReportBundle {
         let home = folder.appendingPathComponent(UUID().uuidString), files = home.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: files.appendingPathComponent("report.json"))
         let zip = home.appendingPathComponent("bundle.zip")
         try contents.write(to: zip)
-        return BugReportBundle(directory: files, files: [.init(name: "report.json", bytes: 2, why: "w")], zip: zip,
+        return BugReportBundle(title: title, description: description, directory: files, files: [.init(name: "report.json", bytes: 2, why: "w")], zip: zip,
                                sha256: SHA256.hash(data: contents).map { String(format: "%02x", $0) }.joined())
     }
     private func sender() -> BugReportSender {
-        BugReportSender(endpoint: stub.url, redactor: BugReportRedactor(BugReportRedactorTests.identity))
+        BugReportSender(endpoint: stub.url)
     }
     private var draft: BugReportDraft {
-        BugReportDraft(kind: .struggle, area: .phone, title: "It stopped", description: "at /Users/quillon/x.md", contact: "me@example.com")
+        BugReportDraft(kind: .struggle, area: .phone, title: "the draft's own, never sent", description: "at /Users/quillon/x.md", contact: "me@example.com")
     }
     private let stored = #"{"id":"x","reference":"FD-ABC123","expires":"2027-03-15"}"#
     private func error(_ bundle: BugReportBundle, _ draft: BugReportDraft? = nil) async -> BugReportError? {
@@ -84,7 +84,7 @@ final class BugReportSenderTests: XCTestCase {
     }
 
     func testARefusalIsNotRetriedAndItsWordsAreTheServers() async throws {
-        for status in [400, 409, 413, 429] {
+        for status in [400, 413, 429] {
             stub.reset([(status, #"{"error":"Too many reports. Try again in an hour."}"#, ["Retry-After": "3600"])])
             let kept = try bundle()
             let error = await error(kept)
@@ -92,6 +92,51 @@ final class BugReportSenderTests: XCTestCase {
             XCTAssertEqual(stub.requests.count, 1, "\(status)")
             XCTAssertTrue(FileManager.default.fileExists(atPath: kept.zip.path), "a report that was not stored is kept")
         }
+    }
+
+    /// Either 409 is final for this id: it is taken with other files, or it cannot be used at all.
+    func testAnIdTheServerWillNotTakeIsNotRetried() async throws {
+        for message in ["this id is stored with another sha256", "this id cannot be used; send the report with a new one"] {
+            stub.reset([(409, #"{"error":"\#(message)"}"#, [:])])
+            let error = await error(try bundle())
+            XCTAssertEqual(error, .idUnusable)
+            XCTAssertEqual(stub.requests.count, 1)
+        }
+    }
+
+    /// Three minutes in the app. The server here takes the report and never answers.
+    func testOnePressEndsWithinItsLimitAndNothingFollows() async throws {
+        XCTAssertEqual(BugReportSender.limit, 180)
+        stub.answers = Array(repeating: StubReportServer.silence, count: 3)
+        var sender = sender()
+        sender.limit = 0.5
+        let kept = try bundle(), draft = draft, start = Date()
+        do { _ = try await sender.send(kept, for: draft); XCTFail("sent") } catch {
+            XCTAssertEqual(error as? BugReportError, .refused("The report server did not answer in time, so Flight Deck stopped. The report may already have arrived."))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.zip.path))
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(stub.requests.count, 1)
+    }
+
+    func testCancelEndsAnUploadThatIsUnderWay() async throws {
+        stub.answers = [StubReportServer.silence]
+        let sender = sender(), kept = try bundle(), draft = draft
+        let sending = Task { try await sender.send(kept, for: draft) }
+        while stub.requests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let start = Date()
+        sending.cancel()
+        let result = await sending.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.zip.path), "it can be sent again, or copied")
+    }
+
+    func testAVersionIsOneWordOfAtMost32() {
+        XCTAssertEqual(BugReportSender.plain("0.3.4+abc_1 (dev) build"), "0.3.4+abc_1devbuild")
+        XCTAssertEqual(BugReportSender.plain("1." + String(repeating: "9", count: 40)).count, 32)
+        XCTAssertEqual(BugReportSender.plain("unknown"), "0")
     }
 
     func testAServerThatKeepsFailingSaysSoAndOneThatIsGoneIsOffline() async throws {
@@ -150,33 +195,30 @@ final class BugReportSenderTests: XCTestCase {
     /// The end of a description is where people say what happened, so it arrives whole.
     func testTheLongestDescriptionAllowedArrivesWhole() async throws {
         stub.answers = [(201, stored, [:])]
-        var draft = draft
-        draft.title = String(repeating: "t", count: 200)
-        draft.description = String(repeating: "界", count: 4990) + "\"the end\""
-        _ = try await sender().send(try bundle(), for: draft)
+        let title = String(repeating: "t", count: 200), description = String(repeating: "界", count: 4990) + "\"the end\""
+        _ = try await sender().send(try bundle(title: title, description: description), for: draft)
         let (bytes, meta) = try sentMeta()
         XCTAssertLessThanOrEqual(bytes, 64 * 1024)
-        XCTAssertEqual(meta["description"] as? String, draft.description)
-        XCTAssertEqual(meta["title"] as? String, draft.title)
+        XCTAssertEqual(meta["description"] as? String, description)
+        XCTAssertEqual(meta["title"] as? String, title)
     }
 
     func testWordsThatAreTooLongAreRefusedHereAndNeverCut() async throws {
-        var long = draft
-        long.description = String(repeating: "word ", count: 1001)
-        let error = await error(try bundle(), long)
+        let error = await error(try bundle(description: String(repeating: "word ", count: 1001)))
         XCTAssertEqual(error, .refused("The description is 5005 characters long, and 5000 is the most that can be sent. Shorten it and send again."))
+        let untitled = await self.error(try bundle(title: " "))
+        XCTAssertEqual(untitled, .refused("The report has no title. Collect it again."))
         XCTAssertEqual(stub.requests.count, 0)
     }
 
     func testTheFileListGivesWayBeforeThePersonsWordsAndSaysSo() async throws {
         stub.answers = [(201, stored, [:])]
-        var bundle = try bundle(), draft = draft
+        var bundle = try bundle(description: String(repeating: "界", count: 5000))
         bundle.files = (0..<2000).map { .init(name: "a-file-with-quite-a-long-name-\($0).json", bytes: 10, why: "w") }
-        draft.description = String(repeating: "界", count: 5000)
         _ = try await sender().send(bundle, for: draft)
         let (bytes, meta) = try sentMeta()
         XCTAssertLessThanOrEqual(bytes, 64 * 1024)
-        XCTAssertEqual(meta["description"] as? String, draft.description)
+        XCTAssertEqual(meta["description"] as? String, bundle.description)
         let files = try XCTUnwrap(meta["files"] as? [[String: Any]])
         XCTAssertEqual(files.last?["name"] as? String, "\(2000 - (files.count - 1)) more files, listed in report.json")
         XCTAssertEqual(files.compactMap { $0["bytes"] as? Int }.reduce(0, +), 20_000)
@@ -206,12 +248,18 @@ final class StubReportServer: @unchecked Sendable {
         func partHead(_ name: String) -> String? { piece(name)?.head }
     }
     typealias Answer = (status: Int, body: String, headers: [String: String])
+    /// Takes the request and says nothing.
+    static let silence: Answer = (0, "", [:])
     private let listener: NWListener
     private let queue = DispatchQueue(label: "stub-report-server")
     private let lock = NSLock()
     private var _requests: [Request] = [], _answers: [Answer?] = []
     var requests: [Request] { lock.withLock { _requests } }
     var answers: [Answer?] { get { lock.withLock { _answers } } set { lock.withLock { _answers = newValue } } }
+    /// Decides each answer instead of the list, when there is one.
+    var respond: (@Sendable (Request) -> Answer?)? { get { lock.withLock { _respond } } set { lock.withLock { _respond = newValue } } }
+    private var _respond: (@Sendable (Request) -> Answer?)?
+    private var silent: [NWConnection] = []
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/bug-report")! }
     func reset(_ answers: [Answer?]) { lock.withLock { _requests = []; _answers = answers } }
     func stop() { listener.cancel() }
@@ -242,8 +290,10 @@ final class StubReportServer: @unchecked Sendable {
         }
     }
     private func answer(_ connection: NWConnection, _ request: Request) {
-        let answer: Answer? = lock.withLock { _requests.append(request); return _answers.isEmpty ? nil : _answers.removeFirst() }
-        guard let answer else { return connection.cancel() }
+        let respond = respond
+        let listed: Answer? = lock.withLock { _requests.append(request); return respond != nil || _answers.isEmpty ? nil : _answers.removeFirst() }
+        guard let answer = respond.map({ $0(request) }) ?? listed else { return connection.cancel() }
+        guard answer.status != 0 else { return lock.withLock { silent.append(connection) } }
         var text = "HTTP/1.1 \(answer.status) X\r\nContent-Length: \(answer.body.utf8.count)\r\nConnection: close\r\n"
         for (key, value) in answer.headers { text += "\(key): \(value)\r\n" }
         connection.send(content: Data((text + "\r\n" + answer.body).utf8), completion: .contentProcessed { _ in connection.cancel() })

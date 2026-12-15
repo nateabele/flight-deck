@@ -5,6 +5,8 @@ import SwiftUI
 struct BugReportNotice: View {
     let kind: BugReportDraft.Kind
     let title: String
+    /// Who wrote it, since the app has checked none of it.
+    let writer: String
     /// How many drafts wait, this one among them.
     let count: Int
     let onReview: () -> Void
@@ -14,10 +16,13 @@ struct BugReportNotice: View {
     /// Not "Don't ask again", which can be read as "send without asking".
     static let never = "Don't let agents suggest reports"
 
+    /// Not "Send…": it opens the report and sends nothing.
+    static let review = "Review…"
+
     static func lead(_ kind: BugReportDraft.Kind) -> String {
         switch kind {
-        case .bug: "Something went wrong in Flight Deck"
-        case .struggle: "Flight Deck may be giving you trouble"
+        case .bug: "Draft report: something went wrong"
+        case .struggle: "Draft report: trouble using Flight Deck"
         }
     }
 
@@ -34,19 +39,23 @@ struct BugReportNotice: View {
                     Text("1 of \(count)").font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
             }
-            Text(title)
+            Text("“\(title)”")
                 .font(.caption).foregroundStyle(.secondary)
                 .lineLimit(2)
                 .accessibilityIdentifier("bug-report-notice-title")
+            Text("Written by \(writer)")
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(2)
+                .accessibilityIdentifier("bug-report-notice-writer")
             Text(BugReportSheet.question(aboutThis: true))
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("bug-report-notice-question")
             HStack(spacing: 8) {
-                // The ellipsis, because this sends nothing: it opens the sheet, whose Send does.
-                Button("Send…", action: onReview)
+                Button(Self.review, action: onReview)
                     .help("Opens the report so you can read it first. Nothing is sent yet.")
                     .fixedSize()
+                    .accessibilityLabel("Review the report")
                     .accessibilityIdentifier("bug-report-notice-review")
                 Button("Don't send", action: onDecline)
                     .fixedSize()
@@ -78,17 +87,15 @@ struct BugReportNotice: View {
 /// sidebar's own body does not run again for it.
 struct BugReportNoticeSlot: ViewModifier {
     @ObservedObject var desk: BugReportDesk
-    /// A tab's title, for the sheet to name the conversation by.
-    let title: (UUID) -> String?
     /// Read here as well as in the desk, so turning it off in Settings takes the notice away at once.
     @AppStorage(BugReportPreference.agentDraftsKey) private var isOn = true
 
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
             if isOn, let record = desk.waiting {
-                BugReportNotice(kind: record.kind, title: record.text?.title ?? "", count: desk.waitingCount,
-                                onReview: { desk.review(record, conversation: record.session.flatMap(title)) },
-                                onDecline: { desk.decline(record.id) },
+                BugReportNotice(kind: record.kind, title: record.text?.title ?? "", writer: desk.writer(of: record), count: desk.waitingCount,
+                                onReview: { desk.fromNotice(record) { desk.review(record) } },
+                                onDecline: { desk.fromNotice(record) { desk.decline(record.id) } },
                                 onNever: { desk.stopAgentDrafts() })
                     .padding([.horizontal, .top], 8)
             }

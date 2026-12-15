@@ -89,4 +89,17 @@ final class BugReportRedactorTests: XCTestCase {
         let out = redactor.file(Data("{\"a\":1}\n{\"a\":\"half".utf8), named: "a.jsonl")
         XCTAssertEqual(String(decoding: out, as: UTF8.self), "{\"a\":1}\n")
     }
+
+    /// People name an agent's login after whoever pays for it.
+    func testAnAccountIsANumberByNameAndById() throws {
+        let acme = AgentAccount(agent: .claude, displayName: "Acme Holdings", home: URL(fileURLWithPath: "/x"), cachedIdentity: .init(organization: "Globex"))
+        let target = AgentAccount(agent: .codex, displayName: "Target", home: URL(fileURLWithPath: "/y"))
+        let work = AgentAccount(agent: .codex, displayName: "Work", home: URL(fileURLWithPath: "/z"))
+        var identity = Self.identity
+        identity.accounts = BugReportSnapshot.accounts([acme, target, work])
+        let redactor = BugReportRedactor(identity)
+        XCTAssertEqual(redactor.text("acme holdings and Globex are at their limit"), "account-1 and account-1 are at their limit")
+        XCTAssertEqual(redactor.text("switched to Target; the target is 3"), "switched to account-2; the target is 3")
+        XCTAssertEqual(redactor.text("Work goes on \(work.id.uuidString.lowercased())"), "Work goes on account-3")
+    }
 }

@@ -20,8 +20,10 @@ enum BugReportPreference {
 /// and takes no focus, because it arrives while the person is typing somewhere. The sheet opens
 /// from their click.
 ///
-/// **The limits on asking live here, not in the skill**, because a skill is advice: one report per
-/// area and tab, and after a "no" none from that tab again.
+/// **The limits on asking live here, not in the skill**, because a skill is advice: one waiting
+/// draft per area whoever wrote it, three in all, one a day from a tab for an area it already
+/// reported, and after a "no" none from that tab again. A caller with no tab (a person's shell, or
+/// an agent whose server gives it no tab's token) is one asker, whose "no" lasts a day.
 @MainActor
 final class BugReportDesk: ObservableObject {
     struct Refusal: Error, Equatable {
@@ -29,25 +31,42 @@ final class BugReportDesk: ObservableObject {
         var message: String
     }
 
-    @Published private(set) var records: [BugReportRecord] = []
+    /// What tabs and planning requests are called, for the sentences that say what a draft is about.
+    struct Names {
+        var tab: (UUID) -> String? = { _ in nil }
+        var intake: (UUID) -> String? = { _ in nil }
+    }
+
+    static let mostWaiting = 3
+    static let day: TimeInterval = 24 * 60 * 60
+    /// A click this soon after the notice changed was aimed at what stood there before.
+    static let settling: TimeInterval = 1
+
+    @Published private(set) var records: [BugReportRecord] = [] { didSet { noteOffer() } }
     /// The sheet `RootView` presents. Put away by the sheet's own buttons, or by SwiftUI.
     @Published var sheet: BugReportSheetModel? {
-        didSet { if oldValue !== sheet { oldValue?.putAway() } }
+        didSet { if oldValue !== sheet { oldValue?.putAway(); noteOffer() } }
     }
 
     private var ledger = BugReportLedger(url: nil)
-    private var collector: any BugReportCollecting = BugReportNotConnected()
+    private var collector: @MainActor () -> any BugReportCollecting = { BugReportNotConnected() }
     private var sender: any BugReportSending = BugReportNotConnected()
+    private var names = Names()
     private let defaults: UserDefaults
+    private let now: () -> Date
+    private var offer: (id: UUID?, since: Date) = (nil, .distantPast)
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) { self.defaults = defaults; self.now = now }
 
     /// The real file, collector and sender. The app calls this once; a store made by a test keeps
-    /// the ones above, which write and send nothing.
-    func connect(ledger: BugReportLedger, collector: any BugReportCollecting, sender: any BugReportSending) {
+    /// the ones above, which write and send nothing. `collector` is evaluated for each sheet: what
+    /// one gathers is kept for its report and no other.
+    func connect(ledger: BugReportLedger, collector: @autoclosure @escaping @MainActor () -> any BugReportCollecting,
+                 sender: any BugReportSending, names: Names = Names()) {
         self.ledger = ledger
         self.collector = collector
         self.sender = sender
+        self.names = names
         records = ledger.load()
     }
 
@@ -61,33 +80,49 @@ final class BugReportDesk: ObservableObject {
         guard let area = BugReportDraft.Area(rawValue: asked.area) else {
             return .failure(Refusal(code: "bad_report", message: "\"\(asked.area)\" is not an area of Flight Deck. Use \(BugReportLimits.areas.joined(separator: ", "))."))
         }
-        if let problem = BugReportLimits.problem(title: asked.title, description: asked.description) {
+        // Here and not only in the CLI: anything that speaks the socket's protocol can ask.
+        let text = BugReportRecord.Text(title: BugReportWords.line(asked.title), description: BugReportWords.visible(asked.description))
+        if let problem = BugReportLimits.problem(title: text.title, description: text.description) {
             return .failure(Refusal(code: "bad_report", message: problem))
+        }
+        let intake = asked.intake.flatMap(UUID.init(uuidString:))
+        guard asked.intake == nil || intake != nil else {
+            return .failure(Refusal(code: "bad_report", message: "The intake must be its full id."))
         }
         guard BugReportPreference.allowsAgentDrafts(defaults) else {
             return .failure(Refusal(code: "reports_off", message: "The person turned off bug reports from agents in Settings. Do not offer one."))
         }
-        if let opener, records.contains(where: { $0.opener == opener && $0.state == .declined }) {
-            return .failure(Refusal(code: "declined", message: "The person said no to a report from this tab. Do not offer another."))
+        let now = now()
+        func isToday(_ record: BugReportRecord) -> Bool { now.timeIntervalSince(record.updated) < Self.day }
+        if records.contains(where: { $0.state == .declined && $0.isAsked(by: opener) && (opener != nil || isToday($0)) }) {
+            return .failure(Refusal(code: "declined", message: opener == nil
+                ? "The person said no to a report today. Do not offer another."
+                : "The person said no to a report from this tab. Do not offer another."))
         }
-        let text = BugReportRecord.Text(title: asked.title, description: asked.description)
-        // One per area and tab. A person's own shell has no tab, so only a waiting draft collapses there.
-        if let at = records.firstIndex(where: {
-            $0.opener == opener && $0.area == area && (opener != nil || $0.state == .drafted)
-        }) {
-            // Newer text knows more, but not than the person, once they have it open to edit.
-            if records[at].state == .drafted, sheet?.record != records[at].id {
+        // One waiting draft per area, whoever asks: two tabs that hit one fault are one question.
+        if let at = records.firstIndex(where: { $0.area == area && $0.state == .drafted }) {
+            if records[at].opener != opener {
+                // The first one's words stay, since the notice names who wrote them.
+                if !records[at].joined.contains(opener) { records[at].joined.append(opener) }
+            } else if sheet?.record != records[at].id {
+                // Newer text knows more, but not than the person, once they have it open to edit.
                 records[at].kind = kind
                 records[at].text = text
                 records[at].session = asked.session ?? opener
-                records[at].intake = asked.intake
-                records[at].updated = Date()
-                ledger.save(records)
+                records[at].intake = intake?.uuidString
+                records[at].updated = now
             }
+            ledger.save(records)
             return .success(records[at].wire)
         }
+        if let sent = records.last(where: { $0.area == area && $0.state == .sent && $0.isAsked(by: opener) && isToday($0) }) {
+            return .failure(Refusal(code: "already_reported", message: "A report about that area was already sent today\(sent.reference.map { " (\($0))" } ?? ""). Do not offer another."))
+        }
+        guard waitingCount < Self.mostWaiting else {
+            return .failure(Refusal(code: "too_many_waiting", message: "\(Self.mostWaiting) reports already wait for the person's answer. Do not offer another."))
+        }
         let record = BugReportRecord(id: UUID(), opener: opener, kind: kind, area: area, session: asked.session ?? opener,
-                                     intake: asked.intake, text: text, updated: Date())
+                                     intake: intake?.uuidString, text: text, updated: now)
         records.append(record)
         ledger.save(records)
         return .success(record.wire)
@@ -95,7 +130,7 @@ final class BugReportDesk: ObservableObject {
 
     /// `bug-report status`. A tab is told of its own drafts; `opener` nil is a person, told of any.
     func status(_ id: UUID, opener: UUID?) -> Result<WireBugReport, Refusal> {
-        guard let record = records.first(where: { $0.id == id }), opener == nil || record.opener == opener else {
+        guard let record = records.first(where: { $0.id == id }), opener == nil || record.isAsked(by: opener) else {
             return .failure(Refusal(code: "unknown_report", message: "This tab opened no report with that id."))
         }
         return .success(record.wire)
@@ -107,24 +142,50 @@ final class BugReportDesk: ObservableObject {
     var waiting: BugReportRecord? { sheet == nil ? records.first { $0.state == .drafted } : nil }
     var waitingCount: Int { records.filter { $0.state == .drafted }.count }
 
-    /// "Send…" in the notice: opens the sheet, and sends nothing.
+    func writer(of record: BugReportRecord) -> String { BugReportWords.writer(opener: record.opener, tab: record.opener.flatMap(names.tab)) }
+
+    private func noteOffer() {
+        let id = waiting?.id
+        if id != offer.id { offer = (id, now()) }
+    }
+
+    /// A click in the notice. It counts only for the draft that was there long enough to be read:
+    /// the next one takes the place of the last, buttons and all, the moment that is answered.
+    func fromNotice(_ record: BugReportRecord, _ act: () -> Void) {
+        guard offer.id == record.id, now().timeIntervalSince(offer.since) >= Self.settling else { return }
+        act()
+    }
+
+    /// "Review…" in the notice: opens the sheet, and sends nothing.
     func review(_ record: BugReportRecord, conversation: String?) {
         guard sheet == nil, record.state == .drafted else { return }
-        present(record.draft, record: record.id, conversation: conversation)
+        present(record.draft, record: record, conversation: conversation)
     }
+
+    func review(_ record: BugReportRecord) { review(record, conversation: record.session.flatMap(names.tab)) }
 
     /// Help → Report a Problem…: an empty draft, about the tab in front if there is one. No
     /// record: no agent asked, so there is nobody to answer, and closing it is not a "no" to one.
+    /// A draft that waits is offered in the sheet, since what the person came to say may be in it.
     func reportFromHelp(about session: UUID?, conversation: String?) {
         guard sheet == nil else { return }
-        present(BugReportDraft(kind: .bug, area: .other, title: "", description: "", session: session),
-                record: nil, conversation: conversation)
+        let waiting = waiting
+        present(BugReportDraft(kind: .bug, area: .other, title: "", description: "", session: session), record: nil, conversation: conversation,
+                offer: waiting.map { record in
+                    .init(title: record.text?.title ?? "", writer: writer(of: record)) { [weak self] in
+                        self?.sheet = nil
+                        self?.review(record)
+                    }
+                })
     }
 
-    private func present(_ draft: BugReportDraft, record: UUID?, conversation: String?) {
+    private func present(_ draft: BugReportDraft, record: BugReportRecord?, conversation: String?, offer: BugReportSheetModel.Offer? = nil) {
+        let id = record?.id
         sheet = BugReportSheetModel(
-            draft: draft, record: record, conversation: conversation, collector: collector, sender: sender,
-            onAnswer: { [weak self] answer in self?.answered(record, answer) },
+            draft: draft, record: id, conversation: conversation, writer: record.map(writer),
+            about: BugReportWords.about(draft, tab: draft.session.flatMap(names.tab), intake: draft.intake.flatMap(UUID.init(uuidString:)).flatMap(names.intake)),
+            offer: offer, collector: collector(), sender: sender,
+            onAnswer: { [weak self] answer in self?.answered(id, answer) },
             onClose: { [weak self] in self?.sheet = nil })
     }
 
@@ -139,12 +200,17 @@ final class BugReportDesk: ObservableObject {
 
     private func answered(_ id: UUID?, _ answer: BugReportSheetModel.Answer) {
         guard let at = records.firstIndex(where: { $0.id == id }) else { return }
-        switch answer {
-        case .sent(let reference): records[at].state = .sent; records[at].reference = reference
-        case .declined: records[at].state = .declined
+        var next = records
+        func close(_ at: Int, _ state: BugReportRecord.State, _ reference: String? = nil) {
+            next[at].state = state; next[at].reference = reference; next[at].text = nil; next[at].updated = now()
         }
-        records[at].text = nil
-        records[at].updated = Date()
+        switch answer {
+        case .sent(let reference): close(at, .sent, reference)
+        case .declined:
+            // A "no" is to the one who asks, so it answers everything that one has waiting.
+            for other in next.indices where other == at || (next[other].opener == next[at].opener && next[other].state == .drafted) { close(other, .declined) }
+        }
+        records = next
         ledger.save(records)
     }
 }

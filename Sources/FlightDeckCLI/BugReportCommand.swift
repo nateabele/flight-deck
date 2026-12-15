@@ -71,9 +71,5 @@ enum BugReportOutput {
     }
 
     /// What `open` says on stderr, beside the id on stdout.
-    static func note(_ report: WireBugReport) -> String {
-        report.state == WireBugReport.sent
-            ? "this tab's report about that area was already sent\(report.reference.map { " (\($0))" } ?? "")"
-            : "Flight Deck is asking the person whether to send it; nothing is sent unless they press Send"
-    }
+    static let note = "Flight Deck is asking the person whether to send it; nothing is sent unless they press Send"
 }

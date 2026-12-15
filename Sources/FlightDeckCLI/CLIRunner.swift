@@ -881,7 +881,7 @@ final class CLIRunner {
                     self.out(BugReportOutput.state(report))
                 } else {
                     self.out(report.id.uuidString)
-                    self.err("flightdeck: \(BugReportOutput.note(report))")
+                    self.err("flightdeck: \(BugReportOutput.note)")
                 }
                 self.finish(0)
             default: self.fail("unexpected_reply", "Flight Deck answered with something other than a report.")

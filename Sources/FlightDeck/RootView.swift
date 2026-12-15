@@ -127,7 +127,7 @@ struct RootView: View {
         .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
             AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
         }
-        // Help → Report a Problem…, and the sidebar notice's "Send…".
+        // Help → Report a Problem…, and the sidebar notice's "Review…".
         .modifier(BugReportPresenter(desk: store.bugReports, onDismiss: refocusTerminal))
         // Over the whole window, not the detail column: the scrim has to cover the sidebar too,
         // or a click there would change the selection behind an overlay the user is reading.

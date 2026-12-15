@@ -28,12 +28,18 @@ struct BugReportFile: Equatable, Sendable, Identifiable {
     var name: String
     var bytes: Int
     var why: String
+    /// Holds text people wrote, in which no pattern finds every name: the sheet says so.
+    var quotesPeople = false
     var id: String { name }
 }
 
 /// A collected report on disk. `directory` is what the person can open and read; `zip` is exactly
 /// that directory, so what they saw is what is sent.
 struct BugReportBundle: Equatable, Sendable {
+    /// The draft's words as they go out, private details already replaced. The server gets these
+    /// beside the zip and mails them on, so they get the bundle's redaction and no lesser one.
+    var title = ""
+    var description = ""
     var directory: URL
     var files: [BugReportFile]
     var zip: URL
@@ -51,13 +57,25 @@ enum BugReportError: Error, Equatable {
     case offline
     /// The server's own sentence, shown as it is.
     case refused(String)
+    /// The server will never take this id with these files. A report has its id inside its files, so
+    /// another id is another bundle, which the person has to see first.
+    case idUnusable
 }
 
+/// Puts one report together, from its sheet opening to its closing. Each sheet has its own.
 @MainActor protocol BugReportCollecting {
+    /// The report with these words. The first call gathers what is slow, once; a later one only
+    /// writes the words and the zip again, and adds or removes the conversation.
     func collect(_ draft: BugReportDraft) async throws -> BugReportBundle
+    /// Whether the person deleted or changed a file of `bundle` in the Finder. A later `collect`
+    /// keeps to what they did.
+    func wasChanged(_ bundle: BugReportBundle) -> Bool
     func discard(_ bundle: BugReportBundle)
+    /// The sheet is gone: stop gathering, and forget what was gathered.
+    func finish()
 }
 
+/// **Only `BugReportSheetModel` may call this** (`BugReportConsentTests` lists who may name it).
 protocol BugReportSending: Sendable {
     func send(_ bundle: BugReportBundle, for draft: BugReportDraft) async throws -> BugReportReceipt
 }

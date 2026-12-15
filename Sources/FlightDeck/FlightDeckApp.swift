@@ -513,7 +513,9 @@ struct FlightDeckApp: App {
             store.bugReports.connect(
                 ledger: BugReportLedger(url: (Self.stateDirectory() ?? FileSessionPersistence.defaultDirectory())
                     .appendingPathComponent("bug-reports.json")),
-                collector: BugReportWiring.collector(for: store), sender: BugReportWiring.sender())
+                collector: BugReportWiring.collector(for: store), sender: BugReportWiring.sender(),
+                names: .init(tab: { [weak store] in store?.title(of: $0) },
+                             intake: { [weak store] id in store?.intakeService.intakes.first { $0.id == id }.map { IntakeTitle(intake: $0).title } }))
         }
 
         // After `restore()` (inside the initializer above), which is what records the claude

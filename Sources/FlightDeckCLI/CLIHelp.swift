@@ -1276,10 +1276,11 @@ public enum CLIHelp {
                     about: """
                     Shows a quiet notice in the app, which asks the person whether to send it, and prints
                     the draft's id at once. It never waits for the answer and never sends anything:
-                    only the person can, by pressing Send. A second draft from this tab for the same area
-                    is the same report: it prints the same id, and its text replaces the first one's
-                    until the person has opened it. After the person says no, the tab's later drafts
-                    are refused (declined); reports_off means they turned drafts off in Settings.
+                    only the person can, by pressing Send. While a draft waits, another one about the same
+                    area is the same report: it prints the same id, and from the same tab its text
+                    replaces the first one's until the person has opened it. Refusals: declined (the
+                    person said no to this tab), already_reported (one about that area went out today),
+                    too_many_waiting (three wait already), reports_off (drafts are off in Settings).
 
                     Leave code, secrets and private content out of the text.
                     """,
@@ -1291,14 +1292,14 @@ public enum CLIHelp {
                         ("--intake I", "the intake it is about: \(intakeArg.1.replacingOccurrences(of: "the intake: ", with: ""))"),
                         ("--session S", "the tab it is about, when it is not this one: \(sessionArg.1.replacingOccurrences(of: "the session (tab): ", with: ""))"),
                     ],
-                    examples: ["flightdeck bug-report open --kind bug --area tabs --title \"A closed tab came back\" --description-file /tmp/report.md"]
+                    examples: ["flightdeck bug-report open --kind bug --area tabs --title \"A closed tab came back\" --description-file - <<'EOF'\nI closed the tab and quit. After the relaunch it was open again.\nEOF"]
                 ),
                 Page(
                     name: "bug-report status", summary: "say whether a report was sent",
                     usage: ["flightdeck bug-report status ID"],
                     about: """
                     Prints drafted (the person has not answered), sent and the reference (sent
-                    FD-ABC123), or declined. A tab can ask about the drafts it opened. This is the only
+                    FD-K7M2XQ4R), or declined. A tab can ask about the drafts it opened. This is the only
                     place the reference appears for an agent: it is never typed into the tab.
                     """,
                     arguments: [("ID", "the id bug-report open printed")],

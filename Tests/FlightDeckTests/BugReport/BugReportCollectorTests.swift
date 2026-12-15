@@ -44,10 +44,11 @@ final class BugReportCollectorTests: XCTestCase {
         let files = try unzipped(try await fixture.collector().collect(BugReportFixture.draft(transcript: true)))
         let expected: [String: [String]] = [
             "report.json": ["KEEP-title", "KEEP-description"],
-            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "KEEP-gate-title", "zeph-1aa", "project-2-2bb", "\"project-2\"", "\"turnSeen\""],
+            "swarms.json": ["KEEP-banner", "KEEP-claim", "KEEP-waiting-reason", "KEEP-gate-title", "zeph-1aa", "project-2-2bb", "\"account-1\"", "\"project-2\"", "\"turnSeen\""],
             "swarm-log.jsonl": ["KEEP-spawn", "KEEP-need"],
             "task-leases.json": ["23400", "project-2|project-2-2bb"],
             "lost-messages.jsonl": ["neverDelivered"],
+            "live-state.json": ["\"account-1\""],
             "hosts.json": ["KEEP-infra-failure", "host-1", "Linux", "\"exited\""],
             "app-log.jsonl": ["KEEP-log-0", "KEEP-denied BlueLake"],
             "crashes.json": ["KEEP-symbol", "KEEP-fatal-error", "EXC_BREAKPOINT", "start_wqthread", "hang"],
@@ -127,7 +128,7 @@ final class BugReportCollectorTests: XCTestCase {
             XCTAssertEqual(BugReportFolder.entryName(name), safe)
         }
         let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
-        let list = await BugReportCommand.run("/usr/bin/unzip", ["-Z1", bundle.zip.path], seconds: 10)
+        let list = await BugReportProcess.run("/usr/bin/unzip", ["-Z1", bundle.zip.path], seconds: 10)
         let entries = String(decoding: list.output, as: UTF8.self).split(separator: "\n").map(String.init)
         XCTAssertEqual(Set(entries), Set(bundle.files.map(\.name)))
         for entry in entries { XCTAssertEqual(BugReportFolder.entryName(entry), entry) }
@@ -189,7 +190,9 @@ final class BugReportCollectorTests: XCTestCase {
         for name in try FileManager.default.contentsOfDirectory(atPath: sources.path) where name != "BugReportSender.swift" {
             let code = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
                 .replacingOccurrences(of: "//.*", with: "", options: .regularExpression)
-            for use in ["URLSession", "URLRequest", "NWConnection", "import Network", #"\.hostName\b"#, #"\bHost\.current"#, "getaddrinfo", #"BugReportSender\("#] {
+            // The wiring names the sender and calls nothing.
+            let uses = name == "BugReportWiring.swift" ? [] : [#"BugReportSender\("#]
+            for use in ["URLSession", "URLRequest", "NWConnection", "import Network", #"\.hostName\b"#, #"\bHost\.current"#, "getaddrinfo"] + uses {
                 XCTAssertNil(code.range(of: use, options: .regularExpression), "\(name) uses \(use)")
             }
         }
@@ -209,5 +212,151 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
         BugReportCollector.prune(fixture.reports, now: made.addingTimeInterval(8 * 86_400))
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    /// The server gets the words beside the zip and mails them on: the same words, as carefully redacted.
+    func testTheWordsThatGoBesideTheFilesAreRedactedAsTheFilesAre() async throws {
+        let bundle = try await fixture.collector().collect(BugReportFixture.draft())
+        for text in [bundle.title, bundle.description] {
+            for canary in BugReportFixture.canaries { XCTAssertFalse(text.contains(canary), "\(canary): \(text)") }
+        }
+        let draft = try XCTUnwrap(try object(try unzipped(bundle)["report.json"])["draft"] as? [String: Any])
+        XCTAssertEqual(draft["title"] as? String, bundle.title)
+        XCTAssertEqual(draft["description"] as? String, bundle.description)
+        XCTAssertTrue(bundle.title.hasPrefix("KEEP-title"))
+    }
+
+    // MARK: One gathering, many bundles
+
+    /// What was sent stays a set of files on disk, so compare what is in them.
+    private func contents(_ bundle: BugReportBundle) throws -> [String: Data] {
+        try Dictionary(uniqueKeysWithValues: bundle.files.map { ($0.name, try Data(contentsOf: bundle.directory.appendingPathComponent($0.name))) })
+    }
+
+    func testOnlyTheFirstCollectGathersAndTheRestRewriteTheWords() async throws {
+        let log = BugReportFixture.Log(count: 2000)
+        let collector = fixture.collector(log: log)
+        var draft = BugReportFixture.draft()
+        let first = try await collector.collect(draft), before = try contents(first)
+        collector.discard(first)
+
+        let start = Date()
+        draft.title = "KEEP-second-title"
+        let second = try await collector.collect(draft), after = try contents(second)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        XCTAssertEqual(before.filter { $0.key != "report.json" }, after.filter { $0.key != "report.json" })
+        XCTAssertTrue(String(decoding: try XCTUnwrap(after["report.json"]), as: UTF8.self).contains("KEEP-second-title"))
+        XCTAssertNotEqual(first.sha256, second.sha256)
+        collector.discard(second)
+
+        draft.includesTranscript = true
+        let third = try await collector.collect(draft)
+        XCTAssertEqual(Set(third.files.map(\.name)), Set(after.keys).union(["transcript.jsonl"]))
+        collector.discard(third)
+        draft.includesTranscript = false
+        let fourth = try await collector.collect(draft)
+        XCTAssertEqual(Set(fourth.files.map(\.name)), Set(after.keys))
+        XCTAssertEqual(log.reads.count, 1)
+    }
+
+    /// Typing cancels the collection under way. What it was waiting for goes on, for the next one.
+    func testACancelledCollectLeavesTheGatheringForTheNext() async throws {
+        let log = SlowLog()
+        let collector = fixture.collector(log: log)
+        let typed = Task { try await collector.collect(BugReportFixture.draft()) }
+        while log.reads.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        typed.cancel()
+        let bundle = try await collector.collect(BugReportFixture.draft())
+        XCTAssertGreaterThan(bundle.files.count, 5)
+        XCTAssertEqual(log.reads.count, 1)
+        let result = await typed.result
+        XCTAssertThrowsError(try result.get())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.reports.path).count, 1)
+    }
+
+    private struct SlowLog: BugReportLogReading {
+        let reads = BugReportFixture.Log.Counter()
+        func read() async -> (lines: [Data], notes: [String]) {
+            reads.add()
+            try? await Task.sleep(for: .milliseconds(300))
+            return ([], [])
+        }
+    }
+
+    /// What a person deletes or edits in the Finder is their last word on it, through every later change.
+    func testAFileThePersonRemovedStaysOutAndAnEditedOneStaysEdited() async throws {
+        let collector = fixture.collector()
+        var draft = BugReportFixture.draft(transcript: true)
+        let first = try await collector.collect(draft)
+        XCTAssertFalse(collector.wasChanged(first))
+        try FileManager.default.removeItem(at: first.directory.appendingPathComponent("intake-plan.md"))
+        try FileManager.default.removeItem(at: first.directory.appendingPathComponent("transcript.jsonl"))
+        try Data("{\"mine\":\"KEEP-edited \(BugReportFixture.poison.prefix(60))\"}".utf8).write(to: first.directory.appendingPathComponent("swarms.json"))
+        try Data("Finder's own".utf8).write(to: first.directory.appendingPathComponent(".DS_Store"))
+        XCTAssertTrue(collector.wasChanged(first))
+        collector.discard(first)
+
+        draft.title = "another"
+        let second = try await collector.collect(draft), files = try unzipped(second)
+        XCTAssertFalse(collector.wasChanged(second))
+        XCTAssertNil(files["intake-plan.md"])
+        XCTAssertNil(files["transcript.jsonl"])
+        XCTAssertNil(files[".DS_Store"])
+        XCTAssertFalse(files.values.joined().contains("KEEP-plan"))
+        XCTAssertTrue(files["swarms.json"]?.contains("KEEP-edited") == true)
+        XCTAssertFalse(files["swarms.json"]?.contains("KEEP-banner") == true)
+        let report = try object(files["report.json"])
+        XCTAssertTrue((report["leftOut"] as? [String])?.contains("intake-plan.md: the person removed it.") == true)
+        XCTAssertTrue((report["trimmed"] as? [String])?.contains("swarms.json: the person edited it.") == true)
+
+        // Deleted under the sheet and followed by typing, with no press of Send between.
+        try FileManager.default.removeItem(at: second.directory.appendingPathComponent("crashes.json"))
+        collector.discard(second)
+        let third = try await collector.collect(draft)
+        XCTAssertFalse(third.files.contains { $0.name == "crashes.json" })
+        for file in third.files { try FileManager.default.removeItem(at: third.directory.appendingPathComponent(file.name)) }
+        collector.discard(third)
+        do { _ = try await collector.collect(draft); XCTFail("an empty report") } catch {
+            XCTAssertEqual(error as? BugReportError, .refused("You removed every file, so there is nothing to send."))
+        }
+    }
+
+    func testTheFilesThatQuotePeopleAreMarked() async throws {
+        let bundle = try await fixture.collector().collect(BugReportFixture.draft(transcript: true))
+        XCTAssertEqual(Set(bundle.files.filter(\.quotesPeople).map(\.name)), ["intake.json", "intake-rounds.json", "intake-seats.json", "intake-plan.md", "transcript.jsonl"])
+        let plain = try await fixture.collector().collect(BugReportFixture.draft(intake: false))
+        XCTAssertFalse(plain.files.contains(where: \.quotesPeople))
+    }
+
+    // MARK: The log's limit
+
+    /// A program that writes a line and then hangs, as `log show` does over a large store.
+    private func slowTool() throws -> String {
+        let line = #"{"eventMessage":"KEEP-line","category":"c"}"#
+        try fixture.raw("slow-log", "#!/bin/sh\necho '\(line)'\nexec sleep 30\n")
+        let path = fixture.root.appendingPathComponent("slow-log").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        return path
+    }
+
+    func testTheLogIsReadForAtMostItsLimitAndTheReportSaysWhatIsMissing() async throws {
+        XCTAssertEqual(BugReportUnifiedLog().budget, 15)
+        let log = BugReportUnifiedLog(budget: 1, tool: try slowTool()), start = Date()
+        let bundle = try await fixture.collector(log: log).collect(BugReportFixture.draft())
+        XCTAssertLessThan(Date().timeIntervalSince(start), 6)
+        let files = try unzipped(bundle)
+        XCTAssertTrue(files["app-log.jsonl"]?.contains("KEEP-line") == true, "what was read by then is kept")
+        let trimmed = try XCTUnwrap(try object(files["report.json"])["trimmed"] as? [String])
+        XCTAssertTrue(trimmed.contains("app-log.jsonl: reading the log took longer than 1 seconds, so the part from 1 to 0 hours ago is incomplete."), "\(trimmed)")
+    }
+
+    func testClosingTheSheetStopsReadingTheLog() async throws {
+        let collector = fixture.collector(log: BugReportUnifiedLog(budget: 20, tool: try slowTool())), start = Date()
+        let collecting = Task { try await collector.collect(BugReportFixture.draft()) }
+        try await Task.sleep(for: .milliseconds(500))
+        collector.finish()
+        let result = await collecting.result
+        XCTAssertThrowsError(try result.get())
+        XCTAssertLessThan(Date().timeIntervalSince(start), 6)
     }
 }

@@ -16,6 +16,9 @@ struct BugReportRecord: Codable, Equatable, Identifiable, Sendable {
     var id: UUID
     /// The tab whose agent opened it; nil for a person's own shell.
     var opener: UUID?
+    /// Others that drafted about the same area while this one waited; nil among them is a shell
+    /// outside any tab. They were given this report's id, so its answer is theirs as well.
+    var joined: [UUID?] = []
     var kind: BugReportDraft.Kind
     var area: BugReportDraft.Area
     /// What the report is about, when the opener said so; else the opener's own tab.
@@ -26,9 +29,25 @@ struct BugReportRecord: Codable, Equatable, Identifiable, Sendable {
     var reference: String?
     var updated: Date
 
+    func isAsked(by asker: UUID?) -> Bool { opener == asker || joined.contains(asker) }
+
     var draft: BugReportDraft {
         BugReportDraft(id: id, kind: kind, area: area, title: text?.title ?? "", description: text?.description ?? "",
                        session: session, intake: intake)
+    }
+}
+
+extension BugReportRecord {
+    /// A value from a newer build must not cost the record, because with the record goes a "no".
+    /// A state this build does not know reads as that "no": it asks nothing and sends nothing.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func lenient<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? { (try? c.decodeIfPresent(type, forKey: key)) ?? nil }
+        self.init(id: try c.decode(UUID.self, forKey: .id), opener: lenient(UUID.self, .opener), joined: lenient([UUID?].self, .joined) ?? [],
+                  kind: lenient(BugReportDraft.Kind.self, .kind) ?? .bug, area: lenient(BugReportDraft.Area.self, .area) ?? .other,
+                  session: lenient(UUID.self, .session), intake: lenient(String.self, .intake), text: lenient(Text.self, .text),
+                  state: lenient(State.self, .state) ?? .declined, reference: lenient(String.self, .reference),
+                  updated: lenient(Date.self, .updated) ?? Date())
     }
 }
 
@@ -41,8 +60,14 @@ struct BugReportLedger {
 
     func load(now: Date = Date()) -> [BugReportRecord] {
         guard let url, let data = try? Data(contentsOf: url),
-              let records = try? JSONDecoder().decode([BugReportRecord].self, from: data) else { return [] }
-        return records.filter { now.timeIntervalSince($0.updated) < Self.keep }
+              let records = try? JSONDecoder().decode([Readable].self, from: data) else { return [] }
+        return records.compactMap(\.record).filter { now.timeIntervalSince($0.updated) < Self.keep }
+    }
+
+    /// One at a time, so a record nothing can be made of takes none of the others with it.
+    private struct Readable: Decodable {
+        var record: BugReportRecord?
+        init(from decoder: any Decoder) throws { record = try? BugReportRecord(from: decoder) }
     }
 
     func save(_ records: [BugReportRecord]) {

@@ -24,7 +24,7 @@ final class BugReportConsentTests: XCTestCase {
 
     private func desk() throws -> BugReportDesk {
         let desk = BugReportDesk(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
-        desk.connect(ledger: BugReportLedger(url: file), collector: collector, sender: sender)
+        desk.connect(ledger: BugReportLedger(url: file), collector: self.collector, sender: sender)
         return desk
     }
 
@@ -148,7 +148,7 @@ final class BugReportConsentTests: XCTestCase {
         let harness = FleetTestHarness()
         harness.service.scopeLevel = { .full }
         let desk = harness.store.bugReports
-        desk.connect(ledger: BugReportLedger(url: nil), collector: collector, sender: sender)
+        desk.connect(ledger: BugReportLedger(url: nil), collector: self.collector, sender: sender)
         let sheet = try await readySheet(desk)
         let report = try XCTUnwrap(desk.records.first)
 
@@ -157,21 +157,11 @@ final class BugReportConsentTests: XCTestCase {
         try await harness.service.startLocal(at: URL(fileURLWithPath: path))
         defer { harness.service.stop(); unlink(path) }
 
-        func frame(_ op: String) -> Data {
-            let id = report.id.uuidString
-            let fields: [String: Any] = [
-                "op": op, "id": id, "session": id, "project": id, "intake": id, "token": id, "threadID": id, "swarm": id,
-                "text": "send it", "title": "t", "call": "c", "task": "fd-1", "name": "n", "query": "q", "limit": 1, "path": "/x",
-                "projectPath": "/x", "conversationID": "c", "target": "t", "offset": 0, "anchor": "newest", "changes": false,
-                "enabled": true, "collapsed": true, "approve": true, "feedback": "f", "visualID": "v", "revision": 1, "part": "p",
-                "report": ["kind": "bug", "area": "other", "title": "t", "description": "d"],
-                "lock": ["op": "list", "paths": [String]()],
-            ]
-            return (try? JSONSerialization.data(withJSONObject: fields)) ?? Data()
-        }
-        let commands = FleetCommand.opNames.compactMap { try? JSONDecoder().decode(FleetCommand.self, from: frame($0)) }
-        let requests = FleetRequest.opNames.compactMap { try? JSONDecoder().decode(FleetRequest.self, from: frame($0)) }
-        XCTAssertGreaterThan(commands.count, 10)
+        // Every op there is, so one that could not be built here cannot be the one that sends.
+        let commands = try FleetCommand.opNames.map { try Self.decoded(FleetCommand.self, $0, report.id) }
+        let requests = try FleetRequest.opNames.map { try Self.decoded(FleetRequest.self, $0, report.id) }
+        XCTAssertEqual(commands.count, FleetCommand.opNames.count)
+        XCTAssertEqual(requests.count, FleetRequest.opNames.count)
         XCTAssertTrue(requests.contains(.bugReportStatus(id: report.id)))
 
         for isPhone in [false, true] {
@@ -205,21 +195,132 @@ final class BugReportConsentTests: XCTestCase {
         XCTAssertEqual(sheet.phase, .ready)
     }
 
-    /// The rule holds only while one type calls the sender and only the sheet's buttons call that.
-    func testOnlyTheSheetReachesTheSender() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
-        var naming = Set<String>(), pressing = Set<String>()
-        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        for case let url as URL in files where url.pathExtension == "swift" {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            if text.contains("sender.send(report.bundle") { naming.insert(url.lastPathComponent) }
-            if text.contains("model.send") || text.contains("model.tryAgain") || text.contains("sheet?.send")
-                || text.contains("sheet?.tryAgain") { pressing.insert(url.lastPathComponent) }
+    /// `op` with every field it needs, each found by asking the decoder what is missing, so that a
+    /// new op is covered the day it is added.
+    private static func decoded<T: Decodable>(_ type: T.Type, _ op: String, _ id: UUID) throws -> T {
+        var frame: [String: Any] = ["op": op, "id": id.uuidString, "text": "send it", "approve": true, "anchor": "latest", "path": "/x", "projectPath": "/x",
+                                    "report": ["kind": "bug", "area": "other", "title": "t", "description": "d"]]
+        // What a field may be, tried in turn.
+        let values: [Any] = [id.uuidString, 1, true, [Any](), [String: Any](), "list", "latest", "approve", "option", "2026-12-15T09:00:00.000Z"]
+        var tried: [String: Int] = [:]
+        func set(_ path: [String], _ value: Any, in object: [String: Any]) -> [String: Any] {
+            var object = object
+            if path.count == 1 { object[path[0]] = value } else if let head = path.first {
+                object[head] = set(Array(path.dropFirst()), value, in: object[head] as? [String: Any] ?? [:])
+            }
+            return object
         }
-        XCTAssertEqual(naming, ["BugReportSheetModel.swift"])
-        XCTAssertTrue(pressing.contains("BugReportSheet.swift"))
-        for name in pressing where name.hasPrefix("BugReport") { XCTAssertEqual(name, "BugReportSheet.swift") }
+        var last: (any Error)?
+        for _ in 0..<400 {
+            do { return try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: frame)) } catch let error as DecodingError {
+                last = error
+                let path: [any CodingKey] = switch error {
+                case .keyNotFound(let key, let context): context.codingPath + [key]
+                case .typeMismatch(_, let context), .valueNotFound(_, let context), .dataCorrupted(let context): context.codingPath
+                @unknown default: []
+                }
+                let names = path.map(\.stringValue), key = names.joined(separator: "."), next = tried[key, default: 0]
+                guard !names.isEmpty, next < values.count else { throw error }
+                tried[key] = next + 1
+                frame = set(names, values[next], in: frame)
+            }
+        }
+        throw try XCTUnwrap(last)
+    }
+
+    /// The rule holds only while one type calls the sender and only the sheet's buttons call that.
+    /// Each list is all the files there are, in the app, the CLI, the daemons and the phone.
+    func testOnlyTheSheetReachesTheSender() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        var code: [String: String] = [:]
+        for folder in ["Sources", "Packages"] {
+            let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
+            for case let url as URL in files where url.pathExtension == "swift" && !url.path.contains("/.build/") {
+                // The whole path, or two files of one name would be one file here.
+                code[String(url.path.dropFirst(root.path.count + 1))] = try String(contentsOf: url, encoding: .utf8)
+                    .replacingOccurrences(of: "(?m)^\\s*//.*$", with: "", options: .regularExpression)
+            }
+        }
+        XCTAssertGreaterThan(code.count, 500)
+        func files(_ pattern: String) -> Set<String> {
+            Set(code.filter { $0.value.range(of: pattern, options: .regularExpression) != nil }.keys.map { $0.replacingOccurrences(of: "Sources/FlightDeck/BugReport/", with: "") })
+        }
+        XCTAssertEqual(files(#"\bBugReportSending\b"#), ["BugReport.swift", "BugReportDesk.swift", "BugReportSender.swift", "BugReportSheetModel.swift", "BugReportWiring.swift"])
+        XCTAssertEqual(files(#"\bBugReportSender\b"#), ["BugReportSender.swift", "BugReportWiring.swift"])
+        XCTAssertEqual(files(#"\bBugReportWiring\b"#), ["BugReportWiring.swift", "Sources/FlightDeck/FlightDeckApp.swift"])
+        XCTAssertEqual(files(#"flightdeckapp\.dev/bug-report"#), ["BugReportSender.swift"])
+        // Who may hold a sheet's model, and what each does with it.
+        XCTAssertEqual(files(#"\bBugReportSheetModel\b"#), ["BugReportDesk.swift", "BugReportSheet.swift", "BugReportSheetModel.swift"])
+        XCTAssertEqual(files(#"\bsender\s*\.\s*send\b"#), ["BugReportSheetModel.swift"])
+        let press = #"\b(model|sheet|bugReports\.sheet)\??\s*\.\s*(send|tryAgain|submit)\b"#
+        XCTAssertEqual(files(press).filter { !$0.contains("/") || $0.contains("BugReport") }, ["BugReportSheet.swift"])
+        XCTAssertEqual(files(#"bugReports\.sheet\b"#), [])
+
+        func count(_ pattern: String, _ name: String) throws -> Int {
+            let text = try XCTUnwrap(code["Sources/FlightDeck/BugReport/\(name)"])
+            return try NSRegularExpression(pattern: pattern).numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+        }
+        XCTAssertEqual(try count(#"sender\.send\("#, "BugReportSheetModel.swift"), 1)
+        XCTAssertEqual(try count(#"(?<!func )\bsubmit\(\)"#, "BugReportSheetModel.swift"), 2, "from send() and tryAgain()")
+        XCTAssertEqual(try count(#"model\.send\(\)"#, "BugReportSheet.swift"), 1)
+        XCTAssertEqual(try count(#"model\.tryAgain\(\)"#, "BugReportSheet.swift"), 1)
+        XCTAssertEqual(try count(#"\bsend\(|tryAgain|submit"#, "BugReportDesk.swift"), 0)
+    }
+
+    // MARK: What is sent is what is shown
+
+    /// Someone deletes a file in the Finder and presses Send: the real collector, so a real folder.
+    func testAFileDeletedInTheFinderIsNeverSent() async throws {
+        let fixture = try BugReportFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        continueAfterFailure = false
+        var draft = BugReportFixture.draft()
+        draft.title = "A task is stuck"; draft.description = "It never starts."
+        let sheet = BugReportSheetModel(draft: draft, record: nil, conversation: nil,
+                                        collector: fixture.collector(), sender: sender, settle: .zero)
+        let isReady = await reached(15) { sheet.canSend }
+        XCTAssertTrue(isReady)
+        try FileManager.default.removeItem(at: try XCTUnwrap(sheet.directory).appendingPathComponent("intake-plan.md"))
+        sheet.send()
+        XCTAssertNotEqual(sheet.phase, .sending)
+        let again = await reached(15) { sheet.canSend }
+        XCTAssertTrue(again)
+        XCTAssertEqual(sender.sent, [])
+        XCTAssertFalse(sheet.files.contains { $0.name == "intake-plan.md" })
+        sheet.send()
+        let sent = await reached { self.sender.sent.count == 1 }
+        XCTAssertTrue(sent)
+        XCTAssertFalse(sender.sent[0].bundle.files.contains { $0.name == "intake-plan.md" })
+        sheet.putAway()
+    }
+
+    /// While it goes out the boxes are plain text: a disabled text box keeps the keys it has.
+    func testNoTextBoxIsLeftWhileItIsBeingSent() async throws {
+        func boxes(_ view: NSView) -> Int {
+            ((view as? NSTextView)?.isEditable == true || (view as? NSTextField)?.isEditable == true ? 1 : 0) + view.subviews.reduce(0) { $0 + boxes($1) }
+        }
+        func shown(_ model: BugReportSheetModel) -> Int {
+            let host = NSHostingView(rootView: BugReportSheet(model: model))
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            return boxes(host)
+        }
+        let desk = try desk()
+        let sheet = try await readySheet(desk)
+        XCTAssertEqual(shown(sheet), 3)
+        sender.isGated = true
+        sheet.send()
+        XCTAssertEqual(sheet.phase, .sending)
+        XCTAssertEqual(shown(sheet), 0)
+        sheet.cancelSending()
+        let stopped = await reached { sheet.phase == .ready }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(shown(sheet), 3)
     }
 
     // MARK: The words
@@ -233,6 +334,7 @@ final class BugReportConsentTests: XCTestCase {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         XCTAssertTrue(skill.contains("Flight Deck is asking in the sidebar whether to send it."))
         XCTAssertTrue(skill.contains("Never say a report was sent, or will be."))
+        XCTAssertTrue(skill.contains("Only when `open` printed an id."))
         // The skill format allows no more.
         let description = try XCTUnwrap(skill.components(separatedBy: "description: ").dropFirst().first?.components(separatedBy: " --- ").first)
         XCTAssertLessThanOrEqual(description.count, 1024)

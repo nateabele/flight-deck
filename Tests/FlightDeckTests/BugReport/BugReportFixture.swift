@@ -11,6 +11,7 @@ struct BugReportFixture {
     static let otherSwarm = UUID(uuidString: "44444444-4444-4444-8444-444444444444")!
     static let tab = UUID(uuidString: "55555555-5555-4555-8555-555555555555")!
     static let otherTab = UUID(uuidString: "66666666-6666-4666-8666-666666666666")!
+    static let accountID = UUID(uuidString: "77777777-7777-4777-8777-777777777777")!
     static let subject = "/Users/quillon/Clients/Zephyrine/app"
     static let other = "/Users/quillon/Clients/Ostrander/ostrander-portal"
     static let now = Date(timeIntervalSince1970: 1_797_350_000)
@@ -31,12 +32,13 @@ struct BugReportFixture {
         "machine": "Quillons-Laptop", "host": "bigbox", "tailnet": "devbox.tail9876.ts.net",
         "login": "quillon", "name": "Quillon Vantresca",
         "project": "/Users/quillon/Clients/Ostrander/ostrander-portal/src/CANARYfile.ts",
+        "account": "Vandelay Group",
         "document": "/Users/quillon/Documents/CANARY Papers/plan.md",
     ]
     /// What to grep for: the private part of each thing above, and words that live only where the
     /// report has no business looking.
     static let canaries = ["CANARY", "10.98.76.54", "2001:db8", "Quillon", "quillon", "Vantresca", "bigbox", "tail9876",
-                           "Ostrander", "ostrander", "ostr-", "/Users/", "corp.example", "ELSEWHERE"]
+                           "Ostrander", "ostrander", "ostr-", "/Users/", "corp.example", "ELSEWHERE", "Vandelay", accountID.uuidString]
     static let pem = "-----BEGIN RSA PRIVATE KEY-----\nCANARYpem\n-----END RSA PRIVATE KEY-----"
     static var poison: String { privateThings.sorted { $0.key < $1.key }.map(\.value).joined(separator: " ; ") + " ; " + pem + " ; " }
 
@@ -70,7 +72,7 @@ struct BugReportFixture {
              "banner": "KEEP-banner \(p)", "claimFailures": [task: ["reason": "KEEP-claim \(p)", "wait": 60, "until": iso]],
              "agents": [["agentName": "BlueLake", "session": (id == Self.swarm ? Self.tab : Self.otherTab).uuidString, "task": task, "state": "working", "stateSince": iso,
                          "turnSeen": false, "block": elsewhere("block"), "owedNotice": elsewhere("notice"),
-                         "lease": ["id": UUID().uuidString, "pool": "pool-1", "account": ["id": UUID().uuidString, "harness": "claude", "label": "Work \(p)"]]]]]
+                         "lease": ["id": UUID().uuidString, "pool": "pool-1", "account": ["id": Self.accountID.uuidString, "harness": "claude", "label": "Vandelay Group"]]]]]
         }
         try write("state/swarms.json", ["v": 2, "swarms": [swarm(Self.swarm, Self.subject, Self.intake, "zeph-1aa"),
                                                            swarm(Self.otherSwarm, Self.other, Self.otherIntake, "ostr-2bb")]])
@@ -119,7 +121,7 @@ struct BugReportFixture {
             try raw("\(seat)/stderr", "\(word)-stderr \(p)")
             try lines("\(seat)/stdout", [["type": "assistant", "message": "CANARY source code"],
                                          ["type": "result", "subtype": "error_during_execution", "is_error": true, "result": "\(word)-result \(p)"]])
-            try write("\(base)/accounts.json", ["agents": ["claude": ["accountID": UUID().uuidString, "home": "/Users/quillon/.claude-CANARY", "label": "Work"]]])
+            try write("\(base)/accounts.json", ["agents": ["claude": ["accountID": Self.accountID.uuidString, "home": "/Users/quillon/.claude-CANARY", "label": "Vandelay Group"]]])
             let done = "\(base)/runs/draft-0-drafter-1"
             try write("\(done)/run.json", ["exitCode": 0])
             try lines("\(done)/stdout", [["type": "result", "is_error": false, "result": "CANARY the finished work"]])
@@ -158,7 +160,15 @@ struct BugReportFixture {
 
     struct Log: BugReportLogReading {
         var count = 3
+        var reads = Counter()
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _count = 0
+            var count: Int { lock.withLock { _count } }
+            func add() { lock.withLock { _count += 1 } }
+        }
         func read() async -> (lines: [Data], notes: [String]) {
+            reads.add()
             let lines = (0..<count).map { n in
                 try! JSONSerialization.data(withJSONObject: [
                     "timestamp": "2026-12-15 09:00:00.\(100000 + n)-0600", "category": n == 1 ? "locks" : "swarm", "messageType": "Error",
@@ -173,13 +183,15 @@ struct BugReportFixture {
     @MainActor func collector(log: any BugReportLogReading = Log(), sizeLimit: Int = 20_000_000, transcript: URL? = nil) -> BugReportCollector {
         var identity = BugReportRedactorTests.identity
         identity.hosts = [:]; identity.projects = [] // the collector finds these itself
-        let live = try! JSONSerialization.data(withJSONObject: ["tabs": [["id": Self.tab.uuidString, "project": Self.other, "account": "Work \(Self.poison)"]]])
+        let live = try! JSONSerialization.data(withJSONObject: ["tabs": [["id": Self.tab.uuidString, "project": Self.other, "account": Self.accountID.uuidString]],
+                                                                             "accounts": [["id": Self.accountID.uuidString, "agent": "claude"]]])
         let transcript = transcript ?? self.transcript
         return BugReportCollector(
             places: .init(state: state, reports: reports, crashes: [crashes]), log: log, identity: identity, sizeLimit: sizeLimit,
             now: { Self.now }, snapshot: { draft in
                 BugReportSnapshot(live: live, projects: [Self.other, Self.subject], subjectProject: Self.subject,
                                   transcript: draft.session == nil ? nil : transcript, hostNames: ["bigbox"],
+                                  accounts: [.init(id: Self.accountID.uuidString, label: "account-1", names: ["Vandelay Group"])],
                                   tabs: [.init(id: Self.tab, transcript: transcript.path)])
             })
     }

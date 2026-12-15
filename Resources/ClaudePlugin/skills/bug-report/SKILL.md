@@ -38,13 +38,16 @@ Do not open one for:
 
 ## At most once
 
-- One draft per problem. A second draft from this tab for the same area is the same report.
+- One draft per problem. While a draft waits, a second one about the same area is the same report.
 - `declined` means the user said no. Do not open another in this session, and do not bring it up.
+- `already_reported` means a report about that area was sent today. Do not open another for it; a new
+  fault there can wait until tomorrow.
+- `too_many_waiting` means three drafts wait for the user already. Do not mention yours.
 - `reports_off` means the user turned drafts off. Do not mention reports at all.
 
 ## Write the draft
 
-Write the description to a file. Plain words, in this order, at most 5000 characters:
+Plain words, in this order, at most 5000 characters:
 
 1. What the user was trying to do.
 2. What happened. Quote the exact commands and the exact error text.
@@ -57,7 +60,10 @@ is about. Cut them out of error text too. Say only what you saw; mark a guess as
 
 ```
 flightdeck bug-report open --kind bug --area tabs \
-  --title "A closed tab came back after a relaunch" --description-file /tmp/report.md
+  --title "A closed tab came back after a relaunch" --description-file - <<'EOF'
+The user closed the tab "api" and quit Flight Deck. After the relaunch the tab was open again.
+Expected: it stays closed.
+EOF
 ```
 
 - `--area` is the part of Flight Deck: `planning` (intakes, rounds, plans, reviews), `tasks` (tasks
@@ -66,12 +72,14 @@ flightdeck bug-report open --kind bug --area tabs \
 - `--intake <I>` names the intake. Give it when there is one.
 - `--session <S>` names the tab it is about, when that is not yours.
 
-It prints the draft's id and returns at once. A quiet notice appears in the sidebar.
+It prints the draft's id, says on stderr that Flight Deck is asking, and returns at once. A quiet
+notice appears in the sidebar, with your text and the name of your tab. A refusal prints its reason
+and no id: then nothing waits for the user, and you say nothing about a report.
 
 ## Tell the user, in one statement
 
-Flight Deck asks the user itself, so you do not. Say once, as a fact, beside your answer to what they
-asked, that it is asking:
+Only when `open` printed an id. Flight Deck asks the user itself, so you do not. Say once, as a fact,
+beside your answer to what they asked, that it is asking:
 
 > I drafted a report about this, and Flight Deck is asking in the sidebar whether to send it.
 
@@ -83,6 +91,6 @@ prints `sent`.
 
 ## Later
 
-`flightdeck bug-report status <id>` prints `drafted` (not answered yet), `sent FD-ABC123` or
+`flightdeck bug-report status <id>` prints `drafted` (not answered yet), `sent FD-K7M2XQ4R` or
 `declined`. Run it when the user wants the reference, never in a loop. The answer does not come
 to you by itself.

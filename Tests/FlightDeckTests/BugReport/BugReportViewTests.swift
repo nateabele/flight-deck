@@ -24,6 +24,9 @@ final class BugReportViewTests: XCTestCase {
             BugReportFile(name: "tabs.json", bytes: 4_100, why: "Which tabs are open and their state, without their text."),
         ]
         return BugReportSheetModel(draft: draft, record: agent ? UUID() : nil, conversation: agent ? "api" : nil,
+                                   writer: agent ? "the agent in “api”" : nil,
+                                   about: agent ? "About: tab “api”, planning request “Move billing to the new provider”" : nil,
+                                   offer: agent ? nil : .init(title: "A closed tab came back", writer: "the agent in “api”", open: {}),
                                    collector: collector, sender: sender, settle: .zero)
     }
 
@@ -37,6 +40,12 @@ final class BugReportViewTests: XCTestCase {
         transcript.draft.includesTranscript = true
         _ = await reached { transcript.phase == .ready }
         states.append(("ready-conversation", transcript))
+
+        collector.mask = { $0.replacingOccurrences(of: "“api”", with: "project-2") }
+        let masked = model()
+        _ = await reached { masked.phase == .ready }
+        states.append(("ready-masked", masked))
+        collector.mask = { $0 }
 
         let help = model(agent: false)
         _ = await reached { help.phase == .ready }
@@ -67,7 +76,7 @@ final class BugReportViewTests: XCTestCase {
     }
 
     private func notice(_ kind: BugReportDraft.Kind, count: Int) -> BugReportNotice {
-        BugReportNotice(kind: kind, title: "A closed tab came back after a relaunch", count: count,
+        BugReportNotice(kind: kind, title: "A closed tab came back after a relaunch", writer: "the agent in “api”", count: count,
                         onReview: {}, onDecline: {}, onNever: {})
     }
 
@@ -81,13 +90,34 @@ final class BugReportViewTests: XCTestCase {
         XCTAssertGreaterThan(host.fittingSize.height, 60)
         // The sidebar's least width is 200, less the slot's 8 on each side. Both answers in full.
         let answers = NSHostingView(rootView: HStack(spacing: 8) {
-            Button("Send…") {}
+            Button(BugReportNotice.review) {}
             Button("Don't send") {}
             Image(systemName: "ellipsis.circle")
         }.controlSize(.small))
         XCTAssertLessThanOrEqual(answers.fittingSize.width + 16, 200 - 16)
         collector.release()
         sender.release()
+    }
+
+    /// The notice's button sends nothing, so it does not say "send", to the eye or to VoiceOver.
+    func testTheNoticesButtonSaysReview() throws {
+        XCTAssertEqual(BugReportNotice.review, "Review…")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../Sources/FlightDeck/BugReport/BugReportNotice.swift").standardizedFileURL, encoding: .utf8)
+        XCTAssertTrue(source.contains(".accessibilityLabel(\"Review the report\")"))
+    }
+
+    /// The box hides its scroll bar, so text below the fold is announced.
+    func testTheSheetSaysWhenTheDescriptionContinues() {
+        XCTAssertFalse(BugReportSheet.continues("I closed the tab.\n\nIt came back."))
+        XCTAssertTrue(BugReportSheet.continues(Array(repeating: "line", count: 9).joined(separator: "\n")))
+        XCTAssertTrue(BugReportSheet.continues(String(repeating: "a longer sentence ", count: 60)))
+    }
+
+    /// It says where everything goes, the email included, which is not deleted with the files.
+    func testWhereItGoesIsTheWholeTruth() {
+        XCTAssertEqual(BugReportSheet.destination, "The files go to a private store and are deleted after 90 days. Your words and email address are also emailed to Flight Deck's developer.")
+        XCTAssertTrue(BugReportSheet.afterword(.init(reference: "FD-K7M2XQ4R", expires: nil)).hasSuffix("Its files are deleted after 90 days."))
     }
 
     func testRenderTheStates() async throws {

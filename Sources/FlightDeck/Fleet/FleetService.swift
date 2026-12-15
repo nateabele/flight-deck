@@ -822,9 +822,10 @@ final class FleetService: ObservableObject {
         return .session(owner)
     }
 
-    /// The tab that asks about a bug report, nil for a person's own shell.
+    /// The tab that asks about a bug report, nil for a caller with none. As careful as `lockCaller`:
+    /// the notice says which tab's agent wrote the draft, and that tab bears the "no".
     private func bugReportOpener(_ client: FleetAttachment) -> UUID? {
-        guard case .session(let tab) = controlCaller(client) else { return nil }
+        guard case .session(let tab) = lockCaller(client) else { return nil }
         return tab
     }
 
@@ -1013,7 +1014,10 @@ final class FleetService: ObservableObject {
     ) {
         // The same guard `handleCommand` opens with, for the same reason.
         if client.isLocal {
-            let caller = if case .lock = request { lockCaller(client) } else { controlCaller(client) }
+            let caller = switch request {
+            case .lock, .bugReportOpen, .bugReportStatus: lockCaller(client)
+            default: controlCaller(client)
+            }
             guard ControlScope.permits(request, level: scopeLevel(), caller: caller) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }

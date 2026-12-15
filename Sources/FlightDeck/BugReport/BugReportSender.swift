@@ -10,13 +10,31 @@ struct BugReportSender: BugReportSending {
     static let maxRequestBytes = 25_000_000, maxMetaBytes = 64 * 1024
     static let maxTitle = 200, maxDescription = 5000, maxContact = 200
     static let attempts = 3
+    /// One press is over in this time whatever the network does, sleep included: a report that
+    /// left half an hour after the press would be one nobody was looking at any more.
+    static let limit: TimeInterval = 180
 
     /// Overridden only by tests, which talk to a stub on this Mac.
     var endpoint = Self.endpoint
-    var redactor = BugReportRedactor(.thisMac())
+    var limit = Self.limit
     var pause: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     func send(_ bundle: BugReportBundle, for draft: BugReportDraft) async throws -> BugReportReceipt {
+        let receipt = try await withThrowingTaskGroup(of: BugReportReceipt.self) { group in
+            group.addTask { try await upload(bundle, for: draft) }
+            group.addTask { [limit] in
+                try await Task.sleep(for: .seconds(limit))
+                throw BugReportError.refused("The report server did not answer in time, so Flight Deck stopped. The report may already have arrived.")
+            }
+            // Cancels the other one, and waits for it: no upload outlives this call.
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+        BugReportFolder.remove(bundle)
+        return receipt
+    }
+
+    private func upload(_ bundle: BugReportBundle, for draft: BugReportDraft) async throws -> BugReportReceipt {
         // Read once, checked, and those same bytes uploaded: the person agreed to the files they
         // were shown, and a check against the disk followed by a second read could send others.
         guard let zip = await Task.detached(operation: { try? Data(contentsOf: bundle.zip) }).value else { throw BugReportError.nothingToCollect }
@@ -49,10 +67,9 @@ struct BugReportSender: BugReportSending {
                 let (data, response) = try await session.upload(for: request, from: body)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 200 || status == 201 {
-                    let receipt = try Self.receipt(data)
-                    BugReportFolder.remove(bundle)
-                    return receipt
+                    return try Self.receipt(data)
                 }
+                guard status != 409 else { throw BugReportError.idUnusable }
                 failure = .refused(Self.message(data) ?? "The report server answered with an error (\(status)). Try again later.")
                 guard (500...599).contains(status) else { throw failure }
             } catch let error as URLError {
@@ -86,14 +103,16 @@ struct BugReportSender: BugReportSending {
         }
     }
 
-    /// The contact is the one field not redacted: the person gave it to be written to.
+    /// The words are the bundle's, as the sheet showed them, never the draft's. The contact is the
+    /// one field taken as typed: the person gave it to be written to.
     ///
     /// Their words are sent whole or not at all. Too long, and this refuses and says which to
     /// shorten; a quiet cut would lose the end of a report, which is where people say what happened.
     private func meta(_ bundle: BugReportBundle, _ draft: BugReportDraft) throws -> Data {
         let app = BugReportApp.current
         let contact = draft.contact?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = redactor.text(draft.title), description = redactor.text(draft.description)
+        let title = bundle.title, description = bundle.description
+        guard !title.allSatisfy(\.isWhitespace) else { throw BugReportError.refused("The report has no title. Collect it again.") }
         // Counted as a person counts, which is how the server counts too.
         for (what, text, limit) in [("title", title, Self.maxTitle), ("description", description, Self.maxDescription), ("contact", contact ?? "", Self.maxContact)]
         where text.count > limit {
@@ -119,10 +138,10 @@ struct BugReportSender: BugReportSending {
         }
     }
 
-    /// A version as the server takes it: digits, letters, dots and dashes, and never empty.
-    private static func plain(_ version: String) -> String {
-        let kept = version.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
-        return kept.first?.isNumber == true ? kept : "0"
+    /// A version as the server takes it: one word of at most 32 characters, and never empty.
+    static func plain(_ version: String) -> String {
+        let kept = version.filter { $0.isASCII && ($0.isLetter || $0.isNumber || ".+_-".contains($0)) }
+        return kept.first?.isNumber == true ? String(kept.prefix(32)) : "0"
     }
 
     private static func body(meta: Data, zip: Data, boundary: String) -> Data {
