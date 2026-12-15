@@ -33,8 +33,8 @@ public struct WireLandingRequest: Codable, Equatable, Sendable {
     public var tasks: [String]?
     public var title: String?
     public var text: String?
-    /// With an Integrator's answer: the question it answers, by the start of the commit that question is
-    /// about. A late answer to one merge could otherwise put another on main. nil from a person, who
+    /// With an Integrator's answer: the question it answers, as `LandingRun.question` names it. A late
+    /// answer to one merge could otherwise put another on main. Only a person may leave it out, and then
     /// means the question that is open.
     public var about: String?
 

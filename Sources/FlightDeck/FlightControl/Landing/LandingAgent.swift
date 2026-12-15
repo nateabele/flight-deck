@@ -9,6 +9,10 @@ import OSLog
 final class LandingAgent: LandingHelper {
     static let nudgeAfter: TimeInterval = 15 * 60
     static let giveUpAfter: TimeInterval = 30 * 60
+    /// The longest a question stays open, its agent at work or not.
+    static let longest: TimeInterval = 2 * 60 * 60
+    /// Tabs opened in an hour without one that took a question. Retry would otherwise add one each time.
+    static let mostOpened = 3
     /// Bytes read from the end of a log. The prompt shows far fewer.
     private nonisolated static let tailBytes = 16_384
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "landing")
@@ -17,6 +21,8 @@ final class LandingAgent: LandingHelper {
     struct Launch: Equatable {
         var agent: AgentID
         var overrides: LaunchOverrides
+        /// Folders outside its own that it must be able to read without asking you. For Claude only.
+        var readable: [String] = []
         static let claude = Launch(agent: .claude, overrides: LaunchOverrides(model: nil, knobs: [:]))
     }
 
@@ -28,12 +34,19 @@ final class LandingAgent: LandingHelper {
         /// Whether the tab is there, its agent running or not, and still runs in the landing worktree. A tab
         /// restored while that folder was gone runs in the main checkout, and must not settle a merge there.
         var exists: (UUID) -> Bool
-        /// nil while no agent runs in the tab.
+        /// Whether the tab's agent is known to have ended. False when that cannot be told.
+        var ended: (UUID) -> Bool
+        /// nil while no agent is known to run in the tab, so also for a moment after the app starts.
         var status: (UUID) -> SessionStatus?
         /// Closes a tab so that its conversation can be reopened.
         var close: (UUID) -> Void
         /// What the project's rules say for the kind `integrate`; nil when none matches.
         var route: (String) -> ModelRef?
+        /// Whether Codex runs with full access in a project. Any other sandbox keeps the git folder read-only,
+        /// and `git add` writes there.
+        var codexHasFullAccess: (String) -> Bool
+        /// The folders that a project's questions name outside its landing worktree: the one with the logs.
+        var readable: (String) -> [String]
         /// The landing as it is now; nil when there is none.
         var run: (UUID) -> LandingRun?
         /// The work on each side that touched these files.
@@ -48,7 +61,7 @@ final class LandingAgent: LandingHelper {
         var reason: String
     }
 
-    private struct Question: Codable, Equatable {
+    fileprivate struct Question: Codable, Equatable {
         var run: UUID
         /// `LandingRun.question`.
         var about: String
@@ -57,13 +70,13 @@ final class LandingAgent: LandingHelper {
         /// What it said after `BLOCKED:`.
         var blocked: String?
     }
-    private struct Tab: Codable, Equatable {
+    fileprivate struct Tab: Codable, Equatable {
         var session: UUID
         var question: Question?
         /// The project's last branch has landed, so the tab closes as soon as its agent is idle.
         var retiring = false
     }
-    private struct File: Codable { var v = 1; var projects: [String: Tab] }
+    fileprivate struct File: Codable { var v = 1; var projects: [String: Tab] }
 
     private let url: URL
     private let inputs: Inputs
@@ -75,6 +88,11 @@ final class LandingAgent: LandingHelper {
     /// Project → the last question on its way, so that two never open two tabs.
     private var asking: [String: Task<Bool, Never>] = [:]
     private var refusals: [String: String] = [:]
+    /// Projects whose tab is being opened or is getting a question. Until it has that, nothing it says is an
+    /// answer, and it is neither reported nor closed.
+    private var delivering: Set<String> = []
+    /// Project → when tabs were opened since one last took a question.
+    private var opened: [String: [Date]] = [:]
 
     /// `root` is the folder `swarms.json` is in.
     init(root: URL, inputs: Inputs, now: @escaping () -> Date = Date.init) {
@@ -111,26 +129,32 @@ final class LandingAgent: LandingHelper {
         let project = run.project
         refusals[project] = nil
         guard let about = run.question else { return refuse(project, "there was nothing to ask the Integrator") }
-        if let tab = tabs[project], let open = tab.question, open.run == run.id, open.about == about, inputs.exists(tab.session) { return true }
+        if let tab = tabs[project], let open = tab.question, open.run == run.id, open.about == about, isUsable(tab.session) { return true }
+        delivering.insert(project)
+        defer { delivering.remove(project) }
+        tabs[project]?.question = nil
         let prompt = await text(ask, run)
         // Twice at most: a tab whose agent has ended takes no prompt, and gets no second chance.
         while true {
-            let known = tabs[project].flatMap { inputs.exists($0.session) ? $0.session : nil }
+            // Looked at again after every wait: the landing can be halted or go on without an answer.
+            guard isWanted(run, about) else { return refuse(project, Self.over) }
+            let known = tabs[project].flatMap { isUsable($0.session) ? $0.session : nil }
             let session: UUID
-            if let known { session = known } else if let new = await openTab(project) { session = new } else {
-                return refuse(project, "Flight Deck could not open a tab for the Integrator")
-            }
+            if let known { session = known } else if let new = await openTab(project) { session = new } else { return false }
+            guard isWanted(run, about) else { return refuse(project, Self.over) }
             // Return would answer that screen, and its first choice is to leave.
             if asksForTrust(session) { return refuse(project, Self.trust) }
-            // In memory before it is typed, for an answer that comes at once. On disk only after: a
-            // restart in between must ask again.
-            tabs[project] = Tab(session: session, question: Question(run: run.id, about: about, askedAt: now()))
-            quiet[project] = now()
             if await inputs.deliver(session, prompt) {
+                opened[project] = nil
+                guard isWanted(run, about) else {
+                    _ = await inputs.deliver(session, LandingPrompt.over(run))
+                    return refuse(project, Self.over)
+                }
+                tabs[project] = Tab(session: session, question: Question(run: run.id, about: about, askedAt: now()))
+                quiet[project] = now()
                 save()
                 return true
             }
-            tabs[project]?.question = nil
             if asksForTrust(session) { return refuse(project, Self.trust) }
             guard known != nil, inputs.status(session) == nil else {
                 return refuse(project, "the Integrator's tab did not take the question")
@@ -139,6 +163,11 @@ final class LandingAgent: LandingHelper {
         }
     }
 
+    private func isUsable(_ session: UUID) -> Bool { inputs.exists(session) && !inputs.ended(session) }
+
+    private func isWanted(_ run: LandingRun, _ about: String) -> Bool { inputs.run(run.id)?.question == about }
+
+    private static let over = "the question was over before the Integrator had it"
     private static let trust = "the Integrator's tab asks whether you trust its folder. Answer it there, then retry"
 
     private func refuse(_ project: String, _ why: String) -> Bool {
@@ -146,11 +175,27 @@ final class LandingAgent: LandingHelper {
         return false
     }
 
+    /// nil, with the reason in `refusals`, when there is no tab to use.
     private func openTab(_ project: String) async -> UUID? {
+        let recent = (opened[project] ?? []).filter { now().timeIntervalSince($0) < 60 * 60 }
+        guard recent.count < Self.mostOpened else {
+            _ = refuse(project, "\(recent.count) tabs for the Integrator took no question in the last hour. See why its agent does not start, then retry later")
+            return nil
+        }
         var launch = inputs.route(project).map { Launch(agent: $0.agent, overrides: LaunchOverrides(model: $0.model, knobs: $0.knobs)) } ?? .claude
-        // Nobody would hear its `BLOCKED:`, which is how the Integrator says that it cannot tell.
-        if !AgentOutputScan.reads(launch.agent) { launch = .claude }
-        guard let session = await inputs.open(project, launch, LaneNames.landing(checkout: project)), inputs.exists(session) else { return nil }
+        // Nobody would hear agy's `BLOCKED:`, which is how the Integrator says that it cannot tell.
+        if !AgentOutputScan.reads(launch.agent) || (launch.agent == .codex && !inputs.codexHasFullAccess(project)) { launch = .claude }
+        if launch.agent == .claude { launch.readable = inputs.readable(project) }
+        guard let session = await inputs.open(project, launch, LaneNames.landing(checkout: project)) else {
+            _ = refuse(project, "Flight Deck could not open a tab for the Integrator")
+            return nil
+        }
+        opened[project] = recent + [now()]
+        guard inputs.exists(session) else {
+            inputs.close(session)
+            _ = refuse(project, "the Integrator's tab did not open in the landing folder")
+            return nil
+        }
         tabs[project] = Tab(session: session)
         save()
         return session
@@ -207,7 +252,7 @@ final class LandingAgent: LandingHelper {
     func pass() -> [Stopped] {
         let before = tabs
         var stopped: [Stopped] = []
-        for (project, tab) in before {
+        for (project, tab) in before where !delivering.contains(project) {
             let open = openQuestion(tab)
             // Answered, or over in another way.
             if open == nil { tabs[project]?.question = nil }
@@ -218,6 +263,8 @@ final class LandingAgent: LandingHelper {
             }
             guard let open else {
                 if tab.retiring { closeIfIdle(project) }
+                // Nothing is left to close: what remains is a shell, with the end of the conversation above it.
+                if tab.retiring, inputs.ended(tab.session) { tabs[project] = nil }
                 continue
             }
             if let reason = reason(project, tab.session, open.question) {
@@ -225,11 +272,20 @@ final class LandingAgent: LandingHelper {
                 tabs[project]?.question = nil
             } else if !open.question.nudged, isQuiet(project, for: Self.nudgeAfter), inputs.status(tab.session)?.activity == .idle {
                 tabs[project]?.question?.nudged = true
-                Task { _ = await inputs.deliver(tab.session, LandingPrompt.nudge(open.run)) }
+                remind(project, open.question)
             }
         }
         if tabs != before { save() }
         return stopped
+    }
+
+    private func remind(_ project: String, _ question: Question) {
+        Task {
+            // It can have answered since.
+            guard !delivering.contains(project), let tab = tabs[project], let open = openQuestion(tab), open.question.run == question.run,
+                  open.question.about == question.about, inputs.status(tab.session)?.activity == .idle else { return }
+            _ = await inputs.deliver(tab.session, LandingPrompt.nudge(open.run))
+        }
     }
 
     /// The tab's question with its landing, if that landing still waits for the answer.
@@ -240,12 +296,15 @@ final class LandingAgent: LandingHelper {
 
     /// Why no answer will come, or nil while one still can.
     private func reason(_ project: String, _ session: UUID, _ question: Question) -> String? {
-        let status = inputs.status(session)
+        let status = inputs.status(session), blocked = question.blocked.map { "the Integrator cannot settle it: \($0)" }
+        // Before anything else: an agent can work for ever on what it cannot do.
+        if now().timeIntervalSince(question.askedAt) >= Self.longest { return blocked ?? "the Integrator gave no answer for 2 hours" }
+        if inputs.ended(session) { return blocked ?? "the Integrator's agent ended before it answered" }
         if status?.activity == .busy {
             quiet[project] = now()
             return nil
         }
-        if let blocked = question.blocked { return "the Integrator cannot settle it: \(blocked)" }
+        if let blocked { return blocked }
         if asksForTrust(session) { return Self.trust }
         guard isQuiet(project, for: Self.giveUpAfter) else { return nil }
         return status?.activity == .waiting ? "the Integrator's tab has waited 30 minutes for you" : "the Integrator gave no answer for 30 minutes"
@@ -273,7 +332,7 @@ final class LandingAgent: LandingHelper {
     }
 
     private func closeIfIdle(_ project: String) {
-        guard let tab = tabs[project], openQuestion(tab) == nil, inputs.status(tab.session)?.activity == .idle else { return }
+        guard !delivering.contains(project), let tab = tabs[project], openQuestion(tab) == nil, inputs.status(tab.session)?.activity == .idle else { return }
         tabs[project] = nil
         inputs.close(tab.session)
     }
@@ -285,5 +344,43 @@ final class LandingAgent: LandingHelper {
         } catch {
             Self.logger.error("could not save agents.json: \(String(describing: error), privacy: .public)")
         }
+    }
+}
+
+// A field that is missing must not lose the tab, nor one bad entry the others: the next question would open
+// a second tab for that project.
+extension LandingAgent.Question {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let run = try c.decodeIfPresent(UUID.self, forKey: .run), let about = try c.decodeIfPresent(String.self, forKey: .about) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "a question about nothing"))
+        }
+        self.init(run: run, about: about, askedAt: try c.decodeIfPresent(Date.self, forKey: .askedAt) ?? Date(),
+                  nudged: try c.decodeIfPresent(Bool.self, forKey: .nudged) ?? false,
+                  blocked: try c.decodeIfPresent(String.self, forKey: .blocked))
+    }
+}
+
+extension LandingAgent.Tab {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let session = try c.decodeIfPresent(UUID.self, forKey: .session) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "no session"))
+        }
+        // A question that cannot be read is asked again.
+        self.init(session: session, question: (try? c.decodeIfPresent(LandingAgent.Question.self, forKey: .question)) ?? nil,
+                  retiring: try c.decodeIfPresent(Bool.self, forKey: .retiring) ?? false)
+    }
+}
+
+extension LandingAgent.File {
+    private struct Entry: Decodable {
+        let tab: LandingAgent.Tab?
+        init(from decoder: Decoder) throws { tab = try? LandingAgent.Tab(from: decoder) }
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(v: try c.decodeIfPresent(Int.self, forKey: .v) ?? 1,
+                  projects: (try c.decodeIfPresent([String: Entry].self, forKey: .projects) ?? [:]).compactMapValues(\.tab))
     }
 }

@@ -245,6 +245,8 @@ final class LandingCLITests: XCTestCase {
         }
         XCTAssertTrue(page.contains("git add"))
         XCTAssertFalse(page.contains("is committed"))
+        let flat = page.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for part in ["only a person may leave it out", "all the other tests ran", "BLOCKED:"] { XCTAssertTrue(flat.contains(part), "\(part) in: \(page)") }
     }
 
     // MARK: what is printed, per stage
