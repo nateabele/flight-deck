@@ -9,13 +9,20 @@ carried forward on trust.
 
 - **A server that is already running never gets the guide skills.** They are put in `skills.paths` only
   when the server is spawned with a guided tab on the account. If the first guided project comes later,
-  or the server was adopted from before, its session is told to run `guide-start` but OpenCode does not
-  list it. The fix today is to close the account's last OpenCode tab, which stops the server, and open
-  one again. Probed on opencode 1.18.34: no request adds a skills path to a running server.
-  `PATCH /config` answers 200, writes a `config.json` into the project folder and changes no skill list.
+  or the server was adopted from before, OpenCode does not list them, so the session's orientation names
+  each skill's file to read instead. The files are outside the project, so OpenCode asks the person for
+  `external_directory` permission at the first read (probed on 1.18.34, default permissions). Closing
+  the account's last OpenCode tab stops the server, and the next one lists the skills. Also probed on
+  1.18.34: no request adds a skills path to a running server. `PATCH /config` answers 200, writes a
+  `config.json` into the project folder and changes no skill list.
   `POST /instance/dispose` re-reads the listed folders, not the list. Flight Deck does not restart the
-  server, because that ends the turns of every other tab on it. A candidate: name the skill files' paths
-  in the orientation, so the agent can read them without the skill list.
+  server, because that ends the turns of every other tab on it. A candidate for the dialog: create a
+  guided session with a permission rule that allows reading the guide pack's folder. Not probed.
+- **Compaction can summarise the orientation away.** It is an ordinary message in the session's history,
+  sent once. When OpenCode compacts a long session, the rules and the full command survive only as far
+  as the summary keeps them, and nothing sends them again.
+- **A session begun inside the OpenCode TUI gets no orientation.** `/new` there makes a session that
+  Flight Deck did not create, and only `OpenCodeAdapter.prepare` sends the message.
 - **`fd-guide brief request-confirm` fails in an OpenCode session.** It needs `FLIGHTDECK_CLI`, which is
   a tab variable, and the server does not have it. `guide-start` ends with that command for every agent
   but claude, so the confirm card cannot be raised from there. `brief status` and `decide` do not need it.

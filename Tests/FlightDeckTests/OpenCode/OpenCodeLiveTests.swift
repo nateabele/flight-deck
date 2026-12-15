@@ -247,12 +247,12 @@ final class OpenCodeLiveTests: XCTestCase {
         let title = await adapter.title(of: binding, directory: project.path)
         XCTAssertEqual(title, "renamed by flight deck")
 
-        // 9b. A guided session: the orientation is stored without a turn, the session keeps its agent,
-        //     and the folder the server was started with lists the guide skills.
+        // 9b. A guided session: the orientation is stored without a turn, the session keeps its agent
+        //     and its model though the config pins that agent to another one, and the folder the server was started with lists the guide skills.
         var guided = adapter
         guided.guideOrientation = "GUIDED-MARKER"
         let guidedTab = Session(title: "guided", workingDirectory: project.path, agent: .opencode)
-        let guidedBinding = try await guided.prepare(for: guidedTab, options: .opencode(OpenCodeOptions(agent: "plan")))
+        let guidedBinding = try await guided.prepare(for: guidedTab, options: .opencode(OpenCodeOptions(model: "fake/fake-model", agent: "plan")))
         let guidedID = try XCTUnwrap(adapter.sessionID(of: guidedBinding))
         let http = try adapter.client().http
         func get(_ path: String) async throws -> Any {
@@ -266,6 +266,7 @@ final class OpenCodeLiveTests: XCTestCase {
         XCTAssertEqual(messages?.map { ($0["info"] as? [String: Any])?["role"] as? String }, ["user"], "no turn was started")
         let row = try await get("/session/\(guidedID)") as? [String: Any]
         XCTAssertEqual(row?["agent"] as? String, "plan")
+        XCTAssertEqual((row?["model"] as? [String: Any])?["id"] as? String, "fake-model")
         let skills = (try await get("/skill") as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
         XCTAssertTrue(Set(skills).isSuperset(of: CodexBundledSkill.guideSet.map(\.name)), "\(skills)")
 

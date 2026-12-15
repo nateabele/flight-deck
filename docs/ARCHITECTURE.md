@@ -618,7 +618,9 @@ OpenCode's server is shared and its commands run in the server's environment, so
 instead. `OpenCodeAdapter.prepare` adds one message to each new session with `noReply`, which starts no
 turn, and the text ends with the command in full:
 `FD_GUIDED=1 FD_GUIDE_EXPLAIN=… FD_GUIDE_ROLE=… '<path>/fd-guide' brief status`
-(`GuideLaunch.openCodeOrientation`). A resumed session already holds it. The server lists the guide skills
+(`GuideLaunch.openCodeOrientation`). It also names each guide skill's file, for a server that does not
+list them, and it repeats the session's model and agent, which OpenCode would otherwise resolve again and
+write back to the session. A resumed session already holds it. The server lists the guide skills
 only when a guided project has a tab on the account, or is getting one, at the moment it is spawned
 (`OpenCodeServing.guidePack`); see FOLLOWUPS, "Guided OpenCode tabs", for what that leaves out.
 

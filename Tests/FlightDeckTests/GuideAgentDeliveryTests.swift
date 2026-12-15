@@ -65,7 +65,7 @@ final class GuideAgentDeliveryTests: XCTestCase {
         store.launchFailureReporter = SilentReporter()
         store.guidePack = { [pack] in pack }
         store.guideBinary = { URL(fileURLWithPath: "/Fake App.app/Contents/MacOS/fd-guide") }
-        store.installHomeGuideSkills = { [copies] in copies.add($0, $1) }
+        store.installHomeGuideSkills = { [copies] in copies.add($0, $1); return true }
         for name in ["guided", "guided two"] {
             preferences.setProjectSettings(project(name), ProjectSettings(guided: true))
         }
@@ -141,11 +141,28 @@ final class GuideAgentDeliveryTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(injected().first).contains("FD_GUIDE_ROLE=worker"))
     }
 
+    /// A server that was running before the project was guided does not list the guide skills, so the
+    /// text names their files. A pack that moved its skills would leave those paths dangling.
+    func testTheOpenCodeOrientationNamesEachGuideSkillsFile() throws {
+        let environment = GuideLaunch.environment(
+            guided: true, explainMore: false, worker: false, guideBinary: URL(fileURLWithPath: "/b/fd-guide"))
+        let text = try XCTUnwrap(GuideLaunch.openCodeOrientation(guidePack: pack, environment: environment))
+        for skill in CodexBundledSkill.guideSet {
+            let file = GuidePluginLocation.skillFile(skill.name, in: pack)
+            XCTAssertTrue(file.path.hasPrefix("/"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), file.path)
+            XCTAssertTrue(text.contains("`\(file.path)`"), text)
+        }
+        XCTAssertTrue(text.contains("not in your skill list"), text)
+        XCTAssertTrue(text.hasSuffix(" brief status`"), text)
+    }
+
     /// With no binary there is no command to spell out, and one naming nothing would only fail.
-    func testWithoutTheBinaryTheOrientationIsThePacksOwnText() {
+    func testWithoutTheBinaryTheOrientationNamesNoCommand() throws {
         let environment = GuideLaunch.environment(guided: true, explainMore: false, worker: false, guideBinary: nil)
-        XCTAssertEqual(GuideLaunch.openCodeOrientation(guidePack: pack, environment: environment),
-                       GuideLaunch.orientationText(guidePack: pack))
+        let text = try XCTUnwrap(GuideLaunch.openCodeOrientation(guidePack: pack, environment: environment))
+        XCTAssertTrue(text.hasPrefix(try XCTUnwrap(GuideLaunch.orientationText(guidePack: pack))))
+        XCTAssertFalse(text.contains("FD_GUIDED=1"), text)
         XCTAssertNil(GuideLaunch.openCodeOrientation(guidePack: nil, environment: environment))
     }
 
@@ -196,6 +213,29 @@ final class GuideAgentDeliveryTests: XCTestCase {
             _ = try await store.createSession(agent: agent, in: project("guided two")).get()
             XCTAssertEqual(copies.all.count, before + 1, "\(agent)")
         }
+    }
+
+    /// A copy that failed or timed out, on a home whose volume was slow to wake say, must not leave
+    /// the account without the skills until the app restarts.
+    func testAFailedCopyIsTriedAgainAndASuccessIsNot() async throws {
+        final class Volume: @unchecked Sendable {
+            private let lock = NSLock()
+            private var ready = false, results: [Bool] = []
+            var all: [Bool] { lock.withLock { results } }
+            func mount() { lock.withLock { ready = true } }
+            func copy() -> Bool { lock.withLock { results.append(ready); return ready } }
+        }
+        let volume = Volume(), store = makeStore()
+        store.installHomeGuideSkills = { _, _ in volume.copy() }
+        _ = try await store.createSession(agent: .grok, in: project("guided")).get()
+        XCTAssertEqual(volume.all.first, false)
+
+        volume.mount()
+        _ = try await store.createSession(agent: .grok, in: project("guided two")).get()
+        for _ in 0..<500 where volume.all.last != true { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(volume.all.filter { $0 }.count, 1, "\(volume.all)")
+        _ = try await store.createSession(agent: .grok, in: project("guided")).get()
+        XCTAssertEqual(volume.all.filter { $0 }.count, 1, "\(volume.all)")
     }
 
     /// A project can become guided after its tab was made. The resumed tab is told to run

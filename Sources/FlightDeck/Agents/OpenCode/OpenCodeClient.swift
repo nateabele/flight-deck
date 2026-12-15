@@ -148,12 +148,17 @@ struct OpenCodeClient: Sendable {
     ///   would be silent and the tab could attach first.
     /// - `synthetic` keeps it off the TUI and out of the mirror's user turns; without it the TUI drew
     ///   it as the person's own message.
-    /// - `agent` must repeat the session's. A message without one takes OpenCode's default agent and
-    ///   moves the session to it: a session created as `plan` came back as `build`. The model is
-    ///   taken from the session, so it is not sent.
-    func addContext(_ id: String, text: String, agent: String?, directory: String) async throws {
+    /// - `options` must repeat what the session was created with, because OpenCode resolves both again
+    ///   for this message and writes the answer back to the session. Without `agent`, a session created
+    ///   as `plan` came back as `build`. Without `model`, one whose agent has a model pinned in the
+    ///   user's config came back on the pin. An option that is not set is not sent, and the user's
+    ///   config decides as it would have for the first prompt.
+    func addContext(_ id: String, text: String, options: OpenCodeOptions, directory: String) async throws {
         var body: [String: Any] = ["noReply": true, "parts": [["type": "text", "text": text, "synthetic": true]]]
-        if let agent { body["agent"] = agent }
+        if let agent = options.agent { body["agent"] = agent }
+        if let model = options.modelReference {
+            body["model"] = ["providerID": model.providerID, "modelID": model.modelID]
+        }
         _ = try await json(OpenCodeRequest(
             method: "POST", path: "/session/\(id)/message", query: ["directory": directory],
             body: try JSONSerialization.data(withJSONObject: body)

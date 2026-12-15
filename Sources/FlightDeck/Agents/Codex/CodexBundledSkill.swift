@@ -77,6 +77,8 @@ struct CodexBundledSkill: Sendable, Equatable {
         let data: Data
         /// A symbolic link (or other non-regular node): `data` is its destination.
         var isLink = false
+        /// Set on a script the agent runs. Not read back from disk and not part of the digest.
+        var isExecutable = false
     }
 
     let name: String
@@ -293,6 +295,9 @@ struct CodexBundledSkill: Sendable, Equatable {
             let target = stage.appendingPathComponent(entry.path)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try entry.data.write(to: target)
+            // Before the swap: an agent may start the moment the folder is in place, and a script it
+            // cannot run yet is one it skips without a word.
+            if entry.isExecutable { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path) }
             written += 1
             try stageFault?(written)
         }
@@ -340,6 +345,10 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// runs, and its sidecar would then read the release copy as the user's own edit, so the
     /// release app would never refresh it again. Logged once, so a developer testing a skill
     /// knows why it is missing.
+    ///
+    /// Returns whether every skill was dealt with in time and without an error. A Debug build's skip
+    /// counts as that, since trying again would skip again; a bundle with no skills to copy does not.
+    @discardableResult
     static func installOffMainActor(
         skills: [CodexBundledSkill],
         codexHome home: URL?,
@@ -349,31 +358,33 @@ struct CodexBundledSkill: Sendable, Equatable {
         perform: @escaping @Sendable (CodexBundledSkill, URL, URL) throws -> Outcome = { skill, source, home in
             try skill.install(from: source, codexHome: home)
         }
-    ) async {
+    ) async -> Bool {
         guard !debugBuild else {
             if !loggedDebugSkip.swap(true) {
                 logger.info("a Debug build does not install bundled skills into a codex home; use a Release build to test them")
             }
-            return
+            return true
         }
         let sources = skills.compactMap { skill in skill.bundledSource(bundle: bundle).map { (skill, $0) } }
-        guard !sources.isEmpty else { return }
+        guard !sources.isEmpty else { return false }
         let codexHome = CodexDelegateSkill.resolvedHome(home)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
             Task.detached {
+                var worked = true
                 for (skill, source) in sources {
                     do {
                         let outcome = try perform(skill, source, codexHome)
                         logger.info("\(skill.name, privacy: .public) skill in \(codexHome.path, privacy: .public): \(String(describing: outcome), privacy: .public)")
                     } catch {
+                        worked = false
                         logger.error("could not install the \(skill.name, privacy: .public) skill into \(codexHome.path, privacy: .public): \(String(describing: error), privacy: .public)")
                     }
                 }
-                once.resume()
+                once.resume(worked)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds) {
-                once.resume()
+                once.resume(false)
             }
         }
     }
@@ -392,16 +403,16 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// first. Resuming a continuation twice is a crash.
     private final class ResumeOnce: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
+        private var continuation: CheckedContinuation<Bool, Never>?
 
-        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
 
-        func resume() {
+        func resume(_ worked: Bool) {
             lock.lock()
             let pending = continuation
             continuation = nil
             lock.unlock()
-            pending?.resume()
+            pending?.resume(returning: worked)
         }
     }
 }

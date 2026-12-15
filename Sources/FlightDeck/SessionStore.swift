@@ -2830,11 +2830,13 @@ final class SessionStore: ObservableObject {
     var installCodexGuideSkills: (URL) async -> Void = {
         await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
     }
-    /// Its twin for the agents whose skills are files in their home (`copyGuideSkills`).
-    var installHomeGuideSkills: @Sendable (AgentID, URL) async -> Void = {
+    /// Its twin for the agents whose skills are files in their home (`copyGuideSkills`). Answers
+    /// whether the copy worked.
+    var installHomeGuideSkills: @Sendable (AgentID, URL) async -> Bool = {
         await AgentOrientation.installGuideSkills(agent: $0, home: $1)
     }
-    /// The guide-skill copy made for each grok or agy account this run.
+    /// The guide-skill copy under way or done for each grok or agy account this run. A failed one is
+    /// dropped, so the next guided tab tries again.
     private var guideSkillCopies: [AgentInstance: Task<Void, Never>] = [:]
     /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
     var infraHooks: InfraSessionHooks?
@@ -5205,7 +5207,11 @@ final class SessionStore: ObservableObject {
         let instance = instance(for: session)
         if let copy = guideSkillCopies[instance] { return copy }
         let install = installHomeGuideSkills, home = home(ofAccount: instance.account, agent: instance.agent)
-        let copy = Task.detached { await install(instance.agent, home) }
+        let work = Task.detached { await install(instance.agent, home) }
+        // Starts only once this actor is free, so the entry it may clear is already there.
+        let copy = Task { [weak self] in
+            if await !work.value { self?.guideSkillCopies[instance] = nil }
+        }
         guideSkillCopies[instance] = copy
         return copy
     }

@@ -135,6 +135,26 @@ final class AgentOrientationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: debug.path), "a Debug build writes nothing")
     }
 
+    /// `SessionStore` remembers a copy only when it worked, so each way of not working has to say so.
+    func testTheGuideInstallReportsWhetherItWorked() async throws {
+        let bundle = Bundle(for: Self.self), file = root.appendingPathComponent("a file")
+        try Data().write(to: file)
+        for agent in [AgentID.grok, .gemini] {
+            let good = root.appendingPathComponent("good \(agent.rawValue)")
+            let worked = await AgentOrientation.installGuideSkills(agent: agent, home: good, bundle: bundle, debugBuild: false)
+            XCTAssertTrue(worked, "\(agent)")
+            let blocked = await AgentOrientation.installGuideSkills(
+                agent: agent, home: file.appendingPathComponent("home"), bundle: bundle, debugBuild: false)
+            XCTAssertFalse(blocked, "\(agent): nothing can be written under a file")
+        }
+        let late = await CodexBundledSkill.installOffMainActor(
+            skills: [.guideStart], codexHome: root, bundle: bundle, timeoutSeconds: 0.05, debugBuild: false
+        ) { _, _, _ in Thread.sleep(forTimeInterval: 0.5); return .installed }
+        XCTAssertFalse(late, "timed out")
+        let lateWork = await AgentOrientation.bounded(seconds: 0.05) { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertFalse(lateWork, "timed out")
+    }
+
     /// A restored agy tab never reaches the launch install, and a plugin written before its project
     /// was guided has no guided text to print.
     func testAGuidedAgyStartAlsoBringsThePluginUpToDate() async throws {
@@ -216,6 +236,28 @@ final class AgentOrientationTests: XCTestCase {
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: Any])
         let step = try XCTUnwrap((object["injectSteps"] as? [[String: Any]])?.first)
         XCTAssertEqual((step["systemMessage"] as? [String: Any])?["systemMessage"] as? String, "line \"one\"\nline two")
+    }
+
+    /// A refresh swaps the folder in under agy tabs that are starting. A script made executable only
+    /// after the swap leaves a moment in which such a tab cannot run it and hears nothing.
+    func testTheAgyScriptIsExecutableBeforeTheRefreshedPluginIsSwappedIn() throws {
+        let home = root.appendingPathComponent("gemini", isDirectory: true)
+        let config = AgyOrientation.configRoot(home: home)
+        try AgyOrientation.installPlugin(text: "v1", home: home)
+        let entries = try AgyOrientation.pluginEntries(text: "v2")
+        var staged: [Bool] = []
+        let outcome = try AgyOrientation.plugin.install(entries: entries, codexHome: config) { written in
+            guard written == entries.count else { return }
+            let plugins = config.appendingPathComponent("plugins")
+            for name in try FileManager.default.contentsOfDirectory(atPath: plugins.path) where name.contains(".staging-") {
+                staged.append(FileManager.default.isExecutableFile(
+                    atPath: plugins.appendingPathComponent("\(name)/\(AgyOrientation.scriptName)").path))
+            }
+        }
+        XCTAssertEqual(outcome, .refreshed)
+        XCTAssertEqual(staged, [true])
+        XCTAssertTrue(FileManager.default.isExecutableFile(
+            atPath: config.appendingPathComponent("plugins/flightdeck-orientation/\(AgyOrientation.scriptName)").path))
     }
 
     func testTheAgyPluginFollowsTheManagedFolderContract() throws {

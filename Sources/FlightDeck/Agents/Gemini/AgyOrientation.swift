@@ -62,7 +62,7 @@ enum AgyOrientation {
             .init(path: "plugin.json", data: manifest),
             .init(path: "hooks.json", data: hooks),
             .init(path: "session-start.json", data: try context(text)),
-            .init(path: scriptName, data: Data(script.utf8)),
+            .init(path: scriptName, data: Data(script.utf8), isExecutable: true),
         ]
         if let guide {
             entries.append(.init(path: "session-start-guided.json", data: try context(text + "\n\n" + guide)))
@@ -70,16 +70,10 @@ enum AgyOrientation {
         return entries
     }
 
-    /// Installs the plugin into `home` and makes its script executable. Returns what the install did.
+    /// Installs the plugin into `home`. Returns what the install did.
     @discardableResult
     static func installPlugin(text: String, guide: String? = nil, home: URL) throws -> CodexBundledSkill.Outcome {
-        let root = configRoot(home: home)
-        let outcome = try plugin.install(entries: pluginEntries(text: text, guide: guide), codexHome: root)
-        if outcome == .installed || outcome == .refreshed {
-            let script = plugin.directory(codexHome: root).appendingPathComponent(scriptName)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        }
-        return outcome
+        try plugin.install(entries: pluginEntries(text: text, guide: guide), codexHome: configRoot(home: home))
     }
 
     /// The production entry point, from `GeminiAdapter.prepare`: skills and plugin, off the main
@@ -94,18 +88,21 @@ enum AgyOrientation {
         await installPluginOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
     }
 
-    /// The plugin alone, under the same rules.
+    /// The plugin alone, under the same rules. Returns whether it finished in time without an error.
+    @discardableResult
     static func installPluginOffMainActor(home: URL, bundle: Bundle = .main,
-                                          debugBuild: Bool = SessionDaemon.isDebugBuild) async {
-        guard !debugBuild, let text = AgentOrientation.text(root: AgentOrientation.root(bundle: bundle)) else { return }
+                                          debugBuild: Bool = SessionDaemon.isDebugBuild) async -> Bool {
+        guard !debugBuild else { return true }
+        guard let text = AgentOrientation.text(root: AgentOrientation.root(bundle: bundle)) else { return false }
         let root = configRoot(home: home)
         let guide = GuideLaunch.orientationText(guidePack: GuidePluginLocation.directory(bundle: bundle))
-        await AgentOrientation.bounded(seconds: 2) {
+        return await AgentOrientation.bounded(seconds: 2) {
             do {
                 let outcome = try installPlugin(text: text, guide: guide, home: home)
                 logger.info("agy orientation plugin in \(root.path, privacy: .public): \(String(describing: outcome), privacy: .public)")
             } catch {
                 logger.error("could not install the agy orientation plugin into \(root.path, privacy: .public): \(String(describing: error), privacy: .public)")
+                throw error
             }
         }
     }

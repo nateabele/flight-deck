@@ -13,6 +13,11 @@ enum GuidePluginLocation {
         return url
     }
 
+    /// A skill's text inside `pack`, for an agent that must read it because it does not list it.
+    static func skillFile(_ name: String, in pack: URL) -> URL {
+        pack.appendingPathComponent("skills/\(name)/SKILL.md")
+    }
+
     /// Where claude runs the pack from. Claude writes type declarations into any `--plugin-dir`
     /// it loads, and a write into the signed bundle would break its signature (see
     /// `ClaudePluginLocation.materializedDirectory`).

@@ -110,7 +110,7 @@ struct OpenCodeAdapter: AgentAdapter {
         if let guideOrientation {
             do {
                 try await client.addContext(
-                    info.id, text: guideOrientation, agent: options.agent, directory: session.transcriptDirectory)
+                    info.id, text: guideOrientation, options: options, directory: session.transcriptDirectory)
             } catch {
                 NSLog("[OpenCodeAdapter] could not give session \(info.id) the guided orientation: \(error)")
             }

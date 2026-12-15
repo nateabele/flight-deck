@@ -129,19 +129,24 @@ enum AgentOrientation {
     ///
     /// agy's plugin is brought up to date too. A restored tab never reaches `installForLaunch`, and a
     /// plugin written by an older build has no guided text to print.
+    ///
+    /// Returns whether every copy finished in time without an error, so that the caller can try again.
+    /// A folder left alone because the user edited or deleted it counts as finished.
+    @discardableResult
     static func installGuideSkills(agent: AgentID, home: URL, bundle: Bundle = .main,
-                                   debugBuild: Bool = SessionDaemon.isDebugBuild) async {
+                                   debugBuild: Bool = SessionDaemon.isDebugBuild) async -> Bool {
         switch agent {
         case .grok:
-            await CodexBundledSkill.installOffMainActor(
+            return await CodexBundledSkill.installOffMainActor(
                 skills: CodexBundledSkill.guideSet, codexHome: home, bundle: bundle, debugBuild: debugBuild)
         case .gemini:
-            await CodexBundledSkill.installOffMainActor(
+            let skills = await CodexBundledSkill.installOffMainActor(
                 skills: CodexBundledSkill.guideSet, codexHome: AgyOrientation.configRoot(home: home),
                 bundle: bundle, debugBuild: debugBuild)
-            await AgyOrientation.installPluginOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
+            let plugin = await AgyOrientation.installPluginOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
+            return skills && plugin
         default:
-            break
+            return true
         }
     }
 
@@ -150,26 +155,28 @@ enum AgentOrientation {
     /// Runs `work` on a detached thread and returns when it finishes or after `seconds`,
     /// whichever comes first. For copies into an agent's home, which can sit on a stalled
     /// network volume: blocking file I/O cannot be cancelled, so a copy that loses the race
-    /// finishes on its own, and a late copy is harmless.
-    static func bounded(seconds: Double, _ work: @escaping @Sendable () -> Void) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    /// finishes on its own, and a late copy is harmless. Returns whether `work` finished in time
+    /// without throwing.
+    @discardableResult
+    static func bounded(seconds: Double, _ work: @escaping @Sendable () throws -> Void) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = Once(continuation)
-            Thread.detachNewThread { work(); once.resume() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume() }
+            Thread.detachNewThread { once.resume((try? work()) != nil) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume(false) }
         }
     }
 
     /// Resumes its continuation exactly once; a second resume would crash.
     private final class Once: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
-        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
-        func resume() {
-            let pending: CheckedContinuation<Void, Never>? = lock.withLock {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+        func resume(_ finished: Bool) {
+            let pending: CheckedContinuation<Bool, Never>? = lock.withLock {
                 defer { continuation = nil }
                 return continuation
             }
-            pending?.resume()
+            pending?.resume(returning: finished)
         }
     }
 

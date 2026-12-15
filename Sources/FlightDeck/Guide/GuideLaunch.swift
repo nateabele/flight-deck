@@ -99,8 +99,19 @@ enum GuideLaunch {
     /// tab of the account, so neither the tab's variables nor its `PATH` reach them. A bare
     /// `fd-guide` is not found there, and one found by path would answer `guided: false`, so each
     /// guide skill would stop at its first step. `environment` is the tab's own (`environment(guided:…)`).
+    ///
+    /// It also names the guide skills' files. A server that was running before the project was guided
+    /// does not list them (`OpenCodeServing.guidePack`), and the text above tells the agent to run one.
     static func openCodeOrientation(guidePack: URL?, environment: [String: String]) -> String? {
-        guard let text = orientationText(guidePack: guidePack) else { return nil }
+        guard let guidePack, let orientation = orientationText(guidePack: guidePack) else { return nil }
+        let names = CodexBundledSkill.guideSet.map(\.name)
+        let files = names.map { "`\(GuidePluginLocation.skillFile($0, in: guidePack).path)`" }
+        let text = """
+        \(orientation)
+
+        If \(names.map { "`\($0)`" }.joined(separator: " or ")) is not in your skill list, read its file and \
+        follow it: \(files.joined(separator: " or ")).
+        """
         guard let binary = environment[binKey] else { return text }
         let variables = environment.filter { $0.key != binKey }.sorted { $0.key < $1.key }
             .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
