@@ -103,6 +103,14 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertNil(try r.swarm(a).laneNote)
         XCTAssertEqual(try r.swarm(b).lane, .main)
         XCTAssertEqual(try r.swarm(b).laneNote, "separate branches are not set up")
+        // What the release bar of a third one says beforehand.
+        XCTAssertEqual(r.service.laneChoice(project: r.project, intake: UUID()), .main(note: "separate branches are not set up"))
+        r.readiness = .ready(LaneSettings(gate: "true"))
+        guard case .branch? = r.service.laneChoice(project: r.project, intake: UUID()) else { return XCTFail("it gets a branch") }
+        r.service.isEnabled = { _ in false }
+        XCTAssertNil(r.service.laneChoice(project: r.project, intake: UUID()), "nothing starts by itself")
+        r.service.isEnabled = { _ in true }
+        r.readiness = .notSetUp
         r.close("a1"); r.close("b1")
         await r.observe()
         await r.pass()

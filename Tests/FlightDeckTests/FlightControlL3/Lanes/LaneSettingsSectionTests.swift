@@ -275,9 +275,10 @@ final class LaneSettingsSectionTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         try Data("[user]\n\tname = t\n\temail = t@t\n".utf8).write(to: home.appendingPathComponent(".gitconfig"))
-        try Data(".env\nbuild/\n.beads/\n".utf8).write(to: project.appendingPathComponent(".gitignore"))
+        try Data(".env\nbuild/\n.beads/\n*.bak\n".utf8).write(to: project.appendingPathComponent(".gitignore"))
         try Data("cp build/inputs/a .\n".utf8).write(to: project.appendingPathComponent("scripts/test.sh"))
         try Data("A=1\n".utf8).write(to: project.appendingPathComponent(".env"))
+        try Data("old".utf8).write(to: project.appendingPathComponent("old..bak"))
         try Data("12345".utf8).write(to: project.appendingPathComponent("build/inputs/a"))
         try Data("x".utf8).write(to: project.appendingPathComponent(".beads/beads.db"))
         let runner = LaneGitRunner(home: home.path)
@@ -293,6 +294,7 @@ final class LaneSettingsSectionTests: XCTestCase {
         XCTAssertEqual(scan.proposal, LaneSettings(copy: [".env", "build/inputs"], gate: "scripts/test.sh", main: "trunk"))
         XCTAssertEqual(scan.ignored.first { $0.path == "build/inputs" }?.bytes, 5)
         XCTAssertFalse(scan.ignored.contains { $0.path.hasPrefix(".beads") }, "it never travels")
+        XCTAssertFalse(scan.ignored.contains { $0.path == "old..bak" }, "the settings file refuses such a name, so it must not be offered")
         XCTAssertEqual(scan.branches, ["trunk"])
     }
 

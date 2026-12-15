@@ -1,4 +1,5 @@
 import XCTest
+import FleetKit
 import IntakeKit
 @testable import FlightDeck
 
@@ -87,6 +88,22 @@ final class SwarmStoreWiringTests: XCTestCase {
         let outcome = await claim(TaskRef(id: "fx-1", project: URL(fileURLWithPath: "/tmp/p", isDirectory: true)), "BlueLake")
         XCTAssertEqual(outcome, .claimed)
         XCTAssertEqual(rig.backend.claims, [FakeSwarmBackend.ClaimCall(task: "fx-1", actor: "BlueLake")])
+    }
+
+    /// An intake must not read Completed while its landing is open, so its status asks the swarm's service.
+    func testAnIntakesStatusAsksForItsLanding() {
+        let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
+        let rig = SwarmRig(), intake = UUID()
+        let record = rig.record(filter: .intake(id: intake, tasks: ["t"]))
+        rig.store.save([record])
+        let service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil, host: store,
+                                   registry: store.routingCapabilities, clock: nil)
+        let landings = FakeLandings()
+        service.landings = landings
+        XCTAssertNil(store.intakeService.landing(SwarmFixtures.project, intake), "no swarm has run")
+        store.useSwarmService(service)
+        landings.views[record.id] = WireLanding(stage: "halted", line: "Landing stopped", since: rig.now, needsYou: true)
+        XCTAssertEqual(store.intakeService.landing(SwarmFixtures.project, intake), .open(needsYou: true))
     }
 
     func testTheBuiltServicesSpawnerCanClaim() {
