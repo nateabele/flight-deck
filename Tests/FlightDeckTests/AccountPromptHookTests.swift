@@ -415,8 +415,12 @@ final class GrokHomeFilesTests: XCTestCase {
         XCTAssertEqual(read("hooks/flightdeck-guide.json")?.contains("bin/fd-guide-hook"), true)
         let agy = home.appendingPathComponent("agy", isDirectory: true)
         await AgentOrientation.installGuideSkills(agent: .gemini, home: agy, bundle: bundle, debugBuild: false)
-        let hooks = try XCTUnwrap(read("agy/config/plugins/flightdeck-orientation/hooks.json"))
-        XCTAssertFalse(hooks.contains("Stop") || hooks.contains("PreToolUse"), hooks)
+        let file = try XCTUnwrap(read("agy/config/plugins/flightdeck-orientation/hooks.json"))
+        let hooks = try JSONSerialization.jsonObject(with: Data(file.utf8)) as? [String: [String: [[String: Any]]]]
+        let events = try XCTUnwrap(hooks?["flightdeck"])
+        XCTAssertEqual(Set(events.keys), ["SessionStart", "PreToolUse"])
+        XCTAssertEqual(events["PreToolUse"]?.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.map { $0["command"] as? String },
+                       ["/bin/bash -p ./lock-edit.sh gemini"], "Flight Control's edit hook, and no gate of the guide's")
     }
 
     func testInstallForLaunchPutsBothFilesInAGrokHomeAndNotInAGeminiOne() async throws {
