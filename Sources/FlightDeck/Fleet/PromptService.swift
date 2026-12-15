@@ -736,7 +736,7 @@ final class PromptService {
             let (lines, hasMore) = tail(read.url, limit)
             if let calls = read.reader.pendingCalls(for: open, inTranscriptAt: read.url, tail: lines) { return calls }
             guard hasMore, limit < Self.maxTailRecords else { return [] }
-            limit *= 8
+            limit = min(limit * 8, Self.maxTailRecords)
         }
     }
 

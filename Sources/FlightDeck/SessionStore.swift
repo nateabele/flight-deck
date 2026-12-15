@@ -10128,7 +10128,6 @@ final class SessionStore: ObservableObject {
             recordEarlyAbort(.tabBusy, injector: injector)
             return .unreadableScreen
         }
-        remember(answered: token, for: id)
         // An agent that can refuse by request id does, rather than sending a blind key — it
         // rejects exactly what is pending, subagents' requests included.
         if let responder = repos[at.repo].sessions[at.session].agent.promptResponder,
@@ -10145,8 +10144,14 @@ final class SessionStore: ObservableObject {
             injecting.insert(id)
             performDismiss(nil, dismisser: dismisser, injector: injector, id: id, phase: .start, rereads: 0)
         } else {
-            driver.deny(injector)
+            // agy's, which presses nothing when it finds no refusal on screen. See `answerPrompt`.
+            guard driver.deny(injector) else {
+                recordEarlyAbort(.noFocusedRow, injector: injector)
+                return .unreadableScreen
+            }
         }
+        // Only now: a tap that pressed nothing has to work when it is sent again.
+        remember(answered: token, for: id)
         return .dispatched
     }
 
@@ -12615,11 +12620,9 @@ final class SessionStore: ObservableObject {
             case .none:
                 continue
             case .notify:
-                guard let named = titleAndProject(of: id) else { continue }
-                notifier.notify(
-                    sessionID: id, title: named.title, subtitle: named.project,
-                    body: "A plan is ready for your review."
-                )
+                // The person is told the tab wants them, which is all a held notice had to say.
+                heldNotifications.remove(id)
+                postPlanGate(id)
             case .withdraw:
                 notifier.withdraw(sessionID: id)
             }
@@ -12845,7 +12848,7 @@ final class SessionStore: ObservableObject {
         guard let notifier else { return }
         let active = appIsActive()
         for transition in transitions {
-            if transition.new?.activity != .waiting { heldNotifications.remove(transition.id) }
+            let wasHeld = transition.new?.activity != .waiting && heldNotifications.remove(transition.id) != nil
             // **The session's CURRENT gate on both sides, not `nil` on both sides.** This
             // pipeline only ever sees status edges — a gate opening moves neither `statuses`
             // nor `backgroundWorkSessions`, so it produces no `StatusTransition` at all, and
@@ -12860,6 +12863,13 @@ final class SessionStore: ObservableObject {
             // gates instead of wrong about them — same `wantsYou`, same `subject`, so a
             // status edge under a standing gate neither re-notifies nor withdraws.
             let gate = planGates?.gate(for: transition.id)
+            // A plan gate that opened during the hold, while the person was at the app, posted nothing,
+            // and below it makes both sides want them, which posts nothing either. The dialog is over and
+            // the plan is not. A gate not announced yet is `deliverPlanGateNotifications`' to post.
+            if wasHeld, !active, gate != nil, gate == previousPlanGates[transition.id] {
+                postPlanGate(transition.id)
+                continue
+            }
             switch SessionNotificationPolicy.action(
                 old: .init(status: transition.old, planGate: gate),
                 new: .init(status: transition.new, planGate: gate),
@@ -12879,6 +12889,11 @@ final class SessionStore: ObservableObject {
                 notifier.withdraw(sessionID: transition.id)
             }
         }
+    }
+
+    private func postPlanGate(_ id: UUID) {
+        guard let named = titleAndProject(of: id) else { return }
+        notifier?.notify(sessionID: id, title: named.title, subtitle: named.project, body: "A plan is ready for your review.")
     }
 
     private func postWaiting(_ id: UUID, _ status: SessionStatus?) {

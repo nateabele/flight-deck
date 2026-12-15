@@ -31,24 +31,21 @@ struct OpenCodeOpenPromptReader: AgentOpenPromptReader {
     ///
     /// Read from the record rather than the timeline row, which falls back to the patterns. For a
     /// shell those are the commands split apart, with `cd` left out and how they were joined lost,
-    /// and for `external_directory` only a folder. So a shell that did not say its command, and an
-    /// `external_directory` that names no file either, are not readable.
+    /// and for `external_directory` only a folder, so they only ever count against the request.
     ///
-    /// Nor is `doom_loop`, whatever it names: OpenCode asks it when the agent has made one call three
-    /// times running, and whether to let it go on is the question, not whether the call is safe.
+    /// `doom_loop` is in no table and cannot be approved: OpenCode asks it when the agent has made one
+    /// call three times running, and whether to let it go on is the question, not whether it is safe.
     func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
         for line in lines.reversed() {
             guard line.text.contains(open.callID),
                   let record = (try? JSONSerialization.jsonObject(with: Data(line.text.utf8))) as? [String: Any],
                   record["type"] as? String == "prompt.asked", record["id"] as? String == open.callID
             else { continue }
-            let permission = record["permission"] as? String ?? ""
-            let metadata = record["metadata"] as? [String: Any] ?? [:]
-            let namesItsCall = metadata["command"] != nil || metadata["filepath"] != nil
-            if permission == "doom_loop" || (permission == "external_directory" && !namesItsCall) { return [] }
-            // The patterns say nothing the metadata does not, where the metadata says anything.
-            let input = namesItsCall ? metadata : metadata.merging(["patterns": record["patterns"] ?? []]) { $1 }
-            return [PendingToolCall(tool: permission, input: input)]
+            let permission = record["permission"] as? String ?? "", metadata = record["metadata"] as? [String: Any] ?? [:]
+            let call = PendingToolCall(agent: .opencode, tool: permission, input: metadata)
+            if call.isKnown { return [call] }
+            return [PendingToolCall(agent: .opencode, tool: permission, input: ["metadata": metadata, "patterns": record["patterns"] ?? []],
+                                    isBuiltIn: false)]
         }
         return nil
     }

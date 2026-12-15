@@ -1,0 +1,16 @@
+{
+  "captured": "2026-12-15",
+  "grok": "1.0.30 (grok -p)",
+  "model": "a scripted OpenAI-compatible server on 127.0.0.1, so no account and no tokens; GROK_HOME and HOME were scratch folders and other network access was blocked",
+  "tool-calls.captured.jsonl": "the tool_call records of updates.jsonl for one call of each tool, as grok wrote them; the last is an MCP server's `write`, which reaches the file only inside `use_tool`",
+  "schemas": {
+    "run_terminal_command": "command*, description*, timeout (integer|null), background (boolean)",
+    "read_file": "target_file*, offset, limit (integer), pages, format (string|null)",
+    "list_dir": "target_directory*",
+    "grep": "pattern*, path, glob, type (string|null), -A, -B, -C, head_limit (integer), -i, multiline (boolean)",
+    "write": "file_path*, content*",
+    "search_replace": "file_path*, old_string*, new_string*, replace_all (boolean)"
+  },
+  "schemas-source": "the `tools` array of the same runs' requests; * is required",
+  "path-scrub": "the scratch project is /proj; session, event and prompt ids are replaced"
+}

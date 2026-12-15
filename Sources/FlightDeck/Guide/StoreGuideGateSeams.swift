@@ -45,13 +45,9 @@ final class StoreGuideGateSeams: GuideGateSeams {
     // MARK: The last reply
 
     func lastReply(of id: UUID) async -> String? {
-        await latestItems(of: id, limit: TimelineLimits.defaultLimit).flatMap(Self.closingReply)
-    }
-
-    private func latestItems(of id: UUID, limit: Int) async -> [TimelineItem]? {
-        let page = await timeline?.page(session: id, agent: nil, anchor: .latest, limit: limit)
+        let page = await timeline?.page(session: id, agent: nil, anchor: .latest, limit: TimelineLimits.defaultLimit)
         guard case .success(let page)? = page else { return nil }
-        return page.items
+        return Self.closingReply(in: page.items)
     }
 
     /// The reply the turn ended on; nil when a tool call or an error follows it. Such a turn was cut
@@ -66,9 +62,46 @@ final class StoreGuideGateSeams: GuideGateSeams {
         return reply
     }
 
-    func turnAnswersFollowUp(_ id: UUID) async -> Bool? {
-        await latestItems(of: id, limit: TimelineLimits.maxLimit)?.last { $0.kind == .userTurn }
-            .map { $0.body.text.hasPrefix(GuideGate.followUpPrefix) }
+    // MARK: Whose turn it is
+
+    /// The end of a transcript, or nil when it cannot be opened. A seam, like `PromptService.tail`.
+    var transcript: @Sendable (URL) -> [SourceLine]? = { TranscriptPager.page(url: $0, anchor: .latest, limit: 1024)?.lines }
+
+    func turnOrigin(of id: UUID) async -> TurnOrigin? {
+        guard case .file(let agent, let url)? = store?.timelineSource(of: id) else { return nil }
+        let transcript = self.transcript
+        return await Task.detached(priority: .utility) { transcript(url).map { Self.origin(in: $0, agent: agent) } }.value
+    }
+
+    nonisolated static func origin(in lines: [SourceLine], agent: AgentID) -> TurnOrigin {
+        var hasFollowUp = false
+        for line in lines.reversed() {
+            for item in agent.timelineItems(inLine: line.text, at: line.offset).reversed() where item.kind == .userTurn {
+                if item.body.text.hasPrefix(GuideGate.followUpPrefix) {
+                    hasFollowUp = true
+                } else if isThePersons(item.body.text, record: line.text, agent: agent) {
+                    return TurnOrigin(person: item.id, hasFollowUp: hasFollowUp)
+                }
+            }
+        }
+        return TurnOrigin(person: nil, hasFollowUp: hasFollowUp)
+    }
+
+    /// Whether a message the agent was given is one the person sent. The timeline calls every one a
+    /// user turn, which is right for a reader; here each of the others would start a new count.
+    private nonisolated static func isThePersons(_ text: String, record: String, agent: AgentID) -> Bool {
+        // Flight Deck's own nudges, after an interrupted turn or a move.
+        if text == "Keep going" || text.hasPrefix("Keep going. Flight Deck just moved ") { return false }
+        // What a harness writes in the person's name is tagged. A person's message that opens with a tag
+        // only costs a redirect.
+        if text.hasPrefix("<") { return false }
+        guard agent == .claude else { return true }
+        // Written for the gate's own Escape too, so counting it would undo every dismissal.
+        if text.hasPrefix("[Request interrupted by user") { return false }
+        // Claude says who sent each message: `human`, `task-notification` and others. Older ones do not.
+        let fields = (try? JSONSerialization.jsonObject(with: Data(record.utf8))) as? [String: Any]
+        let origin = fields?["origin"] ?? (fields?["attachment"] as? [String: Any])?["origin"]
+        return ((origin as? [String: Any])?["kind"] as? String).map { $0 == "human" } ?? true
     }
 
     // MARK: Dialogs
@@ -115,10 +148,6 @@ final class StoreGuideGateSeams: GuideGateSeams {
         default:
             return false
         }
-    }
-
-    func isFollowUpQueued(_ id: UUID) -> Bool {
-        followUps[id].map { store?.isPromptQueued($0, for: id) ?? false } ?? false
     }
 
     func withdrawFollowUp(from id: UUID) -> Bool {

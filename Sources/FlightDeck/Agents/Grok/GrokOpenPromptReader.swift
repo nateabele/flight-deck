@@ -76,22 +76,35 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
             guard let held = Self.openCalls(in: lines), !held.isEmpty else { return [] }
             calls += held
         }
-        guard calls.contains(where: { $0.body.callID == open.callID }),
+        guard calls.contains(where: { $0.id == open.callID }),
               // A plan review is the person's: its overlay takes letters as commands.
-              !calls.contains(where: { $0.body.tool == GrokPlanGate.tool }) else { return [] }
-        return PendingToolCall.reading(calls.map { ($0.body.tool ?? "", $0.body.text) })
+              !calls.contains(where: { $0.call.tool == GrokPlanGate.tool }) else { return [] }
+        return calls.map(\.call)
     }
+
+    /// The toolsets grok's own tools come from, as its records name them. `write` is from its
+    /// `opencode` set (`Fixtures/Grok/tool-calls.captured.jsonl`).
+    private static let ownNamespaces: Set<String> = ["grok_build", "opencode"]
 
     /// Nil when `lines` does not reach back to the start of the turn: a call from before them may be
     /// the one on screen. Without the calls that only wait on a child, which raise no card.
-    private static func openCalls(in lines: [SourceLine]) -> [TimelineItem]? {
+    private static func openCalls(in lines: [SourceLine]) -> [(id: String, call: PendingToolCall)]? {
         let items = lines.flatMap { GrokTimelineMapper.items(inLine: $0.text, at: $0.offset) }
         let start = items.lastIndex { $0.kind == .userTurn }
         guard start != nil || lines.first?.offset == 0 else { return nil }
         let answered = Set(items.filter { $0.kind == .toolResult }.compactMap(\.body.callID))
-        return items[(start ?? 0)...].filter {
-            $0.kind == .toolCall && !answered.contains($0.body.callID ?? "")
-                && !GrokSubagents.waitingTools.contains($0.body.tool ?? "")
+        let open = Set(items[(start ?? 0)...].filter { $0.kind == .toolCall }.compactMap(\.body.callID)).subtracting(answered)
+        // From the record itself: the row keeps neither the input's types nor whose tool it is.
+        return lines.compactMap { line in
+            guard let record = (try? JSONSerialization.jsonObject(with: Data(line.text.utf8))) as? [String: Any],
+                  let update = (record["params"] as? [String: Any])?["update"] as? [String: Any],
+                  update["sessionUpdate"] as? String == "tool_call",
+                  let id = update["toolCallId"] as? String, open.contains(id) else { return nil }
+            let tool = GrokTimelineMapper.toolName(update) ?? ""
+            guard !GrokSubagents.waitingTools.contains(tool) else { return nil }
+            let own = (update["_meta"] as? [String: Any])?["x.ai/tool"] as? [String: Any]
+            return (id, PendingToolCall(agent: .grok, tool: tool, input: update["rawInput"] as? [String: Any] ?? [:],
+                                        isBuiltIn: ownNamespaces.contains(own?["namespace"] as? String ?? "")))
         }
     }
 

@@ -32,6 +32,12 @@ which spends one model turn.
   gate answers one dialog per call id, and neither agent's files say whose card is on screen, only which
   calls are open. After the first answer the newest open call can keep the same id while the next card is
   up, and answering that id again could approve a card nobody judged. The person is notified instead.
+- **Some of the agents' own tools are still asked about.** The gate approves only calls in `KnownTool`,
+  and a tool goes there once its input has been seen. Missing: agy's `replace_file_content` and
+  `multi_replace_file_content` (its 1.5.31 binary has several variants of their keys), and grok's web
+  tools, which it does not offer a custom model. To add grok's, run `grok -p` against a scripted
+  OpenAI-compatible server, as `Fixtures/Grok/tool-calls.captured.provenance.json` describes. agy's need
+  an account that Google accepts.
 - **codex below 0.163.0 gets no guide hooks.** They go on the shared daemon's threads, like the
   `/switch-account` hook, and an older codex has no shared daemon.
 

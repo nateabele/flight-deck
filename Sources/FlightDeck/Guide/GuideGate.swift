@@ -3,6 +3,14 @@ import Foundation
 import GuideKit
 import IntakeKit
 
+/// What a tab's transcript says of who is being answered.
+struct TurnOrigin: Equatable, Sendable {
+    /// Which message of the person's came last. Nil when it is too far back to see.
+    let person: String?
+    /// Whether the gate has written to the agent since.
+    let hasFollowUp: Bool
+}
+
 /// What `GuideGate` asks of the app. `StoreGuideGateSeams` is the real one.
 @MainActor
 protocol GuideGateSeams: AnyObject {
@@ -18,9 +26,8 @@ protocol GuideGateSeams: AnyObject {
     func hasQueuedPrompt(_ id: UUID) -> Bool
     /// The reply the last turn ended on; nil when it ended on anything else.
     func lastReply(of id: UUID) async -> String?
-    /// Whether the last message the agent was given is one of the gate's own. Nil when that message is
-    /// too far back to see.
-    func turnAnswersFollowUp(_ id: UUID) async -> Bool?
+    /// Nil when the transcript cannot be read.
+    func turnOrigin(of id: UUID) async -> TurnOrigin?
     /// The id of the dialog the last status commit found open, from memory. Nil for a dialog that
     /// is not the agent's own question or permission request.
     func openCall(of id: UUID) -> String?
@@ -32,7 +39,6 @@ protocol GuideGateSeams: AnyObject {
     func answer(_ open: OpenPrompt, _ answer: PromptAnswer, in id: UUID) -> Bool
     /// Whether the message was accepted, typed now or queued.
     func submitFollowUp(_ text: String, to id: UUID) -> Bool
-    func isFollowUpQueued(_ id: UUID) -> Bool
     /// Takes the queued follow-up back. False when none is queued or it is already being typed.
     func withdrawFollowUp(from id: UUID) -> Bool
     /// The gate no longer has this tab's dialog, and the person may still have to answer it. Not
@@ -60,14 +66,22 @@ final class GuideGate {
     /// How often an answer the screen refuses is tried before the dialog is the person's.
     private static let answerAttempts = 3
 
-    /// A follow-up sent to a tab, until the turn that answers it has ended.
-    private struct FollowUp {
-        let afterDialog: Bool
-        /// Typed into a running turn, which the agent may take into that turn or answer in the next.
-        var midTurn: Bool
-        /// That running turn is over, so the next one is the follow-up's or the person's. Only the
-        /// transcript says which.
-        var turnEnded = false
+    /// How often the policy refuses before an agent that keeps trying is the person's to deal with.
+    private static let maxDenials = 3
+
+    private enum FollowUp { case afterReply, afterDialog }
+
+    /// What the gate has done since the person last spoke.
+    ///
+    /// **By their message, and not by turn.** An agent starts turns of its own: claude wakes on a task
+    /// notification, a background task or a scheduled wake, and the follow-up itself is answered in
+    /// one. Counted by turn, each of those would bring another redirect, and an agent that cannot
+    /// help asking would be answered for ever.
+    private struct Tally {
+        var person: String?
+        /// A dialog dismissed or a message sent. There is one of these for each message of theirs.
+        var redirected = false
+        var denials = 0
     }
 
     private enum Outcome { case answered, leftToPerson, refused }
@@ -76,13 +90,9 @@ final class GuideGate {
     private let briefState: (URL) -> BriefState
     private let pause: () async -> Void
 
-    /// Tabs sent a follow-up whose turn has not ended yet. Nothing in that turn is redirected, or an
-    /// agent that cannot help asking would be answered for ever: one redirect for each turn the
-    /// person starts, a dialog and an ending counted alike.
-    private var pendingFollowUp: [UUID: FollowUp] = [:]
-    /// Tabs whose question was dismissed in the running turn. Counts as the turn's redirect even when
-    /// the message was refused.
-    private var dismissed: Set<UUID> = []
+    private var tallies: [UUID: Tally] = [:]
+    /// The last follow-up sent to each tab, for taking it back while it is still queued.
+    private var followUps: [UUID: FollowUp] = [:]
     /// Turns the person stopped, where the agent said so before it said the turn was over.
     private var interruptedTurns: Set<UUID> = []
     /// Dialogs already dealt with, by call id. A commit names every tab, changed or not, so the same
@@ -114,17 +124,14 @@ final class GuideGate {
         for transition in transitions {
             let id = transition.id, old = transition.old?.activity, new = transition.new?.activity
             // Switched off with a message still queued.
-            if pendingFollowUp[id] != nil, !seams.isGuidedTab(id), !seams.isGuidedWorker(id) { dropQueuedFollowUp(id) }
+            if followUps[id] != nil, !seams.isGuidedTab(id), !seams.isGuidedWorker(id) { dropQueuedFollowUp(id) }
             if new != .waiting { answering.removeValue(forKey: id)?.task.cancel() }
             switch new {
             case nil:
                 // The agent is gone, and a message kept for it would reach whatever runs here next.
                 if old != nil { forgetTurn(id) }
             case .idle:
-                // A turn that ended on a dialog was ended by whoever answered it, and has no reply.
-                if old == .busy || old == .waiting {
-                    turnEnded(id, hasReply: AccountGuardPolicy.turnEnded(old: transition.old, new: transition.new))
-                }
+                if AccountGuardPolicy.turnEnded(old: transition.old, new: transition.new) { turnEnded(id) }
             case .busy, .waiting:
                 // Out of `waiting` is the same turn going on, not somebody's new message.
                 if old != .busy, old != .waiting { turnStarted(id) }
@@ -143,7 +150,7 @@ final class GuideGate {
         judging.removeValue(forKey: id)?.cancel()
         // Not one sent after a dialog: grok reports the gate's own deny as a cancelled turn, and the
         // agent still has to hear why it was refused.
-        if pendingFollowUp[id]?.afterDialog == false { dropQueuedFollowUp(id) }
+        if followUps[id] == .afterReply { dropQueuedFollowUp(id) }
     }
 
     /// A message for this tab was accepted from somewhere else: the phone, the CLI, another agent.
@@ -158,6 +165,7 @@ final class GuideGate {
         answering.removeValue(forKey: id)?.task.cancel()
         forgetTurn(id)
         handledCalls[id] = nil
+        tallies[id] = nil
     }
 
     /// Whether the gate has this tab's dialog in hand, so telling the person about it can wait. It
@@ -173,40 +181,21 @@ final class GuideGate {
 
     private func turnStarted(_ id: UUID) {
         interruptedTurns.remove(id)
-        dismissed.remove(id)
         judging.removeValue(forKey: id)?.cancel()
         // Still queued, so this turn is not the follow-up's. Typed after the person's own message it
         // would answer a turn that is over.
         dropQueuedFollowUp(id)
     }
 
-    private func turnEnded(_ id: UUID, hasReply: Bool) {
+    private func turnEnded(_ id: UUID) {
         let interrupted = interruptedTurns.remove(id) != nil
-        dismissed.remove(id)
-        if var sent = pendingFollowUp[id], !sent.turnEnded {
-            if seams.isFollowUpQueued(id) {
-                // The end of the turn whose dialog was dismissed. The message is typed into an idle
-                // tab now, so the next turn is certainly its own.
-                sent.midTurn = false
-                pendingFollowUp[id] = sent
-            } else if sent.midTurn {
-                sent.turnEnded = true
-                pendingFollowUp[id] = sent
-            } else {
-                pendingFollowUp[id] = nil
-            }
-            return
-        }
-        guard hasReply, !interrupted, seams.isGuidedTab(id) else { return }
+        guard !interrupted, seams.isGuidedTab(id) else { return }
         judging[id]?.cancel()
         judging[id] = Task { [weak self, pause] in
             await pause()
             guard let self, !Task.isCancelled else { return }
             await self.judgeReply(of: id)
-            guard !Task.isCancelled else { return }
-            self.judging[id] = nil
-            // Whoever's turn this was, the one before it was the last the old message could be in.
-            if self.pendingFollowUp[id]?.turnEnded == true { self.pendingFollowUp[id] = nil }
+            if !Task.isCancelled { self.judging[id] = nil }
         }
     }
 
@@ -218,21 +207,29 @@ final class GuideGate {
               // message, switched guided mode off or begun amending the brief meanwhile.
               !Task.isCancelled, seams.isIdle(id), seams.isGuidedTab(id), briefIsConfirmed(id)
         else { return }
-        followUp(verdict.reason, to: id, afterDialog: false)
+        followUp(verdict.reason, to: id, .afterReply)
     }
 
-    /// Whether the running or just ended turn is one the person started and not yet redirected.
-    /// Unknown counts as no: a redirect missed costs one question, and one too many never stops.
+    /// Whether the person's last message has not been redirected yet. Unknown counts as no: a redirect
+    /// missed costs one question, and one too many never stops.
     private func mayRedirect(_ id: UUID) async -> Bool {
-        guard !dismissed.contains(id) else { return false }
-        guard let sent = pendingFollowUp[id] else { return true }
-        guard sent.turnEnded else { return false }
-        return await seams.turnAnswersFollowUp(id) == false
+        guard let origin = await seams.turnOrigin(of: id) else { return false }
+        // The transcript remembers what an app that was restarted does not.
+        return !origin.hasFollowUp && !tally(id, origin).redirected
+    }
+
+    /// The count since the person last spoke, begun again if they have spoken since. Their message
+    /// scrolling out of sight in a long turn is not that.
+    private func tally(_ id: UUID, _ origin: TurnOrigin) -> Tally {
+        var tally = tallies[id] ?? Tally(person: origin.person)
+        if let person = origin.person, person != tally.person { tally = Tally(person: person) }
+        tallies[id] = tally
+        return tally
     }
 
     private func forgetTurn(_ id: UUID) {
         turnStarted(id)
-        pendingFollowUp[id] = nil
+        followUps[id] = nil
     }
 
     // MARK: Dialogs
@@ -254,11 +251,12 @@ final class GuideGate {
         answering[id]?.task.cancel()
         answering[id] = (call, Task { [weak self, pause] in
             var outcome = Outcome.refused
+            var verdict: PolicyDecision??
             for _ in 0..<Self.answerAttempts where outcome == .refused {
                 await pause()
                 // Cancelled means the tab left the dialog or moved to another one.
                 guard let self, !Task.isCancelled else { return }
-                outcome = await self.deal(with: call, in: id, agent: agent)
+                outcome = await self.deal(with: call, in: id, agent: agent, verdict: &verdict)
                 guard !Task.isCancelled else { return }
             }
             self?.handledCalls[id, default: []].insert(call)
@@ -285,7 +283,10 @@ final class GuideGate {
     ///
     /// Never called again after an accepted answer, landed or not: with several calls open, a second
     /// one could approve the card that replaced the first.
-    private func deal(with call: String, in id: UUID, agent: AgentID) async -> Outcome {
+    ///
+    /// `verdict` is kept between tries, because judging can read megabytes of transcript. It cannot go
+    /// stale: a call raised since is the newest one, and then `openCall` is no longer this dialog.
+    private func deal(with call: String, in id: UUID, agent: AgentID, verdict: inout PolicyDecision??) async -> Outcome {
         guard seams.openCall(of: id) == call, mayAnswer(id, agent), briefIsConfirmed(id) else { return .leftToPerson }
         guard let open = seams.openPrompt(of: id), open.callID == call else { return .refused }
         switch open {
@@ -295,19 +296,23 @@ final class GuideGate {
                   !Task.isCancelled, seams.openCall(of: id) == call, seams.isGuidedTab(id)
             else { return .leftToPerson }
             guard seams.answer(open, .deny, in: id) else { return .refused }
-            dismissed.insert(id)
-            followUp(TurnJudge.reasons[.question] ?? "", to: id, afterDialog: true)
+            // Even if the message is refused. Dismissed with nothing said, the agent asks again.
+            tallies[id, default: Tally()].redirected = true
+            followUp(TurnJudge.reasons[.question] ?? "", to: id, .afterDialog)
             return .answered
         case .permission:
             guard Self.policyAnswered.contains(agent) else { return .leftToPerson }
-            switch Self.decide(seams.pendingCalls(for: open, in: id)) {
+            if verdict == nil { verdict = .some(await judge(open, in: id)) }
+            guard !Task.isCancelled, seams.openCall(of: id) == call, mayAnswer(id, agent) else { return .leftToPerson }
+            switch verdict ?? nil {
             case nil:
                 return .leftToPerson
             case .allow?:
                 return seams.answer(open, .allow, in: id) ? .answered : .refused
             case .deny(let reason)?:
                 guard seams.answer(open, .deny, in: id) else { return .refused }
-                followUp(reason, to: id, afterDialog: true)
+                tallies[id, default: Tally()].denials += 1
+                followUp(reason, to: id, .afterDialog)
                 return .answered
             }
         case .signIn:
@@ -315,23 +320,24 @@ final class GuideGate {
         }
     }
 
+    private func judge(_ open: OpenPrompt, in id: UUID) async -> PolicyDecision? {
+        let decision = Self.decide(seams.pendingCalls(for: open, in: id))
+        guard case .deny? = decision else { return decision }
+        if let origin = await seams.turnOrigin(of: id) { _ = tally(id, origin) }
+        // The same refusal a fourth time changes nothing, and the person can.
+        return tallies[id]?.denials ?? 0 < Self.maxDenials ? decision : nil
+    }
+
     /// The policy's answer for a dialog that may be showing any of `calls`, or nil to leave it to the
-    /// person: having nothing against a call means yes only once the call is known to be read.
+    /// person. Anything found may refuse; only a call of a known shape may be approved (`KnownTool`).
     static func decide(_ calls: [PendingToolCall]) -> PolicyDecision? {
-        func verdict(_ call: PendingToolCall, _ text: String) -> PolicyDecision {
-            CommandPolicy.decide(tool: call.tool, summary: text)
-        }
         for call in calls {
-            if let denied = (call.commands + call.paths).lazy.map({ verdict(call, $0) }).first(where: { $0 != .allow }) {
-                return denied
+            for text in call.commands + call.paths {
+                let decision = CommandPolicy.decide(tool: call.tool, summary: text)
+                if decision != .allow { return decision }
             }
         }
-        // Text that is neither a command nor a path may be a description that quotes one, so the
-        // policy's objection to it is a doubt and not a verdict.
-        let clear = !calls.isEmpty && calls.allSatisfy { call in
-            call.isExplained && call.others.allSatisfy { verdict(call, $0) == .allow }
-        }
-        return clear ? .allow : nil
+        return !calls.isEmpty && calls.allSatisfy(\.isKnown) ? .allow : nil
     }
 
     // MARK: Following up
@@ -340,19 +346,19 @@ final class GuideGate {
         seams.projectRoot(of: id).map { briefState($0).isConfirmed } ?? false
     }
 
-    private func followUp(_ reason: String, to id: UUID, afterDialog: Bool) {
+    private func followUp(_ reason: String, to id: UUID, _ kind: FollowUp) {
         dropQueuedFollowUp(id)
         guard !seams.hasQueuedPrompt(id) else { return }   // the person's own words come first
         submitting = true
         defer { submitting = false }
-        let midTurn = !seams.isIdle(id)
         if seams.submitFollowUp(Self.followUpPrefix + reason, to: id) {
-            pendingFollowUp[id] = FollowUp(afterDialog: afterDialog, midTurn: midTurn)
+            followUps[id] = kind
+            tallies[id, default: Tally()].redirected = true
         }
     }
 
     private func dropQueuedFollowUp(_ id: UUID) {
-        guard pendingFollowUp[id] != nil, seams.withdrawFollowUp(from: id) else { return }
-        pendingFollowUp[id] = nil
+        guard followUps[id] != nil, seams.withdrawFollowUp(from: id) else { return }
+        followUps[id] = nil
     }
 }

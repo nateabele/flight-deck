@@ -15,7 +15,11 @@ final class GuideGateWiringTests: XCTestCase {
     }
 
     /// Runs in the gate's wait, where the agent would be getting on with it.
-    private final class Pause { var during: () -> Void = {} }
+    private final class Pause {
+        var during: () -> Void = {}
+        /// Keeps the gate waiting, and so holding the person's notification.
+        var holds = false
+    }
 
     private final class MemoryPreferences: PreferencesPersisting {
         func load() -> Preferences? { nil }
@@ -81,8 +85,12 @@ final class GuideGateWiringTests: XCTestCase {
             .success(TimelinePage(session: session, items: items, start: 0, end: 1, hasMore: false, reset: false))
         }
         let seams = StoreGuideGateSeams(store: store, prompts: prompts, timeline: timeline)
+        seams.transcript = { _ in [] }
         let pause = Pause()
-        let gate = GuideGate(seams: seams, pause: { pause.during() })
+        let gate = GuideGate(seams: seams, pause: {
+            pause.during()
+            while pause.holds, !Task.isCancelled { await Task.yield() }
+        })
         let notices = NoticeSpy()
         store.notifier = notices
         store.appIsActive = { false }
@@ -137,6 +145,7 @@ final class GuideGateWiringTests: XCTestCase {
         await f.commit(.busy)
         XCTAssertEqual(f.queue, [], "sent at the desk")
 
+        f.seams.transcript = { [line = claudeUser("half a thought", origin: "human")] _ in [SourceLine(offset: 0, text: line)] }
         await f.commit(.idle)
         XCTAssertEqual(f.queue, [Self.offer])
         XCTAssertEqual(f.store.submitPrompt("Deploy to staging", token: UUID(), to: f.tab), .queued)
@@ -332,6 +341,57 @@ final class GuideGateWiringTests: XCTestCase {
         XCTAssertEqual(f.notices.bodies, [])
     }
 
+    private enum GateOpens: CaseIterable { case whileWaiting, afterTheTabLeft, whileThePersonIsBriefly }
+
+    /// However it falls, the person hears once that the plan wants them. The last is the one that was
+    /// lost: they were back at the app for the moment the gate opened, so nothing was posted then, and
+    /// the held notice went with the dialog.
+    func testAPlanGateThatOpensDuringTheHoldIsPostedOnce() async throws {
+        for opens in GateOpens.allCases {
+            let f = standUp(), claude: pid_t = 4242, plannotator: pid_t = 9001
+            let registry = root.appendingPathComponent("gates-\(opens)", isDirectory: true)
+            try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: true)
+            try Data(#"{"pid":9001,"port":54233,"url":"http://localhost:54233","mode":"plan","project":"p","startedAt":"2026-08-29T17:40:36.186Z"}"#.utf8)
+                .write(to: registry.appendingPathComponent("9001.json"))
+            let gates = PlanGateService(callID: { $0 == f.tab ? "toolu_PLAN" : nil }, pid: { $0 == f.tab ? claude : nil }, sessions: { [f.tab] })
+            gates.registryDirectory = registry
+            gates.isAlive = { _ in true }
+            gates.parentOf = { $0 == plannotator ? claude : nil }
+            gates.makeClient = { PlanGateClient(port: $0, transport: { _ in (Data(##"{"plan":"# Plan"}"##.utf8), 200) }) }
+            f.store.planGates = gates
+            await f.commit(.busy)
+            f.pause.holds = true
+            block(f)
+            XCTAssertEqual(f.notices.bodies, [], "held")
+
+            let busy = [f.tab: SessionStatus(activity: .busy)]
+            if opens == .afterTheTabLeft { f.store.applyRegistryForTesting(busy) }
+            if opens == .whileThePersonIsBriefly { f.store.appIsActive = { true } }
+            await gates.refresh()
+            f.store.deliverPlanGateNotifications()
+            XCTAssertNotNil(gates.gate(for: f.tab))
+            f.store.appIsActive = { false }
+            f.store.applyRegistryForTesting(busy)
+            f.pause.holds = false
+            await f.gate.settle()
+            XCTAssertEqual(f.notices.bodies, ["A plan is ready for your review."], "\(opens)")
+        }
+    }
+
+    /// The phone's blind stop, on the same card: nothing pressed is not a stop, and the same tap sent
+    /// again must not be taken for one already done.
+    func testAnAbortThatPressesNothingSaysSo() async throws {
+        let f = try agy("git status", screen: "")
+        f.store.preferences?.guideMode = .developer
+        f.store.openPromptProbe = nil
+        block(f)
+        let token = UUID()
+        XCTAssertEqual(f.store.abortPrompt(in: f.tab, token: token), .unreadableScreen)
+        f.spy.viewportOverride = GeminiScreens.commandDialog
+        XCTAssertEqual(f.store.abortPrompt(in: f.tab, token: token), .dispatched)
+        XCTAssertEqual(f.spy.events.last, .ret)
+    }
+
     /// agy's refusal is a row it has to find, and a card still being drawn has none. Telling the
     /// agent it was refused, with the card still up, would be false.
     func testAnAgyDenyThatPressesNothingIsTriedAgainAndNotReported() async throws {
@@ -353,18 +413,122 @@ final class GuideGateWiringTests: XCTestCase {
 
     // MARK: Whose turn it is
 
-    func testTheTranscriptSaysWhoStartedTheTurn() async {
-        let f = standUp()
-        func answers(_ items: TimelineItem...) async -> Bool? {
-            let timeline = TimelineService(store: f.store)
-            timeline.reader = { session, _, _, _, _, _ in
-                .success(TimelinePage(session: session, items: items, start: 0, end: 1, hasMore: false, reset: false))
-            }
-            return await StoreGuideGateSeams(store: f.store, prompts: f.prompts, timeline: timeline).turnAnswersFollowUp(f.tab)
+    private func origin(_ agent: AgentID, _ records: String...) -> TurnOrigin {
+        StoreGuideGateSeams.origin(in: records.enumerated().map { SourceLine(offset: $0.offset * 1000, text: $0.element) }, agent: agent)
+    }
+
+    private func claudeUser(_ text: String, origin: String? = nil) -> String {
+        let mark = origin.map { #","origin":{"kind":"\#($0)"}"# } ?? ""
+        return #"{"type":"user"\#(mark),"message":{"role":"user","content":[{"type":"text","text":"\#(text)"}]}}"#
+    }
+
+    /// Claude marks each message with who sent it. What wakes it is a `user` record like any other.
+    func testOnlyThePersonsOwnMessageStartsANewCount() {
+        let person = claudeUser("Build it", origin: "human"), guide = claudeUser(Self.offer, origin: "human")
+        let mine = TurnOrigin(person: "0#0", hasFollowUp: false)
+        XCTAssertEqual(origin(.claude, person), mine)
+        XCTAssertEqual(origin(.claude, claudeUser("Build it")), mine, "an older claude marks nothing")
+        for other in [claudeUser("Check the build", origin: "task-notification"), claudeUser("Check the build", origin: "scheduled"),
+                      claudeUser("[Request interrupted by user for tool use]"), claudeUser("<task-notification>done</task-notification>"),
+                      claudeUser(SessionStore.resumePrompt, origin: "human"), claudeUser(SessionStore.accountSwitchContinuePrompt, origin: "human")] {
+            XCTAssertEqual(origin(.claude, person, other), mine, other)
         }
-        let person = Self.item(.userTurn, "Build it"), guide = Self.item(.userTurn, Self.offer), reply = Self.item(.assistantText, "Done")
-        let a = await answers(person, reply, guide, reply), b = await answers(guide, reply, person, reply), c = await answers(reply)
-        XCTAssertEqual([a, b, c], [true, false, nil])
+        XCTAssertEqual(origin(.claude, person, guide), TurnOrigin(person: "0#0", hasFollowUp: true))
+        XCTAssertEqual(origin(.claude, person, guide, person), TurnOrigin(person: "2000#0", hasFollowUp: false))
+        XCTAssertEqual(origin(.claude, guide), TurnOrigin(person: nil, hasFollowUp: true))
+        XCTAssertEqual(origin(.grok, #"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Go"}}}}"#), mine)
+    }
+
+    /// From a real claude 2.1 transcript: both wakes in it are task notifications.
+    func testACapturedTaskNotificationIsNotThePerson() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "agent-async-launch.captured", withExtension: "jsonl", subdirectory: "Fixtures/Claude"))
+        let records = String(decoding: try Data(contentsOf: url), as: UTF8.self).split(separator: "\n").map(String.init)
+        let wakes = records.filter { $0.contains("task-notification\"}") }
+        XCTAssertEqual(wakes.count, 2)
+        for wake in wakes { XCTAssertEqual(origin(.claude, wake), TurnOrigin(person: nil, hasFollowUp: false)) }
+    }
+
+    func testTheSeamReadsTheTabsOwnTranscript() async {
+        let f = standUp()
+        f.seams.transcript = { [line = claudeUser("Build it")] _ in [SourceLine(offset: 7, text: line)] }
+        let origin = await f.seams.turnOrigin(of: f.tab)
+        XCTAssertEqual(origin, TurnOrigin(person: "7#0", hasFollowUp: false))
+        let gone = await f.seams.turnOrigin(of: UUID())
+        XCTAssertNil(gone)
+    }
+
+    // MARK: Each agent's own tools, as each agent writes them
+
+    /// `tool-calls.captured.jsonl` is what grok 1.0.30 wrote for one call of each tool.
+    func testEveryKnownGrokToolIsStillAnswered() throws {
+        let records = try GrokFixture.lines("tool-calls.captured.jsonl")
+        var decisions: [String: PolicyDecision?] = [:]
+        for record in records {
+            let update = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any])
+                .flatMap { $0["params"] as? [String: Any] }?["update"] as? [String: Any])
+            let id = try XCTUnwrap(update["toolCallId"] as? String), tool = try XCTUnwrap(update["title"] as? String)
+            decisions[tool] = GuideGate.decide(GrokOpenPromptReader().pendingCalls(
+                for: .permission(callID: id, tool: tool, summary: nil), inTranscriptAt: nowhere, tail: lines(record)) ?? [])
+        }
+        for tool in ["run_terminal_command", "read_file", "list_dir", "grep", "write", "search_replace"] {
+            XCTAssertEqual(decisions[tool], .allow, tool)
+        }
+        XCTAssertEqual(decisions["use_tool"], .some(nil), "the same write, by an MCP server")
+        XCTAssertEqual(decisions.count, 7)
+    }
+
+    func testAGrokToolThatIsNotItsOwnIsLeftToThePerson() {
+        for namespace in ["mcp", ""] {
+            let calls = GrokOpenPromptReader().pendingCalls(
+                for: .permission(callID: "w", tool: "write", summary: nil), inTranscriptAt: nowhere,
+                tail: lines(grokCall("w", "write", #"{"file_path":"/p/a","content":"x"}"#, namespace: namespace)))
+            XCTAssertNil(GuideGate.decide(calls ?? []), namespace)
+        }
+    }
+
+    /// Every call agy made in a captured run, and the two inputs its approval dialogs were captured on.
+    func testEveryKnownAgyToolIsStillAnswered() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "gemini-stream-schema", withExtension: "jsonl", subdirectory: "Fixtures/Intake"))
+        var seen: Set<String> = []
+        for line in String(decoding: try Data(contentsOf: url), as: UTF8.self).split(separator: "\n") {
+            guard let record = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let info = (record["step_update"] as? [String: Any])?["tool_info"] as? [String: Any],
+                  let tool = info["name"] as? String, let input = info["parameters"] as? [String: Any] else { continue }
+            guard ["run_command", "write_to_file", "view_file"].contains(tool) else { continue }
+            seen.insert(tool)
+            XCTAssertEqual(GuideGate.decide([PendingToolCall(agent: .gemini, tool: tool, input: input)]), .allow, "\(tool) \(input)")
+        }
+        XCTAssertEqual(seen, ["run_command", "write_to_file", "view_file"])
+        for (tool, input) in [("write_to_file", ["TargetFile": "/tmp/a.txt", "CodeContent": "hi", "toolSummary": "Create a.txt"]),
+                              // The worked example in agy 1.5.31's own system prompt.
+                              ("run_command", ["CommandLine": "npm test", "Cwd": "/home/project/", "Blocking": true, "WaitMsBeforeAsync": 0,
+                                               "explanation": "Running the test suite again."])] as [(String, [String: Any])] {
+            XCTAssertEqual(GuideGate.decide([PendingToolCall(agent: .gemini, tool: tool, input: input)]), .allow, tool)
+        }
+    }
+
+    /// `bash` is a captured event. The rest are the calls OpenCode 1.18.34's own code makes to ask.
+    func testEveryKnownOpenCodePermissionIsStillAnswered() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "global-events.captured", withExtension: "jsonl", subdirectory: "Fixtures/OpenCode"))
+        let asked = try XCTUnwrap(String(decoding: try Data(contentsOf: url), as: UTF8.self).split(separator: "\n")
+            .first { $0.contains("permission.asked") }.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? nil)
+        let properties = try XCTUnwrap((asked["payload"] as? [String: Any])?["properties"] as? [String: Any])
+        func decide(_ permission: String, _ metadata: [String: Any]) throws -> PolicyDecision? {
+            let record: [String: Any] = ["type": "prompt.asked", "kind": "permission", "id": "per_1", "permission": permission,
+                                         "patterns": ["x"], "metadata": metadata]
+            return GuideGate.decide(openCode(String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)))
+        }
+        XCTAssertEqual(try decide(try XCTUnwrap(properties["permission"] as? String), try XCTUnwrap(properties["metadata"] as? [String: Any])), .allow)
+        for (permission, metadata) in [
+            ("external_directory", ["command": "ls /tmp", "directories": ["/tmp"], "patterns": ["/tmp/*"]]),
+            ("external_directory", ["filepath": "/tmp/a.txt", "parentDir": "/tmp"]),
+            ("edit", ["filepath": "/p/a.txt", "diff": "+x"]), ("glob", ["pattern": "**/*.ts"]),
+            ("grep", ["pattern": "TODO", "path": "/p", "include": "*.ts"]),
+            ("webfetch", ["url": "https://example.com", "format": "markdown", "timeout": 30]),
+            ("websearch", ["query": "swift", "numResults": 8, "livecrawl": "fallback", "type": "auto", "provider": "exa"]),
+        ] as [(String, [String: Any])] {
+            XCTAssertEqual(try decide(permission, metadata), .allow, "\(permission) \(metadata)")
+        }
     }
 
     // MARK: What each reader hands the policy
@@ -375,8 +539,8 @@ final class GuideGateWiringTests: XCTestCase {
 
     private let nowhere = URL(fileURLWithPath: "/nowhere/session/updates.jsonl")
 
-    private func grokCall(_ id: String, _ tool: String, _ input: String) -> String {
-        #"{"params":{"update":{"sessionUpdate":"tool_call","toolCallId":"\#(id)","title":"\#(tool)","rawInput":\#(input)}}}"#
+    private func grokCall(_ id: String, _ tool: String, _ input: String, namespace: String = "grok_build") -> String {
+        #"{"params":{"update":{"sessionUpdate":"tool_call","toolCallId":"\#(id)","title":"\#(tool)","rawInput":\#(input),"_meta":{"x.ai/tool":{"name":"\#(tool)","namespace":"\#(namespace)"}}}}}"#
     }
 
     func testGrokHandsOverEveryOpenCallOfTheTurnWhole() {
@@ -390,8 +554,8 @@ final class GuideGateWiringTests: XCTestCase {
                 grokCall("sub", "spawn_subagent", #"{"prompt":"x"}"#),
                 grokCall("a", "run_terminal_command", #"{"command":"npm test\ngit push -f"}"#),
                 grokCall("b", "write", #"{"file_path":"/p/a.txt","content":"x"}"#))),
-            [PendingToolCall(tool: "run_terminal_command", command: "npm test\ngit push -f"),
-             PendingToolCall(tool: "write", paths: ["/p/a.txt"])])
+            [PendingToolCall(agent: .grok, tool: "run_terminal_command", input: ["command": "npm test\ngit push -f"]),
+             PendingToolCall(agent: .grok, tool: "write", input: ["file_path": "/p/a.txt", "content": "x"])])
     }
 
     /// grok draws a child's card in the parent's terminal, where the parent's own may be up instead.
@@ -431,9 +595,13 @@ final class GuideGateWiringTests: XCTestCase {
         f.prompts.tail = { _, limit in limit > 256 ? (turn, true) : ([turn[2]], true) }
         guard case .deny? = GuideGate.decide(f.prompts.pendingCalls(for: open, inSession: f.tab))
         else { return XCTFail("the push is outside the first window") }
-        f.prompts.tail = { _, _ in ([turn[2]], true) }
+        let limits = Limits()
+        f.prompts.tail = { _, limit in limits.asked.append(limit); return ([turn[2]], true) }
         XCTAssertEqual(f.prompts.pendingCalls(for: open, inSession: f.tab), [], "never reached")
+        XCTAssertEqual(limits.asked, [256, 2048, PromptService.maxTailRecords])
     }
+
+    private final class Limits: @unchecked Sendable { var asked: [Int] = [] }
 
     /// A plan review is the person's, and a call outside the window was not read.
     func testGrokHandsOverNothingItCannotVouchFor() {
@@ -454,8 +622,8 @@ final class GuideGateWiringTests: XCTestCase {
         let push = GeminiAdapterTests.payload(callID: "c1", tool: "run_command", args: #"{"CommandLine":"git push -f","Cwd":"/p"}"#)
         let list = GeminiAdapterTests.payload(callID: "c2", tool: "run_command", args: #"{"CommandLine":"ls","toolSummary":"List"}"#)
         try GeminiAdapterTests.makeStore(store, rows: [(1, 132, 9, push), (2, 132, 9, list)])
-        XCTAssertEqual(pending(), [PendingToolCall(tool: "run_command", command: "git push -f", paths: ["/p"]),
-                                   PendingToolCall(tool: "run_command", input: ["CommandLine": "ls", "toolSummary": "List"])])
+        XCTAssertEqual(pending(), [PendingToolCall(agent: .gemini, tool: "run_command", input: ["CommandLine": "git push -f", "Cwd": "/p"]),
+                                   PendingToolCall(agent: .gemini, tool: "run_command", input: ["CommandLine": "ls", "toolSummary": "List"])])
         try GeminiAdapterTests.makeStore(store, rows: [(1, 132, 9, Data([0xFF])), (2, 132, 9, list)])
         XCTAssertEqual(pending(), [], "a step that cannot be decoded may be the one on screen")
         let ask = GeminiAdapterTests.payload(callID: "c2", tool: "ask_question", args: "{}")
@@ -475,12 +643,12 @@ final class GuideGateWiringTests: XCTestCase {
     /// outside the project with `metadata.filepath`.
     func testOpenCodeHandsOverTheCommandOrTheFile() {
         XCTAssertEqual(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["ls"],"metadata":{"command":"ls\nrm -rf ~"}}"#),
-                       [PendingToolCall(tool: "bash", command: "ls\nrm -rf ~")])
+                       [PendingToolCall(agent: .opencode, tool: "bash", input: ["command": "ls\nrm -rf ~"])])
         // The command is what matters here: the pattern alone names only a folder.
         XCTAssertEqual(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{"command":"rm -rf ~","directories":["/Users/x"]}}"#)),
                        CommandPolicy.decide(tool: "bash", summary: "rm -rf ~"))
-        XCTAssertEqual(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{}}"#),
-                       [], "a shell may have raised it")
+        XCTAssertNil(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"external_directory","patterns":["/Users/x/*"],"metadata":{}}"#)),
+                     "a shell may have raised it")
         XCTAssertEqual(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_2","permission":"bash","patterns":["ls"],"metadata":{"command":"ls"}}"#), [])
         XCTAssertNil(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"bash","patterns":["ls"],"metadata":{}}"#)),
                      "patterns leave out `cd` and how the commands are joined")
@@ -491,7 +659,9 @@ final class GuideGateWiringTests: XCTestCase {
     func testOpenCodesLoopAndMcpPermissionsAreLeftToThePerson() {
         for asked in [#""permission":"doom_loop","patterns":["read"],"metadata":{"tool":"read","input":{"filePath":"/p/a"}}"#,
                       #""permission":"doom_loop","patterns":["bash"],"metadata":{"tool":"bash","input":{"command":"ls"}}"#,
-                      #""permission":"github_merge_pr","patterns":["*"],"metadata":{}"#] {
+                      #""permission":"github_merge_pr","patterns":["*"],"metadata":{}"#,
+                      #""permission":"websearch","patterns":["*"],"metadata":{}"#,
+                      #""permission":"bash","patterns":["*"],"metadata":{}"#] {
             XCTAssertNil(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1",\#(asked)}"#)), asked)
         }
         XCTAssertEqual(GuideGate.decide(openCode(#"{"type":"prompt.asked","kind":"permission","id":"per_1","permission":"edit","patterns":["a.txt"],"metadata":{"filepath":"/p/a.txt","diff":"+git push --force"}}"#)), .allow)

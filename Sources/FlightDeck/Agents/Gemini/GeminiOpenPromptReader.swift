@@ -40,7 +40,10 @@ struct GeminiOpenPromptReader: AgentOpenPromptReader {
               // capture shows that dialog, and an allow would pick its first row.
               !calls.contains(where: { $0.tool.hasPrefix("ask_") })
         else { return [] }
-        return PendingToolCall.reading(calls.map { ($0.tool, $0.argumentsJSON) })
+        let inputs = calls.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.argumentsJSON.utf8))) as? [String: Any] }
+        // One that is not an object was not read, and it may be the one on screen.
+        guard inputs.count == calls.count else { return [] }
+        return zip(calls, inputs).map { PendingToolCall(agent: .gemini, tool: $0.tool, input: $1) }
     }
 
     /// No path, no store: nothing can be derived from lines alone (see the type's comment).

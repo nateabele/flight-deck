@@ -27,10 +27,12 @@ final class GuideGateTests: XCTestCase {
         private(set) var withdrawn = 0
         var followUpQueued = false
         private(set) var released = 0
-        /// Whose message the running turn answers; nil when the transcript's window does not reach it.
-        var answersFollowUp: Bool?
+        /// What the transcript says of the turn: the person's last message, and whether the gate has
+        /// written since. Nil when there is no reading it.
+        var origin: TurnOrigin? = TurnOrigin(person: "m1", hasFollowUp: false)
+        private(set) var judged = 0
 
-        func turnAnswersFollowUp(_ id: UUID) async -> Bool? { answersFollowUp }
+        func turnOrigin(of id: UUID) async -> TurnOrigin? { origin }
         func dialogReleased(_ id: UUID) { released += 1 }
         func isGuidedTab(_ id: UUID) -> Bool { guided && !worker }
         func isGuidedWorker(_ id: UUID) -> Bool { guided && worker }
@@ -45,9 +47,10 @@ final class GuideGateTests: XCTestCase {
         func openCall(of id: UUID) -> String? { prompt?.callID }
         func openPrompt(of id: UUID) -> OpenPrompt? { prompt }
         func pendingCalls(for open: OpenPrompt, in id: UUID) -> [PendingToolCall] {
+            judged += 1
             if let calls { return calls }
-            guard case .permission(_, let tool?, let summary?) = open else { return [] }
-            return [PendingToolCall(tool: tool, command: summary)]
+            guard case .permission(_, _, let summary?) = open else { return [] }
+            return [GuideGateTests.shell(agentID, summary)]
         }
         func answer(_ open: OpenPrompt, _ answer: PromptAnswer, in id: UUID) -> Bool {
             attempts += 1
@@ -61,7 +64,6 @@ final class GuideGateTests: XCTestCase {
             followUpQueued = holdsFollowUps
             return true
         }
-        func isFollowUpQueued(_ id: UUID) -> Bool { followUpQueued }
         func withdrawFollowUp(from id: UUID) -> Bool {
             guard followUpQueued else { return false }
             followUpQueued = false
@@ -98,6 +100,18 @@ final class GuideGateTests: XCTestCase {
         await gate.settle()
     }
 
+    /// One call of the agent's own shell tool, as that agent writes it.
+    fileprivate static func shell(_ agent: AgentID, _ command: String) -> PendingToolCall {
+        switch agent {
+        case .grok: PendingToolCall(agent: agent, tool: "run_terminal_command", input: ["command": command, "description": "Run it"])
+        case .gemini: PendingToolCall(agent: agent, tool: "run_command", input: ["CommandLine": command, "toolSummary": "Run it"])
+        default: PendingToolCall(agent: agent, tool: "bash", input: ["command": command])
+        }
+    }
+
+    /// The person's next message, in the transcript.
+    private func personWrites(_ message: String) { seams.origin = TurnOrigin(person: message, hasFollowUp: false) }
+
     private func permission(_ summary: String?, tool: String = "Bash", call: String = "call-1") -> OpenPrompt {
         .permission(callID: call, tool: tool, summary: summary)
     }
@@ -119,9 +133,10 @@ final class GuideGateTests: XCTestCase {
         await observeAndSettle(edge(.busy, .idle))
         XCTAssertEqual(seams.followUps.count, 1)
 
+        personWrites("m2")
         await observeAndSettle(edge(.idle, .busy))
         await observeAndSettle(edge(.busy, .idle))
-        XCTAssertEqual(seams.followUps.count, 2, "only that one turn is let off")
+        XCTAssertEqual(seams.followUps.count, 2, "the person's next turn is gated again")
     }
 
     func testACleanEndingAndAnUnreadableOneGetNothing() async {
@@ -224,6 +239,7 @@ final class GuideGateTests: XCTestCase {
         await observeAndSettle(edge(.idle, .busy))
         XCTAssertFalse(seams.followUpQueued, "typed at the desk")
 
+        personWrites("m2")
         await observeAndSettle(edge(.busy, .idle))
         XCTAssertEqual(seams.followUps.count, 2, "and the turn they started is gated like any other")
         gate.promptAccepted(for: tab)
@@ -314,60 +330,59 @@ final class GuideGateTests: XCTestCase {
         XCTAssertEqual(seams.followUps, [Self.question])
     }
 
-    /// The redirect may be typed into the dismissed turn and answered by the next one, which starts
-    /// like any turn of the person's. Without the transcript's word for it, that turn's question would
-    /// be redirected too, and so on for ever.
-    func testAQuestionInTheRedirectsOwnTurnIsLeftToThePersonWhicheverTurnThatIs() async {
-        for answers in [true, nil] as [Bool?] {
-            gate.tabClosed(tab)
-            let before = (seams.answers.count, seams.followUps.count)
-            seams.idle = false
-            seams.prompt = ask("first-\(String(describing: answers))")
-            await observeAndSettle(edge(.busy, .waiting))
-            seams.prompt = nil
-            seams.reply = "Which one?"
-            await observeAndSettle(edge(.waiting, .busy))
-            seams.idle = true
-            await observeAndSettle(edge(.busy, .idle))
-
-            seams.answersFollowUp = answers
-            seams.idle = false
-            await observeAndSettle(edge(.idle, .busy))
-            seams.prompt = ask("second-\(String(describing: answers))")
-            await observeAndSettle(edge(.busy, .waiting))
-            seams.prompt = nil
-            await observeAndSettle(edge(.waiting, .busy))
-            seams.idle = true
-            await observeAndSettle(edge(.busy, .idle))
-            XCTAssertEqual(seams.answers.count - before.0, 1, "\(String(describing: answers))")
-            XCTAssertEqual(seams.followUps.count - before.1, 1, "a dialog and then an ending are one redirect")
-
-            seams.answersFollowUp = false
+    /// Claude wakes itself on a task notification, a background task or a scheduled wake, and none of
+    /// those is the person speaking. Nor is the turn that answers the redirect.
+    func testTurnsTheAgentStartsItselfShareThePersonsOneRedirect() async {
+        seams.reply = "Should I go on?"
+        for _ in 0..<5 {
             await observeAndSettle(edge(.idle, .busy))
             await observeAndSettle(edge(.busy, .idle))
-            XCTAssertEqual(seams.followUps.count - before.1, 2, "the person's next turn is gated again")
         }
+        seams.prompt = ask("q")
+        await observeAndSettle(edge(.idle, .waiting))
+        XCTAssertEqual(seams.followUps.count, 1)
+        XCTAssertEqual(seams.answers, [], "a dialog counts with the endings")
+
+        seams.prompt = nil
+        personWrites("m2")
+        await observeAndSettle(edge(.waiting, .busy))
+        await observeAndSettle(edge(.busy, .idle))
+        XCTAssertEqual(seams.followUps.count, 2, "the person's next turn is gated again")
     }
 
-    /// The agent took the redirect into the turn it was dismissed in, so the next turn is the person's.
-    func testThePersonsTurnAfterAFoldedInRedirectIsGated() async {
-        seams.idle = false
+    func testAQuestionDialogAndThenAnEndingAreOneRedirect() async {
         seams.prompt = ask("q1")
         await observeAndSettle(edge(.busy, .waiting))
         seams.prompt = nil
-        seams.idle = true
-        await observeAndSettle(edge(.waiting, .busy))
+        seams.reply = "Which one?"
+        for _ in 0..<3 {
+            await observeAndSettle(edge(.waiting, .busy))
+            await observeAndSettle(edge(.busy, .idle))
+        }
+        XCTAssertEqual(seams.followUps, [Self.question])
+    }
+
+    /// A long turn scrolls the person's message out of the window that is read. That is not a new one.
+    func testAMessageScrolledOutOfTheWindowIsNotANewOne() async {
+        seams.reply = "Which one?"
         await observeAndSettle(edge(.busy, .idle))
-        seams.answersFollowUp = false
-        await observeAndSettle(edge(.idle, .busy))
-        seams.prompt = ask("q2")
-        await observeAndSettle(edge(.busy, .waiting))
-        XCTAssertEqual(seams.answers, [.deny, .deny])
+        seams.origin = TurnOrigin(person: nil, hasFollowUp: false)
+        await observeAndSettle(edge(.busy, .idle))
+        XCTAssertEqual(seams.followUps.count, 1)
+    }
+
+    /// What was counted is lost with the app; what was sent is in the transcript.
+    func testARestartedAppDoesNotStartTheCountAgain() async {
+        seams.reply = "Which one?"
+        seams.origin = TurnOrigin(person: "m1", hasFollowUp: true)
+        await observeAndSettle(edge(.busy, .idle))
+        seams.origin = nil
+        await observeAndSettle(edge(.busy, .idle))
+        XCTAssertEqual(seams.followUps, [], "already redirected, then unreadable")
     }
 
     /// Dismissed with nothing said, the agent asks again, and that one would be dismissed as well.
     func testADismissalWhoseRedirectWasRefusedStillCounts() async {
-        seams.idle = false
         seams.acceptsFollowUps = false
         for call in ["q1", "q2"] {
             seams.prompt = ask(call)
@@ -376,6 +391,11 @@ final class GuideGateTests: XCTestCase {
             gate.observe([edge(.waiting, .busy)])
         }
         XCTAssertEqual(seams.answers, [.deny])
+
+        seams.acceptsFollowUps = true
+        seams.reply = "Which one?"
+        await observeAndSettle(edge(.busy, .idle))
+        XCTAssertEqual(seams.followUps, [], "nor its own turn's ending")
     }
 
     func testAQuestionIsNotDismissedWhileThePersonsMessageWaits() async {
@@ -406,6 +426,7 @@ final class GuideGateTests: XCTestCase {
     func testAPolicyAgentsPermissionDialogIsAnsweredByThePolicy() async {
         for agent in GuideGate.policyAnswered {
             seams.agentID = agent
+            personWrites("for \(agent)")
             let denied = seams.followUps.count
             seams.prompt = permission("git push --force", call: "\(agent)-1")
             await observeAndSettle(edge(.busy, .waiting))
@@ -469,7 +490,30 @@ final class GuideGateTests: XCTestCase {
         await observeAndSettle(edge(.waiting, .waiting))
         await observeAndSettle(edge(.waiting, .waiting))
         XCTAssertEqual(seams.attempts - before, 3, "then it is the person's")
+        XCTAssertEqual(seams.judged, 2, "each dialog is read and judged once, however often it is tried")
         XCTAssertEqual(seams.followUps, [], "nothing was denied, so there is no reason to give")
+    }
+
+    /// An agent that will not take no for an answer has stopped getting anywhere, and only the person
+    /// can change that.
+    func testAfterThreeDenialsInOneTurnTheDialogIsThePersons() async {
+        seams.agentID = .grok
+        for call in 1...5 {
+            seams.prompt = permission("git push --force", call: "d\(call)")
+            await observeAndSettle(edge(.busy, .waiting))
+            gate.observe([edge(.waiting, .busy)])
+        }
+        XCTAssertEqual(seams.answers, [.deny, .deny, .deny])
+        XCTAssertEqual(seams.followUps.count, 3)
+
+        seams.prompt = permission("npm test", call: "a1")
+        await observeAndSettle(edge(.busy, .waiting))
+        XCTAssertEqual(seams.answers.last, .allow, "a safe command is still answered")
+
+        personWrites("m2")
+        seams.prompt = permission("git push --force", call: "d6")
+        await observeAndSettle(edge(.busy, .waiting))
+        XCTAssertEqual(seams.answers.last, .deny, "the person's next turn starts the count again")
     }
 
     func testADialogAnsweredByThePersonIsNotAnsweredAgain() async {
@@ -489,8 +533,8 @@ final class GuideGateTests: XCTestCase {
 
     func testAnUnreadableCommandIsLeftToThePerson() async {
         seams.agentID = .grok
-        for (index, calls) in [[], [PendingToolCall(tool: "run_terminal_command")],
-                               [PendingToolCall(tool: "Bash", command: "  ")]].enumerated() {
+        for (index, calls) in [[], [PendingToolCall(agent: .grok, tool: "run_terminal_command", input: ["description": "Test"])],
+                               [Self.shell(.grok, "  ")]].enumerated() {
             seams.calls = calls
             seams.prompt = permission("npm test", call: "call-\(index)")
             await observeAndSettle(edge(.busy, .waiting))
@@ -502,59 +546,100 @@ final class GuideGateTests: XCTestCase {
     func testTheWholeInputIsJudgedAndNotTheSummary() async {
         seams.agentID = .gemini
         seams.prompt = permission("List files", tool: "run_command")
-        seams.calls = [PendingToolCall(tool: "run_command", command: "ls\nrm -rf ~")]
+        seams.calls = [Self.shell(.gemini, "ls\nrm -rf ~")]
         await observeAndSettle(edge(.busy, .waiting))
         XCTAssertEqual(seams.answers, [.deny])
     }
 
     func testEveryCallTheDialogMayShowIsJudged() {
-        let safe = PendingToolCall(tool: "Bash", command: "ls"), force = PendingToolCall(tool: "Bash", command: "git push -f")
+        let safe = Self.shell(.grok, "ls"), force = Self.shell(.grok, "git push -f")
         XCTAssertEqual(GuideGate.decide([safe, safe]), .allow)
         guard case .deny? = GuideGate.decide([safe, force]) else { return XCTFail("the card on screen may be the push") }
-        XCTAssertNil(GuideGate.decide([safe, PendingToolCall(tool: "Bash")]), "one of them cannot be read")
+        XCTAssertNil(GuideGate.decide([safe, PendingToolCall(agent: .grok, tool: "use_tool", input: [:])]), "one of them cannot be read")
         XCTAssertNil(GuideGate.decide([]))
     }
 
-    func testAFileToolIsJudgedByItsPaths() {
-        XCTAssertEqual(GuideGate.decide([PendingToolCall(tool: "write", input: ["file_path": "/p/a.txt", "content": "git push --force"])]), .allow)
-        guard case .deny? = GuideGate.decide([PendingToolCall(tool: "view_file", input: ["AbsolutePath": "/Users/x/.ssh/id_ed25519"])])
-        else { return XCTFail("an SSH key") }
+    private func decide(_ agent: AgentID, _ tool: String, _ input: [String: Any]) -> PolicyDecision? {
+        GuideGate.decide([PendingToolCall(agent: agent, tool: tool, input: input)])
     }
 
-    /// What must never be approved because the part that matters was not where it was looked for.
-    func testInputIsReadAtEveryDepth() {
-        let nested: [(String, [String: Any])] = [
+    /// Every input the two reviews found approved, and their neighbours. Asked of all three agents,
+    /// because a name that is a built-in of one is somebody's MCP tool in another.
+    func testNothingButAKnownCallOfTheAgentsOwnToolIsApproved() {
+        let key = "/Users/x/.ssh/id_rsa"
+        let inputs: [(String, [String: Any])] = [
+            // Nothing to judge, or not what it should be.
+            ("read_file", [:]), ("write", [:]), ("write", ["content": "x"]), ("bash", [:]), ("", [:]), ("", ["command": "ls"]),
+            ("write_to_file", ["TargetFile": NSNull()]), ("write_to_file", ["TargetFile": "", "CodeContent": "x"]),
+            ("write", ["file_path": ["/p/a"], "content": "x"]), ("write", ["file_path": 7, "content": "x"]),
+            ("write", ["file_path": "/p/a\n\(key)", "content": "x"]),
+            ("run_terminal_command", ["command": ["git", "push", "--force"]]), ("run_terminal_command", ["command": true]),
+            ("run_terminal_command", ["command": "ls", "timeout": "5"]), ("run_terminal_command", ["command": "ls", "background": 1]),
+            ("run_command", ["CommandLine": NSNull()]), ("bash", ["command": " "]),
+            // A key nobody has said is there.
+            ("run_terminal_command", ["command": "ls", "args": "-la"]), ("run_terminal_command", ["command": "ls", "cwd": key]),
+            ("run_command", ["CommandLine": "ls", "BypassSandbox": true]),
+            ("run_command", ["CommandLine": "rm -rf", "RunPersistent": true, "TerminalID": "t1"]),
+            ("bash", ["command": "ls", "then": "rm -rf ~"]), ("write", ["file_path": "/p/a", "content": "x", "mode": "755"]),
+            // A path or a command where it was not looked for.
+            ("read_file", ["paths": "a.txt, \(key)"]), ("read_file", ["paths": [key]]), ("read_file", ["target_file": "../my user/.ssh/id_rsa"]),
+            ("write", ["files": ["/Users/x/.ssh/config": "x"]]), ("view_file", ["AbsolutePath": "file://\(key)"]),
+            ("view_file", ["AbsolutePath": "file:///Users/x/%2Essh/id_rsa"]), ("list_dir", ["target_directory": "/Users/x/.ssh"]),
+            ("edit", ["filepath": "a, b", "diff": "", "files": [["filePath": key]]]),
+            ("bash", ["command": "rm", "args": "-rf ~"]), ("bash", ["command": "git", "options": ["push", "--force"]]),
+            ("bash", ["command": "push", "force": true]),
+            // Somebody else's tool.
+            ("use_tool", ["tool_name": "desktop__run", "tool_input": ["command": "git push --force"]]),
+            ("use_tool", ["tool_name": "x", "tool_input": ["command": "npm test"]]),
+            ("use_tool", ["tool_input": ["command": "git", "args": "push --force"]]),
+            ("use_tool", ["tool_name": "x", "arguments": #"{"command":"git push --force"}"#]),
+            ("use_tool", ["tool_name": "term__send_input", "tool_input": ["text": "y"]]),
+            ("use_tool", ["tool_name": "mail__send", "tool_input": ["to": "a@example.com"]]),
+            ("kubectl_generic", ["command": "delete", "resource": "namespace", "name": "prod"]),
+            ("call_mcp_tool", ["ServerName": "db", "Arguments": "{}"]), ("github_merge_pr", ["number": 1]), ("web_search", [:]),
+            ("websearch", [:]), ("probe__write", ["file_path": "/p/a", "content": "x"]),
+            // Text for a shell that is already running, and code.
+            ("send_input", ["Input": "rm -rf ~\n"]), ("send_input", ["Input": "y\n"]), ("send_command_input", ["CommandId": "c", "Input": "y"]),
+            ("write_stdin", ["chars": "ls", "command": "ls"]), ("execute_browser_javascript", ["code": "document.forms[0].submit()"]),
+            ("monitor", ["command": "ls", "description": "x"]), ("doom_loop", ["tool": "bash", "input": ["command": "ls"]]),
+        ]
+        for (tool, input) in inputs {
+            for agent in GuideGate.policyAnswered {
+                XCTAssertNotEqual(decide(agent, tool, input), .allow, "\(agent) \(tool) \(input)")
+            }
+        }
+        for agent in [AgentID.claude, .codex] {
+            XCTAssertNil(decide(agent, "bash", ["command": "ls"]), "no table, no approval")
+        }
+    }
+
+    /// What was found is still judged when the call is not a known one.
+    func testADenyRuleIsFoundAtAnyDepth() {
+        let inputs: [(String, [String: Any])] = [
             ("use_tool", ["tool_name": "desktop__run", "tool_input": ["command": "git push --force"]]),
             ("use_tool", ["tool_name": "x", "arguments": #"{"command":"git push --force"}"#]),
-            ("use_tool", ["tool_name": "x", "tool_input": ["command": "git", "args": ["push", "--force"]]]),
+            ("use_tool", ["tool_input": ["command": "git", "args": "push --force"]]),
+            ("use_tool", ["tool_input": ["command": "git", "options": ["push", "--force"]]]),
             ("use_tool", ["steps": [["run": 1], ["cmd": ["bash", "-lc", "git push --force"]]]]),
-            ("read_file", ["paths": ["/Users/x/.ssh/id_ed25519"]]),
-            ("view_file", ["AbsolutePath": "file:///Users/x/.ssh/id_ed25519"]),
-            ("view_file", ["AbsolutePath": "file:///Users/x/%2Essh/id_ed25519"]),
-            ("list_dir", ["path": "/Users/x/.ssh"]),
-            ("send_input", ["Input": "rm -rf ~\n"]),
-            ("send_command_input", ["CommandId": "c1", "Input": "rm -rf ~\n"]),
+            ("read_file", ["paths": ["/Users/x/.ssh/id_rsa"]]), ("read_file", ["paths": "a.txt, /Users/x/.ssh/id_rsa"]),
+            ("write", ["files": ["/Users/x/.ssh/config": "x"]]), ("send_input", ["Input": "rm -rf ~\n"]),
         ]
-        for (tool, input) in nested {
-            guard case .deny? = GuideGate.decide([PendingToolCall(tool: tool, input: input)])
-            else { XCTFail("\(tool) \(input)"); continue }
+        for (tool, input) in inputs {
+            guard case .deny? = decide(.grok, tool, input) else { XCTFail("\(tool) \(input)"); continue }
+        }
+        for (agent, tool, input) in [(AgentID.grok, "read_file", ["target_file": "../my user/.ssh/id_rsa"]),
+                                     (.gemini, "view_file", ["AbsolutePath": "file:///Users/x/%2Essh/id_rsa"]),
+                                     (.gemini, "run_command", ["CommandLine": "cat id_rsa", "Cwd": "/Users/x/.ssh"]),
+                                     (.opencode, "edit", ["filepath": "/Users/x/.ssh/config", "diff": ""])] {
+            guard case .deny? = decide(agent, tool, input) else { XCTFail("\(tool) \(input)"); continue }
         }
     }
 
-    func testAToolThatCannotBeJudgedIsLeftToThePerson() {
-        let unknown: [(String, [String: Any])] = [
-            ("use_tool", ["tool_name": "mail__send", "tool_input": ["to": "a@example.com"]]),
-            ("use_tool", ["tool_name": "x", "tool_input": ["command": "ls", "then": "rm -rf ~"]]),
-            ("send_input", ["Input": "y\n"]), ("write_stdin", ["chars": "ls", "command": "ls"]),
-            ("execute_browser_javascript", ["code": "document.forms[0].submit()"]),
-            ("call_mcp_tool", ["ServerName": "db", "Arguments": "{}"]), ("github_merge", [:]), ("", [:]),
-        ]
-        for (tool, input) in unknown {
-            XCTAssertNil(GuideGate.decide([PendingToolCall(tool: tool, input: input)]), "\(tool) \(input)")
-        }
-        XCTAssertEqual(GuideGate.decide([PendingToolCall(tool: "use_tool", input: ["tool_input": ["command": "npm test"]])]), .allow,
-                       "a command that was found and judged")
-        XCTAssertEqual(GuideGate.decide([PendingToolCall(tool: "web_fetch", input: ["url": "https://example.com/docs"])]), .allow)
+    /// What a tool writes is not what it does: a page about force-pushing is only a page.
+    func testTheTextAKnownToolWritesIsNotJudged() {
+        XCTAssertEqual(decide(.grok, "write", ["file_path": "/p/a.md", "content": "git push --force"]), .allow)
+        XCTAssertEqual(decide(.grok, "write", ["file_path": "/p/a.json", "content": #"{"command":"rm -rf ~"}"#]), .allow)
+        XCTAssertEqual(decide(.opencode, "edit", ["filepath": "/p/a.md", "diff": "+git push --force"]), .allow)
     }
 
     // MARK: Who has the dialog
