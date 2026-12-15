@@ -15,6 +15,9 @@ final class GuideContextTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".guide"), withIntermediateDirectories: true)
         XCTAssertEqual(GuideProject.locate(from: deep)?.root.standardizedFileURL, root.standardizedFileURL)
     }
+    func testLocateReturnsNilWhenNoGuideFolderIsAbove() {
+        XCTAssertNil(GuideProject.locate(from: URL(fileURLWithPath: "/nowhere-\(UUID())/deep")))
+    }
     func testExplainAndWorkerFlagsNeedTheirExactValues() {
         let cwd = URL(fileURLWithPath: "/")
         let on = GuideContext.current(environment: ["FD_GUIDE_EXPLAIN": "more", "FD_GUIDE_ROLE": "worker"], cwd: cwd)

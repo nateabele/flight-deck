@@ -20,7 +20,9 @@ public struct GuideProject: Equatable, Sendable {
             if FileManager.default.fileExists(atPath: guide, isDirectory: &isDir), isDir.boolValue {
                 return GuideProject(root: dir)
             }
-            let parent = dir.deletingLastPathComponent()
+            // Standardize: "/".deletingLastPathComponent() is "/..", which never equals "/", so
+            // without it a start with no `.guide/` above it loops forever instead of returning nil.
+            let parent = dir.deletingLastPathComponent().standardizedFileURL
             if parent.path == dir.path { return nil }
             dir = parent
         }
