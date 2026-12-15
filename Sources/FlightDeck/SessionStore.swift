@@ -2826,6 +2826,9 @@ final class SessionStore: ObservableObject {
     /// Test seam: the guide pack a guided tab's orientation and OpenCode's guide skills are read from.
     /// The materialized copy, because an OpenCode server given its path outlives an app swap.
     var guidePack: () -> URL? = { GuidePluginLocation.current(bundle: .main) }
+    /// Test seam: the guide hooks of a codex thread given those guided variables. A Debug build, which
+    /// is what the tests run in, has none.
+    var codexGuideHooks: ([String: String]) -> CodexGuideHooks? = { CodexGuideHooks.resolve(environment: $0) }
     /// Test seam: copies the guide skills into a codex home. A test must never write to the real one.
     var installCodexGuideSkills: (URL) async -> Void = {
         await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
@@ -5182,6 +5185,7 @@ final class SessionStore: ObservableObject {
         guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return adapter }
         if var codex = adapter as? CodexAdapter {
             codex.guideEnvironment = guideEnvironment(for: session)
+            codex.guideHooks = codexGuideHooks(codex.guideEnvironment)
             codex.guideOrientation = GuideLaunch.orientationText(guidePack: guidePack())
             return codex
         }

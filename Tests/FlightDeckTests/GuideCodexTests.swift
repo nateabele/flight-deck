@@ -301,6 +301,133 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertEqual(config["default_permissions"] as? String, "flightdeck")
     }
 
+    // MARK: Hooks
+
+    private static let hooks = CodexGuideHooks.resolve(environment: guideEnvironment, debugBuild: false)
+
+    /// The variables are written into the command because the hook runs in the app-server, whose
+    /// environment is whichever tab started it. How much to explain is left out: the hooks do not read
+    /// it, and two guided threads whose commands differed would undo each other's trust.
+    func testTheGuideHooksNameTheirVariablesAndTheBinary() throws {
+        let hooks = try XCTUnwrap(Self.hooks)
+        XCTAssertEqual(hooks.askCommand, "FD_GUIDED=1 FD_GUIDE_ROLE=guide '/Fake.app/fd-guide' hook ask-gate --agent codex")
+        XCTAssertEqual(hooks.stopCommand, "FD_GUIDED=1 FD_GUIDE_ROLE=guide '/Fake.app/fd-guide' hook stop-gate --agent codex")
+        let more = GuideLaunch.environment(guided: true, explainMore: true, worker: false, guideBinary: URL(fileURLWithPath: "/Fake.app/fd-guide"))
+        XCTAssertEqual(CodexGuideHooks.resolve(environment: more, debugBuild: false), hooks)
+    }
+
+    func testAWorkerADeveloperADebugBuildAndAMissingBinaryGetNoHooks() {
+        let binary = URL(fileURLWithPath: "/Fake.app/fd-guide")
+        let worker = GuideLaunch.environment(guided: true, explainMore: false, worker: true, guideBinary: binary)
+        let noBinary = GuideLaunch.environment(guided: true, explainMore: false, worker: false, guideBinary: nil)
+        for environment in [worker, noBinary, [:]] {
+            XCTAssertNil(CodexGuideHooks.resolve(environment: environment, debugBuild: false), "\(environment)")
+        }
+        XCTAssertNil(CodexGuideHooks.resolve(environment: Self.guideEnvironment, debugBuild: true))
+    }
+
+    /// The `hooks` table of the last `method` request, as event -> (matcher, command).
+    private func sentHooks(_ method: String) -> [String: [String?]]? {
+        let config = transport.lastParams[method]?["config"] as? [String: Any]
+        return (config?["hooks"] as? [String: [[String: Any]]])?.mapValues { groups in
+            groups.flatMap { [$0["matcher"] as? String, ($0["hooks"] as? [[String: Any]])?.first?["command"] as? String] }
+        }
+    }
+
+    private var expectedHooks: [String: [String?]]? {
+        Self.hooks.map { ["PreToolUse": ["request_user_input|request_user_input_async", $0.askCommand], "Stop": [nil, $0.stopCommand]] }
+    }
+
+    /// The store, with the hooks a Release build would give. The tests run in a Debug one.
+    private func makeHookedStore(persistence: SessionPersisting? = nil) -> SessionStore {
+        let store = makeStore(persistence: persistence)
+        store.codexGuideHooks = { CodexGuideHooks.resolve(environment: $0, debugBuild: false) }
+        return store
+    }
+
+    func testGuidedCodexThreadConfigCarriesTheGuideHooks() async throws {
+        let store = makeHookedStore()
+        _ = try await store.createSession(agent: .codex, in: project("guided")).get()
+        XCTAssertNotNil(expectedHooks)
+        XCTAssertEqual(sentHooks("thread/start"), expectedHooks)
+
+        _ = try await store.createSession(agent: .codex, in: project("plain")).get()
+        XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"], "a developer's thread is untouched")
+
+        _ = try await store.createSession(agent: .codex, in: project("guided"), openedBySwarm: true).get()
+        XCTAssertNil(sentHooks("thread/start"), "a worker is not gated")
+    }
+
+    func testAResumedGuidedThreadCarriesTheGuideHooks() async {
+        let store = makeHookedStore(persistence: restoring())
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        XCTAssertNotNil(expectedHooks)
+        XCTAssertEqual(sentHooks("thread/resume"), expectedHooks)
+    }
+
+    private static let switchHook = CodexSwitchAccountHook(
+        script: URL(fileURLWithPath: "/p/prompt-hook.sh"), cli: URL(fileURLWithPath: "/a/flightdeck"), socket: nil)
+
+    /// Beside the `/switch-account` hook, not in its place, and only on the shared daemon like it.
+    func testTheGuideHooksJoinTheSwitchAccountHookOnTheSharedDaemon() throws {
+        var adapter = adapter(over: transport)
+        adapter.switchAccountHook = Self.switchHook
+        adapter.guideHooks = try XCTUnwrap(Self.hooks)
+        func events() -> Set<String>? {
+            let config = adapter.sessionParams(.codex(CodexThreadOptions()), cwd: "/p")["config"] as? [String: Any]
+            return (config?["hooks"] as? [String: Any]).map { Set($0.keys) }
+        }
+        XCTAssertEqual(events(), ["UserPromptSubmit", "PreToolUse", "Stop"])
+        adapter.sharedSocketPath = nil
+        XCTAssertNil(events())
+    }
+
+    /// Lists every hook the thread was started with as untrusted, and one of the user's own.
+    private final class HookListingTransport: CodexTransport {
+        var onLine: ((String) -> Void)?
+        private(set) var writes: [[[String: Any]]] = []
+        let hooks: [[String: Any]]
+        init(_ commands: [(event: String, command: String)]) {
+            hooks = commands.map {
+                ["key": "/<session-flags>/config.toml:\($0.event):0:0", "eventName": $0.event, "handlerType": "command",
+                 "command": $0.command, "source": "sessionFlags", "trustStatus": "untrusted", "currentHash": "sha256:\($0.event)"]
+            }
+        }
+        func send(_ line: String) {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let method = object["method"] as? String, let id = object["id"] as? Int else { return }
+            var result: [String: Any] = [:]
+            switch method {
+            case "thread/start": result = ["thread": ["id": "01a01705-bd49-7b70-a0a1-4514d4bda5dd", "path": "/r/t.jsonl"]]
+            case "hooks/list": result = ["data": [["cwd": "/p", "hooks": hooks]]]
+            case "config/batchWrite": writes.append((object["params"] as? [String: Any])?["edits"] as? [[String: Any]] ?? [])
+            default: break
+            }
+            let reply = (try? JSONSerialization.data(withJSONObject: ["id": id, "result": result])) ?? Data()
+            onLine?(String(decoding: reply, as: UTF8.self))
+        }
+    }
+
+    /// An untrusted hook makes codex ask the person to review it, so each of ours is trusted, in one
+    /// write, and nobody else's is. Without the `/switch-account` hook the guide's are still trusted.
+    func testTheGuideHooksAreTrustedAndNoOtherHookIs() async throws {
+        let guide = try XCTUnwrap(Self.hooks)
+        for switchHook in [Self.switchHook, nil] {
+            let transport = HookListingTransport([
+                ("userPromptSubmit", Self.switchHook.command), ("preToolUse", guide.askCommand), ("stop", guide.stopCommand),
+                ("postToolUse", guide.stopCommand), ("sessionStart", "/usr/local/bin/theirs"),
+            ])
+            var adapter = adapter(over: transport)
+            adapter.switchAccountHook = switchHook
+            adapter.guideHooks = guide
+            _ = try await adapter.prepare(for: Session(title: "t", workingDirectory: "/p"), options: .codex(CodexThreadOptions()))
+            XCTAssertEqual(transport.writes.count, 1)
+            XCTAssertEqual(Set(transport.writes.first?.compactMap { $0["value"] as? String } ?? []),
+                           Set(["sha256:preToolUse", "sha256:stop"] + (switchHook == nil ? [] : ["sha256:userPromptSubmit"])))
+        }
+    }
+
     /// `PATH` is not sent to the daemon, so an agent there finds the command only by this variable.
     private static let fallback = #"If `fd-guide` is not found, run `"$\#(GuideLaunch.binKey)"` in its place"#
 

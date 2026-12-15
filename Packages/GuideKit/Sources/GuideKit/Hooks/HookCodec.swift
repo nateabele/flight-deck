@@ -39,21 +39,27 @@ public struct ClaudeHookCodec: HookCodec {
     public init() {}
 
     public func decode(_ data: Data, event: HookEvent) throws -> HookInput {
+        try Self.decode(data, event: event) { $0 }
+    }
+
+    /// `key` gives an agent's own spelling of a claude field name.
+    static func decode(_ data: Data, event: HookEvent, key: (String) -> String) throws -> HookInput {
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw HookDecodeError() }
+        func field(_ name: String) -> Any? { obj[key(name)] }
         var toolInput: String?
-        if let ti = obj["tool_input"], JSONSerialization.isValidJSONObject(ti),
+        if let ti = field("tool_input"), JSONSerialization.isValidJSONObject(ti),
            let d = try? JSONSerialization.data(withJSONObject: ti, options: [.sortedKeys]) {
             toolInput = String(data: d, encoding: .utf8)
         }
         return HookInput(
             event: event,
-            sessionID: obj["session_id"] as? String ?? "",
-            cwd: obj["cwd"] as? String,
-            toolName: obj["tool_name"] as? String,
+            sessionID: field("session_id") as? String ?? "",
+            cwd: field("cwd") as? String,
+            toolName: field("tool_name") as? String,
             toolInputJSON: toolInput,
-            lastAssistantMessage: obj["last_assistant_message"] as? String,
-            transcriptPath: obj["transcript_path"] as? String,
-            continuationAfterBlock: obj["stop_hook_active"] as? Bool ?? false)
+            lastAssistantMessage: field("last_assistant_message") as? String,
+            transcriptPath: field("transcript_path") as? String,
+            continuationAfterBlock: field("stop_hook_active") as? Bool ?? false)
     }
 
     public func encode(_ decision: HookDecision, event: HookEvent) -> (stdout: Data, exitCode: Int32) {
@@ -73,13 +79,33 @@ public struct ClaudeHookCodec: HookCodec {
     }
 }
 
+/// grok takes claude's answers but writes its payload in camelCase. It repeats some fields in claude's
+/// spelling, though not the two a Stop is judged by, so claude's codec would never block here and
+/// would never see that it already had.
+public struct GrokHookCodec: HookCodec {
+    public init() {}
+
+    public func decode(_ data: Data, event: HookEvent) throws -> HookInput {
+        try ClaudeHookCodec.decode(data, event: event) { name in
+            let words = name.split(separator: "_")
+            return words.dropFirst().reduce(String(words[0])) { $0 + $1.capitalized }
+        }
+    }
+
+    public func encode(_ decision: HookDecision, event: HookEvent) -> (stdout: Data, exitCode: Int32) {
+        ClaudeHookCodec().encode(decision, event: event)
+    }
+}
+
 public enum HookCodecs {
-    /// Only agents whose hook payloads have been captured. claude now; Task 13 adds the others its
-    /// probe proves. A codec guessed from docs would deny or block on a payload it misread.
+    /// Only agents that were seen to fire both hooks and obey the answers
+    /// (`scripts/adapterprobe/hookprobe.py`). A codec guessed from docs would deny or block on a
+    /// payload it misread. agy could not be probed, and OpenCode has no command hooks; see FOLLOWUPS.
     public static func codec(for agent: HookAgent) -> (any HookCodec)? {
         switch agent {
-        case .claude: return ClaudeHookCodec()
-        case .codex, .grok, .gemini, .opencode: return nil
+        case .claude, .codex: return ClaudeHookCodec()
+        case .grok: return GrokHookCodec()
+        case .gemini, .opencode: return nil
         }
     }
 
@@ -87,7 +113,9 @@ public enum HookCodecs {
     public static func questionTools(for agent: HookAgent) -> Set<String> {
         switch agent {
         case .claude: return ["AskUserQuestion"]
-        case .codex, .grok, .gemini, .opencode: return []
+        case .codex: return ["request_user_input", "request_user_input_async"]
+        case .grok: return ["ask_user_question"]
+        case .gemini, .opencode: return []
         }
     }
 }

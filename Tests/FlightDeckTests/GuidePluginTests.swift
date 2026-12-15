@@ -48,9 +48,20 @@ extension GuidePluginTests {
 
     func testAMissingBinaryAllowsWithNoOutput() throws {
         let r = try runWrapper(["stop-gate", "claude"],
-                               env: ["FLIGHTDECK_GUIDE_BIN": "/nonexistent", "PATH": "/usr/bin:/bin"])
+                               env: ["FD_GUIDED": "1", "FLIGHTDECK_GUIDE_BIN": "/nonexistent", "PATH": "/usr/bin:/bin"])
         XCTAssertEqual(r.status, 0)
         XCTAssertEqual(r.out, "")
+    }
+
+    /// grok's hooks file loads in every tab on the account, so the script is what keeps a developer's
+    /// tab untouched: it must stop before it starts `fd-guide`.
+    func testOutsideAGuidedTabTheBinaryIsNotEvenStarted() throws {
+        for (environment, expected) in [([:], ""), (["FD_GUIDED": "1"], "hook stop-gate --agent grok\n")] as [([String: String], String)] {
+            let r = try runWrapper(["stop-gate", "grok"], env: environment.merging(
+                ["FLIGHTDECK_GUIDE_BIN": "/bin/echo", "PATH": "/usr/bin:/bin"]) { $1 })
+            XCTAssertEqual(r.status, 0)
+            XCTAssertEqual(r.out, expected)
+        }
     }
 
     func testOrientationPrintsOnlyInAGuidedTab() throws {

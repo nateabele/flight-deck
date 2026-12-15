@@ -23,9 +23,12 @@ from — that keeps "cheap" rows free of any live agent, per the design's §3.5 
 import json
 import os
 import re
+import shutil
 import time
 import uuid
 from collections import namedtuple
+
+import hookprobe
 
 Row = namedtuple("Row", "key group agents tier flags run kind")
 Row.__new__.__defaults__ = ("capability",)   # every row is a "capability" claim unless marked
@@ -1488,6 +1491,64 @@ def _image_read(ctx, agent):
     return Observation(declared=True, observed=bool(out.get("reads")), detail=out.get("detail", ""))
 
 
+# Agents in which Flight Deck installs the guide's own hooks (`CodexGuideHooks`,
+# `GrokHomeFiles.installGuideHooks`, claude's guide pack). The others rely on its gate in the app.
+GUIDE_HOOK_AGENTS = ("claude", "codex", "grok")
+
+
+def _hook_report(ctx, agent):
+    """One model turn answers both hook rows, so the second row reads the first one's report."""
+    reports = ctx.__dict__.setdefault("hook_reports", {})
+    if agent not in reports:
+        reports[agent] = hookprobe.probe(agent)
+    return reports[agent]
+
+
+def _opencode_has_command_hooks():
+    """OpenCode's hooks are functions in a JavaScript plugin. A build that learned claude's command
+    hooks would have to name their fields."""
+    path = shutil.which("opencode")
+    if not path:
+        return None
+    with open(os.path.realpath(path), "rb") as f:
+        binary = f.read()
+    return any(word in binary for word in (b"PreToolUse", b"hookSpecificOutput", b"stop_hook_active"))
+
+
+def _guide_hook(passed):
+    """A native guide hook: `passed(report)` says whether it fired and was obeyed. Where Flight Deck
+    installs none, a hook that works now is `rotted`: time to install it."""
+    def row(ctx, agent):
+        declared = agent in GUIDE_HOOK_AGENTS
+        if agent == "opencode":
+            found = _opencode_has_command_hooks()
+            return Observation(declared=declared, observed=found, absent_reason_holds=found is False,
+                               detail="opencode is not installed" if found is None else "no command hooks in the binary"
+                               if not found else "the binary names claude's hook fields")
+        report = _hook_report(ctx, agent)
+        notes = report["notes"]
+        if notes.get("accountRefused"):
+            return Observation(declared=declared, observed="needs-auth", detail=f"the account: {notes['accountRefused']}")
+        if not report["preToolUse"]["fired"] and not report["stop"]["fired"]:
+            return Observation(declared=declared, observed=None,
+                               detail=notes.get("failure") or "no hook fired: " + json.dumps(notes)[-400:])
+        ok = passed(report)
+        return Observation(declared=declared, observed=ok, absent_reason_holds=not ok,
+                           detail=json.dumps({k: report[k] for k in ("preToolUse", "stop")})[:600])
+    return row
+
+
+def _hook_refuses_a_tool(report):
+    return report["preToolUse"]["shellRefused"]
+
+
+def _hook_blocks_a_stop_once(report):
+    """Continuing is not enough: without the final text there is nothing to judge, and without the
+    flag a second block would trap the agent."""
+    stop = report["stop"]
+    return stop["continued"] and stop["flags"][:2] == [False, True] and bool((stop["messages"] or [None])[0])
+
+
 BOTH = ("claude", "codex")
 
 ROWS = [
@@ -1580,6 +1641,10 @@ ROWS = [
     # Grok too (review A1-1): it is declared unable to confine a write until a live probe shows it can.
     Row("write.scoped", "declarations", BOTH + ("grok",), "cheap", (), _write_scoped),
     Row("image.read", "declarations", BOTH, "cheap", (), _image_read),
+    # Guided mode: the guide's question and end-of-turn gates as the agent's own hooks. One cheap
+    # model turn per agent for the two rows together; opencode's are read off its binary.
+    Row("hooks.pretooluse.deny", "live", ALL_FIVE, "full", (), _guide_hook(_hook_refuses_a_tool)),
+    Row("hooks.stop.block", "live", ALL_FIVE, "full", (), _guide_hook(_hook_blocks_a_stop_once)),
 ]
 
-assert len(ROWS) == 43, f"expected exactly 43 rows, found {len(ROWS)}"
+assert len(ROWS) == 45, f"expected exactly 45 rows, found {len(ROWS)}"

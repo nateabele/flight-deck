@@ -33,7 +33,8 @@ import IntakeKit
 ///
 /// A tab in a guided project is also told about the guide (`GuideLaunch.orientationText`) and can see
 /// its skills (`CodexBundledSkill.guideSet`), and no other tab's launch changes:
-/// - grok: the same `--rules`, reading a second file (`GrokAdapter.guideFile`).
+/// - grok: the same `--rules`, reading a second file (`GrokAdapter.guideFile`), and the guide's gates
+///   as hooks (`GrokHomeFiles.installGuideHooks`).
 /// - Gemini (agy): the same plugin, which prints the longer text only under `FD_GUIDED=1`.
 /// - OpenCode: a message that starts no turn, in each new session (`OpenCodeAdapter.guideOrientation`),
 ///   because `instructions` belongs to a server that other projects share.
@@ -122,10 +123,10 @@ enum AgentOrientation {
         }
     }
 
-    /// The guide skills, for the agents whose home `installForLaunch` fills. Apart from it because
-    /// only a guided tab's start may put them there: the home is the account's, so a developer who
-    /// never uses guided mode would otherwise see them listed in every tab. Once there they stay,
-    /// and each skill stops at its first step in a project that is not guided.
+    /// The guide skills, and grok's guide hooks, for the agents whose home `installForLaunch` fills.
+    /// Apart from it because only a guided tab's start may put them there: the home is the account's,
+    /// so a developer who never uses guided mode would otherwise see them listed in every tab. Once
+    /// there they stay, and each does nothing in a project that is not guided.
     ///
     /// agy's plugin is brought up to date too. A restored tab never reaches `installForLaunch`, and a
     /// plugin written by an older build has no guided text to print.
@@ -137,8 +138,11 @@ enum AgentOrientation {
                                    debugBuild: Bool = SessionDaemon.isDebugBuild) async -> Bool {
         switch agent {
         case .grok:
-            return await CodexBundledSkill.installOffMainActor(
+            let skills = await CodexBundledSkill.installOffMainActor(
                 skills: CodexBundledSkill.guideSet, codexHome: home, bundle: bundle, debugBuild: debugBuild)
+            guard !debugBuild, let script = GuidePluginLocation.hookScript(bundle: bundle) else { return skills }
+            let hooks = await bounded(seconds: 2) { _ = try GrokHomeFiles.installGuideHooks(home: home, script: script) }
+            return skills && hooks
         case .gemini:
             let skills = await CodexBundledSkill.installOffMainActor(
                 skills: CodexBundledSkill.guideSet, codexHome: AgyOrientation.configRoot(home: home),

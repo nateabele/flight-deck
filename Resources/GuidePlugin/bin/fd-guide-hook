@@ -3,9 +3,12 @@
 # A hook never fails closed on its own error. A missing fd-guide prints nothing and exits 0,
 # because a hook that exits non-zero here would block the agent for a fault the person cannot fix.
 # Only the decision fd-guide itself returns can deny or block.
+
+# Outside a guided tab nothing changes. grok loads its hooks in every tab on the account, so this is
+# what keeps a developer's tab as it was.
+[[ $FD_GUIDED == 1 ]] || exit 0
+
 if [[ $1 == orientation ]]; then
-  # Outside a guided tab nothing changes: no orientation text at all.
-  [[ $FD_GUIDED == 1 ]] || exit 0
   cat "${0:A:h}/../context/guided-start.md" 2>/dev/null
   exit 0
 fi

@@ -5,6 +5,23 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Guide hooks that could not be installed in the agent (2026-12-15)
+
+Flight Deck's own gate covers these tabs. Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
+which spends one model turn.
+
+- **agy: neither the before-tool nor the end-of-turn hook is proven.** On 1.5.31 Google refuses this Mac's
+  account ("not eligible", "Verify your account to continue"), in agy's own logs since 2026-12-09, so no
+  turn could run. Its built-in documentation describes both events in a format of its own:
+  `toolCall.name` and `{"decision":"deny"}` before a tool, `continuationActive` and
+  `{"decision":"continue"}` at a stop. The documented stop payload has no final message, only
+  `transcriptPath`, so a stop hook there would also have to read the transcript.
+- **OpenCode: no before-tool or end-of-turn command hook.** On 1.18.34 its hooks are functions in a
+  JavaScript plugin. `tool.execute.before` is one, and nothing there can hold a turn open: the end of a
+  turn is only the `session.idle` event.
+- **codex below 0.163.0 gets no guide hooks.** They go on the shared daemon's threads, like the
+  `/switch-account` hook, and an older codex has no shared daemon.
+
 ## Guided OpenCode tabs: what is left (2026-12-15)
 
 - **A server that is already running never gets the guide skills.** They are put in `skills.paths` only

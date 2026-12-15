@@ -56,13 +56,22 @@ struct CodexSwitchAccountHook: Equatable, Sendable {
     /// already trusted. Empty when there is nothing to do, which is the common case after the
     /// first thread (the hash is stored in the user config and holds for every later one).
     func trustEdits(fromHooksList result: [String: Any]) -> [[String: Any]] {
+        Self.trustEdits(fromHooksList: result, commands: commands)
+    }
+
+    /// This hook's command by the event name `hooks/list` gives it.
+    var commands: [String: String] { ["userPromptSubmit": command] }
+
+    /// The same for every hook in `commands` (event name to command), so that a thread with the
+    /// guide's hooks too (`CodexGuideHooks`) is listed and written once.
+    static func trustEdits(fromHooksList result: [String: Any], commands: [String: String]) -> [[String: Any]] {
         var seen = Set<String>()
         var edits: [[String: Any]] = []
         for entry in result["data"] as? [[String: Any]] ?? [] {
             for hook in entry["hooks"] as? [[String: Any]] ?? [] {
                 guard hook["source"] as? String == "sessionFlags",
-                      hook["eventName"] as? String == "userPromptSubmit",
                       hook["handlerType"] as? String == "command",
+                      let event = hook["eventName"] as? String, let command = commands[event],
                       hook["command"] as? String == command,
                       let status = hook["trustStatus"] as? String, status == "untrusted" || status == "modified",
                       let key = hook["key"] as? String, let hash = hook["currentHash"] as? String,

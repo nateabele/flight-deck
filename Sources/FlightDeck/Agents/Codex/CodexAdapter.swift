@@ -213,26 +213,31 @@ struct CodexAdapter: AgentAdapter {
     /// `shell_environment_policy.set`, and a thread started without it on the same server sees none.
     var guideEnvironment: [String: String] = [:]
 
+    /// The guide's question and end-of-turn hooks for this thread, set with `guideOrientation` and nil
+    /// like it. See `CodexGuideHooks`.
+    var guideHooks: CodexGuideHooks?
+
     /// The `/switch-account` hook given to every thread on the shared daemon, or nil for none (a
     /// Debug build, a bundle without the plugin, a codex with no shared daemon). Set by
     /// `SessionStore.startCodex` with `orientation`. See `CodexSwitchAccountHook`.
     var switchAccountHook: CodexSwitchAccountHook?
 
-    /// Trusts `switchAccountHook` on `threadID`, so codex runs it and the TUI that attaches next
-    /// does not ask the user to review it. Idempotent and quiet: a hook that is already trusted
-    /// (every thread after the first) costs one `hooks/list` and no write. Best effort, like
+    /// Trusts `switchAccountHook` and `guideHooks` on `threadID`, so codex runs them and the TUI that
+    /// attaches next does not ask the user to review them. Idempotent and quiet: hooks that are already
+    /// trusted (every thread after the first) cost one `hooks/list` and no write. Best effort, like
     /// `orient`: a thread whose hook could not be trusted still works, and `$switch-account`
     /// then reaches the model, whose skill runs the same CLI.
-    private func trustSwitchAccountHook(_ threadID: String) async {
-        guard sharedSocketPath != nil, let hook = switchAccountHook else { return }
+    private func trustHooks(_ threadID: String) async {
+        let commands = (switchAccountHook?.commands ?? [:]).merging(guideHooks?.commands ?? [:]) { current, _ in current }
+        guard sharedSocketPath != nil, !commands.isEmpty else { return }
         do {
             let listing = try await rpc.request("hooks/list", ["threadId": threadID], timeoutSeconds: readTimeout)
-            let edits = hook.trustEdits(fromHooksList: listing)
+            let edits = CodexSwitchAccountHook.trustEdits(fromHooksList: listing, commands: commands)
             guard !edits.isEmpty else { return }
             _ = try await rpc.request("config/batchWrite", CodexSwitchAccountHook.batchWriteParams(edits),
                                       timeoutSeconds: readTimeout)
         } catch {
-            NSLog("[CodexAdapter] could not trust the /switch-account hook on thread \(threadID): \(error)")
+            NSLog("[CodexAdapter] could not trust Flight Deck's hooks on thread \(threadID): \(error)")
         }
     }
 
@@ -380,7 +385,7 @@ struct CodexAdapter: AgentAdapter {
         // caller that sees `prepare` fail here knows to retry or fall back, rather than
         // discovering the break only when the terminal reports it.
         await orient(raw)
-        await trustSwitchAccountHook(raw)
+        await trustHooks(raw)
 
         if sharedSocketPath == nil {
             _ = try await rpc.request("thread/archive", ["threadId": raw])
@@ -476,10 +481,11 @@ struct CodexAdapter: AgentAdapter {
             params["config"] = (params["config"] as? [String: Any] ?? [:])
                 .merging(["shell_environment_policy": ["set": guideEnvironment]]) { current, _ in current }
         }
-        // Daemon only: the hook runs in the app-server, and a `codex resume` TUI with its own
-        // app-server would need it as a flag and a trust of its own.
-        if sharedSocketPath != nil, let switchAccountHook {
-            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": switchAccountHook.config]) { current, _ in current }
+        // Daemon only: the hooks run in the app-server, and a `codex resume` TUI with its own
+        // app-server would need them as flags and a trust of its own.
+        let hooks = (switchAccountHook?.config ?? [:]).merging(guideHooks?.config ?? [:]) { current, _ in current }
+        if sharedSocketPath != nil, !hooks.isEmpty {
+            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": hooks]) { current, _ in current }
         }
         return params
     }
@@ -636,7 +642,7 @@ struct CodexAdapter: AgentAdapter {
             params["threadId"] = threadID
             params["excludeTurns"] = true
             _ = try? await rpc.request("thread/resume", params, timeoutSeconds: readTimeout)
-            await trustSwitchAccountHook(threadID)
+            await trustHooks(threadID)
         }
         return AgentBinding(
             conversationID: session.pinnedConversationID,

@@ -607,6 +607,24 @@ in the `config` of `thread/start` and `thread/resume`. Probed on codex-cli 0.177
 user's `include_only` that does not list them drops them. `PATH` is not sent, so the orientation and
 `guide-start` say to run `"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found.
 
+*The guide's hooks.* Two gates run inside the agent: `fd-guide hook ask-gate` refuses a question tool and
+`stop-gate` sends back a turn that ends on an offer or a question, once, and only while the direction is
+confirmed. An agent gets them only if a real turn showed that both events fire, that the answers are
+obeyed, and that the stop payload carries the final text and an "already continuing" flag
+(`scripts/adapterprobe/hookprobe.py`; matrix rows `hooks.pretooluse.deny` and `hooks.stop.block`).
+
+| Agent | Where the hooks are | Payload |
+|---|---|---|
+| claude | the guide pack's `hooks.json` | `ClaudeHookCodec` |
+| codex | `config.hooks` of the guided thread (`CodexGuideHooks`), trusted with the `/switch-account` hook | claude's |
+| grok | `$GROK_HOME/hooks/flightdeck-guide.json`, written when a guided tab starts (`GrokHomeFiles.installGuideHooks`) | camelCase, `GrokHookCodec` |
+| agy, OpenCode | none: agy is unproven and OpenCode has no command hooks (FOLLOWUPS) | none |
+
+codex runs a hook in the app-server, so the guided variables are written into the command. A worker's
+thread gets no hooks. Every grok on the account loads grok's file, and `fd-guide-hook` exits before doing
+anything without `FD_GUIDED=1`. A digest beside it (`hooks/.flightdeck-guide.managed`) keeps a file the
+user edited or deleted as they left it. Neither is installed by a Debug build.
+
 Guided grok and agy tabs run as their own processes, so they see the tab's variables. The same skills are
 copied into the account's grok home or `~/.gemini/config` when a guided tab starts, once per account each
 run (`SessionStore.copyGuideSkills`). A new tab waits for the copy; a restored one launches at once, so its
@@ -2662,10 +2680,10 @@ arguments (`prompt-hook.sh codex CLI SOCKET`), because a daemon's environment ha
 *Codex trust.* Codex runs a hook only once `$CODEX_HOME/config.toml` holds
 `[hooks.state."<key>"] trusted_hash` for it, and a session-flag hook is never trusted by itself;
 untrusted, the TUI asks the user to review it. After `thread/start` and `thread/resume`
-`CodexAdapter.trustSwitchAccountHook` reads `hooks/list {threadId}`, takes the entries that are
+`CodexAdapter.trustHooks` reads `hooks/list {threadId}`, takes the entries that are
 `source: sessionFlags`, command hooks running exactly Flight Deck's command and not yet
 `trusted` (`CodexSwitchAccountHook.trustEdits`; no other hook, the user's own included, is ever
-trusted), and writes the key's `currentHash` with `config/batchWrite` and `reloadUserConfig: true`,
+trusted; a guided thread's two guide hooks are, in the same write), and writes the key's `currentHash` with `config/batchWrite` and `reloadUserConfig: true`,
 which applies to the already-loaded thread with no restart (probed on codex-cli 0.167.2). The hash
 depends only on the handler, so after the first thread `hooks/list` says `trusted` and nothing is
 written. A thread that was already loaded in the daemon when the app started keeps the config it

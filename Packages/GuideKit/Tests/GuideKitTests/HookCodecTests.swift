@@ -1,10 +1,12 @@
 import XCTest
 @testable import GuideKit
 
-/// Loads a captured claude payload. `cwd` replaces the payload's `"cwd"` so a hook finds a temp project.
-func fixture(_ name: String, cwd: URL? = nil) -> Data {
+/// Loads an agent's hook payload. codex's and grok's, and claude's two Stops, were captured from a real
+/// turn (`scripts/adapterprobe/hookprobe.py`: claude 2.1.347, codex-cli 0.177.4, grok 1.0.30) with
+/// ids and paths replaced. `cwd` replaces the payload's `"cwd"` so a hook finds a temp project.
+func fixture(_ name: String, agent: HookAgent = .claude, cwd: URL? = nil) -> Data {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/claude/\(name).json")
+        .appendingPathComponent("Fixtures/\(agent.rawValue)/\(name).json")
     var data = try! Data(contentsOf: url)
     if let cwd {
         var obj = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -61,9 +63,65 @@ final class HookCodecTests: XCTestCase {
         XCTAssertEqual(block.exitCode, 0)
     }
 
-    func testOnlyClaudeHasACodecForNow() {
-        XCTAssertNotNil(HookCodecs.codec(for: .claude))
-        for a in HookAgent.allCases where a != .claude { XCTAssertNil(HookCodecs.codec(for: a)) }
+    // MARK: codex and grok
+
+    private func decode(_ name: String, _ agent: HookAgent, _ event: HookEvent) throws -> HookInput {
+        try XCTUnwrap(HookCodecs.codec(for: agent), "\(agent) has no codec").decode(fixture(name, agent: agent), event: event)
+    }
+
+    func testCodexStopPayloadDecodes() throws { try assertStopDecodes(.codex) }
+    func testGrokStopPayloadDecodes() throws { try assertStopDecodes(.grok) }
+
+    /// The flag is what keeps the gate to one block a turn, and the message is what it judges. An
+    /// agent whose codec missed either would be trapped or never gated.
+    private func assertStopDecodes(_ agent: HookAgent) throws {
+        let first = try decode("stop", agent, .stop)
+        XCTAssertEqual(first.lastAssistantMessage, "All done. Want me to continue?")
+        XCTAssertFalse(first.continuationAfterBlock)
+        XCTAssertEqual(first.sessionID, "7f1c2a9e-3b4d-4e5f-8a6b-1c2d3e4f5a6b")
+        XCTAssertEqual(first.cwd, "/Users/me/app")
+        XCTAssertTrue(first.transcriptPath?.hasSuffix(".jsonl") == true)
+        let second = try decode("stop-active", agent, .stop)
+        XCTAssertEqual(second.lastAssistantMessage, "CONTINUED")
+        XCTAssertTrue(second.continuationAfterBlock)
+    }
+
+    func testCodexAndGrokToolCallsDecode() throws {
+        for (agent, question, shell) in [(HookAgent.codex, "request_user_input_async", "Bash"),
+                                         (.grok, "ask_user_question", "run_terminal_command")] {
+            let asked = try decode("pretooluse-question", agent, .preToolUse)
+            XCTAssertEqual(asked.toolName, question)
+            XCTAssertTrue(asked.toolInputJSON?.contains("Red or blue?") == true, "\(agent)")
+            XCTAssertTrue(HookCodecs.questionTools(for: agent).contains(question), "\(agent)")
+            let ran = try decode("pretooluse-shell", agent, .preToolUse)
+            XCTAssertEqual(ran.toolName, shell)
+            XCTAssertFalse(HookCodecs.questionTools(for: agent).contains(shell), "\(agent)")
+        }
+    }
+
+    /// The answers the probe gave, which codex and grok were seen to obey.
+    func testCodexDenyIsHonoredFormat() throws { try assertAnswersAreTheHonoredOnes(.codex) }
+    func testGrokDenyIsHonoredFormat() throws { try assertAnswersAreTheHonoredOnes(.grok) }
+
+    private func assertAnswersAreTheHonoredOnes(_ agent: HookAgent) throws {
+        let codec = try XCTUnwrap(HookCodecs.codec(for: agent), "\(agent) has no codec")
+        let deny = codec.encode(.deny("no"), event: .preToolUse)
+        XCTAssertEqual(String(decoding: deny.stdout, as: UTF8.self),
+                       #"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}"#)
+        let block = codec.encode(.block("go on"), event: .stop)
+        XCTAssertEqual(String(decoding: block.stdout, as: UTF8.self), #"{"decision":"block","reason":"go on"}"#)
+        let allow = codec.encode(.allow, event: .stop)
+        XCTAssertEqual(allow.stdout, Data())
+        XCTAssertEqual([deny.exitCode, block.exitCode, allow.exitCode], [0, 0, 0])
+    }
+
+    /// agy could not be probed and OpenCode has no such hook. A codec guessed for either would
+    /// deny or block on a payload it misread.
+    func testAnAgentTheProbeDidNotProveHasNoCodec() {
+        for agent in [HookAgent.gemini, .opencode] {
+            XCTAssertNil(HookCodecs.codec(for: agent))
+            XCTAssertEqual(HookCodecs.questionTools(for: agent), [])
+        }
         XCTAssertEqual(HookCodecs.questionTools(for: .claude), ["AskUserQuestion"])
     }
 }

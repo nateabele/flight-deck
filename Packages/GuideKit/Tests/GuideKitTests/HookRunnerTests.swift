@@ -85,8 +85,23 @@ final class HookRunnerTests: XCTestCase {
 
     func testAnAgentWithNoCodecAllows() throws {
         let p = try confirmedProject()
-        let r = HookRunner.run(.askGate, agent: .grok, stdin: fixture("pretooluse-askuserquestion", cwd: p), environment: guided, cwd: p)
+        let r = HookRunner.run(.askGate, agent: .gemini, stdin: fixture("pretooluse-askuserquestion", cwd: p), environment: guided, cwd: p)
         XCTAssertEqual(r.stdout, Data()); XCTAssertEqual(r.exitCode, 0)
+    }
+
+    func testCodexAndGrokAreGatedLikeClaude() throws {
+        let p = try confirmedProject()
+        for agent in [HookAgent.codex, .grok] {
+            func run(_ hook: HookName, _ name: String) -> String {
+                let r = HookRunner.run(hook, agent: agent, stdin: fixture(name, agent: agent, cwd: p), environment: guided, cwd: p)
+                XCTAssertEqual(r.exitCode, 0)
+                return String(decoding: r.stdout, as: UTF8.self)
+            }
+            XCTAssertTrue(run(.askGate, "pretooluse-question").contains(#""permissionDecision":"deny""#), "\(agent)")
+            XCTAssertEqual(run(.askGate, "pretooluse-shell"), "", "\(agent)")
+            XCTAssertTrue(run(.stopGate, "stop").contains(#""decision":"block""#), "\(agent)")
+            XCTAssertEqual(run(.stopGate, "stop-active"), "", "\(agent)")
+        }
     }
 
     func testNoProjectAllows() {

@@ -18,6 +18,15 @@ enum GuidePluginLocation {
         pack.appendingPathComponent("skills/\(name)/SKILL.md")
     }
 
+    /// The script that runs a guide hook in an agent whose hooks are files in its home. The owned
+    /// copy first, as `AgentOrientation.promptHookScript` does and for the same reason: its path
+    /// outlives an app update.
+    static func hookScript(bundle: Bundle) -> URL? {
+        [materializedDirectory, directory(bundle: bundle)]
+            .compactMap { $0?.appendingPathComponent("bin/fd-guide-hook") }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
     /// Where claude runs the pack from. Claude writes type declarations into any `--plugin-dir`
     /// it loads, and a write into the signed bundle would break its signature (see
     /// `ClaudePluginLocation.materializedDirectory`).
