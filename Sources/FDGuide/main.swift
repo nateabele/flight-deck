@@ -1,0 +1,100 @@
+import Foundation
+import GuideKit
+
+// Thin shell over GuideKit: parse, do one thing, print one JSON object, exit with the contract's
+// code (2 usage, 3 no project or brief, 1 anything else). All rules live in the package.
+
+func emit(_ object: [String: Any]) {
+    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+    FileHandle.standardOutput.write(data + Data("\n".utf8))
+}
+
+func fail(_ message: String, code: Int32) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(code)
+}
+
+let argv = Array(CommandLine.arguments.dropFirst())
+let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let environment = ProcessInfo.processInfo.environment
+
+let invocation: FDGuideInvocation
+do {
+    invocation = try FDGuideArguments.parse(argv)
+} catch let error as FDGuideUsageError {
+    // A hook that exits 2 BLOCKS in claude, so a malformed hook line must fail open like every
+    // other hook error instead of wedging the tab.
+    if argv.first == "hook" { exit(0) }
+    fail("fd-guide: \(error.message)\n\(FDGuideArguments.usage)", code: 2)
+} catch {
+    fail("fd-guide: \(error)", code: 1)
+}
+
+func requireProject() -> GuideProject {
+    if let dir = invocation.project { return GuideProject(root: dir) }
+    guard let project = GuideProject.locate(from: cwd) else { fail("fd-guide: no .guide/ folder here or above", code: 3) }
+    return project
+}
+
+switch invocation.command {
+case .help:
+    print(FDGuideArguments.usage)
+
+case .briefStatus:
+    let project = invocation.project.map(GuideProject.init(root:)) ?? GuideProject.locate(from: cwd)
+    emit(["guided": environment["FD_GUIDED"] == "1",
+          "brief": project.map { Brief.state(in: $0).label } ?? "absent",
+          "project": project?.root.path ?? NSNull()])
+
+case .briefShow:
+    guard let data = try? Data(contentsOf: requireProject().briefURL) else { fail("fd-guide: no brief", code: 3) }
+    FileHandle.standardOutput.write(data)
+
+case .briefConfirm(let via):
+    do {
+        let confirmation = try Brief.confirm(in: requireProject(), via: via, now: Date())
+        emit(["confirmed": true, "digest": confirmation.digest])
+    } catch BriefError.noBrief {
+        fail("fd-guide: no brief to confirm", code: 3)
+    } catch {
+        fail("fd-guide: \(error)", code: 1)
+    }
+
+case .briefRequestConfirm:
+    let project = requireProject()
+    guard let cli = environment["FLIGHTDECK_CLI"], !cli.isEmpty else {
+        fail("fd-guide: FLIGHTDECK_CLI is not set; run this from a Flight Deck tab", code: 1)
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: cli)
+    process.arguments = ["guide", "confirm-brief", "--project", project.root.path, "--wait"]
+    do {
+        try process.run()
+    } catch {
+        fail("fd-guide: cannot run \(cli): \(error.localizedDescription)", code: 1)
+    }
+    process.waitUntilExit()
+    exit(process.terminationStatus)
+
+case .decide(let what, let why, let instead, let undo):
+    do {
+        try DecisionLog.append(Decision(date: Date(), what: what, why: why, instead: instead, undo: undo), to: requireProject())
+        emit(["logged": true])
+    } catch {
+        fail("fd-guide: \(error)", code: 1)
+    }
+
+case .gateJudge(let raisedNeed):
+    let text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+    if let verdict = TurnJudge.judge(finalText: text, raisedNeedThisTurn: raisedNeed) {
+        emit(["pass": false, "rule": verdict.rule.rawValue, "reason": verdict.reason])
+    } else {
+        emit(["pass": true])
+    }
+
+case .hook(let hook, let agent):
+    let stdin = FileHandle.standardInput.readDataToEndOfFile()
+    let result = HookRunner.run(hook, agent: agent, stdin: stdin, environment: environment, cwd: cwd)
+    FileHandle.standardOutput.write(result.stdout)
+    exit(result.exitCode)
+}

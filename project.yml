@@ -63,6 +63,11 @@ packages:
   # target so both builds compile the one manifest and cannot drift in sources or settings.
   HostKit:
     path: Packages/HostKit
+  # GuideKit (Packages/GuideKit) is guided mode's rules: Foundation and CryptoKit only, so the
+  # `fd-guide` hook binary starts fast and links nothing from the app. A local package for the
+  # same reason as HostKit: `scripts/test-guidekit.sh` and Xcode compile the one manifest.
+  GuideKit:
+    path: Packages/GuideKit
   # Apple's Containerization (planning v2 wave 2, stream H): the planning agents' micro-VMs.
   # Pre-1.0, source-stable only within a minor version, so pinned exactly and upgraded on
   # purpose; the vminit image's tag must match (`AgentVMPins.containerization`). Linked by
@@ -215,6 +220,13 @@ targets:
         codeSign: true
         copy:
           destination: executables
+      # `fd-guide` (target `FDGuide`, below) beside `flightdeck`: the guided-mode skills and
+      # hooks call it by the path the tab's environment gives them.
+      - target: FDGuide
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
       # The planning agents' micro-VM owner (`AgentVMHelper`, below), beside `flightdeck`, which
       # finds it there (`AgentMicroVM.findHelper`).
       - target: AgentVMHelper
@@ -234,6 +246,8 @@ targets:
           subpath: Contents/Library/LoginItems
       - package: HostKit
         product: HostKit
+      - package: GuideKit
+        product: GuideKit
     # The Linux hostd installer's URL and digest. Only Release picks up the digest that
     # scripts/build-hostd-linux.sh writes (through an optional include, so a checkout with no
     # assets built still builds); Debug always says the installer is not published.
@@ -597,6 +611,28 @@ targets:
         # In the app: Contents/Frameworks. In a build's products folder (the tests): beside it.
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks @executable_path"
         CODE_SIGN_ENTITLEMENTS: Sources/AgentVMHelper/AgentVMHelper.entitlements
+        DEVELOPMENT_TEAM: ZM74LQ6QWG
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+
+  # `fd-guide`: guided mode's brief, decision log, turn judge and hooks. A thin shell over
+  # GuideKit, which is linked statically into the tool (a SwiftPM library product in an Xcode
+  # tool target), so it has no framework to find at runtime. The target and module are
+  # `FDGuide` because a hyphen is not valid in a Swift module name; the shipped binary is
+  # `fd-guide` via PRODUCT_NAME.
+  FDGuide:
+    type: tool
+    platform: macOS
+    sources:
+      - Sources/FDGuide
+    dependencies:
+      - package: GuideKit
+        product: GuideKit
+    settings:
+      base:
+        PRODUCT_NAME: fd-guide
+        PRODUCT_MODULE_NAME: FDGuide
+        SKIP_INSTALL: "YES"
         DEVELOPMENT_TEAM: ZM74LQ6QWG
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
