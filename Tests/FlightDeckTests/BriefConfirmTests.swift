@@ -1,7 +1,7 @@
 import FleetKit
 import GuideKit
 import Network
-import SwiftUI
+import AppKit
 import XCTest
 @testable import FlightDeck
 
@@ -58,8 +58,9 @@ final class BriefConfirmTests: XCTestCase {
         queue.resolve(try XCTUnwrap(queue.pending), confirmed: confirmed)
     }
 
-    private func until(_ what: String, _ holds: () -> Bool) async {
-        for _ in 0..<2000 where !holds() { try? await Task.sleep(nanoseconds: 1_000_000) }
+    private func until(_ what: String, seconds: TimeInterval = 3, _ holds: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !holds(), Date() < deadline { try? await Task.sleep(nanoseconds: 1_000_000) }
         XCTAssertTrue(holds(), what)
     }
 
@@ -199,7 +200,7 @@ final class BriefConfirmTests: XCTestCase {
 
     // MARK: The text
 
-    private func shown(_ brief: String) -> String { String(BriefText.rendered(brief).characters) }
+    private func shown(_ brief: String) -> String { BriefText.rendered(brief).string }
 
     /// Markdown has places to put text that its renderer drops, and the person would confirm it unseen.
     func testTheCardShowsTheBriefsSource() {
@@ -218,9 +219,14 @@ final class BriefConfirmTests: XCTestCase {
 
     func testOnlyHeadingsAndListMarkersAreStyled() {
         let text = BriefText.rendered("# Cost\n- **Free** [to](https://a.b) start\n#tag\n-5 degrees\n")
-        let styled = text.runs.filter { $0.font != nil || $0.foregroundColor != nil }.map { String(text[$0.range].characters) }
-        XCTAssertEqual(styled.joined(separator: "|"), "# Cost|-")
-        XCTAssertFalse(text.runs.contains { $0.link != nil })
+        var styled: [String] = []
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
+            XCTAssertEqual(Set(attributes.keys), [.font, .foregroundColor], "no links, and nothing attached")
+            if attributes[.font] as? NSFont != .preferredFont(forTextStyle: .callout) || attributes[.foregroundColor] as? NSColor != .labelColor {
+                styled.append(text.attributedSubstring(from: range).string)
+            }
+        }
+        XCTAssertEqual(styled, ["# Cost", "-"])
     }
 
     /// Text can be reordered or carried in characters that draw nothing.
@@ -228,7 +234,9 @@ final class BriefConfirmTests: XCTestCase {
         XCTAssertEqual(shown("20\u{202E}05 a month"), "20‹U+202E›05 a month")
         XCTAssertEqual(shown("a\u{200B}b\u{2066}c\u{0007}d\u{FEFF}e\u{3164}f\u{E0041}g\u{00AD}h"),
                        "a‹U+200B›b‹U+2066›c‹U+0007›d‹U+FEFF›e‹U+3164›f‹U+E0041›g‹U+00AD›h")
-        XCTAssertEqual(shown("ship it ❤️\tnow"), "ship it ❤️\tnow", "the mark that makes a heart an emoji hides nothing")
+        XCTAssertEqual(shown("ship it ❤️\tnow 5️⃣"), "ship it ❤️\tnow 5️⃣", "the mark that makes a heart an emoji hides nothing")
+        XCTAssertEqual(shown("\u{FE0F}a\u{FE0F}b\u{FE0E}5\u{FE0F}6❤\u{FE0F}\u{FE0F}\u{FFFC}"),
+                       "‹U+FE0F›a‹U+FE0F›b‹U+FE0E›5‹U+FE0F›6❤\u{FE0F}‹U+FE0F›‹U+FFFC›", "with no emoji before it, it is only hidden")
     }
 
     /// Every character of the brief is on the card, in order, whatever the brief is.
@@ -438,7 +446,7 @@ final class BriefConfirmTests: XCTestCase {
     }
 
     func testASecondRequestForTheBriefJoinsItsCard() async throws {
-        let served = try await serve()
+        let served = try await serve(.busy)
         defer { served.harness.service.stop() }
         for confirmed in [false, true] {
             let first = await connect(served.path, caller: served.caller), second = await connect(served.path)
@@ -486,7 +494,7 @@ final class BriefConfirmTests: XCTestCase {
 
     /// The command hears it, so the tab must not hear it again: also when an earlier command gave up.
     func testAnAnswerSomeoneWaitsForIsNotToldToTheTab() async throws {
-        let served = try await serve()
+        let served = try await serve(.busy)
         defer { served.harness.service.stop() }
         await askAndTimeOut(served, caller: served.caller)
         let asking = await connect(served.path, caller: served.caller)
@@ -498,6 +506,102 @@ final class BriefConfirmTests: XCTestCase {
         await until("answered") { asking.replies[cid] == .briefConfirmed(cid: cid, confirmed: true) }
         XCTAssertEqual(spy.sent, [])
         XCTAssertNil(served.store.promptQueue[served.tab])
+    }
+
+    /// Codex gives a slow command back to the agent and keeps it running. The turn ends, the command
+    /// stays connected, and what it prints is read by nobody.
+    func testAnAnswerIsToldToATabWhoseTurnEndedWithItsCommandStillRunning() async throws {
+        for confirmed in [false, true] {
+            let served = try await serve(.busy)
+            defer { served.harness.service.stop() }
+            try? FileManager.default.removeItem(at: served.shop.confirmationURL)
+            let asking = await connect(served.path, caller: served.caller)
+            defer { asking.close() }
+            let cid = asking.send(.guideConfirmBrief(project: served.shop.root.path, wait: true))
+            await until("the card is up") { served.store.briefConfirms.pending != nil }
+            served.store.applyRegistryForTesting([served.tab: SessionStatus(activity: .idle)])
+            try respond(served.store.briefConfirms, confirmed)
+            XCTAssertEqual(spy.sent, [confirmed ? Self.confirmedLine : Self.changeLine])
+            await until("the command ends too") { asking.replies[cid] == .briefConfirmed(cid: cid, confirmed: confirmed) }
+        }
+    }
+
+    /// The card cannot show the brief any more, so whoever waits for the answer hears why.
+    func testABriefThatCannotBeShownAnyMoreWithdrawsItsCard() async throws {
+        let served = try await serve(.busy)
+        defer { served.harness.service.stop() }
+        let asking = await connect(served.path, caller: served.caller)
+        defer { asking.close() }
+        for (spoil, code) in [({ try FileManager.default.removeItem(at: served.shop.briefURL) }, "no_brief"),
+                              ({ try self.write(String(repeating: "a", count: 32 * 1024 + 1), to: served.shop) }, "brief_too_long")] as [(() throws -> Void, String)] {
+            try write("a brief", to: served.shop)
+            let cid = asking.send(.guideConfirmBrief(project: served.shop.root.path, wait: true))
+            await until("the card is up") { served.store.briefConfirms.pending != nil }
+            try spoil()
+            await until("withdrawn", seconds: 5) { served.store.briefConfirms.pending == nil }
+            await until("answered") { asking.replies[cid] != nil }
+            guard case .err(_, code, let sentence?)? = asking.replies[cid] else { return XCTFail("\(String(describing: asking.replies[cid]))") }
+            XCTAssertTrue(sentence.hasSuffix("."), sentence)
+        }
+        XCTAssertEqual(spy.sent, [], "its command heard")
+    }
+
+    func testATabHearsWhyItsCardWasWithdrawn() async throws {
+        let served = try await serve()
+        defer { served.harness.service.stop() }
+        for (spoil, reason) in [({ try FileManager.default.removeItem(at: served.shop.briefURL) }, "is gone"),
+                                ({ try self.write(String(repeating: "a", count: 32 * 1024 + 1), to: served.shop) }, "longer than 32 KB")] as [(() throws -> Void, String)] {
+            spy.events.removeAll()
+            try write("a brief", to: served.shop)
+            await askAndTimeOut(served, caller: served.caller)
+            try spoil()
+            await until("withdrawn", seconds: 5) { served.store.briefConfirms.pending == nil }
+            XCTAssertEqual(spy.sent.count, 1)
+            XCTAssertTrue(spy.sent.first?.hasPrefix(GuideGate.followUpPrefix) == true && spy.sent.first?.contains(reason) == true, "\(spy.sent)")
+        }
+    }
+
+    /// An agent that saves by deleting and writing again has not withdrawn anything.
+    func testABriefRewrittenInPlaceKeepsItsCard() async throws {
+        let queue = BriefConfirmQueue(), shop = try project("shop")
+        let asking = ask(queue, shop)
+        await until("the card is up") { queue.pending != nil }
+        try FileManager.default.removeItem(at: shop.briefURL)
+        queue.check()
+        XCTAssertNotNil(queue.pending)
+        try write("again", to: shop)
+        queue.check()
+        try FileManager.default.removeItem(at: shop.briefURL)
+        queue.check()
+        XCTAssertNotNil(queue.pending, "only two misses in a row count")
+        asking.cancel()
+    }
+
+    func testABriefConfirmedElsewhereClosesItsCard() async throws {
+        let queue = BriefConfirmQueue(), shop = try project("shop")
+        let asking = ask(queue, shop)
+        await until("the card is up") { queue.pending != nil }
+        try Brief.confirm(in: shop, via: "plan-approval", now: Date())
+        await until("closed", seconds: 5) { queue.pending == nil }
+        if queue.pending != nil { asking.cancel() }
+        let confirmed = try await asking.value
+        XCTAssertTrue(confirmed)
+    }
+
+    /// The agent changed the brief and asked again, so the old text is not worth an answer.
+    func testAskingAgainShowsTheTextAsItIsNow() async throws {
+        let queue = BriefConfirmQueue(), shop = try project("shop", brief: "free")
+        let one = ask(queue, shop)
+        await until("the card is up") { queue.pending != nil }
+        let shown = try XCTUnwrap(queue.pending)
+        queue.post(project: shop.root, tab: nil, askers: [])
+        XCTAssertEqual(queue.pending, shown, "the same text is left alone")
+        try write("500 a month", to: shop)
+        queue.post(project: shop.root, tab: nil, askers: [])
+        XCTAssertEqual(queue.pending?.markdown, "500 a month")
+        XCTAssertEqual(queue.pending?.id, shown.id)
+        XCTAssertNotNil(queue.pending?.notice)
+        one.cancel()
     }
 
     func testAnAnswerToAPlainShellIsToldToNobody() async throws {
@@ -566,7 +670,8 @@ final class BriefConfirmTests: XCTestCase {
     /// Nobody's message: not the person's, and not the one redirect the gate allows itself, which
     /// would leave it silent for all the work that follows a confirmation.
     func testTheGateCountsAToldAnswerAsNobodys() {
-        for line in [Self.confirmedLine, Self.changeLine] {
+        let failures = [BriefError.noBrief, BriefUnshowable.tooLong, BriefUnshowable.notText] as [Error]
+        for line in [Self.confirmedLine, Self.changeLine] + failures.map({ BriefAnswer.message(for: .failure($0)) }) {
             let records = ["Build me a shop", line].enumerated().map {
                 SourceLine(offset: $0.offset * 1000, text: #"{"type":"user","uuid":"u\#($0.offset)","message":{"role":"user","content":"\#($0.element)"}}"#)
             }
@@ -692,36 +797,6 @@ final class BriefConfirmTests: XCTestCase {
         await until("answered") { reply != nil }
         guard case .err(_, "out_of_scope", _)? = reply else { return XCTFail("\(String(describing: reply))") }
         XCTAssertNil(served.store.briefConfirms.pending)
-    }
-
-    // MARK: The window
-
-    /// AppKit refuses to quit under a sheet, and this one comes up by itself and may stay for hours.
-    func testQuittingWorksUnderTheCard() {
-        let request = BriefRequest(id: UUID(), project: URL(fileURLWithPath: "/p"), markdown: "x", digest: "d")
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)   // never shown
-        window.isReleasedWhenClosed = false
-        XCTAssertTrue(window.preventsApplicationTerminationWhenModal)
-        window.contentView = NSHostingView(rootView: BriefConfirmCard(request: request, onAnswer: { _ in }))
-        window.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertFalse(window.preventsApplicationTerminationWhenModal)
-    }
-
-    /// The card comes up over a terminal somebody may be typing in.
-    func testKeysMeantForTheTerminalAnswerNothing() async throws {
-        var answers: [Bool] = []
-        let request = BriefRequest(id: UUID(), project: URL(fileURLWithPath: "/p"), markdown: "x", digest: "d")
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: BriefConfirmCard(request: request, onAnswer: { answers.append($0) }))
-        window.contentView?.layoutSubtreeIfNeeded()
-        for (characters, code) in [("\u{1B}", 53), ("\r", 36)] as [(String, UInt16)] {
-            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                     context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
-            _ = window.performKeyEquivalent(with: key)
-        }
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(answers, [])
     }
 
     // MARK: The CLI

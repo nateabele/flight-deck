@@ -75,7 +75,7 @@ protocol GuideGateSeams: AnyObject {
 @MainActor
 final class GuideGate {
     /// Says who is talking, to the agent and to whoever reads the conversation later.
-    static let followUpPrefix = "Flight Deck guide: "
+    nonisolated static let followUpPrefix = "Flight Deck guide: "
     /// Agents whose permission dialogs the policy answers (no dialog-free launch mode). Claude and
     /// codex run under their own reviewers, so a dialog of theirs is one the reviewer chose to put
     /// to the person, and approving it here would overrule that.

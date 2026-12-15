@@ -453,7 +453,9 @@ final class SessionStore: ObservableObject {
     /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
     /// presents them.
     private(set) lazy var briefConfirms: BriefConfirmQueue = {
-        let queue = BriefConfirmQueue { [weak self] in self?.tellBriefAnswer($0, to: $1) }
+        let queue = BriefConfirmQueue(
+            isIdle: { [weak self] in self?.status(for: $0)?.activity == .idle },
+            tell: { [weak self] in self?.tellBriefAnswer($0, to: $1) })
         queue.onChange = { [weak self] in self?.noteBriefCards() }
         return queue
     }()
