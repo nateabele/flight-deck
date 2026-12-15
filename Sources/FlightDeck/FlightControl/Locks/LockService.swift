@@ -147,8 +147,15 @@ final class LockService {
                 let file = refuse(me, files, by: first, text)
                 log("denied \(LockText.shownName(me.holder.agentName)) an edit of \(LockText.shown(file)): held by \(LockText.shownName(first.holder.agentName))")
                 return WireLockReply(status: Status.held, text: text, locks: wire(blockers, me.project))
+            case .landing(let hold): return stopped(by: hold, files, me)
             }
         }
+    }
+
+    /// No agent is in the way, so none is named and nobody is marked as blocked by one.
+    private func stopped(by hold: LandingHold, _ files: [String], _ me: Standing) -> WireLockReply {
+        let path = files.first { table(me.project).landing(blocking: [$0], by: me.holder) != nil } ?? ""
+        return WireLockReply(status: Status.held, text: LockText.landing(hold, path: path))
     }
 
     /// The pre-commit guard: takes no lock, and refuses only a managed caller.
@@ -205,10 +212,11 @@ final class LockService {
                     refusals[session] = nil
                     return WireLockReply(status: Status.ok, locks: wire(taken, me.project))
                 case .held(let others): blockers = others
+                case .landing(let hold): return stopped(by: hold, plain, me)
                 }
             }
             if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
-            if let mine = waits.deadlock(caller: session, on: wanted, table: table(me.project), now: now()) {
+            if let mine = waits.deadlock(caller: me.holder, on: wanted, table: table(me.project), now: now()) {
                 waits.clear(session)
                 return WireLockReply(status: Status.deadlock, text: LockText.deadlock(mine, with: blockers[0].holder.agentName),
                                      locks: wire(mine, me.project))
@@ -255,6 +263,7 @@ final class LockService {
             case .held(let blockers):
                 if await freedByACommit(blockers, in: me.project, me.checkout, &check) { continue }
                 return WireLockReply(status: Status.held, text: denial(blockers[0]), locks: wire(blockers, me.project))
+            case .landing(let hold): return stopped(by: hold, wanted, me)
             }
         }
     }
@@ -600,7 +609,7 @@ final class LockService {
                 entry.sawDirty = true
                 entry.cleanSince = nil
                 return entry
-            })
+            }, holds: table.holds)
             return freed
         }
         if !freed.isEmpty { log("freed \(Self.names(freed)): committed") }
@@ -798,7 +807,7 @@ final class LockService {
         let stamps = Set(entries.map(Stamp.init))
         return change(project) { table in
             let freed = table.entries.filter { stamps.contains(Stamp($0)) }
-            table = LockTable(table.entries.filter { !stamps.contains(Stamp($0)) })
+            table = LockTable(table.entries.filter { !stamps.contains(Stamp($0)) }, holds: table.holds)
             return freed
         }
     }

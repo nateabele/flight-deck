@@ -6,8 +6,9 @@ public struct LockHolder: Codable, Equatable, Hashable, Sendable {
     public var session: UUID
     public var agentName: String
     public var task: String?
-    /// "main" in Phase 2.
+    /// `mainLane`, or the branch name of another lane.
     public var lane: String
+    public static let mainLane = "main"
     public init(session: UUID, agentName: String, task: String?, lane: String) {
         self.session = session; self.agentName = agentName; self.task = task; self.lane = lane
     }
@@ -31,7 +32,19 @@ public struct LockEntry: Codable, Equatable, Sendable {
     }
 }
 
-public enum LockOutcome: Equatable, Sendable { case granted([LockEntry]); case held([LockEntry]) }
+/// The files a landing is about to change on main. It stops a new edit of one, and nothing else.
+public struct LandingHold: Codable, Equatable, Sendable {
+    public var run: UUID
+    public var branch: String
+    /// Plain paths from the top of the checkout, never patterns.
+    public var paths: Set<String>
+    public var since: Date
+    public init(run: UUID, branch: String, paths: Set<String>, since: Date) {
+        self.run = run; self.branch = branch; self.paths = paths; self.since = since
+    }
+}
+
+public enum LockOutcome: Equatable, Sendable { case granted([LockEntry]), held([LockEntry]), landing(LandingHold) }
 
 public struct LockTable: Equatable, Sendable {
     /// How long after the last edit a file never read dirty may be freed.
@@ -41,7 +54,8 @@ public struct LockTable: Equatable, Sendable {
     public static let cleanGap: TimeInterval = 5
 
     public private(set) var entries: [LockEntry]
-    public init(_ entries: [LockEntry] = []) { self.entries = entries }
+    public private(set) var holds: [LandingHold]
+    public init(_ entries: [LockEntry] = [], holds: [LandingHold] = []) { self.entries = entries; self.holds = holds }
 
     // Each lock is asked both of these for each file, so both first look for the byte, which is far
     // quicker. The byte alone is not the answer: in a keycap emoji it is part of another character.
@@ -90,16 +104,27 @@ public struct LockTable: Equatable, Sendable {
         entries.filter { e in resources.contains { conflicts(e, $0, mode, holder) } }
     }
 
+    /// Whether `e` is a lock the holder may use as its own: its session's or its task's, in its lane.
+    private static func owns(_ holder: LockHolder, _ e: LockEntry) -> Bool {
+        sameLane(e, holder) && (e.holder.session == holder.session || holder.task != nil && e.holder.task == holder.task)
+    }
+
+    /// One path in two lanes is two files. A token is the same thing in every lane.
+    private static func sameLane(_ e: LockEntry, _ holder: LockHolder) -> Bool {
+        e.holder.lane == holder.lane || isToken(e.resource)
+    }
+
     public mutating func take(_ resources: [String], mode: LockMode, by holder: LockHolder, byHand: Bool, at: Date) -> LockOutcome {
         var wanted: [String] = []
         for r in resources where !wanted.contains(r) { wanted.append(r) }
         let blockers = blocking(wanted, mode: mode, by: holder)
         if !blockers.isEmpty { return .held(blockers) }
+        if let hold = landing(blocking: wanted, by: holder) { return .landing(hold) }
         var granted: [LockEntry] = []
         for r in wanted {
             // The caller's own entry, or its task's previous holder's entry, becomes the caller's.
-            let idx = entries.firstIndex { $0.resource == r && $0.holder.session == holder.session }
-                ?? entries.firstIndex { $0.resource == r && holder.task != nil && $0.holder.task == holder.task && $0.holder.lane == holder.lane }
+            let idx = entries.firstIndex { $0.resource == r && $0.holder.session == holder.session && Self.sameLane($0, holder) }
+                ?? entries.firstIndex { $0.resource == r && Self.owns(holder, $0) }
             var entry: LockEntry
             if let i = idx {
                 entry = entries[i]
@@ -125,17 +150,20 @@ public struct LockTable: Equatable, Sendable {
         remove { $0.holder.task == task }
     }
 
-    /// Moves every entry of `old` to `holder`. Where `holder` already holds the same resource the two
-    /// merge into one: stronger mode, byHand if either, earlier `since`, later `touchedAt`, sawDirty if
-    /// either. The clean readings start again, as for any new holder. Returns how many entries moved or merged; carrying to the same session moves none.
+    /// Moves every entry of `old` to `holder`, each in the lane it is in: the file stays in its checkout.
+    /// Where `holder` already holds the same resource there the two merge into one: stronger mode, byHand
+    /// if either, earlier `since`, later `touchedAt`, sawDirty if either. The clean readings start again,
+    /// as for any new holder. Returns how many entries moved or merged; carrying to the same session moves none.
     public mutating func carry(from old: UUID, to holder: LockHolder) -> Int {
         guard old != holder.session else { return 0 }
         let incoming = entries.filter { $0.holder.session == old }
         var result = entries.filter { $0.holder.session != old }
         for var e in incoming {
+            let lane = e.holder.lane
             e.holder = holder
+            e.holder.lane = lane
             e.cleanSince = nil
-            if let i = result.firstIndex(where: { $0.resource == e.resource && $0.holder.session == holder.session }) {
+            if let i = result.firstIndex(where: { $0.resource == e.resource && $0.holder.session == holder.session && Self.sameLane($0, e.holder) }) {
                 result[i] = Self.merged(result[i], e)
             } else {
                 result.append(e)
@@ -173,6 +201,47 @@ public struct LockTable: Equatable, Sendable {
         }
         entries = kept
         return freed
+    }
+
+    // MARK: Landings
+
+    /// Replaces the same run's. It is never refused: what is already in its way is `inTheWay`.
+    public mutating func hold(_ hold: LandingHold) {
+        if let i = holds.firstIndex(where: { $0.run == hold.run }) { holds[i] = hold } else { holds.append(hold) }
+    }
+
+    public mutating func endHold(run: UUID) -> LandingHold? {
+        holds.firstIndex { $0.run == run }.map { holds.remove(at: $0) }
+    }
+
+    /// The hold that stops a new edit. nil for a token, for a lane other than "main", and for a path the
+    /// caller already holds: the landing waits for that one, so the caller must be able to finish it.
+    /// A commit is never stopped by one: it is judged by `blocking`, which knows no holds.
+    public func landing(blocking resources: [String], by holder: LockHolder) -> LandingHold? {
+        landings(blocking: resources, by: holder).first
+    }
+
+    func landings(blocking resources: [String], by holder: LockHolder) -> [LandingHold] {
+        guard !holds.isEmpty, holder.lane == LockHolder.mainLane else { return [] }
+        let wanted = resources.filter { !Self.isToken($0) }
+        let own = entries.filter { Self.owns(holder, $0) }.map(\.resource)
+        return holds.filter { hold in
+            wanted.contains { r in
+                Self.paths(r, in: hold.paths).contains { path in !own.contains { !Self.paths($0, in: [path]).isEmpty } }
+            }
+        }
+    }
+
+    /// Main-lane entries on the hold's paths: who the landing waits for.
+    public func inTheWay(of run: UUID) -> [LockEntry] {
+        guard let hold = holds.first(where: { $0.run == run }) else { return [] }
+        return entries.filter { $0.holder.lane == LockHolder.mainLane && !Self.paths($0.resource, in: hold.paths).isEmpty }
+    }
+
+    /// Which of a landing's paths `resource` names. They are real files, so a `*` in one is only a letter.
+    private static func paths(_ resource: String, in paths: Set<String>) -> Set<String> {
+        guard isGlob(resource), !isToken(resource) else { return paths.contains(resource) ? [resource] : [] }
+        return paths.filter { $0 == resource || Glob.matches(resource, $0) }
     }
 
     private mutating func remove(_ match: (LockEntry) -> Bool) -> [LockEntry] {

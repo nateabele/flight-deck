@@ -9,11 +9,13 @@ final class LockTextTests: XCTestCase {
                   since: t0, touchedAt: t0, sawDirty: false, byHand: false)
     }
 
+    var landing: LandingHold { LandingHold(run: UUID(), branch: "fc/search-1a2b3c4d", paths: ["a.swift"], since: t0) }
+
     func testNoMessageNamesAWayAround() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let all = [LockText.denied(held[0]), LockText.denied(entry("x", task: nil)), LockText.refusedCommit(held),
                    LockText.denied(held[0], isOpen: { _ in false }), LockText.refusedCommit(held, isOpen: { _ in false }),
-                   LockText.deadlock(held, with: "BlueLake"), LockText.unreachable]
+                   LockText.deadlock(held, with: "BlueLake"), LockText.unreachable, LockText.landing(landing, path: "a.swift")]
         for text in all {
             let low = text.lowercased()
             for word in ["bypass", "no-verify", "override", "skip", "disable", "hookspath", "unset"] {
@@ -33,6 +35,20 @@ final class LockTextTests: XCTestCase {
         - Wait for it: flightdeck lock wait ':/Sources/a.swift'
         """)
         XCTAssertTrue(LockText.denied(entry("a", task: nil)).hasPrefix("Flight Deck: a is being edited by CopperDuck, who has not"))
+    }
+
+    func testALandingNamesItsBranchAndEveryWayForward() throws {
+        XCTAssertEqual(LockText.landing(landing, path: "Sources/a.swift"), """
+        Flight Deck: Sources/a.swift is about to change on main: the branch fc/search-1a2b3c4d is landing.
+        Do one of these:
+        - Commit your own finished work now, naming only your files.
+        - Work in another file.
+        - Wait for it: flightdeck lock wait ":/Sources/a.swift"
+        """)
+        // The second has marks joined to its backticks, which a shell reads as backticks all the same.
+        for odd in [#"it's $id `id` "x" \ $(id).swift"#, "a`\u{301}echo ran`\u{301}.swift"] {
+            XCTAssertEqual(try arguments("Wait for it", in: LockText.landing(landing, path: odd)), ["lock", "wait", ":/" + odd])
+        }
     }
 
     func testRefusedCommitListsAtMostTenThenTheRest() {

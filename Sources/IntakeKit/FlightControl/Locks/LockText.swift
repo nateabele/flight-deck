@@ -27,6 +27,17 @@ public enum LockText {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
+    /// The same in double quotes, where a shell still reads four characters. Scalars, because a shell
+    /// reads one of them with a mark joined to it too.
+    private static func doubleQuoted(_ argument: String) -> String {
+        var out = String.UnicodeScalarView()
+        for c in argument.unicodeScalars {
+            if "\\\"$`".unicodeScalars.contains(c) { out.append("\\") }
+            out.append(c)
+        }
+        return "\"" + String(out) + "\""
+    }
+
     private static func who(_ e: LockEntry) -> String {
         let name = shownName(e.holder.agentName)
         return e.holder.task.map { "\(name) (task \(shownName($0)))" } ?? name
@@ -66,6 +77,17 @@ public enum LockText {
 
     public static func deadlock(_ mine: [LockEntry], with other: String) -> String {
         "Waiting would never end: \(shownName(other)) is waiting for \(mine.map { shown($0.resource) }.joined(separator: ", ")), which you hold. Commit those files first, then wait again."
+    }
+
+    /// To an agent that a landing stops. There is nobody to ask: the landing ends on its own.
+    public static func landing(_ hold: LandingHold, path: String) -> String {
+        """
+        Flight Deck: \(shown(path)) is about to change on main: the branch \(shown(hold.branch)) is landing.
+        Do one of these:
+        - Commit your own finished work now, naming only your files.
+        - Work in another file.
+        - Wait for it: flightdeck lock wait \(doubleQuoted(":/" + shown(path)))
+        """
     }
 
     /// To an agent whose task was taken back, or handed to another agent.

@@ -13,9 +13,9 @@ final class LockWaitsTests: XCTestCase {
         _ = t.take(["b"], mode: .exclusive, by: b, byHand: false, at: t0)
         var w = LockWaits()
         w.wait(b.session, on: ["a"], until: t0.addingTimeInterval(90))
-        let hit = w.deadlock(caller: a.session, on: ["b"], table: t, now: t0.addingTimeInterval(1))
+        let hit = w.deadlock(caller: a, on: ["b"], table: t, now: t0.addingTimeInterval(1))
         XCTAssertEqual(hit?.map(\.resource), ["a"])
-        XCTAssertNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0.addingTimeInterval(91)))
+        XCTAssertNil(w.deadlock(caller: a, on: ["b"], table: t, now: t0.addingTimeInterval(91)))
     }
 
     func testAThreeWayCircleIsRefused() {
@@ -26,7 +26,7 @@ final class LockWaitsTests: XCTestCase {
         var w = LockWaits()
         w.wait(b.session, on: ["c"], until: t0.addingTimeInterval(90))
         w.wait(c.session, on: ["a"], until: t0.addingTimeInterval(90))
-        XCTAssertEqual(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
+        XCTAssertEqual(w.deadlock(caller: a, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
     }
 
     func testAChainThatEndsIsSafeAndClearForgets() {
@@ -35,11 +35,11 @@ final class LockWaitsTests: XCTestCase {
         _ = t.take(["b"], mode: .exclusive, by: b, byHand: false, at: t0)
         var w = LockWaits()
         w.wait(b.session, on: ["x"], until: t0.addingTimeInterval(90))
-        XCTAssertNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0))
+        XCTAssertNil(w.deadlock(caller: a, on: ["b"], table: t, now: t0))
         w.wait(b.session, on: ["a"], until: t0.addingTimeInterval(90))
-        XCTAssertNotNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0))
+        XCTAssertNotNil(w.deadlock(caller: a, on: ["b"], table: t, now: t0))
         w.clear(b.session)
-        XCTAssertNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0))
+        XCTAssertNil(w.deadlock(caller: a, on: ["b"], table: t, now: t0))
     }
 
     func testWaitingOnANonWaitingThirdAgentIsSafe() {
@@ -49,7 +49,7 @@ final class LockWaitsTests: XCTestCase {
         _ = t.take(["c"], mode: .exclusive, by: c, byHand: false, at: t0)
         var w = LockWaits()
         w.wait(b.session, on: ["c"], until: t0.addingTimeInterval(90))
-        XCTAssertNil(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0))
+        XCTAssertNil(w.deadlock(caller: a, on: ["b"], table: t, now: t0))
     }
 
     func testAMultiPathWaitWhereOnePathIsTheCallersIsRefused() {
@@ -59,6 +59,20 @@ final class LockWaitsTests: XCTestCase {
         _ = t.take(["c"], mode: .exclusive, by: c, byHand: false, at: t0)
         var w = LockWaits()
         w.wait(b.session, on: ["c", "a"], until: t0.addingTimeInterval(90))
-        XCTAssertEqual(w.deadlock(caller: a.session, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
+        XCTAssertEqual(w.deadlock(caller: a, on: ["b"], table: t, now: t0)?.map(\.resource), ["a"])
+    }
+
+    /// A caller that holds nothing yet is judged in its own lane.
+    func testTheCallerIsJudgedInItsOwnLane() {
+        var t = LockTable()
+        let inLane = LockHolder(session: UUID(), agentName: "GreenElk", task: "t4", lane: "fc/x")
+        _ = t.take(["stack:db"], mode: .exclusive, by: inLane, byHand: false, at: t0)
+        _ = t.take(["b"], mode: .exclusive, by: b, byHand: false, at: t0)
+        var w = LockWaits()
+        w.wait(b.session, on: ["stack:db"], until: t0.addingTimeInterval(90))
+        XCTAssertNil(w.deadlock(caller: inLane, on: ["b"], table: t, now: t0), "main's b is not the lane's b")
+        var onMain = inLane
+        onMain.lane = "main"
+        XCTAssertEqual(w.deadlock(caller: onMain, on: ["b"], table: t, now: t0)?.map(\.resource), ["stack:db"])
     }
 }
