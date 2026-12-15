@@ -4,8 +4,8 @@ import Foundation
 // socket by `flightdeck landing`. Local only: a phone never sends it, and the Mac answers a phone
 // `out_of_scope`. A phone sees a landing through `WireSwarm.landing` instead.
 //
-//     op                request                                                    reply
-//     landing.request   {landing:{op, project?, intake?, tasks?, title?, text?}}   landing {landing:{status, text?, landings}}
+//     op                request                                                            reply
+//     landing.request   {landing:{op, project?, intake?, tasks?, title?, text?, about?}}   landing {landing:{status, text?, landings}}
 //
 // `op` is a string, so an op this Mac does not know gets an error reply rather than a dropped
 // socket. `status` is `ok`, `refused` or `none`.
@@ -33,6 +33,10 @@ public struct WireLandingRequest: Codable, Equatable, Sendable {
     public var tasks: [String]?
     public var title: String?
     public var text: String?
+    /// With an Integrator's answer: the question it answers, by the start of the commit that question is
+    /// about. A late answer to one merge could otherwise put another on main. nil from a person, who
+    /// means the question that is open.
+    public var about: String?
 
     /// The op names, once, for the Mac's scope check and its service to agree on.
     public enum Op {
@@ -48,9 +52,9 @@ public struct WireLandingRequest: Codable, Equatable, Sendable {
     }
 
     public init(op: String, project: String? = nil, intake: String? = nil, tasks: [String]? = nil,
-                title: String? = nil, text: String? = nil) {
+                title: String? = nil, text: String? = nil, about: String? = nil) {
         self.op = op; self.project = project; self.intake = intake; self.tasks = tasks
-        self.title = title; self.text = text
+        self.title = title; self.text = text; self.about = about
     }
 }
 

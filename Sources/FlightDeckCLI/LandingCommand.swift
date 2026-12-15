@@ -4,17 +4,18 @@ import Foundation
 /// `flightdeck landing`: how an intake's branch reaches main. People use `status`, `log` and `retry`.
 /// The last four are the answers of the Integrator, the agent tab that Flight Deck asks when a
 /// landing needs a hand; the app knows which landing that is from the tab, so they name no intake.
-/// `--intake` is for a person who answers in the Integrator's place.
+/// `--intake` is for a person who answers in the Integrator's place. `--about` names the question, so
+/// that a late answer cannot count for the next one.
 public enum LandingCommand: Equatable {
     /// `project` as typed; none lets the app decide.
     case status(project: String?)
     /// `intake` as typed (`CLIIntakeResolver`).
     case log(intake: String)
     case retry(intake: String)
-    case resolved(intake: String?)
-    case blame(tasks: [String], reason: String, intake: String?)
-    case file(title: String, body: String?, intake: String?)
-    case notOurs(reason: String, intake: String?)
+    case resolved(intake: String?, about: String? = nil)
+    case blame(tasks: [String], reason: String, intake: String?, about: String? = nil)
+    case file(title: String, body: String?, intake: String?, about: String? = nil)
+    case notOurs(reason: String, intake: String?, about: String? = nil)
 }
 
 enum LandingArguments {
@@ -35,32 +36,37 @@ enum LandingArguments {
         case "retry":
             return .landing(.retry(intake: try intake(&c, verb)))
         case "resolved":
-            var intake: String?
+            var intake: String?, about: String?
             while let flag = c.nextFlag() {
-                guard flag == "--intake" else { throw CLIArguments.Cursor.unknownFlag(flag, in: verb) }
-                intake = try c.require(after: flag)
+                switch flag {
+                case "--about": about = try question(&c, verb)
+                case "--intake": intake = try c.require(after: flag)
+                default: throw CLIArguments.Cursor.unknownFlag(flag, in: verb)
+                }
             }
-            return .landing(.resolved(intake: intake))
+            return .landing(.resolved(intake: intake, about: about))
         case "blame":
-            var reason: String?, file: String?, intake: String?
+            var reason: String?, file: String?, intake: String?, about: String?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--reason": reason = try c.require(after: flag)
                 case "--file": file = try c.require(after: flag)
+                case "--about": about = try question(&c, verb)
                 case "--intake": intake = try c.require(after: flag)
                 default: throw CLIArguments.Cursor.unknownFlag(flag, in: verb)
                 }
             }
             var tasks = [try c.requirePositional("\(verb): missing task")]
             while let next = c.optionalPositional() { tasks.append(next) }
-            return .landing(.blame(tasks: tasks, reason: try words(reason, file, input, verb, "--reason"), intake: intake))
+            return .landing(.blame(tasks: tasks, reason: try words(reason, file, input, verb, "--reason"), intake: intake, about: about))
         case "file":
-            var title: String?, body: String?, file: String?, intake: String?
+            var title: String?, body: String?, file: String?, intake: String?, about: String?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--title": title = try c.require(after: flag)
                 case "--body": body = try c.require(after: flag)
                 case "--file": file = try c.require(after: flag)
+                case "--about": about = try question(&c, verb)
                 case "--intake": intake = try c.require(after: flag)
                 default: throw CLIArguments.Cursor.unknownFlag(flag, in: verb)
                 }
@@ -69,18 +75,19 @@ enum LandingArguments {
             // A title is one line: it heads a task, and a newline would start its description.
             guard !title.contains(where: \.isNewline) else { throw CLIUsageError("\(verb): --title is one line; put the rest in --body") }
             let text = body == nil && file == nil ? nil : try input.resolve(inline: body, file: file, verb: verb)
-            return .landing(.file(title: title, body: text, intake: intake))
+            return .landing(.file(title: title, body: text, intake: intake, about: about))
         case "not-ours":
-            var reason: String?, file: String?, intake: String?
+            var reason: String?, file: String?, intake: String?, about: String?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--reason": reason = try c.require(after: flag)
                 case "--file": file = try c.require(after: flag)
+                case "--about": about = try question(&c, verb)
                 case "--intake": intake = try c.require(after: flag)
                 default: throw CLIArguments.Cursor.unknownFlag(flag, in: verb)
                 }
             }
-            return .landing(.notOurs(reason: try words(reason, file, input, verb, "--reason"), intake: intake))
+            return .landing(.notOurs(reason: try words(reason, file, input, verb, "--reason"), intake: intake, about: about))
         default:
             throw CLIUsageError("landing: unknown subcommand \"\(sub)\"")
         }
@@ -90,6 +97,13 @@ enum LandingArguments {
         let name = try c.requirePositional("\(verb): missing intake")
         if let flag = c.nextFlag() { throw CLIArguments.Cursor.unknownFlag(flag, in: verb) }
         return name
+    }
+
+    /// What `--about` names. Never empty: sent as nothing, it would answer whatever question is open.
+    private static func question(_ c: inout CLIArguments.Cursor, _ verb: String) throws -> String {
+        let id = try c.require(after: "--about").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { throw CLIUsageError("\(verb): --about is empty") }
+        return id
     }
 
     /// A reason, from `--reason TEXT` (`-` is stdin) or `--file PATH`, and never empty: the answer is
@@ -209,18 +223,18 @@ final class LandingCommandRunner {
         case .retry(let name):
             guard let id = hooks.resolveIntake(name) else { return }
             answered(WireLandingRequest(op: Op.retry, intake: id.uuidString), done: "Landing again.")
-        case .resolved(let name):
+        case .resolved(let name, let about):
             guard let id = optionalIntake(name) else { return }
-            answered(WireLandingRequest(op: Op.resolved, intake: id.value?.uuidString), done: "Done.")
-        case .blame(let tasks, let reason, let name):
+            answered(WireLandingRequest(op: Op.resolved, intake: id.value?.uuidString, about: about), done: "Done.")
+        case .blame(let tasks, let reason, let name, let about):
             guard let id = optionalIntake(name) else { return }
-            answered(WireLandingRequest(op: Op.blame, intake: id.value?.uuidString, tasks: tasks, text: reason), done: "Done.")
-        case .file(let title, let body, let name):
+            answered(WireLandingRequest(op: Op.blame, intake: id.value?.uuidString, tasks: tasks, text: reason, about: about), done: "Done.")
+        case .file(let title, let body, let name, let about):
             guard let id = optionalIntake(name) else { return }
-            answered(WireLandingRequest(op: Op.file, intake: id.value?.uuidString, title: title, text: body), done: "Done.")
-        case .notOurs(let reason, let name):
+            answered(WireLandingRequest(op: Op.file, intake: id.value?.uuidString, title: title, text: body, about: about), done: "Done.")
+        case .notOurs(let reason, let name, let about):
             guard let id = optionalIntake(name) else { return }
-            answered(WireLandingRequest(op: Op.notOurs, intake: id.value?.uuidString, text: reason), done: "Done.")
+            answered(WireLandingRequest(op: Op.notOurs, intake: id.value?.uuidString, text: reason, about: about), done: "Done.")
         }
     }
 
