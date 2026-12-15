@@ -1,31 +1,24 @@
 import Foundation
 
-/// What an agent may do in a guided project with nobody asked.
+/// Which files and addresses an agent may use in a guided project with nobody asked.
 ///
-/// **A list of what is safe, and not of what is not.** `CommandPolicy` names the commands worth
-/// refusing with a reason. Its silence was once taken for a yes, and `(rm -rf ~)`, `find ~ -delete` and
-/// `git push --mirror` were all approved by it. Here a command has to be one of `CommandTemplates`, and
-/// a file inside the project (`ProjectBounds`). Anything else is `.ask`: the dialog stays up for the
-/// person, so a gap costs a click.
+/// **No command is ever on this list.** Four designs approved some, the last by matching whole lines word
+/// for word, and each was broken (docs/FOLLOWUPS.md): in a project the agent can edit, `git status` and
+/// `npm test` run what the agent wrote. For the same reason nothing here starts a program, git included.
+///
+/// `CommandPolicy` names what is worth refusing with a reason, and its silence is no yes. Anything not
+/// allowed here is `.ask`: the dialog stays up for the person, so a gap costs a click.
 public struct AutoApproval: Sendable {
     public enum Verdict: Equatable, Sendable { case allow, ask }
 
     private let bounds: ProjectBounds
-    private let git: @Sendable ([String], String) -> String?
 
     /// `projectRoot` is the project folder of the tab, or its worktree. `readable` folders may be read and
-    /// not written. `git` runs git with these arguments in that folder, and answers its output, or nil when
-    /// it failed. Nil when the project holds the home folder: then nothing is outside it, and every dialog
+    /// not written. Nil when the project holds the home folder: then nothing is outside it, and every dialog
     /// is the person's.
-    public init?(projectRoot: String, home: String = NSHomeDirectory(), temporary: [String] = ["/tmp", NSTemporaryDirectory()], readable: [String] = [],
-                 git: @escaping @Sendable (_ arguments: [String], _ folder: String) -> String?) {
-        guard let bounds = ProjectBounds(root: projectRoot, home: home, temporary: temporary, readable: readable) else { return nil }
+    public init?(projectRoot: String, home: String = NSHomeDirectory(), readable: [String] = []) {
+        guard let bounds = ProjectBounds(root: projectRoot, home: home, readable: readable) else { return nil }
         self.bounds = bounds
-        self.git = git
-    }
-
-    public func judge(command: String, from cwd: String) -> Verdict {
-        CommandTemplates(bounds: bounds, git: git, folder: cwd).allow(command) ? .allow : .ask
     }
 
     public func judge(path: String, from cwd: String, writing: Bool) -> Verdict {
@@ -64,11 +57,18 @@ public struct AutoApproval: Sendable {
     /// Whether an address is a page on the public web, by name. Not a number: a fetch of `169.254.169.254` or
     /// of the router answers with what only this Mac may see. A public name can still lead to a private
     /// address, which nothing but looking it up at the moment of the fetch would show.
+    ///
+    /// The ending has to be a country's or a common one. Home and office networks make up their own
+    /// (`.lan`, `.intra`, `.consul`, `fritz.box`), and there is no end to those.
     public static func isPublic(address: String) -> Bool {
         guard let match = address.wholeMatch(of: /https:\/\/([A-Za-z0-9.-]+)(:443)?([\/?#][!-\[\]-~]*)?/) else { return false }
-        let labels = match.1.lowercased().components(separatedBy: ".")
+        let host = match.1.lowercased(), labels = host.components(separatedBy: ".")
         guard labels.count > 1, let top = labels.last, labels.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") }) else { return false }
-        return (top.wholeMatch(of: /[a-z]{2,}/) != nil || top.hasPrefix("xn--"))
-            && !["local", "localhost", "localdomain", "internal", "intranet", "private", "corp", "home", "lan", "arpa", "test", "invalid"].contains(top)
+        // Tailscale gives a tailnet's own machines names under a public ending.
+        return !host.hasSuffix(".ts.net") && (top.wholeMatch(of: /[a-z]{2}/) != nil || Self.publicEndings.contains(top))
     }
+
+    private static let publicEndings: Set<String> = [
+        "com", "org", "net", "edu", "gov", "int", "info", "dev", "app", "page", "cloud", "tech", "xyz", "site", "online", "blog", "wiki", "news", "design", "tools",
+    ]
 }

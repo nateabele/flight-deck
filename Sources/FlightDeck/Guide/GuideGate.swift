@@ -67,7 +67,8 @@ protocol GuideGateSeams: AnyObject {
 /// it was given. So when a guided tab's turn ends on one, the tab gets one message telling the agent
 /// to decide; a question dialog is dismissed with the same message; and where the agent has no way
 /// to run without permission dialogs, `CommandPolicy` refuses what is worth refusing with a reason,
-/// `AutoApproval` approves a short list of commands and the project's own files, and the person gets the rest.
+/// `AutoApproval` approves the project's own files and public web pages, and the person gets the rest:
+/// every other shell command among them.
 ///
 /// An agent whose own guide hooks already refused the question or the ending leaves nothing here to
 /// do: its next stop is clean, or it is the one line the hook asked for (`TurnOrigin.hookAskedForTheStep`).
@@ -347,7 +348,7 @@ final class GuideGate {
 
     private func judge(_ open: OpenPrompt, in id: UUID) async -> PolicyDecision? {
         let calls = seams.pendingCalls(for: open, in: id), workspace = seams.workspace(of: id)
-        // Off the main actor: it runs git, and may walk the project for secrets.
+        // Off the main actor: a search has it walk the project for secrets.
         let decision = await Task.detached(priority: .userInitiated) { Self.decide(calls, in: workspace) }.value
         guard case .deny? = decision else { return decision }
         if let origin = await seams.turnOrigin(of: id) { _ = tally(id, origin) }
@@ -356,8 +357,8 @@ final class GuideGate {
     }
 
     /// The answer for a dialog that may be showing any of `calls`, or nil to leave it to the person.
-    /// Anything found may refuse. To approve, every call has to be of a known shape (`KnownTool`) and
-    /// every part of it on `AutoApproval`'s list.
+    /// Anything found may refuse. To approve, every call has to be of a known shape (`KnownTool`), none a
+    /// shell's, and every part of it on `AutoApproval`'s list.
     nonisolated static func decide(_ calls: [PendingToolCall], in workspace: GuideWorkspace?) -> PolicyDecision? {
         for call in calls {
             // An unfinished `/Users/x/.ssh` is the folder too.
@@ -367,32 +368,25 @@ final class GuideGate {
             }
         }
         guard !calls.isEmpty, calls.allSatisfy(\.isKnown), let workspace, let rules = AutoApproval(
-            projectRoot: workspace.root, readable: [GuidePluginLocation.materializedDirectory.path], git: git) else { return nil }
+            projectRoot: workspace.root, readable: [GuidePluginLocation.materializedDirectory.path]) else { return nil }
         return calls.allSatisfy { isSafe($0, in: workspace.directory, by: rules) } ? .allow : nil
     }
 
-    /// A git that hangs leaves the dialog to the person. Without its locks, which would make the agent's own
-    /// git fail.
-    private nonisolated static func git(_ arguments: [String], in folder: String) -> String? {
-        guard let run = try? GitProcess.run(arguments, in: folder, timeout: 5, environment: ["GIT_OPTIONAL_LOCKS": "0"]), run.status == 0 else { return nil }
-        return run.output
-    }
-
     private nonisolated static func isSafe(_ call: PendingToolCall, in directory: String, by rules: AutoApproval) -> Bool {
-        guard let use = call.use else { return false }
+        guard let use = call.use, use != .command else { return false }
         var here = directory
         if let start = call.directory {
-            guard rules.judge(path: start, from: directory, writing: true) == .allow else { return false }
+            guard rules.judge(path: start, from: directory, writing: false) == .allow else { return false }
             here = start.hasPrefix("/") ? start : "\(directory)/\(start)"
         }
-        guard call.commands.allSatisfy({ rules.judge(command: $0, from: here) == .allow }),
-              call.paths.allSatisfy({ rules.judge(path: $0, from: here, writing: use == .write) == .allow }) else { return false }
+        guard call.paths.allSatisfy({ rules.judge(path: $0, from: here, writing: use == .write) == .allow }) else { return false }
         let folder = call.paths.first ?? "."
         switch use {
         // A pattern starts from the folder that was named.
         case .list: return call.patterns.allSatisfy { rules.judge(pattern: $0, from: folder.hasPrefix("/") ? folder : "\(here)/\(folder)") == .allow }
         case .search: return rules.judge(searching: folder, patterns: call.patterns, from: here) == .allow
-        case .command, .read, .write, .web: return true
+        case .read, .write, .web: return true
+        case .command: return false
         }
     }
 

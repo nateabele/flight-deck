@@ -1789,9 +1789,9 @@ claude tab closes, so two logins' registries are never merged into one scan.
   (`SessionNotificationPolicy`), `cancelSupersededPrompts` (drops a queued "Keep going"
   the moment a resumed session reports `busy` or `waiting` on its own), and `GuideGate` (guided
   tabs only, and not Flight Deck's own `/reload-plugins`). For a permission dialog of grok, agy or
-  OpenCode the gate has three answers: refuse with a reason (`CommandPolicy`), approve a file
-  inside the tab's own project folder or worktree or a command from a short fixed list (`KnownTool`, then
-  GuideKit's `AutoApproval` and `CommandTemplates`), or leave it to the person. `persist()` runs
+  OpenCode the gate has three answers: refuse with a reason (`CommandPolicy`), approve a
+  file inside the tab's own project folder or worktree or a public web page (`KnownTool`, then GuideKit's
+  `AutoApproval`), or leave it to the person, as it does every shell command it does not refuse. `persist()` runs
   after all of them, so the on-disk snapshot's `activity` and `unread` fields reflect the same
   tick the sidebar just drew.
 - **`SessionNotifier`** — behind the `Notifying` protocol, because

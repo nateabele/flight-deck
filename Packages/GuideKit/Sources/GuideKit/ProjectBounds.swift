@@ -1,23 +1,22 @@
 import Darwin
 import Foundation
 
-/// Which files an agent may touch with nobody asked: the project's and a temp folder's, less the ones
-/// that hold secrets, run as hooks or decide what may be merged.
+/// Which files an agent may touch with nobody asked: the project's, less the ones that hold secrets and, for
+/// a write, the ones that run by themselves or tell an agent what to do.
 ///
 /// A path is judged by where it leads, after the links on disk, and by the names on the way: `notes.txt`
 /// may be a link to `~/.zshrc`, and `.env` may be a link to anything.
 struct ProjectBounds: Sendable {
     /// All in the disk's own spelling (`real`).
-    private let root: String, temporary: [String], readable: [String]
+    private let root: String, readable: [String]
 
     /// Nil when the project is, or holds, the home folder, since then everything is inside the project.
-    init?(root: String, home: String, temporary: [String], readable: [String]) {
+    init?(root: String, home: String, readable: [String]) {
         guard root.hasPrefix("/"), home.hasPrefix("/"), let realRoot = Self.real(root), let realHome = Self.real(home),
               let rootID = Self.identity(realRoot), !Self.holds(realRoot, realHome),
               // And by device and inode, for a second mount of the same disk: its paths share no text.
               !(Self.foldersAbove(realHome) + [realHome]).contains(where: { Self.identity($0) == rootID }) else { return nil }
         self.root = realRoot
-        self.temporary = temporary.compactMap(Self.real).filter { $0 != "/" }
         self.readable = readable.compactMap(Self.real)
     }
 
@@ -25,27 +24,13 @@ struct ProjectBounds: Sendable {
 
     func permits(_ path: String, from cwd: String, writing: Bool) -> Bool {
         guard let place = place(path, from: cwd), !Self.isPrivate(typedNames(path), writing: writing) else { return false }
-        // A link to the project or the temp folder itself is as good as its target: `/tmp` is one.
-        let spots = ([root] + temporary).contains(place.target) ? [place.target] : [place.entry, place.target]
-        return spots.allSatisfy { spot in
+        // A link to the project itself is as good as its target.
+        return (place.target == root ? [root] : [place.entry, place.target]).allSatisfy { spot in
             if !writing, readable.contains(where: { Self.holds($0, spot) }) { return true }
-            guard let area = ([root] + temporary).first(where: { Self.holds($0, spot) }) else { return false }
-            return !Self.isPrivate(Self.names(String(spot.dropFirst(area.count))), writing: writing)
+            guard Self.holds(root, spot) else { return false }
+            return !Self.isPrivate(Self.names(String(spot.dropFirst(root.count))), writing: writing) && !(writing && isInRepository(spot))
         }
     }
-
-    /// For commands: not a temp folder, where other programs write too, and always as if the path were
-    /// written to, since most commands do.
-    func isInProject(_ path: String, from cwd: String) -> Bool {
-        guard permits(path, from: cwd, writing: true), let target = place(path, from: cwd)?.target, Self.holds(root, target) else { return false }
-        return !(Self.names(path) + Self.names(String(target.dropFirst(root.count)))).contains { Self.folded($0) == ".guide" }
-    }
-
-    /// Whether `folder`, as another program names it, is the project's own or inside it.
-    func holds(folder: String) -> Bool { Self.real(folder).map { Self.holds(root, $0) } ?? false }
-
-    /// The folders that hold the project, for tools that look for their settings there too.
-    var foldersAbove: [String] { Self.foldersAbove(root) }
 
     /// `entry` is the name itself, and `target` is what it leads to. Nil for a path with `..` in it: after
     /// a link, some programs take that by name and others by what is on the disk.
@@ -65,7 +50,7 @@ struct ProjectBounds: Sendable {
 
     /// The names the agent wrote, without those that only lead to the project.
     private func typedNames(_ path: String) -> [String] {
-        let names = Self.names(path), areas = [root] + temporary + readable
+        let names = Self.names(path), areas = [root] + readable
         guard path.hasPrefix("/") else { return names }
         let count = (0...names.count).first { Self.real(Self.path(names.prefix($0))).map(areas.contains) ?? false }
         return Array(names.dropFirst(count ?? 0))
@@ -126,7 +111,7 @@ struct ProjectBounds: Sendable {
 
     private static let secretNames: Set<String> = [
         ".git-credentials", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".netrc", ".npmrc", ".yarnrc.yml", ".pypirc", ".pgpass", ".htpasswd",
-        ".dev.vars",
+        "local.settings.json",
     ]
     /// Files that run by themselves, or say what an agent may do. No secret, so a search may pass through.
     private static let guardedNames: Set<String> = [
@@ -135,27 +120,48 @@ struct ProjectBounds: Sendable {
         // The person's word that the brief is right. An agent that writes it has confirmed its own.
         "direction.confirmed.json",
     ]
-    private static let secretSuffixes = [".env", ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".keychain-db"]
-    private static let secretParts = ["secret", "credentials", "serviceaccount", "kubeconfig", ".tfstate"]
+    private static let secretSuffixes = [".env", ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".keychain-db", ".ppk", ".kdbx"]
+    private static let secretPrefixes = [".env", "id_", ".dev.vars", "passwords"]
+    private static let secretParts = ["secret", "credentials", "serviceaccount", "kubeconfig", "firebaseadminsdk", ".tfstate", ".tfvars"]
     /// One name for each rule, to try a pattern on. Not the plain names: `*.json` is after source files.
-    private static let samples = secretNames.union(guardedNames).filter { $0.hasPrefix(".") } + [".env", ".env.local", "id_rsa", "id_ed25519"] + secretSuffixes.map { "server\($0)" }
+    private static let samples = secretNames.union(guardedNames).filter { $0.hasPrefix(".") && !$0.hasSuffix(".json") }
+        + [".env", ".env.local", ".dev.vars", "id_rsa", "id_ed25519"] + secretSuffixes.map { "server\($0)" }
 
     private static func isPrivate(_ names: [String], writing: Bool) -> Bool {
-        names.contains { isDisguised($0) || isSecret($0) || guardedNames.contains(folded($0)) || (writing && isGate(folded($0))) }
+        names.contains { isDisguised($0) || isSecret($0) || guardedNames.contains(folded($0)) } || (writing && runsOrInstructs(names.filter { $0 != "." }.map(folded)))
     }
 
-    static func isSecret(_ name: String) -> Bool {
+    private static func isSecret(_ name: String) -> Bool {
         let name = folded(name)
         if name == ".env.example" { return false }
         let letters = name.filter { $0 != "-" && $0 != "_" }   // `service-account.json`
-        return name.hasPrefix(".env") || name.hasPrefix("id_") || secretNames.contains(name)
-            || secretSuffixes.contains(where: name.hasSuffix) || secretParts.contains(where: letters.contains)
+        return secretNames.contains(name) || secretPrefixes.contains(where: name.hasPrefix) || secretSuffixes.contains(where: name.hasSuffix)
+            || secretParts.contains(where: letters.contains) || name.contains("_key") || name.hasSuffix("-key.json")
+            || letters.hasPrefix("apikeys") || (name.hasPrefix("token") && name.hasSuffix(".json"))
     }
 
-    /// What checks the work before it goes in. Reading it is fine. The whole of `.github`, because a
-    /// workflow runs the actions kept beside it.
-    private static func isGate(_ name: String) -> Bool {
-        name == ".github" || name.hasPrefix("lefthook") || name.hasPrefix(".lefthook") || name.hasPrefix(".pre-commit-config.")
+    /// Whether writing this decides what a tool runs or an agent is told. **Every name that starts with a dot**,
+    /// because that is where tools keep such things and there is always one more of them.
+    private static func runsOrInstructs(_ names: [String]) -> Bool {
+        guard let file = names.last else { return false }
+        return names.dropLast().contains { $0.hasPrefix(".") } || (file.hasPrefix(".") && ![".gitignore", ".env.example"].contains(file))
+            || buildFiles.contains(where: file.contains) || file == "head"   // git's, see `isInRepository`
+            || (file.hasSuffix(".md") && instructed.contains(file.components(separatedBy: ".")[0]))
+    }
+
+    /// Hooks and CI that have no dot.
+    private static let buildFiles = ["lefthook", "githooks", "jenkinsfile", "azure-pipelines", "bitbucket-pipelines", "appveyor", "cloudbuild", "buildspec", "codemagic", "bitrise",
+                                     "wercker", "codefresh", "dangerfile"]
+    /// `AGENTS.md`, `CLAUDE.local.md` and the like.
+    private static let instructed: Set<String> = ["agent", "agents", "claude", "gemini", "grok", "codex", "opencode", "copilot", "copilot-instructions", "qwen", "warp", "windsurf"]
+
+    /// Whether `path` is in a folder git would take for a repository, which needs no `.git`: one with `HEAD`,
+    /// `config` and `objects` will do, and its `config` names programs that any git command there runs.
+    private func isInRepository(_ path: String) -> Bool {
+        Self.foldersAbove(path).filter { Self.holds(root, $0) }.contains { folder in
+            // Not `fileExists`: `HEAD` may be a link to a branch that is not there.
+            ["HEAD", "config", "objects"].allSatisfy { (try? FileManager.default.attributesOfItem(atPath: "\(folder)/\($0)")) != nil }
+        }
     }
 
     /// `name` as the disk compares it, and a little further. APFS takes `.huſky` for `.husky` and `ﬁ` for
@@ -179,7 +185,7 @@ struct ProjectBounds: Sendable {
 
     // MARK: The disk
 
-    static func names(_ path: String) -> [String] { path.utf8.split(separator: UInt8(ascii: "/")).map { String(decoding: $0, as: UTF8.self) } }
+    private static func names(_ path: String) -> [String] { path.utf8.split(separator: UInt8(ascii: "/")).map { String(decoding: $0, as: UTF8.self) } }
     private static func path(_ names: some Sequence<String>) -> String { "/" + names.joined(separator: "/") }
     private static func holds(_ folder: String, _ path: String) -> Bool { folder == "/" || path == folder || path.hasPrefix(folder + "/") }
 
