@@ -35,7 +35,10 @@ struct KnownTool: Sendable {
 
     /// What the tool does with its paths.
     enum Use: Sendable {
-        case command, write, read
+        /// **Never approved.** A shell's row is here so that a deny rule reads the command and not the words
+        /// around it.
+        case command
+        case write, read
         /// Finds files by name.
         case list
         /// Prints what is in them, from a whole folder at once.
@@ -73,11 +76,6 @@ struct KnownTool: Sendable {
     /// of each (`Fixtures/Grok/tool-calls.captured.jsonl` and its provenance). Its MCP tools are
     /// `server__tool` and are reached through `use_tool`. `monitor`, `workflow`, `scheduler_*` and
     /// `spawn_subagent` start work that goes on by itself, so they are left out.
-    ///
-    /// **`run_terminal_command` starts every command in the session's own folder**, whatever the last one
-    /// did with `cd`: probed in the TUI on 1.0.30 and 1.0.106 with the agent type xAI's models have, and headless
-    /// with six more (the fixture's provenance). The shell that keeps its folder is the `cursor` type's, and
-    /// its tool is called `Shell`. It must not be added here: `mkdir -p x` would be judged in one folder and run in another.
     private static let grok: [String: KnownTool] = [
         "run_terminal_command": .shell("command", ["description": .text, "timeout": .nullable(.number), "background": .flag]),
         "write": .writes("file_path", ["content": .text]),
@@ -94,15 +92,13 @@ struct KnownTool: Sendable {
     /// worked examples in its system prompt, its `json:"…"` field tags, and the four arguments its
     /// changelog says every tool takes. Its MCP tools are `mcp_…` or go through `call_mcp_tool`.
     ///
-    /// `Cwd` is required because agy's own schema requires it, and a call without one does not say where it runs.
     /// Not among `run_command`'s keys: `BypassSandbox`, which asks for more than the command says, and
     /// `RunPersistent` with its terminal id, which types into a shell that is already running.
     private static let gemini: [String: KnownTool] = {
         let everyTool: [String: Field] = ["explanation": .text, "toolAction": .text, "toolSummary": .text, "waitForPreviousTools": .flag]
         func with(_ own: [String: Field]) -> [String: Field] { own.merging(everyTool) { $1 } }
         return [
-            "run_command": KnownTool(use: .command, required: ["CommandLine": .command, "Cwd": .directory],
-                                     optional: with(["Blocking": .flag, "WaitMsBeforeAsync": .number])),
+            "run_command": .shell("CommandLine", with(["Cwd": .directory, "Blocking": .flag, "WaitMsBeforeAsync": .number])),
             "write_to_file": .writes("TargetFile", with(["CodeContent": .text, "Overwrite": .flag, "Append": .flag])),
             "view_file": .reads("AbsolutePath", with(["StartLine": .number, "EndLine": .number])),
         ]
@@ -118,7 +114,7 @@ struct KnownTool: Sendable {
     private static let opencode: [String: [KnownTool]] = [
         "bash": [.shell("command")],
         // Raised by the tools that write as well, and nothing in it says which. The reader does. A shell raises
-        // it too, for a command that names a place outside the project, and no such command is approved.
+        // it too, for a command that names a place outside the project.
         "external_directory": [.writes("filepath", ["parentDir": .path])],
         "edit": [.writes("filepath", ["diff": .text])],
         "glob": [KnownTool(use: .list, required: ["pattern": .pattern], optional: ["path": .path])],

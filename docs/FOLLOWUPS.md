@@ -32,21 +32,17 @@ which spends one model turn.
   gate answers one dialog per call id, and neither agent's files say whose card is on screen, only which
   calls are open. After the first answer the newest open call can keep the same id while the next card is
   up, and answering that id again could approve a card nobody judged. The person is notified instead.
-- **A shell command is approved only from a fixed list, and the way to widen it is not a longer list.** Three
-  versions of the gate tried to tell from a command's text whether it was safe: deny rules, then known
-  tools, then a shell parser with a table of every program's options. Each passed its own tests and was
-  broken by the next review, because what a command does is decided by the program and not by its words.
-  `uv run <url>` runs a download, `printf -v` sets a variable the next command uses,
-  `pytest --cov-report=xml:<path>` writes anywhere, and `npm --filter x` moves the word that says what to
-  do. So GuideKit's `CommandTemplates` is about 25 exact lines, matched word for word, and guided grok, agy and
-  OpenCode tabs ask often: `cat`, `rm`, `cd`, `npm install <name>`, `git pull` and every deploy are the
-  person's. claude and codex are not affected, since their own reviewers decide. Two things would widen this
-  safely, and each needs its own plan: **containment**, running the agent inside a sandbox the operating system enforces
-  (`AgentSandbox` already does it for headless planning turns), so a command can be approved whatever it says;
-  or **a model as reviewer**, as claude and codex have. Do not add rows that need judging.
-- **A script of the project's is run unread.** `npm test`, `npm run build` and `pytest` do whatever the
-  project's own files say, and the agent may have just written those. Only the script's name is looked at
-  (`npm run deploy` is asked about). Containment answers this too.
+- **No shell command is ever approved in a guided grok, agy or OpenCode tab.** The person answers each one,
+  apart from those a `CommandPolicy` rule refuses. Four designs approved some, and a review broke each: deny
+  rules alone, a list of known tools, a shell parser with a table of every program's options, and last 26 exact
+  lines matched word for word. Judging text fails because the program decides what its words mean
+  (`uv run <url>`, `pytest --cov-report=xml:<path>`). Matching whole lines fails too, because the agent can edit
+  the project those lines run in: files named `HEAD`, `config` and `objects` make a repository whose settings
+  run code at `git status`, `npm install` runs a manifest it has just written, and a push goes where the
+  configuration says. That also broke the gate's own git check, so the gate starts no program (a test holds it
+  to that). The only ways to widen this are **containment**, the agent inside a sandbox the operating system
+  enforces (`AgentSandbox` does it for headless planning turns), or **a model as reviewer**, as claude and codex
+  have. Each needs its own plan. Do not add a list of commands.
 - **A public web address may lead to a private one.** `webfetch` is approved for `https` and a public host
   name. A name whose DNS points at this Mac or the router passes, as does a redirect there.
 - **Some of the agents' own tools are still asked about.** A known tool is one in `KnownTool`,
