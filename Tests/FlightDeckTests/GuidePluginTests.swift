@@ -1,3 +1,4 @@
+import GuideKit
 import XCTest
 @testable import FlightDeck
 
@@ -114,6 +115,19 @@ extension GuidePluginTests {
         let plain = try runWrapper(["orientation", "claude"], env: ["PATH": "/usr/bin:/bin"])
         XCTAssertEqual(plain.status, 0)
         XCTAssertEqual(plain.out, "")
+    }
+
+    /// claude reads the orientation again at every `/clear` and compaction. In a tab whose project was
+    /// switched off since, it would be told once more never to ask the person anything.
+    func testOrientationIsSilentOnceTheProjectIsSwitchedOff() throws {
+        let markers = GuideOffMarker(folder: FileManager.default.temporaryDirectory.appendingPathComponent("guide off \(UUID())"))
+        defer { try? FileManager.default.removeItem(at: markers.folder) }
+        let env = ["FD_GUIDED": "1", "FD_GUIDE_OFF": markers.file(for: "/p").path, "PATH": "/usr/bin:/bin"]
+        XCTAssertNotEqual(try runWrapper(["orientation", "claude"], env: env).out, "")
+        try markers.write(for: "/p")
+        let off = try runWrapper(["orientation", "claude"], env: env)
+        XCTAssertEqual(off.status, 0)
+        XCTAssertEqual(off.out, "")
     }
 }
 

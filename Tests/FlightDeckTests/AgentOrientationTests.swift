@@ -1,3 +1,4 @@
+import GuideKit
 import IntakeKit
 import XCTest
 @testable import FlightDeck
@@ -208,6 +209,12 @@ final class AgentOrientationTests: XCTestCase {
         XCTAssertEqual(try message(startScript(in: home, tab.merging(["FD_GUIDED": "true"]) { $1 })), "normal",
                        "the same exact value fd-guide accepts")
         XCTAssertEqual(try startScript(in: home, ["FD_GUIDED": "1"]), "", "still silent outside a Flight Deck tab")
+
+        let markers = GuideOffMarker(folder: root.appendingPathComponent("guide off"))
+        let guided = tab.merging(["FD_GUIDED": "1", "FD_GUIDE_OFF": markers.file(for: "/p").path]) { $1 }
+        XCTAssertEqual(try message(startScript(in: home, guided)), "normal\n\nguided \"text\"")
+        try markers.write(for: "/p")
+        XCTAssertEqual(try message(startScript(in: home, guided)), "normal", "switched off since the tab was launched")
 
         // A bundle without the pack: a guided tab still hears the normal orientation.
         try AgyOrientation.installPlugin(text: "normal", home: home)

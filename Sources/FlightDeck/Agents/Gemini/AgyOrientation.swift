@@ -26,9 +26,9 @@ import os
 /// visible there; they say what to do when `flightdeck` is not on PATH.
 ///
 /// The guided orientation ships in the same plugin for every tab, and the script prints it only
-/// under `FD_GUIDED=1`. Installing it for guided tabs alone would make the plugin's contents depend
-/// on which tab started last, rewriting it under tabs already running. For the same reason a swarm
-/// worker's text is a third file, chosen by `FD_GUIDE_ROLE`.
+/// under `FD_GUIDED=1` and with no `GuideOffMarker`. Installing it for guided tabs alone would make
+/// the plugin's contents depend on which tab started last, rewriting it under tabs already running.
+/// For the same reason a swarm worker's text is a third file, chosen by `FD_GUIDE_ROLE`.
 enum AgyOrientation {
     static let plugin = CodexBundledSkill(name: "orientation", container: "plugins", marker: "plugin.json")
     static let scriptName = "session-start.sh"
@@ -66,7 +66,8 @@ enum AgyOrientation {
         #!/bin/sh
         # Flight Deck's session-start orientation for agy. Silent outside a Flight Deck tab.
         [ -n "$FLIGHT_DECK_SESSION_ID" ] || exit 0
-        if [ "$FD_GUIDED" = 1 ]; then
+        # The second file says that guided mode was switched off since the tab was launched.
+        if [ "$FD_GUIDED" = 1 ] && [ "$(cat "$FD_GUIDE_OFF" 2>/dev/null)" != off ]; then
           guide=guided
           [ "$FD_GUIDE_ROLE" = worker ] && guide=worker
           cat "./session-start-$guide.json" 2>/dev/null && exit 0

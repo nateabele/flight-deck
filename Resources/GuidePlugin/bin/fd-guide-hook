@@ -12,6 +12,8 @@
 [[ $FD_GUIDED == 1 ]] || exit 0
 
 if [[ $1 == orientation ]]; then
+  # Switched off since the tab was launched (GuideOffMarker). `fd-guide` checks this itself for the gates.
+  [[ $(cat "$FD_GUIDE_OFF" 2>/dev/null) == off ]] && exit 0
   # A swarm worker has nobody to interview, so it is not sent to the guide-start skill.
   text=guided-start
   [[ $FD_GUIDE_ROLE == worker ]] && text=guided-worker
