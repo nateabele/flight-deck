@@ -47,6 +47,40 @@ final class GuideOffMarkerTests: XCTestCase {
         XCTAssertTrue(guided(folder, cwd: URL(fileURLWithPath: "/")))
     }
 
+    /// codex's hook is given the thread's own folder as the limit for the brief (`FD_GUIDE_ROOT=.`), and
+    /// the marker has the same one: a guided project kept inside a switched-off one is its own.
+    func testTheOuterProjectsMarkerDoesNotSwitchOffAnInnerOne() throws {
+        try marker.write(for: project)
+        func guided(_ root: String?) -> Bool {
+            var environment = ["FD_GUIDED": "1", GuideOffMarker.key: marker.folder.path]
+            environment[GuideProject.rootKey] = root
+            return GuideContext.current(environment: environment, cwd: cwd("project/src/app")).guided
+        }
+        XCTAssertTrue(guided("."))
+        XCTAssertFalse(guided(cwd("project").path))
+        XCTAssertFalse(guided(nil), "no limit: every folder above is asked")
+        try marker.write(for: cwd("project/src/app").path)
+        XCTAssertFalse(guided("."))
+    }
+
+    /// The marker names the project, and a thread in a worktree of it works in no folder of the
+    /// project. Its own copy of the brief would have gone on refusing questions.
+    func testAWorktreeIsOffWithTheCheckoutItWasMadeFrom() throws {
+        for (path, text) in [("project/.git/worktrees/feat/commondir", "../..\n"),
+                             ("trees/feat/.git", "gitdir: \(temp.path)/project/.git/worktrees/feat\n")] {
+            let file = cwd(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        func guided() -> Bool {
+            GuideContext.current(environment: ["FD_GUIDED": "1", GuideOffMarker.key: marker.folder.path, GuideProject.rootKey: "."],
+                                 cwd: cwd("trees/feat")).guided
+        }
+        XCTAssertTrue(guided())
+        try marker.write(for: project)
+        XCTAssertFalse(guided())
+    }
+
     /// An agent reports the resolved path of a project the person opened through a link.
     func testALinkAndTheFolderItNamesShareAMarker() throws {
         let link = cwd("link")

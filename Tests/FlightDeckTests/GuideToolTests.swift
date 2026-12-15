@@ -67,4 +67,31 @@ final class GuideToolTests: XCTestCase {
         XCTAssertEqual(try status(tab.merging(GuideLaunch.standDown) { $1 })["guided"] as? Bool, false,
                        "a plain codex thread on a daemon that a guided tab started")
     }
+
+    /// Codex trusts one command for all its threads, so every project's is the same text, and the gate
+    /// still has to answer for the thread's own project. Run as codex runs it: from the app-server, which
+    /// here was started by a tab of some other project, with the thread's folder only in the payload.
+    func testOneCodexHookCommandAnswersForEachProjectByItself() throws {
+        func hooks(_ name: String) throws -> CodexGuideHooks {
+            try XCTUnwrap(CodexGuideHooks.resolve(environment: environment(name), debugBuild: false))
+        }
+        let command = try hooks("one").askCommand
+        for name in ["two", "one/nested"] { XCTAssertEqual(try hooks(name).askCommand, command, name) }
+
+        let elsewhere = temp.appendingPathComponent("elsewhere").path
+        let server = ["FD_GUIDED": "1", "FD_GUIDE_ROLE": "worker", "FD_GUIDE_ROOT": elsewhere, "FD_GUIDE_OFF": markers.file(for: elsewhere).path]
+        func refused(in name: String) throws -> Bool {
+            let payload = try JSONSerialization.data(withJSONObject: [
+                "hook_event_name": "PreToolUse", "cwd": temp.appendingPathComponent(name).path,
+                "tool_name": "request_user_input", "tool_input": [String: Any](),
+            ] as [String: Any])
+            let out = try run(URL(fileURLWithPath: "/bin/sh"), ["-c", command], environment: server, stdin: payload)
+            return String(decoding: out, as: UTF8.self).contains(#""permissionDecision":"deny""#)
+        }
+        for name in ["one", "two", "one/nested"] { XCTAssertTrue(try refused(in: name), name) }
+        try markers.write(for: temp.appendingPathComponent("one").path)
+        XCTAssertFalse(try refused(in: "one"))
+        XCTAssertTrue(try refused(in: "two"))
+        XCTAssertTrue(try refused(in: "one/nested"), "a project of its own, inside the one switched off")
+    }
 }

@@ -61,6 +61,17 @@ public struct GuideProject: Equatable, Sendable {
         return nearest(own) ?? nearest([ceiling])
     }
 
+    /// Every folder that could be the project of an agent in `cwd`: `cwd` and those above it, for an
+    /// agent is usually in a subfolder, but none above `ceiling`, where a project is another one. For a
+    /// git worktree also the checkout it was made from, which is the one the person opened.
+    static func folders(of cwd: URL, ceiling: URL?) -> [URL] {
+        let all = ancestry(of: cwd.resolvingSymlinksInPath())
+        let top = ceiling.flatMap { ceiling in all.firstIndex { isSameFolder($0, ceiling) } } ?? all.count - 1
+        let own = Array(all[...top])
+        guard let store = repository(holding: own)?.store.standardizedFileURL, store.lastPathComponent == ".git" else { return own }
+        return own + [store.deletingLastPathComponent()]
+    }
+
     /// `folder` and every folder above it, ending with "/".
     private static func ancestry(of folder: URL) -> [URL] {
         var folders = [folder.standardizedFileURL]

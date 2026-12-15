@@ -41,14 +41,8 @@ public struct GuideOffMarker: Equatable, Sendable {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else { return false }
         guard isFolder.boolValue else { return saysOff(named) }
-        // An agent is usually in a subfolder of its project, so every folder above it is asked too.
         let markers = GuideOffMarker(folder: named)
-        var dir = cwd.standardizedFileURL.resolvingSymlinksInPath()
-        while true {
-            if saysOff(markers.file(for: dir.path)) { return true }
-            let parent = dir.deletingLastPathComponent().standardizedFileURL
-            if parent.path == dir.path { return false }
-            dir = parent
-        }
+        return GuideProject.folders(of: cwd, ceiling: GuideProject.ceiling(environment: environment, cwd: cwd))
+            .contains { saysOff(markers.file(for: $0.path)) }
     }
 }
