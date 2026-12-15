@@ -2,16 +2,17 @@ import XCTest
 @testable import FlightDeck
 
 /// `FlywheelSetup.initialize` — the "Setup Flywheel…" menu item's target for a plain repo
-/// the probe found neither `.beads/` nor `.agent-mail.yaml` in. Unlike `FlywheelSetupTests`'
-/// `FakeRunner`, this one simulates the filesystem side effects the real `br init` and
-/// `am projects discovery-init` have (creating `.beads/` and `.agent-mail.yaml`
-/// respectively) so the gating against `FlywheelProjectProbe` — and `enable`'s own steps
-/// running afterward — can be exercised without a real `br`/`am` on `PATH`.
+/// the probe found no `.beads/` in. Unlike `FlywheelSetupTests`' `FakeRunner`, this one
+/// simulates the filesystem side effects the real `br` has (creating `.beads/` and
+/// AGENTS.md), so the gating — and `enable`'s own steps running afterward — can be exercised
+/// without a real `br` on `PATH`.
 private final class SimulatingFakeRunner: FlywheelProcessRunner, @unchecked Sendable {
     var exitCode: Int32 = 0
     /// Which step (by argv prefix) should fail, if any — lets a test point the failure at a
     /// specific step and confirm nothing after it ran.
     var failingArgv: [String]?
+    /// Runs as `br init` does its work.
+    var onInit: () throws -> Void = {}
     private(set) var argv: [[String]] = []
 
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
@@ -24,6 +25,7 @@ private final class SimulatingFakeRunner: FlywheelProcessRunner, @unchecked Send
 
         guard let cwd else { return ("", exitCode) }
         if args.first == "init" {
+            try onInit()
             try? FileManager.default.createDirectory(
                 at: URL(fileURLWithPath: cwd).appendingPathComponent(".beads"), withIntermediateDirectories: true
             )
@@ -31,71 +33,50 @@ private final class SimulatingFakeRunner: FlywheelProcessRunner, @unchecked Send
         if args.first == "agents" {
             try? Data().write(to: URL(fileURLWithPath: cwd).appendingPathComponent("AGENTS.md"))
         }
-        if args.first == "projects" {
-            try? Data().write(to: URL(fileURLWithPath: cwd).appendingPathComponent(".agent-mail.yaml"))
-        }
         return ("", exitCode)
     }
 }
 
 final class FlywheelInitializeTests: XCTestCase {
-    private var made: [URL] = []
-    override func tearDown() { made.forEach { try? FileManager.default.removeItem(at: $0) }; made = [] }
-
-    /// A plain repo: real git hooks directory (so `enable`'s hook-install steps have
-    /// somewhere to write), but no `.beads/` or `.agent-mail.yaml` — the state the probe
-    /// reports as "not a flywheel project" and that routes the menu to "Setup Flywheel…".
-    private func plainRepo() -> URL {
-        let d = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("fw-init-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d.appendingPathComponent(".git/hooks"), withIntermediateDirectories: true)
-        made.append(d)
-        return d
-    }
+    private var rig: HookRig!
+    /// A real git repository with no `.beads/`: the state that routes the menu to "Set Up Flight
+    /// Control…".
+    private var repo: URL { rig.repo }
+    override func setUpWithError() throws { rig = try HookRig() }
+    override func tearDown() { rig.cleanUp() }
 
     func testBootstrapsPlainRepoThenRunsEnable() async throws {
-        let repo = plainRepo()
         let fake = SimulatingFakeRunner()
-        let setup = FlywheelSetup(runner: fake, amPath: "am", brPath: "br")
+        let setup = rig.setup(fake)
 
         let steps = try await setup.initialize(repo: repo)
 
         XCTAssertTrue(fake.argv.contains { $0.first == "br" && $0.dropFirst().first == "init" })
         XCTAssertTrue(fake.argv.contains { $0.first == "br" && $0.dropFirst().first == "agents" })
-        XCTAssertTrue(fake.argv.contains { $0.first == "am" && $0.dropFirst().first == "projects" })
-        XCTAssertTrue(fake.argv.contains { $0.first == "am" && $0.dropFirst().first == "guard" })
+        XCTAssertTrue(fake.argv.allSatisfy { $0.first == "br" }, "\(fake.argv)")
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".beads").path))
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: repo.appendingPathComponent(".git/hooks/hooks.d/pre-commit/60-beads-sync.sh").path
-        ))
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+        XCTAssertTrue(rig.exists(rig.taskSync))
 
-        XCTAssertTrue(steps.contains("task workspace (br init)"))
-        XCTAssertTrue(steps.contains("AGENTS.md (br agents --add)"))
-        XCTAssertTrue(steps.contains("agent-mail marker (am projects discovery-init)"))
-        XCTAssertTrue(steps.contains("am guard install"))
-        XCTAssertTrue(steps.contains("task sync hook"))
+        XCTAssertEqual(steps, ["AGENTS.md (br agents --add)", "task workspace (br init)", "commit guard", "task sync hook"])
     }
 
     func testSkipsBootstrapWhenMarkersAlreadyPresent() async throws {
-        let repo = plainRepo()
         try FileManager.default.createDirectory(at: repo.appendingPathComponent(".beads"), withIntermediateDirectories: true)
-        try Data().write(to: repo.appendingPathComponent(".agent-mail.yaml"))
         // `br agents --add` is gated on its own marker (AGENTS.md's fence), not on `.beads/` —
         // without this the agents step would still fire even though the "already present" case
-        // this test means to cover is every marker present, not just the two bootstrap files.
+        // this test means to cover is everything present.
         try "before\n<!-- br-agent-instructions-v1 -->\nfenced\n<!-- end-br-agent-instructions -->\n"
             .write(to: repo.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
         let fake = SimulatingFakeRunner()
-        let setup = FlywheelSetup(runner: fake, amPath: "am", brPath: "br")
+        let setup = rig.setup(fake)
 
         let steps = try await setup.initialize(repo: repo)
 
         XCTAssertFalse(fake.argv.contains { $0.first == "br" })
-        XCTAssertFalse(fake.argv.contains { $0.dropFirst().first == "projects" })
-        XCTAssertFalse(steps.contains { $0.contains("br init") || $0.contains("discovery-init") || $0.contains("AGENTS.md") })
         // `enable`'s own steps still ran — bootstrap being done doesn't mean guard/hook are.
-        XCTAssertTrue(steps.contains("am guard install"))
+        XCTAssertEqual(steps, ["commit guard", "task sync hook"])
     }
 
     /// A repo whose `.beads/` already exists (so `br init` is skipped) but whose `AGENTS.md`
@@ -104,11 +85,9 @@ final class FlywheelInitializeTests: XCTestCase {
     /// agents step never ran again even if it had previously failed. It is gated on its own
     /// marker now, so it still fires here.
     func testAgentsStepRunsWhenBeadsExistsButAgentsSectionDoesNot() async throws {
-        let repo = plainRepo()
         try FileManager.default.createDirectory(at: repo.appendingPathComponent(".beads"), withIntermediateDirectories: true)
-        try Data().write(to: repo.appendingPathComponent(".agent-mail.yaml"))
         let fake = SimulatingFakeRunner()
-        let setup = FlywheelSetup(runner: fake, amPath: "am", brPath: "br")
+        let setup = rig.setup(fake)
 
         let steps = try await setup.initialize(repo: repo)
 
@@ -117,15 +96,12 @@ final class FlywheelInitializeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
     }
 
-    /// The full resume scenario: `br init` succeeds, `br agents --add` fails (so `initialize`
-    /// throws and `.beads/` is left behind), then a second `initialize` call — with a runner
-    /// that now succeeds — must still invoke `br agents --add` rather than treating `.beads/`
-    /// existing as proof the agents step already ran.
+    /// The full resume scenario: `br agents --add` fails. There must be no `.beads/` then: a project
+    /// with one is offered Enable, which does not add the section, and not Set Up.
     func testReRunAfterAgentsStepFailureStillInvokesAgentsAdd() async throws {
-        let repo = plainRepo()
         let firstRun = SimulatingFakeRunner()
         firstRun.failingArgv = ["br", "agents"]
-        let firstSetup = FlywheelSetup(runner: firstRun, amPath: "am", brPath: "br")
+        let firstSetup = rig.setup(firstRun)
 
         do {
             _ = try await firstSetup.initialize(repo: repo)
@@ -138,79 +114,66 @@ final class FlywheelInitializeTests: XCTestCase {
             XCTAssertEqual(step, "br agents --add")
         }
 
-        // `.beads/` is on disk (br init succeeded) but AGENTS.md never got written, and
-        // `enable`'s own steps never ran — the failure happened before `initialize` reached them.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".beads").path))
+        XCTAssertFalse(FlywheelProjectProbe.withoutHooks(of: repo).isFlywheelProject, "so Set Up is still what is offered")
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
-        XCTAssertFalse(firstRun.argv.contains { $0.first == "am" })
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: repo.appendingPathComponent(".git/hooks/hooks.d/pre-commit/60-beads-sync.sh").path
-        ))
+        XCTAssertFalse(rig.hooks().status().guardInstalled)
+        XCTAssertFalse(rig.exists(rig.taskSync))
 
         let secondRun = SimulatingFakeRunner()
-        let secondSetup = FlywheelSetup(runner: secondRun, amPath: "am", brPath: "br")
+        let secondSetup = rig.setup(secondRun)
 
         _ = try await secondSetup.initialize(repo: repo)
 
         XCTAssertTrue(secondRun.argv.contains { $0.first == "br" && $0.dropFirst().first == "agents" })
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
+        XCTAssertTrue(FlywheelProjectProbe.withoutHooks(of: repo).isFlywheelProject)
+        XCTAssertTrue(rig.hooks().status().guardInstalled)
+    }
+
+    /// The hooks were fine when Set Up looked, and not once `br` had written its files.
+    func testARefusalAfterTheTaskWorkspaceIsMadeSaysWhatWasDone() async throws {
+        let fake = SimulatingFakeRunner()
+        fake.onInit = { [rig] in try rig!.refuseHooks() }
+        do {
+            _ = try await rig.setup(fake).initialize(repo: repo)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, """
+            This worktree sets its own core.hooksPath. Unset it there, then try again.
+            Done before that: AGENTS.md (br agents --add), task workspace (br init).
+            """)
+        }
     }
 
     func testBrInitFailureThrowsAndSkipsLaterSteps() async {
-        let repo = plainRepo()
         let fake = SimulatingFakeRunner()
         fake.failingArgv = ["br", "init"]
-        let setup = FlywheelSetup(runner: fake, amPath: "am", brPath: "br")
+        let setup = rig.setup(fake)
 
         do {
             _ = try await setup.initialize(repo: repo)
             XCTFail("expected initialize to throw")
-        } catch let error as FlywheelError {
-            guard case .initializeStep(let step, _, _) = error else {
-                XCTFail("expected .initializeStep, got \(error)")
-                return
-            }
-            XCTAssertEqual(step, "br init")
         } catch {
-            XCTFail("expected FlywheelError, got \(error)")
+            XCTAssertEqual(error.localizedDescription, """
+            Flight Control setup step `br init` failed (exit 1): boom
+            Done before that: AGENTS.md (br agents --add).
+            """)
         }
 
-        XCTAssertFalse(fake.argv.contains { $0.first == "am" })
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: repo.appendingPathComponent(".git/hooks/hooks.d/pre-commit/60-beads-sync.sh").path
-        ))
+        XCTAssertFalse(rig.hooks().status().guardInstalled)
+        XCTAssertFalse(rig.exists(rig.taskSync))
     }
 
-    /// A LATER step failing — `br init` and `br agents --add` both succeed, but `am projects
-    /// discovery-init` does not — must surface just as cleanly as an early-step failure: the
-    /// thrown error names that step specifically, and `enable`'s own steps (which run last,
-    /// after the bootstrap) never start.
-    func testAmProjectsDiscoveryInitFailureThrowsAndSkipsEnable() async {
-        let repo = plainRepo()
+    /// It is refused before `br` writes anything, not after.
+    func testARepositoryThatMustNotBeChangedGetsNoTaskWorkspace() async throws {
+        try rig.refuseHooks()
+        let before = rig.tree(repo)
         let fake = SimulatingFakeRunner()
-        fake.failingArgv = ["am", "projects", "discovery-init"]
-        let setup = FlywheelSetup(runner: fake, amPath: "am", brPath: "br")
-
         do {
-            _ = try await setup.initialize(repo: repo)
-            XCTFail("expected initialize to throw")
-        } catch let error as FlywheelError {
-            guard case .initializeStep(let step, _, _) = error else {
-                XCTFail("expected .initializeStep, got \(error)")
-                return
-            }
-            XCTAssertEqual(step, "am projects discovery-init")
-        } catch {
-            XCTFail("expected FlywheelError, got \(error)")
-        }
-
-        // The two bootstrap steps ahead of the failing one did run...
-        XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".beads").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md").path))
-        // ...but `enable` (am guard install, task sync hook) never started.
-        XCTAssertFalse(fake.argv.contains { $0.first == "am" && $0.dropFirst().first == "guard" })
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: repo.appendingPathComponent(".git/hooks/hooks.d/pre-commit/60-beads-sync.sh").path
-        ))
+            _ = try await rig.setup(fake).initialize(repo: repo)
+            XCTFail("expected a refusal")
+        } catch { XCTAssertEqual(error.localizedDescription, HookRig.refusal) }
+        XCTAssertEqual(fake.argv, [])
+        XCTAssertEqual(rig.tree(repo), before)
     }
 }

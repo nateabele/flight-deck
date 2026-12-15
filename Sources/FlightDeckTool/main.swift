@@ -8,7 +8,9 @@ import IntakeKit
 signal(SIGPIPE, SIG_IGN)
 
 func writeStderr(_ line: String) {
-    FileHandle.standardError.write(Data((line + "\n").utf8))
+    // The call that throws. The other raises an exception when stderr is closed, and the abort would
+    // lose the exit status that a git hook reads.
+    try? FileHandle.standardError.write(contentsOf: Data((line + "\n").utf8))
 }
 
 let env = ProcessInfo.processInfo.environment
@@ -57,6 +59,12 @@ if CommandLine.arguments.dropFirst().first == "voice-turn" {
     exit(0)
 }
 
+// What each agent runs before every edit (`LockHookEntry`). Hidden from help, and before anything
+// that could fail: for codex, a usage error's exit 2 would refuse the edit.
+if Array(CommandLine.arguments.dropFirst().prefix(2)) == ["lock", "edit-hook"] {
+    LockHookEntry.edit(Array(CommandLine.arguments.dropFirst()), environment: env)
+}
+
 if CommandLine.arguments.dropFirst().first == "peer" {
     PeerToolEntry.run(Array(CommandLine.arguments.dropFirst(2)), environment: env)
 }
@@ -81,6 +89,20 @@ if case .help(let topic) = invocation.command {
 // payload, not from `self`, and must exit 0 and print nothing whenever it is not our prompt.
 if case .accountPromptHook(let agent) = invocation.command {
     AccountPromptHookEntry.run(agent: agent, socket: invocation.socket, environment: env)
+}
+
+// The other spelling of the edit hook (a global flag first), and git's commit guard.
+if case .lock(.editHook) = invocation.command {
+    LockHookEntry.edit(Array(CommandLine.arguments.dropFirst()), environment: env)
+}
+if case .lock(.check) = invocation.command {
+    LockHookEntry.check(socket: invocation.socket, environment: env)
+}
+
+// What Flight Deck will change in the projects' git hooks. It reads the repositories and the app's
+// preferences itself, so it works with the app closed, or with an older one running.
+if case .lock(.cutover(let paths)) = invocation.command {
+    exit(CutoverDryRun.run(paths, cwd: FileManager.default.currentDirectoryPath, out: { print($0) }, err: writeStderr))
 }
 
 // `index` is `fdindex` under flightdeck's name: the code index is its own daemon with its own

@@ -33,6 +33,8 @@ final class SwarmAnnotationTests: XCTestCase {
         XCTAssertEqual(marker(agent(.handedOff)), "handed off →")
         XCTAssertEqual(marker(agent(.done)), "done")
         XCTAssertEqual(marker(agent(.starting)), "starting")
+        XCTAssertEqual(marker(agent(.done, marker: SwarmAgentRecord.returnedMarker)), "returned", "its task is not done")
+        XCTAssertNil(marker(agent(.done, marker: "tab closed")))
     }
 
     func testTheMeterShowsOnlyPastSoft() {
@@ -70,6 +72,23 @@ final class SwarmAnnotationTests: XCTestCase {
         record.state = .paused
         record.banner = SwarmStore.restartBanner
         XCTAssertEqual(SwarmAnnotations.header(record, contested: 0).chipText, "Swarm paused after restart · Resume")
+    }
+
+    /// Nothing runs, and the swarm cannot claim what is ready.
+    func testHeaderNamesTheTaskItCannotClaim() {
+        func header(_ state: SwarmState, _ tasks: [String], agents: [SwarmAgentRecord] = []) -> String {
+            var record = SwarmRecord(id: UUID(), project: "/p", cap: 1, poolCaps: [:], filter: .allReady, state: state,
+                                     agents: agents, createdAt: now)
+            for task in tasks {
+                record.claimFailures[task] = ClaimFailure(reason: "r", revision: nil, wait: 60, until: now)
+                record.waiting.append(WaitingTask(task: task, reason: "r"))
+            }
+            return SwarmAnnotations.header(record, contested: 0).text
+        }
+        XCTAssertEqual(header(.running, ["fd-1"]), "swarm stalled on fd-1 · 0/1 · 1 waiting")
+        XCTAssertEqual(header(.running, ["fd-2", "fd-1"]), "swarm stalled on fd-1 and 1 more · 0/1 · 2 waiting")
+        XCTAssertEqual(header(.running, ["fd-1"], agents: [agent(.working, task: "fd-9")]), "swarm 1/1 · 1 waiting")
+        XCTAssertEqual(header(.paused, ["fd-1"]), "swarm paused · 0/1 · 1 waiting")
     }
 
     func testHeaderShowsTimeLeftAndWave() {

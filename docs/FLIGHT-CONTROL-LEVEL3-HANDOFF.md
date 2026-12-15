@@ -24,9 +24,8 @@ in the source on that date; claims that come only from docs say so.
    - all three `FlywheelNotifier` triggers are dormant on live data;
    - "Jump to root cause" does nothing.
 
-   Any Level 3 feature that reads reservations or events **starts by capturing a real,
-   positive-path `am` row shape**. The fixture in `Tests/FlightDeckTests/Flywheel/Observe/Fixtures/`
-   (`am-reservations-all`) is an *empty* `all_active`.
+   **Superseded 2026-12-07:** reservations now come from Flight Deck's own lock table, not `am`
+   (ARCHITECTURE.md, "Flight Control locks"). The `am` captures are deleted.
 4. **Agents can't do GUI end-to-end here** (AGENTS.md rule 2). A design that can only be checked
    by clicking needs a checklist for the maintainer, and every GUI claim needs a matching entry on it.
 5. **The planning pipeline's own coverage estimate is not usable yet** (FOLLOWUPS, "First real
@@ -223,12 +222,10 @@ separate from the planning rounds' convergence verdict.
 - **Fakes:** `MultiRunner` in `Tests/FlightDeckTests/Flywheel/Observe/ObserveTestSupport.swift`
   (stdout keyed by exe + first two args, records argv). Per-file `FakeRunner`s in the Flywheel,
   Spawn, EnableFlow and IntakeDelivery tests.
-- **Fixtures:** `Tests/FlightDeckTests/Flywheel/Observe/Fixtures/` (am/br probe captures).
+- **Fixtures:** `Tests/FlightDeckTests/Flywheel/Observe/Fixtures/` (`br` probe captures).
 - **Live, skipped by default:**
   - `Intake/BeadWriterLiveTests` (real `br` in a scratch repo);
-  - `Intake/RoundsLiveProbeTests` (spends tokens);
-  - `scripts/flywheel-smoke.sh` (`FLYWHEEL_SMOKE=1`, two agents plus a guard block; no recorded
-    result found).
+  - `Intake/RoundsLiveProbeTests` (spends tokens).
 - **Fleet/control:** `FleetTestHarness`, `FleetEmissionHarness`, `FleetLocalControlTests`,
   `CLIArgumentsIntakeTests`.
 - **GUI checklists:** `docs/FLYWHEEL-OBSERVE-CHECKLIST.md`, `docs/FLYWHEEL-INTAKE-CHECKLIST.md`.

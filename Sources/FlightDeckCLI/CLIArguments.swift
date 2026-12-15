@@ -94,6 +94,8 @@ public enum CLICommand: Equatable {
     case swarm(SwarmStartCommand)
     /// `intake discard|archive|unarchive` and `project flight-control` (`IntakeLifecycleCommands.swift`).
     case lifecycle(LifecycleCommand)
+    /// `lock list|why|add|release|wait|cutover`, and the two that hooks run (`LockCommand.swift`).
+    case lock(LockCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -439,6 +441,8 @@ public enum CLIArguments {
             return try InfraArguments.parse(&c)
         case "swarm":
             return try SwarmStartArguments.parse(&c)
+        case "lock":
+            return try LockArguments.parse(&c)
         case "project":
             return try LifecycleArguments.parseProject(&c)
         case "index":

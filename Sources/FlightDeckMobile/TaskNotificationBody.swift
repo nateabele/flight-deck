@@ -47,8 +47,11 @@ struct TaskNotificationBody: View {
             // Names its own font, like every other `Text` on this screen: `List { … }.font(…)`
             // does not reach row content, and a row that inherits while its neighbour does not
             // is the defect that sent `FleetListScreen` back from testing.
-            Text(summary)
-                .font(.body.weight(.medium))
+            SelectableProseView(
+                plain: AttributedString(summary),
+                style: PlainTextStyle(.body, weight: .medium),
+                actions: TimelineSelection.actions(onReply: onReply, messageText: nil)
+            )
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -61,7 +64,9 @@ struct TaskNotificationBody: View {
     private var fieldTable: some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(notification.fields.enumerated()), id: \.offset) { _, field in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // `.top`, not `.firstTextBaseline`: the value is a text view, which reports
+                // no baseline to line up on, and two caption lines share a top anyway.
+                HStack(alignment: .top, spacing: 8) {
                     Text(TaskNotificationFormat.label(for: field.label))
                         .font(.caption)
                         .frame(width: 58, alignment: .leading)
@@ -69,10 +74,11 @@ struct TaskNotificationBody: View {
                     // Monospaced on the VALUE alone. These are ids and paths, where a column
                     // that lines up is the difference between comparing two of them and
                     // reading two of them; a label is a word and reads better as one.
-                    Text(TaskNotificationFormat.displayValue(for: field))
-                        .font(.caption.monospaced())
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    SelectableProseView(
+                        plain: AttributedString(TaskNotificationFormat.displayValue(for: field)),
+                        style: PlainTextStyle(.caption1, monospaced: true, maxLines: 1,
+                                              lineBreakMode: .byTruncatingMiddle)
+                    )
                 }
             }
         }
@@ -90,7 +96,7 @@ struct TaskNotificationBody: View {
         let clamped = TaskNotificationFormat.clampedResult(result, expanded: expanded)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(clamped.segments.enumerated()), id: \.offset) { _, segment in
-                TimelineSegmentView(segment: segment, onReply: onReply)
+                TimelineSegmentView(segment: segment, onReply: onReply, messageText: result)
             }
         }
     }

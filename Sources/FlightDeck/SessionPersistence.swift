@@ -60,7 +60,7 @@ struct SessionSnapshot: Codable, Equatable {
         var accountID: UUID?
         /// An absolute transcript path reported by the agent, mirroring `Session.transcriptPath`.
         var transcriptPath: String?
-        /// The flywheel Agent-Mail agent name this tab was booted with, mirroring
+        /// The agent name this tab runs under in a Flight Control project, mirroring
         /// `Session.flywheelIdentity?.agentName`. Absent means non-flywheel. Optional for the same
         /// load-bearing reason as the fields above: synthesized `Codable` decodes an optional with
         /// `decodeIfPresent`, so every existing `sessions.json` still decodes.
@@ -72,12 +72,12 @@ struct SessionSnapshot: Codable, Equatable {
         /// Mirrors `Session.launchOverrides`. Absent for a tab on its project's settings, and
         /// optional for the same reason as the fields above.
         var launchOverrides: LaunchOverrides?
+        /// Mirrors `Session.swarmAgent`: true for a tab a swarm opened and absent for every other,
+        /// optional for the same reason as the fields above.
+        var swarmAgent: Bool?
         /// Mirrors `Session.intake`. Absent for a tab no intake's swarm ran, and optional for the
         /// same reason as the fields above.
         var intake: UUID?
-        /// Mirrors `Session.openedBySwarm`. Absent rather than false for every other tab, and
-        /// optional for the same reason as the fields above.
-        var openedBySwarm: Bool?
 
         init(
             id: UUID,
@@ -95,8 +95,8 @@ struct SessionSnapshot: Codable, Equatable {
             flywheelAgentName: String? = nil,
             cloudSessionID: String? = nil,
             launchOverrides: LaunchOverrides? = nil,
-            intake: UUID? = nil,
-            openedBySwarm: Bool? = nil
+            swarmAgent: Bool? = nil,
+            intake: UUID? = nil
         ) {
             self.id = id
             self.title = title
@@ -113,8 +113,8 @@ struct SessionSnapshot: Codable, Equatable {
             self.flywheelAgentName = flywheelAgentName
             self.cloudSessionID = cloudSessionID
             self.launchOverrides = launchOverrides
+            self.swarmAgent = swarmAgent
             self.intake = intake
-            self.openedBySwarm = openedBySwarm
         }
     }
 

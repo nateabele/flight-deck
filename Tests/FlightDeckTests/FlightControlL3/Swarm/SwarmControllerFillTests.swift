@@ -133,7 +133,7 @@ final class SwarmControllerFillTests: XCTestCase {
     func testASpawnFailureReleasesTheLeaseAndClaimsNothing() async {
         let rig = SwarmRig()
         let lease = rig.leases("codex-subs", 1)[0]
-        rig.launcher.createResults = [.failure(.launchFailed("Agent Mail boot failed"))]
+        rig.launcher.createResults = [.failure(.launchFailed("codex did not start"))]
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         let c = rig.controller(rig.record(cap: 1))
         await rig.run(c)

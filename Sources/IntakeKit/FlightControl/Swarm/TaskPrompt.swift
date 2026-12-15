@@ -37,7 +37,7 @@ public enum TaskPrompt {
     public static func text(for task: TaskDetail) -> String {
         let head = "Your task is \(task.id): \(clean(task.title))."
         let tail = """
-            Reserve the files you will edit with Agent Mail before you edit them.
+            Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed, run `br close \(task.id)`.
             If you are blocked, say so in one line that starts with BLOCKED:, then stop.
             \(blockerFormRules)

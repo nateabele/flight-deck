@@ -2,13 +2,14 @@ import XCTest
 import IntakeKit
 @testable import FlightDeck
 
-/// End to end from an agent's own file to a contested row: claude's transcript tail and codex's
-/// rollout tail both surface the guard block, the store hands it to the swarm, and the swarm
-/// relates it to the project's reservations.
+/// From an agent's own file, or a refused edit, to a contested row: claude's transcript tail and
+/// codex's rollout tail both surface a `BLOCKED:` line, the store hands signals to the swarm, and the
+/// swarm relates them to the project's file locks.
 @MainActor
 final class OutputSignalWiringTests: XCTestCase {
     private var dir: URL!
-    private let msg = "mcp-agent-mail: file reservation conflict detected! Sources/Foo.swift conflicts with reservation 'Sources/*.swift' held by GreenFox"
+    private let said = "BLOCKED: Sources/Foo.swift is taken"
+    private let msg = "Flight Deck: Sources/*.swift is being edited by GreenFox (task t-1), who has not committed it yet."
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("signals-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -21,28 +22,44 @@ final class OutputSignalWiringTests: XCTestCase {
         else { try data.write(to: url) }
     }
 
-    func testClaudesTranscriptTailReportsTheGuardBlock() throws {
+    func testClaudesTranscriptTailReportsABlock() throws {
         let url = dir.appendingPathComponent("t.jsonl")
         var seen: [AgentOutputSignal] = []
         let watcher = TranscriptWatcher(sessionID: UUID(), url: url, onTitle: { _ in },
                                         onSignals: { seen += $0 })
         watcher.drain()   // no file yet: the start is chosen at 0
-        try append(["type": "user", "message": ["role": "user", "content": [
-            ["type": "tool_result", "tool_use_id": "t", "is_error": true, "content": "Exit code 1\n" + msg]]]], to: url)
+        try append(["type": "assistant", "message": ["content": [["type": "text", "text": said]]]], to: url)
         watcher.drain()
-        XCTAssertEqual(seen.count, 1)
-        guard case .guardBlock(let block)? = seen.first else { return XCTFail("expected a guard block") }
-        XCTAssertEqual(block.holder, "GreenFox")
+        XCTAssertEqual(seen, [.blocked("Sources/Foo.swift is taken")])
     }
 
-    func testCodexsRolloutTailReportsTheGuardBlock() throws {
+    func testCodexsRolloutTailReportsABlock() throws {
         let url = dir.appendingPathComponent("r.jsonl")
         var events: [AgentEvent] = []
         let watcher = CodexRolloutWatcher(url: url, conversationID: UUID(), onEvent: { events.append($0) })
         watcher.drain()
-        try append(["type": "event_msg", "payload": ["type": "exec_command_end", "stderr": msg]], to: url)
+        try append(["type": "event_msg", "payload": ["type": "agent_message", "message": said]], to: url)
         watcher.drain()
-        XCTAssertTrue(events.contains { if case .outputSignals(let s) = $0 { return s.count == 1 }; return false })
+        XCTAssertTrue(events.contains { if case .outputSignals(let s) = $0 { return s == [.blocked("Sources/Foo.swift is taken")] }; return false })
+    }
+
+    func testGroksUpdatesTailReportsABlock() throws {
+        let id = UUID()
+        let folder = dir.appendingPathComponent("sessions/%2Ftmp%2Fproj/\(id.uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("updates.jsonl")
+        let runtime = GrokRuntime()
+        var events: [AgentEvent] = []
+        _ = runtime.attach(AgentBinding(conversationID: id, transcriptURL: url), for: UUID()) { events.append($0) }
+        runtime.drainForTesting()
+        // A real session's lines, whose one message then has the block added.
+        let real = String(decoding: try GrokFixture.data("updates-plan-open.live.jsonl"), as: UTF8.self)
+        let message = "I'll write a three-step plan, then exit plan mode."
+        XCTAssertTrue(real.contains(message), "precondition")
+        try Data(real.replacingOccurrences(of: message, with: message + "\\n" + said).utf8).write(to: url)
+        runtime.drainForTesting()
+        XCTAssertEqual(events.filter { if case .outputSignals = $0 { true } else { false } },
+                       [.outputSignals([.blocked("Sources/Foo.swift is taken")])])
     }
 
     private func rigService(_ rig: SwarmRig) -> SwarmService {
@@ -60,17 +77,20 @@ final class OutputSignalWiringTests: XCTestCase {
         rig.store.save([rig.record(state: .paused, agents: [a])])
         let service = rigService(rig)
         store.useSwarmService(service)
-        // After `useSwarmService`, which (from Task 11e) points the lookup at Observe's projection.
-        service.reservationsLookup = { _ in [HeldReservation(pattern: "Sources/*.swift", holder: "GreenFox", since: rig.now - 360)] }
-        let block = try XCTUnwrap(AgentOutputScan.guardBlocks(in: msg).first)
+        // After `useSwarmService`, which points the lookup at the file locks.
+        service.reservationsLookup = { _ in [HeldReservation(pattern: "Sources/*.swift", holder: "GreenFox", since: rig.now - 360, waiters: ["BlueLake"])] }
+        let block = GuardBlock(file: "Sources/Foo.swift", pattern: "Sources/*.swift", holder: "GreenFox", message: msg)
         store.apply(.outputSignals([.guardBlock(block)]), to: a.session)
         XCTAssertEqual(service.signals[a.session]?.guardBlock, block)
         XCTAssertEqual(service.contest(for: a.session)?.holder, "GreenFox")
         XCTAssertEqual(service.annotation(for: a.session, now: rig.now)?.contested, true)
         XCTAssertTrue(service.headerSummary(project: SwarmFixtures.project)?.text.contains("1 contested") == true)
-        let lines = try XCTUnwrap(service.assignment(for: a.session, now: rig.now)).lines
-        XCTAssertTrue(lines.contains("waits on Sources/Foo.swift, held by GreenFox · 6 min"))
-        XCTAssertTrue(lines.contains("“\(msg)”"))
+        let detail = try XCTUnwrap(service.assignment(for: a.session, now: rig.now))
+        XCTAssertEqual(detail.contest, ["waits on Sources/Foo.swift, held by GreenFox · 6 min", "“\(msg)”"])
+        service.reservationsLookup = { _ in [] }
+        let free = try XCTUnwrap(service.assignment(for: a.session, now: rig.now))
+        XCTAssertEqual(free.contest, [])
+        XCTAssertEqual(free.lines, detail.lines, "the drawer's height does not follow it")
     }
 
     func testAnOrdinaryTabsSignalsAreDroppedAndNeverBuildTheService() {
@@ -100,5 +120,53 @@ final class OutputSignalWiringTests: XCTestCase {
         XCTAssertEqual(service.declaredBlocked(project: SwarmFixtures.project), ["BlueLake"])
         rig.host.busy.insert(a.session)
         XCTAssertEqual(service.declaredBlocked(project: SwarmFixtures.project), [], "busy again: no longer blocked")
+    }
+
+    /// A refused agent tries again and again: only the first costs a redraw, a phone refresh and a
+    /// reconciler pass.
+    func testARetriedRefusalIsRenewedWithoutAPublish() {
+        let rig = SwarmRig()
+        let a = rig.agent("BlueLake", state: .working, task: "fx-1")
+        let service = rigService(rig)
+        var changes = 0
+        service.onChange = { changes += 1 }
+        let block = GuardBlock(file: "a.swift", pattern: "a.swift", holder: "GreenFox", message: msg)
+        service.recordSignals([.guardBlock(block)], session: a.session)
+        XCTAssertEqual(changes, 1)
+        let revision = service.revision
+        for _ in 0..<5 {
+            rig.now += 2
+            service.recordSignals([.guardBlock(block)], session: a.session)
+        }
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(service.revision, revision)
+        XCTAssertEqual(service.signals[a.session]?.guardBlockAt, rig.now)
+        var other = block
+        other.file = "b.swift"
+        service.recordSignals([.guardBlock(other)], session: a.session)
+        XCTAssertEqual(changes, 2, "another file")
+        rig.now += 2
+        service.recordSignals([.guardBlock(other), .blocked("b.swift is taken")], session: a.session)
+        XCTAssertEqual(changes, 3, "and news beside it")
+    }
+
+    func testTheContestsOfAProjectReadItsLocksOnce() {
+        let rig = SwarmRig()
+        let agents = (0..<10).map { rig.agent("Agent\($0)", state: .working, task: "fx-\($0)") }
+        rig.host.agentsByProject[FlywheelObserveService.key(SwarmFixtures.project)] = agents.map { ($0.session, $0.agentName) }
+        let service = rigService(rig)
+        var reads = 0
+        service.reservationsLookup = { _ in
+            reads += 1
+            return [HeldReservation(pattern: "a.swift", holder: "GreenFox", since: rig.now - 60, waiters: ["Agent3"])]
+        }
+        XCTAssertEqual(service.contests(project: SwarmFixtures.project).count, 0)
+        XCTAssertEqual(reads, 0, "nobody was refused")
+        for agent in agents {
+            service.recordSignals([.guardBlock(GuardBlock(file: "a.swift", pattern: "a.swift", holder: "GreenFox", message: msg))], session: agent.session)
+        }
+        reads = 0
+        XCTAssertEqual(service.contests(project: SwarmFixtures.project).keys.sorted(), ["Agent3"])
+        XCTAssertEqual(reads, 1)
     }
 }

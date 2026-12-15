@@ -281,7 +281,7 @@ final class GuideCodexTests: XCTestCase {
     /// A worker has nobody to answer it. Sent the `guide` role, its thread would be gated.
     func testASwarmWorkersThreadIsToldItIsAWorker() async throws {
         let store = makeStore()
-        _ = try await store.createSession(agent: .codex, in: project("guided"), openedBySwarm: true).get()
+        _ = try await store.createSession(agent: .codex, in: project("guided"), swarmAgent: true).get()
         XCTAssertEqual(sentEnvironment("thread/start")?[GuideLaunch.roleKey], "worker")
     }
 
@@ -319,7 +319,7 @@ final class GuideCodexTests: XCTestCase {
 
     /// codex's own default is 600 s, and a turn would wait that long on a hook that hung.
     func testEachGuideHookHasATimeout() throws {
-        let groups = try XCTUnwrap(XCTUnwrap(Self.hooks).config as? [String: [[String: Any]]])
+        let groups = try XCTUnwrap(Self.hooks).config
         XCTAssertEqual(Set(groups.keys), ["PreToolUse", "Stop"])
         for (event, group) in groups {
             XCTAssertEqual((group.first?["hooks"] as? [[String: Any]])?.map { $0["timeout"] as? Int }, [10], event)
@@ -372,8 +372,9 @@ final class GuideCodexTests: XCTestCase {
         }
     }
 
+    /// The empty first group keeps the place of the pre-edit hook; see `CodexAdapter.hooksTable`.
     private var expectedHooks: [String: [String?]]? {
-        Self.hooks.map { ["PreToolUse": ["request_user_input|request_user_input_async", $0.askCommand], "Stop": [nil, $0.stopCommand]] }
+        Self.hooks.map { ["PreToolUse": [nil, nil, "request_user_input|request_user_input_async", $0.askCommand], "Stop": [nil, $0.stopCommand]] }
     }
 
     /// The store, with the hooks a Release build would give. The tests run in a Debug one.
@@ -392,7 +393,7 @@ final class GuideCodexTests: XCTestCase {
         _ = try await store.createSession(agent: .codex, in: project("plain")).get()
         XCTAssertEqual(Set(try XCTUnwrap(transport.lastParams["thread/start"]).keys), ["cwd"], "a developer's thread is untouched")
 
-        _ = try await store.createSession(agent: .codex, in: project("guided"), openedBySwarm: true).get()
+        _ = try await store.createSession(agent: .codex, in: project("guided"), swarmAgent: true).get()
         XCTAssertNil(sentHooks("thread/start"), "a worker is not gated")
     }
 
@@ -421,15 +422,58 @@ final class GuideCodexTests: XCTestCase {
         XCTAssertNil(events())
     }
 
+    /// A `/switch-account` hook with its scripts on disk, so it has a pre-edit hook beside it.
+    private func installedSwitchHook() throws -> CodexSwitchAccountHook {
+        for name in ["prompt-hook.sh", "lock-edit.sh"] {
+            let script = temp.appendingPathComponent(name)
+            try Data("#!/bin/sh\n".utf8).write(to: script)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        }
+        return CodexSwitchAccountHook(script: temp.appendingPathComponent("prompt-hook.sh"), cli: Self.switchHook.cli, socket: nil)
+    }
+
+    /// Codex keeps trust by event and position, for every thread on the account. At the same position,
+    /// starting a guided thread would stop a running Flight Control thread's edit hook, and the reverse.
+    func testThePreEditHookAndTheGuidesQuestionHookNeverShareAPosition() throws {
+        let hook = try installedSwitchHook(), edit = try XCTUnwrap(hook.editCommand), guide = try XCTUnwrap(Self.hooks)
+        func preToolUse(guided: Bool, editHook: Bool) -> [String?]? {
+            var adapter = adapter(over: transport)
+            adapter.switchAccountHook = hook
+            adapter.guideHooks = guided ? guide : nil
+            let config = adapter.sessionParams(.codex(CodexThreadOptions()), cwd: "/p", editHook: editHook)["config"] as? [String: Any]
+            let groups = (config?["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]]
+            return groups?.map { ($0["hooks"] as? [[String: Any]])?.first?["command"] as? String }
+        }
+        XCTAssertEqual(preToolUse(guided: true, editHook: true), [edit, guide.askCommand])
+        XCTAssertEqual(preToolUse(guided: true, editHook: false), [nil, guide.askCommand])
+        XCTAssertEqual(preToolUse(guided: false, editHook: true), [edit])
+        XCTAssertNil(preToolUse(guided: false, editHook: false))
+    }
+
+    /// Both are `preToolUse` hooks, so trusting by event alone would leave one for the person to review.
+    func testAGuidedFlightControlThreadHasBothItsPreToolUseHooksTrusted() async throws {
+        let hook = try installedSwitchHook(), guide = try XCTUnwrap(Self.hooks)
+        let transport = HookListingTransport([
+            ("userPromptSubmit", hook.command), ("preToolUse", try XCTUnwrap(hook.editCommand)),
+            ("preToolUse", guide.askCommand), ("preToolUse", "/usr/local/bin/theirs"), ("stop", guide.stopCommand),
+        ])
+        var adapter = adapter(over: transport)
+        adapter.switchAccountHook = hook
+        adapter.guideHooks = guide
+        _ = try await adapter.prepare(for: Session(title: "t", workingDirectory: "/p"), options: .codex(CodexThreadOptions()))
+        XCTAssertEqual(transport.writes.map { $0.compactMap { $0["keyPath"] as? String } },
+                       [[0, 1, 2, 4].map { "hooks.state.\"/<session-flags>/config.toml:\(transport.hooks[$0]["eventName"] ?? ""):\($0):0\".trusted_hash" }])
+    }
+
     /// Lists every hook the thread was started with as untrusted, and one of the user's own.
     private final class HookListingTransport: CodexTransport {
         var onLine: ((String) -> Void)?
         private(set) var writes: [[[String: Any]]] = []
         let hooks: [[String: Any]]
         init(_ commands: [(event: String, command: String)]) {
-            hooks = commands.map {
-                ["key": "/<session-flags>/config.toml:\($0.event):0:0", "eventName": $0.event, "handlerType": "command",
-                 "command": $0.command, "source": "sessionFlags", "trustStatus": "untrusted", "currentHash": "sha256:\($0.event)"]
+            hooks = commands.enumerated().map { index, hook in
+                ["key": "/<session-flags>/config.toml:\(hook.event):\(index):0", "eventName": hook.event, "handlerType": "command",
+                 "command": hook.command, "source": "sessionFlags", "trustStatus": "untrusted", "currentHash": "sha256:\(hook.event)"]
             }
         }
         func send(_ line: String) {

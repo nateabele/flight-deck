@@ -28,6 +28,50 @@ final class FleetLocalClientTests: XCTestCase {
         XCTAssertEqual(caller, "tok")
     }
 
+    /// `flightdeck tail` and `lock wait` dial again on one client while the app restarts. A dial that
+    /// found no app is cancelled by the next one, and its late callbacks must not end that.
+    func testADialThatFoundNoAppDoesNotEndTheNextOne() async throws {
+        let path = "/tmp/fdlc-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(path) }
+        func app() async throws -> FleetSocketServer {
+            let server = FleetSocketServer()
+            server.onHello = { _, _ in [.snapshot(seq: 1, fleet: FleetSnapshot(), reason: .initial)] }
+            server.onRequest = { _, cid, _, reply in reply(.recentlyClosed(cid: cid, [])) }
+            try await server.startLocal(path: path)
+            return server
+        }
+        let first = try await app()
+        let client = FleetClient(localCaller: nil)
+        defer { client.onDisconnect = nil; client.disconnect() }
+        var drops = 0, attached = expectation(description: "attached"), answered: XCTestExpectation?
+        client.onFrame = { frame in
+            if case .snapshot = frame { attached.fulfill() }
+            if case .recentlyClosed = frame { answered?.fulfill() }
+        }
+        client.onDisconnect = { _ in
+            drops += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { client.connect(toLocal: path, lastSeq: 0) }
+        }
+        client.connect(toLocal: path, lastSeq: 0)
+        await fulfillment(of: [attached], timeout: 5)
+
+        first.stop()
+        unlink(path)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertGreaterThan(drops, 2, "it dialled while there was no app")
+        attached = expectation(description: "attached again")
+        let second = try await app()
+        defer { second.stop() }
+        await fulfillment(of: [attached], timeout: 5)
+
+        let settled = drops
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(drops, settled, "and stayed")
+        answered = expectation(description: "answered")
+        client.send(FleetRequest.recentlyClosed)
+        await fulfillment(of: [answered!], timeout: 5)
+    }
+
     func testConnectingToNothingDisconnectsRatherThanHanging() async {
         // What `flightdeck` turns into exit 69: the app is not running.
         let client = FleetClient(localCaller: nil)

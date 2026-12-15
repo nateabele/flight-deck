@@ -1111,7 +1111,7 @@ public extension ServerFrame {
              .hostInfo, .delegateExit, .delegateRuns, .delegatePatch, .delegateApplied, .recipes,
              .recipeCheck, .hostDisk, .infraMachine, .infraList, .infraDoctor, .infraDone,
              .infraBudget, .infraSeedKey, .accountChoices, .accountSwitched, .projectMoved,
-             .swarmOptions, .swarmWhy, .slashCommands, .imageSaved:
+             .swarmOptions, .swarmWhy, .lock, .slashCommands, .imageSaved:
             return false
         }
     }

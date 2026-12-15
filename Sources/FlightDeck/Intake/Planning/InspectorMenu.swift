@@ -70,6 +70,33 @@ final class PaneMenuRegistry<Value> {
         return nil
     }
 
+    /// Every value whose anchor a person can see in `window`, oldest first. Being in the window is
+    /// not enough here: a closed inspector column or a scrolled-out card still is.
+    func visibleValues(in window: NSWindow?) -> [Value] {
+        guard let window else { return [] }
+        return order.compactMap { key in
+            guard let entry = entries[key], let anchor = entry.anchor, anchor.window === window,
+                  Self.isVisible(anchor) else { return nil }
+            return entry.value
+        }
+    }
+
+    /// Whether any of `view` is left after every ancestor that clips. Not `visibleRect`: since
+    /// views stopped clipping by default (macOS 14) it answered non-empty for a zero-size view
+    /// and for one scrolled out of its clip view.
+    private static func isVisible(_ view: NSView) -> Bool {
+        guard !view.isHiddenOrHasHiddenAncestor else { return false }
+        var rect = view.convert(view.bounds, to: nil)
+        var ancestor = view.superview
+        while let current = ancestor, !rect.isEmpty {
+            if current is NSClipView || current.clipsToBounds || current.layer?.masksToBounds == true || current.superview == nil {
+                rect = rect.intersection(current.convert(current.bounds, to: nil))
+            }
+            ancestor = current.superview
+        }
+        return !rect.isEmpty
+    }
+
     /// The window the menu acts on, as a focused scene value's was: the key window, else the main.
     var current: Value? { value(in: NSApp.keyWindow ?? NSApp.mainWindow) }
 }

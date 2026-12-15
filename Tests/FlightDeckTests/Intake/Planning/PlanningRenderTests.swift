@@ -87,7 +87,7 @@ final class PlanningRenderTests: XCTestCase {
         let releasing = try intake(.releasing)
         let released = try intake(.released) {
             $0.release = ReleaseRecord(releasedAt: self.now, appliedSteps: 14, idMap: [:], error: nil,
-                                       warnings: ["Agent Mail was not reachable; the swarm was not told about 2 tasks."])
+                                       warnings: ["BlueFalcon was not told that fd-12 changed: the comment on the task failed (exit 1): database is locked"])
         }
         let failed = try intake(.failed) {
             $0.failure = "codex exited 1: rate limited (429) after 3 attempts."

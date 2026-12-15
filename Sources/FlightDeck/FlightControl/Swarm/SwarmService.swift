@@ -2,12 +2,10 @@ import Combine
 import Foundation
 import IntakeKit
 
-/// Where `am` and `br` are. `system` resolves them on PATH; the UI-test fixture backend points
-/// them at its stubs (Task 14).
+/// Where `br` is. `system` resolves it on PATH; the UI-test fixture backend points it at its stub.
 struct FlywheelToolPaths: Equatable {
-    var am: String
     var br: String
-    static let system = FlywheelToolPaths(am: "am", br: "br")
+    static let system = FlywheelToolPaths(br: "br")
 }
 
 /// The L3-R/L3-U conformers a swarm routes and leases through. Nil until the integration branch
@@ -59,6 +57,13 @@ final class SwarmService: ObservableObject {
     /// Set by `FlightControlComposition`.
     var onTick: (([SwarmAgentSnapshot]) async -> Void)?
     private var handoffPassRunning = false
+    /// How the agent's lease last read it (`LeaseKeeper`); nil, and an agent with no lease, is live.
+    /// Set by `FlightControlComposition`.
+    var leaseHealth: ((UUID) -> HolderHealth)?
+    /// The tab's agent started a turn, and a record changed: each is when a nudge that still waits to
+    /// be typed must be taken back. Set by `LeaseKeeper.live`.
+    var onAgentBusy: ((UUID) -> Void)?
+    var onRecordsChanged: (() -> Void)?
     /// Project key → tasks a hand-off is moving between agents right now. Between the old claim
     /// going back to open and the new one landing br reads such a task as open; the controllers
     /// must neither reset its old agent for that nor claim it for anyone else.
@@ -69,10 +74,12 @@ final class SwarmService: ObservableObject {
     var isContested: (UUID) -> Bool = { _ in false }
     /// The last guard block and BLOCKED: line per session (spec §7.4).
     private(set) var signals: [UUID: SessionSignals] = [:]
-    /// The project's held reservations, from the Observe projection (wired by `SessionStore.useSwarmService`).
-    /// Nil when there is no projection to read (Observe off, or not read yet) — not `[]`: a
-    /// hand-off prompt told "none" would let the new agent skip re-reserving files it needs.
+    /// The project's held file locks, which a contest is read from (wired by
+    /// `SessionStore.useSwarmService`). Nil when there is nothing to read them from.
     var reservationsLookup: (String) -> [HeldReservation]? = { _ in nil }
+    /// The file locks its agents hold, which end or move with their claims. Weak: the store owns them.
+    /// Set by `FlightControlComposition`.
+    weak var locks: (any SwarmLocks)?
     /// Types a blocked task card's reply into a tab, the way a typed prompt goes; returns why it
     /// could not, or nil once it is sent or queued. Wired by `SessionStore.useSwarmService`.
     var sendText: (_ text: String, _ session: UUID) -> String? = { _, _ in "Flight Deck can't type into that tab." }
@@ -97,7 +104,7 @@ final class SwarmService: ObservableObject {
     private(set) weak var host: SwarmHost?
     let registry: RoutingCapabilityRegistry
     private let now: () -> Date
-    private weak var clock: WatchClock?
+    private(set) weak var clock: WatchClock?
 
     private(set) var records: [UUID: SwarmRecord] = [:]
     /// Project key → the unmet need beads that block something: need id to the ids of its open
@@ -253,12 +260,23 @@ final class SwarmService: ObservableObject {
                 }
                 if let pending = agent.pendingClaim { starting.insert(pending) }
             }
+            // Another try at a claim that failed is not a start yet.
+            starting.subtract(record.claimFailures.keys)
+            starting.formUnion(controllers[record.id]?.unsettledClaims ?? [])
+            // Asked here, not noted by the controller, which reads nothing while every slot is in use.
+            let isFull = (controllers[record.id]?.freeSlots ?? record.cap - record.slotsUsed) <= 0
+            let isTrying = record.state == .running && (controllers[record.id]?.launchesAllowed ?? 1) <= 0
+            let full = isFull ? "the swarm is at its cap of \(record.cap) agent\(record.cap == 1 ? "" : "s")"
+                : isTrying ? "launches failed, so the swarm tries one at a time" : nil
+            var waiting = Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first }
+            for task in record.held { waiting[task] = TaskReturns.reason }
             return ReconcileSwarm(
                 id: record.id, intake: record.intake, state: record.state, stopCause: record.stopCause,
                 banner: record.banner, members: record.filter.intakeTasks ?? [], waitingOn: record.waitingOn,
                 working: working, starting: starting,
-                waiting: Dictionary(record.waiting.map { ($0.task, $0.reason) }) { first, _ in first },
-                unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first })
+                waiting: waiting,
+                unroutable: Dictionary(record.unroutable.map { ($0.task, $0.reason) }) { first, _ in first },
+                full: full)
         }
     }
 
@@ -317,8 +335,11 @@ final class SwarmService: ObservableObject {
         guard let c = controllers[swarm] else { return false }
         c.pause(); return true
     }
+    /// A person's Resume, which also has another try at the tasks on hold. The app's own after a launch
+    /// (`SwarmController.resumeAfterRestart`) does not.
     @discardableResult func resume(swarm: UUID) -> Bool {
         guard let c = controllers[swarm] else { return false }
+        if c.record.state == .paused || c.record.state == .draining { c.liftHolds() }
         track { await c.resume() }; return true
     }
     @discardableResult func wake(swarm: UUID) -> Bool {
@@ -341,6 +362,13 @@ final class SwarmService: ObservableObject {
     @discardableResult func stop(project: String) -> Bool { liveIDs(project).map { stop(swarm: $0) }.contains(true) }
 
     private func liveIDs(_ project: String) -> [UUID] { liveRecords(forProject: project).map(\.id) }
+
+    /// Sends what agents whose task was taken back have not been told yet, where that may be done now.
+    func tellOwed() {
+        for controller in controllers.values where controller.record.agents.contains(where: { $0.owedNotice != nil }) {
+            track { await controller.tellOwed() }
+        }
+    }
 
     /// Replaces the intake swarm's task list and what it waits on, and ticks it so free slots take
     /// new tasks at once. False when it has no controller, runs no intake, or nothing changed.
@@ -488,6 +516,7 @@ final class SwarmService: ObservableObject {
                         catalogs: deps.catalogs ?? { await registry.catalogs(enabled: Set(registry.agents)) }, pools: deps.pools,
                         inHandoff: { [weak self] task in self?.handoffTasks[key]?.contains(task) ?? false },
                         ownedByIntake: { [weak self] task in self?.isOwnedByIntake(project: key, task: task) ?? false },
+                        locks: { [weak self] in self?.locks },
                         waitsOnPerson: { [weak self] in self?.waitsOnPerson($0) ?? false },
                         turnEvidence: { [weak self] in self?.turnEvidence($0, $1) ?? .unknown },
                         mayRetry: { [weak self, id = record.id] in
@@ -541,6 +570,7 @@ final class SwarmService: ObservableObject {
 
     private func publish() {
         revision += 1
+        onRecordsChanged?()
         onChange?()
     }
 }
@@ -555,7 +585,13 @@ private final class WeakSwarmHost: SwarmHost {
     func sessionExists(_ id: UUID) -> Bool { host?.sessionExists(id) ?? false }
     func isAgentIdle(_ id: UUID) -> Bool { host?.isAgentIdle(id) ?? false }
     func isAgentWorking(_ id: UUID) -> Bool { host?.isAgentWorking(id) ?? false }
+    func agentProcessEnded(_ id: UUID) -> Bool { host?.agentProcessEnded(id) ?? false }
+    func canReach(_ id: UUID) -> Bool { host?.canReach(id) ?? false }
     func wakeIfAsleep(_ id: UUID) { host?.wakeIfAsleep(id) }
+    func canTell(_ id: UUID) async -> Bool { await host?.canTell(id) ?? false }
+    func conversation(_ id: UUID) -> UUID? { host?.conversation(id) }
+    func tellAgent(_ id: UUID, _ text: String) async -> Bool { await host?.tellAgent(id, text) ?? false }
+    func alert(_ id: UUID, project: String, title: String, body: String) { host?.alert(id, project: project, title: title, body: body) }
     func lastActiveAt(for id: UUID) -> Date? { host?.lastActiveAt(for: id) }
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)] {
         host?.flywheelAgents(inProject: project) ?? []
@@ -580,8 +616,12 @@ extension SwarmService {
                 blockEpoch[session, default: 0] += 1
             }
         }
-        guard signals[session] != current else { return }
+        var before = signals[session]
         signals[session] = current
+        // The same refusal again only renews it: an agent tries every few seconds. Where it must be drawn
+        // again, Observe does that (`SessionStore.noteObserveWaits`).
+        before?.guardBlockAt = current.guardBlockAt
+        guard before != current else { return }
         // The scan can trail the activity monitor: a need that lands after the idle edge is the
         // turn's end already, so it is released now. The release clears the need as it starts, so
         // a later idle edge files nothing more.
@@ -596,6 +636,7 @@ extension SwarmService {
     /// is cleared as it goes, and the block stays, so a release that fails leaves the card.
     func agentActivityChanged(_ session: UUID, busy: Bool) {
         if busy {
+            onAgentBusy?(session)
             for controller in controllers.values { controller.turnStarted(session) }
             blockEpoch[session, default: 0] += 1
             seeded.insert(session)
@@ -716,11 +757,12 @@ extension SwarmService {
     func contests(project: String) -> [String: Contest] {
         let key = Self.key(project)
         var out: [String: Contest] = [:]
+        var held: [HeldReservation]?
         for (session, name) in host?.flywheelAgents(inProject: key) ?? [] {
-            guard let s = signals[session],
-                  let c = ContestedRelation.contest(agent: name, signals: s, reservations: reservationsLookup(key) ?? [], now: currentTime)
-            else { continue }
-            out[name] = c
+            guard let s = signals[session] else { continue }
+            let locks = held ?? reservationsLookup(key) ?? []
+            held = locks
+            out[name] = ContestedRelation.contest(agent: name, signals: s, reservations: locks, now: currentTime)
         }
         return out
     }

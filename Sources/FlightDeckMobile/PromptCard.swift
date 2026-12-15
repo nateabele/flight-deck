@@ -899,22 +899,26 @@ struct HistoricalPromptBody: View {
 
     var body: some View {
         if let question = PromptQuestion(toolInput: item.body.text) {
+            // Text views, not `Text`: in the timeline a long press selects where it lands,
+            // in every block (`SelectableProseView`).
             VStack(alignment: .leading, spacing: 6) {
-                Text(question.question)
-                    .font(.footnote.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
+                SelectableProseView(
+                    plain: AttributedString(question.question),
+                    style: PlainTextStyle(.footnote, weight: .medium)
+                )
                 ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
-                    Text("• \(option.label)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SelectableProseView(
+                        plain: AttributedString("• \(option.label)"),
+                        style: PlainTextStyle(.caption1, color: .secondaryLabel)
+                    )
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(TimelineStyle.linkedPlainText(item.body.text))
-                .font(.footnote.monospaced())
-                .foregroundStyle(.secondary)
+            SelectableProseView(
+                plain: TimelineStyle.linkedPlainText(item.body.text),
+                style: PlainTextStyle(.footnote, monospaced: true, color: .secondaryLabel)
+            )
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

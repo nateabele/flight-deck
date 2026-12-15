@@ -7,13 +7,18 @@ import IntakeKit
 /// never touches `.beads`.
 @MainActor
 final class FlightControlDisableTests: XCTestCase {
-    private var repo: URL!
+    private var rig: HookRig!
+    private var repo: URL { rig.repo }
     override func setUpWithError() throws {
-        repo = FileManager.default.temporaryDirectory.appendingPathComponent("fc-off-\(UUID().uuidString)")
+        rig = try HookRig()
         try FileManager.default.createDirectory(at: repo.appendingPathComponent(".beads"), withIntermediateDirectories: true)
         try Data("db".utf8).write(to: repo.appendingPathComponent(".beads/beads.db"))
     }
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: repo) }
+    override func tearDownWithError() throws { rig.cleanUp() }
+
+    private func removal(_ runner: FlywheelProcessRunner = MultiRunner()) -> FlightControlRepoRemoval {
+        FlightControlRepoRemoval(runner: runner, hooks: { [rig] in rig!.hooks(at: $0) })
+    }
 
     private func service(_ rig: SwarmRig, agents: [SwarmAgentRecord]) async -> SwarmService {
         rig.store.save([rig.record(state: .paused, agents: agents)])
@@ -54,19 +59,33 @@ final class FlightControlDisableTests: XCTestCase {
         XCTAssertEqual(rig.backend.returned, ["fx-2"])
     }
 
-    func testOffReleasesEveryBootedAgentStopsWatchingAndClearsTheFlag() async {
-        let rig = SwarmRig()
+    func testTurnOffFreesTheProjectsLocks() async {
         var stopped: [String] = []
+        var freed: [String] = []
         var flag: [String: Bool] = [:]
-        let off = FlightControlOff(swarm: nil, backend: rig.backend,
-                                   agents: { _ in [(UUID(), "BlueLake"), (UUID(), "GreenFox")] },
+        let off = FlightControlOff(swarm: nil,
+                                   releaseLocks: { XCTAssertEqual(flag[$0], false, "off first, so none is taken again"); freed.append($0); return 2 },
                                    stopObserving: { stopped.append($0) },
                                    setEnabled: { flag[$0] = $1 })
         let report = await off.run(project: "/tmp/p/")
-        XCTAssertEqual(report, FlightControlOff.Report(reopened: [], released: ["BlueLake", "GreenFox"]))
-        XCTAssertEqual(rig.backend.released, ["BlueLake", "GreenFox"])
+        XCTAssertEqual(report, FlightControlOff.Report(reopened: [], locksFreed: 2))
+        XCTAssertEqual(freed, ["/tmp/p"])
         XCTAssertEqual(stopped, ["/tmp/p"])
         XCTAssertEqual(flag, ["/tmp/p": false])
+    }
+
+    /// Reading each claim can take as long as br does, and nobody may be refused meanwhile.
+    func testTurnOffFreesTheLocksBeforeItReadsAnyTask() async {
+        let rig = SwarmRig()
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "in_progress", assignee: "BlueLake")
+        let service = await service(rig, agents: [rig.agent("BlueLake", state: .working, task: "fx-1")])
+        var log: [String] = []
+        rig.backend.onStatus = { log.append("read \($0)") }
+        let off = FlightControlOff(swarm: service, releaseLocks: { _ in log.append("locks"); return 1 },
+                                   stopObserving: { _ in }, setEnabled: { _, on in log.append("on \(on)") })
+        let report = await off.run(project: SwarmFixtures.project)
+        XCTAssertEqual(log, ["on false", "locks", "read fx-1"])
+        XCTAssertEqual(report, FlightControlOff.Report(reopened: ["fx-1"], locksFreed: 1))
     }
 
     func testTheStoreTurnsTheProjectOff() async {
@@ -84,7 +103,7 @@ final class FlightControlDisableTests: XCTestCase {
     /// Final review C1: a swarm Turn Off stopped holds the reconciler back only until the project
     /// is turned on again.
     func testTurningTheProjectOnAgainLiftsTheTurnOffHold() async throws {
-        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/hooks"), withIntermediateDirectories: true)
+        let setup = self.rig.setup(AlwaysSucceeds())
         let rig = SwarmRig()
         var record = rig.record(state: .stopped)
         record.project = repo.standardizedFileURL.path
@@ -94,7 +113,7 @@ final class FlightControlDisableTests: XCTestCase {
                                    host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
         let preferences = PreferencesStore(persistence: nil)
         let store = SessionStore(provider: nil, persistence: nil, preferences: preferences,
-                                 flywheelSetup: FlywheelSetup(runner: AlwaysSucceeds(), amPath: "am"))
+                                 flywheelSetup: setup)
         store.useSwarmService(service)
         let failure = await store.enableFlywheel(for: repo, reportingFailure: false)
         XCTAssertNil(failure)
@@ -103,36 +122,93 @@ final class FlightControlDisableTests: XCTestCase {
     }
 
     func testRemovalListsAndRemovesOnlyWhatFlightDeckWrote() async throws {
-        let hook = FlywheelSetup.beadsSyncHookPath(in: repo)
-        try FileManager.default.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FlywheelSetup.beadsSyncHookContents.write(to: hook, atomically: true, encoding: .utf8)
-        let section = FlightControlRepoRemoval.agentsSectionStart + "\nUse br.\n"
-            + (FlightControlRepoRemoval.agentsSectionEnd.map { $0 + "\n" } ?? "")
-        try ("# Mine\n\nKeep this.\n\n" + section).write(to: repo.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
-        let fake = MultiRunner(); fake.responses["am guard uninstall"] = ("", 0)
-        let removal = FlightControlRepoRemoval(runner: fake)
+        _ = try await rig.setup(AlwaysSucceeds()).enable(repo: repo)
+        try writeAgentsSection("# Mine\n\nKeep this.\n\n")
+        let fake = MultiRunner()
 
-        let planned = removal.plannedChanges(repo: repo)
-        XCTAssertTrue(planned.contains("Delete the task-sync commit hook"))
-        XCTAssertTrue(planned.contains("Remove the task-tracker section from AGENTS.md"))
-        XCTAssertEqual(planned.last, "Keep the task data in the repo")
+        let planned = await removal(fake).plannedChanges(repo: repo)
+        XCTAssertEqual(planned, ["Uninstall the commit guard", "Delete the task-sync commit hook",
+                                 "Remove the task-tracker section from AGENTS.md", "Keep the task data in the repo"])
 
-        _ = await removal.remove(repo: repo)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: hook.path))
+        let done = try await removal(fake).remove(repo: repo).done
+        XCTAssertEqual(done, ["guard", "hook", "agents"])
+        XCTAssertTrue(fake.argv.allSatisfy { $0.first == "br" }, "\(fake.argv)")
         let agents = try String(contentsOf: repo.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         XCTAssertTrue(agents.contains("Keep this."))
         XCTAssertFalse(agents.contains(FlightControlRepoRemoval.agentsSectionStart))
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".beads/beads.db").path))
+
+        let after = await removal(fake).plannedChanges(repo: repo)
+        XCTAssertEqual(after, ["Keep the task data in the repo"])
+    }
+
+    func testRemovePutsTheHooksBack() async throws {
+        let before = rig.tree(rig.gitHooks), config = rig.text(repo.appendingPathComponent(".git/config"))
+        _ = try await rig.setup(AlwaysSucceeds()).enable(repo: repo)
+        XCTAssertNotEqual(rig.tree(rig.gitHooks), before)
+        try await removal().remove(repo: repo)
+        XCTAssertEqual(rig.tree(rig.gitHooks), before)
+        XCTAssertEqual(rig.text(repo.appendingPathComponent(".git/config")), config)
+    }
+
+    func testRemovePutsAProjectsOwnHooksFolderBack() async throws {
+        try rig.script(rig.treeHooks.appendingPathComponent("pre-commit"), HookRig.log("mine"))
+        try rig.git("config", "core.hooksPath", ".githooks")
+        let before = rig.tree(rig.treeHooks)
+        _ = try await rig.setup(AlwaysSucceeds()).enable(repo: repo)
+        XCTAssertNotEqual(try rig.git("config", "core.hooksPath"), ".githooks\n")
+        let planned = await removal().plannedChanges(repo: repo)
+        XCTAssertEqual(planned, ["Uninstall the commit guard", "Keep the task data in the repo"])
+        let done = try await removal().remove(repo: repo).done
+        XCTAssertEqual(done, ["guard"])
+        XCTAssertEqual(try rig.git("config", "core.hooksPath"), ".githooks\n")
+        XCTAssertEqual(rig.tree(rig.treeHooks), before)
+        XCTAssertEqual(try rig.commit(env: ["FLIGHT_DECK_SESSION_ID": "x"]).status, 0)
+        XCTAssertEqual(rig.log, ["mine"], "the guard is gone, and the project's own hook still runs")
     }
 
     func testAHookSomeoneElseEditedIsLeftAlone() async throws {
-        let hook = FlywheelSetup.beadsSyncHookPath(in: repo)
-        try FileManager.default.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try "#!/bin/sh\necho mine\n".write(to: hook, atomically: true, encoding: .utf8)
-        let removal = FlightControlRepoRemoval(runner: MultiRunner())
-        XCTAssertFalse(removal.plannedChanges(repo: repo).contains("Delete the task-sync commit hook"))
-        _ = await removal.remove(repo: repo)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: hook.path))
+        _ = try await rig.setup(AlwaysSucceeds()).enable(repo: repo)
+        try rig.script(rig.taskSync, HookRig.log("mine"))
+        let planned = await removal().plannedChanges(repo: repo)
+        XCTAssertEqual(planned, ["Uninstall the commit guard", "Keep the task data in the repo"])
+        try await removal().remove(repo: repo)
+        XCTAssertEqual(rig.text(rig.taskSync), HookRig.log("mine"))
+        XCTAssertEqual(try rig.commit().status, 0)
+        XCTAssertEqual(rig.log, ["mine"], "and it still runs")
+    }
+
+    func testTheTaskSyncHookAnEarlierVersionInstalledIsDeleted() async throws {
+        try rig.script(rig.taskSync, HookRig.taskSync)
+        let done = try await removal().remove(repo: repo).done
+        XCTAssertEqual(done, ["hook"])
+        XCTAssertFalse(rig.exists(rig.taskSync))
+    }
+
+    /// A tracked file is the project's, whatever it holds.
+    func testATrackedTaskSyncHookIsLeftAlone() async throws {
+        let hook = FlywheelSetup.taskSyncHook(in: rig.treeHooks)
+        try rig.script(hook, FlywheelSetup.beadsSyncHookContents)
+        try rig.git("add", ".githooks")
+        try rig.git("config", "core.hooksPath", ".githooks")
+        let planned = await removal().plannedChanges(repo: repo)
+        XCTAssertEqual(planned, ["Keep the task data in the repo"])
+        try await removal().remove(repo: repo)
+        XCTAssertTrue(rig.exists(hook))
+    }
+
+    /// Nothing is half removed: the hooks come first, and the rest waits for them.
+    func testARemoveThatCannotReadTheHooksChangesNothing() async throws {
+        try FileManager.default.removeItem(at: repo.appendingPathComponent(".git"))
+        try writeAgentsSection()
+        let before = rig.tree(repo)
+        let planned = await removal().plannedChanges(repo: repo)
+        XCTAssertEqual(planned, ["This folder is not in a git repository."])
+        do {
+            try await removal().remove(repo: repo)
+            XCTFail("expected it to fail")
+        } catch { XCTAssertEqual(error as? HookError, .notARepository) }
+        XCTAssertEqual(rig.tree(repo), before)
     }
 
     /// After a relaunch with no routing dependencies there is no controller, but the record still
@@ -155,8 +231,7 @@ final class FlightControlDisableTests: XCTestCase {
     /// the user's repo. A backup FD's own removal created is FD's to clean up.
     func testBrAgentsRemovalLeavesNoBackupBehind() async throws {
         try writeAgentsSection()
-        let removal = FlightControlRepoRemoval(runner: BrAgentsRemoveStub())
-        let done = await removal.remove(repo: repo)
+        let done = try await removal(BrAgentsRemoveStub()).remove(repo: repo).done
         XCTAssertTrue(done.contains("agents"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md.bak").path))
     }
@@ -164,15 +239,15 @@ final class FlightControlDisableTests: XCTestCase {
     func testABackupThatWasAlreadyThereIsLeftAlone() async throws {
         try writeAgentsSection()
         try "mine".write(to: repo.appendingPathComponent("AGENTS.md.bak"), atomically: true, encoding: .utf8)
-        let done = await FlightControlRepoRemoval(runner: BrAgentsRemoveStub()).remove(repo: repo)
+        let done = try await removal(BrAgentsRemoveStub()).remove(repo: repo).done
         XCTAssertTrue(done.contains("agents"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: repo.appendingPathComponent("AGENTS.md.bak").path))
     }
 
-    private func writeAgentsSection() throws {
+    private func writeAgentsSection(_ mine: String = "# Mine\n\n") throws {
         let section = FlightControlRepoRemoval.agentsSectionStart + "\nUse br.\n"
             + (FlightControlRepoRemoval.agentsSectionEnd.map { $0 + "\n" } ?? "")
-        try ("# Mine\n\n" + section).write(to: repo.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try (mine + section).write(to: repo.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
     }
 }
 

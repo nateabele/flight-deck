@@ -10,13 +10,13 @@ final class SwarmControllerFailureTests: XCTestCase {
     func testThreeSpawnFailuresInARowOnOneConfigPauseTheSwarm() async {
         let rig = SwarmRig()
         rig.leases("codex-subs", 3)
-        rig.launcher.createResults = Array(repeating: .failure(.launchFailed("Agent Mail boot failed")), count: 3)
+        rig.launcher.createResults = Array(repeating: .failure(.launchFailed("codex did not start")), count: 3)
         rig.backend.ready = ["fx-1", "fx-2", "fx-3"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
         let c = rig.controller(rig.record(cap: 3))
         await rig.run(c)
         XCTAssertEqual(c.record.state, .paused)
         XCTAssertTrue(c.record.banner?.hasPrefix(
-            "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — Agent Mail boot failed · Tries again at ") ?? false, c.record.banner ?? "nil")
+            "Paused: 3 launches in a row failed for codex|gpt-6-sol||codex-subs — codex did not start · Tries again at ") ?? false, c.record.banner ?? "nil")
         XCTAssertTrue(rig.backend.claims.isEmpty)
     }
 
@@ -93,8 +93,9 @@ final class SwarmControllerFailureTests: XCTestCase {
         let a = rig.agent("BlueLake")
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         let c = rig.controller(rig.record(cap: 1, agents: [a]))
-        rig.backend.onReleaseReservations = { c.stop(reason: "stopped from the menu") }
-        await rig.run(c)
+        await c.tick()
+        c.stop(reason: "stopped from the menu")
+        await c.settle()
         XCTAssertEqual(c.record.agent(a.session)?.state, .done)
         XCTAssertTrue(rig.launcher.resets.isEmpty, "no reset typed into a retired agent")
         XCTAssertTrue(rig.host.woken.isEmpty)
@@ -240,8 +241,9 @@ final class SwarmControllerFailureTests: XCTestCase {
         let a = rig.agent("BlueLake")
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         let c = rig.controller(rig.record(cap: 1, agents: [a]))
-        rig.backend.onReleaseReservations = { c.pause() }
-        await rig.run(c)
+        await c.tick()
+        c.pause()
+        await c.settle()
         XCTAssertTrue(rig.host.woken.isEmpty)
         XCTAssertTrue(rig.launcher.resets.isEmpty)
         XCTAssertTrue(rig.launcher.delivered.isEmpty)

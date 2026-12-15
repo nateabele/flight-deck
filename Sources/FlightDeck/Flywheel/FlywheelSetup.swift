@@ -1,116 +1,120 @@
 import Foundation
+import IntakeKit
 
-/// One-time per-repo setup for a flywheel project: `enable` installs whatever
-/// `flywheel-new` omits so an FD-spawned agent's reservation guard actually enforces —
-/// the Agent-Mail pre-commit guard, and a beads-sync hook — and `initialize` additionally
-/// bootstraps a plain (non-flywheel) repo's `.beads/`, AGENTS.md and `.agent-mail.yaml`
-/// before running those same steps. Both are idempotent: they consult
-/// `FlywheelProjectProbe` and only run the steps that are still missing. Neither flips
-/// any project flag; the store does that separately.
+/// One-time per-repo setup for a flywheel project: `enable` installs Flight Deck's commit guard,
+/// and the task sync hook, and `initialize` first bootstraps a plain (non-flywheel) repo's
+/// `.beads/` and AGENTS.md. Both are idempotent: they run only the steps that are still missing.
+/// Neither flips any project flag; the store does that separately.
 struct FlywheelSetup {
     let runner: FlywheelProcessRunner
-    let amPath: String
     let brPath: String
+    let hooks: (URL) -> RepoHooks
+    private let knownRunners: Set<String>
 
-    init(
-        runner: FlywheelProcessRunner = SystemFlywheelProcessRunner(), amPath: String = "am",
-        brPath: String = "br"
-    ) {
+    init(runner: FlywheelProcessRunner = SystemFlywheelProcessRunner(), brPath: String = "br",
+         hooks: @escaping (URL) -> RepoHooks = LoginShellHooks.hooks, knownRunners: Set<String> = RetiredHooks.knownRunners) {
         self.runner = runner
-        self.amPath = amPath
         self.brPath = brPath
+        self.hooks = hooks
+        self.knownRunners = knownRunners
     }
 
-    /// Runs only the missing steps (idempotent via `FlywheelProjectProbe`). Returns the
-    /// human-readable list of steps actually performed (for the confirm UI / logging).
+    init(tools: FlywheelToolPaths) { self.init(brPath: tools.br) }
+
+    static let guardStep = "commit guard"
+    static let taskSyncStep = "task sync hook"
+
+    /// Runs only the missing steps. Returns the human-readable list of steps actually performed.
+    /// The hooks are read and changed in one go, so that little can change in between, and off the
+    /// main actor, because that can wait 10 seconds for a commit that is running.
     @discardableResult
     func enable(repo: URL) async throws -> [String] {
-        var steps: [String] = []
-        let status = FlywheelProjectProbe.status(of: repo)
-
-        if !status.guardInstalled {
-            let (stdout, exitCode) = try await runner.run(amPath, ["guard", "install", repo.path, repo.path], cwd: repo.path)
-            guard exitCode == 0 else {
-                throw FlywheelError.guardInstall(exitCode: exitCode, output: stdout)
+        let hooks = hooks(repo), known = knownRunners
+        return try await offloaded {
+            let (facts, install) = try Self.install(hooks, known)
+            var plan = install
+            var steps = plan.changesNothing ? [] : [Self.guardStep]
+            if let taskSync = Self.missingTaskSync(facts) {
+                plan.steps.append(taskSync)
+                steps.append(Self.taskSyncStep)
             }
-            steps.append("am guard install")
+            _ = try hooks.apply(plan, backup: Self.hookBackup(facts))
+            return steps
         }
-
-        if !status.beadsSyncHooksInstalled {
-            try installBeadsSyncHook(repo: repo)
-            steps.append("task sync hook")
-        }
-
-        return steps
     }
 
-    /// Turns a plain git repo — one `FlywheelProjectProbe` finds neither `.beads/` nor
-    /// `.agent-mail.yaml` in — into a flywheel project, then runs `enable`'s own steps on it.
-    /// Composes the same safe primitives `flywheel-new` runs for an existing repo (`br init`,
-    /// `br agents --add`, `am projects discovery-init`) rather than shelling out to
-    /// `flywheel-new` itself, which also runs `git init` (wrong here — the project already is
+    /// What is there and what Enable would change. Throws if nothing may be changed. It is the same plan
+    /// as the cutover's, which leaves out a project that is off.
+    private static func install(_ hooks: RepoHooks, _ known: Set<String>) throws -> (facts: HookFacts, plan: HookPlan) {
+        do {
+            let cutover = try hooks.cutover(knownRunners: known, askedFor: true)
+            if let refusal = cutover.plan.refusal { throw refusal }
+            return (cutover.facts, cutover.plan)
+        } catch {
+            throw FlywheelError.hooksRefused(error.localizedDescription)
+        }
+    }
+
+    /// Only where Flight Deck's own runner is in the hooks folder: no other hook would run it. A
+    /// script of the user's by that name is kept.
+    private static func missingTaskSync(_ facts: HookFacts) -> HookStep? {
+        let status = HookStatus(facts)
+        guard status.inPlace, !status.beadsSyncInstalled else { return nil }
+        let url = taskSyncHook(in: facts.hooksDir), data = Data(beadsSyncHookContents.utf8)
+        if let there = facts.seen[url.path], there.link != nil || there.data != data || there.mode & 0o100 != 0 { return nil }
+        return .write(url, data, mode: 0o755, why: taskSyncStep)
+    }
+
+    /// Where the hooks that Enable and Remove change are copied first: in the repository's own git folder.
+    static func hookBackup(_ facts: HookFacts) -> URL { facts.commonDir.appendingPathComponent("flight-deck-hooks-backup") }
+
+    /// Turns a plain git repo — one `FlywheelProjectProbe` finds no `.beads/` in — into a flywheel
+    /// project, then runs `enable`'s own steps on it. Composes the same safe primitives
+    /// `flywheel-new` runs for an existing repo (`br init`, `br agents --add`) rather than shelling
+    /// out to `flywheel-new` itself, which also runs `git init` (wrong here — the project already is
     /// a repo), `ntm init` (NTM hooks this app doesn't use) and `cm init --repo` (unrelated
     /// repo memory) — none of which "Set Up Flight Control…" asked for. Idempotent the same way
-    /// `enable` is, but NOT on one shared gate: `br init` is gated on `status.hasBeads`, `am
-    /// projects discovery-init` on `status.hasAgentMailMarker`, and `br agents --add` on its
-    /// OWN marker (`hasAgentsSection`, below) rather than reusing `hasBeads`. Sharing `hasBeads`
-    /// used to mean a `br init` that succeeded followed by a `br agents --add` that failed left
-    /// `.beads/` on disk, so a re-run saw `hasBeads == true` and skipped the agents step
-    /// forever — `AGENTS.md` never got its section. Each step is now independently gated, so
-    /// calling this twice (or once on a repo missing only some of the markers) runs exactly
-    /// what is still missing.
+    /// `enable` is: each step has its own gate. `br init` is the last of them, because a project with
+    /// `.beads/` is offered Enable, which does not add the AGENTS.md section: while any other step
+    /// fails, Set Up must still be what is offered.
     @discardableResult
     func initialize(repo: URL) async throws -> [String] {
+        // Before `br` writes anything: a project whose hooks are refused is left as it was.
+        let hooks = hooks(repo), known = knownRunners
+        try await offloaded { _ = try Self.install(hooks, known) }
+
         var steps: [String] = []
-        let status = FlywheelProjectProbe.status(of: repo)
-
-        if !status.hasBeads {
-            let (stdout, exitCode) = try await runner.run(
-                brPath, ["init", "--prefix", Self.beadsPrefix(for: repo), "--actor", NSUserName()],
-                cwd: repo.path
-            )
-            guard exitCode == 0 else {
-                throw FlywheelError.initializeStep(step: "br init", exitCode: exitCode, output: stdout)
+        do {
+            if !Self.hasAgentsSection(repo: repo) {
+                try await run("br agents --add", ["agents", "--add", "--force"], repo)
+                steps.append("AGENTS.md (br agents --add)")
             }
-            steps.append("task workspace (br init)")
-        }
-
-        if !Self.hasAgentsSection(repo: repo) {
-            let (agentsOutput, agentsExitCode) = try await runner.run(
-                brPath, ["agents", "--add", "--force"], cwd: repo.path
-            )
-            guard agentsExitCode == 0 else {
-                throw FlywheelError.initializeStep(
-                    step: "br agents --add", exitCode: agentsExitCode, output: agentsOutput
-                )
+            if !FlywheelProjectProbe.withoutHooks(of: repo).hasBeads {
+                try await run("br init", ["init", "--prefix", Self.beadsPrefix(for: repo), "--actor", NSUserName()], repo)
+                steps.append("task workspace (br init)")
             }
-            steps.append("AGENTS.md (br agents --add)")
+            return steps + (try await enable(repo: repo))
+        } catch {
+            if steps.isEmpty { throw error }
+            var why = error.localizedDescription
+            if case FlywheelError.hooksRefused(let refusal) = error { why = refusal }
+            throw FlywheelError.partlySetUp(why: why, done: steps)
         }
+    }
 
-        if !status.hasAgentMailMarker {
-            let (stdout, exitCode) = try await runner.run(
-                amPath, ["projects", "discovery-init", repo.path], cwd: repo.path
-            )
-            guard exitCode == 0 else {
-                throw FlywheelError.initializeStep(
-                    step: "am projects discovery-init", exitCode: exitCode, output: stdout
-                )
-            }
-            steps.append("agent-mail marker (am projects discovery-init)")
-        }
-
-        steps.append(contentsOf: try await enable(repo: repo))
-        return steps
+    private func run(_ step: String, _ args: [String], _ repo: URL) async throws {
+        let (stdout, exitCode) = try await runner.run(brPath, args, cwd: repo.path)
+        guard exitCode == 0 else { throw FlywheelError.initializeStep(step: step, exitCode: exitCode, output: stdout) }
     }
 
     /// The fence `br agents --add` wraps its appended section in. `FlywheelProjectProbe` has
-    /// no signal for it — that probe only reads git hooks and the two bootstrap markers — so
-    /// `hasAgentsSection` checks directly rather than growing `FlywheelStatus` for one caller.
+    /// no signal for it — that probe only reads git hooks and `.beads/` — so `hasAgentsSection`
+    /// checks directly rather than growing `FlywheelStatus` for one caller.
     static let agentsSectionMarker = "<!-- br-agent-instructions-v1 -->"
 
     /// Whether `AGENTS.md` already carries `br agents --add`'s fenced section — see the gate
     /// on `initialize`'s `br agents --add` step for why this is checked on its own rather than
-    /// folded into `status.hasBeads`. `br agents --add --force` is non-destructive (it backs up
+    /// folded into `hasBeads`. `br agents --add --force` is non-destructive (it backs up
     /// the file to `AGENTS.md.bak` and appends inside the fence, never overwriting
     /// hand-authored content) and idempotently re-fences on every run, so calling it again when
     /// the fence is already present would be harmless — this check exists to make a *missing*
@@ -121,12 +125,14 @@ struct FlywheelSetup {
         return contents.contains(agentsSectionMarker)
     }
 
-    /// The beads-sync hook `enable` installs, and its path — public to removal (L3-S), which
-    /// deletes the file only when it still holds exactly this.
-    static let beadsSyncHookContents = "#!/bin/sh\nbr sync --flush-only\ngit add -A .beads\n"
-    static func beadsSyncHookPath(in repo: URL) -> URL {
-        repo.appendingPathComponent(".git/hooks/hooks.d/pre-commit").appendingPathComponent("60-beads-sync.sh")
-    }
+    /// The task sync hook `enable` installs, and its path — public to removal (L3-S). Every worktree
+    /// of the repository runs it, and one with no tasks must still be able to commit: there,
+    /// `git add` would fail.
+    static let beadsSyncHookContents = "#!/bin/sh\n[ -d .beads ] || exit 0\nbr sync --flush-only\ngit add -A .beads\n"
+    /// That, and what earlier versions installed. Only a file that is exactly one of these is Flight
+    /// Deck's to delete.
+    static let taskSyncVersions = [beadsSyncHookContents, "#!/bin/sh\nbr sync --flush-only\ngit add -A .beads\n"]
+    static func taskSyncHook(in hooksDir: URL) -> URL { hooksDir.appendingPathComponent("hooks.d/pre-commit/60-beads-sync.sh") }
 
     /// `br init --prefix` wants a short identifier, not a path — mirrors `flywheel-new`'s own
     /// derivation (lowercase, non-alphanumeric collapsed to `-`, capped at 16 chars) so a
@@ -137,18 +143,5 @@ struct FlywheelSetup {
         let dashed = lowered.map { $0.isWhitespace ? "-" : String($0) }.joined()
         let slug = String(dashed.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(16))
         return slug.isEmpty ? "proj" : slug
-    }
-
-    /// Installs beads-sync as its own script under `hooks.d/pre-commit/` — the directory
-    /// `am guard install`'s Python chain-runner dispatches every executable in — rather
-    /// than appending shell lines to the `pre-commit` file itself. That file is the
-    /// chain-runner (`#!/usr/bin/env python3 ... sys.exit(first_failure)`); appending shell
-    /// to it is a `SyntaxError` that fails every commit. Never touch `pre-commit`.
-    private func installBeadsSyncHook(repo: URL) throws {
-        let scriptURL = Self.beadsSyncHookPath(in: repo)
-        try FileManager.default.createDirectory(at: scriptURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let contents = Self.beadsSyncHookContents
-        try contents.write(to: scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
     }
 }

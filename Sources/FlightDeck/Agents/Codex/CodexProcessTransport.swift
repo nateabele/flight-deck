@@ -37,6 +37,9 @@ enum AgentLaunchError: LocalizedError, Equatable {
     /// A cloud (Claude Code Web) session could not be brought to this Mac — refused by
     /// activation planning, or a teleport that failed. The text is the whole explanation.
     case cloudSession(String)
+    /// Flight Control could not be turned on in a project, or taken out of it. `what` is the
+    /// alert's title; `why` is the whole explanation.
+    case flightControl(what: String, why: String)
 
     var errorDescription: String? {
         switch self {
@@ -66,7 +69,7 @@ enum AgentLaunchError: LocalizedError, Equatable {
             "\(agent) \(found) is too old; Flight Deck needs \(minimum) or newer."
         case .agentFailed(let agent, let why):
             "Could not start the \(agent) session: \(why)"
-        case .cloudSession(let why):
+        case .cloudSession(let why), .flightControl(_, let why):
             why
         case .terminalUnavailable(let displayAsleep):
             displayAsleep
@@ -269,6 +272,7 @@ enum CodexVersionProbe {
     /// stdout, which `parse` above already treats as "not installed" — no separate check
     /// needed here.
     private static func defaultRun(_ executable: String) throws -> String {
+        try CodexTestGuard.check()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [executable, "--version"]
@@ -373,6 +377,7 @@ final class CodexProcessTransport: CodexTransport {
     /// case is expected to have already been rejected by a prior `CodexVersionProbe.check`,
     /// since `env` succeeds at launching even when the *target* it names does not exist.
     func start() throws {
+        try CodexTestGuard.check()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [executable, "app-server"]
         process.standardInput = stdin
@@ -413,6 +418,7 @@ final class CodexProcessTransport: CodexTransport {
     }
 
     func startShared() async throws {
+        try CodexTestGuard.check()
         let executable = self.executable
         let home = self.home ?? AgentID.codex.builtInHome
         let environment = spawnEnvironment ?? [:]

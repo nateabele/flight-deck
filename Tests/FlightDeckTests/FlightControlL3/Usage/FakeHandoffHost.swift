@@ -5,7 +5,7 @@ import IntakeKit
 /// Scriptable `HandoffHost`: answers what it is told and records every side effect, in order.
 ///
 /// `events` is ONE ordered log across every side effect (and the spawn, via `host.noteSpawn()`),
-/// because per-effect arrays cannot tell "spawn, then reassign, then release, then stop" from any
+/// because per-effect arrays cannot tell "spawn, then reassign, then carry, then stop" from any
 /// other order — the safety property of the hand-off is exactly that order.
 @MainActor
 final class FakeHandoffHost: HandoffHost {
@@ -18,7 +18,7 @@ final class FakeHandoffHost: HandoffHost {
     private(set) var interrupted: [UUID] = []
     private(set) var confirmations: [HandoffRequest] = []
     private(set) var reassigned: [(task: String, agent: String)] = []
-    private(set) var released: [String] = []
+    private(set) var carried: [(old: UUID, new: UUID, task: String)] = []
     private(set) var stopped: [UUID] = []
     private(set) var marked: [(old: UUID, new: UUID)] = []
     private(set) var handoffs: [CompletedHandoff] = []
@@ -38,11 +38,13 @@ final class FakeHandoffHost: HandoffHost {
     func requestConfirmation(_ request: HandoffRequest) { events.append("confirm"); confirmations.append(request) }
     func kind(for block: ExecutionBlock, project: URL) -> TaskKind? { kinds[block.kind] }
     func catalogs() async -> AdapterCatalogs { AdapterCatalogs([]) }
-    func reservedFiles(of agent: String, project: URL) async -> [String]? { reserved }
+    func reservedFiles(of session: SessionRef) -> [String]? { reserved }
     func reassign(task: TaskRef, to agentName: String) async -> String? {
         events.append("reassign"); reassigned.append((task.id, agentName)); return reassignWarning
     }
-    func releaseReservations(of agent: String, project: URL) async -> String? { events.append("release"); released.append(agent); return nil }
+    func carryLocks(from old: SessionRef, to new: SessionRef, task: TaskRef) {
+        events.append("carry"); carried.append((old.id, new.id, task.id))
+    }
     /// Whether the exit command "was delivered"; scripted false to model a tab that refused it.
     var stopDelivered = true
     func stopAgent(_ session: SessionRef) async -> Bool { events.append("stop"); stopped.append(session.id); return stopDelivered }

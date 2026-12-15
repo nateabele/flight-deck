@@ -114,7 +114,10 @@ public final class FleetClient: @unchecked Sendable {
         guard path.utf8.count <= FleetSocketError.maxLocalPathBytes else {
             disconnect()
             hasEnded = false
-            queue.async { [self] in end(FleetSocketError.pathTooLong(path.utf8.count)) }
+            queue.async { [self] in
+                guard connection == nil else { return }
+                end(FleetSocketError.pathTooLong(path.utf8.count))
+            }
             return
         }
         open(NWConnection(to: .unix(path: path), using: FleetSocket.lineParameters()), lastSeq: lastSeq)
@@ -131,8 +134,12 @@ public final class FleetClient: @unchecked Sendable {
         // phone has no caller to name, and the wire already omits an absent one.
         let callerForHello: String?
         if case .local(let caller) = transport { callerForHello = caller } else { callerForHello = nil }
+        // Every callback below first asks whether `connection` is still the one in use. Dialling
+        // again clears `hasEnded`, and the connection just cancelled has a receive that has yet to
+        // complete: taken for the new connection's, it ended it. `flightdeck tail` and `lock wait`
+        // dial again on one client, and after a dial that found no app never got through.
         connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+            guard let self, self.connection === connection else { return }
             switch state {
             case .ready:
                 // `hello` goes out the instant the socket is usable. TLS-PSK has already
@@ -172,10 +179,11 @@ public final class FleetClient: @unchecked Sendable {
         // just `FleetConnector`, whose own `accept()` needed a second, independent guard
         // against exactly this frame arriving after a `teardown()`.
         FleetSocket.receive(ServerFrame.self, from: connection) { [weak self] frame in
-            guard let self, !self.hasEnded else { return }
+            guard let self, self.connection === connection, !self.hasEnded else { return }
             self.onFrame?(frame)
         } onEnd: { [weak self] error in
-            self?.end(error)
+            guard let self, self.connection === connection else { return }
+            self.end(error)
         } onUndecodable: { [weak self] data in
             // The mirror of `FleetSocketServer.accept`'s salvage, added the moment this half
             // of the wire gained a request of its own. A Mac newer than this phone can send a
@@ -191,7 +199,7 @@ public final class FleetClient: @unchecked Sendable {
             // that carries state. A request carries none — it is correlated by a `cid` and
             // answered on it — so refusing this one and reading the next leaves both ends
             // believing exactly what they believed before.
-            guard let self, !self.hasEnded,
+            guard let self, self.connection === connection, !self.hasEnded,
                   let salvaged = try? JSONDecoder().decode(
                       FleetSocket.CorrelatedFrame.self, from: data
                   ),

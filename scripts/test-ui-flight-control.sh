@@ -5,14 +5,14 @@
 #
 # Touches no live state: -FlightDeckResetState gives preferences a nil persistence,
 # -FlightDeckFixture redirects sessions/status/transcripts and replaces the login shell with a
-# stub agent (no `claude` ever runs), -FlightControlFixtureBackend points am/br at stubs, and
+# stub agent (no `claude` ever runs), -FlightControlFixtureBackend points br at a stub, and
 # -FlightDeckDaemonDir keeps the fixture's fd-abduco daemons apart from every real one.
 #
 # Why the fixture is built ON the UI-test Mac: scripts/make-flight-control-fixture.py bakes absolute paths into
 # sessions.json and the stubs, and the test only receives the fixture's path through
 # TEST_RUNNER_FLIGHT_CONTROL_FIXTURE / _SEEDED / _DAEMONS. A fixture built here would name
-# directories that do not exist on the UI-test Mac. So this script rsyncs the generator and its captured
-# inputs to the UI-test Mac, runs it there, and passes the UI-test Mac's absolute paths. Both live OUTSIDE smoke-remote.sh's
+# directories that do not exist on the UI-test Mac. So this script rsyncs the generator
+# to the UI-test Mac, runs it there, and passes the UI-test Mac's absolute paths. Both live OUTSIDE smoke-remote.sh's
 # products tree, because its `rsync --delete` of DerivedData/Build/Products would remove them.
 # The generator needs python3 on the UI-test Mac (the stubs are python3/bash too).
 set -euo pipefail
@@ -42,7 +42,6 @@ REMOTE_DIR=flightdeck-uitests
 # fixture daemons, and its `rm -rf` delete that run's fixture mid-test.
 RUN="$(date +%s | tail -c 5)$$"
 GEN="$REMOTE_DIR/fc-gen-$RUN"
-CAPTURED="Tests/FlightDeckTests/Fixtures/FlightControlL3/Swarm"
 OUT="DerivedData/smoke-remote"
 SHOTS="DerivedData/flight-control-ui"
 rm -rf "$SHOTS"; mkdir -p "$SHOTS"
@@ -83,10 +82,9 @@ trap reap_remote EXIT
 remote <<REMOTE
 set -e
 rm -rf "$GEN"
-mkdir -p "$GEN/scripts" "$GEN/$CAPTURED" "$DAEMONS"
+mkdir -p "$GEN/scripts" "$DAEMONS"
 REMOTE
 rsync -a -e "$RSYNC_SSH" scripts/make-flight-control-fixture.py "$HOST:$GEN/scripts/"
-if [ -d "$CAPTURED" ]; then rsync -a --delete -e "$RSYNC_SSH" "$CAPTURED/" "$HOST:$GEN/$CAPTURED/"; fi
 remote <<REMOTE
 set -e
 cd "$GEN"

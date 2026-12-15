@@ -1,4 +1,5 @@
 import Foundation
+import IntakeKit
 
 /// Fleet-wide, human-needed-only notification gate for Observe. `evaluate` is called on
 /// every poll tick across every open project's projection and fires through the
@@ -8,7 +9,7 @@ import Foundation
 /// `docs/superpowers/specs/2026-09-24-flywheel-observe` for the "don't cry wolf" rationale.
 ///
 /// **Triggers are live since L3-S:** the block trigger reads `BLOCKED:` declarations, the
-/// collision trigger reads `am` reservations plus the swarm's guard-block waiters and tab activity,
+/// collision trigger reads the file locks, who waits for them and tab activity,
 /// and the dependency-cycle trigger reads `br graph` edges (see `ObserveEnrichment`).
 @MainActor
 final class FlywheelNotifier {
@@ -41,6 +42,10 @@ final class FlywheelNotifier {
     /// so a later `withdraw` targets the same session even though `route` may mint a fresh
     /// UUID on every call (the wiring's `route` closures do exactly that).
     private var fired: [String: UUID] = [:]
+
+    /// When each collision last fired. An agent told to work in another file goes, comes back and is
+    /// refused again: that clears and starts the same collision over and over, and must ring once.
+    private var collisionFiredAt: [String: Date] = [:]
 
     private var didRequestAuthorization = false
 
@@ -85,6 +90,7 @@ final class FlywheelNotifier {
     private func evaluateCollisions(projectKey: String, projection: FlywheelProjection, observedKeys: inout Set<String>) {
         // A duplicate agent name from a substrate hiccup must degrade, not crash the
         // drawer — keep the last-seen row rather than trap via Dictionary(uniqueKeysWithValues:).
+        collisionFiredAt = collisionFiredAt.filter { abs(now().timeIntervalSince($0.value)) < ContestedRelation.recentWindow }
         let agentsByName = Dictionary(projection.agents.map { ($0.name, $0) }, uniquingKeysWith: { _, last in last })
 
         for reservation in projection.reservations where !reservation.waiters.isEmpty {
@@ -97,12 +103,14 @@ final class FlywheelNotifier {
 
             let key = causeKey(projectKey: projectKey, agentName: reservation.holder, cause: .collision(file: reservation.file))
             observedKeys.insert(key)
-            guard fired[key] == nil else { continue }
+            guard fired[key] == nil, collisionFiredAt[key] == nil else { continue }
 
+            let holderName = LockText.shownName(reservation.holder)
             fire(key: key, projectKey: projectKey, agentName: reservation.holder,
-                 title: "\(reservation.holder) is blocking \(reservation.waiters.count == 1 ? reservation.waiters[0] : "\(reservation.waiters.count) agents")",
+                 title: "\(holderName) is blocking \(reservation.waiters.count == 1 ? LockText.shownName(reservation.waiters[0]) : "\(reservation.waiters.count) agents")",
                  subtitle: projectKey,
-                 body: "\(reservation.holder) holds \(reservation.file) and can't clear it — needs a human.")
+                 body: "\(holderName) holds \(LockText.shown(reservation.file)) and can't clear it — needs a human.")
+            if fired[key] != nil { collisionFiredAt[key] = now() }
         }
     }
 

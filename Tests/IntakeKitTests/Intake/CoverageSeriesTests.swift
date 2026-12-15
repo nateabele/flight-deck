@@ -185,7 +185,7 @@ final class CoverageSeriesTests: XCTestCase {
         let v = CoverageSeries.verdict(readings: [reading(a: 5, b: 3, shared: 15)], preset: .fullPlan,
                                        convergence: .tooEarly, refineRoundsRemaining: 4, crossCheckAhead: false, failedCrossCheckRound: nil)
         XCTAssertEqual(v.suggestedAction,
-                       "Saturated at Refine 1. Consider removing the remaining 4 Refine rounds (Run ▸ Remove a Round, ⌘-).")
+                       "Saturated at Refine 1. Consider removing the remaining 4 Refine rounds (Run ▸ Remove a Round).")
     }
 
     /// A FEW LEFT reading meets the Feature plan target at Refine 1 too, and the same trim is
@@ -196,7 +196,7 @@ final class CoverageSeriesTests: XCTestCase {
         let v = CoverageSeries.verdict(readings: [r], preset: .featurePlan,
                                        convergence: .tooEarly, refineRoundsRemaining: 2, crossCheckAhead: false, failedCrossCheckRound: nil)
         XCTAssertEqual(v.suggestedAction,
-                       "Coverage target met at Refine 1. Consider removing the remaining 2 Refine rounds (Run ▸ Remove a Round, ⌘-).")
+                       "Coverage target met at Refine 1. Consider removing the remaining 2 Refine rounds (Run ▸ Remove a Round).")
     }
 
     func testSketchIsShownNeverJudged() {

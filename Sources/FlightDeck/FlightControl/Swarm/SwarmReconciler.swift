@@ -233,7 +233,7 @@ final class SwarmReconciler {
             let holders = Self.holders(plan: plan, graph: graph, swarms: swarms, host: service?.host, project: project)
             Self.trackOrphans(&next.orphanSince, project: project, orphans: holders.orphans, at: at)
             for intake in intakes {
-                nextViews[intake.id] = Self.view(intake: intake.id, project: project, plan: plan, holders: holders,
+                nextViews[intake.id] = Self.view(intake: intake.id, project: project, plan: plan, graph: graph, holders: holders,
                                                  service: service, timers: next, at: at)
             }
         }
@@ -264,6 +264,7 @@ final class SwarmReconciler {
             }
         }
         if changed { onChange?() }
+        builtService?.tellOwed()
     }
 
     private func run(_ actions: [ReconcileAction], intakes: [ReleasedIntakeRef], swarms: [ReconcileSwarm],
@@ -315,7 +316,7 @@ final class SwarmReconciler {
     }
 
     /// The intake's swarm as its status reads it (`IntakeDisplayStatus.derive`).
-    private static func view(intake: UUID, project: String, plan: ReconcilePlan, holders: Holders,
+    private static func view(intake: UUID, project: String, plan: ReconcilePlan, graph: GraphSnapshot, holders: Holders,
                              service: SwarmService?, timers: ReconcilerTimers, at: Date) -> IntakeSwarmView {
         let members = plan.members[intake] ?? []
         let live = service?.liveRecord(project: project, intake: intake)
@@ -329,15 +330,16 @@ final class SwarmReconciler {
             pause = .none
         }
         let handingOff = { (task: String) in service?.isHandingOff(project: project, task: task) ?? false }
-        var active = Set<String>(), stalled = Set<String>()
-        let host = service?.host
+        var active = Set<String>(), stalled = Set<String>(), quiet = Set<String>()
         for agent in live?.agents ?? [] where agent.state == .working {
             guard let task = agent.task else { continue }
-            let health = HolderHealth.classify(tabExists: host?.sessionExists(agent.session) ?? true,
-                                               idle: host?.isAgentIdle(agent.session) ?? false,
-                                               working: host?.isAgentWorking(agent.session) ?? false,
-                                               lastActive: host?.lastActiveAt(for: agent.session), now: at)
-            if health == .live { active.insert(task) } else if !handingOff(task) { stalled.insert(task) }
+            switch service?.leaseHealth?(agent.session) ?? .live {
+            case .live: active.insert(task)
+            case .stalled(_, let alerts) where !handingOff(task):
+                stalled.insert(task)
+                if !alerts { quiet.insert(task) }
+            case .stalled: break
+            }
         }
         active.formUnion(holders.claimed.intersection(members))
         // A member another swarm's agent works on (a Run Ready Tasks swarm that claimed it before
@@ -348,7 +350,22 @@ final class SwarmReconciler {
                at.timeIntervalSince(since) >= HonestStateTiming.idleHolderAfter { stalled.insert(task) }
         }
         let starting = Set(members.filter { plan.why[$0] == .starting })
-        return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled,
+        // A ready task on hold waits for a person, whatever else goes on. br must list it too (`stalledOn`):
+        // the graph does not say that a task was deferred to a date.
+        if let live {
+            stalled.formUnion(live.held.intersection(live.stalledOn).intersection(members).filter {
+                ReconcilePlanner.isReady($0, in: graph) && plan.why[$0] == .waiting(TaskReturns.reason)
+            })
+        }
+        // All there is to do is work it cannot claim. One failure may be a race that it lost, so the
+        // person is told only once it has failed again.
+        if let live, live.state == .running, active.isEmpty, starting.isEmpty {
+            for (task, failure) in live.claimFailures where members.contains(task) {
+                stalled.insert(task)
+                if failure.wait <= ClaimFailure.firstWait { quiet.insert(task) }
+            }
+        }
+        return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled, quiet: quiet,
                                runnable: plan.waitingOn[intake] == nil, unstaffedSince: timers.unstaffedSince[intake],
                                waitingSince: timers.waitingSince[intake])
     }

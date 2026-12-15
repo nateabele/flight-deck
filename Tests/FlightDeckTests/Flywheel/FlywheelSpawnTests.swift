@@ -1,54 +1,29 @@
-import IntakeKit
 import XCTest
+@testable import IntakeKit
 @testable import FlightDeck
 
-/// Task 7a: booting an Agent-Mail identity BEFORE the pty forks, and stamping it on the
-/// `Session` `createSession` returns — the wiring `FlywheelCoordinator` (Task 2),
-/// `Session.flywheelIdentity` (Task 5) and `sessionEnvironment(for:flywheel:)` (Task 6) existed
-/// for but nothing yet called. Covers both `createSession` branches: claude's synchronous
-/// delegation to `newSession`, and codex's `prepare`-then-rebuild.
+/// Flight Deck names the agents it starts: a tab in a Flight Control project gets a name before
+/// its pty forks, carried on its `Session`, and starting it runs no other program. Covers both
+/// `createSession` branches: claude's synchronous delegation to `newSession`, and codex's
+/// `prepare`-then-rebuild.
 ///
-/// Driven at the full `createSession` level throughout — the existing `AccountLaunchTests` /
-/// `CodexLaunchFailureTests` harness (a real `SessionStore` with a fake reporter/provider, and
-/// for codex a scripted `CodexTransport` behind `overrideAdapter`) makes that practical without
-/// touching a real `am` or a real `codex` process.
+/// A name is never reused. br records claims by name, so a recycled one would make a dead agent's
+/// in-progress task look live. The reuse tests leave exactly one name free, so they do not depend
+/// on what the random source says.
 @MainActor
 final class FlywheelSpawnTests: XCTestCase {
     // MARK: - Fixtures
 
-    /// Records every `am` invocation and answers with a canned identity, the same shape
-    /// `FlywheelCoordinatorTests`' private fixture uses.
+    /// Records every command the store runs.
     private final class FakeRunner: FlywheelProcessRunner, @unchecked Sendable {
-        var stdout: String
-        var exitCode: Int32
-        private(set) var argv: [[String]] = []
-        init(stdout: String, exitCode: Int32 = 0) { self.stdout = stdout; self.exitCode = exitCode }
-        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-            argv.append([exe] + args)
-            return (stdout, exitCode)
-        }
-    }
-
-    /// Refuses a second `am` while one runs, as the real mailbox lock does.
-    private final class OverlapRefusingRunner: FlywheelProcessRunner, @unchecked Sendable {
         private let lock = NSLock()
-        private var held = false
-        private var refused = 0
-        var overlaps: Int { lock.withLock { refused } }
+        private var recorded: [[String]] = []
+        var argv: [[String]] { lock.withLock { recorded } }
         func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-            let acquired = lock.withLock { () -> Bool in
-                if held { refused += 1; return false }
-                held = true
-                return true
-            }
-            guard acquired else { return ("", 1) }
-            try await Task.sleep(nanoseconds: 20_000_000)
-            lock.withLock { held = false }
-            return (blueFalconJSON, 0)
+            lock.withLock { recorded.append([exe] + args) }
+            return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
         }
     }
-
-    private static let blueFalconJSON = #"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#
 
     /// Answers `thread/start` and accepts everything else, so a codex creation completes
     /// without a process — the same fixture `AccountLaunchTests.ThreadStartingTransport` uses.
@@ -66,6 +41,21 @@ final class FlywheelSpawnTests: XCTestCase {
         }
     }
 
+    /// Awake when a launch starts and asleep from its second look on: a display that slept while
+    /// the launch was under way.
+    private final class DozingDisplay: DisplayInspecting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var looks = 0
+        private var woken = false
+        var isDrawable: Bool { lock.withLock { looks += 1; return woken || looks == 1 } }
+        func wake() { lock.withLock { woken = true } }
+    }
+
+    private struct NoWake: DisplayWaking {
+        func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { false }
+        func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { false }
+    }
+
     private final class SpyReporter: AgentLaunchFailureReporting {
         var reported: [AgentLaunchError] = []
         func report(_ error: AgentLaunchError) { reported.append(error) }
@@ -77,17 +67,24 @@ final class FlywheelSpawnTests: XCTestCase {
         var defaultFontSize: Float { 12 }
     }
 
+    private final class FakePersistence: SessionPersisting {
+        var stored: SessionSnapshot?
+        func load() -> SessionSnapshot? { stored }
+        func save(_ snapshot: SessionSnapshot) { stored = snapshot }
+    }
+
     private var reporter = SpyReporter()
     private var retainedProviders: [StubProvider] = []
     private var roots: [URL] = []
+    private let runner = FakeRunner()
+    /// The one name the reuse tests leave free.
+    private let free = "CopperDuck"
 
     override func tearDownWithError() throws {
         for root in roots { try? FileManager.default.removeItem(at: root) }
     }
 
-    /// A project directory that really exists, standardized the same way `PreferencesStore.key`
-    /// and `bootFlywheelIdentityIfNeeded` both do — `launchAccount`'s account-home check is not
-    /// under test here, but a tempdir keeps every fixture below honest about paths regardless.
+    /// A project directory that really exists.
     private func project() -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -96,14 +93,19 @@ final class FlywheelSpawnTests: XCTestCase {
         return root
     }
 
-    private func makeStore(
-        preferences: PreferencesStore, coordinator: FlywheelCoordinator
-    ) -> SessionStore {
+    private func flightControlOn(_ urls: URL...) -> PreferencesStore {
+        let preferences = PreferencesStore(persistence: nil)
+        for url in urls { preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true)) }
+        return preferences
+    }
+
+    private func makeStore(_ preferences: PreferencesStore, persistence: SessionPersisting? = nil,
+                           reads: FlywheelProcessRunner? = nil) -> SessionStore {
         let provider = StubProvider()
         retainedProviders.append(provider)
         let store = SessionStore(
-            provider: provider, persistence: nil, preferences: preferences,
-            flywheelCoordinator: coordinator
+            provider: provider, persistence: persistence, preferences: preferences,
+            flywheelSetup: FlywheelSetup(runner: runner), flywheelObserveReads: FlywheelReadCommands(runner: reads ?? runner)
         )
         store.launchFailureReporter = reporter
         store.transcriptsRootOverride = project()
@@ -111,88 +113,220 @@ final class FlywheelSpawnTests: XCTestCase {
         return store
     }
 
-    // MARK: - `createSession`, claude branch
-
-    func testClaudeSessionInAFlywheelProjectIsStampedWithTheBootedIdentity() async throws {
-        let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-
-        let result = await store.createSession(agent: .claude, in: url.path)
-
-        guard case .success(let id) = result else { return XCTFail("expected a tab") }
-        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
-        XCTAssertEqual(tab.flywheelIdentity?.agentName, "BlueFalcon")
-        XCTAssertEqual(
-            preferences.sessionEnvironment(for: nil, flywheel: tab.flywheelIdentity, inherited: [:])["AGENT_NAME"],
-            "BlueFalcon"
-        )
-        XCTAssertEqual(fake.argv.count, 1, "exactly one `am` boot, before the pty forks")
+    private func open(_ store: SessionStore, in url: URL, agent: AgentID = .claude) async throws -> Session {
+        let id = try await store.createSession(agent: agent, in: url.path, selecting: false).get()
+        return try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
     }
 
-    func testClaudeSessionInANonFlywheelProjectStampsNothingAndNeverCallsAm() async throws {
+    /// Every name Flight Deck can make but `free`, split: `some` for the test to file where it is
+    /// testing, and the rest already filed as assignees in the project's task graph.
+    private func takeEveryNameButFree(_ some: Int, in url: URL, _ store: SessionStore) async throws -> [String] {
+        let names = AgentNames.pairs.filter { $0 != free }.shuffled()
+        var graph = GraphSnapshot()
+        for (n, name) in names.dropFirst(some).enumerated() {
+            graph.beads["t\(n)"] = BeadSnapshot(id: "t\(n)", title: "T", status: "in_progress", assignee: name)
+        }
+        let read = graph
+        let watcher = ReleasedTaskWatcher(project: url, ids: ["t0"], clock: nil, read: { read })
+        await watcher.drain()
+        XCTAssertNotNil(watcher.graph, "the fixture's graph must have been read")
+        // A released intake owning the same ids, so a clock beat keeps this watcher.
+        var intake = Intake(projectPath: url.path, intent: "x")
+        intake.state = .released
+        intake.release = ReleaseRecord(releasedAt: SwarmFixtures.at, appliedSteps: 1, idMap: ["n0": "t0"])
+        try IntakeStore(root: store.resolvedIntakesRoot).save(intake)
+        roots.append(store.resolvedIntakesRoot)
+        store.intakeService.executionWatches[IntakeService.projectKey(url.path)] = ExecutionWatch(watcher: watcher, ids: ["t0"])
+        XCTAssertNotNil(store.intakeService.projectGraph(url.path))
+        return Array(names.prefix(some))
+    }
+
+    private func assertTwoWords(_ name: String?, line: UInt = #line) throws {
+        let name = try XCTUnwrap(name, line: line)
+        XCTAssertNotNil(name.range(of: "^[A-Z][a-z]+[A-Z][a-z]+$", options: .regularExpression), name, line: line)
+    }
+
+    // MARK: - Naming a new tab
+
+    func testANewTabIsNamedWithoutRunningAnything() async throws {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)   // no flywheelEnabled anywhere
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        let preferences = flightControlOn(url)
+        let store = makeStore(preferences)
 
-        let result = await store.createSession(agent: .claude, in: url.path)
+        let tab = try await open(store, in: url)
 
-        guard case .success(let id) = result else { return XCTFail("expected a tab") }
-        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
+        XCTAssertEqual(runner.argv, [], "starting a tab runs no other program")
+        let identity = try XCTUnwrap(tab.flywheelIdentity)
+        XCTAssertNotEqual(identity.agentName, "BlueFalcon", "the name is Flight Deck's, not a command's answer")
+        try assertTwoWords(identity.agentName)
+        XCTAssertEqual(identity.project, url.standardizedFileURL.path)
+        XCTAssertEqual(preferences.sessionEnvironment(for: nil, flywheel: identity, inherited: [:])["AGENT_NAME"],
+                       identity.agentName)
+    }
+
+    func testATabWithFlightControlOffHasNoName() async throws {
+        let url = project()
+        let tab = try await open(makeStore(PreferencesStore(persistence: nil)), in: url)
         XCTAssertNil(tab.flywheelIdentity)
-        XCTAssertTrue(fake.argv.isEmpty, "a non-flywheel project must never shell out to `am`")
+        XCTAssertEqual(runner.argv, [])
     }
 
-    func testABootFailureRefusesTheTabAndLeavesNoOrphanedSession() async {
+    func testACodexTabIsNamedToo() async throws {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: "", exitCode: 1)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        let preferences = flightControlOn(url)
+        let store = makeStore(preferences)
+        // Keyed by the account `createSession` resolves, which is preferences' seeded built-in
+        // codex account rather than nil once a real `PreferencesStore` is in play. Under nil the
+        // override is never found and `createSession` starts a real `codex app-server`.
+        store.overrideAdapter(
+            CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
+            for: .codex, account: preferences.account(for: .codex, project: url.path)?.id
+        )
 
-        let result = await store.createSession(agent: .claude, in: url.path)
+        let tab = try await open(store, in: url, agent: .codex)
 
-        guard case .failure = result else { return XCTFail("expected a failure") }
-        XCTAssertTrue(store.repos.flatMap(\.sessions).isEmpty,
-                      "a boot failure must leave no tab behind, exactly like any other launch refusal")
-        XCTAssertEqual(reporter.reported.count, 1, "the refusal must reach the user")
+        XCTAssertEqual(runner.argv, [])
+        try assertTwoWords(tab.flywheelIdentity?.agentName)
     }
 
-    /// The swarm's real shape: several launches at once in one project, against an `am` that
-    /// refuses to overlap. All of them must get a tab.
-    func testABurstOfClaudeSessionsAllBootBecauseBootsTakeTurns() async {
+    /// The swarm's real shape: launches started together in one project.
+    func testTwoTabsStartedTogetherGetDifferentNames() async throws {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let runner = OverlapRefusingRunner()
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: runner))
+        let store = makeStore(flightControlOn(url))
 
         async let first = store.createSession(agent: .claude, in: url.path, selecting: false)
         async let second = store.createSession(agent: .claude, in: url.path, selecting: false)
-        async let third = store.createSession(agent: .claude, in: url.path, selecting: false)
-        let results = await [first, second, third]
+        _ = try await [first.get(), second.get()]
 
-        for result in results {
-            guard case .success = result else { return XCTFail("every launch should boot: \(result)") }
-        }
-        XCTAssertEqual(runner.overlaps, 0)
+        let names = store.repos.flatMap(\.sessions).compactMap(\.flywheelIdentity?.agentName)
+        XCTAssertEqual(names.count, 2)
+        XCTAssertEqual(Set(names).count, 2, "\(names)")
     }
 
-    /// The phone's and the CLI's plain `+` in an Agent Mail project. It used to return
+    // MARK: - A name is never reused
+
+    func testAnAssigneesNameIsNeverReused() async throws {
+        let url = project()
+        let store = makeStore(flightControlOn(url))
+        _ = try await takeEveryNameButFree(0, in: url, store)
+
+        let tab = try await open(store, in: url)
+
+        XCTAssertEqual(tab.flywheelIdentity?.agentName, free)
+    }
+
+    /// A name is taken from the moment it is given out, before any tab carries it: that is what
+    /// keeps two launches under way at once apart.
+    func testANameGivenOutIsNeverGivenOutAgain() async throws {
+        let url = project()
+        let store = makeStore(flightControlOn(url))
+        _ = try await takeEveryNameButFree(0, in: url, store)
+
+        XCTAssertEqual(store.flywheelIdentity(forNewTabIn: url.path)?.agentName, free)
+        let second = try XCTUnwrap(store.flywheelIdentity(forNewTabIn: url.path)?.agentName)
+
+        XCTAssertTrue(second.last?.isNumber == true, "every pair is taken now, so \(second) needs a number")
+        XCTAssertTrue(store.repos.isEmpty, "no tab carries either name")
+    }
+
+    /// A stopped swarm's agents keep their claims, so its names are as taken as a running one's.
+    func testANameASwarmRecordHoldsIsNeverReused() async throws {
+        let url = project()
+        let store = makeStore(flightControlOn(url))
+        let names = try await takeEveryNameButFree(200, in: url, store)
+        let rig = SwarmRig()
+        rig.store.save([SwarmRecord(id: UUID(), project: url.path, cap: 2, poolCaps: [:], filter: .allReady,
+                                    state: .stopped, agents: names.map {
+                                        SwarmAgentRecord(session: UUID(), agentName: $0, block: SwarmFixtures.block(),
+                                                         lease: nil, task: nil, state: .done, stateSince: SwarmFixtures.at)
+                                    }, createdAt: SwarmFixtures.at)])
+        store.useSwarmService(SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil,
+                                           host: store, registry: store.routingCapabilities, clock: nil))
+        XCTAssertEqual(store.swarmServiceIfBuilt?.allRecords.first?.agents.count, 200)
+
+        let tab = try await open(store, in: url)
+
+        XCTAssertEqual(tab.flywheelIdentity?.agentName, free)
+    }
+
+    /// A project with no released intake has no graph, but Observe, where it is watching, reads
+    /// who holds the in-progress tasks.
+    func testAnObservedTasksAssigneeIsNeverReused() async throws {
+        let url = project()
+        let reads = MultiRunner()
+        let store = makeStore(flightControlOn(url), reads: reads)
+        let names = try await takeEveryNameButFree(200, in: url, store)
+        let issues = names.enumerated().map {
+            #"{"id":"o\#($0.offset)","title":"T","status":"in_progress","assignee":"\#($0.element)"}"#
+        }
+        reads.responses["br list --status"] = (#"{"issues":[\#(issues.joined(separator: ","))]}"#, 0)
+        store.observeService.enable(project: url.path, watchPaths: [])
+        for _ in 0..<2_000 where store.observeService.projection(forProject: url.path) == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(store.observeService.projection(forProject: url.path)?.beadsByID.count, 200)
+
+        let tab = try await open(store, in: url)
+
+        XCTAssertEqual(tab.flywheelIdentity?.agentName, free)
+    }
+
+    /// Open tabs, tabs closed this run and a closed project's tabs, all of them opened last run.
+    /// Closing a project files one history entry that the recently-closed list leaves out.
+    func testARestoredTabsNameIsNeverReusedWhetherOpenOrClosed() async throws {
+        let closing = project(), url = project()
+        let persistence = FakePersistence()
+        let store = makeStore(flightControlOn(closing, url), persistence: persistence)
+        let names = try await takeEveryNameButFree(30, in: url, store)
+        persistence.stored = SessionSnapshot(sessions: names.enumerated().map { n, name in
+            SessionSnapshot.Entry(id: UUID(), title: "t", workingDirectory: (n < 10 ? closing : url).path,
+                                  flywheelAgentName: name)
+        })
+        XCTAssertTrue(store.restore())
+        XCTAssertEqual(store.repos.flatMap(\.sessions).count, 30)
+        for name in names[10..<20] {
+            store.closeSession(try XCTUnwrap(store.session(project: url.standardizedFileURL.path, agentName: name)).id)
+        }
+        store.closeProject(try XCTUnwrap(store.repos.first { $0.url.standardizedFileURL == closing.standardizedFileURL }).id)
+        XCTAssertEqual(store.repos.flatMap(\.sessions).count, 10)
+
+        let tab = try await open(store, in: url)
+
+        XCTAssertEqual(tab.flywheelIdentity?.agentName, free)
+    }
+
+    // MARK: - A saved name survives
+
+    /// Saved names are whatever an earlier version chose, not only what Flight Deck would make.
+    func testARestoredTabKeepsItsName() throws {
+        let url = project()
+        let saved = ["BlueFalcon", "copper-duck_2.x", "Zebra"]
+        let persistence = FakePersistence()
+        persistence.stored = SessionSnapshot(sessions: saved.map {
+            SessionSnapshot.Entry(id: UUID(), title: "t", workingDirectory: url.path, flywheelAgentName: $0)
+        })
+        let store = makeStore(flightControlOn(url), persistence: persistence)
+
+        XCTAssertTrue(store.restore())
+
+        let tabs = store.repos.flatMap(\.sessions)
+        XCTAssertEqual(tabs.map { $0.flywheelIdentity?.agentName }, saved)
+        XCTAssertEqual(tabs.map { $0.flywheelIdentity?.environment["AGENT_NAME"] }, saved)
+        // Anything that writes the snapshot writes the same names back.
+        store.setCollapsed(true, forProjectAt: try XCTUnwrap(store.repos.first).id)
+        XCTAssertEqual(persistence.stored?.sessions.map(\.flywheelAgentName), saved)
+        XCTAssertEqual(runner.argv, [], "a restored tab registers its name nowhere")
+    }
+
+    // MARK: - The launch around it
+
+    /// The phone's and the CLI's plain `+` in a Flight Control project. It used to return
     /// `newClaudeTab`'s placeholder, which FleetService reported as `launch_failed` while the
     /// real launch went on and opened a tab anyway.
     func testAPlainNewTabInAFlywheelProjectWaitsForItsLaunchAndNamesTheTab() async throws {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-        guard case .success = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
-            return XCTFail("the fixture's first tab should launch")
-        }
+        let store = makeStore(flightControlOn(url))
+        _ = try await open(store, in: url)
         let projectID = try XCTUnwrap(store.repos.first?.id)
 
         let result = await store.newSession(inProject: projectID)
@@ -200,166 +334,77 @@ final class FlywheelSpawnTests: XCTestCase {
         guard case .success(let id) = result else { return XCTFail("expected a tab, got \(String(describing: result))") }
         XCTAssertTrue(store.sessionExists(id), "the id returned must be a real tab, not a placeholder")
         XCTAssertEqual(store.repos.first?.sessions.count, 2)
+        XCTAssertNotNil(store.repos.first?.sessions.first { $0.id == id }?.flywheelIdentity)
     }
 
     /// The other half of the same fix: a real failure carries its reason back to the caller.
-    func testAPlainNewTabWhoseBootFailsReturnsTheReason() async throws {
+    func testAPlainNewTabThatFailsReturnsTheReason() async throws {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-        guard case .success = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
-            return XCTFail("the fixture's first tab should launch")
-        }
+        let store = makeStore(flightControlOn(url))
+        _ = try await open(store, in: url)
         let projectID = try XCTUnwrap(store.repos.first?.id)
-        fake.stdout = ""
-        fake.exitCode = 1
+        store.display = DozingDisplay()
+        store.displayWaker = NoWake()
 
         let result = await store.newSession(inProject: projectID)
 
         guard case .failure(let refusal) = result else { return XCTFail("expected a refusal, got \(String(describing: result))") }
-        let reason = try XCTUnwrap(refusal.error?.errorDescription)
-        XCTAssertTrue(reason.contains("Agent Mail start-session failed"), reason)
+        guard case .terminalUnavailable? = refusal.error else { return XCTFail("\(String(describing: refusal.error))") }
         XCTAssertEqual(store.repos.first?.sessions.count, 1, "a failed launch opens no tab")
     }
 
-    /// A display that sleeps during the boot opens no tab. That used to come back as `.success`
+    /// A display that sleeps during the launch opens no tab. That used to come back as `.success`
     /// with the id of a draft that was never filed, so the caller had no reason to give.
-    func testADisplayThatSleepsDuringTheBootIsAFailureNotASuccess() async {
-        final class SleepingDisplay: DisplayInspecting, @unchecked Sendable {
-            private let lock = NSLock()
-            private var awake = true
-            var isDrawable: Bool { lock.withLock { awake } }
-            func sleep() { lock.withLock { awake = false } }
-        }
-        struct NoWake: DisplayWaking {
-            func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { false }
-            func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { false }
-        }
-        final class SleepOnBoot: FlywheelProcessRunner, @unchecked Sendable {
-            let display: SleepingDisplay
-            init(_ display: SleepingDisplay) { self.display = display }
-            func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-                display.sleep()
-                return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
-            }
-        }
+    func testADisplayThatSleepsDuringTheLaunchIsAFailureNotASuccess() async {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let display = SleepingDisplay()
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: SleepOnBoot(display)))
-        store.display = display
+        let store = makeStore(flightControlOn(url))
+        store.display = DozingDisplay()
         store.displayWaker = NoWake()
 
         guard case .failure(.terminalUnavailable) = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
             return XCTFail("no tab was opened, so this must not be a success")
         }
-        XCTAssertTrue(store.repos.isEmpty || store.repos.allSatisfy { $0.sessions.isEmpty })
+        XCTAssertTrue(store.repos.allSatisfy { $0.sessions.isEmpty })
     }
 
-    /// The 2026-11-08 refusal: the display slept during the boot, the wake worked, and the launch
-    /// was refused anyway because it blocked the main actor while it waited.
-    func testADisplayThatSleepsDuringTheBootIsWokenWithoutBlockingAndTheTabOpens() async {
-        final class SleepingDisplay: DisplayInspecting, @unchecked Sendable {
-            private let lock = NSLock()
-            private var awake = true
-            var isDrawable: Bool { lock.withLock { awake } }
-            func set(_ value: Bool) { lock.withLock { awake = value } }
-        }
+    /// The 2026-11-08 refusal: the display slept during the launch, the wake worked, and the
+    /// launch was refused anyway because it blocked the main actor while it waited.
+    func testADisplayThatSleepsDuringTheLaunchIsWokenWithoutBlockingAndTheTabOpens() async throws {
         final class AsyncOnlyWaker: DisplayWaking, @unchecked Sendable {
-            let display: SleepingDisplay
-            init(_ display: SleepingDisplay) { self.display = display }
+            let display: DozingDisplay
+            init(_ display: DozingDisplay) { self.display = display }
             func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool {
                 XCTFail("a launch must use the async wake")
                 return false
             }
             func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool {
-                display.set(true)
+                display.wake()
                 return true
             }
         }
-        final class SleepOnBoot: FlywheelProcessRunner, @unchecked Sendable {
-            let display: SleepingDisplay
-            init(_ display: SleepingDisplay) { self.display = display }
-            func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-                display.set(false)
-                return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
-            }
-        }
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let display = SleepingDisplay()
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: SleepOnBoot(display)))
+        let store = makeStore(flightControlOn(url))
+        let display = DozingDisplay()
         store.display = display
         store.displayWaker = AsyncOnlyWaker(display)
 
-        guard case .success(let id) = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
-            return XCTFail("a display that wakes must not refuse the launch")
-        }
-        XCTAssertTrue(store.sessionExists(id))
+        let tab = try await open(store, in: url)
+
+        XCTAssertTrue(store.sessionExists(tab.id))
     }
 
-    /// The swarm banner and the alert both read this. It named Codex for every agent.
-    func testAClaudeBootFailureIsNotLabelledCodex() async {
-        let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: "", exitCode: 1)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-
-        guard case .failure(let error) = await store.createSession(agent: .claude, in: url.path) else {
-            return XCTFail("expected a failure")
-        }
-        let text = error.errorDescription ?? ""
-        XCTAssertTrue(text.hasPrefix("Could not start the Claude session:"), text)
-        XCTAssertFalse(text.contains("Codex"), text)
-    }
-
-    // MARK: - `createSession`, codex branch
-
-    func testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity() async throws {
-        let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-        // Keyed by the account `createSession` resolves, which is preferences' seeded built-in
-        // codex account rather than nil once a real `PreferencesStore` is in play (see
-        // `testACodexBootFailureRefusesTheTabAndTearsDownTheAppServer`). Under nil the override
-        // is never found and `createSession` starts a real `codex app-server`.
-        let accountID = preferences.account(for: .codex, project: url.path)?.id
-        store.overrideAdapter(
-            CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
-            for: .codex, account: accountID
-        )
-
-        let result = await store.createSession(agent: .codex, in: url.path)
-
-        guard case .success(let id) = result else { return XCTFail("expected a tab") }
-        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
-        XCTAssertEqual(tab.flywheelIdentity?.agentName, "BlueFalcon")
-        // `[exe, "macros", "start-session", "--project", <path>, "--program", <program>, ...]`
-        // — the same argv shape `FlywheelCoordinatorTests` pins.
-        XCTAssertEqual(fake.argv.first?[safeFlywheelIndex: 6], "codex-cli",
-                       "codex boots under its own `--program`, not claude's")
-    }
+    // MARK: - The worker mark
 
     /// The mark guided mode tells a worker by (`Session.isSwarmWorker`), through the real spawner
     /// and both creation branches. Only the spawner's tabs get it: a person's tab in the same
-    /// Agent Mail project has an identity too, and must stay gated.
+    /// Flight Control project has a name too, and must stay gated.
     func testOnlyATabTheSwarmOpensIsMarkedAsAWorker() async throws {
         let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let store = makeStore(preferences: preferences,
-                              coordinator: FlywheelCoordinator(runner: FakeRunner(stdout: Self.blueFalconJSON)))
-        let accountID = preferences.account(for: .codex, project: url.path)?.id
+        let preferences = flightControlOn(url)
+        let store = makeStore(preferences)
         store.overrideAdapter(
             CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
-            for: .codex, account: accountID
+            for: .codex, account: preferences.account(for: .codex, project: url.path)?.id
         )
         let spawner = StoreSwarmSpawner.live(store: store)
 
@@ -369,91 +414,9 @@ final class FlywheelSpawnTests: XCTestCase {
             let ref = try await spawner.createAgent(task: TaskRef(id: "fx-a", project: url), block: block, lease: nil).get()
             XCTAssertEqual(store.session(for: ref.id)?.isSwarmWorker, true, "\(agent)")
 
-            let byHand = try await store.createSession(agent: agent, in: url.path).get()
-            XCTAssertEqual(store.session(for: byHand)?.isSwarmWorker, false, "\(agent)")
+            let byHand = try await open(store, in: url, agent: agent)
+            XCTAssertNotNil(byHand.flywheelIdentity, "\(agent)")
+            XCTAssertFalse(byHand.isSwarmWorker, "\(agent)")
         }
     }
-
-    /// The codex-branch counterpart of `testABootFailureRefusesTheTabAndLeavesNoOrphanedSession`.
-    /// `prepare` succeeds (codex genuinely named a thread) and ONLY THEN does the boot fail —
-    /// the ordering `createSession`'s codex branch uses — so this also pins that a thread
-    /// negotiated just before a refused creation does not leave `codexCreationsInFlight` or the
-    /// app-server dangling. The stack is built explicitly first (`adapter(for:account:)`,
-    /// same trick `CodexLaunchFailureTests.testTheDeferredTeardownRunsOnceTheCreationFinishes`
-    /// uses) so `hasCodexStackForTesting` going true→false is actually informative rather than
-    /// trivially false because nothing was ever built.
-    func testACodexBootFailureRefusesTheTabAndTearsDownTheAppServer() async {
-        let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: "", exitCode: 1)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-        // `createSession` keys its stack/adapter/teardown off `instance(for: draft).account`,
-        // which `resolvedAccountID` resolves to preferences' seeded built-in codex account —
-        // NOT nil — the moment a real `PreferencesStore` (rather than no preferences at all)
-        // is in play. Building the fixture under that same id, rather than nil, is what makes
-        // `hasCodexStackForTesting` going true→false actually pin the real teardown instead of
-        // leaving an unrelated nil-keyed stack stranded while `createSession` tears down a
-        // different one.
-        let accountID = preferences.account(for: .codex, project: url.path)?.id
-        _ = store.adapter(for: .codex, account: accountID)
-        XCTAssertTrue(store.hasCodexStackForTesting, "the fixture must actually build a stack to tear down")
-        store.overrideAdapter(
-            CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
-            for: .codex, account: accountID
-        )
-
-        let result = await store.createSession(agent: .codex, in: url.path)
-
-        guard case .failure = result else { return XCTFail("expected a failure") }
-        XCTAssertTrue(store.repos.flatMap(\.sessions).isEmpty,
-                      "a boot failure after a successful `prepare` must still leave no tab behind")
-        XCTAssertFalse(store.hasCodexStackForTesting,
-                       "a failed creation must not leave the app-server running with no codex tab — "
-                       + "codexCreationsInFlight must have unwound to 0 for `stopCodexIfUnused` to fire")
-        XCTAssertEqual(reporter.reported.count, 1, "the refusal must reach the user")
-    }
-
-    // MARK: - `bootFlywheelIdentityIfNeeded` directly
-
-    func testBootFlywheelIdentityIfNeededReturnsNilAndCallsAmZeroTimesWhenTheFlagIsOff() async throws {
-        let preferences = PreferencesStore(persistence: nil)
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-
-        let identity = try await store.bootFlywheelIdentityIfNeeded(agent: .claude, project: "/p")
-
-        XCTAssertNil(identity)
-        XCTAssertTrue(fake.argv.isEmpty)
-    }
-
-    func testBootFlywheelIdentityIfNeededReturnsTheBootedIdentityWhenTheFlagIsOn() async throws {
-        let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-
-        let identity = try await store.bootFlywheelIdentityIfNeeded(agent: .claude, project: url.path)
-
-        XCTAssertEqual(identity?.agentName, "BlueFalcon")
-    }
-
-    func testBootFlywheelIdentityIfNeededThrowsOnABootError() async throws {
-        let url = project()
-        let preferences = PreferencesStore(persistence: nil)
-        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: "", exitCode: 1)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
-
-        await XCTAssertThrowsErrorAsync(
-            try await store.bootFlywheelIdentityIfNeeded(agent: .claude, project: url.path)
-        )
-    }
-}
-
-private extension Array where Element == String {
-    /// Bounds-safe indexing for the argv-shape assertion above, so a mismatched argv fails the
-    /// assertion rather than crashing the test run.
-    subscript(safeFlywheelIndex index: Int) -> String? { indices.contains(index) ? self[index] : nil }
 }

@@ -137,7 +137,7 @@ final class GuideAgentDeliveryTests: XCTestCase {
     func testASwarmWorkersOpenCodeSessionIsToldItIsAWorker() async throws {
         let store = makeStore()
         useScriptedServer(store)
-        _ = try await store.createSession(agent: .opencode, in: project("guided"), openedBySwarm: true).get()
+        _ = try await store.createSession(agent: .opencode, in: project("guided"), swarmAgent: true).get()
         XCTAssertTrue(try XCTUnwrap(injected().first).contains("FD_GUIDE_ROLE=worker"))
     }
 

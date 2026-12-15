@@ -736,7 +736,7 @@ struct NotesRail: View {
             if let model = controller.threadPanel { ThreadsHeaderButton(model: model) }
             Button { controller.annotate() } label: { Image(systemName: "plus") }
                 .buttonStyle(.borderless)
-                .help("Add a note about the whole plan (⌥⌘A)")
+                .help("Add a note about the whole plan")
                 .accessibilityLabel("Add Note")
         }
         .font(.callout)
@@ -1120,9 +1120,9 @@ private struct NoteDraftCard: View {
                 .accessibilityIdentifier("note-draft-kind")
                 Spacer(minLength: 0)
                 Button("Cancel") { controller.cancelDraft() }
-                    .keyboardShortcut(.cancelAction)
+                    .screenShortcut("Cancel Note", .cancelAction)
                 Button("Add Note") { controller.commitDraft() }
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .screenShortcut("Add Note", KeyboardShortcut(.return, modifiers: .command))
                     .buttonStyle(.borderedProminent)
                     .disabled(!NotesRailModel.draftCommits(kind: kind, text: text))
                     .accessibilityIdentifier("note-draft-add")

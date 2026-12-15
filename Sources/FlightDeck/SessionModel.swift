@@ -45,7 +45,7 @@ struct Session: Identifiable, Equatable {
     /// follows the live cwd. Codex hands back a full path that does not move when the cwd
     /// changes, so there is nothing to derive and nothing to retarget.
     var transcriptPath: String?
-    /// The flywheel Agent-Mail identity this tab was booted with, or nil for a non-flywheel
+    /// The agent name this tab runs under in a Flight Control project, or nil for a non-flywheel
     /// session. In-memory; persisted via `SessionSnapshot.Entry.flywheelAgentName` (name only —
     /// `project` re-derives from `workingDirectory` on restore).
     var flywheelIdentity: FlywheelIdentity?
@@ -58,26 +58,27 @@ struct Session: Identifiable, Equatable {
     /// relaunch of the tab — a reopen, an app restart, a resume after its agent exited — starts
     /// it on the same model. Persisted via `SessionSnapshot.Entry.launchOverrides`.
     var launchOverrides: LaunchOverrides?
-    /// The Flight Control intake this tab works for: set once it is seen as an agent of that
-    /// intake's swarm (`SessionStore.stampSessionIntakes`), and kept after the agent is done or the
-    /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
-    /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
-    var intake: UUID?
-    /// Whether the swarm opened this tab (`StoreSwarmSpawner`), set at birth and never changed.
-    /// Persisted via `SessionSnapshot.Entry.openedBySwarm`. Read `isSwarmWorker`, not this.
+    /// Whether a swarm opened this tab (`StoreSwarmSpawner`), set at birth and never changed. Its shell
+    /// then has `FLIGHT_DECK_SWARM=1`, which is what makes the commit check wait for Flight Deck.
+    /// Persisted via `SessionSnapshot.Entry.swarmAgent`. Guided mode reads `isSwarmWorker`, not this.
     ///
     /// On the tab, and not looked up in the swarm's records (`SwarmService.agentRecord`), because
     /// the records cannot answer when it matters: an agent is recorded only after its tab has
     /// launched, a restored tab is relaunched before the records are loaded, and a stopped swarm's
     /// record is dropped when a new one replaces it, while its tabs stay open.
-    var openedBySwarm = false
+    var swarmAgent = false
+    /// The Flight Control intake this tab works for: set once it is seen as an agent of that
+    /// intake's swarm (`SessionStore.stampSessionIntakes`), and kept after the agent is done or the
+    /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
+    /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
+    var intake: UUID?
     /// Whether a swarm's agent works in this tab, so no person is there to answer it. The one test
     /// for guided mode: the tab's `FD_GUIDE_ROLE` and the app's own gate must agree on it.
     ///
     /// The intake stamp covers an intake's swarm worker launched by a build from before the mark:
     /// nothing else is ever stamped (`SessionStore.stampSessionIntakes`). A swarm with no intake
     /// stamps nothing, so its workers from such a build read as a person's tabs.
-    var isSwarmWorker: Bool { openedBySwarm || intake != nil }
+    var isSwarmWorker: Bool { swarmAgent || intake != nil }
 
     init(
         id: UUID = UUID(),

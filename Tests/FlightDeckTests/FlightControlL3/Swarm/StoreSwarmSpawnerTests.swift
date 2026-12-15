@@ -4,9 +4,8 @@ import IntakeKit
 
 /// The real `SwarmSpawner`. Its contract is narrow and each clause has bitten a creation path
 /// before: the harness must name a real agent, a "successful" creation must have actually filed
-/// a tab (claude's `newSession` returns an unfiled draft on refusal), the tab must have booted
-/// an Agent Mail identity (the claim needs its name), and the claim sits between creation and
-/// the prompt.
+/// a tab (claude's `newSession` returns an unfiled draft on refusal), the tab must have an agent
+/// name (the claim is made under it), and the claim sits between creation and the prompt.
 @MainActor
 final class StoreSwarmSpawnerTests: XCTestCase {
     private let at = Date(timeIntervalSince1970: 1_790_000_000)
@@ -56,8 +55,8 @@ final class StoreSwarmSpawnerTests: XCTestCase {
         XCTAssertEqual(r, .failure(.unsupportedAgent(.gemini)))
     }
 
-    /// A swarm tab is named after its Agent Mail identity, the `AGENT_NAME` it runs `am` under.
-    func testASpawnedTabIsNamedAfterItsAgentMailIdentity() async throws {
+    /// A swarm tab's title is its agent name, the `AGENT_NAME` it runs under.
+    func testASpawnedTabIsTitledWithItsAgentName() async throws {
         let id = UUID(); var renames: [(UUID, String)] = []
         _ = try await spawner(created: .success(id), name: "CopperDuck", renamed: { renames.append(($0, $1)) })
             .createAgent(task: task, block: block(), lease: nil).get()
@@ -65,7 +64,7 @@ final class StoreSwarmSpawnerTests: XCTestCase {
         XCTAssertEqual(renames.map(\.1), ["CopperDuck"])
     }
 
-    func testATabWithNoIdentityIsNotRenamed() async {
+    func testATabWithNoAgentNameIsNotRenamed() async {
         var renames = 0
         _ = await spawner(created: .success(UUID()), name: nil, renamed: { _, _ in renames += 1 })
             .createAgent(task: task, block: block(), lease: nil)
@@ -77,9 +76,9 @@ final class StoreSwarmSpawnerTests: XCTestCase {
         XCTAssertEqual(r, .failure(.launchFailed("the tab was refused")))
     }
 
-    func testATabWithNoAgentMailIdentityIsALaunchFailure() async {
+    func testATabWithNoAgentNameIsALaunchFailure() async {
         let r = await spawner(created: .success(UUID()), name: nil).createAgent(task: task, block: block(), lease: nil)
-        XCTAssertEqual(r, .failure(.launchFailed("no Agent Mail identity — is Flight Control on for this project?")))
+        XCTAssertEqual(r, .failure(.launchFailed("the tab has no agent name. Is Flight Control on for this project?")))
     }
 
     func testCreateFailureCarriesTheLaunchError() async {
@@ -119,9 +118,8 @@ final class StoreSwarmSpawnerTests: XCTestCase {
         XCTAssertEqual(discarded, [id])
     }
 
-    /// The tab opened but booted no Agent Mail identity: still a tab the spawn opened and will
-    /// never prompt.
-    func testATabWithNoIdentityIsClosedBySpawn() async {
+    /// The tab opened but has no agent name: still a tab the spawn opened and will never prompt.
+    func testATabWithNoAgentNameIsClosedBySpawn() async {
         let id = UUID(); var discarded: [UUID] = []
         let s = spawner(created: .success(id), name: nil, discarded: { discarded.append($0) })
         s.claim = { _, _ in .claimed }
@@ -158,10 +156,13 @@ final class StoreSwarmSpawnerTests: XCTestCase {
                                   delivery: PromptDelivery(submit: { _, _, _ in .sent }, pending: { _, _ in false },
                                                            withdraw: { _, _ in }, sleep: { _ in }, now: Date.init, timeout: 1))
         let ok = await s.resetContext(id)
-        XCTAssertTrue(ok)
+        XCTAssertEqual(ok, .done)
         XCTAssertEqual(fake.resetCalls, [id])
         fake.resetResult = .success(.unsupported(reason: "no"))
         let unsupported = await s.resetContext(id)
-        XCTAssertFalse(unsupported)
+        XCTAssertEqual(unsupported, .unsupported)
+        fake.resetResult = .failure(ContextResetError.refused("not_running"))
+        let refused = await s.resetContext(id)
+        XCTAssertEqual(refused, .failed)
     }
 }

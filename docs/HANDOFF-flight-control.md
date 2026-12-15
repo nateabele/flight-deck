@@ -330,7 +330,7 @@ The data lives in `~/Library/Application Support/Flight Deck/intakes/<uuid>/`. A
   5. `BeadWriter` (`Sources/FlightDeck/Intake/BeadWriter.swift`) runs the `br` CLI with `--actor flightdeck-intake:<id>` and stops at the first failure.
      With an export, a task with `visualRefs` gets a "Fidelity references" section in its
      description, written by code (V-R3), naming `docs/plans/<slug>/visuals/<id>/` and its states.
-  6. `DeliveryPlanner` and `IntakeDelivery` tell the holders of in-progress tasks: `am mail send`, prompt injection into a live session, or reclaim. A delivery failure is only a warning.
+  6. `DeliveryPlanner` and `IntakeDelivery` tell the holders of in-progress tasks: a notice, a prompt typed into the holder's tab, or a comment on the task; an invalidating edit also takes the task back. They run only `br` (ARCHITECTURE.md, "The delivery ladder"). A delivery failure is only a warning.
   7. `ReleaseRecord` is saved into the intake.
 - **Checkpoints record block states.** IntakeRunner writes `checkpoints/<n>/visuals.json`
   (`CheckpointBlockStates`) from `visuals/` whenever it lands a checkpoint, so an old plan shows
@@ -495,7 +495,7 @@ the heatmap.
 | Piece | Files | What it shows |
 |---|---|---|
 | Control bar | `Planning/ControlBar.swift`, `LCDModel.swift`, `TransportRules.swift` | Transport (Back · Pause \| Step · Next major · To review \| Stop), the LCD (round, elapsed, agents done, so far, billed, convergence, coverage, stops at), Extend, Annotate. `TransportRules` is shared with the phone. |
-| Run menu | `Planning/RunMenu.swift` | AppKit menu: Step ⌘', Next Major ⇧⌘', To Review ⌥⌘', Pause ⇧⌘., Stop ⌘., Extend ⌘=, Remove a Round ⌘-, Annotate ⌥⌘A, Section Heatmap |
+| Run menu | `Planning/RunMenu.swift` | AppKit menu: Step, Next Major, To Review, Pause, Stop, Extend, Remove a Round, Annotate, Section Heatmap. No chords since the 2026-12-14 shortcut audit: the control bar drives a run, and the menu is its keyboard and VoiceOver route. |
 | Departures board | `Planning/DeparturesBoard.swift`, `BoardModel.swift`, `SplitFlapText.swift`, `FlapPolicy.swift`, `LabelFit.swift` | NOW / IN THE AIR / STOPS AT / CALLING AT, then the tape of slots (CLR, DRFT, SYN, RF{n}, ENC, PL{n}, FRSH, DDUP, REV) with groups and +/− handles that send extend and trim. `LabelFit` picks the full name or the code. |
 | Live card | `Planning/LiveCard.swift` | Control bar, board, the halt panel, the edit-conflict banner, "N notes queued", seat rows, finished rounds. One 1 Hz `TimelineView` drives every clock. |
 | Seat rows | `Planning/SeatRow.swift`, `SeatRowModel.swift`, `SeatRowActivity.swift`, `SeatActivityPanel.swift`, `AgentStack.swift` | One row per agent: role, model, headline, checklist footer, context gauge, time, result, cost; the triangle opens the activity panel (context, rhythm strip, checklist, file tree) |
@@ -886,7 +886,7 @@ the edit. Requests are safe, because an unknown request gets an error reply.
   never to repeat the older name that `br` prints.
 - `Tests/FlightDeckTests/Intake/AgentVocabularyGuardTests.swift` builds more than 40 prompts and
   every schema, and fails on the old word in any case. It also checks the validator messages and
-  the delivery mail.
+  the delivery messages.
 - `Tests/FlightDeckTests/Intake/Planning/TerminologyGuardTests.swift` scans string literals in
   `Sources/FlightDeck`, `Sources/FlightDeckMobile` and `Sources/IntakeKit`. It matches
   the old word for tasks, `flywheel`, and `seat`/`seats`, with a few allow-listed paths.
@@ -1459,9 +1459,9 @@ These principles come from the maintainer's recent requests. Apply them to new w
 | `docs/FLIGHT-CONTROL-MOBILE-HANDOFF.md` | The original terrain map for phone Flight Control | Partly stale; §0.1 is marked superseded. |
 | `docs/FLIGHT-CONTROL-COVERAGE-HANDOFF.md` | Design brief for cross-check coverage | **Stale.** It says nothing is built; coverage, cross-check and rotations now exist. Historical. |
 | `docs/FLYWHEEL-INTAKE-CHECKLIST.md` | Manual GUI checklist for intake, triage, release and the planning UI | Never walked. It predates inspector modes, the timeline editor, notes pinning and archive. |
-| `docs/FLYWHEEL-SPIKE-FINDINGS.md` | Why Flight Deck runs its own agents over `br` and `am` | Still the architecture |
+| `docs/FLYWHEEL-SPIKE-FINDINGS.md` | Why Flight Deck runs its own agents over `br` and `am` | Still the architecture, except that Flight Deck's own locks replaced `am` (2026-12-07) |
 | `docs/FLYWHEEL-FLEET-MANAGEMENT.md`, `FLYWHEEL-INTEGRATION.md` | Early vision | Background only |
-| `docs/FLYWHEEL-OBSERVE-CHECKLIST.md`, `FLYWHEEL-SMOKE-CHECKLIST.md` | Observe (Level 1) and smoke runbooks | Current; the disable step is still untestable |
+| `docs/FLYWHEEL-OBSERVE-CHECKLIST.md`, `FLYWHEEL-SMOKE-CHECKLIST.md` | Observe (Level 1) and smoke runbooks | Both are superseded (2026-12-07): they test Agent Mail, which Flight Deck's own file locks replaced |
 | `docs/FLIGHT-CONTROL-LEVEL3-HANDOFF.md`, `FLIGHT-CONTROL-L3-CHECKLIST.md` | Level 3 routing and swarm (the other meaning) | The handoff is **stale** (L3 merged 2026-10-06). The checklist has never been walked. |
 | `docs/HANDOFF.md` | Entry map for the whole app | Partly stale. Line 44 says coverage is not merged. Its index omits the Flight Control docs. |
 | `docs/README.md` | Doc index | Omits all Flight Control and plan docs |

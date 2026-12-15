@@ -183,6 +183,17 @@ enum TimelineStyle {
         return name + arguments
     }
 
+    /// `commandLine(_:)` for a text view (`SelectableText.plain`): the name semibold in the
+    /// tint, the arguments as typed, in whatever monospaced face the view's style names.
+    static func selectableCommandLine(_ text: String) -> AttributedString {
+        let parts = commandParts(text)
+        var name = AttributedString(String(parts.name))
+        name.uiKit.foregroundColor = .tintColor
+        name.inlinePresentationIntent = .stronglyEmphasized
+        guard !parts.arguments.isEmpty else { return name }
+        return name + AttributedString(" " + parts.arguments)
+    }
+
     static func isSentPeerMessage(_ item: TimelineItem) -> Bool {
         item.kind == .systemNotice && item.body.tool == TimelinePeerSend.tool
     }

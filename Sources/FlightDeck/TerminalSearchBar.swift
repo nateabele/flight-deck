@@ -65,7 +65,7 @@ struct TerminalSearchBar: View {
             .disabled(!hasMatches)
 
             Button("Done") { dismiss() }
-                .keyboardShortcut(.cancelAction)
+                .screenShortcut("Close Find", .cancelAction)
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)

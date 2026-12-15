@@ -335,6 +335,8 @@ targets:
       - path: Tests/FlightDeckTests
         excludes:
           - "Fixtures/**"
+      # The temp git repositories the logic lane's hook tests use, compiled in rather than copied.
+      - path: Tests/IntakeKitTests/FlightControlL3/Hooks/HookRig.swift
       - path: Tests/FlightDeckTests/Fixtures
         type: folder
         buildPhase: resources

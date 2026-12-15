@@ -54,7 +54,10 @@ final class CodexIntegrationTests: XCTestCase {
             ProcessInfo.processInfo.environment["FLIGHT_DECK_CODEX_INTEGRATION"] == "1",
             "set FLIGHT_DECK_CODEX_INTEGRATION=1 to run against a real codex"
         )
+        CodexTestGuard.testsMayStartCodex = true
     }
+
+    override func tearDownWithError() throws { CodexTestGuard.testsMayStartCodex = false }
 
     // MARK: - 1. The commit rule
 

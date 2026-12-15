@@ -8,6 +8,8 @@ import IntakeKit
 final class RoutingCatalogsLiveTests: XCTestCase {
     func testCodexListsModelsWithEfforts() async throws {
         guard ProcessInfo.processInfo.environment["ROUTING_LIVE"] == "1" else { throw XCTSkip("set ROUTING_LIVE=1") }
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
         let (models, schema) = CodexRoutingCatalog.parse(try await CodexRoutingCatalog.liveFetch())
         XCTAssertFalse(models.isEmpty)
         XCTAssertNotNil(schema["effort"])

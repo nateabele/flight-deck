@@ -3,7 +3,7 @@ import IntakeKit
 
 struct SwarmBackendError: Error, Equatable { let message: String }
 
-/// Everything the swarm asks of br and am. A protocol so the controller is tested against a
+/// Everything the swarm asks of br. A protocol so the controller is tested against a
 /// scripted fake (`FakeSwarmBackend`) and the argv is tested once, here, against `MultiRunner`.
 @MainActor
 protocol SwarmBackend: AnyObject {
@@ -15,7 +15,6 @@ protocol SwarmBackend: AnyObject {
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome
     func returnToOpen(_ id: String, project: URL) async -> Bool
     func writeBlock(_ block: ExecutionBlock, task: String, existingContext: String?, project: URL) async -> Bool
-    func releaseReservations(agent: String, project: URL) async -> Bool
     /// Minutes of wall-clock work for one agent, from claim to close (`br update --estimate`).
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool
     /// Unmet need beads a blocked agent's task may be linked to instead of filing a duplicate.
@@ -29,20 +28,22 @@ protocol SwarmBackend: AnyObject {
     func dirtyPaths(project: URL) async -> [String]
 }
 
-/// `br`/`am` through the same `FlywheelProcessRunner` seam Observe and release use. Every call
-/// runs with `cwd` = the project, which is how br finds `.beads` and how am scopes nothing by
-/// accident (the project path is also passed explicitly to `am`, which is one global store).
+/// `br` through the same `FlywheelProcessRunner` seam Observe and release use. Every call runs with
+/// `cwd` = the project, which is how br finds `.beads`.
 @MainActor
 final class BrSwarmBackend: SwarmBackend {
     private let runner: FlywheelProcessRunner
     private let brPath: String
-    private let amPath: String
     private let gitPath: String
     /// Who br records for the swarm's own writes, as `returnToOpen` names it.
     private let actor = "flight-deck"
 
-    init(runner: FlywheelProcessRunner, brPath: String = "br", amPath: String = "am", gitPath: String = "git") {
-        self.runner = runner; self.brPath = brPath; self.amPath = amPath; self.gitPath = gitPath
+    init(runner: FlywheelProcessRunner, brPath: String = "br", gitPath: String = "git") {
+        self.runner = runner; self.brPath = brPath; self.gitPath = gitPath
+    }
+
+    convenience init(tools: FlywheelToolPaths) {
+        self.init(runner: SystemFlywheelProcessRunner(), brPath: tools.br)
     }
 
     private func run(_ exe: String, _ args: [String], _ project: URL) async -> (stdout: String, exitCode: Int32)? {
@@ -75,7 +76,7 @@ final class BrSwarmBackend: SwarmBackend {
     }
 
     func status(_ id: String, project: URL) async -> TaskStatusReading? {
-        await taskDetail(id, project: project).map { TaskStatusReading(status: $0.status, assignee: $0.assignee) }
+        await taskDetail(id, project: project).map { TaskStatusReading(status: $0.status, assignee: $0.assignee, revision: $0.revision) }
     }
 
     func taskStatuses(project: URL) async -> [String: String]? {
@@ -101,10 +102,6 @@ final class BrSwarmBackend: SwarmBackend {
     func writeBlock(_ block: ExecutionBlock, task: String, existingContext: String?, project: URL) async -> Bool {
         guard let json = try? ExecutionBlockCodec.encode(block, into: existingContext) else { return false }
         return await run(brPath, ["update", task, "--agent-context", json], project)?.exitCode == 0
-    }
-
-    func releaseReservations(agent: String, project: URL) async -> Bool {
-        await run(amPath, ["file_reservations", "release", project.path, agent], project)?.exitCode == 0
     }
 
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool {

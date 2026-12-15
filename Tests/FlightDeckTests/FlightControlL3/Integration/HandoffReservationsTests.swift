@@ -2,65 +2,64 @@ import XCTest
 import IntakeKit
 @testable import FlightDeck
 
-/// The hand-off prompt tells the replacement which files its predecessor reserved. The planner
-/// has no reservation read of its own (it lives in Observe's projection, behind the swarm), so
-/// the composition backs `StoreHandoffHost.reservationLookup` with `SwarmService.reservationsLookup`.
-/// Left unwired the host answers nil, and a prompt then falls back to "held no file
-/// reservations" for an agent that held several.
+/// A hand-off moves the old agent's file locks to the new one, and the new agent's prompt names the
+/// files. The composition gives the hand-off and the swarm the app's own locks.
 @MainActor
 final class HandoffReservationsTests: XCTestCase {
     private var rig: L3IntegrationRig!
+    private var locks: FakeSwarmLocks!
 
-    override func setUp() async throws { rig = try L3IntegrationRig.standard() }
+    override func setUp() async throws {
+        rig = try L3IntegrationRig.standard()
+        locks = FakeSwarmLocks(log: SwarmCallLog())
+    }
     override func tearDown() async throws {
         await rig?.swarm.settle()
         rig = nil
     }
 
-    func testHandoffPromptListsTheOldAgentsReservations() async throws {
-        rig.swarm.reservationsLookup = { _ in
-            [HeldReservation(pattern: "Sources/A.swift", holder: "Agent1", since: nil),
-             HeldReservation(pattern: "Docs/**", holder: "Agent1", since: nil),
-             HeldReservation(pattern: "Other.swift", holder: "Agent9", since: nil)]
-        }
-        _ = try await rig.launchAndCrossHard()
-        let handoff = try XCTUnwrap(rig.spawns.dropFirst().first, "the hand-off must have spawned")
-        XCTAssertTrue(handoff.firstPrompt.contains("Sources/A.swift"), handoff.firstPrompt)
-        XCTAssertTrue(handoff.firstPrompt.contains("Docs/**"), handoff.firstPrompt)
-        XCTAssertFalse(handoff.firstPrompt.contains("Other.swift"), "another agent's file is not the old agent's")
-        XCTAssertFalse(handoff.firstPrompt.contains("held no file reservations"), handoff.firstPrompt)
+    /// Launches, gives the first agent `files`, and hands off.
+    private func handOff(holding files: [String]) async throws -> (first: L3IntegrationRig.Spawn, second: L3IntegrationRig.Spawn) {
+        rig.swarm.locks = locks
+        rig.launcher.onCreate = { [locks] ref in if locks?.held.isEmpty == true { locks?.held[ref.id] = files } }
+        let first = try await rig.launchAndCrossHard()
+        return (first, try XCTUnwrap(rig.spawns.dropFirst().first, "the hand-off must have spawned"))
     }
 
-    /// `[]` is an answer ("holds none"), distinct from the nil of "cannot read".
-    func testAnAgentHoldingNothingSaysSo() async throws {
-        rig.swarm.reservationsLookup = { _ in [HeldReservation(pattern: "Other.swift", holder: "Agent9", since: nil)] }
-        _ = try await rig.launchAndCrossHard()
-        let handoff = try XCTUnwrap(rig.spawns.dropFirst().first)
-        XCTAssertTrue(handoff.firstPrompt.contains("held no file reservations"), handoff.firstPrompt)
-        XCTAssertFalse(handoff.firstPrompt.contains("Other.swift"), handoff.firstPrompt)
+    func testTheSwarmHasTheAppsOwnLocks() {
+        XCTAssertTrue(rig.swarm.locks === rig.store.lockService)
     }
 
-    /// nil is "could not read" (no swarm to ask), not "holds none": the prompt must not assert
-    /// the second when only the first is true.
-    func testAnUnreadableReservationLookupDoesNotClaimNone() async throws {
-        let host = try XCTUnwrap(rig.store.flightControlGraph?.host)
-        host.reservationLookup = { _, _ in nil }
-        _ = try await rig.launchAndCrossHard()
-        let handoff = try XCTUnwrap(rig.spawns.dropFirst().first)
-        XCTAssertFalse(handoff.firstPrompt.contains("held no file reservations"), handoff.firstPrompt)
-        XCTAssertTrue(handoff.firstPrompt.contains("could not be read"), handoff.firstPrompt)
+    func testAHandOffMovesTheLocksAndNamesTheFiles() async throws {
+        let (first, second) = try await handOff(holding: ["Sources/A.swift", "Docs/**"])
+        XCTAssertTrue(second.firstPrompt.contains("These files may hold uncommitted work: Sources/A.swift, Docs/**."), second.firstPrompt)
+        XCTAssertEqual(locks.carried.map(\.from), [first.session.id])
+        XCTAssertEqual(locks.carried.map(\.to), [LockHolder(session: second.session.id, agentName: try XCTUnwrap(second.session.agentName),
+                                                            task: "fx-valid", lane: "main")])
+        XCTAssertEqual(locks.freed, [], "moved, never freed")
     }
 
-    /// The store's real lookup with no Observe projection for the project (Observe off, or not
-    /// read yet): nobody knows what the old agent holds, so the prompt must not say "none".
-    /// Before, the store mapped a missing projection to `[]` and the composition passed that on.
-    func testAnAbsentObserveProjectionDoesNotClaimNone() async throws {
-        // The rig's swarm still carries `SessionStore.useSwarmService`'s lookup; the rig never
-        // turns Observe on, so there is no projection.
+    func testAnAgentThatHeldNothingGetsNoLine() async throws {
+        let (_, second) = try await handOff(holding: [])
+        XCTAssertFalse(second.firstPrompt.contains("file locks"), second.firstPrompt)
+    }
+
+    /// The swarm refuses to record a nameless agent, but it has the task all the same.
+    func testARefusedRecordStillMovesTheLocks() async throws {
+        rig.launcher.onCreate = { [rig] _ in rig?.nextAgentName = "" }
+        rig.swarm.locks = locks
         _ = try await rig.launchAndCrossHard()
-        let handoff = try XCTUnwrap(rig.spawns.dropFirst().first)
-        XCTAssertFalse(handoff.firstPrompt.contains("held no file reservations"), handoff.firstPrompt)
-        XCTAssertTrue(handoff.firstPrompt.contains("could not be read"), handoff.firstPrompt)
+        let second = try XCTUnwrap(rig.spawns.dropFirst().first)
+        XCTAssertNil(rig.swarm.agentRecord(second.session.id), "precondition: refused")
+        XCTAssertEqual(locks.carried.map(\.to.session), [second.session.id])
+    }
+
+    func testAFailedHandOffMovesNothing() async throws {
+        rig.swarm.locks = locks
+        rig.launcher.onCreate = { [rig] _ in rig?.failNextCreate = true }
+        _ = try await rig.launchAndCrossHard()
+        XCTAssertEqual(rig.handoffLog.map(\.outcome), [.spawnFailed])
+        XCTAssertEqual(locks.carried.count, 0)
+        XCTAssertEqual(locks.freed, [])
     }
 }
-

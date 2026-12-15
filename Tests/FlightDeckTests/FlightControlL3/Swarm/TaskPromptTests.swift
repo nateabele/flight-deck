@@ -19,7 +19,7 @@ final class TaskPromptTests: XCTestCase {
             Acceptance criteria:
             - every fixture has a snapshot
 
-            Reserve the files you will edit with Agent Mail before you edit them.
+            Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed, run `br close fd-3x9`.
             If you are blocked, say so in one line that starts with BLOCKED:, then stop.
             """ + "\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules)
@@ -44,6 +44,16 @@ final class TaskPromptTests: XCTestCase {
         let need = BlockerForm.parseNeed(in: "```fd-blocked\n\(rules[start.lowerBound..<end.upperBound])\n```")
         XCTAssertEqual(need?.kind, .infra)
         XCTAssertNotNil(need?.probe)
+    }
+
+    func testThePromptDoesNotNameAgentMail() {
+        for body in ["", String(repeating: "word ", count: 4_000)] {
+            let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: body, acceptance: body,
+                                                       status: "open", assignee: nil))
+            for word in ["Agent Mail", "eserve"] { XCTAssertFalse(text.contains(word), word) }
+            XCTAssertTrue(text.contains("name your files: git commit -m \"…\" -- <files>."), "never cut")
+            XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
+        }
     }
 
     func testPromptStillWithinBudget() {
@@ -73,7 +83,7 @@ final class TaskPromptTests: XCTestCase {
         let text = TaskPrompt.text(for: TaskDetail(id: "a", title: "T", description: "  ", acceptance: "",
                                                    status: "open", assignee: nil))
         XCTAssertFalse(text.contains("Acceptance criteria:"))
-        XCTAssertTrue(text.hasPrefix("Your task is a: T.\n\nReserve the files"))
+        XCTAssertTrue(text.hasPrefix("Your task is a: T.\n\nFlight Deck locks each file"))
     }
 
     func testControlCharactersAreStrippedSoThePromptPassesTheGate() {

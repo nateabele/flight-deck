@@ -87,7 +87,7 @@ struct ExpandedIntakeComposer: View {
             HStack {
                 Spacer()
                 Button("Triage", action: onTriage)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .screenShortcut("Triage", KeyboardShortcut(.return, modifiers: .command))
                     .buttonStyle(.borderedProminent)
                     .disabled(empty)
                     .accessibilityIdentifier("intake-triage-expanded")
@@ -128,7 +128,7 @@ struct IntakeComposerResizeButton: View {
     private struct CollapseShortcut: ViewModifier {
         let enabled: Bool
         func body(content: Content) -> some View {
-            if enabled { content.keyboardShortcut(.cancelAction) } else { content }
+            if enabled { content.screenShortcut("Collapse the Editor", .cancelAction) } else { content }
         }
     }
 }

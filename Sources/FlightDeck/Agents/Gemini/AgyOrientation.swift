@@ -17,11 +17,13 @@ import os
 ///   the hook's stdout (`{"injectSteps":[{"systemMessage":{"systemMessage":…}}]}`; plain text is
 ///   ignored), so the JSON is rendered here, once, and the script only prints it. agy runs a hook
 ///   in the folder that holds its `hooks.json`, so the command is relative.
+/// - Locks: the same plugin asks Flight Deck before agy edits a file, with a copy of the Claude
+///   plugin's `scripts/lock-edit.sh`. A copy, so a deleted Flight Deck leaves no hook that fails.
 ///
 /// A plugin in the user's config loads in every agy session, not only Flight Deck's tabs. The
 /// script prints only when `FLIGHT_DECK_SESSION_ID` is set, which Flight Deck sets in its tabs, so
-/// an agy the user runs elsewhere hears nothing. The skills stay visible there; they say what to
-/// do when `flightdeck` is not on PATH.
+/// an agy the user runs elsewhere hears nothing; `lock-edit.sh` has its own check. The skills stay
+/// visible there; they say what to do when `flightdeck` is not on PATH.
 ///
 /// The guided orientation ships in the same plugin for every tab, and the script prints it only
 /// under `FD_GUIDED=1`. Installing it for guided tabs alone would make the plugin's contents depend
@@ -29,6 +31,9 @@ import os
 enum AgyOrientation {
     static let plugin = CodexBundledSkill(name: "orientation", container: "plugins", marker: "plugin.json")
     static let scriptName = "session-start.sh"
+    static let editScriptName = "lock-edit.sh"
+    /// agy 1.5.25 edits with the first two (probed). The rest are older names still in its binary.
+    static let editTools = ["write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "gemini")
 
@@ -37,13 +42,20 @@ enum AgyOrientation {
         home.appendingPathComponent("config", isDirectory: true)
     }
 
-    /// The plugin's files for `text`, and for `guide` after it in a guided tab. The two are one
-    /// rendered message: agy reads one JSON document from the hook.
-    static func pluginEntries(text: String, guide: String? = nil) throws -> [CodexBundledSkill.Entry] {
+    /// The plugin's files for `text`, and for `guide` after it in a guided tab, with the pre-edit hook
+    /// when there is an `editScript` to run. The two texts are one rendered message: agy reads one
+    /// JSON document from the hook.
+    static func pluginEntries(text: String, guide: String? = nil, editScript: Data? = nil) throws -> [CodexBundledSkill.Entry] {
         let manifest = try JSONSerialization.data(withJSONObject: ["name": plugin.directoryName], options: [.sortedKeys])
-        let hooks = try JSONSerialization.data(withJSONObject: [
-            "flightdeck": ["SessionStart": [["type": "command", "command": "./\(scriptName)", "timeout": 10]]],
-        ], options: [.sortedKeys, .withoutEscapingSlashes])
+        var events: [String: Any] = ["SessionStart": [["type": "command", "command": "./\(scriptName)", "timeout": 10]]]
+        if editScript != nil {
+            // Through bash for its `-p`, for the reason the script's header gives.
+            events["PreToolUse"] = [[
+                "matcher": editTools.joined(separator: "|"),
+                "hooks": [["type": "command", "command": "/bin/bash -p ./\(editScriptName) gemini", "timeout": 5]],
+            ]]
+        }
+        let hooks = try JSONSerialization.data(withJSONObject: ["flightdeck": events], options: [.sortedKeys, .withoutEscapingSlashes])
         func context(_ message: String) throws -> Data {
             try JSONSerialization.data(withJSONObject: [
                 "injectSteps": [["systemMessage": ["systemMessage": message]]],
@@ -67,13 +79,14 @@ enum AgyOrientation {
         if let guide {
             entries.append(.init(path: "session-start-guided.json", data: try context(text + "\n\n" + guide)))
         }
+        if let editScript { entries.append(.init(path: editScriptName, data: editScript)) }
         return entries
     }
 
     /// Installs the plugin into `home`. Returns what the install did.
     @discardableResult
-    static func installPlugin(text: String, guide: String? = nil, home: URL) throws -> CodexBundledSkill.Outcome {
-        try plugin.install(entries: pluginEntries(text: text, guide: guide), codexHome: configRoot(home: home))
+    static func installPlugin(text: String, guide: String? = nil, home: URL, editScript: Data? = nil) throws -> CodexBundledSkill.Outcome {
+        try plugin.install(entries: pluginEntries(text: text, guide: guide, editScript: editScript), codexHome: configRoot(home: home))
     }
 
     /// The production entry point, from `GeminiAdapter.prepare`: skills and plugin, off the main
@@ -96,9 +109,11 @@ enum AgyOrientation {
         guard let text = AgentOrientation.text(root: AgentOrientation.root(bundle: bundle)) else { return false }
         let root = configRoot(home: home)
         let guide = GuideLaunch.orientationText(guidePack: GuidePluginLocation.directory(bundle: bundle))
+        let editScript = AgentOrientation.lockEditScript(bundle: bundle)
         return await AgentOrientation.bounded(seconds: 2) {
             do {
-                let outcome = try installPlugin(text: text, guide: guide, home: home)
+                let outcome = try installPlugin(text: text, guide: guide, home: home,
+                                                editScript: editScript.flatMap { try? Data(contentsOf: $0) })
                 logger.info("agy orientation plugin in \(root.path, privacy: .public): \(String(describing: outcome), privacy: .public)")
             } catch {
                 logger.error("could not install the agy orientation plugin into \(root.path, privacy: .public): \(String(describing: error), privacy: .public)")

@@ -11,6 +11,28 @@ final class SwarmTaskDecodingTests: XCTestCase {
             forResource: name, withExtension: "json", subdirectory: "Fixtures/FlightControlL3/Swarm")))
     }
 
+    /// A change of anything br dates, or of who has the task, is another revision.
+    /// `br show` and `br ready` say the same of a task, so one can be compared with the other.
+    func testATaskReadsTheSameEitherWay() throws {
+        let row = #"{"id":"t","title":"T","status":"open","priority":2,"updated_at":"2026-12-08T04:03:38.770574Z"}"#
+        let ready = try XCTUnwrap(SwarmTaskDecoding.readyRows(Data("[\(row)]".utf8))?.first)
+        XCTAssertNotNil(ready.revision)
+        XCTAssertEqual(SwarmTaskDecoding.detail(Data("[\(row)]".utf8))?.revision, ready.revision)
+    }
+
+    func testAReadyRowsRevisionFollowsTheTask() throws {
+        func revision(_ status: String, _ assignee: String, _ at: String) -> String? {
+            let row = #"[{"id":"a","status":"\#(status)","assignee":\#(assignee),"updated_at":"\#(at)"}]"#
+            let ready = SwarmTaskDecoding.readyRows(Data(row.utf8)) ?? []
+            return SwarmTaskDecoding.join(ready: ready, ranks: [:], contexts: [:]).first?.revision
+        }
+        let first = try XCTUnwrap(revision("open", "null", "t1"))
+        XCTAssertEqual(revision("open", "null", "t1"), first)
+        for other in [revision("open", "null", "t2"), revision("open", #""BlueLake""#, "t1"), revision("blocked", "null", "t1")] {
+            XCTAssertNotEqual(other, first)
+        }
+    }
+
     func testReadyRowsDecodeBareArray() throws {
         let rows = try XCTUnwrap(SwarmTaskDecoding.readyRows(fixture("br-ready")))
         XCTAssertEqual(rows.map(\.id), ["fx-a", "fx-b", "fx-c"])

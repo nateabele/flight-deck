@@ -122,7 +122,13 @@ final class FleetService: ObservableObject {
     /// fleet is what that summary is for, and nothing else owns it.
     var cloudMonitor: SessionCloudMonitor?
     /// Injectable for hermetic loopback tests; the production instance is built in startLocal.
-    var peerMessaging: PeerMessagingService?
+    var peerMessaging: PeerMessagingService? {
+        didSet {
+            store.appNotice = peerMessaging.map { service in
+                { [weak service] tab, text in await service?.notify(tab: tab, text: text) ?? false }
+            }
+        }
+    }
     var canvas: CanvasControl?
     private(set) var boundPort: NWEndpoint.Port?
     /// The window's own listener, and the port it is on. Both are `nil` whenever no window is
@@ -819,6 +825,22 @@ final class FleetService: ObservableObject {
         return .session(owner)
     }
 
+    /// The same for a lock request, which must never act for another tab: it could refuse a person's
+    /// commit as an agent's, or free that agent's locks. So a codex thread is the one tab's that is pinned
+    /// to it, or nobody's, where `controlCaller` falls back to the tab whose token started codex, or to a
+    /// person. The app need not be connected to codex: that says only which tokens to believe.
+    private func lockCaller(_ client: FleetAttachment) -> ControlCaller {
+        let hello = ControlCallerHello.split(client.caller)
+        guard let thread = hello.codexThread else { return controlCaller(client) }
+        let presenter: UUID?
+        switch ControlScope.caller(token: hello.token, secret: controlSecret) {
+        case .session(let tab) where store.mayOnlyHaveStartedCodex(tab): presenter = tab
+        case .human: presenter = nil
+        case .session, .invalid, .intakeRunner: return controlCaller(client)
+        }
+        return store.codexTab(pinnedTo: thread, presenter: presenter).map(ControlCaller.session) ?? .invalid
+    }
+
     private func handleCommand(
         _ client: FleetAttachment, _ cid: Int, _ command: FleetCommand,
         _ reply: @escaping (ServerFrame) -> Void
@@ -907,7 +929,7 @@ final class FleetService: ObservableObject {
             }
             return
         }
-        // Turning Flight Control on runs the repo setup (`br`/`am`) and turning it off drains the
+        // Turning Flight Control on runs the repo setup (`br`, git hooks) and turning it off drains the
         // swarm, so the answer waits for the end of either, as `session.new` does.
         if case .setFlightControl(let project, let enabled) = command {
             Task { @MainActor in reply(await self.setFlightControl(project: project, enabled: enabled, cid: cid)) }
@@ -942,8 +964,8 @@ final class FleetService: ObservableObject {
     }
 
     /// `project.flightControl`: what the project menu does, by the same store methods. On is
-    /// "Enable" for a repo that already carries `.beads`/`.agent-mail.yaml` and "Set Up" for a
-    /// plain one (`FlywheelEnableResolution`); the menu's confirmation dialog only lists the steps,
+    /// "Enable" for a repo that already carries `.beads` and "Set Up" for a plain
+    /// one (`FlywheelEnableResolution`); the menu's confirmation dialog only lists the steps,
     /// which a caller who asked by name has no use for. Already in the asked state is an ack.
     @MainActor
     private func setFlightControl(project: UUID, enabled: Bool, cid: Int) async -> ServerFrame {
@@ -980,7 +1002,7 @@ final class FleetService: ObservableObject {
     ) {
         // The same guard `handleCommand` opens with, for the same reason.
         if client.isLocal {
-            let caller = controlCaller(client)
+            let caller = if case .lock = request { lockCaller(client) } else { controlCaller(client) }
             guard ControlScope.permits(request, level: scopeLevel(), caller: caller) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
@@ -1302,6 +1324,12 @@ final class FleetService: ObservableObject {
                 return reply(.err(cid: cid, code: "no_flight_control"))
             }
             reply(.swarmWhy(cid: cid, swarmWhy(task: task, project: path)))
+        case .lock(let request):
+            // Local only: a phone has no hooks and no locks to ask for.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            // A `Task`, because a refusal first asks git (off the main actor) whether the file was committed.
+            let caller = lockCaller(client), locks = store.lockService
+            Task { @MainActor in reply(.lock(cid: cid, await locks.handle(request, caller: caller))) }
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.

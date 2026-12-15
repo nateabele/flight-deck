@@ -118,6 +118,7 @@ struct SignInProbe: Sendable {
     /// a cached login in ~0.25 s) — long enough for a slow network, short enough that a hung
     /// CLI cannot keep a harness "detecting" forever (it is reported signed out instead).
     static let system = SignInProbe { executable, arguments, _ in
+        guard !CodexTestGuard.isBlocking else { return nil }
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("fd-signin-\(UUID().uuidString)", isDirectory: true)
         guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return nil }
@@ -393,13 +394,14 @@ final class IntakeService: ObservableObject {
     let headless: HeadlessRunner
     let processRunner: FlywheelProcessRunner
     let brPath: String
-    private let bvPath: String, amPath: String
+    private let bvPath: String
     /// The shared beat the released tasks' watcher registers on.
     private let watchClock: WatchClock?
     /// nil until first needed: detection spawns a login shell, which must not run on the
     /// main actor, and must not run at all in a session that never triages.
     private var triageSettings: TriageSettings?
-    private let inject: (_ project: String, _ agent: String, _ text: String, _ token: UUID) -> Bool
+    /// Types a prompt into the holder's tab; false when the agent does not have it yet.
+    private let inject: (_ project: String, _ agent: String, _ text: String, _ token: UUID) async -> Bool
     private let hasSession: (_ project: String, _ agent: String) -> Bool
     let now: () -> Date
     private let defaults: UserDefaults
@@ -609,6 +611,11 @@ final class IntakeService: ObservableObject {
     /// Called with an intake whose release created tasks, once its record is saved. `SessionStore`
     /// has the reconciler pass at once (`SwarmReconciler.trigger`), which gives them a swarm.
     var onReleased: (UUID) -> Void = { _ in }
+    /// Tells a holder's tab about a clarifying edit without interrupting it; false when nothing
+    /// carried it, and release then comments on the task instead.
+    var notice: (_ project: String, _ agent: String, _ text: String) async -> Bool = { _, _, _ in false }
+    /// Frees the file locks of a task release took back from its holder.
+    var releaseTaskLocks: (_ project: String, _ task: String) -> Void = { _, _ in }
     /// The deferred launch recovery, so tests (and nothing else) can await it.
     private(set) var launchRecovery: Task<Void, Never>?
 
@@ -617,18 +624,20 @@ final class IntakeService: ObservableObject {
     /// token lets a finishing task clear only its OWN entry, never a newer one's; an entry
     /// here therefore means "still running", which is what `release` checks.
     private var tasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Apart from `tasks`: these outlive their release, and nothing cancels one.
+    private var deliveries: [UUID: Task<Void, Never>] = [:]
 
     init(
         store: IntakeStore,
         headless: HeadlessRunner = SystemHeadlessRunner(),
         processRunner: FlywheelProcessRunner = SystemFlywheelProcessRunner(),
-        brPath: String = "br", bvPath: String = "bv", amPath: String = "am",
+        brPath: String = "br", bvPath: String = "bv",
         triageSettings: TriageSettings? = nil,
         availableModels: AvailableModels? = nil,
         clock: WatchClock? = nil,
         runner: IntakeRunnerControlling? = nil,
         threadRunner: IntakeRunnerControlling? = nil,
-        inject: @escaping (String, String, String, UUID) -> Bool,
+        inject: @escaping (String, String, String, UUID) async -> Bool,
         hasSession: @escaping (String, String) -> Bool,
         now: @escaping () -> Date = Date.init,
         defaults: UserDefaults = .standard,
@@ -644,7 +653,7 @@ final class IntakeService: ObservableObject {
         self.store = store
         self.headless = headless
         self.processRunner = processRunner
-        self.brPath = brPath; self.bvPath = bvPath; self.amPath = amPath
+        self.brPath = brPath; self.bvPath = bvPath
         self.watchClock = clock
         self.triageSettings = triageSettings
         self.availableModelsCache = availableModels
@@ -679,6 +688,12 @@ final class IntakeService: ObservableObject {
             loaded[i].failure = was == .releasing
                 ? "Flight Deck quit during release; some tasks may already be written — check `br list` before retrying."
                 : "Flight Deck quit while triage was running."
+            try? store.save(loaded[i])
+        }
+        for i in loaded.indices {
+            guard let untold = loaded[i].release?.untold, !untold.isEmpty else { continue }
+            loaded[i].release?.warnings += untold
+            loaded[i].release?.untold = []
             try? store.save(loaded[i])
         }
         intakes = loaded
@@ -771,9 +786,9 @@ final class IntakeService: ObservableObject {
 
     /// The one spelling of a project path this service stores and compares — exactly how
     /// `SessionStore` keys flywheel identities (`flywheelStandardizedKey`,
-    /// `bootFlywheelIdentityIfNeeded`). Without it `/p/` and `/p` are two projects, and a
+    /// `flywheelIdentity(forNewTabIn:)`). Without it `/p/` and `/p` are two projects, and a
     /// holder's session keyed by the standardized path is never found, so an invalidating
-    /// change silently degrades to mail-only.
+    /// change silently degrades to a comment on the task.
     static func projectKey(_ path: String) -> String {
         URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
     }
@@ -887,6 +902,8 @@ final class IntakeService: ObservableObject {
 
     /// The live task for `id`, if any — so tests (and nothing else) can await a turn.
     func task(for id: UUID) -> Task<Void, Never>? { tasks[id]?.task }
+    /// The messages to the holders of the tasks `id`'s release changed, while any are going out.
+    func delivery(for id: UUID) -> Task<Void, Never>? { deliveries[id] }
 
     /// Records `project`'s selected intake (nil clears it) and persists it, so a relaunch
     /// reopens each project on the intake the human was last looking at. `ProjectView` binds
@@ -2962,30 +2979,38 @@ final class IntakeService: ObservableObject {
         var warnings: [String] = validated.warnings + exportWarnings + [historyWarning].compactMap { $0 }
         var unnotified = Set<String>()
         for action in planned {
-            guard case .mail(let to, let bead, _, _) = action, !landed.contains(bead) else { continue }
-            if unnotified.insert(bead).inserted {
-                warnings.append("\(bead) (held by \(to)) was not changed because the release stopped partway, so \(to) was not notified.")
-            }
+            guard !landed.contains(action.bead), unnotified.insert(action.bead).inserted else { continue }
+            warnings.append("\(action.bead) (held by \(action.agent)) was not changed because the release stopped partway, so \(action.agent) was not notified.")
         }
-        let actions = planned.filter { action in
-            switch action {
-            case .mail(_, let bead, _, _), .inject(_, let bead, _), .reclaim(let bead, _, _): landed.contains(bead)
-            }
-        }
-        let delivery = IntakeDelivery(runner: processRunner, amPath: amPath, brPath: brPath, store: store,
-                                      inject: { [inject] agent, text, token in inject(project, agent, text, token) })
-        warnings += await delivery.deliver(actions, project: project, intakeID: id)
+        let actions = planned.filter { landed.contains($0.bead) }
+        let delivery = IntakeDelivery(runner: processRunner, brPath: brPath,
+                                      inject: { [inject] agent, text, token in await inject(project, agent, text, token) },
+                                      notice: { [notice] agent, text in await notice(project, agent, text) },
+                                      releaseLocks: { [releaseTaskLocks] task in releaseTaskLocks(project, task) })
+        let reclaims = await delivery.reclaim(actions, project: project, intakeID: id)
+        warnings += reclaims.warnings
 
         // Deliberately NOT gated on cancellation: beads are already written, and a record of
         // exactly what landed is the one thing a release must never lose. (Nothing cancels a
         // release today — `discard` refuses and every other starter is state-gated.)
         guard var done = intake(id) else { return }
         done.release = ReleaseRecord(releasedAt: now(), appliedSteps: outcome.applied, idMap: outcome.idMap,
-                                     error: outcome.error, warnings: warnings)
+                                     error: outcome.error, warnings: warnings, untold: IntakeDelivery.untold(actions))
         done.state = outcome.error == nil ? .released : .partiallyReleased
         save(done)
         // Released tasks need agents to claim them; the store starts or widens the swarm.
         if !outcome.idMap.isEmpty { onReleased(id) }
+
+        // Last, and not waited for: a holder's tab can take seconds to reach, and everything the
+        // release itself had to do is done.
+        guard !actions.isEmpty else { return }
+        deliveries[id] = Task {
+            for warning in await delivery.tell(actions, after: reclaims, project: project, intakeID: id) {
+                appendReleaseWarning(id, warning)
+            }
+            mutate(id) { $0.release?.untold = [] }
+            deliveries[id] = nil
+        }
     }
 
     /// Adds a warning to a released intake's record, for what happened after its tasks landed

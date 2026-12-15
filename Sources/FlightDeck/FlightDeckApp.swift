@@ -1,6 +1,7 @@
 import OSLog
 import IntakeKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct FlightDeckApp: App {
@@ -584,8 +585,45 @@ struct FlightDeckApp: App {
         // After the swarm's dependencies are in place: a pass may launch swarms, and the first one
         // over every project's graph resumes the swarms a restart paused.
         store.startSwarmReconciler()
+        startHookCutover(store: store, preferences: preferences, resetState: resetState)
 
         return store
+    }
+
+    /// Looks after the projects' git hooks (`HookCutover`). Launch does not
+    /// wait for it. It starts once the restored tabs are up, so that its notice can reach them.
+    @MainActor
+    private static func startHookCutover(store: SessionStore, preferences: PreferencesStore, resetState: Bool) {
+        guard HookCutover.shouldRun(debug: SessionDaemon.isDebugBuild,
+                                    testing: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+                                    resetState: resetState, defaults: .standard) else { return }
+        let cutover = HookCutover(
+            root: FileSessionPersistence.defaultDirectory().appendingPathComponent(CutoverRecord.folder, isDirectory: true),
+            projects: { [weak preferences] in
+                guard let preferences else { return [] }
+                return preferences.configuredProjectPaths.filter { preferences.projectSettings($0).flywheelEnabled == true }
+            },
+            hooks: LoginShellHooks.hooks,
+            agents: { [weak store] in
+                (store?.swarmServiceIfBuilt?.allRecords ?? []).filter { $0.state != .stopped }
+                    .flatMap(\.agents).filter { $0.task != nil }.map(\.session)
+            },
+            notify: { [weak store] tab, text in await store?.tellInRunningSwarm(tab, text) ?? false },
+            alert: { id, title, body in
+                // macOS does not show them while the app is in front.
+                while NSApp.isActive {
+                    for await _ in NotificationCenter.default.notifications(named: NSApplication.didResignActiveNotification) { break }
+                }
+                let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                guard status == .authorized || status == .provisional else { return false }
+                UserNotificationInfraNotifier().notify(id: id, title: title, body: body)
+                return true
+            },
+            pause: { try? await Task.sleep(for: $0) })
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            _ = await cutover.run()
+        }
     }
 
     /// The capability index. A UITest reset run gets a scratch directory — seeded from

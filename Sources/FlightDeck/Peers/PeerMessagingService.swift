@@ -2,7 +2,28 @@ import AppKit
 import Combine
 import FleetKit
 import Foundation
+import IntakeKit
 import OSLog
+
+/// What Claude inboxes have said of the app's notices, by message id; empty until one says something.
+/// A notice is remembered long after its sender stopped listening: a receipt can come hours later, and
+/// one that is not known here is shown to the tab, whose agent sent nothing.
+struct NoticeReceipts {
+    static let remembered = 256
+    private var status: [String: String] = [:]
+    private var oldestFirst: [String] = []
+
+    subscript(id: String) -> String? { status[id] }
+
+    mutating func expect(_ id: String) {
+        status[id] = ""
+        oldestFirst.append(id)
+        if oldestFirst.count > Self.remembered { status[oldestFirst.removeFirst()] = nil }
+    }
+    mutating func record(_ said: String, for id: String) {
+        if status[id] != nil { status[id] = said }
+    }
+}
 
 /// Joins tab identity/lifecycle to Claude's native PID-addressed inboxes. The transport lives
 /// in tiny helpers, not SessionStore: an upstream wire change must not destabilize terminals.
@@ -29,6 +50,11 @@ final class PeerMessagingService {
     /// Test seam: runs before a tab's helper process is launched, so a test can make one tab's
     /// start-up arbitrarily slow without a real slow machine.
     var beforeHelperStart: ((Session) async throws -> Void)?
+    private var noticeReceipts = NoticeReceipts()
+    /// The last notice started for each tab; the next one waits for it.
+    private var lastNotice: [UUID: Task<Bool, Never>] = [:]
+    /// How long `notify` listens for a Claude inbox to refuse a notice. It answers at once.
+    var noticeReceiptWait: Duration = .seconds(1)
     private let sends = PeerSendDeduper()
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "peer")
 
@@ -200,6 +226,9 @@ final class PeerMessagingService {
             flush(tab)
         case "held":
             if let id = event["message_id"] as? String { approvals.append((tab, id)); showApproval() }
+        case "receipt" where Self.receiptSubject(event).map { noticeReceipts[$0] != nil } == true:
+            let status = (event["frame"] as? [String: Any])?["status"] as? String
+            if let id = Self.receiptSubject(event), let status { noticeReceipts.record(status, for: id) }
         case "idle_notice", "receipt":
             if event["type"] as? String == "idle_notice", event["deliver"] as? Bool != true { return }
             guard let frame = event["frame"] as? [String: Any] else { return }
@@ -334,6 +363,88 @@ final class PeerMessagingService {
         guard enabled() else { return .unavailable }
         _ = try await source.call("send", ["to": current, "message": text, "session_id": conversation.uuidString.lowercased()])
         return .accepted
+    }
+
+    // MARK: - App notices
+
+    /// Tells `tab`'s agent something from Flight Deck itself, which has no tab to send from.
+    /// Returns whether the agent has it; on false the caller must say it another way.
+    ///
+    /// It goes where a peer message to that agent goes, so it interrupts no more than one does:
+    /// Claude's native inbox, a codex thread's `CodexPeerInbox`, else typed. Claude is never typed
+    /// into: what reaches it outside its inbox reads as its user.
+    ///
+    /// Nothing is sent to a frozen tab, or to an agent that waits for a person's answer
+    /// (`SessionStore.isClosedToNotices`). Decided here, where every notice passes.
+    ///
+    /// One at a time for each tab. A helper that is busy when a message arrives can lose it while
+    /// the sender is told "sent" (`PeerSocket.post` closes at once, and `accept` then cannot read
+    /// the sender's pid), so two notices at once could cost a message or the receipt for one.
+    func notify(tab: UUID, text: String) async -> Bool {
+        let previous = lastNotice[tab]
+        let task = Task { @MainActor in
+            _ = await previous?.value
+            return await sendNotice(tab: tab, text: text)
+        }
+        lastNotice[tab] = task
+        let told = await task.value
+        if lastNotice[tab] == task { lastNotice[tab] = nil }
+        return told
+    }
+
+    private func sendNotice(tab: UUID, text: String) async -> Bool {
+        guard let store, await !store.isClosedToNotices(tab),
+              let session = tabs.first(where: { $0.id == tab }) else { return false }
+        let text = DeliveryPlanner.asNotice(text)
+        if session.agent == .claude { return await notifyNativeClaude(session, text) }
+        if let inbox = store.codexPeerInbox(for: tab) {
+            do {
+                if try await inbox.deliver(id: "notice-" + UUID().uuidString, text: text) == .delivered { return true }
+            } catch {
+                // It may have landed, so it is not typed as well.
+                Self.logger.error("app notice to \(tab) failed: \(String(describing: error), privacy: .public)")
+                return false
+            }
+            guard await !store.isClosedToNotices(tab) else { return false }
+        }
+        let token = UUID()
+        if await store.typeAppPrompt(text, token: token, to: tab) { return true }
+        store.withdrawQueuedPrompt(token, from: tab)
+        return false
+    }
+
+    /// Sent by the tab's own relay, as `deliverCanvasNative` is: no other sender is sure to share
+    /// the tab's account and permission class.
+    private func notifyNativeClaude(_ session: Session, _ text: String) async -> Bool {
+        let tab = session.id, conversation = session.pinnedConversationID
+        guard let endpoint = await canvasNativeEndpoint(tab: tab, conversation: conversation),
+              let relay = try? await helper(for: session),
+              // Starting the relay suspends; the tab may have moved to another conversation, or frozen.
+              await canvasNativeEndpoint(tab: tab, conversation: conversation) == endpoint,
+              await store?.isClosedToNotices(tab) == false else { return false }
+        let id = UUID().uuidString.lowercased()
+        noticeReceipts.expect(id)
+        do {
+            _ = try await relay.call("send", ["to": endpoint, "message": text, "msg_id": id,
+                                              "session_id": conversation.uuidString.lowercased()])
+        } catch {
+            Self.logger.error("app notice to \(tab) failed: \(String(describing: error), privacy: .public)")
+            return false
+        }
+        // An inbox that holds the message for a person, or turns it away, says so at once. Its
+        // agent has not been told, and a hold can expire unread.
+        let deadline = ContinuousClock.now + noticeReceiptWait
+        while noticeReceipts[id] != "delivered" {
+            if ["held", "denied", "expired"].contains(noticeReceipts[id]) { return false }
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
+    }
+
+    /// The message a receipt is about.
+    private nonisolated static func receiptSubject(_ event: [String: Any]) -> String? {
+        (event["frame"] as? [String: Any])?["orig_msg_id"] as? String
     }
 
     /// The value of `name="…"` in a `<cross-session-message>` opening tag.

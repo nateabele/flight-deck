@@ -122,9 +122,8 @@ enum LoginShellPath {
 /// **Why a failure is not kept.** The first lookup runs while the app starts. After a crash, the
 /// app restores every tab at the same time. In this state a login shell took longer than the
 /// 5 s timeout, and the lookup failed. The old code cached that failure in a `static let` until
-/// the app quit. Every child the app spawned then got launchd's bare PATH. In a project with
-/// Agent Mail, each new tab ran `/usr/bin/env am macros start-session`, which exited 127
-/// because `am` is in `~/.local/bin`. Each tab launch in that project failed, but launches in
+/// the app quit. Every child the app spawned then got launchd's bare PATH, and whatever it ran from
+/// `~/.local/bin` exited 127. Each tab launch in a project that needed one failed, but launches in
 /// other projects worked. Only an app restart repaired it. The same fish profile answers in
 /// 0.5 s when the machine is not busy, so a later attempt succeeds.
 ///

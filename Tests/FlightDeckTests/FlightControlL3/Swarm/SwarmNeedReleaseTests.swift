@@ -21,6 +21,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
                              host: rig.host, registry: RoutingCapabilityRegistry([]), clock: nil, now: { [unowned rig] in rig.now })
         s.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
                                            allocator: rig.allocator, capacity: rig.capacity)
+        s.locks = rig.locks
         await s.resumeRestored()   // the reconciler's first pass lifts the restart pause
         await s.settle()
         XCTAssertEqual(rig.backend.claims, [], "the slot is full before the need")
@@ -259,36 +260,25 @@ final class SwarmNeedReleaseTests: XCTestCase {
         XCTAssertEqual(rig.backend.returned, [])
     }
 
-    /// Final review F4: a released agent's Agent Mail reservations go back with its task, or
-    /// they block every other agent's commit on those files.
-    func testReleaseGivesBackReservations() async throws {
+    /// Final review F4: a released agent's file locks go with its task, or they block every other
+    /// agent on those files.
+    func testReleaseFreesTheLocks() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
-        XCTAssertEqual(rig.backend.released, ["BlueLake"])
-        let order = ["release BlueLake", "open fx-1"].map { rig.log.index(of: $0) ?? -1 }
+        XCTAssertEqual(rig.locks.freed, ["free \(a.session)"])
+        let order = ["free \(a.session)", "open fx-1"].map { rig.log.index(of: $0) ?? -1 }
         XCTAssertEqual(order, order.sorted())
         XCTAssertFalse(order.contains(-1))
         XCTAssertEqual(agent(s, a.session)?.state, .done)
     }
 
-    func testAFailedReservationReleaseIsLoggedAndStillReleases() async throws {
-        let rig = SwarmRig()
-        let (s, a) = await running(rig)
-        rig.backend.releaseFails = true
-        await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
-        XCTAssertEqual(agent(s, a.session)?.state, .done)
-        XCTAssertEqual(rig.backend.returned, ["fx-1"])
-        let errors = rig.store.log(swarm: try XCTUnwrap(s.newestRecord(project: project)).id).filter { $0.kind == .error }
-        XCTAssertTrue(errors.contains { $0.detail.contains("reservations") }, "\(errors.map(\.detail))")
-    }
-
-    /// stop() during the reservation release: the agent is retired once, by stop, not as a need.
-    func testAStopDuringTheReservationReleaseRetiresOnce() async throws {
+    /// stop() while the need is being filed: the agent is retired once, by stop, not as a need.
+    func testAStopDuringTheReleaseRetiresOnce() async throws {
         let rig = SwarmRig()
         let (s, a) = await running(rig)
         let controller = try XCTUnwrap(s.newestRecord(project: SwarmFixtures.project).flatMap { s.controller(id: $0.id) })
-        rig.backend.onReleaseReservations = { [unowned controller] in controller.stop(reason: "test") }
+        rig.backend.during = { [unowned controller] in if $0 == "comment fx-1" { controller.stop(reason: "test") } }
         await turnEnds(s, a, saying: [.blocked("need credential: OpenAI test API key"), .need(key)])
         XCTAssertEqual(rig.allocator.released.map(\.account.label), ["Held"], "released once")
         XCTAssertNil(agent(s, a.session)?.marker)

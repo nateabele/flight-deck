@@ -22,8 +22,7 @@ struct ProjectHeaderRow: View {
     @State private var isHovered = false
     @State private var showingFlywheelConfirmation = false
     @State private var showingFlywheelSetupConfirmation = false
-    // Populated once by `.onAppear` for a plain project with no cached suggestion — see
-    // `flywheelStatus`'s doc comment for why this exists at all.
+    // Read off the main actor while Flight Control is off — see `probeFlywheelStatus`.
     @State private var probedFlywheelStatus: FlywheelStatus?
     @State private var showingSwarmPopover = false
     /// The project's Needs popover, from the swarm chip's "N needs waiting" or the menu.
@@ -38,6 +37,7 @@ struct ProjectHeaderRow: View {
     /// indicator redraws only when the status changes. Attached below, only while Flight
     /// Control is on for the project, so a plain project never builds the service.
     @StateObject private var flightControl = FlightControlSidebarModel()
+    @ObservedObject private var hookWarnings = HookWarnings.shared
 
     /// Whether this row should draw as the selected project. A pure static function rather than
     /// a computed property so `SidebarSelectionTests` can assert it without standing up a
@@ -163,6 +163,13 @@ struct ProjectHeaderRow: View {
             // nothing in it takes the mouse-down.
             Spacer(minLength: 4)
 
+            if let hookWarning {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .imageScale(.small)
+                    .foregroundStyle(.orange)
+                    .help(hookWarning)
+            }
+
             if let summary = swarmSummary {
                 SwarmHeaderChip(summary: summary, onNeeds: { showingNeedsPopover = true })
                     .popover(isPresented: $showingNeedsPopover, arrowEdge: .trailing) {
@@ -234,17 +241,11 @@ struct ProjectHeaderRow: View {
         // `.contextMenu`'s content closure is NOT menu-open-only — measured (a build counter
         // inside the closure incremented on every `@Published` re-render, 11 builds for 1
         // mount + 10 state changes with the menu never opened) — so `flywheelStatus`'s on-demand
-        // probe has to be memoized here rather than left to run on every render.
-        .onAppear {
-            probeFlywheelStatusIfNeeded()
-            attachFlightControl()
-        }
-        .onChange(of: isFlywheelEnabled) {
-            attachFlightControl()
-            // Enabling or turning off Flight Control installs or leaves hooks, which is exactly
-            // what `flywheelStatus` reports; the mount-time probe would otherwise outlive it.
-            probedFlywheelStatus = FlywheelProjectProbe.status(of: repo.url)
-        }
+        // probe has to be memoized here rather than left to run on every render. It runs again
+        // when Flight Control goes off, because turning it on installed hooks.
+        .task(id: isFlywheelEnabled) { await probeFlywheelStatus() }
+        .onAppear { attachFlightControl() }
+        .onChange(of: isFlywheelEnabled) { attachFlightControl() }
         .contextMenu {
             Button("New Session") { store.newClaudeTab(in: repo.url) }
             Button(repo.isCollapsed ? "Expand" : "Collapse") { toggle() }
@@ -265,11 +266,10 @@ struct ProjectHeaderRow: View {
             Button("Close Project", role: .destructive, action: onClose)
             Divider()
             // Present for every not-yet-enabled project, not only one the probe detected at
-            // add-time: `flywheelStatus` re-probes on demand (cheap FileManager checks) so a
-            // plain repo with no cached suggestion still gets offered a path in. Title and
-            // action fork on detection — a project already carrying `.beads`/
-            // `.agent-mail.yaml` only needs `enableFlywheel`'s guard+hook install, while a
-            // plain repo needs `setupFlywheel` to bootstrap those markers first. An
+            // add-time, so a plain repo with no cached suggestion still gets offered a path in.
+            // Title and action fork on detection — a project already carrying `.beads` only
+            // needs `enableFlywheel`'s guard+hook install, while a plain repo needs
+            // `setupFlywheel` to bootstrap that first. An
             // already-enabled project shows a disabled label instead of a redundant action.
             // Placed directly above "Configure…" by request.
             if isFlywheelEnabled {
@@ -305,8 +305,12 @@ struct ProjectHeaderRow: View {
                 Button("Enable Flight Control…") { showingFlywheelConfirmation = true }
                 removeFromRepoItem
             } else {
-                Button("Set Up Flight Control…") { showingFlywheelSetupConfirmation = true }
-                removeFromRepoItem
+                Button("Set Up Flight Control…") {
+                    Task {
+                        await probeFlywheelStatus(evenWithoutTasks: true)
+                        showingFlywheelSetupConfirmation = true
+                    }
+                }
             }
             // Ellipsis because it opens a window, matching "Configure Tools…". Last rather
             // than above Close Project by request.
@@ -353,22 +357,28 @@ struct ProjectHeaderRow: View {
         .confirmationDialog("Turn off Flight Control for \(repo.displayName)?", isPresented: $showingTurnOff) {
             Button("Turn Off") { Task { await store.turnOffFlightControl(project: repo.url.standardizedFileURL.path) } }
         } message: {
-            Text("The swarm drains and stops, tasks it claimed go back to open, agents' file reservations are released, and Flight Deck stops watching. Hooks, AGENTS.md and the task data stay as they are.")
+            Text("The swarm drains and stops, tasks it claimed go back to open, agents' file locks are released, and Flight Deck stops watching. Hooks, AGENTS.md and the task data stay as they are.")
         }
         .confirmationDialog("Remove Flight Control from \(repo.displayName)?", isPresented: $showingRemoval) {
-            Button("Remove", role: .destructive) { Task { _ = await store.removeFlightControl(from: repo.url.standardizedFileURL) } }
+            Button("Remove", role: .destructive) {
+                Task {
+                    await store.removeFlightControl(from: repo.url.standardizedFileURL, confirmed: plannedRemovalChanges)
+                    await probeFlywheelStatus()
+                }
+            }
         } message: {
             Text(plannedRemovalChanges.joined(separator: "\n"))
         }
     }
 
-    /// Offered only while Flight Control is off and its guard or hook is still in the repo.
+    /// Offered only while Flight Control is off and something of it is still in the repo.
     @ViewBuilder private var removeFromRepoItem: some View {
-        if flywheelStatus.guardInstalled || flywheelStatus.beadsSyncHooksInstalled {
+        if flywheelStatus.removable {
             Button("Remove Flight Control from Repo…") {
-                plannedRemovalChanges = FlightControlRepoRemoval(runner: SystemFlywheelProcessRunner())
-                    .plannedChanges(repo: repo.url.standardizedFileURL)
-                showingRemoval = true
+                Task {
+                    plannedRemovalChanges = await store.flightControlRemoval.plannedChanges(repo: repo.url.standardizedFileURL)
+                    showingRemoval = true
+                }
             }
         }
     }
@@ -419,41 +429,33 @@ struct ProjectHeaderRow: View {
         return [summary.text] + (summary.banner.map { [$0] } ?? [])
     }
 
+    /// What is wrong with the project's git hooks, while Flight Control is on.
+    static func hookWarning(_ sentences: [String: String], for project: URL, isOn: Bool) -> String? {
+        isOn ? sentences[project.standardizedFileURL.path] : nil
+    }
+    private var hookWarning: String? { Self.hookWarning(hookWarnings.sentences, for: repo.url, isOn: isFlywheelEnabled) }
+
     private var isFlywheelEnabled: Bool {
         FlywheelEnablement.isEnabled(store.preferences?.projectSettings(repo.url.path))
     }
 
-    /// The cached probe (`store.flywheelSuggestion(for:)`) only ever holds a hit for a
-    /// project `insertSession` found to already be a flywheel project at add-time — a plain
-    /// repo never gets an entry, since the cache exists to drive what to *suggest*, not to
-    /// remember every non-hit. The context menu needs the detection either way to choose
-    /// between "Enable Flight Control…" and "Set Up Flight Control…", so a miss falls back to
-    /// `probedFlywheelStatus` — this row's own memoized on-demand probe, populated once by
-    /// `.onAppear` (see `probeFlywheelStatusIfNeeded`) rather than re-run here.
+    /// This row's own probe (`probeFlywheelStatus`), and until that lands the store's suggestion,
+    /// which knows whether the project has tasks but not what hooks it has.
     ///
-    /// Never probes inline, not even as a last resort: the old `FlywheelEnableResolution.status`
-    /// fallback did, and a render that landed before `.onAppear` (or after the suggestion was
-    /// dropped) paid several file reads per row. Before the first probe lands this reads as "not
-    /// a flywheel project", which nothing can act on — the menu is not open and no dialog is up
-    /// during the first `body` pass.
+    /// Never probes inline, not even as a last resort: this is read from `.contextMenu`'s content
+    /// closure, which SwiftUI rebuilds on every `body` evaluation, menu open or not.
     private var flywheelStatus: FlywheelStatus {
-        store.flywheelSuggestion(for: repo.url) ?? probedFlywheelStatus ?? FlywheelStatus(
-            hasBeads: false, hasAgentMailMarker: false, guardInstalled: false, beadsSyncHooksInstalled: false
+        probedFlywheelStatus ?? store.flywheelSuggestion(for: repo.url) ?? FlywheelStatus(
+            hasBeads: false, guardInstalled: false, beadsSyncHooksInstalled: false
         )
     }
 
-    /// Runs the FileManager-backed probe at most once per row mount, into `@State`, instead of
-    /// inline from `flywheelStatus`. `flywheelStatus` is read from `.contextMenu`'s content
-    /// closure, and that closure is NOT lazy / menu-open-only — SwiftUI rebuilds it on every
-    /// `body` evaluation, confirmed with a build counter (11 builds for 1 mount + 10
-    /// `@Published` re-renders, menu never opened) — so leaving the probe inline meant a
-    /// synchronous disk stat on every re-render of every plain project's row, e.g. once per
-    /// keystroke landing in any session under it. Skips the probe outright once the store
-    /// already has a cached suggestion, since that always wins over `probedFlywheelStatus` in
-    /// `flywheelStatus` anyway.
-    private func probeFlywheelStatusIfNeeded() {
-        guard probedFlywheelStatus == nil, store.flywheelSuggestion(for: repo.url) == nil else { return }
-        probedFlywheelStatus = FlywheelProjectProbe.status(of: repo.url)
+    /// Reads the project's hooks, off the main actor. Only while Flight Control is off, when the menu
+    /// shows what they are: reading them runs git several times.
+    private func probeFlywheelStatus(evenWithoutTasks: Bool = false) async {
+        guard !isFlywheelEnabled else { return }
+        let status = await FlywheelProjectProbe.status(of: repo.url, evenWithoutTasks: evenWithoutTasks)
+        if !Task.isCancelled { probedFlywheelStatus = status }
     }
 
     /// Follows the project's plans while Flight Control is on, and goes quiet when it is off.
@@ -483,6 +485,7 @@ struct ProjectHeaderRow: View {
         // children's, so its words are added here.
         if flightControl.status.kind != .idle { parts.append(flightControl.status.accessibilityLabel) }
         parts.append(contentsOf: Self.swarmAccessibilityParts(swarmSummary))
+        if let hookWarning { parts.append(hookWarning) }
         return parts.joined(separator: ", ")
     }
 }

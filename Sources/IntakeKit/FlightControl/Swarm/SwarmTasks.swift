@@ -7,8 +7,11 @@ public struct ReadyTask: Equatable, Sendable, Identifiable {
     public var priority: Int
     public var rank: Int?
     public var agentContext: String?
-    public init(id: String, title: String, priority: Int, rank: Int?, agentContext: String?) {
+    /// The task as br had it: another value means that something about it changed.
+    public var revision: String?
+    public init(id: String, title: String, priority: Int, rank: Int?, agentContext: String?, revision: String? = nil) {
         self.id = id; self.title = title; self.priority = priority; self.rank = rank; self.agentContext = agentContext
+        self.revision = revision
     }
     /// Decoded on demand, so an invalid block is reported per task and never repaired (L3-0 §4).
     public var block: Result<ExecutionBlock?, ExecutionBlockError> { ExecutionBlockCodec.decode(agentContext: agentContext) }
@@ -21,27 +24,37 @@ public struct TaskDetail: Equatable, Sendable {
     public var acceptance: String
     public var status: String
     public var assignee: String?
-    public init(id: String, title: String, description: String, acceptance: String, status: String, assignee: String?) {
+    /// As `ReadyTask.revision`.
+    public var revision: String?
+    public init(id: String, title: String, description: String, acceptance: String, status: String, assignee: String?,
+                revision: String? = nil) {
         self.id = id; self.title = title; self.description = description; self.acceptance = acceptance
-        self.status = status; self.assignee = assignee
+        self.status = status; self.assignee = assignee; self.revision = revision
     }
 }
 
 public struct TaskStatusReading: Equatable, Sendable {
     public var status: String
     public var assignee: String?
-    public init(status: String, assignee: String?) { self.status = status; self.assignee = assignee }
+    /// As `ReadyTask.revision`.
+    public var revision: String?
+    public init(status: String, assignee: String?, revision: String? = nil) {
+        self.status = status; self.assignee = assignee; self.revision = revision
+    }
 }
 
 /// br's claim is atomic (probed: a second claim fails `VALIDATION_FAILED`, `retryable: true`).
-/// `failed` is every other non-zero exit; the controller treats it like a conflict for this tick.
+/// `failed` is every other non-zero exit. The controller leaves the task alone for a while after either.
 public enum ClaimOutcome: Equatable, Sendable { case claimed, conflict, failed(String) }
 
 public struct ReadyRow: Equatable, Sendable {
     public var id: String
     public var title: String
     public var priority: Int
-    public init(id: String, title: String, priority: Int) { self.id = id; self.title = title; self.priority = priority }
+    public var revision: String?
+    public init(id: String, title: String, priority: Int, revision: String? = nil) {
+        self.id = id; self.title = title; self.priority = priority; self.revision = revision
+    }
 }
 
 /// An unmet need bead (`deferred`, label `need`) a blocked agent's task can be linked to.
@@ -75,8 +88,13 @@ public enum SwarmTaskDecoding {
     public static func readyRows(_ data: Data) -> [ReadyRow]? {
         rows(data)?.compactMap { row in
             guard let id = row["id"] as? String else { return nil }
-            return ReadyRow(id: id, title: row["title"] as? String ?? id, priority: row["priority"] as? Int ?? 2)
+            return ReadyRow(id: id, title: row["title"] as? String ?? id, priority: row["priority"] as? Int ?? 2, revision: revision(row))
         }
+    }
+
+    /// br moves `updated_at` for every write to a task, a comment included.
+    private static func revision(_ row: [String: Any]) -> String {
+        ["status", "assignee", "updated_at"].map { row[$0] as? String ?? "" }.joined(separator: "|")
     }
 
     /// `br scheduler --format json`: `{schema:"br.scheduler.v1", recommendations:[{rank, issue:{id}}]}`.
@@ -135,14 +153,15 @@ public enum SwarmTaskDecoding {
                           description: o["description"] as? String ?? "",
                           acceptance: o["acceptance_criteria"] as? String ?? "",
                           status: o["status"] as? String ?? "unknown",
-                          assignee: (o["assignee"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                          assignee: (o["assignee"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                          revision: o["updated_at"] == nil ? nil : revision(o))
     }
 
     /// Ready rows in scheduler order. Only READY rows are ever returned: the scheduler ranks the
     /// whole project, and a ranked task that is not ready (blocked, claimed) must never be claimed.
     /// Unranked rows follow, by priority then id, so the order is total and stable.
     public static func join(ready: [ReadyRow], ranks: [String: Int], contexts: [String: String]) -> [ReadyTask] {
-        ready.map { ReadyTask(id: $0.id, title: $0.title, priority: $0.priority, rank: ranks[$0.id], agentContext: contexts[$0.id]) }
+        ready.map { ReadyTask(id: $0.id, title: $0.title, priority: $0.priority, rank: ranks[$0.id], agentContext: contexts[$0.id], revision: $0.revision) }
             .sorted { a, b in
                 switch (a.rank, b.rank) {
                 case let (x?, y?): return x < y

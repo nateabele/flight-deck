@@ -167,11 +167,13 @@ final class ReviewBarModelTests: XCTestCase {
     /// The in-progress row's planned delivery, in words: no raw action kinds, no "FD".
     func testPlannedDeliveryInWords() {
         XCTAssertEqual(ReviewBarModel.plannedDelivery(assignee: "BlueFalcon", rating: .scopeChange, reason: "r", hasSession: true),
-                       "BlueFalcon: session message + mail")
+                       "BlueFalcon: session message")
         XCTAssertEqual(ReviewBarModel.plannedDelivery(assignee: "BlueFalcon", rating: .invalidating, reason: "r", hasSession: true),
-                       "BlueFalcon: task taken back + session message + mail")
+                       "BlueFalcon: task taken back + session message")
         XCTAssertEqual(ReviewBarModel.plannedDelivery(assignee: "BlueFalcon", rating: .scopeChange, reason: "r", hasSession: false),
-                       "BlueFalcon has no Flight Deck session — mail only")
+                       "BlueFalcon has no Flight Deck session — task comment only")
+        XCTAssertEqual(ReviewBarModel.plannedDelivery(assignee: "BlueFalcon", rating: .clarifying, reason: "r", hasSession: true),
+                       "BlueFalcon: notice")
     }
 
     /// An edit's fields, one line each, in the order the sheet listed them.

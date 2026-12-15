@@ -1,12 +1,13 @@
 #if DEBUG
+import FleetKit
 import Foundation
 import IntakeKit
 
 /// `-FlightControlFixtureBackend <dir>` — Debug builds only, and only with
-/// `-FlightDeckResetState` (`FlightDeckApp`). Points `am`/`br` at the stubs
+/// `-FlightDeckResetState` (`FlightDeckApp`). Points `br` at the stub
 /// `scripts/make-flight-control-fixture.py` built, the swarms root at its `state/`, and routing
 /// and capacity at deterministic stand-ins, so SwarmUITests drives the real app with no real
-/// br, am, account or agent. Never compiled into Release.
+/// br, account or agent. Never compiled into Release.
 struct FlightControlFixtureBackend {
     let root: URL
 
@@ -16,7 +17,7 @@ struct FlightControlFixtureBackend {
     }
 
     var tools: FlywheelToolPaths {
-        FlywheelToolPaths(am: root.appendingPathComponent("bin/am").path, br: root.appendingPathComponent("bin/br").path)
+        FlywheelToolPaths(br: root.appendingPathComponent("bin/br").path)
     }
     var projectPath: String { root.appendingPathComponent("project", isDirectory: true).standardizedFileURL.path }
     var swarmsRoot: URL { root.appendingPathComponent("state", isDirectory: true) }
@@ -28,10 +29,42 @@ struct FlightControlFixtureBackend {
         let routing: Routing
     }
 
+    /// Answers the stub agents' edits from `store`'s file locks, for as long as it lives. A real agent's
+    /// hook asks over the control socket, which a reset run never opens. A stub writes the file's path to
+    /// `edits/<its name>`, and reads the status, then the agent's message, from `edits/<its name>.reply`.
+    @MainActor
+    func answerEdits(in store: SessionStore) {
+        Task { [weak store] in
+            while await answerWaitingEdits(in: store) { try? await Task.sleep(for: .milliseconds(250)) }
+        }
+    }
+
+    @MainActor
+    private func answerWaitingEdits(in store: SessionStore?) async -> Bool {
+        guard let store else { return false }
+        let folder = root.appendingPathComponent("edits", isDirectory: true)
+        for agent in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !agent.contains(".") {
+            let request = folder.appendingPathComponent(agent)
+            guard let file = try? String(contentsOf: request, encoding: .utf8),
+                  let tab = store.session(project: projectPath, agentName: agent) else { continue }
+            try? FileManager.default.removeItem(at: request)
+            let reply = await store.lockService.handle(WireLockRequest(op: WireLockRequest.Op.edit, paths: [file]), caller: .session(tab.id))
+            try? "\(reply.status)\n\(reply.text ?? "")\n"
+                .write(to: folder.appendingPathComponent(agent + ".reply"), atomically: true, encoding: .utf8)
+        }
+        return true
+    }
+
+    /// Asked for once by the app, as soon as its store is built; that is also when the stubs' edits begin to
+    /// be answered.
+    @MainActor
     func dependencies() -> SwarmDependencies? {
         guard let data = try? Data(contentsOf: root.appendingPathComponent("swarm-deps.json")),
               let table = try? JSONDecoder().decode(Table.self, from: data),
               let agent = AgentID(rawValue: table.routing.harness) else { return nil }
+        if let store = SessionStore.current, FileManager.default.fileExists(atPath: root.appendingPathComponent("edits").path) {
+            answerEdits(in: store)
+        }
         let slots = FixtureSlots(pools: table.pools)
         let router = FixtureRouter(agent: agent, model: table.routing.model,
                                    pool: PoolID(table.routing.pool))

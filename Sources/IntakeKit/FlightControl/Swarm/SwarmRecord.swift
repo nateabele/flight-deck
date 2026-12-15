@@ -168,10 +168,19 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// A crash between the claim landing and the record being saved leaves this set, which is
     /// how a restore finds out whether to adopt the claim (Review Focus: crash mid-claim).
     public var pendingClaim: String?
-    /// Set when this agent must never be reused again: its context reset failed, or it never
+    /// Set when this agent must never be reused again: its context was not reset, or it never
     /// showed a composer (spec §10).
     public var excludedFromReuse: Bool
-    /// A short human note for the row: "stuck at start", "reset failed", "tab closed".
+    /// True for an agent the swarm opened and has not typed a prompt at, whose context is therefore
+    /// clean. Nil, which is also what an older app saved, counts as prompted.
+    public var neverPrompted: Bool?
+    /// What an agent whose task was taken back has not been told yet. Its tab may be frozen, and is
+    /// never woken for this.
+    public var owedNotice: String?
+    /// The conversation that notice is for, and how often it was tried.
+    public var noticeConversation: UUID?
+    public var noticeTries: Int?
+    /// A short human note for the row: "stuck at start", "reset failed", "replaced", "tab closed".
     public var marker: String?
     /// The last task this agent closed — what the row's *done* marker names.
     public var lastTask: String?
@@ -199,12 +208,49 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
         self.lastTask = nil; self.stateSince = stateSince
         self.handedOffFrom = nil; self.handedOffTo = nil
     }
+
+    /// The `marker` of an agent whose task Flight Deck took back because it was silent or had ended.
+    public static let returnedMarker = "task returned"
+    /// Such an agent: it left the swarm, and its tab may still be open.
+    public var wasReturned: Bool { state == .done && marker == Self.returnedMarker }
+    public mutating func dropNotice() { owedNotice = nil; noticeConversation = nil; noticeTries = nil }
 }
 
 public struct WaitingTask: Codable, Equatable, Sendable {
     public var task: String
     public var reason: String
     public init(task: String, reason: String) { self.task = task; self.reason = reason }
+}
+
+/// A ready task the swarm could not claim, and when it tries again.
+public struct ClaimFailure: Codable, Equatable, Sendable {
+    /// The first wait, and the longest; each failure doubles it.
+    public static let firstWait: TimeInterval = 60, longestWait: TimeInterval = 600
+
+    public var reason: String
+    /// The task as `br ready` listed it (`ReadyTask.revision`). Once that differs, it is tried at once.
+    public var revision: String?
+    public var wait: TimeInterval
+    public var until: Date
+
+    public init(reason: String, revision: String?, wait: TimeInterval, until: Date) {
+        self.reason = reason; self.revision = revision; self.wait = wait; self.until = until
+    }
+}
+
+/// How often one task was taken back from an agent of the swarm. A task that two agents lost waits for a
+/// person: a third would most likely go the same way, and each opens a tab.
+public struct TaskReturns: Codable, Equatable, Sendable {
+    public static let limit = 2
+    public static let reason = "on hold: two agents lost it. Change the task, or pause and resume the swarm, to try again"
+
+    public var count: Int
+    /// The task as br had it once that was over (`ReadyTask.revision`); nil until that was read. Once it
+    /// differs, someone changed the task.
+    public var revision: String?
+    public var isHeld: Bool { count >= Self.limit }
+
+    public init(count: Int, revision: String? = nil) { self.count = count; self.revision = revision }
 }
 
 /// A swarm that paused itself over failing launches, and when it tries again.
@@ -252,6 +298,11 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// The titles of the tasks or gates this swarm's intake is parked behind (the reconciler's
     /// `ReconcilePlanner` writes titles, not ids); empty when it waits on nothing.
     public var waitingOn: [String] = []
+    /// Task → why it could not be claimed, while it is still ready.
+    public var claimFailures: [String: ClaimFailure] = [:]
+    /// Task → how often it was taken back from an agent here. A relaunch starts with none, and a person's
+    /// Resume lifts what is on hold.
+    public var returns: [String: TaskReturns] = [:]
     /// Why the swarm last stopped; nil while it has not.
     public var stopCause: SwarmStopCause? = nil
     /// Set while the swarm waits to try launching again after it paused itself, and while it tries;
@@ -259,6 +310,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var launchRetry: LaunchRetry? = nil
     public var intake: UUID? { filter.intakeID }
     public var key: SwarmKey { SwarmKey(project: project, intake: intake) }
+    /// The tasks on hold.
+    public var held: Set<String> { Set(returns.filter { $0.value.isHeld }.keys) }
 
     public init(id: UUID, project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter,
                 state: SwarmState, agents: [SwarmAgentRecord], createdAt: Date, autoCap: Bool = false) {
@@ -289,6 +342,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         autoCap = try c.decodeIfPresent(Bool.self, forKey: .autoCap) ?? false
         lane = try c.decodeIfPresent(SwarmLane.self, forKey: .lane) ?? .main
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
+        claimFailures = try c.decodeIfPresent([String: ClaimFailure].self, forKey: .claimFailures) ?? [:]
+        returns = try c.decodeIfPresent([String: TaskReturns].self, forKey: .returns) ?? [:]
         stopCause = try c.decodeIfPresent(SwarmStopCause.self, forKey: .stopCause)
         launchRetry = try c.decodeIfPresent(LaunchRetry.self, forKey: .launchRetry)
     }
@@ -325,6 +380,13 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public func load(of pool: PoolID) -> Int { agents.filter { $0.fillsSlot && $0.block.block.pool == pool }.count }
 
     public func poolCap(_ pool: PoolID) -> Int? { poolCaps[pool.rawValue] }
+
+    /// The ready tasks on hold, and those it cannot claim when that is all it has to do.
+    public var stalledOn: [String] {
+        guard state == .running else { return [] }
+        let onHold = held.intersection(waiting.map(\.task))
+        return (activeCount == 0 ? onHold.union(claimFailures.keys) : onHold).sorted()
+    }
 }
 
 /// One line of `swarm-log/<swarm id>.jsonl` (spec §2).
@@ -336,6 +398,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case need
         /// A swarm parked behind other work, woken when it clears, or adopted from another swarm.
         case park, wake, adopt
+        /// A silent or ended agent's task went back to open; its tab stays.
+        case reclaim
     }
     public var at: Date
     public var kind: Kind

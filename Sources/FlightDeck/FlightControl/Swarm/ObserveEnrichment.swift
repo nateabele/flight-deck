@@ -6,12 +6,13 @@ enum ObserveEnrichment {
     static func enrich(_ snapshot: FlywheelSnapshot, contests: [String: Contest], activity: [String: Date],
                        blocked: Set<String>) -> FlywheelSnapshot {
         var out = snapshot
-        // am knows holders, not waiters; a guard block names both.
+        // The locks know the agents they refused; a BLOCKED: line that names a held file adds its own.
         out.reservations = snapshot.reservations?.map { reservation in
             let held = HeldReservation(pattern: reservation.file, holder: reservation.holder, since: reservation.since)
-            let waiters = contests.filter { _, contest in
+            let contested = contests.filter { _, contest in
                 contest.holder == reservation.holder && held.covers(file: contest.file)
-            }.map(\.key).sorted()
+            }.map(\.key)
+            let waiters = Set(reservation.waiters).union(contested).sorted()
             return FlywheelReadCommands.RawReservation(file: reservation.file, holder: reservation.holder,
                                                        since: reservation.since, waiters: waiters)
         }

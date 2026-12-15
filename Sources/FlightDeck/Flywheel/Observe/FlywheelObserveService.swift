@@ -16,13 +16,21 @@ final class FlywheelObserveService: ObservableObject {
 
     @Published private(set) var projections: [String: FlywheelProjection] = [:]
 
-    /// Fired whenever a poll lands a new projection for any enabled project — the
+    /// Fired whenever a poll of `br` lands a new projection for any enabled project — the
     /// fleet-wide notifier hook (distinct from `@Published projections`, which drives
     /// SwiftUI observation directly).
     var onProjectionsChanged: (([String: FlywheelProjection]) -> Void)?
-    /// Adds what Observe cannot read itself — guard-block waiters, tab activity, BLOCKED:
-    /// declarations — before the projection is computed. Set by `SessionStore` (L3-S).
+    /// Adds what Observe cannot read itself — tab activity, BLOCKED: declarations and who they say
+    /// waits — before the projection is computed. Set by `SessionStore` (L3-S).
     var enrich: ((String, FlywheelSnapshot) -> FlywheelSnapshot)?
+
+    /// Project key → its tabs and file locks. Set by `SessionStore`.
+    var localLanes: (String) -> LocalLanes = { _ in LocalLanes() }
+    /// Project key → whether a drawer, or an agent that waits, depends on its local lanes now.
+    var wantsLocalLanes: (String) -> Bool = { _ in true }
+    /// Fired when only a project's tabs or locks changed. Never `onProjectionsChanged`, which makes
+    /// the swarm read `br`: locks change many times a minute.
+    var onLocalLanesChanged: (([String: FlywheelProjection]) -> Void)?
 
     init(reads: FlywheelReadCommands = FlywheelReadCommands(), clock: WatchClock? = nil,
          stallThreshold: TimeInterval = 600, now: @escaping () -> Date = Date.init) {
@@ -46,22 +54,15 @@ final class FlywheelObserveService: ObservableObject {
         let key = Self.key(path)
         guard watchers[key] == nil else { return }
 
-        let watcher = FlywheelWatcher(project: path, watchPaths: watchPaths, reads: reads,
-                                       clock: clock) { [weak self] snapshot in
-            // `disable(project:)` stops the watcher but cannot cancel a priming
-            // `repollNow()` already in flight (its subprocess round-trip is a real async
-            // gap `stop()` has no visibility into) — a repoll that lands after disable
-            // must not resurrect a torn-down projection. `watchers[key]` is the liveness
-            // source of truth: once `disable` has run, the entry is gone and this closure
-            // drops the late result instead of writing it back into the maps.
-            guard let self, self.watchers[key] != nil else { return }
-            let enriched = self.enrich?(key, snapshot) ?? snapshot
-            let projection = FlywheelProjection.project(enriched, now: self.now(),
-                                                          stallThreshold: self.stallThreshold,
-                                                          previous: self.projections[key])
-            self.projections[key] = projection
-            self.onProjectionsChanged?(self.projections)
-        }
+        let watcher = FlywheelWatcher(
+            project: path, watchPaths: watchPaths, reads: reads, clock: clock,
+            localLanes: { [weak self] in self?.localLanes(key) ?? LocalLanes() },
+            // One that shows a waiter is followed until it shows none: no row may keep saying it.
+            wantsLocalLanes: { [weak self] in self.map { $0.wantsLocalLanes(key) || $0.showsWaiter(key) } ?? false },
+            showsWaiter: { [weak self] in self?.showsWaiter(key) ?? false },
+            now: now,
+            onLocalChange: { [weak self] in self?.project($0, key, then: \.onLocalLanesChanged) },
+            onChange: { [weak self] in self?.project($0, key, then: \.onProjectionsChanged) })
         watchers[key] = watcher
         watcher.start()
         // Priming poll: `enable` stays synchronous (callers don't await it), but
@@ -70,6 +71,26 @@ final class FlywheelObserveService: ObservableObject {
         // the clock's next scheduled beat.
         Task { await watcher.repollNow() }
     }
+
+    private func project(_ snapshot: FlywheelSnapshot, _ key: String,
+                         then notify: (FlywheelObserveService) -> (([String: FlywheelProjection]) -> Void)?) {
+        // `disable(project:)` stops the watcher but cannot cancel a priming
+        // `repollNow()` already in flight (its subprocess round-trip is a real async
+        // gap `stop()` has no visibility into) — a repoll that lands after disable
+        // must not resurrect a torn-down projection. `watchers[key]` is the liveness
+        // source of truth: once `disable` has run, the entry is gone and this
+        // drops the late result instead of writing it back into the maps.
+        guard watchers[key] != nil else { return }
+        let enriched = enrich?(key, snapshot) ?? snapshot
+        projections[key] = FlywheelProjection.project(enriched, now: now(), stallThreshold: stallThreshold,
+                                                      previous: projections[key])
+        notify(self)?(projections)
+    }
+
+    private func showsWaiter(_ key: String) -> Bool { projections[key]?.reservations.contains { !$0.waiters.isEmpty } == true }
+
+    /// One beat for every project, as the clock gives them.
+    func drain() { for watcher in watchers.values { watcher.drain() } }
 
     /// Stops the watcher and drops both map entries, so `projection(forProject:)` reads
     /// `nil` immediately after — no stale projection lingers for a disabled project.

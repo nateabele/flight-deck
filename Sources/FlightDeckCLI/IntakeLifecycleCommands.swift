@@ -103,7 +103,7 @@ final class LifecycleCommandRunner {
     }
 
     /// The desktop's own confirmation text for Turn Off (`ProjectHeaderRow`).
-    static let turnOffWarning = "Turn off Flight Control for this project? The swarm drains and stops, tasks it claimed go back to open, agents' file reservations are released, and Flight Deck stops watching. Hooks, AGENTS.md and the task data stay as they are."
+    static let turnOffWarning = "Turn off Flight Control for this project? The swarm drains and stops, tasks it claimed go back to open, agents' file locks are released, and Flight Deck stops watching. Hooks, AGENTS.md and the task data stay as they are."
 
     func start() {
         switch command {

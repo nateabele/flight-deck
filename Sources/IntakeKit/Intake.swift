@@ -77,22 +77,27 @@ public struct ReleaseRecord: Codable, Equatable, Sendable {
     public var appliedSteps: Int
     public var idMap: [String: String]
     public var error: String?
-    /// Delivery failures (mail/inject/reclaim) from `IntakeDelivery.deliver`. Kept apart from
+    /// Delivery failures (a reclaim, or a comment on the task) from `IntakeDelivery`. Kept apart from
     /// `error` because they never make a release partial — the beads were written either way,
     /// and only the notice to a holder went missing.
     public var warnings: [String]
+    /// The warnings a quit would owe: the release is recorded before its tasks' holders are told.
+    /// Emptied once they have been; the next launch moves any left into `warnings`.
+    public var untold: [String]
     public init(releasedAt: Date, appliedSteps: Int, idMap: [String: String], error: String? = nil,
-                warnings: [String] = []) {
+                warnings: [String] = [], untold: [String] = []) {
         self.releasedAt = releasedAt
         self.appliedSteps = appliedSteps
         self.idMap = idMap
         self.error = error
         self.warnings = warnings
+        self.untold = untold
     }
 
-    enum CodingKeys: String, CodingKey { case releasedAt, appliedSteps, idMap, error, warnings }
+    enum CodingKeys: String, CodingKey { case releasedAt, appliedSteps, idMap, error, warnings, untold }
 
-    /// `warnings` is optional on the wire so a record written before it existed still loads.
+    /// `warnings` and `untold` are optional on the wire so a record written before either existed
+    /// still loads.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         releasedAt = try c.decode(Date.self, forKey: .releasedAt)
@@ -100,6 +105,7 @@ public struct ReleaseRecord: Codable, Equatable, Sendable {
         idMap = try c.decode([String: String].self, forKey: .idMap)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        untold = try c.decodeIfPresent([String].self, forKey: .untold) ?? []
     }
 }
 

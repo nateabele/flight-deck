@@ -90,8 +90,8 @@ struct ReleasedBar: View {
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("intake-primary-action")
         switch primaryKey {
-        case .defaultAction: button.keyboardShortcut(.defaultAction)
-        case .commandReturn: button.keyboardShortcut(.return, modifiers: .command)
+        case .defaultAction: button.screenShortcut("Dismiss", .defaultAction)
+        case .commandReturn: button.screenShortcut("Dismiss", KeyboardShortcut(.return, modifiers: .command))
         case .none: button
         }
     }

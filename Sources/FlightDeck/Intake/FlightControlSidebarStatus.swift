@@ -95,7 +95,7 @@ struct FlightControlSidebarStatus: Equatable {
             switch s.execution.flatMap(IntakeDisplayStatus.Execution.init(rawValue:)) {
             case .blocked: return "a task is blocked"
             case .waitingOnYou: return "answer its needs"
-            case .stalled: return "an agent stopped making progress"
+            case .stalled: return "it stopped making progress"
             case .unstaffed: return "no agent took its ready work"
             case .waiting: return "waiting on a gate for a day"
             // A pause by hand never needs you, so a paused plan that does paused itself.

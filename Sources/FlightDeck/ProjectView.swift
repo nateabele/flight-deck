@@ -114,7 +114,7 @@ struct ProjectView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("project-view")
-        .onAppear { probeFlywheelStatusIfNeeded() }
+        .task(id: isFlywheelEnabled) { await probeFlywheelStatus() }
         .onChange(of: intent) { _, text in intakeService.setDraft(text, inProject: projectPath) }
         .onChange(of: composerExpanded) { _, expanded in intakeService.setComposerExpanded(expanded, inProject: projectPath) }
         .alert(confirmationTitle, isPresented: Binding(
@@ -195,7 +195,10 @@ struct ProjectView: View {
                 if flywheelStatus.isFlywheelProject {
                     showingFlywheelConfirmation = true
                 } else {
-                    showingFlywheelSetupConfirmation = true
+                    Task {
+                        await probeFlywheelStatus(evenWithoutTasks: true)
+                        showingFlywheelSetupConfirmation = true
+                    }
                 }
             }
         }
@@ -207,13 +210,12 @@ struct ProjectView: View {
         .accessibilityIdentifier("project-flywheel-disabled")
     }
 
-    /// Runs the FileManager-backed probe at most once per view mount — see
-    /// `ProjectHeaderRow.probeFlywheelStatusIfNeeded`'s doc comment for the render-cost this
-    /// avoids; this view's `body` isn't read from a `.contextMenu` closure, but memoizing it
-    /// the same way keeps a resize/selection-change re-render from re-statting the repo.
-    private func probeFlywheelStatusIfNeeded() {
-        guard probedFlywheelStatus == nil, store.flywheelSuggestion(for: repo.url) == nil else { return }
-        probedFlywheelStatus = FlywheelProjectProbe.status(of: repo.url)
+    /// Reads the project's hooks, off the main actor, for the dialog's list of what it will
+    /// install: see `ProjectHeaderRow.probeFlywheelStatus`.
+    private func probeFlywheelStatus(evenWithoutTasks: Bool = false) async {
+        guard !isFlywheelEnabled else { return }
+        let status = await FlywheelProjectProbe.status(of: repo.url, evenWithoutTasks: evenWithoutTasks)
+        if !Task.isCancelled { probedFlywheelStatus = status }
     }
 
     /// The Intakes column over the detail pane, rather than beside it in an `HSplitView`: the
@@ -257,6 +259,9 @@ struct ProjectView: View {
 
             intakesColumn(collapsed: collapsed)
         }
+        // For the toolbar's toggle, listed from here: in full screen the toolbar is a window of
+        // its own, where the ⌘/ overlay would not find it.
+        .listsShortcuts([ShortcutItem(inspectorBinding.wrappedValue ? "Hide Inspector" : "Show Inspector", "i", [.command, .option])])
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 // The trailing counterpart of the list toggle (`listToggle`): `.primaryAction`
@@ -355,6 +360,7 @@ struct ProjectView: View {
             }
             .focused($listFocused)
             .background { if listFocused { planShortcuts } }
+            .listsShortcuts(listShortcuts)
             listFooter
             Divider()
             if composerExpanded {
@@ -388,7 +394,7 @@ struct ProjectView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .keyboardShortcut("s", modifiers: [.command, .option])
+        .screenShortcut(collapsed ? "Expand Intakes" : "Collapse Intakes", KeyboardShortcut("s", modifiers: [.command, .option]))
         .help(collapsed ? "Expand Intakes (⌥⌘S)" : "Collapse Intakes (⌥⌘S)")
         .accessibilityLabel(collapsed ? "Expand Intakes" : "Collapse Intakes")
         .accessibilityIdentifier("intake-list-toggle")
@@ -448,6 +454,15 @@ struct ProjectView: View {
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
+    }
+
+    /// `planShortcuts` as the ⌘/ overlay lists them: whenever a selected plan is in view, saying
+    /// where the focus has to be.
+    private var listShortcuts: [ShortcutItem] {
+        guard let id = selectionBinding.wrappedValue else { return [] }
+        return [ShortcutItem(intakeService.isArchived(id) ? "Unarchive Plan (in the list)" : "Archive Plan (in the list)",
+                             "a", [.control, .command]),
+                ShortcutItem("Move Plan to Trash (in the list)", .delete)]
     }
 
     /// Show Archived, and an action menu for the selected plan — the footer's controls, under

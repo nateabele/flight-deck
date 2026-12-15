@@ -5,6 +5,8 @@ enum SwarmTiming {
     /// Spec §10: no composer within two minutes is "stuck at start".
     static let composerTimeout: TimeInterval = 120
     static let deliveryPoll: Duration = .seconds(1)
+    /// Typing `/clear` takes no time, but nothing else bounds it.
+    static let resetPatience: TimeInterval = 30
     /// Spec §10: three spawn failures in a row on one config pause the swarm.
     static let spawnFailureLimit = 3
     /// How long after its prompt was typed an idle agent that has not started is taken to have
@@ -15,14 +17,25 @@ enum SwarmTiming {
     static let launchRetryWaits: [TimeInterval] = [300, 900, 1_800, 3_600]
 }
 
+enum ResetOutcome {
+    case done
+    /// This kind of agent cannot be reset, so a fresh one takes its next task. Routine, not an error.
+    case unsupported
+    case failed
+    /// What the row of an agent that was not reset says.
+    var marker: String { self == .unsupported ? "replaced" : "reset failed" }
+}
+
 /// The three steps of starting work on an agent, split so the controller can claim between the
-/// spawn (which boots the Agent Mail identity the claim names) and the prompt — spec §4's order.
+/// spawn (which gives the tab the name the claim uses) and the prompt — spec §4's order.
 @MainActor
 protocol SwarmAgentLauncher: AnyObject {
     func createAgent(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async -> Result<SessionRef, SpawnError>
     /// Types `prompt` once the tab has a composer. `.composerTimeout` after `SwarmTiming.composerTimeout`.
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError>
-    func resetContext(_ session: UUID) async -> Bool
+    /// False when the tab's kind of agent can never be reset.
+    func canReset(_ session: UUID) -> Bool
+    func resetContext(_ session: UUID) async -> ResetOutcome
     /// Closes a tab that never took a prompt.
     func close(_ session: UUID)
 }
@@ -73,7 +86,7 @@ struct PromptDelivery {
 }
 
 /// L3-S's `SwarmSpawner`: creates a tab through `createSession(agent:in:account:overrides:)`,
-/// which boots the Agent Mail identity for a Flight Control project, and types the first prompt
+/// which names the agent in a Flight Control project, and types the first prompt
 /// once the tab can take it. Built from closures so the contract is testable without a GUI;
 /// `live(store:)` binds them to the store.
 @MainActor
@@ -84,8 +97,8 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     private let exists: (UUID) -> Bool
     private let discard: (UUID) -> Void
     private let identity: (UUID) -> FlywheelIdentity?
-    /// Names a spawned tab after its Agent Mail identity (`AGENT_NAME`), so the sidebar, the
-    /// swarm's records and the mail all call the agent the same thing.
+    /// Names a spawned tab after its agent (`AGENT_NAME`), so the sidebar, the swarm's records and
+    /// the file locks all call the agent the same thing.
     private let rename: (UUID, String) -> Void
     /// Named apart from the `session` locals below, which would otherwise shadow it.
     private let lookupSession: (UUID) -> Session?
@@ -108,9 +121,11 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             create: { [weak store] agent, dir, account, overrides in
                 guard let store else { return .failure(.agentFailed(agent: agent.displayName, why: "the app is shutting down")) }
                 // `selecting: false`: a swarm spawn must never move the desk's selection.
-                // Marked here because the mark has to be on the tab before it launches; see `Session.openedBySwarm`.
+                // Before the tab, so that the agent's first edit finds the project's checkout read.
+                store.lockService.prepare(project: dir)
+                // Marked here because the mark has to be on the tab before it launches; see `Session.swarmAgent`.
                 return await store.createSession(agent: agent, in: dir, account: account, selecting: false,
-                                                 overrides: overrides, openedBySwarm: true)
+                                                 overrides: overrides, swarmAgent: true)
             },
             exists: { [weak store] in store?.sessionExists($0) ?? false },
             // A tab the hand-off spawn opened and then could not use. Not offered to ⌘⇧T: it
@@ -134,7 +149,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     }
 
     /// `createAgent`, plus the tab it opened whether or not that tab is usable — the contract
-    /// spawn must close a tab it opened and cannot use (no Agent Mail identity).
+    /// spawn must close a tab it opened and cannot use (no agent name).
     private func createReportingTab(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async
         -> (result: Result<SessionRef, SpawnError>, tab: UUID?) {
         // A block can name any `AgentID`, but a spawn opens a TAB: an agent whose adapter cannot
@@ -150,7 +165,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             // that draft's id back as a success; the tab has to actually exist.
             guard exists(id) else { return (.failure(.launchFailed("the tab was refused")), nil) }
             guard let name = identity(id)?.agentName else {
-                return (.failure(.launchFailed("no Agent Mail identity — is Flight Control on for this project?")), id)
+                return (.failure(.launchFailed("the tab has no agent name. Is Flight Control on for this project?")), id)
             }
             rename(id, name)
             return (.success(SessionRef(id: id, agentName: name)), id)
@@ -163,10 +178,15 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
 
     func close(_ session: UUID) { discard(session) }
 
-    func resetContext(_ id: UUID) async -> Bool {
+    func canReset(_ id: UUID) -> Bool {
+        lookupSession(id).flatMap { registry.capabilities(for: $0.agent) }?.resetsContext ?? true
+    }
+
+    func resetContext(_ id: UUID) async -> ResetOutcome {
         guard let session = lookupSession(id), let capabilities = registry.capabilities(for: session.agent),
-              let result = try? await capabilities.resetContext(session), case .supported = result else { return false }
-        return true
+              let result = try? await capabilities.resetContext(session) else { return .failed }
+        if case .supported = result { return .done }
+        return .unsupported
     }
 
     /// The contract's one-call spawn (L3-0): create → claim → prompt. A hand-off driver returns

@@ -24,12 +24,14 @@ final class ContextResetTests: XCTestCase {
         XCTAssertEqual(sink.typed.map { $0.1 }, [session.id])
     }
 
-    func testCodexResetTypesNew() async throws {
-        let sink = Sink(); let caps = CodexRoutingCapabilities(); caps.commands = sink
-        guard case .supported = try await caps.resetContext(Session(title: "t", workingDirectory: "/p", agent: .codex)) else {
-            return XCTFail("expected supported")
+    /// codex's `/new` starts a thread Flight Deck did not configure: it has no edit hook, so the next
+    /// task would run with no file locks.
+    func testCodexIsNeverReset() async throws {
+        let store = SessionStore(provider: nil, persistence: nil)
+        let codex = try XCTUnwrap(store.routingCapabilities.capabilities(for: .codex))
+        guard case .unsupported = try await codex.resetContext(Session(title: "t", workingDirectory: "/p", agent: .codex)) else {
+            return XCTFail("a reset codex agent has no edit hook")
         }
-        XCTAssertEqual(sink.typed.map { $0.0 }, ["/new"])
     }
 
     func testARefusedTypeThrows() async {

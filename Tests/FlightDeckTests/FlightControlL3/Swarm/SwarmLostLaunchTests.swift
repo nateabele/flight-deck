@@ -40,6 +40,35 @@ final class SwarmLostLaunchTests: XCTestCase {
         XCTAssertEqual(rig.launcher.created.count, 2, "a fresh agent, not the one that never started")
     }
 
+    /// The lease may come for the same task at the same moment, from either side.
+    func testATaskThatAnAgentNeverStartedGoesBackOnce() async {
+        for leaseIsFirst in [false, true] {
+            let rig = SwarmRig()
+            let (c, ref, lease) = await prompted(rig)
+            later(rig)
+            rig.backend.ready = []
+            var second = false
+            rig.backend.during = { call in
+                guard call == "open fx-1", !second else { return }
+                second = true
+                if leaseIsFirst { await c.tick() } else {
+                    let reclaimed = await c.reclaim(session: ref.id, reason: "silent for 60 minutes")
+                    XCTAssertFalse(reclaimed)
+                }
+            }
+            if leaseIsFirst {
+                let reclaimed = await c.reclaim(session: ref.id, reason: "silent for 60 minutes")
+                XCTAssertTrue(reclaimed)
+            } else {
+                await rig.run(c)
+            }
+            XCTAssertTrue(second)
+            XCTAssertEqual(rig.backend.returned, ["fx-1"], "lease first: \(leaseIsFirst)")
+            XCTAssertEqual(rig.allocator.released, [lease], "lease first: \(leaseIsFirst)")
+            XCTAssertEqual(rig.locks.freed, ["free \(ref.id)"], "lease first: \(leaseIsFirst)")
+        }
+    }
+
     func testNothingIsTakenBeforeTheWaitIsUp() async {
         let rig = SwarmRig()
         let (c, _, _) = await prompted(rig)

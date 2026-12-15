@@ -17,7 +17,7 @@ private final class OrderedSpawner: SwarmSpawner {
 
 /// The driver is spec §5 steps 1–8 as a state machine. Every test scripts the four contract
 /// fakes and the host, runs `evaluate` one tick at a time, and asserts the side effects — so the
-/// order "spawn, then reassign, then release, then stop" and every refusal to act are pinned
+/// order "spawn, then reassign, then carry, then stop" and every refusal to act are pinned
 /// without a terminal in sight.
 @MainActor
 final class HandoffDriverTests: XCTestCase {
@@ -69,7 +69,6 @@ final class HandoffDriverTests: XCTestCase {
         XCTAssertEqual(spawner.calls.first?.block, block)
         XCTAssertEqual(spawner.calls.first?.firstPrompt, HandoffPrompt.render(request))
         XCTAssertEqual(host.reassigned.map { $0.agent }, ["GreenFox"])
-        XCTAssertEqual(host.released, ["BlueLake"])
         XCTAssertEqual(host.stopped, [oldID])
         XCTAssertEqual(host.marked.map { $0.new }, [newID])
         XCTAssertEqual(allocator.released, [oldLease], "the old lease goes back only after the new agent exists")
@@ -84,7 +83,34 @@ final class HandoffDriverTests: XCTestCase {
     func testTheSuccessfulHandoffRunsInExactlySpecOrder() async {
         host.activities[oldID] = .idle
         await driver().evaluate([agent])
-        XCTAssertEqual(host.events, ["spawn", "reassign", "release", "stop", "mark", "record:handedOff"])
+        XCTAssertEqual(host.events, ["spawn", "reassign", "carry", "stop", "mark", "record:handedOff"])
+    }
+
+    /// The locks move as soon as the new agent holds the task, whether or not the old one can be told
+    /// to exit: the swarm may even refuse to record the new one.
+    func testAHandOffCarriesTheLocks() async {
+        await assertCarriesTheLocks()
+    }
+
+    func testAHandOffWhoseOldAgentCannotBeStoppedCarriesTheLocks() async {
+        host.stopDelivered = false
+        await assertCarriesTheLocks()
+    }
+
+    private func assertCarriesTheLocks() async {
+        host.activities[oldID] = .idle
+        await driver().evaluate([agent])
+        XCTAssertEqual(host.carried.map(\.old), [oldID])
+        XCTAssertEqual(host.carried.map(\.new), [newID])
+        XCTAssertEqual(host.carried.map(\.task), ["fd-3x9"])
+    }
+
+    func testAFailedHandOffKeepsTheLocks() async {
+        host.activities[oldID] = .idle
+        spawner.results = [.failure(.launchFailed("no composer"))]
+        await driver().evaluate([agent])
+        XCTAssertEqual(spawner.calls.count, 1)
+        XCTAssertEqual(host.carried.count, 0)
     }
 
     /// The old agent keeps running on the over-limit account if its exit command was refused.
@@ -333,11 +359,11 @@ final class HandoffDriverTests: XCTestCase {
         XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("Its transcript is not available.") ?? false)
     }
 
-    func testTheHostsReservationListWins() async {
+    func testTheHostsListOfFilesWins() async {
         host.reserved = ["Sources/B.swift"]
         host.activities[oldID] = .idle
         await driver().evaluate([agent])
-        XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("Re-reserve these files before editing: Sources/B.swift.") ?? false)
+        XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("These files may hold uncommitted work: Sources/B.swift.") ?? false)
     }
 
     func testAnUnnamedNewAgentSkipsReassignAndSaysWhy() async {

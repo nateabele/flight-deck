@@ -154,6 +154,9 @@ struct CodexAdapter: AgentAdapter {
     let rpc: CodexRPC
     var nativeDialogs: CodexNativeDialogs?
     var sharedSocketPath: String?
+    /// Known to share no daemon: this codex predates it. Neither this nor a `sharedSocketPath` is "not
+    /// known yet".
+    var isStandalone = false
 
     /// Deadline for `read`, in seconds. `CodexRPC.request` has none of its own — only the
     /// handshake verifier produces `.timeout` — and `read` is the one call a *restored* tab
@@ -217,18 +220,21 @@ struct CodexAdapter: AgentAdapter {
     /// like it. See `CodexGuideHooks`.
     var guideHooks: CodexGuideHooks?
 
-    /// The `/switch-account` hook given to every thread on the shared daemon, or nil for none (a
-    /// Debug build, a bundle without the plugin, a codex with no shared daemon). Set by
-    /// `SessionStore.startCodex` with `orientation`. See `CodexSwitchAccountHook`.
+    /// The `/switch-account` hook, given to every thread on the shared daemon, and the pre-edit hook
+    /// with it, given to a Flight Control tab's; or nil for none (a Debug build, a bundle without the
+    /// plugin, a codex with no shared daemon). Set by `SessionStore.startCodex` with `orientation`. See
+    /// `CodexSwitchAccountHook`.
     var switchAccountHook: CodexSwitchAccountHook?
 
-    /// Trusts `switchAccountHook` and `guideHooks` on `threadID`, so codex runs them and the TUI that
-    /// attaches next does not ask the user to review them. Idempotent and quiet: hooks that are already
-    /// trusted (every thread after the first) cost one `hooks/list` and no write. Best effort, like
-    /// `orient`: a thread whose hook could not be trusted still works, and `$switch-account`
-    /// then reaches the model, whose skill runs the same CLI.
+    /// Trusts the hooks of `switchAccountHook` and `guideHooks` on `threadID`, so codex runs them and the
+    /// TUI that attaches next does not ask the user to review them. Idempotent and quiet: hooks that are
+    /// already trusted (every thread after the first) cost one `hooks/list` and no write. Best
+    /// effort, like `orient`: a thread whose hooks could not be trusted still works.
+    /// `$switch-account` then reaches the model, whose skill runs the same CLI, the commit guard
+    /// still checks the files, and `GuideGate` still answers a guided tab.
     private func trustHooks(_ threadID: String) async {
-        let commands = (switchAccountHook?.commands ?? [:]).merging(guideHooks?.commands ?? [:]) { current, _ in current }
+        // Joined, not replaced: the edit hook and the guide's question hook are on the same event.
+        let commands = (switchAccountHook?.commands ?? [:]).merging(guideHooks?.commands ?? [:], uniquingKeysWith: +)
         guard sharedSocketPath != nil, !commands.isEmpty else { return }
         do {
             let listing = try await rpc.request("hooks/list", ["threadId": threadID], timeoutSeconds: readTimeout)
@@ -280,7 +286,7 @@ struct CodexAdapter: AgentAdapter {
     }
 
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        let params = sessionParams(options, cwd: session.transcriptDirectory)
+        let params = sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil)
         let result = try await rpc.request("thread/start", params)
 
         guard let thread = result["thread"] as? [String: Any],
@@ -464,10 +470,27 @@ struct CodexAdapter: AgentAdapter {
         return (args.isEmpty ? "" : " " + args.joined(separator: " ")) + controlAccessSuffix(options)
     }
 
+    /// The `hooks` table of a thread's `config`: `switchAccountHook`'s hooks, then `guideHooks`'.
+    ///
+    /// **The guide's question hook is always the second `PreToolUse` group,** behind an empty one when
+    /// the thread has no edit hook. Codex keeps trust in the user's config by event and position, for
+    /// every thread on the account. With both hooks at position 0, starting a guided thread made the
+    /// edit hook of a running Flight Control thread read `modified`, and codex runs only a trusted hook.
+    /// Probed on codex-cli 0.177.4, as is the empty group, which holds the position.
+    private func hooksTable(editHook: Bool) -> [String: Any] {
+        var table = switchAccountHook?.config(editHook: editHook) ?? [:]
+        for (event, groups) in guideHooks?.config ?? [:] {
+            var first = table[event] as? [[String: Any]] ?? []
+            if event == "PreToolUse", first.isEmpty { first = [["hooks": [[String: Any]]()]] }
+            table[event] = first + groups
+        }
+        return table
+    }
+
     /// `thread/start`/`thread/resume` params carrying this tab's settings, permissions
     /// included. On the shared daemon the control-access grant rides in `config` too, since
-    /// the `--remote` TUI cannot take it as flags.
-    func sessionParams(_ options: AgentOptions, cwd: String) -> [String: Any] {
+    /// the `--remote` TUI cannot take it as flags. `editHook` is for a Flight Control tab.
+    func sessionParams(_ options: AgentOptions, cwd: String, editHook: Bool = false) -> [String: Any] {
         let thread = threadOptions(options)
         var params = thread.asThreadStartParams(cwd: cwd, historyMode: historyMode)
         if sharedSocketPath != nil, controlAccessSupported {
@@ -483,7 +506,7 @@ struct CodexAdapter: AgentAdapter {
         }
         // Daemon only: the hooks run in the app-server, and a `codex resume` TUI with its own
         // app-server would need them as flags and a trust of its own.
-        let hooks = (switchAccountHook?.config ?? [:]).merging(guideHooks?.config ?? [:]) { current, _ in current }
+        let hooks = hooksTable(editHook: editHook)
         if sharedSocketPath != nil, !hooks.isEmpty {
             params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": hooks]) { current, _ in current }
         }
@@ -636,7 +659,7 @@ struct CodexAdapter: AgentAdapter {
             if activity != .busy, activity != .waiting {
                 _ = try? await rpc.request("thread/unsubscribe", ["threadId": threadID], timeoutSeconds: readTimeout)
             }
-            var params = sessionParams(options, cwd: session.transcriptDirectory)
+            var params = sessionParams(options, cwd: session.transcriptDirectory, editHook: session.flywheelIdentity != nil)
             params["cwd"] = nil
             params["historyMode"] = nil
             params["threadId"] = threadID

@@ -82,6 +82,8 @@ final class CLIRunner {
     /// The Flight Control verb in flight, which `wait` keeps alive across frames.
     private var intakeRunner: IntakeCommandRunner?
     private var intakeEditRunner: IntakeEditRunner?
+    /// The lock verb in flight, which `lock wait` keeps alive across polls and an app restart.
+    private var lockRunner: LockCommandRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -150,6 +152,12 @@ final class CLIRunner {
             }
         case .wait(_, _, let timeout?), .send(_, _, true, let timeout?):
             schedule(timeout) { self.fail("timed_out") }
+        case .lock(.wait(_, let timeout)):
+            schedule(timeout) {
+                guard !self.finished else { return }
+                guard let lockRunner = self.lockRunner else { return self.fail("timed_out", "Flight Deck did not answer.") }
+                lockRunner.expired()
+            }
         case .delegate(.routeExec(let argv0, let args)) where Self.bypassesRouting(context.environment):
             // The bypass needs no app at all: not even a connect, which would cost a routed
             // command its latency for nothing.
@@ -157,7 +165,10 @@ final class CLIRunner {
         default:
             break
         }
-        transport.onReady = { self.reachedMac = true }
+        transport.onReady = {
+            self.reachedMac = true
+            self.lockRunner?.ready()
+        }
         transport.onFrame = { self.handle($0) }
         transport.onDisconnect = { self.disconnected($0) }
         transport.connect(lastSeq: lastSeq)
@@ -233,12 +244,14 @@ final class CLIRunner {
             return
         }
         switch invocation.command {
-        case .tail, .wait:
-            // Both outlive an app restart: resume from the last sequence seen, so `tail`'s
+        case .tail, .wait, .lock(.wait):
+            lockRunner?.disconnected()
+            // All outlive an app restart: resume from the last sequence seen, so `tail`'s
             // consumer sees either the missed events or an explicit re-snapshot, never a gap,
             // and `wait` re-evaluates against them rather than dying on the very restart an
             // orchestrator may be waiting out. `dispatched` stays set, so the replay reaches
             // `wait`'s own `onEvent`/`onSnapshot` rather than dispatching it a second time.
+            // `lock wait` asks again once connected.
             schedule(Self.reconnectDelay) {
                 guard !self.finished else { return }
                 self.transport.connect(lastSeq: self.lastSeq)
@@ -260,7 +273,7 @@ final class CLIRunner {
     /// this is the one place both possible shapes of "it's the sandbox" are recognized: the
     /// `NWError` `FleetClient` hands back from `NWConnection`'s own state, and a `POSIXError`
     /// in case a future transport surfaces the raw syscall error instead.
-    private static func isSandboxRefusal(_ error: Error?) -> Bool {
+    static func isSandboxRefusal(_ error: Error?) -> Bool {
         if case .posix(let code)? = error as? NWError { return code == .EPERM || code == .EACCES }
         if let posixError = error as? POSIXError { return posixError.code == .EPERM || posixError.code == .EACCES }
         return false
@@ -432,6 +445,17 @@ final class CLIRunner {
                     send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
                     out: out, err: err, finish: { self.finish($0) },
                     resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) }, confirm: SeedKeySteps.confirmOnTerminal))
+            runner.start()
+        case .lock(let command):
+            let runner = LockCommandRunner(
+                command: command, cwd: context.cwd, wantsJSON: wantsJSON, askedJSON: askedForJSON,
+                hooks: LockRunnerHooks(
+                    send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                    out: out, err: err, fail: { self.fail($0, $1) }, usage: { self.usage($0) }, finish: { self.finish($0) }, schedule: schedule,
+                    resolveProject: { token in
+                        self.project(token).flatMap { id in self.fleet.projects.first { $0.id == id }?.path }
+                    }))
+            lockRunner = runner
             runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
@@ -842,6 +866,7 @@ final class CLIRunner {
                 return self.fail(code, repo == nil ? message : nil)
             case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
+            case .lock(_, let reply): self.out(CLIOutput.json(reply))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
             case .page(_, let page): self.out(CLIOutput.json(page))

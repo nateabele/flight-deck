@@ -64,6 +64,39 @@ which spends one model turn.
   but claude, so the confirm card cannot be raised from there. `brief status` and `decide` do not need it.
 - **Not tried with a real model:** whether OpenCode writes the full command when a skill says `fd-guide`.
 
+## Flight Control locks shipped: the Agent Mail cutover (2026-12-15)
+
+Phase 2 (`feat/fc-locks`) was installed at 00:53. The cutover moved all six Flight Control
+repositories in about 12 s, with no refusal or warning, matching the dry run. Left:
+- **The cutover's notice reached no working agent.** All three were in paused swarms, so they are in
+  `untold`, and the report says "Flight Deck tries again when it next starts": a resume does not
+  retry. They were told by hand with `flightdeck peer send`.
+- **`swarm pause` and `swarm resume` needed two tries for one swarm** (a project opened through a
+  symlinked path). Each first call exited 0 and changed nothing; the same calls on another project's
+  swarms worked the first time. Not investigated.
+- **`flightdeck lock list .` leaves out named locks** such as `merge:main`, held by the caller itself.
+  `lock why merge:main` shows them.
+- **Agent Mail leaves untracked files the cutover does not touch:** its Windows launchers
+  (`.githooks/*.cmd`, `*.ps1`) and its `__pycache__` in one project, and `.agent-mail.yaml` in five
+  (tracked in two). All are inert.
+- **SwarmUITests fail on master and on the branch alike** on the UI-test Mac: an
+  `NSInvalidArgumentException` ("Can't do regex matching on object 3") inside XCTest's element query
+  in the right-click menu helper, and the hand-off test's task chip not found. So the drawer and the
+  sidebar mark have still not been seen in that suite.
+- **A test read this Mac's materialized plugin copy** (`GrokHomeFilesTests`), so it passed or failed
+  with whichever build last refreshed it. Fixed in 52799a286; other tests may still read
+  `ClaudePluginLocation.materializedDirectory` through a default argument.
+
+## Shortcut overlay audit (2026-12-14)
+
+- **The "On Screen" group has not been looked at on a real screen.** Tests cover which controls it
+  lists (visible, scrolled out, behind the collapsed Intakes list, gone with the tab). With a plan
+  open it can add ten or more rows, so check that the overlay still reads well and how much scrolls.
+- **Shortcuts in sheets and popovers are not listed.** They are windows of their own, which the
+  overlay does not cover. Mostly Return and Esc.
+- **⌘F means two things with the task views open:** Search Tasks there, Edit ▸ Find in a terminal.
+  The overlay lists both rows. Neither binding changed.
+
 ## Lost phone message to a detached tab: what is left (2026-12-12)
 
 `d896ab134` re-attaches a tab whose fd-abduco client is gone, so a phone prompt to it is typed
@@ -3216,9 +3249,6 @@ flagged as most likely to differ from the tests. The maintainer's to run.
   covers the plan (final review #11, fixed without a live repro).
 - **Esc with the plan editor focused** closes the heatmap, then the round panel (see the
   planning-UI entry above).
-- **⌘- (Remove a Round) and ⌘= (Extend) reach the Run menu past the Ghostty surface**, rather
-  than changing the terminal font size. ⌘- is `unbind` in `GhosttyDefaults.conf`; the live key
-  path is unchecked.
 - **+/− and play/pause show at once with no bounce back** (`TapeOverlay`): measured 0–2 ms
   in-process, never on screen; `startRunner` still spawns on the main actor in the same turn as
   the click (measured ~0 ms, unmeasured in the GUI).
@@ -5339,25 +5369,144 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 
 ## Flight Control parallel intakes, phase 1 (2026-12-07)
 
-Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the integrator, the coordinator) are in
-`docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`. Each needs its own plan.
+Phase 2 (Flight Deck's own locks, with Agent Mail removed) is the next section. Phases 3 and 4 (lanes and the
+integrator, the coordinator) are in `docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`.
+Each needs its own plan.
 
 - **Turning a project on while its Turn Off still runs** leaves it on but unwatched until the app relaunches
   (`FlightControlDisable.run` flips the setting first and calls `stopObserving` last). Keep a per-project
   "turning off" mark that Turn On waits for, or re-check the setting before `stopObserving`.
 - **A swarm paused by hand before Turn Off comes back running** after Turn On.
 - **`swarm.start` and the launch sheet do not re-check Flight Control at launch.** Only the reconciler does.
-- **A full cap or pool reads "Starting" with no time limit.** It is a stated reason, so it is never Unstaffed.
+- **A full cap or pool is never Unstaffed, and has no time limit.** It is a stated reason to wait. So a full swarm
+  reads by its agents' state (Executing, Stalled and so on).
 - **The reconciler's cost is not measured.** Every controller tick (5 s a live swarm) triggers a pass, and a pass
   resolves membership about three times. Measure it live with several intakes and a large graph.
 - **Claims can be lost if the app quits during a relaunch's adoption.** `SwarmService.launch` persists without the
-  stopped record before `adopt(from:)` ends. The intake then reads Stalled after 10 minutes; nothing reclaims.
+  stopped record before `adopt(from:)` ends. Phase 2's leases return a silent agent's task, but not this one: they
+  cover only agents in a swarm record, and this claim is in none. Its task reads as worked on while the agent's tab
+  is open, and Stalled 10 minutes after the tab closes. The agent also takes no file locks. A person must reopen
+  the task.
 - **Stopped swarm records are never pruned**, one for each intake ever run, and each tick rewrites `swarms.json`.
 - **An adopted agent can lease a different account in its pool** than the one its tab runs on.
 - **An archived intake's swarm is titled "Ready tasks" on the phone**; the Mac does not send archived titles.
 - **The Mac header no longer shows a stopped swarm's banner.** It lists live swarms only.
 - **The Flight Control UI test could not run.** The UI-test Mac had a Dropbox sign-in window and a Tailscale
   password prompt over the launch sheet, and master failed the same way. Its new restart assertion is only built.
+
+## Flight Control parallel intakes, phase 2 (2026-12-07)
+
+Flight Deck's own file locks, leases and commit guard replace Agent Mail (ARCHITECTURE.md, "Flight Control locks").
+A to E are the five projects that had Flight Control on. Left:
+
+- **An agent that exits before its first turn is not counted as a failed launch.** Its lease returns the task after two
+  minutes, so a swarm that tries again after failed launches does not wait longer, and two of these hold the task.
+- **For whoever merges: until this branch lands, master's test suite runs the user's real `grok`, `agy` and
+  `opencode`** for their sign-in checks (`models` commands with the user's logins, no model turns). Any test that
+  builds an `IntakeService` can do it, through `SignInProbe.system`. Here that check runs nothing in a test that has
+  not opted in (`CodexTestGuard`).
+- **For whoever pushes: the leak hook refuses this branch on a false positive.** It reads a social network's name
+  in the name of the test in `HookShapeTests` about a hooks folder linked into the tree. The name is in history
+  (from `ef31b4aa7`), so renaming the test is not enough: the pre-push scrub must rewrite it.
+- **A peer message can be lost while the sender is told "sent".** Not new, and not fixed. With two helpers, sending
+  two messages at once for 30 rounds, 60 were reported sent and 32 arrived; one at a time, 30 of 30 did. Suspect:
+  `PeerSocket.post` closes right after it writes, so a busy receiver cannot read the sender's pid and
+  `PeerSocket.accept` drops the message with no log line. A plain Unix socket does the same; the helper itself was
+  not traced. It affects every tab but Claude's own inbox. It matters more now, because a blocked agent is told to
+  ask the holder with `flightdeck peer send`. `PeerMessagingService.notify` avoids it by sending one at a time.
+- **An edit made by a shell command takes no lock** (`sed`, a generator). Only the guard sees it, at the commit.
+- **OpenCode has no edit hook, and the guard does not see its commits either.** The plan counted on the guard. But
+  OpenCode runs commands in its account's `opencode serve`, which Flight Deck starts without a tab's variables
+  (`OpenCodeServer.spawn`), and the guard does nothing without `FLIGHT_DECK_SESSION_ID`. So an OpenCode swarm agent
+  can overwrite and commit a file another agent holds. Found by reading the code, not tried live. Left so in this
+  phase: no logged swarm used OpenCode.
+- **An agent with a background server left running never goes silent.** It counts as working, so it shows Stalled
+  after 60 minutes with no output but keeps its task.
+- **Hook facts not yet verified in a live run.** For each, if the guess is wrong, edits go ahead and only the guard
+  catches them, except as noted:
+  - Gemini (agy): whether it loads the plugin's hook as written, and what it does when a hook fails or times out.
+    It could refuse the edit: it reads `{}` as a refusal.
+  - Grok: the key that names the file (`toolInput.file_path` is a guess).
+  - Claude: whether `/reload-plugins` loads a new hook group. If not, tabs already open get locks at their next restart.
+- **In A, other tools act on Flight Deck's hooks folder.** `core.hooksPath` points at `.git/flight-deck-hooks`. A tool
+  that resets it turns the guard off, though A's own hooks may still run. The next launch marks A, but leaves it so:
+  turning Flight Control off and on puts the guard back. A tool that installs hooks into that folder
+  (`git lfs install`) can overwrite a pass-through script, and then A's own hook of that name stops. The next launch
+  marks A for that too, and does not repair it.
+- **Dispatched projects have no task sync** (A, and any with its own `pre-commit` or `core.hooksPath`). Committing
+  there does not also commit the task file.
+- **A subfolder project's task sync hook does nothing.** Git runs it at the top of the repository, and it exits when
+  `.beads` is not there.
+- **Some moved repositories are marked at launch, not repaired:** one whose own hooks path was absolute and inside
+  its old folder, like A's, and one that was alone in its old parent folder. Until someone fixes `core.hooksPath`,
+  none of A's hooks would run.
+- **What the cutover leaves, to remove by hand:**
+  - the `am` program and its data, once for the whole Mac;
+  - each project's `.agent-mail.yaml` (git tracks it in B and D);
+  - every `AGENTS.md` that still names Agent Mail, which agents still read;
+  - `am`'s `.cmd` and `.ps1` files in all five hooks folders, and `__pycache__` in A and E. In A's tracked folder
+    these show as untracked files;
+  - any hook of `am`'s in a version Flight Deck does not know, or in a folder outside the repository. The report
+    names each one;
+  - Flight Deck's backups, in `am-cutover/backup` in its state folder.
+- **`hostd` needs a release.** FleetKit changed, and the Linux host builds it (HANDOFF.md, "Releasing the Linux host").
+- **Leases:**
+  - A hold (a task that two agents lost) can be lifted early. Any write to the task counts as a change: a re-estimate,
+    a later release's comment, or a comment by the agent that lost it.
+  - agy's `BLOCKED:` lines are not read: there is no real agy transcript here to test that by. So a blocked agy agent
+    shows no card, can be sent a notice, and reads Stalled after 30 silent minutes. It keeps its task.
+  - No screen says why an agent is Stalled.
+  - The two-minute "process ended" rule rarely fires for Codex and OpenCode: any process of theirs on the Mac blocks
+    it. A dead agent of any kind is missed if its shell still runs something. Either shows Stalled instead.
+  - After a relaunch, an idle Codex agent is not nudged, and so keeps its task, until it does something.
+  - Stopping and relaunching a swarm gives its agents three new nudges.
+  - A return that fails is logged every 20 s.
+  - `TaskActuals` counts a returned task as running until its next claim.
+- **Locks:**
+  - With nobody waiting, a committed file can take about 40 s to free (two sweeps).
+  - Two Flight Control projects in one checkout (a folder, and one inside it) have separate tables, so an agent in
+    each can lock the same file.
+  - A sleeping or exited Claude tab that holds a lock cannot be asked: it has no inbox, so the command in the refusal
+    fails. `lock wait` still works.
+  - A very large commit has its paths matched against the locks on the main actor.
+  - In a checkout git cannot read at all, each sweep runs git once for every held file, for at most 10 s in all.
+  - `lock add <folder>` locks only that name, not the files in it; use `'<folder>/**'`.
+  - A file with `*` or `?` in its name, or a `:` before any `/`, is not freed by its commit, only with its task or tab.
+  - Every `lock wait` poll runs its own `git status`, and caller-named paths are resolved on the main actor. Neither
+    cost is measured.
+  - A refused edit suggests `lock wait` even to an agent with no task, which is then refused that too.
+  - If the swarm cannot record a hand-off (the new agent has no name), the old agent still counts as holding the
+    task, and can take the locks back.
+  - An agent shown waiting because it said BLOCKED: can stay so until the next lock or `br` change.
+- **Swarm:**
+  - A swarm can go one agent over its cap while a replaced agent's successor waits for a free account in another pool.
+  - A swarm stopped while it resets an agent that has just claimed, with the app quit before that ends (30 s at
+    most), keeps the claim. Stopping during a prompt does the same today.
+  - While every slot is busy, and no task is on hold, the swarm does not read `br ready`. A claim failure that is over
+    still shows as waiting.
+  - A tab the swarm opened but never prompted is reused with no reset. A peer message or a person may have used it.
+  - `br` has no time limit. One that hangs stops its swarm's ticks.
+- **Status:**
+  - A task claimed by an open tab that is in no swarm reads Executing, whatever that tab does.
+  - A stall in a swarm with no intake (one that runs all ready tasks) shows nowhere but in its notification.
+  - An agent that says BLOCKED: on a prerequisite its intake owns but did not create (one not in the release's
+    `idMap`) does not make the intake read Blocked.
+- **Cutover:**
+  - Not yet seen running: the launch work itself (Release only), its notification, and the sidebar triangle.
+  - A problem that begins while the app runs is marked only at the next launch.
+  - A launch ended by SIGTERM counts as a crash for the brake.
+  - A `GIT_CONFIG_GLOBAL` set only in `.zshrc` or `.bashrc` is not seen: the login shell that is asked does not read
+    them. A `core.hooksPath` set through it could be replaced.
+  - A `pre-commit` script of Flight Deck's that was edited counts as guarded, because what it runs is not known.
+  - Two checkouts of one repository with a relative hooks path: the second can wait for the next launch.
+  - A hook that only mentions gitleaks is called a secret scan in the dry run.
+  - A `state.json` that cannot be read stops every check.
+  - With no `.beads` in a checkout, Remove Flight Control is not offered, although the hooks remain. They do no harm:
+    the guard does nothing while Flight Control is off.
+- **Agent names and notices:**
+  - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
+  - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
+  - A notice that a Claude inbox holds for approval more than a second later counts as told.
 
 ## Phone file viewer froze on a long table (2026-12-09)
 - **Fixed in the file viewer only** (a56cde8a8): a long table is drawn in pieces of 12 rows or 8 KB. The plan
@@ -5401,3 +5550,16 @@ Phases 2–4 (Flight Deck's own locks with Agent Mail removed, lanes and the int
   (`RouteShimShellTests` ×9, `IntakeThreadServiceTests` ×2, `ProviderSandboxTests.testOpenCannotLaunchAnApp`,
   `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`), plus
   `ProjectViewPlanScrollLiveTests.testTheSameLineAtANewWidth`, which passed alone (6/6): flaky under the sharded load.
+
+## Phone timeline: long press selects text in place (2026-12-14)
+- **Scroll cost is not measured.** Every block is now a `UITextView` (`SelectableProseView`); a tool card has two,
+  a table one per visible cell. Profile a long session's scroll on a device (hitches, `sizeThatFits` time) before
+  adding more.
+- **A selection stops at each block's edge.** Prose, code, list, quote and table cell are separate text views, so
+  one drag cannot select across them. Copy Message in the edit menu covers the whole message.
+- **On-device check owed:** docs/MOBILE.md items 40 and 53 (long press in each block kind, no lift, a tool-card
+  tap still opens its detail). Covered on the simulator by `TimelineSelectionUITests`, not on a phone.
+- **The plan reader is unchanged**: its table cells still use `Text` with `.textSelection`, which lifts into a menu.
+- **Desktop swap not done by this closeout.** The only desktop change since the 06:49 swap is b94547811 (fc
+  re-estimate), committed 22:20 by another live session; FC Stalls / FC Task Flow / Keyboard Shortcuts were busy
+  and the checkout held their uncommitted desktop edits, so a swap from here risked clobbering theirs.

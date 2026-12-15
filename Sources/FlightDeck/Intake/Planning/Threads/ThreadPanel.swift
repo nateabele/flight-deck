@@ -58,6 +58,7 @@ struct ThreadPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("thread-panel")
+        .listsShortcuts([ShortcutItem("Previous Thread (in the panel)", "["), ShortcutItem("Next Thread (in the panel)", "]")])
     }
 
     private func choose(_ id: ThreadID) {
@@ -594,6 +595,8 @@ private struct ThreadComposer: View {
                     model.send(andResolve: press.modifiers.contains(.shift))
                     return .handled
                 }
+                .listsShortcuts([ShortcutItem("Send Reply (in the composer)", .return),
+                                 ShortcutItem("Send Reply and Resolve (in the composer)", .return, [.command, .shift])])
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

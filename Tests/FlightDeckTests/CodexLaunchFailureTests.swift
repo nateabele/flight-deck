@@ -284,6 +284,15 @@ final class CodexLaunchFailureTests: XCTestCase {
         XCTAssertEqual(reporter.reported.count, 1, "a failed creation must not fail silently")
     }
 
+    /// With no window to show it in, the log says what failed. That is not always a session.
+    func testALoggedFailureSaysWhatFailed() {
+        var logged: [String] = []
+        let reporter = NSAlertAgentLaunchFailureReporter(window: { nil }, log: { logged.append($0) })
+        reporter.report(.flightControl(what: "Could not remove Flight Control.", why: "git was busy."))
+        reporter.report(.cloudSession("The machine is off."))
+        XCTAssertEqual(logged, ["Could not remove Flight Control. git was busy.", "Could not start the session. The machine is off."])
+    }
+
     /// Carry-forward from Task 5: creation must go through `prepare`, never `binding(for:)`.
     /// `binding(for:)` would hand back the tab's own locally-minted id, and
     /// `codex resume <that>` dies with "No saved session found with ID …".

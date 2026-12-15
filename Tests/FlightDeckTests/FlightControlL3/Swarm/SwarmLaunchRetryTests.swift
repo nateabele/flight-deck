@@ -6,7 +6,7 @@ import IntakeKit
 /// waiting longer after each failure.
 @MainActor
 final class SwarmLaunchRetryTests: XCTestCase {
-    private let failure = SpawnError.launchFailed("Agent Mail boot failed")
+    private let failure = SpawnError.launchFailed("codex did not start")
 
     private func fail(_ rig: SwarmRig, _ count: Int) {
         rig.launcher.createResults = Array(repeating: .failure(failure), count: count)
@@ -73,6 +73,25 @@ final class SwarmLaunchRetryTests: XCTestCase {
         XCTAssertEqual(c.record.spawnFailures, [:])
         await rig.run(c)
         XCTAssertEqual(rig.launcher.created.count, 6, "the other slots fill")
+    }
+
+    /// Its claim failed, so it sat unused for a while. Someone may have used it, and left it at a dialog.
+    func testATrialTabThatWaitedForItsClaimIsNotClosed() async {
+        let rig = SwarmRig()
+        let c = await selfPaused(rig)
+        let ref = SessionRef(id: UUID(), agentName: "BlueLake")
+        rig.launcher.createResults = [.success(ref)]
+        rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+        rig.backend.claimResults["fx-1"] = .conflict
+        rig.now += SwarmTiming.launchRetryWaits[0]
+        await rig.run(c)
+        XCTAssertEqual(c.record.agent(ref.id)?.state, .idle)
+        rig.backend.claimResults = [:]
+        rig.launcher.deliverFailures[ref.id] = .composerTimeout
+        rig.now += ClaimFailure.firstWait
+        await rig.run(c)
+        XCTAssertEqual(rig.launcher.delivered.map(\.session), [ref.id])
+        XCTAssertEqual(rig.launcher.discarded, [])
     }
 
     func testAResumeByHandStartsAfresh() async {

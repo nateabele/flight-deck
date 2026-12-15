@@ -1,6 +1,6 @@
 # Flight Control: parallel intakes, an integrator, a coordinator, and Flight Deck's own locks
 
-Status: approved 2026-12-06.
+Status: approved 2026-12-06. §4 (locks) and one line of §6 amended 2026-12-07, with Phase 2.
 
 ## Why
 
@@ -331,9 +331,117 @@ deleted once `git merge-base --is-ancestor` confirms it is on main.
 
 The lock table replaces `am` reservations.
 
-**Storage.** It is one table per project, owned by the app as single writer (SQLite under
-`Application Support/Flight Deck/locks/`). A version field protects it, and the single-instance lock
-the audit asks for. The CLI and the guard read it through the control socket, with a timeout.
+#### Amended 2026-12-07 (Phase 2)
+
+These changes were approved with the Phase 2 plan
+(`docs/superpowers/plans/2026-12-07-fc-parallel-intakes-phase2.md`). Some were ruled on again during
+the build and are given here as ruled. They win over the rest of this document. A to E are the five
+projects that had Flight Control on.
+
+1. **A file's lock is freed when its holder commits that file,** not only when the task closes.
+   Agents share one checkout, so the danger is uncommitted work. Holding a busy file for a whole
+   task would make the swarm run one agent at a time. Editing the file again takes the lock again.
+2. **The first launch of the shipping build edits the git hooks of projects A–E.** It does not wait
+   for agents to reach a commit, because that wait may never end. Files are swapped atomically, and
+   each changed file is backed up. The maintainer sees a dry run first. It never changes a file git
+   tracks, except to restore A's secret scan, which Agent Mail overwrote. Every launch
+   looks at every project that is on, and tries again what it could not do. A notification and a mark on
+   the sidebar show a project with no guard, or whose hooks do not run.
+3. **In project A, git's local `core.hooksPath` points at a Flight Deck folder inside `.git`.** A's
+   own hooks folder is tracked, so nothing can be installed there. Every hook passes through to A's
+   folder. Task sync stays off in A: its worktrees would each commit a stale task file.
+4. **The commit guard refuses only a file another agent holds,** not one the agent does not hold.
+   Nothing is held at claim until Phase 4, so the stricter rule would refuse most commits.
+5. **Each agent's own pre-edit hook asks Flight Deck for the lock. With no answer in 2 seconds, the
+   edit goes ahead.** A busy or restarting app must not stop every agent, and the guard is the
+   backstop. The route this section gave for Codex never fires. OpenCode has no such hook.
+6. **Silent agents** are nudged at 15 minutes, show Stalled at 30, and lose the task at 60 (rules
+   below). Phase 1's "idle for 10 minutes means Stalled" goes away: it came before the nudge.
+7. **A blocked agent can wait,** with `flightdeck lock wait`. A wait that could never end, because
+   the holder waits on this agent, is refused and names what to commit.
+8. **Silence counts only while Flight Deck is running and the Mac is awake.** A restart or a night
+   asleep expires nobody.
+9. **An API error no longer frees locks.** Flight Deck already retries those turns. The agent shows
+   Stalled and keeps its task.
+10. **A closed tab returns its task at once, as before.** Its locks stay 2 more minutes.
+11. **If Flight Deck is not answering, a Codex agent's commit is allowed.** Codex tabs share one
+    process, so the hook cannot tell a swarm agent from a hand-run tab. Another swarm agent's commit
+    is refused, but only in a checkout that Flight Deck last recorded as having a live swarm.
+12. **A release notice for a holder with no tab becomes a comment on the task.** For a holder with a
+    tab, a small edit is a notice and a bigger one is typed in.
+13. **No `FD_SESSION`.** The tab variables that already exist identify the caller.
+14. **Locks are stored as JSON, not SQLite:** one small file per project, like `swarms.json`.
+15. **Some files are never locked:** `.beads`, dependency lockfiles, generated Xcode projects, and
+    any pattern added with `git config --add flightdeck.lockExempt '<glob>'`.
+
+**Known gaps:** an edit made by a shell command (`sed`, a generator) takes no lock. OpenCode was to
+be covered by the guard alone, but as built the guard does not recognize its commits
+(`docs/FOLLOWUPS.md`).
+
+**The lease rules.** The first row that matches wins. Any output resets the clocks, except the one
+that counts failing requests.
+
+| The agent | Rule |
+|---|---|
+| Said BLOCKED and its process has not ended, or is being handed off | Nothing is counted |
+| Its process ended | The task returns after 2 minutes. This needs a real check of the process: a missing status is not enough |
+| Is at a dialog | Stalled at 30 minutes. This time has its own clock and never counts toward returning the task |
+| Is out of usage | Stalled until its limit resets, unless it is mid-turn. No alert. It keeps its task |
+| Has requests that keep failing | Stalled at 10 minutes, alert at 30. It keeps its task |
+| Is working | It keeps its task. No-output time counts only here: Stalled at 60 minutes |
+| Is silent | Nudged at 15 minutes, at most 3 times a task. Stalled at 30. The task returns at 60, if the next two rules allow it |
+
+**Silence alone never takes a task.** A nudge must really have been delivered, at least 2,700 counted
+seconds earlier in the same silent spell. The one exception is an agent that had all three of its
+nudges in earlier spells. A nudge still waiting to be typed is not delivered, and time when the agent
+cannot be reached does not count toward the 2,700.
+
+**Silence takes nothing from an agent whose words Flight Deck cannot read,** because it may have said
+BLOCKED. It shows Stalled and keeps its task.
+
+**After two returns of one task in a swarm, the task is held.** Its intake shows Stalled while the task is
+ready. The hold ends when `br` shows that the task changed, or when a person resumes the swarm. A
+relaunch of the app does not end it.
+
+**The locking rules.**
+- **A committed file is freed after two clean git readings at least 5 seconds apart.** A `git stash`
+  makes every agent's files look clean for a moment.
+- **A sandbox that blocks the socket allows the edit and the commit.** It is not "Flight Deck is
+  down": asking again would never work, so every commit would be refused for good.
+- **`:/path` means "from the top of the checkout"** in lock commands. A refusal suggests its command
+  that way, because the agent may be in a subfolder.
+- **An agent of a live swarm that has no task can still be refused** a file another agent holds, until
+  the swarm stops, whether it finished its task or lost it. It can lock none. If Flight Deck took the
+  task for its lease, the agent is told so once its tab is awake and idle; no tab is woken for that.
+- **A refused commit marks the agent Contested,** as a refused edit does. Any commit of its own that is
+  allowed clears that mark.
+- **Codex agents are not reused for a second task.** A Codex tab's new conversation has no edit hook.
+- **A Codex command acts only for the tab that has its thread.** With no such tab, it is never refused,
+  and it cannot add or release a lock.
+
+**The claim rule.** A task whose claim fails is skipped for 60 seconds, doubling to 10 minutes. On a
+retry, it is claimed before its agent is woken or cleared.
+
+**The hook rules.**
+- **A user's own `pre-commit` is never renamed.** It may read its own name, or call itself. Such a
+  project gets A's layout (change 3) instead, as does any with `core.hooksPath` set.
+- **A's layout is refused where it could silence a hook:** if a conditional include (`includeIf`) sets
+  `core.hooksPath`, or if it would be the repository's first and the user's login shell sees another
+  value than the app does. Such a project has no commit guard until that is put right.
+- **What the user changes in the hooks afterwards stays changed.** A launch replaces a Flight Deck script
+  only if its text is one that Flight Deck shipped. If its scripts name another hooks folder than git
+  does, it rewrites them only when that folder is surely gone and the right one is known; otherwise it
+  marks the project.
+- **Two launches in a row that die at this work stop it,** until the user lets it try again.
+- **A project with A's layout needs no task sync** to count as set up.
+- **Hook backups never copy `.git/config`,** which can hold a password. They record only what
+  `core.hooksPath` was.
+
+#### The lock table
+
+**Storage.** It is one table per project, owned by the app as single writer: one JSON file each, in
+`locks/` beside `swarms.json`, with a version field. A file lock lets only one app instance write.
+The CLI and the guard ask the app through the control socket, with a timeout.
 
 **A lock holds:**
 - holder (task, session, agent name, lane);
@@ -355,7 +463,7 @@ Modes change by explicit upgrade or downgrade. A holder has one entry per resour
 - **At claim,** Flight Deck locks the task's footprint (§5). The agent is told what it holds, and is
   never asked to reserve files.
 - **At edit time, edit watching widens the footprint.** This uses Claude's `PreToolUse`, and Codex's
-  `fileChange` where its approval policy lets Flight Deck see the change first.
+  `fileChange` where its approval policy lets Flight Deck see the change first. (Now change 5.)
   - A file that is free is added silently.
   - A file held by another task in the same lane is denied where the harness can deny, with the
     holder's name and a peer-message route to them. Where it can't deny, the conflict is recorded
@@ -364,39 +472,48 @@ Modes change by explicit upgrade or downgrade. A holder has one entry per resour
 - **By hand,** with `flightdeck lock add|release|list|why <paths>`. Hand-run tabs and scripts use
   this too.
 
-**Leases (audit pillar 2).** A lock lasts as long as its claim lease. The reconciler renews the
-lease while the holder shows progress: transcript growth, tool calls, commits or `br` comments.
+**Leases (audit pillar 2).** A file's lock ends when the file is committed, or when the claim on its
+task ends. Progress is the holder's transcript growing. The amendment above has the full rules.
 
 | The holder | What happens |
 |---|---|
 | Silent for 15 min | Nudged |
 | Silent for 30 min | Marked Stalled, and the maintainer is told |
-| Silent for 60 min | The claim and its locks return; the tab is kept |
-| Process dead, or an API error | Straight to Stalled. Its locks are released after a 2-minute grace |
-| Hit a usage limit | The lease is held until `resetsAt` |
+| Silent for 60 min, and a nudge was delivered at least 45 min before | The claim and its locks return; the tab is kept |
+| Working, with no output for 60 min | Marked Stalled. It keeps its claim |
+| At a dialog for 30 min | Marked Stalled. It keeps its claim |
+| Out of usage, or its requests keep failing | Marked Stalled. It keeps its claim |
+| Process ended | The claim and its locks return after a 2-minute grace |
+| Tab closed | The claim returns at once, and its locks 2 minutes later |
+| File committed | That file's lock is freed |
 | Task closed | All its locks release at once |
 
 A hand-off carries the locks over to the new agent atomically. Waiting on a human (a question that
 keeps its slot, under the needs spec) keeps the lease but does not count against the cap.
 
 **The guard.** A small pre-commit hook asks the app over the socket (`flightdeck lock check
---staged`). It identifies the committer by `FD_SESSION`, which Flight Deck sets in every tab it
-starts, not by tmux.
+--staged`). It identifies the committer by the variables Flight Deck already sets in every tab (for
+Codex, by its thread), not by tmux.
 
 | The committer | The guard |
 |---|---|
-| A Flight Control agent touching a path it doesn't hold, or one another holder in its lane holds | Refuses, naming the holder and the peer route. It never mentions a bypass |
-| A tab Flight Control doesn't manage | Allows the commit and logs it, per the 2026-12-01 ruling |
-| A merge made under a landing lock | Allows it |
-| Anyone, while the app is unreachable | Allows non-Flight-Control committers. Refuses Flight Control agents, with "Flight Deck is not answering" |
+| A Flight Control agent, on a path another holder in its lane holds | Refuses, naming the holder and the peer route. It never mentions a bypass |
+| A Flight Control agent, on any other path | Allows it, held or not |
+| A tab Flight Control doesn't manage | Allows the commit, and logs it if another agent holds one of its files, per the 2026-12-01 ruling |
+| A merge made under a landing lock | Allows it (Phase 3) |
+| A swarm agent other than Codex, while the app is unreachable | Refuses, with "Flight Deck is not answering", in a checkout last recorded as having a live swarm. Elsewhere allows it |
+| Anyone else, while the app is unreachable | Allows it |
+| Anyone whose sandbox blocks the socket | Allows it |
 
-The hook installs into the existing `hooks.d` chain, and only as pre-commit. Flight Deck never
-installs pre-push. The `am` pre-push hook broke Git LFS in one project, and removing it is part of
-the cutover.
+The guard runs only at pre-commit. Where the repository has no hook setup of its own, it goes in the
+`hooks.d` chain, run by Flight Deck's own runner. Anywhere else, `core.hooksPath` points at a Flight
+Deck folder in `.git`, which runs the guard and passes every hook through to the repository's own
+folder. Flight Deck adds no check of its own at pre-push. The `am` pre-push hook broke Git LFS in one
+project, and removing it is part of the cutover.
 
 **Identity.** Flight Deck names each agent (the `CopperDuck` style the maintainer already uses to
-tell tabs apart) and sets `AGENT_NAME` and `FD_SESSION`. There is no boot call and no machine-wide
-lock. The name is stored with the session and survives swaps (audit LC-9).
+tell tabs apart) and sets `AGENT_NAME`. There is no boot call and no machine-wide lock. The name is
+stored with the session and survives swaps (audit LC-9).
 
 **Messaging.** Intake delivery notices, coordinator messages and "you hold X" requests go through
 Flight Deck's peer messaging (`2026-10-21-peer-messaging-design.md`), threaded by task.
@@ -404,7 +521,9 @@ Flight Deck's peer messaging (`2026-10-21-peer-messaging-design.md`), threaded b
 **Contested.** `HeldReservation` and `Contest` are fed from the lock table and from edit-watch
 denials, not from `am` reads or guard text. The Observe drawer and the row relation are unchanged.
 
-**Cutover: once per Mac, on the first launch of the build that ships it.** There is no dual path.
+**Cutover: once per Mac, on the first launch of the build that ships it.** (Changes 2 and 3 and the hook
+rules replace steps 1 to 3: Flight Deck edits the hooks itself, never runs `am`, waits for no agent,
+leaves `.agent-mail.yaml` in place, and looks again at each later launch.) There is no dual path.
 The app that ships the lock table no longer contains any `am` code, so every Flight Control project
 is migrated in that one launch. The launch runs these steps for each project with Flight Control
 enabled, recording progress so an interrupted run resumes:
@@ -492,7 +611,8 @@ Completed comes first, as today: "N closed with open items" and "N removed" when
   refusal or a bug shows instead of reading Executing (audit R-05 and LC-17).
 - **The audit's stuck-detector SLAs apply:**
   - unclaimed ready work: 5 minutes;
-  - an idle holder: 10 minutes;
+  - an agent that holds a task and goes silent: Stalled at 30 minutes (§4);
+  - a claim whose agent has no tab: Stalled at 10 minutes;
   - a pause the system chose: alert at 30 minutes.
 
 ### 7. Coming and going

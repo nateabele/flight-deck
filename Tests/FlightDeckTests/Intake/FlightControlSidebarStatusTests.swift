@@ -68,7 +68,7 @@ final class FlightControlSidebarStatusTests: XCTestCase {
             (row("P", .partiallyReleased, attention: true), "P: finish the release"),
             (row("P", .released, attention: true, now: "Review", execution: .blocked), "P: a task is blocked"),
             (row("P", .released, attention: true, now: "Review", execution: .waitingOnYou), "P: answer its needs"),
-            (row("P", .released, attention: true, now: "Review", execution: .stalled), "P: an agent stopped making progress"),
+            (row("P", .released, attention: true, now: "Review", execution: .stalled), "P: it stopped making progress"),
             (row("P", .released, attention: true, now: "Review", execution: .unstaffed), "P: no agent took its ready work"),
             (row("P", .released, attention: true, now: "Review", execution: .waiting), "P: waiting on a gate for a day"),
             (row("P", .released, attention: true, now: "Review", execution: .paused), "P: its swarm paused itself, resume it"),

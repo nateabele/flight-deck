@@ -235,7 +235,8 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .slashCommands, .imageUpload:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .slashCommands, .imageUpload:
+            // `.lock` included: a planning runner holds no locks.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -280,6 +281,19 @@ enum ControlScope {
             // Reads what the launch sheet shows, or the reconciler's line for one task; the start
             // or stop either informs is a command and scoped as one.
             return true
+        case .lock(let lock):
+            // An allowlist: `edit`, `check`, `wait`, `list` and `why` are open to every caller, an
+            // invalid one included (the service answers an unmanaged caller `unmanaged` rather
+            // than refusing it, so a hook never fails a commit on a bad token). Every other op,
+            // `add`, `release` and any this build does not know, may change who holds a path, so
+            // it follows the own-session write rule: a human shell, or a valid session unless
+            // the user chose read-only.
+            guard !WireLockRequest.Op.readOps.contains(lock.op) else { return true }
+            switch caller {
+            case .human: return true
+            case .session: return level != .readOnly
+            case .invalid, .intakeRunner: return false
+            }
         case .hostList, .hostInfo:
             // Reads too: `host.info` crosses to the host, but asks it only for facts and
             // changes nothing there or here. An agent in any tab may need the toolchain.

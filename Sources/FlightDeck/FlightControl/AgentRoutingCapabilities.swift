@@ -31,8 +31,14 @@ protocol AgentRoutingCapabilities: AnyObject {
     var accountModel: AccountModel { get }
     func usageMeterSource(account: AgentAccount?) -> RoutingCapability<any UsageMeterSource>
     func transcriptPointer(for session: Session) -> RoutingCapability<TranscriptPointer>
+    /// False for an agent whose `resetContext` is never supported.
+    var resetsContext: Bool { get }
     func resetContext(_ session: Session) async throws -> RoutingCapability<Void>
     func applying(_ overrides: LaunchOverrides, to options: AgentOptions) -> RoutingCapability<AgentOptions>
+}
+
+extension AgentRoutingCapabilities {
+    var resetsContext: Bool { true }
 }
 
 @MainActor
@@ -118,8 +124,6 @@ extension ClaudeRoutingCapabilities: CommandSinkAttachable {}
 final class CodexRoutingCapabilities: AgentRoutingCapabilities {
     let agent: AgentID = .codex
     let accountModel: AccountModel = .login
-    /// Attached by `SessionStore` (`attachCommandSink`); weak because the store owns the registry.
-    weak var commands: SessionCommandSink?
     var knobSchema: [String: [String]] { CodexRoutingCatalog.shared.knobSchema }
     func modelCatalog() async -> RoutingCapability<[ModelEntry]> { await CodexRoutingCatalog.shared.models() }
     func usageMeterSource(account: AgentAccount?) -> RoutingCapability<any UsageMeterSource> {
@@ -131,9 +135,13 @@ final class CodexRoutingCapabilities: AgentRoutingCapabilities {
         }
         return .supported(pointer)
     }
+    /// **Unsupported, and it is Flight Deck that cannot.** codex's `/new` starts a thread that Flight
+    /// Deck did not configure, so it has no edit hook (`CodexSwitchAccountHook`): the next task's edits
+    /// would take no file locks.
     func resetContext(_ session: Session) async throws -> RoutingCapability<Void> {
-        try ContextReset.typing(ContextReset.codexCommand, into: session, via: commands)
+        .unsupported(reason: "codex's /new starts a thread with no edit hook, so its edits would take no file locks")
     }
+    let resetsContext = false
     func applying(_ overrides: LaunchOverrides, to options: AgentOptions) -> RoutingCapability<AgentOptions> {
         CodexLaunchOverrides.apply(overrides, to: options)
     }
@@ -168,6 +176,7 @@ final class GrokRoutingCapabilities: AgentRoutingCapabilities {
     func resetContext(_ session: Session) async throws -> RoutingCapability<Void> {
         .unsupported(reason: "grok's /new starts a new session id that Flight Deck cannot follow yet")
     }
+    let resetsContext = false
     func applying(_ overrides: LaunchOverrides, to options: AgentOptions) -> RoutingCapability<AgentOptions> {
         GrokLaunchOverrides.apply(overrides, to: options)
     }
@@ -295,6 +304,7 @@ final class OpenCodeRoutingCapabilities: AgentRoutingCapabilities {
     func resetContext(_ session: Session) async throws -> RoutingCapability<Void> {
         .unsupported(reason: "OpenCode's /new starts a session the tab is not attached to, and Flight Deck cannot type TUI commands into an OpenCode tab")
     }
+    let resetsContext = false
 
     func applying(_ overrides: LaunchOverrides, to options: AgentOptions) -> RoutingCapability<AgentOptions> {
         OpenCodeLaunchOverrides.apply(overrides, to: options)
@@ -307,4 +317,3 @@ final class OpenCodeRoutingCapabilities: AgentRoutingCapabilities {
 protocol SwarmSpawner: AnyObject {
     func spawn(task: TaskRef, block: ExecutionBlock, lease: AccountLease?, firstPrompt: String) async -> Result<SessionRef, SpawnError>
 }
-extension CodexRoutingCapabilities: CommandSinkAttachable {}

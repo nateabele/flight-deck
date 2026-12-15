@@ -100,7 +100,7 @@ final class GuideLaunchTests: XCTestCase {
     /// The store's own promise to everyone not using guided mode: nothing about their tabs moved.
     func testADeveloperProjectLaunchesExactlyAsItDidWithoutTheGuide() throws {
         let store = makeStore()
-        let id = store.newSession(in: temp, openedBySwarm: true).id
+        let id = store.newSession(in: temp, swarmAgent: true).id
         let env = try environment(store, id)
         for key in Self.keys { XCTAssertNil(env[key], key) }
         XCTAssertEqual(try shimEntries(id), [])
@@ -130,10 +130,10 @@ final class GuideLaunchTests: XCTestCase {
     func testAWorkerIsStillAWorkerAfterAnAppRestart() throws {
         let persistence = FakePersistence()
         let first = makeStore(persistence: persistence)
-        let worker = first.newSession(in: temp, openedBySwarm: true).id
+        let worker = first.newSession(in: temp, swarmAgent: true).id
         let person = first.newSession(in: temp).id
         let data = try JSONEncoder().encode(try XCTUnwrap(persistence.stored))
-        XCTAssertNil(persistence.stored?.sessions.first { $0.id == person }?.openedBySwarm, "absent for every ordinary tab")
+        XCTAssertNil(persistence.stored?.sessions.first { $0.id == person }?.swarmAgent, "absent for every ordinary tab")
 
         let reloaded = FakePersistence()
         reloaded.stored = try JSONDecoder().decode(SessionSnapshot.self, from: data)
@@ -146,7 +146,7 @@ final class GuideLaunchTests: XCTestCase {
 
     func testAWorkerReopenedAfterACloseIsStillAWorker() throws {
         let store = makeStore()
-        let id = store.newSession(in: temp, openedBySwarm: true).id
+        let id = store.newSession(in: temp, swarmAgent: true).id
         store.closeSession(id)
         store.reopenLastClosed()
         XCTAssertEqual(store.session(for: id)?.isSwarmWorker, true)
@@ -164,6 +164,6 @@ final class GuideLaunchTests: XCTestCase {
     func testASnapshotFromBeforeTheMarkStillDecodes() throws {
         let json = #"{"sessions":[{"id":"0199C6A0-1111-7AAA-8BBB-00000000000A","title":"t","workingDirectory":"/tmp/proj"}],"sessionCounter":1}"#
         let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: Data(json.utf8))
-        XCTAssertNil(try XCTUnwrap(snapshot.sessions.first).openedBySwarm)
+        XCTAssertNil(try XCTUnwrap(snapshot.sessions.first).swarmAgent)
     }
 }

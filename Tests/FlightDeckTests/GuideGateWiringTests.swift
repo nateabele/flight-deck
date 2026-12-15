@@ -193,7 +193,7 @@ final class GuideGateWiringTests: XCTestCase {
 
     func testAWorkerAndAPersonsTabAreToldApart() {
         let f = standUp()
-        let worker = f.store.newSession(in: project, openedBySwarm: true).id
+        let worker = f.store.newSession(in: project, swarmAgent: true).id
         XCTAssertTrue(f.seams.isGuidedTab(f.tab))
         XCTAssertFalse(f.seams.isGuidedWorker(f.tab))
         XCTAssertFalse(f.seams.isGuidedTab(worker))

@@ -1,54 +1,27 @@
 import XCTest
 import IntakeKit
 
-/// The guard's block message is an exact, capturable string (spike findings), and it reaches FD
-/// inside an agent's own records — claude's transcript tool_result, codex's rollout exec output.
-/// The scan reads every string leaf of a record, so it does not care which shape carries it; and
-/// `BLOCKED:` counts only in text the AGENT wrote, never in the prompt that asked for it.
+/// What an agent's own records say to Flight Control: `BLOCKED:` counts only in text the AGENT wrote,
+/// never in the prompt that asked for it.
 final class AgentOutputSignalTests: XCTestCase {
-    private func capturedMessage() throws -> String {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "guard-block", withExtension: "txt",
-                                                           subdirectory: "Fixtures/FlightControlL3/Swarm"))
-        let text = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(text.contains(AgentOutputScan.guardMarker))
-        return text
-    }
-
     private func object(_ json: String) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
     }
 
-    func testTheCapturedGuardMessageParses() throws {
-        let blocks = AgentOutputScan.guardBlocks(in: try capturedMessage())
-        XCTAssertEqual(blocks.count, 1)
-        XCTAssertFalse(blocks[0].file.isEmpty)
-        XCTAssertFalse(blocks[0].pattern.isEmpty)
-        XCTAssertEqual(blocks[0].file, "Sources/Foo.swift")
-        XCTAssertEqual(blocks[0].pattern, "Sources/*.swift")
-        XCTAssertEqual(blocks[0].holder, "GreenFox")
-        XCTAssertFalse(blocks[0].message.contains("\n"), "the drawer quotes one line")
-    }
-
-    func testTheSpikeMessageParsesExactly() {
-        XCTAssertEqual(AgentOutputScan.guardBlocks(in: "Exit code 1\nmcp-agent-mail: file reservation conflict detected! widget.py conflicts with reservation 'widget.py' held by BlueFalcon\n"),
-                       [GuardBlock(file: "widget.py", pattern: "widget.py", holder: "BlueFalcon",
-                                   message: "mcp-agent-mail: file reservation conflict detected! widget.py conflicts with reservation 'widget.py' held by BlueFalcon")])
-    }
-
-    func testAClaudeToolResultCarriesIt() throws {
-        let msg = "mcp-agent-mail: file reservation conflict detected! Sources/Foo.swift conflicts with reservation 'Sources/*.swift' held by GreenFox"
-        let record: [String: Any] = ["type": "user", "message": ["role": "user", "content": [
-            ["type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "Exit code 1\n" + msg]]]]
-        let line = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
-        XCTAssertEqual(AgentOutputScan.signals(line: line, record: record),
-                       [.guardBlock(GuardBlock(file: "Sources/Foo.swift", pattern: "Sources/*.swift", holder: "GreenFox", message: msg))])
-    }
-
-    func testACodexExecEndCarriesItOnceEvenInTwoFields() throws {
-        let msg = "mcp-agent-mail: file reservation conflict detected! a.swift conflicts with reservation 'a.swift' held by RedStone"
-        let record: [String: Any] = ["type": "event_msg", "payload": ["type": "exec_command_end", "stderr": msg, "aggregated_output": msg]]
-        let line = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
-        XCTAssertEqual(AgentOutputScan.signals(line: line, record: record).count, 1)
+    /// Flight Deck refuses the edit itself, and knows it did. Text that says so may be a file an agent
+    /// read, or an old tool's.
+    func testGuardTextInATranscriptIsNotASignal() throws {
+        let old = "mcp-agent-mail: file reservation conflict detected! Sources/Foo.swift conflicts with reservation 'Sources/*.swift' held by GreenFox"
+        let new = "Flight Deck: Sources/Foo.swift is being edited by GreenFox (task t-1), who has not committed it yet."
+        for msg in [old, new] {
+            let claude: [String: Any] = ["type": "user", "message": ["role": "user", "content": [
+                ["type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "Exit code 1\n" + msg]]]]
+            let codex: [String: Any] = ["type": "event_msg", "payload": ["type": "exec_command_end", "stderr": msg, "aggregated_output": msg]]
+            for record in [claude, codex] {
+                let line = String(decoding: try JSONSerialization.data(withJSONObject: record, options: .withoutEscapingSlashes), as: UTF8.self)
+                XCTAssertEqual(AgentOutputScan.signals(line: line, record: record), [])
+            }
+        }
     }
 
     func testBlockedCountsOnlyInTheAgentsOwnText() throws {
@@ -58,6 +31,39 @@ final class AgentOutputSignalTests: XCTestCase {
         XCTAssertEqual(AgentOutputScan.signals(line: "BLOCKED:", record: prompt), [], "the task prompt is not the agent")
         let codex = try object(#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"BLOCKED: waiting on a.swift"}]}}"#)
         XCTAssertEqual(AgentOutputScan.signals(line: "BLOCKED:", record: codex), [.blocked("waiting on a.swift")])
+    }
+
+    /// One line of grok's `updates.jsonl`, as in the tests' `updates-plan-open.live.jsonl`.
+    private func grok(_ kind: String, _ text: String) throws -> (line: String, record: [String: Any]) {
+        let record: [String: Any] = ["timestamp": 1_793_808_167, "method": "session/update", "params": [
+            "sessionId": "01a1a74c-28c9-7c20-b84c-2eba5e66813a",
+            "update": ["sessionUpdate": kind, "content": ["type": "text", "text": text]]],
+            "_meta": ["eventId": "01a1a74c-28c9-7c20-b84c-2eba5e66813a-1"]]
+        return (String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self), record)
+    }
+
+    func testGroksOwnWordsAreRead() throws {
+        func signals(_ kind: String, _ text: String) throws -> [AgentOutputSignal] {
+            let said = try grok(kind, text)
+            return AgentOutputScan.signals(line: said.line, record: said.record)
+        }
+        XCTAssertEqual(try signals("agent_message_chunk", "I need help.\nBLOCKED: which port?"), [.blocked("which port?")])
+        XCTAssertEqual(try signals("agent_message_chunk", "BLOCKED: need credential: a key").last,
+                       .need(NeedSignal(kind: .credential, what: "a key", probe: nil)))
+        XCTAssertEqual(try signals("agent_message_chunk", "Done."), [.spoke])
+        for kind in ["user_message_chunk", "agent_thought_chunk", "tool_call"] {
+            XCTAssertEqual(try signals(kind, "BLOCKED: which port?"), [], kind)
+        }
+        let blocked = try grok("agent_message_chunk", "BLOCKED: which port?").line
+        let thought = try grok("agent_thought_chunk", "Hm.").line
+        XCTAssertEqual(AgentOutputScan.lastBlock(inLines: [blocked, thought])?.text, "which port?")
+        XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, try grok("user_message_chunk", "8080").line]), "answered")
+        XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, try grok("agent_message_chunk", "Never mind.").line]), "spoken past")
+    }
+
+    /// There is no real sample of agy's transcript here to read it by.
+    func testWhoseWordsAreRead() {
+        XCTAssertEqual(AgentID.allCases.filter { !AgentOutputScan.reads($0) }, [.gemini])
     }
 
     private func assistant(_ text: String) throws -> (line: String, record: [String: Any]) {

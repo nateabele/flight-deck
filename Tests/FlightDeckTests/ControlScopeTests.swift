@@ -228,6 +228,28 @@ final class ControlScopeTests: XCTestCase {
         }
     }
 
+    func testLockScope() {
+        func permits(_ op: String, _ level: ControlScopeLevel, _ caller: ControlCaller) -> Bool {
+            ControlScope.permits(.lock(WireLockRequest(op: op)), level: level, caller: caller)
+        }
+        let runner = ControlCaller.intakeRunner(myIntake)
+        for level in ControlScopeLevel.allCases {
+            for op in WireLockRequest.Op.readOps.union(["teleport", "add", "release", ""]) {
+                XCTAssertFalse(permits(op, level, runner), "a planning runner never: \(op) at \(level)")
+            }
+            for op in WireLockRequest.Op.readOps {
+                for caller in [ControlCaller.human, .session(me), .invalid] {
+                    XCTAssertTrue(permits(op, level, caller), "\(op) at \(level) from \(caller)")
+                }
+            }
+            for op in ["add", "release", "teleport", ""] {
+                XCTAssertTrue(permits(op, level, .human), "\(op) at \(level) from a human")
+                XCTAssertFalse(permits(op, level, .invalid), "\(op) at \(level) from an invalid caller")
+                XCTAssertEqual(permits(op, level, .session(me)), level != .readOnly, "\(op) at \(level) from a session")
+            }
+        }
+    }
+
     func testEveryFlightControlCommandNamesATarget() {
         let intake = UUID()
         XCTAssertEqual(ControlScope.flightControlTarget(of: .intakeRelease(id: intake, token: UUID())), .intake(intake))

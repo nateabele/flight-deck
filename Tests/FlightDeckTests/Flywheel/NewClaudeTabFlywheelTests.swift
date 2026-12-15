@@ -1,28 +1,21 @@
 import XCTest
 @testable import FlightDeck
 
-/// Task 7b: `SessionStore.newClaudeTab(in:...)`, the helper every user-facing claude
-/// tab-creation entry point (⌘N's context-menu counterpart, Add Project, the project header's
-/// "New Session", a folder drop, and the phone's plain `+` tap) is rerouted through. Mirrors
-/// `FlywheelSpawnTests`' harness (a real `SessionStore` with a fake reporter/provider and a
-/// scripted `am` runner) since this is the same seam, one level up: `createSession` already
-/// boots and stamps an identity (Task 7a), this only pins that the *synchronous* claude
-/// tab-creation entry points reach it for a flywheel-enabled project, and leave it alone for
-/// every project that has not opted in.
+/// `SessionStore.newClaudeTab(in:...)`, the helper every user-facing claude tab-creation entry
+/// point (⌘N's context-menu counterpart, Add Project, the project header's "New Session" and a
+/// folder drop) goes through. Same harness as `FlywheelSpawnTests`, one level up: the tab those
+/// entry points open in a Flight Control project is named, and one in any other project is not.
 @MainActor
 final class NewClaudeTabFlywheelTests: XCTestCase {
     private final class FakeRunner: FlywheelProcessRunner, @unchecked Sendable {
-        var stdout: String
-        var exitCode: Int32
-        private(set) var argv: [[String]] = []
-        init(stdout: String, exitCode: Int32 = 0) { self.stdout = stdout; self.exitCode = exitCode }
+        private let lock = NSLock()
+        private var recorded: [[String]] = []
+        var argv: [[String]] { lock.withLock { recorded } }
         func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-            argv.append([exe] + args)
-            return (stdout, exitCode)
+            lock.withLock { recorded.append([exe] + args) }
+            return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
         }
     }
-
-    private static let blueFalconJSON = #"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#
 
     private final class SpyReporter: AgentLaunchFailureReporting {
         var reported: [AgentLaunchError] = []
@@ -43,8 +36,7 @@ final class NewClaudeTabFlywheelTests: XCTestCase {
         for root in roots { try? FileManager.default.removeItem(at: root) }
     }
 
-    /// Same tempdir convention `FlywheelSpawnTests.project()` uses — a directory that really
-    /// exists, since `bootFlywheelIdentityIfNeeded` standardizes it before recording it.
+    /// Same tempdir convention `FlywheelSpawnTests.project()` uses: a directory that really exists.
     private func project() -> URL {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -54,13 +46,13 @@ final class NewClaudeTabFlywheelTests: XCTestCase {
     }
 
     private func makeStore(
-        preferences: PreferencesStore, coordinator: FlywheelCoordinator
+        preferences: PreferencesStore, runner: FakeRunner
     ) -> SessionStore {
         let provider = StubProvider()
         retainedProviders.append(provider)
         let store = SessionStore(
             provider: provider, persistence: nil, preferences: preferences,
-            flywheelCoordinator: coordinator
+            flywheelSetup: FlywheelSetup(runner: runner), flywheelObserveReads: FlywheelReadCommands(runner: runner)
         )
         store.launchFailureReporter = reporter
         store.transcriptsRootOverride = project()
@@ -68,38 +60,38 @@ final class NewClaudeTabFlywheelTests: XCTestCase {
         return store
     }
 
-    func testFlywheelProjectRoutesThroughCreateSessionAndStampsTheBootedIdentity() async throws {
+    func testATabInAFlightControlProjectIsNamedWithoutRunningAnything() async throws {
         let url = project()
         let preferences = PreferencesStore(persistence: nil)
         preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        let fake = FakeRunner()
+        let store = makeStore(preferences: preferences, runner: fake)
 
         _ = store.newClaudeTab(in: url)
 
-        // `newClaudeTab` cannot hand back the booted tab synchronously — the boot is async and
-        // this call stays synchronous, matching every existing desk caller. Poll for the `Task`
-        // it fired, the same idiom `AgentRoutingTests`/`SessionStorePlanGateIntegrationTests`
-        // use for a store mutation that lands a turn later.
+        // `newClaudeTab` cannot hand back the tab synchronously: it files it through
+        // `createSession`, which is async. Poll for the `Task` it fired, the same idiom
+        // `AgentRoutingTests`/`SessionStorePlanGateIntegrationTests` use for a store mutation
+        // that lands a turn later.
         for _ in 0..<100 where store.repos.flatMap(\.sessions).isEmpty { await Task.yield() }
 
         let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first)
-        XCTAssertEqual(tab.flywheelIdentity?.agentName, "BlueFalcon")
-        XCTAssertEqual(fake.argv.count, 1, "exactly one `am` boot, before the pty forks")
+        XCTAssertNotNil(tab.flywheelIdentity?.agentName)
+        XCTAssertEqual(tab.flywheelIdentity?.environment["AGENT_NAME"], tab.flywheelIdentity?.agentName)
+        XCTAssertEqual(fake.argv, [], "starting a tab runs no other program")
     }
 
-    func testNonFlywheelProjectStaysOnTheSyncPathWithNoIdentityAndNoCoordinatorCalls() {
+    func testNonFlywheelProjectStaysOnTheSyncPathWithNoName() {
         let url = project()
         let preferences = PreferencesStore(persistence: nil)   // no flywheelEnabled anywhere
-        let fake = FakeRunner(stdout: Self.blueFalconJSON)
-        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        let fake = FakeRunner()
+        let store = makeStore(preferences: preferences, runner: fake)
 
         let created = store.newClaudeTab(in: url)
 
-        // Synchronous and already filed — unlike the flywheel branch above, a non-flywheel
-        // project must see today's behaviour with no `Task`, no delay and no `am` call.
+        // Synchronous and already filed, unlike the Flight Control branch above.
         XCTAssertEqual(store.repos.flatMap(\.sessions).map(\.id), [created.id])
         XCTAssertNil(created.flywheelIdentity)
-        XCTAssertTrue(fake.argv.isEmpty, "a non-flywheel project must never shell out to `am`")
+        XCTAssertEqual(fake.argv, [])
     }
 }

@@ -1,28 +1,51 @@
 import Foundation
 
-/// mtime-gates a coalesced re-poll of the four live `FlywheelReadCommands` lanes
-/// (`agents`, `inProgressBeads`, `reservations`, `depEdges`) for one project's Observe tab.
+/// The lanes Flight Deck knows by itself: its tabs, and the file locks.
+struct LocalLanes: Equatable, Sendable {
+    var agents: [FlywheelReadCommands.RawAgent] = []
+    var reservations: [FlywheelReadCommands.RawReservation] = []
+}
+
+/// mtime-gates a coalesced re-poll of the `br` lanes (`inProgressBeads`, `depEdges`) for one
+/// project's Observe tab, and sends the local lanes when only they changed.
 ///
 /// Mirrors `SessionStatusWatcher`: `WatchClock`-registered rather than owning a timer,
 /// `nil` clock in tests that drive `drain()` directly. Polling rather than a vnode watch
 /// for the same class of reason that watcher documents — cheap and uniform beats a
-/// per-path kqueue registration for files that are written elsewhere (`am`/`br`, not this
+/// per-path kqueue registration for files that are written elsewhere (`br`, not this
 /// process) and whose staleness tolerance is "within a beat or two", not "instantly".
 ///
-/// **Why mtime-gate at all, rather than just re-shelling on every tick.** The four lanes
-/// are cheap individually, yet each repoll spawns four `am`/`br` processes, and Observe can have several project tabs open at once, each
-/// with its own watcher on the shared clock — an untargeted poll would multiply `am`/`br`
+/// **Why mtime-gate at all, rather than just re-shelling on every tick.** Each repoll spawns two
+/// `br` processes, and Observe can have several project tabs open at once, each
+/// with its own watcher on the shared clock — an untargeted poll would multiply `br`
 /// spawns by tab count on every single beat regardless of whether anything changed. A
 /// `stat` per watched path is orders of magnitude cheaper than a process spawn, so `drain()`
 /// pays that cost every tick and reserves the subprocess cost for a tick that actually
 /// found a moved mtime.
+///
+/// **Why the local lanes are apart.** Locks change many times a minute. A change of theirs goes to
+/// `onLocalChange` with the last `br` lanes: it runs nothing, comes at most once in `localInterval`,
+/// and is not even looked for while `wantsLocalLanes` says nothing depends on it. While an agent is shown
+/// waiting they go once a minute unchanged, because time alone can make that worth a notification.
 @MainActor
 final class FlywheelWatcher {
     private let project: String
     private let watchPaths: [URL]
     private let reads: FlywheelReadCommands
     private let debounce: Duration
+    private let localLanes: () -> LocalLanes
+    private let wantsLocalLanes: () -> Bool
+    private let showsWaiter: () -> Bool
+    private let now: () -> Date
+    private let onLocalChange: (FlywheelSnapshot) -> Void
     private let onChange: (FlywheelSnapshot) -> Void
+
+    /// The least time between a snapshot and one sent for the local lanes alone.
+    static let localInterval: TimeInterval = 2
+    /// How often they go unchanged while an agent is shown waiting.
+    static let waitInterval: TimeInterval = 60
+    /// The last snapshot, with the local lanes it carried and when. Nil until br was first read.
+    private var sent: (snapshot: FlywheelSnapshot, local: LocalLanes, at: Date)?
 
     /// The clock this watcher is registered with, if any. Nil in tests, which call
     /// `drain()`/`repollNow()` directly.
@@ -48,6 +71,11 @@ final class FlywheelWatcher {
         reads: FlywheelReadCommands,
         clock: WatchClock? = nil,
         debounce: Duration = .milliseconds(200),
+        localLanes: @escaping () -> LocalLanes = { LocalLanes() },
+        wantsLocalLanes: @escaping () -> Bool = { true },
+        showsWaiter: @escaping () -> Bool = { false },
+        now: @escaping () -> Date = Date.init,
+        onLocalChange: @escaping (FlywheelSnapshot) -> Void = { _ in },
         onChange: @escaping (FlywheelSnapshot) -> Void
     ) {
         self.project = project
@@ -55,6 +83,11 @@ final class FlywheelWatcher {
         self.reads = reads
         self.clock = clock
         self.debounce = debounce
+        self.localLanes = localLanes
+        self.wantsLocalLanes = wantsLocalLanes
+        self.showsWaiter = showsWaiter
+        self.now = now
+        self.onLocalChange = onLocalChange
         self.onChange = onChange
     }
 
@@ -86,7 +119,7 @@ final class FlywheelWatcher {
         var changed = false
         for url in watchPaths {
             // A nil mtime means the store doesn't exist yet (not-yet-created beads.db, a
-            // project that hasn't run `am`/`br` once) — treated as "unchanged" so a tab
+            // project that hasn't run `br` once) — treated as "unchanged" so a tab
             // watching a store that never materializes doesn't thrash a repoll every beat.
             guard let mtime = currentMtime(of: url) else { continue }
             if mtimes[url] != mtime {
@@ -97,6 +130,26 @@ final class FlywheelWatcher {
         if changed {
             scheduleRepoll()
         }
+        sendLocalLanes()
+    }
+
+    private func sendLocalLanes() {
+        // `abs`: a clock set back must not hold it up.
+        guard let last = sent else { return }
+        let age = abs(now().timeIntervalSince(last.at))
+        guard age >= Self.localInterval, wantsLocalLanes() else { return }
+        let local = localLanes()
+        guard local != last.local || (age >= Self.waitInterval && showsWaiter()) else { return }
+        onLocalChange(note(last.snapshot, local))
+    }
+
+    /// `snapshot` with `local` in it, remembered as the last sent.
+    private func note(_ snapshot: FlywheelSnapshot, _ local: LocalLanes) -> FlywheelSnapshot {
+        var snapshot = snapshot
+        snapshot.agents = local.agents
+        snapshot.reservations = local.reservations
+        sent = (snapshot, local, now())
+        return snapshot
     }
 
     /// Snapshots every watched path's current mtime into the gate without comparing against
@@ -125,9 +178,7 @@ final class FlywheelWatcher {
 
     /// Bypasses the mtime gate and shells out unconditionally — used to prime the first
     /// snapshot on `start()`/tab focus, and by `scheduleRepoll()` once the debounce settles.
-    /// Four lanes are live (`agents`, `inProgressBeads`, `reservations`, `depEdges`); `events`
-    /// stays a nil-stub that never touches the runner, so this is always exactly four
-    /// shell-outs, not five.
+    /// Always exactly two shell-outs. The `events` lane has no source here (`ObserveEnrichment`).
     func repollNow() async {
         guard !isPolling else { return }
         isPolling = true
@@ -142,13 +193,9 @@ final class FlywheelWatcher {
         // leaves a newer mtime than what's cached, so the very next `drain()` still catches it.
         recordBaselineMtimes()
 
-        async let agents = reads.agents(project: project)
         async let beads = reads.inProgressBeads(project: project)
-        async let reservations = reads.reservations(project: project)
         async let depEdges = reads.depEdges(project: project)
-        let snapshot = await FlywheelSnapshot(
-            agents: agents, beads: beads, reservations: reservations, depEdges: depEdges, events: nil
-        )
-        onChange(snapshot)
+        let br = await FlywheelSnapshot(beads: beads, depEdges: depEdges)
+        onChange(note(br, localLanes()))
     }
 }

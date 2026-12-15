@@ -4,6 +4,8 @@ import Foundation
 /// learns what happened only from this text, the transcript it points at, and the repo — so
 /// every line is an instruction it can act on.
 public enum HandoffPrompt {
+    private static let maxFiles = 20
+
     public static func render(_ r: HandoffRequest) -> String {
         var lines = ["You are continuing task \(r.task.id), started by \(r.oldAgent), which stopped because its account reached its usage limit."]
         if let t = r.transcript {
@@ -19,12 +21,11 @@ public enum HandoffPrompt {
             lines.append("Its transcript is not available. Lean on `git diff` and the task's notes in `br show \(r.task.id)` to understand what was done and decided.")
         }
         lines.append("Run `git status` and `git diff` before changing anything. The work may be half done.")
-        if r.reservationsUnknown && r.reservedFiles.isEmpty {
-            lines.append("Its file reservations could not be read. Check Agent Mail for what it held and re-reserve those files before editing them.")
-        } else if r.reservedFiles.isEmpty {
-            lines.append("It held no file reservations. Reserve the files you will edit with Agent Mail before you edit them.")
-        } else {
-            lines.append("Re-reserve these files before editing: \(r.reservedFiles.joined(separator: ", ")).")
+        if !r.reservedFiles.isEmpty {
+            // Every file it edited is here, and a prompt that is too long would never be typed.
+            let more = r.reservedFiles.count - maxFiles
+            let files = r.reservedFiles.prefix(maxFiles).map(LockText.shown).joined(separator: ", ")
+            lines.append("Flight Deck moved its file locks to you. These files may hold uncommitted work: \(files)\(more > 0 ? " and \(more) more" : "").")
         }
         lines.append("Then finish the task as described in `br show \(r.task.id)`.")
         return lines.joined(separator: "\n")
@@ -34,8 +35,8 @@ public enum HandoffPrompt {
 /// The real `HandoffPlanner` (L3-0): a swarm agent gets a request exactly when the account its
 /// lease names is over hard in that lease's pool.
 ///
-/// The transcript and reservation lookups are injected because both live app-side (adapter
-/// capabilities, Agent Mail). They are `@Sendable` to satisfy the contract; the app's closures
+/// The transcript and locked-file lookups are injected because both live app-side (adapter
+/// capabilities, the lock service). They are `@Sendable` to satisfy the contract; the app's closures
 /// hop with `MainActor.assumeIsolated`, which holds because the hand-off driver calls this from
 /// the main actor.
 public final class LedgerHandoffPlanner: HandoffPlanner, @unchecked Sendable {

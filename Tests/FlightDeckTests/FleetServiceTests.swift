@@ -583,6 +583,46 @@ final class FleetServiceTests: XCTestCase {
                        "selection is untouched by the refusal — the previously-selected tab a stale read would have named")
     }
 
+    /// `lock.request` is local-only: a phone's gets `out_of_scope` for every op, and the local
+    /// socket's a lock reply, which refuses a person nothing.
+    func testALockRequestIsRefusedToAPhoneAndAnsweredLocally() async throws {
+        let (_, key, port) = try await standUp()
+        let phone = FleetClient(key: key)
+        self.client = phone
+        var replies: [Int: ServerFrame] = [:]
+        let ready = expectation(description: "snapshot")
+        let answered = expectation(description: "three replies"); answered.expectedFulfillmentCount = 3
+        phone.onFrame = { frame in
+            if case .snapshot = frame { ready.fulfill() }
+            if let cid = frame.correlationID, case .err = frame { replies[cid] = frame; answered.fulfill() }
+        }
+        phone.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
+        await fulfillment(of: [ready], timeout: 10)
+        let cids = ["edit", "add", "teleport"].map { phone.send(FleetRequest.lock(WireLockRequest(op: $0, paths: ["/p/a"]))) }
+        await fulfillment(of: [answered], timeout: 10)
+        for cid in cids { XCTAssertEqual(replies[cid], .err(cid: cid, code: "out_of_scope")) }
+
+        let socket = "/tmp/fdlk-\(UUID().uuidString.prefix(8)).sock"
+        try await service?.startLocal(at: URL(fileURLWithPath: socket))
+        let local = FleetClient(localCaller: nil)
+        defer { local.disconnect() }
+        var localReplies: [Int: ServerFrame] = [:]
+        let localReady = expectation(description: "local snapshot")
+        let localAnswered = expectation(description: "local replies"); localAnswered.expectedFulfillmentCount = 3
+        local.onFrame = { frame in
+            if case .snapshot = frame { localReady.fulfill() }
+            if case .lock(let cid, _) = frame { localReplies[cid] = frame; localAnswered.fulfill() }
+        }
+        local.connect(toLocal: socket, lastSeq: 0)
+        await fulfillment(of: [localReady], timeout: 10)
+        let localCIDs = ["edit", "add", "teleport"].map { local.send(FleetRequest.lock(WireLockRequest(op: $0, paths: ["/p/a"]))) }
+        await fulfillment(of: [localAnswered], timeout: 10)
+        for cid in localCIDs {
+            guard case .lock(_, let reply)? = localReplies[cid] else { XCTFail("no lock reply"); continue }
+            XCTAssertEqual(reply.status, "unmanaged")
+        }
+    }
+
     // MARK: - The client-selection rule: a command from a client never moves the desk's tab
 
     /// **The reported bug, at the wire.** With the Mac sitting on an unrelated tab, a phone `+`

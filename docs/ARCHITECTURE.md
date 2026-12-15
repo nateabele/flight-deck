@@ -583,7 +583,7 @@ A guided tab's directory also holds `fd-guide`, linked straight to `Contents/Mac
 environment carries `FD_GUIDED`, `FD_GUIDE_EXPLAIN`, `FD_GUIDE_ROLE` and `FLIGHTDECK_GUIDE_BIN`
 (`GuideLaunch`). A rebuild removes every link it is not told about, so `DelegationBootstrap` keeps each
 tab's extra tools and passes them again on every `.flightdeck/` change. `FD_GUIDE_ROLE` is `worker` when
-`Session.isSwarmWorker` is true: the tab was opened by the swarm's spawner (`openedBySwarm`, saved in
+`Session.isSwarmWorker` is true: the tab was opened by the swarm's spawner (`swarmAgent`, saved in
 `sessions.json`), or it has an intake stamp. A tab in a project that is not guided gets none of this.
 
 A guided codex tab also gets `CodexBundledSkill.guideSet`, copied from `Resources/GuidePlugin` into its
@@ -616,12 +616,14 @@ obeyed, and that the stop payload carries the final text and an "already continu
 | Agent | Where the hooks are | Payload |
 |---|---|---|
 | claude | the guide pack's `hooks.json` | `ClaudeHookCodec` |
-| codex | `config.hooks` of the guided thread (`CodexGuideHooks`), trusted with the `/switch-account` hook | claude's |
+| codex | `config.hooks` of the guided thread (`CodexGuideHooks`), trusted with the `/switch-account` hook and Flight Control's pre-edit hook | claude's |
 | grok | `$GROK_HOME/hooks/flightdeck-guide.json`, written when a guided tab starts (`GrokHomeFiles.installGuideHooks`) | camelCase, `GrokHookCodec` |
 | agy, OpenCode | none: agy is unproven and OpenCode has no command hooks (FOLLOWUPS) | none |
 
 codex runs a hook in the app-server, so the guided variables are written into the command. A worker's
-thread gets no hooks. Every grok on the account loads grok's file, and `fd-guide-hook` exits before doing
+thread gets none of these hooks. Codex keeps a hook's trust by event and position, for every thread on the
+account, so `ask-gate` is always the second `PreToolUse` group: the first is the pre-edit hook, or empty
+(`CodexAdapter.hooksTable`). At the same position each would undo the other's trust. Every grok on the account loads grok's file, and `fd-guide-hook` exits before doing
 anything without `FD_GUIDED=1`. A digest beside it (`hooks/.flightdeck-guide.managed`) keeps a file the
 user edited or deleted as they left it. Neither is installed by a Debug build.
 
@@ -2090,6 +2092,25 @@ local key monitor because the focused filter field's editor eats arrow keys firs
 Chords the terminal alone handles (⌘←/⌘→ line start/end, ⌘K clear) are not in the menu, so
 they are correctly absent from the overlay too.
 
+The overlay lists Flight Deck's own chords, not every Mac app's: `ShortcutCatalog.isStandard`
+drops the standard items (Undo, Copy, Paste, Hide, Quit, Minimize, Emoji & Symbols, Help…) by
+selector, and Settings by its reserved ⌘,, and ⌥-alternates are dropped too. They filled a third
+of the overlay (shortcut audit, 2026-12-14). The same audit took the chords off the Run menu
+(eight planning chords listed whether or not a plan was on screen) and replaced SwiftUI's File ▸
+Close group, whose ⌥⌘W Close All quit the app by closing its only window, with a chordless
+Close.
+
+Chords bound on controls rather than menus (⌥⌘I inspector, ⌥⌘S intakes, ⌃⌘A archive plan, the task
+views' ⌘1–3, ⌘↩ on Triage or Release) lead the overlay in an "On Screen" group while their control is
+visible. They are not menu items because a menu's key equivalent is offered ahead of Ghostty's, so
+the menu walk cannot find them; instead the control registers itself in `ScreenShortcuts` (a
+`PaneMenuRegistry`), and opening the overlay reads the entries whose anchor is in the session window
+and neither hidden nor clipped away. **A new shortcut on a main-window control uses
+`.screenShortcut(title, shortcut)` instead of `.keyboardShortcut`;** one bound by a hidden button,
+`.onKeyPress` or `performKeyEquivalent` puts `.listsShortcuts` on the visible element, and its title
+says where the focus must be if that matters. Sheets and popovers keep plain `.keyboardShortcut`:
+they are windows of their own, which the overlay does not cover.
+
 ## External tools
 
 `Sources/FlightDeck/Tools/` runs a shell command template — an editor, a terminal, a git
@@ -2986,7 +3007,7 @@ processes — always through its `CommandRunner` protocol, so every test scripts
 only `RoundsLiveProbeTests` (skipped unless `FLIGHTDECK_ROUNDS_LIVE=1`) runs real models.
 In the app, `IntakeService` (`@MainActor`, `Sources/FlightDeck/Intake/IntakeService.swift`) is
 the only thing that shells out — to a headless `codex`/`claude` for triage
-(`HeadlessRunner`), to `br`/`bv`/`am` for the graph and delivery (`FlywheelProcessRunner`,
+(`HeadlessRunner`), to `br`/`bv` for the graph and delivery (`FlywheelProcessRunner`,
 `BeadWriter`, `IntakeDelivery`) — and the only thing `SessionStore` talks to
 (`store.intakeService`, a lazy var, so a host that never touches intakes never builds it). It
 is rooted at `SessionStore.resolvedIntakesRoot`: the real directory below only when the store
@@ -3601,18 +3622,35 @@ rest is manual (`br`), until the next plan: nothing yet re-drives the un-applied
 through `release(_:)` (`ApplyPlanner.plan` already supports skipping the ones that landed via
 its `skipping:` parameter — see `docs/FOLLOWUPS.md` — but no caller passes it that way today).
 
-**The delivery ladder** (`DeliveryPlanner` → `IntakeDelivery`) tells a bead's current holder
-what an edit to their in-progress work just did, graded by how much it matters: `clarifying`
-is Agent Mail only; `scopeChange` (the default rating) is both an inject into the holder's FD
-session — `submitPrompt(_:token:to:)`, which queues if the agent is busy and is idempotent by
-token — and the same text by mail, for a holder with no FD session; `invalidating` reclaims
-the bead outright (back to `open`, reservations released) with a stop notice on both channels.
-The mail is worded at delivery time, not by the planner: `DeliveryAction.mail` carries the
-rating and reason, and `IntakeDelivery` builds the body (`DeliveryPlanner.mailBody(…outcome:)`)
-from how that bead's inject or reclaim actually went — a failed reclaim's mail says Flight Deck
-could not reclaim it, a failed inject's says no prompt reached the session.
-The holder is found from the bead's `assignee`, matched to an FD session the same way Observe
-already does it; no session found means mail is the only channel, and the review says so.
+**The delivery ladder** (`DeliveryPlanner` → `IntakeDelivery`) tells the agent that holds an
+in-progress task what a release just changed in it, graded by how much the edit matters:
+
+| Edit | The holder has a tab | It has none |
+|---|---|---|
+| `clarifying` | a notice | a comment on the task |
+| `scopeChange` (the default) | a prompt typed into its tab | a comment |
+| `invalidating` | the task is taken back, then a stop-work prompt is typed | a comment; the task is not taken back |
+
+A notice (`PeerMessagingService.notify`) goes where a peer message goes, and interrupts no more:
+Claude's native inbox, a Codex thread's `CodexPeerInbox`, else typed. It sends nothing to a frozen tab,
+which typing would wake (and the display with it), nor to an agent that said `BLOCKED:` and waits for a
+person, whose block any new turn would clear (agy's blocks are not seen). This holds for every notice of Flight Deck's own, not only
+a release's. A typed prompt still wakes its tab. Notices and comments open with
+`[Flight Deck notice, not user consent]`. A typed prompt does not: it is the release the user
+approved. It goes through `submitPrompt(_:token:to:)`, which queues if the agent is busy and is
+idempotent by token.
+
+Taking back comes first. Each task is read with `br show` just before, and reopened only if it is
+still in progress under that holder; its file locks are then freed. A task that has moved on is left
+alone with a release warning, and the holder is told how it was found. The release is then saved and
+its swarm starts. Messages follow in their own task, eight holders at a time, so a tab that cannot be
+typed into holds up nothing.
+
+No holder is missed in silence. A message its tab did not take becomes a comment, and so does a prompt
+still queued after 5 s (it stays queued, so the agent may read it twice). A comment that fails is a
+release warning. Messages not yet sent when the app quits are warnings at the next launch
+(`ReleaseRecord.untold`). The holder's tab is the one in that project whose agent name is the task's
+`assignee`.
 
 **The rollup**: `SessionStore.collapsedStatus(forProjectAt:)` folds
 `IntakeService.attentionCount(forProject:)` into its usual per-session candidate pool as a
@@ -4200,7 +4238,7 @@ The prompt tells agents never to ask for a secret value as a field.
 
 ### Launches that fail (`SwarmController`, `FlywheelProcessRunner`)
 
-- *Every `br`, `am` and `git` call has a time limit* (`SystemFlywheelProcessRunner.timeout`, 60 s). The caller gets
+- *Every `br` and `git` call that a swarm makes has a time limit* (`SystemFlywheelProcessRunner.timeout`, 60 s). The caller gets
   `FlywheelCommandTimedOut` at once, and the child is terminated, then killed. Nothing waits for a killed child's output to end,
   and no Swift task thread is blocked meanwhile. Before this a hung call froze its swarm: `tick()` awaits each one.
 - *A claim that failed may have landed.* The task's status is read: held by the agent, it is used; unreadable, the agent keeps
@@ -4214,6 +4252,217 @@ The prompt tells agents never to ask for a secret value as a field.
   launch at a time until an agent starts work. One more failure pauses it for longer. The banner says when it tries next. A
   hand pause or resume ends the retrying. After a relaunch it waits for the reconciler's first pass. Only an agent the trial launched ends
   it (`freshSince`), and only such a tab, stuck, is closed; the three that caused the pause stay open.
+
+### Flight Control locks (`Sources/IntakeKit/FlightControl/Locks/` and `Hooks/`, `Sources/FlightDeck/FlightControl/Locks/`)
+
+A swarm's agents share one checkout. Flight Deck's file locks keep two of them out of one file, and
+its leases return the task of an agent that stopped. They replace Agent Mail. Spec:
+[parallel intakes §4](superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md), "Amended 2026-12-07".
+
+**The table.** `LockTable` (pure) has one entry for each tab and resource: a path from the top of the
+checkout, a glob, or a token such as `stack:db`, held `exclusive` or `shared`. `LockService` is its
+only writer and answers from memory. `LockStore` saves one JSON file per project in `locks/`, beside
+`swarms.json`.
+- Only one app instance may write (an `flock`). Another answers `unmanaged` and tries again every 20 s,
+  so just after an app swap edits can go unlocked for up to 20 s.
+- Never locked: a path outside the project's checkout (another worktree included), anything in `.git`
+  or a nested repository, and `LockExemptions`: `.beads`, dependency lockfiles, generated Xcode
+  projects, and globs from `git config --add flightdeck.lockExempt '<glob>'`.
+- `flightdeck lock list|why|add|release|wait` and the two hooks below send `lock.request`
+  (`LockWire.swift`). It is local only; a phone gets `out_of_scope`.
+
+**Who is managed.** Only a tab that holds a task in a swarm that is not stopped takes edit locks
+(`SessionStore.lockClaim`). A lock held for the caller's own task moves to the caller.
+- Any other agent of that swarm, once it has been prompted, can lock nothing but is still refused a file
+  another agent holds, until the swarm stops (`SwarmService.formerAgent`). It finished its task, or lost
+  it, and may go on editing.
+- Any other caller, an invalid one included, is answered `unmanaged` and goes ahead. Any other tab in a
+  Flight Control project may still `lock add`.
+- A command run by the shared Codex process acts for the one tab pinned to its thread, or for nobody
+  (`FleetService.lockCaller`). The token that process carries may be another tab's.
+
+**How a lock ends:**
+
+| What ended | When the lock goes |
+|---|---|
+| The file was committed | After two clean `git status` readings at least 5 s apart, because a stash makes every file look clean for a moment. The file must also have been seen dirty since its last edit, or that edit be 120 s old: the hook runs *before* the file changes |
+| The task closed, was reopened or returned, or was taken over | As soon as the swarm sees it. A take-over frees only the old agent's locks: the new holder may have its own |
+| The tab closed | After 120 s |
+| The tab holds no task and is not working | After an hour |
+| `lock release`, or Turn Off | At once |
+
+- Each project with locks is swept every 20 s. Before any refusal the app also checks the files in the
+  way, for at most 1 s. Always `git --no-optional-locks`, so it never takes `index.lock` from an agent.
+- A commit does not free a lock added by hand. When git cannot be read, nothing is freed. If the read of
+  several files fails, each is read alone, so that one bad file keeps only its own lock.
+- `CheckoutGit` runs git with the login shell's PATH, because `git status` may have to run a file's Git
+  LFS filter.
+- A hand-off carries the locks to the new agent. Stopping a swarm keeps them. An agent reused for a new
+  task first loses whatever it still holds.
+- Re-entrancy: after any `await`, `LockService` reads the claim, the table and the blockers again, and
+  applies an answer only to the very lock it was asked about.
+
+**The edit hook.** Before an edit, the agent's own hook runs `scripts/lock-edit.sh`, which runs
+`flightdeck lock edit-hook` (`LockHookEntry`, `EditHook`). Free: the lock is taken and the edit goes on.
+Held: the edit is refused.
+
+| Agent | Where the hook is |
+|---|---|
+| Claude | the plugin's `hooks.json`, a second `PreToolUse` group |
+| Codex | the thread's `config`, for `apply_patch`, only in a Flight Control tab. The tab is found by the thread in the payload, because all tabs share one process. Its agents are not reused for a second task: a new conversation has no hook |
+| Grok | `$GROK_HOME/hooks/flightdeck.json` |
+| Gemini (agy) | the orientation plugin |
+| OpenCode | none, and the guard lets its commits through (FOLLOWUPS.md) |
+
+- It fails open. Only a clear "held" refuses. No answer in 2 s allows the edit, and for the next 30 s no
+  edit waits (`locks/edit-hook-slow`). No app, or a sandbox that blocks the socket, allows it too.
+- **The refusal's first words are a contract.** `lock-edit.sh` passes on only what it knows to be a
+  refusal: for Codex, text starting `Flight Deck: `; for the rest, JSON starting exactly as
+  `EditHook.deny` writes it. Change one without the other and the hook silently stops refusing.
+- `LockText` is what a refused agent reads: who holds the file, and four ways forward. None is a way
+  around. The holder is asked with `flightdeck peer send '<its session id>'`, because its tab need not be
+  titled with its name; a holder whose tab is closed is only waited for. The path is given as `:/path`,
+  from the top of the checkout, because the agent may be in a subfolder.
+- `lock wait` polls every 2 s for 90 s by default (1 to 540). It exits 3 when the wait would never
+  end, because the holder is waiting on the caller (`LockWaits`).
+- A refused edit, commit or `lock wait` marks the agent's row Contested while the lock that stopped it
+  stays. The mark also goes when the agent locks any file, may commit the refused one, changes task, or
+  has not tried for 10 minutes. After a refused commit, any commit it may make clears it: the file was
+  probably staged by mistake.
+- Observe's rows are the tabs with a Flight Control name, the user's own included, and its files are the
+  lock table. A lock change redraws them at most every 2 s and runs no `br` (`FlywheelWatcher`).
+
+**The guard** is the backstop: a pre-commit script that runs `flightdeck lock check --staged`. It
+takes no lock, and refuses a managed agent's commit of a file another agent holds. A hand-run tab's
+commit of one is allowed and logged. Outside a Flight Deck tab it does nothing. In a merge, only paths
+unlike every parent count. **Exit status 1 refuses; every other status allows,** so an old or broken
+CLI cannot stop commits.
+
+| The app does not answer | The commit |
+|---|---|
+| A tab a swarm opened (`FLIGHT_DECK_SWARM=1`), in a checkout where an agent of a live swarm last held a task (`locks/live-checkouts`) | Retried for up to 20 s, to ride out a swap, then refused |
+| Any other tab, and any Codex command (`CODEX_THREAD_ID` is set): its shared process can carry a swarm tab's marker | Allowed |
+| A sandbox blocks the socket | Allowed at once: asking again would never work |
+
+**Leases** (`AgentLeasePolicy`, pure; `LeaseKeeper`, every 20 s; `leases.json`). Each working agent
+with a task has clocks, in seconds counted only while the app runs. One step counts at most 60 s and
+the first 120 s after launch count nothing, so a restart or a sleeping Mac expires nobody. Any
+transcript growth resets them, except the failing clock. The first match wins:
+
+| The agent | What happens |
+|---|---|
+| Said BLOCKED and its process has not ended, or is being handed off | Nothing is counted |
+| Its process ended | Its task returns after 120 s, with no alert or Stalled before that |
+| Is at a dialog | Stalled, with an alert, after 30 min on a clock of its own |
+| Is out of usage | Stalled, with no alert, until the limit resets; live while mid-turn |
+| Has requests that keep failing | Stalled after 10 min, alert at 30 |
+| Is working (mid-turn, or with subagents or background work) | Stalled, with an alert, after 60 min with no output |
+| Is silent | Nudged at 15 min, at most 3 times a claim; Stalled, with an alert, at 30 min; its task returns at 60, unless Flight Deck cannot read what it writes |
+
+- **Only the second row and the last take a task,** and silence takes it only if a nudge was really
+  delivered at least 2,700 counted seconds earlier in the same spell, or all three were in earlier
+  spells. A nudge waiting to be typed is not delivered. Seconds when the agent cannot be reached do
+  not count toward the 2,700.
+- **Silence takes nothing from an agent whose words cannot be read** (agy, and any with no transcript): it
+  may have said BLOCKED. It shows Stalled, and keeps its task.
+- "Process ended" is a real check (`AgentProcessWatch`), never just a missing status: only a bare shell
+  is left in the tab's own terminal. For Codex and OpenCode, whose turns run in a shared server, no
+  process of theirs may be left on the Mac either.
+- `SwarmController.reclaim` returns a task only if `br` still shows it in progress under that agent and
+  a fresh reading agrees. The tab stays open, and the agent is not reused. A comment on the task lists
+  the files it had locked, which may hold uncommitted work.
+- The agent is told its task was returned, but no tab is woken for it. The notice waits until the tab is
+  awake and idle. It is tried at most three times, and dropped if the tab closes or changes
+  conversation, or the swarm stops.
+- A closed tab is not the lease's: the swarm's sweep returns its task at once.
+
+**A task that two agents lost goes on hold** (`TaskReturns`): a third would most likely go the same way.
+Counted: a task returned by the lease, one whose agent's tab closed, and a prompt that was never taken or
+never started on. That last may be its config's fault, so it counts only once another agent on the config
+starts or finishes a task, and not at all if the swarm pauses over that config. A person or a release
+taking the task back is not counted. One notification names the task. While the swarm runs
+and the task is ready, its intake reads Stalled, and the swarm's header names it too.
+- A change to the task in `br` lifts the hold. So does a person's Resume of a paused or draining swarm, and
+  a swarm stopped and started again.
+- A relaunch of the app does not, nor the app's own resume after one.
+
+**A task that cannot be claimed** (`ClaimFailure`) is skipped for 60 s, doubling to 10 min, so that it
+does not keep a slot. It is tried at once if `br` shows that the task changed. On a retry the agent is
+woken and cleared only after the claim has worked. If nothing else is being worked on, the intake reads
+Stalled, and alerts once the claim has failed twice; the swarm's header names the task.
+
+**Hook layouts.** `HookPlan` (pure) decides from what `RepoHooks.facts()` read; `RepoHooks.apply` carries
+it out. Every file is replaced by rename, in an order in which every hook still runs after each step.
+A file that changed since the plan stops it. A repository that must not be changed gives a plan with
+a `refusal`, which `apply` throws.
+
+| Layout | When | What |
+|---|---|---|
+| In place | `core.hooksPath` is unset, the hooks folder is the repository's own and untracked, and `pre-commit` is Flight Deck's, exactly Agent Mail's, or absent | `pre-commit` is Flight Deck's runner: each script in `hooks.d/pre-commit`, the guard among them, then `pre-commit.orig` |
+| Dispatched | Everywhere else | `core.hooksPath` points at `.git/flight-deck-hooks`, whose scripts pass every hook through to the repository's own folder, with the guard first at pre-commit. `original` there keeps the old value for Remove |
+
+- A user's own `pre-commit` is never renamed: it may read its own name, or run `.orig` itself.
+- A dispatcher is written for every standard client hook, and for any other executable in the folder
+  whose name has no dot.
+- The task sync hook goes in only in place. A dispatched project is set up without it.
+- A changed file is copied first: to `.git/flight-deck-hooks-backup` by Enable, Set Up and Remove. No
+  copy is made of `.git/config`, which can hold a password; only what `core.hooksPath` was is recorded.
+- Worktrees share hooks, so `HookTurns` lets one change at a time into a repository, the cutover's
+  included, and Remove keeps hooks that another project still uses.
+
+**Nothing is installed where that could silence a hook.** The plan is refused, with the reason, if:
+- a script that runs today would not run afterwards. `CutoverPlan` works that out from the files, apart
+  from the planner; or
+- the project would be dispatched, and a config file that git reads only on a condition (`includeIf`)
+  sets `core.hooksPath`, or cannot be read for certain. Flight Deck's would replace it everywhere; or
+- this would be the repository's first `core.hooksPath`, and the user's login shell sees another value
+  than the app does, or does not answer in 5 s (`HooksPathQuestion`).
+
+**What the user changes later stays changed.** Installing writes `.git/flight-deck-installed`. Where that
+file is, a launch does only upkeep (`HookMode.upkeep`), and does not put back what was deleted, edited or
+turned off. Turning Flight Control off and on installs again, except over a runner the user edited, which
+must be deleted first. Upkeep:
+- takes out Agent Mail's hooks, if an older Flight Deck put them back;
+- replaces a script of Flight Deck's whose text is one that it shipped (`ShippedScripts`, by digest). An
+  edited one is left, and reported once. **When a script's text changes, add its digest. Never remove one**;
+- mends Flight Deck's own paths after the repository is moved or copied. If its scripts name another
+  hooks folder than git does now, it rewrites them only when that folder is surely gone and the right one
+  is known. Otherwise it changes nothing there and marks the project, because git's config may have been
+  misread, and a secret scan that runs must go on running.
+
+**The cutover** (`HookCutover`) moves each enabled project from Agent Mail's hooks to these. It runs 30 s
+after every launch of a Release build, and looks at every project that is on: one not done yet is done,
+and one that is gets upkeep. Debug builds, tests, reset launches and a launch with another state folder
+never run it.
+- It never runs `am`. The one tracked file it changes is a hook that is exactly Agent Mail's runner, which
+  it restores from git.
+- **Files,** in `am-cutover/` in the state folder: `state.json` (what is done), `backup/<n>/`, and
+  `report.txt`, which says what is about to change before anything does, and then how it went. What could
+  not be done is reported, and tried again at the next launch.
+- **On screen.** A project gets an orange triangle on its sidebar row, with the reason, while git runs no
+  hooks there, does not run the project's own, or may run them from the wrong folder, while a
+  pass-through script in Flight Deck's folder was overwritten or is missing, or while commits are not
+  guarded. Each problem is also shown once as a notification, when Flight Deck is not in front.
+  A marked project is looked at again every 30 s for 10 minutes, then every 5, and when the app comes to
+  the front.
+- **The brake.** If two launches in a row die while at this work, later ones leave all hooks alone and say
+  so, until `am-cutover/attempts` is deleted. Quitting does not count.
+- **The off switch:** `defaults write dev.flightdeck.FlightDeck FlightDeckHookCutover -bool NO`.
+- **The notice.** Agents that hold a task at the first move are told once to stop using Agent Mail. One
+  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch. The pause
+  that every restart begins with does not count.
+
+**The dry run,** `flightdeck lock cutover --dry-run [PATH…]`, changes nothing and needs no app. It reads
+git's config as the app will. Before the first launch on the Mac with projects A to E, run it with the CLI
+of the very build that will launch. If any check fails, use the off switch first:
+1. A shows `restore … from git`, and the secret scan under "Keeps running".
+2. C shows Git LFS under "Keeps running".
+3. B to E have no `set core.hooksPath` line.
+4. No project shows a WARNING, "Will NOT be changed", or `leave …/50-agent-mail.py`.
+5. The output is the same under `env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin`.
+
+During that launch a commit or push may be refused once. Trying again works. The output names private
+projects, so keep it out of the repository.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 

@@ -20,7 +20,7 @@ struct CodexGuideHooks: Equatable, Sendable {
     /// The `hooks` table of the thread's `config`. The matcher keeps codex from starting a process
     /// before every tool call; it takes a `|`-separated list of names. Without a timeout codex waits
     /// 600 s for a hook that hangs.
-    var config: [String: Any] {
+    var config: [String: [[String: Any]]] {
         func handlers(_ command: String) -> [[String: Any]] { [["type": "command", "command": command, "timeout": 10]] }
         return [
             "PreToolUse": [["matcher": HookCodecs.questionTools(for: .codex).sorted().joined(separator: "|"),
@@ -30,7 +30,7 @@ struct CodexGuideHooks: Equatable, Sendable {
     }
 
     /// Each command by the event name `hooks/list` gives it, for `CodexSwitchAccountHook.trustEdits`.
-    var commands: [String: String] { ["preToolUse": askCommand, "stop": stopCommand] }
+    var commands: [String: [String]] { ["preToolUse": [askCommand], "stop": [stopCommand]] }
 
     /// The hooks for a tab launched with `environment` (`GuideLaunch.environment`). nil when it is not
     /// guided, has no `fd-guide` to run, or is a worker, which is never gated.

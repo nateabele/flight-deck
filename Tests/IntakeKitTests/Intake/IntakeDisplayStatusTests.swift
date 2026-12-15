@@ -225,6 +225,22 @@ final class IntakeDisplayStatusTests: XCTestCase {
         XCTAssertTrue(s.needsAttention(now: now))
     }
 
+    /// Out of usage, say: it shows, but it resolves itself.
+    func testAQuietStallShowsStalledWithoutAskingForAttention() {
+        let s = honest(swarm: IntakeSwarmView(active: ["bd-2"], stalled: ["bd-1"], quiet: ["bd-1"], runnable: true))
+        XCTAssertEqual(s.execution, .stalled)
+        XCTAssertFalse(s.needsAttention(now: now))
+        XCTAssertTrue(honest(swarm: IntakeSwarmView(stalled: ["bd-1", "bd-2"], quiet: ["bd-1"])).needsAttention(now: now), "one is not quiet")
+    }
+
+    func testAQuietStallDoesNotHideWhatNeedsThePerson() {
+        let unstaffed = honest(swarm: IntakeSwarmView(stalled: ["bd-1"], quiet: ["bd-1"], runnable: true, unstaffedSince: now - 300))
+        XCTAssertEqual(unstaffed.execution, .unstaffed)
+        XCTAssertTrue(unstaffed.needsAttention(now: now))
+        let paused = honest(swarm: IntakeSwarmView(pause: .system(banner: "x", since: now - 1_800), stalled: ["bd-1"], quiet: ["bd-1"], runnable: true))
+        XCTAssertTrue(paused.needsAttention(now: now))
+    }
+
     /// A stalled id the view still carries for a task that has since closed stalls nothing.
     func testAStalledIdForAClosedTaskIsNotStalled() {
         let s = honest(statuses("closed", "open", "open"), swarm: IntakeSwarmView(active: ["bd-2"], stalled: ["bd-1"], runnable: true))

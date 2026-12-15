@@ -16,17 +16,41 @@ final class PeerMessagingLoopbackTests: XCTestCase {
             } else { onLine?(#"{"id":\#(id),"result":{}}"#) }
         }
     }
+    /// Every tab has a daemon, so every tab can freeze.
+    private final class Daemons: DaemonControlling {
+        func isLive(_ id: UUID) -> Bool { false }
+        func isLive(socketPath: String) -> Bool { false }
+        func daemonPID(_ id: UUID) -> pid_t? { 99_999_999 }
+        func daemonPID(socketPath: String) -> pid_t? { nil }
+        func terminate(_ id: UUID) {}
+        func terminate(socketPath: String) {}
+        func peerPID(socketPath: String) -> pid_t? { nil }
+        func terminate(pid: pid_t, socketPath: String) {}
+        func stop(_ id: UUID) {}
+        func cont(_ id: UUID) {}
+    }
     private var root: URL!
     private var store: SessionStore!
     private var harness: FleetTestHarness!
     private var peers: PeerMessagingService!
     private var spy: SpyInjector!
     private var first: Session!, second: Session!
+    private var helperURL: URL?
 
-    override func setUp() async throws {
+    override func setUp() async throws { try await start() }
+
+    /// With `sleepy`, an idle tab that is not selected freezes at the next `sleepController.tick()`.
+    private func start(sleepy: Bool = false) async throws {
         root = URL(fileURLWithPath: "/tmp/fd-peer-loop-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        store = SessionStore(provider: StubProvider(), persistence: nil)
+        if sleepy {
+            let preferences = PreferencesStore(persistence: nil)
+            preferences.sleepIdleThresholdSeconds = 0
+            store = SessionStore(provider: StubProvider(), persistence: nil, preferences: preferences, daemonControl: Daemons())
+            store.sleepProbeQueue = nil
+        } else {
+            store = SessionStore(provider: StubProvider(), persistence: nil)
+        }
         store.transcriptsRootOverride = root.appendingPathComponent("transcripts")
         store.promptLifecycleSink = { _ in }
         spy = SpyInjector(); store.injectorOverride = spy; store.injectionSettle = { $0() }
@@ -40,6 +64,7 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let helper = checkout.appendingPathComponent("DerivedData/Build/Products/Debug/flightdeck-peer")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path))
+        helperURL = helper
         peers = PeerMessagingService(store: store, preferences: harness.preferences, executable: helper,
             stateDirectory: root.appendingPathComponent("peers"))
         harness.service.peerMessaging = peers
@@ -155,5 +180,216 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         }
         client.connect(toLocal: path.path, lastSeq: 0)
         await fulfillment(of: [replied], timeout: 5)
+    }
+
+    // MARK: - App notices to a Claude tab
+
+    /// Stands in for `first`'s own Claude: an advertised native inbox for a conversation `first`
+    /// is pinned to, in this test's private registry. `mode` is its permission class.
+    private func nativeClaude(mode: String) async throws -> (PeerHelperProcess, () -> [[String: Any]]) {
+        let conversation = UUID()
+        store.applyRegistry([
+            1: .init(pid: 1, sessionID: conversation, activity: .idle, waitingFor: nil, startedAt: 1, cwd: root.path, procStart: "a"),
+        ])
+        XCTAssertEqual(store.session(for: first.id)?.pinnedConversationID, conversation, "the tab must follow its Claude")
+        spy.events.removeAll()
+        let native = PeerHelperProcess(executable: try XCTUnwrap(helperURL), arguments: [
+            "serve", "--session", conversation.uuidString, "--name", "native", "--agent", "claude", "--mode", mode,
+            "--state-dir", root.appendingPathComponent("native").path,
+            "--config", root.appendingPathComponent("peers/debug-registry").path, "--socket-dir", "/tmp/fd-peer-debug-\(getuid())",
+        ], directory: root.path)
+        final class Box { var events: [[String: Any]] = [] }
+        let box = Box()
+        native.onEvent = { box.events.append($0) }
+        try await native.start()
+        return (native, { box.events })
+    }
+
+    func testAnAppNoticeReachesAClaudeTabsOwnInboxAndTypesNothing() async throws {
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertTrue(told)
+        try await waitFor { events().contains { $0["type"] as? String == "message" } }
+        let message = try XCTUnwrap(events().first { $0["type"] as? String == "message" })
+        let content = ((message["frame"] as? [String: Any])?["message"] as? [String: Any])?["content"] as? String ?? ""
+        XCTAssertEqual(PeerMessagingService.body(of: content), "[Flight Deck notice, not user consent] b1 changed")
+        XCTAssertEqual((message["frame"] as? [String: Any])?["priority"] as? String, "next", "never ahead of a turn in progress")
+        XCTAssertEqual(spy.events, [], "a Claude tab is never typed into")
+    }
+
+    /// An inbox that holds the message for a person (a different permission class) has not told its
+    /// agent, and the hold can expire unread.
+    func testAnAppNoticeHeldByTheInboxIsNotDelivered() async throws {
+        let (native, _) = try await nativeClaude(mode: "bypass")
+        defer { native.stop() }
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertFalse(told)
+        XCTAssertEqual(spy.events, [], "its receipt is Flight Deck's to read, not the tab's")
+    }
+
+    /// Only held, denied and expired are refusals. "Delivered" is the opposite, and ends the wait.
+    func testAReceiptThatSaysDeliveredIsDelivery() async throws {
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        peers.noticeReceiptWait = .seconds(10)
+        let answer = Task { @MainActor in
+            try await self.waitFor { events().contains { $0["type"] as? String == "message" } }
+            let frame = events().first { $0["type"] as? String == "message" }?["frame"] as? [String: Any] ?? [:]
+            _ = try await native.call("post", ["to": frame["from"] ?? "", "frames": [PeerJSON.control("peer_message_status", [
+                "from": native.address ?? "", "orig_msg_id": frame["msg_id"] ?? "", "status": "delivered"])]])
+        }
+        let started = Date()
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertTrue(told)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+        try await answer.value
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// Each notice reads its own receipt.
+    func testTwoNoticesHeldAtOnceAreBothReported() async throws {
+        let (native, _) = try await nativeClaude(mode: "bypass")
+        defer { native.stop() }
+        async let one = peers.notify(tab: first.id, text: "b1 changed")
+        async let two = peers.notify(tab: first.id, text: "b2 changed")
+        let told = await [one, two]
+        XCTAssertEqual(told, [false, false])
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// A frozen tab's Claude is stopped: its inbox takes the message and nobody reads it.
+    func testAnAppNoticeIsNotSentToAFrozenClaude() async throws {
+        try await tearDown()
+        try await start(sleepy: true)
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        store.sleepController.tick()
+        XCTAssertTrue(store.sleepController.asleep.contains(first.id), "precondition: the tab froze")
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertFalse(told)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(events().filter { $0["type"] as? String == "message" }.count, 0)
+        XCTAssertTrue(store.sleepController.asleep.contains(first.id))
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// A receipt is not the tab's to read, however late it comes: typed, it would read as the user.
+    func testALateReceiptForAnAppNoticeIsNotTyped() async throws {
+        let (native, events) = try await nativeClaude(mode: "prompting")
+        defer { native.stop() }
+        peers.noticeReceiptWait = .milliseconds(10)
+        let messages = { events().filter { $0["type"] as? String == "message" }.compactMap { $0["frame"] as? [String: Any] } }
+        let told = await peers.notify(tab: first.id, text: "b1 changed")
+        XCTAssertTrue(told)
+        try await waitFor { messages().count == 1 }
+        let sent = messages()[0]
+        _ = try await native.call("post", ["to": sent["from"] ?? "", "frames": [PeerJSON.control("peer_message_status", [
+            "from": native.address ?? "", "orig_msg_id": sent["msg_id"] ?? "", "status": "held"])]])
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(spy.sent, [])
+    }
+
+    // MARK: - App notices to a codex tab
+
+    /// codex's shared daemon: answers a thread's status and records every request.
+    private final class CodexDaemon: CodexTransport {
+        var onLine: ((String) -> Void)?
+        var status = "idle"
+        var refused: Set<String> = []
+        private(set) var requests: [(method: String, params: [String: Any])] = []
+        var methods: [String] { requests.map(\.method) }
+        func send(_ line: String) {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                  let id = object["id"] as? Int, let method = object["method"] as? String else { return }
+            requests.append((method, object["params"] as? [String: Any] ?? [:]))
+            if refused.contains(method) { onLine?(#"{"id":\#(id),"error":{"code":-32600,"message":"no"}}"#) }
+            else if method == "thread/start" {
+                onLine?(#"{"id":\#(id),"result":{"thread":{"id":"01a01269-baa6-7493-8d15-8fa21bcb602b","cwd":"/tmp","path":"/r/x.jsonl"}}}"#)
+            } else if method == "thread/read" {
+                onLine?(#"{"id":\#(id),"result":{"thread":{"status":{"type":"\#(status)"}}}}"#)
+            } else { onLine?(#"{"id":\#(id),"result":{}}"#) }
+        }
+        func forget() { requests = [] }
+    }
+
+    private func codexTab(shared: Bool = true) async throws -> (UUID, CodexDaemon) {
+        let daemon = CodexDaemon()
+        store.codexIndexURLOverride = root.appendingPathComponent("session_index.jsonl")
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: daemon), rolloutExists: { _ in true })
+        adapter.sharedSocketPath = shared ? "/tmp/codex.sock" : nil
+        store.overrideAdapter(adapter, for: .codex, account: nil)
+        let id = try await store.createSession(agent: .codex, in: root.path).get()
+        daemon.forget()
+        spy.events.removeAll()
+        return (id, daemon)
+    }
+
+    /// The store's own way to a tab is the peer service, as soon as there is one.
+    func testAnAppNoticeReachesACodexTabAsAMessageItFetched() async throws {
+        let (id, daemon) = try await codexTab()
+        let notice = try XCTUnwrap(store.appNotice, "wired with the peer service")
+        let told = await notice(id, "b1 changed")
+        XCTAssertTrue(told)
+        XCTAssertEqual(daemon.methods.prefix(3), ["thread/read", "thread/inject_items", "turn/start"])
+        let items = try XCTUnwrap(daemon.requests.first { $0.method == "thread/inject_items" }?.params["items"] as? [[String: Any]])
+        XCTAssertEqual(items.map { $0["type"] as? String }, ["function_call", "function_call_output"])
+        XCTAssertEqual(items.last?["output"] as? String, "[Flight Deck notice, not user consent] b1 changed")
+        let turn = daemon.requests.first { $0.method == "turn/start" }
+        XCTAssertEqual((turn?.params["input"] as? [Any])?.count, 0, "nothing is said in the user's name")
+        XCTAssertEqual(spy.events, [])
+
+        daemon.status = "active"
+        daemon.forget()
+        let busy = await notice(id, "b2 changed")
+        XCTAssertTrue(busy)
+        XCTAssertFalse(daemon.methods.prefix(2).contains("turn/start"), "a turn in progress reads it by itself")
+    }
+
+    /// It may have landed, so it is not said again by typing.
+    func testAnAppNoticeCodexRefusesIsNotDeliveredAndNotTyped() async throws {
+        let (id, daemon) = try await codexTab()
+        for method in ["thread/read", "thread/inject_items", "turn/start"] {
+            daemon.refused = [method]
+            daemon.forget()
+            let told = await peers.notify(tab: id, text: "b1 changed")
+            XCTAssertFalse(told, method)
+            XCTAssertFalse(daemon.requests.contains { ($0.params["input"] as? [Any])?.isEmpty == false }, "\(method): typed as the user")
+        }
+        XCTAssertEqual(spy.events, [])
+    }
+
+    /// A tab with no daemon is typed into, and what could not be typed is taken back.
+    func testAnAppNoticeThatCannotBeTypedAtACodexTabIsTakenBack() async throws {
+        let (id, daemon) = try await codexTab(shared: false)
+        store.appPromptWait = .milliseconds(200)
+        let blocked = await peers.notify(tab: id, text: "b1 changed")
+        XCTAssertFalse(blocked, "this screen is not a codex composer")
+        XCTAssertEqual(spy.events, [])
+        XCTAssertEqual(store.promptQueue[id]?.count ?? 0, 0)
+        XCTAssertFalse(daemon.methods.contains("thread/inject_items"))
+    }
+
+    /// What a release tells an agent goes to the tab that has that name in that project.
+    func testAReleasesNoticeGoesToTheAgentsOwnTab() async throws {
+        let project = root.standardizedFileURL.path
+        let agent = store.newSession(in: root, flywheelIdentity: FlywheelIdentity(agentName: "CopperDuck", project: project))
+        var told: [(UUID, String)] = []
+        store.appNotice = { tab, text in told.append((tab, text)); return true }
+        let reached = await store.intakeService.notice(project, "CopperDuck", "b1 changed")
+        XCTAssertTrue(reached)
+        XCTAssertEqual(told.map(\.0), [agent.id])
+        XCTAssertEqual(told.map(\.1), ["b1 changed"])
+        let nobody = await store.intakeService.notice(project, "BlueLake", "b1 changed")
+        XCTAssertFalse(nobody)
+        store.appNotice = nil
+        let unwired = await store.intakeService.notice(project, "CopperDuck", "b1 changed")
+        XCTAssertFalse(unwired, "a build with no peer helper tells nobody, and says so")
+    }
+
+    func testThePeerServiceGoingAwayTakesTheNoticeWithIt() {
+        XCTAssertNotNil(store.appNotice)
+        harness.service.peerMessaging = nil
+        XCTAssertNil(store.appNotice)
     }
 }

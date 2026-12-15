@@ -134,7 +134,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// The AppKit items that must be in the bar at every check, by the menu that holds them.
+    /// What must hold of the bar at every check, by the menu it is about: our AppKit items
+    /// present, and SwiftUI's Close All (a second Quit on ⌥⌘W, replaced in `SessionCommands`) absent.
     @MainActor func ours(_ main: NSMenu) -> [(String, Bool)] {
         var result: [(String, Bool)] = [("Tools", main.items.contains { $0.submenu?.items.contains(where: { $0.title == "Editor" }) ?? false })]
         #if !BEFORE
@@ -144,6 +145,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         result.append(("Run", main.items.first { $0.submenu?.title == RunMenuShell.title }?.submenu?.items.contains { $0.title == "Step" } ?? false))
         let file = main.items.first { $0.submenu?.title == "File" }?.submenu
         result.append(("File ▸ New Session", file?.items.contains { $0.title.hasPrefix("New ") && $0.title.hasSuffix(" Session") } ?? false))
+        result.append(("File without Close All", !(file?.items.contains { $0.action == NSSelectorFromString("closeAll:") } ?? true)))
         #endif
         return result
     }

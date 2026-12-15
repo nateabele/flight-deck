@@ -17,11 +17,12 @@ protocol HandoffHost: AnyObject {
     func requestConfirmation(_ request: HandoffRequest)
     func kind(for block: ExecutionBlock, project: URL) -> TaskKind?
     func catalogs() async -> AdapterCatalogs
-    /// Nil keeps the planner's list.
-    func reservedFiles(of agent: String, project: URL) async -> [String]?
-    /// Each returns a warning, or nil when it worked.
+    /// The files the agent has locked. Nil keeps the planner's list.
+    func reservedFiles(of session: SessionRef) -> [String]?
+    /// A warning, or nil when it worked.
     func reassign(task: TaskRef, to agentName: String) async -> String?
-    func releaseReservations(of agent: String, project: URL) async -> String?
+    /// The old agent's file locks become the new one's.
+    func carryLocks(from old: SessionRef, to new: SessionRef, task: TaskRef)
     /// True only when the exit command was accepted for delivery (not proof the agent exited); false means it is still running.
     func stopAgent(_ session: SessionRef) async -> Bool
     func markHandedOff(_ handoff: CompletedHandoff)
@@ -61,23 +62,17 @@ struct HandoffLogEntry: Codable, Equatable {
     var detail: String?
 }
 
-/// `br update --assignee` and `am file_reservations release`, with the warning-not-throw shape
-/// `IntakeDelivery` uses: a hand-off that already spawned its new agent must not roll back
-/// because a bookkeeping command failed — it is logged and the user is told.
-struct BrAmHandoffCommands {
+/// `br update --assignee`, with the warning-not-throw shape `IntakeDelivery` uses: a hand-off that
+/// already spawned its new agent must not roll back because a bookkeeping command failed — it is
+/// logged and the user is told.
+struct BrHandoffCommands {
     var runner: FlywheelProcessRunner = SystemFlywheelProcessRunner()
     var brPath = "br"
-    var amPath = "am"
     static let actor = "flightdeck-handoff"
 
     func reassign(task: TaskRef, to agent: String) async -> String? {
         await run(brPath, ["update", task.id, "--assignee", agent, "--actor", Self.actor], cwd: task.project.path,
                   describing: "br update \(task.id) --assignee \(agent)")
-    }
-
-    func releaseReservations(of agent: String, project: URL) async -> String? {
-        await run(amPath, ["file_reservations", "release", project.path, agent], cwd: project.path,
-                  describing: "am file_reservations release for \(agent)")
     }
 
     private func run(_ executable: String, _ args: [String], cwd: String, describing: String) async -> String? {
@@ -92,22 +87,27 @@ struct BrAmHandoffCommands {
     }
 }
 
+// In an extension, so the struct keeps its memberwise init.
+extension BrHandoffCommands {
+    init(tools: FlywheelToolPaths) { self.init(brPath: tools.br) }
+}
+
 /// The production host. The parts only the swarm knows — a task's
-/// kind for spill, the catalogs, an agent's reservations, marking the old tab "handed off →",
+/// kind for spill, the catalogs, the agents' file locks, marking the old tab "handed off →",
 /// where the swarm log lives — are hooks `FlightControlGraph.attach` sets; their defaults are the
 /// safe answer (no spill, keep the planner's list, a log file of its own).
 @MainActor
 final class StoreHandoffHost: HandoffHost {
     private weak var store: SessionStore?
-    private let commands: BrAmHandoffCommands
+    private let commands: BrHandoffCommands
     private let logURL: URL
 
     var kindLookup: (ExecutionBlock, URL) -> TaskKind? = { _, _ in nil }
     var catalogProvider: () async -> AdapterCatalogs = { AdapterCatalogs([]) }
-    var reservationLookup: (String, URL) async -> [String]? = { _, _ in nil }
+    var locks: () -> (any SwarmLocks)? = { nil }
     var onHandedOff: (CompletedHandoff) -> Void = { _ in }
 
-    init(store: SessionStore, commands: BrAmHandoffCommands = BrAmHandoffCommands(), logURL: URL = StoreHandoffHost.defaultLogURL) {
+    init(store: SessionStore, commands: BrHandoffCommands = BrHandoffCommands(), logURL: URL = StoreHandoffHost.defaultLogURL) {
         self.store = store; self.commands = commands; self.logURL = logURL
     }
 
@@ -150,9 +150,12 @@ final class StoreHandoffHost: HandoffHost {
 
     func kind(for block: ExecutionBlock, project: URL) -> TaskKind? { kindLookup(block, project) }
     func catalogs() async -> AdapterCatalogs { await catalogProvider() }
-    func reservedFiles(of agent: String, project: URL) async -> [String]? { await reservationLookup(agent, project) }
+    func reservedFiles(of session: SessionRef) -> [String]? { locks()?.paths(heldBy: session.id) }
     func reassign(task: TaskRef, to agentName: String) async -> String? { await commands.reassign(task: task, to: agentName) }
-    func releaseReservations(of agent: String, project: URL) async -> String? { await commands.releaseReservations(of: agent, project: project) }
+    func carryLocks(from old: SessionRef, to new: SessionRef, task: TaskRef) {
+        let name = new.agentName.flatMap { $0.isEmpty ? nil : $0 } ?? "a new agent"
+        locks()?.carry(from: old.id, to: LockHolder(session: new.id, agentName: name, task: task.id, lane: "main"))
+    }
     func stopAgent(_ session: SessionRef) async -> Bool {
         // `.sent`/`.queued` mean the command was ACCEPTED FOR DELIVERY (a queued one goes out when
         // the composer returns), not that the agent has exited; `.duplicate` means this exact

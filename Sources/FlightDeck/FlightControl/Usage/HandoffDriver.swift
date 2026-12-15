@@ -3,7 +3,7 @@ import IntakeKit
 
 /// Spec L3-U §5 as a state machine, one agent at a time: wait for a turn boundary (or the
 /// deadline), optionally confirm, lease the next account or spill, spawn the new agent with the
-/// hand-off prompt, then reassign, release, stop and mark the old one.
+/// hand-off prompt, then reassign, move the file locks, and stop and mark the old one.
 ///
 /// Ordering is the safety property. Nothing about the old agent changes until the new one exists:
 /// a spawn that fails leaves the old agent running, still assigned, on its account — the task is
@@ -187,13 +187,7 @@ final class HandoffDriver: HandoffDecisionSink {
         let (block, lease) = resolved
 
         var request = original
-        if let files = await host.reservedFiles(of: agent.agentName, project: request.task.project) {
-            request.reservedFiles = files
-        } else if request.reservedFiles.isEmpty {
-            // No reading and the planner had none: "held no file reservations" would be a claim
-            // nobody checked, and the new agent would skip re-reserving files it may still need.
-            request.reservationsUnknown = true
-        }
+        if let files = host.reservedFiles(of: agent.session) { request.reservedFiles = files }
         let result = await spawner.spawn(task: request.task, block: block, lease: lease, firstPrompt: HandoffPrompt.render(request))
 
         switch result {
@@ -212,11 +206,12 @@ final class HandoffDriver: HandoffDecisionSink {
             } else {
                 warnings.append("the new agent has no name yet, so the task's assignee was not changed")
             }
-            if let w = await host.releaseReservations(of: agent.agentName, project: request.task.project) { warnings.append(w) }
+            // Whatever happens next, it is the new agent that has the task, and the files.
+            host.carryLocks(from: agent.session, to: fresh, task: request.task)
             let completed = CompletedHandoff(old: agent.session, new: fresh, task: request.task, block: block, lease: lease,
                                              fromAccount: request.fromAccount)
             guard await host.stopAgent(agent.session) else {
-                // The new agent stays: it already holds the task (reassigned, reservations moved),
+                // The new agent stays: it already holds the task (reassigned, locks moved),
                 // and killing it would orphan the task. A terminal phase, not `.failed`: `.failed`
                 // retries the whole hand-off and would spawn a second replacement.
                 phases[id] = .stopFailed

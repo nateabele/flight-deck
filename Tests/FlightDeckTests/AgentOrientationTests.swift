@@ -90,7 +90,8 @@ final class AgentOrientationTests: XCTestCase {
     func testTheLaunchInstallPutsEachAgentsFilesWhereThatAgentLooks() async throws {
         let bundle = Bundle(for: Self.self)
         let grok = root.appendingPathComponent("grok", isDirectory: true)
-        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false)
+        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false,
+                                                materialized: root.appendingPathComponent("no-plugin-copy"))
         XCTAssertTrue(AgentOrientation.homeSkills.contains(.peerMessaging), "the orientation names it")
         for skill in AgentOrientation.homeSkills {
             XCTAssertTrue(FileManager.default.fileExists(
@@ -205,6 +206,18 @@ final class AgentOrientationTests: XCTestCase {
         // A bundle without the pack: a guided tab still hears the normal orientation.
         try AgyOrientation.installPlugin(text: "normal", home: home)
         XCTAssertEqual(try message(startScript(in: home, tab.merging(["FD_GUIDED": "1"]) { $1 })), "normal")
+    }
+
+    /// The guided text and the pre-edit hook are in one plugin, and neither costs a tab the other.
+    func testAGuidedAgyPluginKeepsThePreEditHook() throws {
+        let home = root.appendingPathComponent("gemini", isDirectory: true)
+        let script = Data("#!/bin/bash -p\n".utf8)
+        try AgyOrientation.installPlugin(text: "normal", guide: "guided", home: home, editScript: script)
+        let folder = home.appendingPathComponent("config/plugins/flightdeck-orientation", isDirectory: true)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(AgyOrientation.editScriptName)), script)
+        let hooks = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("hooks.json"))) as? [String: Any]
+        XCTAssertEqual(Set(try XCTUnwrap(hooks?["flightdeck"] as? [String: Any]).keys), ["SessionStart", "PreToolUse"])
+        XCTAssertEqual(try message(startScript(in: home, ["FLIGHT_DECK_SESSION_ID": "ABC", "FD_GUIDED": "1"])), "normal\n\nguided")
     }
 
     func testTheAgyPluginInjectsTheTextOnlyInsideAFlightDeckTab() throws {

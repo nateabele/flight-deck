@@ -19,16 +19,16 @@ final class SwarmControllerReuseTests: XCTestCase {
         XCTAssertEqual(c.record.agent(a.session)?.task, "fx-1")
     }
 
-    func testReuseReleasesReservationsBeforeResettingContext() async throws {
+    func testReuseFreesTheLocksBeforeResettingContext() async throws {
         let rig = SwarmRig()
         let a = rig.agent("BlueLake")
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
         await rig.run(rig.controller(rig.record(cap: 1, agents: [a])))
-        let release = try XCTUnwrap(rig.log.index(of: "release BlueLake"))
+        let release = try XCTUnwrap(rig.log.index(of: "free \(a.session)"))
         let reset = try XCTUnwrap(rig.log.index(of: "reset BlueLake"))
         let claim = try XCTUnwrap(rig.log.index(of: "claim fx-1 BlueLake"))
         let prompt = try XCTUnwrap(rig.log.index(of: "prompt BlueLake"))
-        XCTAssertLessThan(release, reset, "stale reservations must go before the next task starts")
+        XCTAssertLessThan(release, reset, "stale locks must go before the next task starts")
         XCTAssertLessThan(reset, claim)
         XCTAssertLessThan(claim, prompt)
     }
@@ -40,6 +40,32 @@ final class SwarmControllerReuseTests: XCTestCase {
         await rig.run(rig.controller(rig.record(cap: 1, agents: [a])))
         XCTAssertEqual(rig.host.woken, [a.session])
         XCTAssertLessThan(try XCTUnwrap(rig.log.index(of: "wake")), try XCTUnwrap(rig.log.index(of: "reset BlueLake")))
+    }
+
+    /// Waking a frozen tab lights the display, for a reset that could never be done.
+    func testAnAgentThatCannotBeResetIsNotWoken() async {
+        for failedBefore in [false, true] {
+            let rig = SwarmRig()
+            rig.leases("codex-subs", 2)
+            let a = rig.agent("BlueLake")
+            rig.launcher.cannotReset = [a.session]
+            rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+            var record = rig.record(cap: 1, agents: [a])
+            if failedBefore { record.claimFailures["fx-1"] = ClaimFailure(reason: "r", revision: nil, wait: 60, until: rig.now) }
+            let c = rig.controller(record)
+            await rig.run(c)
+            XCTAssertEqual(rig.host.woken, [], "failed before: \(failedBefore)")
+            XCTAssertEqual(rig.launcher.resets, [], "failed before: \(failedBefore)")
+            XCTAssertEqual(c.record.agent(a.session)?.marker, "replaced")
+            XCTAssertEqual(rig.launcher.delivered.map(\.session).count, 1, "a fresh agent has the task")
+            XCTAssertFalse(rig.launcher.delivered.contains { $0.session == a.session })
+        }
+    }
+
+    func testWhichAgentsCanBeReset() throws {
+        let store = SessionStore(provider: nil, persistence: nil)
+        let can = AgentID.allCases.filter { store.routingCapabilities.capabilities(for: $0)?.resetsContext == true }
+        XCTAssertEqual(can, [.claude, .gemini])
     }
 
     func testADifferentConfigIsNotReused() async {
@@ -97,6 +123,31 @@ final class SwarmControllerReuseTests: XCTestCase {
         XCTAssertEqual(c.record.agent(a.session)?.excludedFromReuse, true)
         XCTAssertEqual(c.record.agent(a.session)?.marker, "reset failed")
         XCTAssertEqual(rig.backend.claims.map(\.actor), ["Agent1"])
+    }
+
+    /// Every codex agent's second task: its account goes back once, before the fresh agent's is asked
+    /// for, its tab stays and is not typed into, and it takes no place in the swarm.
+    func testAnAgentThatCannotBeResetGivesItsAccountBackToTheFreshOne() async {
+        let rig = SwarmRig()
+        let old = SwarmFixtures.lease("codex-subs", "Acct 1")
+        let a = rig.agent("BlueLake", lease: old)
+        rig.launcher.cannotReset = [a.session]
+        // The pool's one account is free only once the old agent has given it back.
+        rig.launcher.onReset = { XCTAssertTrue(rig.allocator.released.isEmpty) }
+        rig.launcher.onCreateAttempt = { XCTAssertEqual(rig.allocator.released, [old]) }
+        rig.allocator.leases["codex-subs"] = [old]
+        rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+        let c = rig.controller(rig.record(cap: 1, agents: [a]))
+        await rig.run(c)
+        XCTAssertEqual(rig.launcher.created.map(\.lease), [old])
+        XCTAssertEqual(rig.allocator.released, [old])
+        XCTAssertNil(c.record.agent(a.session)?.lease, "so a stop does not give it back again")
+        XCTAssertEqual(c.record.agent(a.session)?.marker, "replaced", "nothing failed")
+        XCTAssertTrue(rig.host.existing.contains(a.session), "its tab stays")
+        XCTAssertFalse(rig.launcher.delivered.contains { $0.session == a.session })
+        XCTAssertEqual(c.record.activeCount, 1, "only the fresh one counts against the cap")
+        c.stop(reason: "stopped from the menu")
+        XCTAssertEqual(rig.allocator.released, [old, old], "once for each agent")
     }
 
     func testTheLongestIdleAgentIsPickedFirst() {

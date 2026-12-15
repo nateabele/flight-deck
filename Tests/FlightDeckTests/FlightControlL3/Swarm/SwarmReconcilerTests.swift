@@ -252,7 +252,7 @@ final class SwarmReconcilerTests: XCTestCase {
             r.rig.now += ReconcilerTiming.period
             await r.reconciler.pass()
         }
-        let off = FlightControlOff(swarm: r.service, backend: r.rig.backend, agents: { _ in [] },
+        let off = FlightControlOff(swarm: r.service, releaseLocks: { _ in 0 },
                                    stopObserving: { _ in }, setEnabled: { _, on in r.flightControlOn = on })
         _ = await off.run(project: r.project)
         await r.settle()
@@ -494,44 +494,162 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertNotNil(r.reconciler.view(intake: a.id))
     }
 
-    func testAViewMarksAStalledHolder() async throws {
-        let r = ReconcilerRig()
-        r.bead("a1"); r.ready(["a1"])
-        let a = r.release(["n1": "a1"])
-        await r.pass()
-        let live = try XCTUnwrap(r.live(a))
-        XCTAssertEqual(live.agents.filter { $0.state == .working }.compactMap(\.task), ["a1"])
-        // The launch's agent starts working after the pass that launched it; the next pass sees it.
-        r.rig.now += ReconcilerTiming.period
-        await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"], "its tab is there and was just active")
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
-
-        r.rig.host.existing = []
-        r.rig.now += ReconcilerTiming.period
-        await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
-    }
-
-    /// The activity stamp moves only when a turn starts or ends: an hour-long turn is not a stall.
-    func testALongTurnIsNotAStall() async throws {
+    /// The person is not told "Stalled" before the agent has even been nudged (15 minutes).
+    func testAHolderIdleForTenMinutesIsNotStalled() async throws {
         let r = ReconcilerRig()
         r.bead("a1"); r.ready(["a1"])
         let a = r.release(["n1": "a1"])
         await r.pass()
         let session = try XCTUnwrap(r.live(a)?.agents.first { $0.task == "a1" }?.session)
-        r.rig.host.busy = [session]
         r.rig.host.activity[session] = r.rig.now
-        r.rig.now += 3_600
+        r.rig.now += 660
         await r.pass()
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"])
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+    }
 
-        r.rig.host.busy = []
+    /// The view shows what the lease says: live through a long turn, Stalled at 30 silent minutes.
+    func testAViewMarksAHolderWhoseLeaseStalled() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        var working = true
+        let keeper = LeaseKeeper(
+            inputs: .init(leased: { [unowned r] in LeaseKeeper.leased(in: r.service.allRecords) },
+                          reading: { _ in LeaseReading(tabExists: true, processDead: false, working: working, atDialog: false,
+                                                       exempt: false, transcriptAt: nil) },
+                          nudge: { _ in nil }, alert: { _, _ in }, reclaim: { _, _ in }),
+            store: LeaseStore(root: r.stateRoot), clock: nil, now: { [rig = r.rig] in rig.now })
+        r.service.leaseHealth = { keeper.health($0) }
+        func run(_ seconds: TimeInterval) async {
+            for _ in 0..<Int(seconds / LeaseKeeper.period) { r.rig.now += LeaseKeeper.period; keeper.tick() }
+            await r.pass()
+        }
+        keeper.tick()
+        await run(LeaseKeeper.warmUp + 2_400)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a1"], "a 40-minute turn is not a stall")
+        working = false
+        await run(1_780)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+        await run(20)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, [])
+    }
+
+    /// An agent out of usage is not live, but nobody needs to be told: it resolves itself.
+    func testAQuietStallShowsWithoutAskingForAttention() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        r.service.leaseHealth = { _ in .stalled("out of usage", alerts: false) }
         r.rig.now += ReconcilerTiming.period
         await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"], "idle, and quiet for over ten minutes")
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.quiet, ["a1"])
+        r.service.leaseHealth = { _ in .stalled("silent for 30 minutes", alerts: true) }
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.quiet, [])
+    }
+
+    /// What a returned task's agent is owed goes out on a pass, whichever swarm it was in.
+    func testAPassSendsWhatAnAgentIsOwed() async throws {
+        var agent = SwarmAgentRecord(session: UUID(), agentName: "BlueLake", block: SwarmFixtures.block(), lease: nil, task: nil,
+                                     state: .done, stateSince: SwarmFixtures.at)
+        agent.marker = SwarmAgentRecord.returnedMarker
+        agent.owedNotice = "your task was returned"
+        let r = ReconcilerRig(restored: [SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady,
+                                                     state: .paused, agents: [agent], createdAt: SwarmFixtures.at)])
+        r.rig.host.existing = [agent.session]
+        r.rig.host.untellable = [agent.session]
+        await r.pass()
+        XCTAssertEqual(r.rig.host.told.count, 0)
+        r.rig.host.untellable = []
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.rig.host.told.map(\.text), ["your task was returned"])
+    }
+
+    // MARK: A claim that keeps failing
+
+    private func execution(_ r: ReconcilerRig, _ intake: ReleasedIntakeRef) -> IntakeDisplayStatus? {
+        guard let record = r.intakeRecords[intake.id] else { return nil }
+        return IntakeDisplayStatus.derive(record, taskStatuses: r.graph.beads.mapValues(\.status),
+                                          swarm: r.reconciler.view(intake: intake.id), now: r.rig.now)
+    }
+
+    /// Nothing else is ready, so the intake must not look as if it were being worked on. The first
+    /// failure may be a claim that lost a race, so it shows and asks for nobody.
+    func testAnIntakeWhoseOnlyTaskCannotBeClaimedReadsAsStalled() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        r.rig.backend.claimResults["a1"] = .conflict
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, ["a1"])
+        XCTAssertEqual(execution(r, a)?.execution, .stalled)
+        XCTAssertEqual(execution(r, a)?.needsAttention(now: r.rig.now), false)
+        XCTAssertEqual(r.reconciler.why(task: "a1", project: r.project), .waiting("its claim was refused"))
+
+        // The next try: what it reads as must not flicker while br is asked.
+        r.rig.now += ClaimFailure.firstWait
+        var during: [IntakeDisplayStatus.Execution?] = []
+        r.rig.backend.during = { [unowned r, unowned self] call in
+            guard call == "claim a1" else { return }
+            await r.reconciler.pass()
+            during.append(self.execution(r, a)?.execution)
+        }
+        let live = try XCTUnwrap(r.live(a))
+        await r.service.controller(id: live.id)?.tick()
+        await r.settle()
+        XCTAssertEqual(during, [.stalled])
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(execution(r, a)?.execution, .stalled)
+        XCTAssertEqual(execution(r, a)?.needsAttention(now: r.rig.now), true, "it failed again a minute later")
+
+        r.rig.backend.during = nil
+        r.rig.backend.claimResults = [:]
+        r.rig.now += ClaimFailure.longestWait
+        await r.service.controller(id: live.id)?.tick()
+        await r.settle()
+        await r.pass()
+        XCTAssertEqual(execution(r, a)?.execution, .executing)
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+    }
+
+    func testAnIntakeThatHasOtherWorkIsNotStalledByIt() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.bead("a2"); r.ready(["a1", "a2"])
+        r.rig.backend.claimResults["a1"] = .conflict
+        let a = r.release(["n1": "a1", "n2": "a2"])
+        await r.pass()
+        r.rig.now += ReconcilerTiming.period
+        let live = try XCTUnwrap(r.live(a))
+        await r.service.controller(id: live.id)?.tick()
+        await r.settle()
+        await r.pass()
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.active, ["a2"])
+        XCTAssertEqual(r.reconciler.view(intake: a.id)?.stalled, [])
+        XCTAssertEqual(execution(r, a)?.execution, .executing)
+    }
+
+    func testAPausedIntakeReadsAsPausedWhateverCouldNotBeClaimed() async throws {
+        let r = ReconcilerRig()
+        r.bead("a1"); r.ready(["a1"])
+        r.rig.backend.claimResults["a1"] = .conflict
+        let a = r.release(["n1": "a1"])
+        await r.pass()
+        r.service.pause(swarm: try XCTUnwrap(r.live(a)).id)
+        r.rig.now += ReconcilerTiming.period
+        await r.pass()
+        XCTAssertEqual(execution(r, a)?.execution, .paused)
     }
 
     /// A task in progress for a tab that does not exist, which no swarm holds, stalls once it has

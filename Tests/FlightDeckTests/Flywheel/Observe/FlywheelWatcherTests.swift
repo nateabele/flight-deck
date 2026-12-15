@@ -3,17 +3,16 @@ import XCTest
 
 @MainActor
 final class FlywheelWatcherTests: XCTestCase {
-    /// The number of `reads.*` calls one repoll makes. Four lanes are live (`agents`,
-    /// `inProgressBeads`, `reservations`, `depEdges`) — `events` is a nil-stub that never
-    /// invokes the runner, so a repoll shells out exactly four times.
-    let expectedReadsPerPoll = 4
+    /// The number of `reads.*` calls one repoll makes: `inProgressBeads` and `depEdges`. The agents
+    /// and the file locks are Flight Deck's own (`LocalLanes`).
+    let expectedReadsPerPoll = 2
 
     func testUnchangedMtimeDoesNotRepoll() async {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let beads = dir.appendingPathComponent("beads.db"); FileManager.default.createFile(atPath: beads.path, contents: Data())
-        let fake = MultiRunner(); fake.responses["am agents list"] = ("[]", 0)
-        let reads = FlywheelReadCommands(runner: fake, amPath: "am", brPath: "br")
+        let fake = MultiRunner()
+        let reads = FlywheelReadCommands(runner: fake, brPath: "br")
         var snaps = 0
         let w = FlywheelWatcher(project: dir.path, watchPaths: [beads], reads: reads, clock: nil,
                                 onChange: { _ in snaps += 1 })
@@ -28,8 +27,8 @@ final class FlywheelWatcherTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let beads = dir.appendingPathComponent("beads.db"); FileManager.default.createFile(atPath: beads.path, contents: Data())
-        let fake = MultiRunner(); fake.responses["am agents list"] = ("[]", 0)
-        let reads = FlywheelReadCommands(runner: fake, amPath: "am", brPath: "br")
+        let fake = MultiRunner()
+        let reads = FlywheelReadCommands(runner: fake, brPath: "br")
         let w = FlywheelWatcher(project: dir.path, watchPaths: [beads], reads: reads, clock: nil,
                                 debounce: .milliseconds(50), onChange: { _ in })
         // Priming via `repollNow()` establishes the baseline mtime synchronously (before this
@@ -53,10 +52,10 @@ final class FlywheelWatcherTests: XCTestCase {
     private final class WriteDuringReadRunner: FlywheelProcessRunner, @unchecked Sendable {
         let watchedPath: URL
         var responses: [String: (String, Int32)] = [:]
-        /// Locked: a repoll issues its four reads concurrently (`async let`), so `argv.append` and
+        /// Locked: a repoll issues its reads concurrently (`async let`), so `argv.append` and
         /// the `hasWritten` check-then-set raced across tasks. The unguarded append corrupted the
         /// array and segfaulted a unit shard (`Segmentation fault: 11` in
-        /// `testWriteDuringInFlightReadIsNotDropped`) once `expectedReadsPerPoll` reached 4 —
+        /// `testWriteDuringInFlightReadIsNotDropped`) while a repoll made four reads —
         /// the same failure `MultiRunner` was locked for. Locking `hasWritten` also keeps the
         /// "first call writes, exactly once" contract this test depends on.
         private let lock = NSLock()
@@ -94,8 +93,7 @@ final class FlywheelWatcherTests: XCTestCase {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let beads = dir.appendingPathComponent("beads.db"); FileManager.default.createFile(atPath: beads.path, contents: Data())
         let fake = WriteDuringReadRunner(watchedPath: beads)
-        fake.responses["am agents list"] = ("[]", 0)
-        let reads = FlywheelReadCommands(runner: fake, amPath: "am", brPath: "br")
+        let reads = FlywheelReadCommands(runner: fake, brPath: "br")
         let w = FlywheelWatcher(project: dir.path, watchPaths: [beads], reads: reads, clock: nil,
                                 debounce: .milliseconds(50), onChange: { _ in })
 
@@ -109,5 +107,137 @@ final class FlywheelWatcherTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(fake.argv.count - before, expectedReadsPerPoll,
                        "a write that lands during an in-flight repoll must not be silently absorbed into the new baseline")
+    }
+
+    // MARK: Local lanes
+
+    /// A watcher over a br that has answered once, a settable clock and settable local lanes.
+    private final class LocalRig {
+        let fake = MultiRunner()
+        var lanes = LocalLanes(agents: [.init(name: "CopperDuck")])
+        var wanted = true
+        var waited = false
+        var reads = 0
+        var now = Date(timeIntervalSince1970: 1_790_000_000)
+        var polls: [FlywheelSnapshot] = []
+        var local: [FlywheelSnapshot] = []
+        private(set) var watcher: FlywheelWatcher!
+
+        @MainActor init() {
+            fake.responses["br list --status"] = (#"{"issues":[{"id":"t-1","title":"t","status":"in_progress","assignee":"CopperDuck"}]}"#, 0)
+            watcher = FlywheelWatcher(project: "/tmp/local-lanes", watchPaths: [], reads: FlywheelReadCommands(runner: fake, brPath: "br"),
+                                      localLanes: { [unowned self] in self.reads += 1; return self.lanes },
+                                      wantsLocalLanes: { [unowned self] in self.wanted }, showsWaiter: { [unowned self] in self.waited }, now: { [unowned self] in self.now },
+                                      onLocalChange: { [unowned self] in self.local.append($0) },
+                                      onChange: { [unowned self] in self.polls.append($0) })
+        }
+
+        func lock(_ file: String) {
+            lanes.reservations.append(.init(file: file, holder: "CopperDuck", since: now, waiters: []))
+        }
+    }
+
+    func testAPollCarriesTheLocalLanes() async {
+        let rig = LocalRig()
+        rig.lock("a.swift")
+        await rig.watcher.repollNow()
+        XCTAssertEqual(rig.polls.map(\.agents), [[.init(name: "CopperDuck")]])
+        XCTAssertEqual(rig.polls.first?.reservations?.map(\.file), ["a.swift"])
+    }
+
+    func testALockChangeRedrawsWithoutRunningBr() async {
+        let rig = LocalRig()
+        await rig.watcher.repollNow()
+        let runs = rig.fake.argv.count
+        XCTAssertEqual(runs, expectedReadsPerPoll)
+        rig.lock("a.swift")
+        rig.now += 2
+        rig.watcher.drain()
+        XCTAssertEqual(rig.local.map { $0.reservations?.map(\.file) }, [["a.swift"]])
+        XCTAssertEqual(rig.local.first?.beads?.map(\.id), ["t-1"], "with the last br lanes")
+        rig.now += 2
+        rig.watcher.drain()
+        try? await Task.sleep(for: .milliseconds(300))      // past the repoll debounce
+        XCTAssertEqual(rig.local.count, 1, "nothing changed since")
+        XCTAssertEqual(rig.fake.argv.count, runs)
+        XCTAssertEqual(rig.polls.count, 1)
+    }
+
+    func testANewTabRedrawsWithoutRunningBr() async {
+        let rig = LocalRig()
+        await rig.watcher.repollNow()
+        rig.lanes.agents.append(.init(name: "BlueLake"))
+        rig.now += 2
+        rig.watcher.drain()
+        XCTAssertEqual(rig.local.last?.agents?.map(\.name), ["CopperDuck", "BlueLake"])
+        XCTAssertEqual(rig.fake.argv.count, expectedReadsPerPoll)
+    }
+
+    func testLockChangesAreAtMostOnePerTwoSeconds() async {
+        let rig = LocalRig()
+        await rig.watcher.repollNow()
+        // The app's beat for ten seconds, with a new lock before each.
+        for beat in 0..<20 {
+            rig.now += 0.5
+            rig.lock("f\(beat).swift")
+            rig.watcher.drain()
+        }
+        XCTAssertEqual(rig.local.count, 5)
+        rig.lock("last.swift")
+        rig.now += 0.5
+        rig.watcher.drain()
+        XCTAssertEqual(rig.local.count, 5)
+        for _ in 0..<3 { rig.now += 0.5; rig.watcher.drain() }
+        XCTAssertEqual(rig.local.count, 6)
+        XCTAssertEqual(rig.local.last?.reservations?.last?.file, "last.swift", "a change held back is sent, not lost")
+    }
+
+    /// No drawer, no notification: the locks are not even read.
+    func testNothingIsReadWhileNothingDependsOnIt() async {
+        let rig = LocalRig()
+        await rig.watcher.repollNow()
+        let reads = rig.reads
+        rig.wanted = false
+        rig.lock("a.swift")
+        for _ in 0..<10 { rig.now += 2; rig.watcher.drain() }
+        XCTAssertEqual(rig.reads, reads)
+        XCTAssertEqual(rig.local.count, 0)
+        rig.wanted = true
+        rig.watcher.drain()
+        XCTAssertEqual(rig.local.last?.reservations?.map(\.file), ["a.swift"], "at the first beat that wants it")
+    }
+
+    func testALockChangeBeforeTheFirstPollWaitsForIt() async {
+        let rig = LocalRig()
+        rig.lock("a.swift")
+        rig.now += 2
+        rig.watcher.drain()
+        XCTAssertEqual(rig.local.count, 0, "br has not been read yet")
+        await rig.watcher.repollNow()
+        XCTAssertEqual(rig.polls.last?.reservations?.map(\.file), ["a.swift"])
+    }
+
+    /// What a notification waits for can be time alone, so a standing wait is looked at once a minute.
+    func testAStandingWaitIsSentOnceAMinuteThoughNothingChanged() async {
+        let rig = LocalRig()
+        await rig.watcher.repollNow()
+        func beats(_ seconds: Int) { for _ in 0..<(seconds * 2) { rig.now += 0.5; rig.watcher.drain() } }
+        beats(600)
+        XCTAssertEqual(rig.local.count, 0, "nobody waits")
+        rig.waited = true
+        beats(59)
+        let first = rig.local.count
+        beats(600)
+        XCTAssertEqual(rig.local.count - first, 10)
+        rig.lock("a.swift")
+        beats(2)
+        let changed = rig.local.count
+        XCTAssertEqual(changed - first, 11, "a change still goes at once")
+        beats(57)
+        XCTAssertEqual(rig.local.count, changed, "a minute from that")
+        rig.wanted = false
+        beats(600)
+        XCTAssertEqual(rig.local.count, changed)
+        XCTAssertEqual(rig.fake.argv.count, expectedReadsPerPoll, "and br is never run")
     }
 }

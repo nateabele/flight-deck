@@ -183,6 +183,34 @@ final class CodexProcessTransportTests: XCTestCase {
         }
     }
 
+    // MARK: - A test never starts the user's own codex
+
+    func testNoTestStartsTheRealCodex() async throws {
+        XCTAssertFalse(CodexTestGuard.testsMayStartCodex)
+        XCTAssertThrowsError(try CodexTestGuard.check())
+        XCTAssertThrowsError(try CodexVersionProbe.check(), "not even to ask its version")
+        // Only now: these two would really start it.
+        guard (try? CodexTestGuard.check()) == nil else { return }
+        XCTAssertThrowsError(try CodexProcessTransport().start())
+        do {
+            try await CodexProcessTransport().startShared()
+            XCTFail("the user's own daemon")
+        } catch {}
+    }
+
+    func testNoTestAsksARealAgentWhetherItIsSignedIn() {
+        XCTAssertNil(SignInProbe.system.run("/bin/echo", ["ran"], ""))
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
+        XCTAssertEqual(SignInProbe.system.run("/bin/echo", ["ran"], "")?.stdout, "ran\n")
+    }
+
+    func testATestThatAsksForTheRealCodexMayHaveIt() throws {
+        CodexTestGuard.testsMayStartCodex = true
+        defer { CodexTestGuard.testsMayStartCodex = false }
+        XCTAssertNoThrow(try CodexTestGuard.check())
+    }
+
     // MARK: - CodexVersionProbe.check
 
     func testCheckPassesSilentlyWhenTheInstalledVersionMeetsTheMinimum() {

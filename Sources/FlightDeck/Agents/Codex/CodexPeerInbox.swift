@@ -70,6 +70,11 @@ struct CodexPeerInbox {
         PeerMessageEnvelope.codexCallPrefix + id.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
     }
 
+    /// Whether the daemon holds the thread, so that `deliver` has somewhere to put a message.
+    func holdsThread() async -> Bool {
+        ((try? await status(thread.uuidString.lowercased())) ?? nil) != nil
+    }
+
     /// `nil` when the daemon does not hold the thread.
     private func status(_ threadID: String) async throws -> String? {
         let read = try await rpc.request("thread/read", ["threadId": threadID], timeoutSeconds: 5)

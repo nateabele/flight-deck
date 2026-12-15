@@ -78,23 +78,24 @@ public enum ReleaseSummary {
         if !counts.isEmpty { parts.append(counts.phrase) }
         // A `reclaim` is a graph write IntakeDelivery makes on the holder's behalf, not a notice
         // sent *to* them, so it's excluded from both the count and the breakdown even though
-        // `DeliveryPlanner` emits one alongside the invalidating inject+mail pair.
+        // `DeliveryPlanner` emits one before an invalidating edit's inject.
         let notices = actions.filter { $0.kindName != "reclaim" }
         if !notices.isEmpty {
             // Ordered by first appearance in `notices`, not declaration order — the same
-            // sequence a rating produces (session message before mail).
+            // sequence the ops produce.
             var order: [String] = []
             var counts: [String: Int] = [:]
             for a in notices {
                 if counts[a.displayName] == nil { order.append(a.displayName) }
                 counts[a.displayName, default: 0] += 1
             }
-            // "mail" is a mass noun ("2 mail"); every other kind takes an s.
             let breakdown = order.map { name in
                 let n = counts[name]!
-                return "\(n) \(n == 1 || name == "mail" ? name : name + "s")"
+                return "\(n) \(n == 1 ? name : name + "s")"
             }.joined(separator: ", ")
-            parts.append("\(notices.count) \(notices.count == 1 ? "notice" : "notices") (\(breakdown))")
+            let total = "\(notices.count) \(notices.count == 1 ? "notice" : "notices")"
+            // Nothing but notices: the breakdown would only say the count again.
+            parts.append(order == ["notice"] ? total : "\(total) (\(breakdown))")
         }
         return parts.isEmpty ? "Nothing to release" : parts.joined(separator: " · ")
     }

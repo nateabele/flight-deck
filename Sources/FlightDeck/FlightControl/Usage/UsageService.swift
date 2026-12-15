@@ -171,7 +171,7 @@ final class UsageService: ObservableObject {
     }
 
     /// The real `HandoffPlanner`, which `FlightControlGraph` gives the `HandoffDriver`. The
-    /// reservation list is the driver host's job (it asks Agent Mail just before the prompt),
+    /// list of locked files is the driver host's job (it asks the file locks just before the prompt),
     /// so the planner's is empty. The planner must be called on the main actor (the hand-off
     /// driver is `@MainActor`): its transcript closure asserts it with `assumeIsolated`.
     lazy var planner = LedgerHandoffPlanner(

@@ -11,7 +11,7 @@ struct SwarmSessionAnnotation: Equatable {
     /// The leased account, so the row can ask `MeterFormatter` for the real meter. The Double above
     /// only decides whether there is anything to draw.
     var meterAccount: UUID? = nil
-    /// waiting / done <task> / handed off → / a failure note.
+    /// waiting / done <task> / returned / handed off → / a failure note.
     var marker: String?
     var lastActive: String?
 }
@@ -56,6 +56,7 @@ enum SwarmAnnotations {
         case .done:
             // An agent released on a need (spec §6) keeps its tab so its transcript can be read.
             if let note = agent.marker, note.hasPrefix("blocked on ") { marker = "released: \(note)" }
+            else if agent.wasReturned { marker = "returned" }
             else { marker = agent.marker == "tab closed" ? nil : "done" }
         }
         let meter: Double?
@@ -75,7 +76,11 @@ enum SwarmAnnotations {
     /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
     static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0) -> SwarmHeaderSummary {
         let counts = "\(record.slotsUsed)/\(record.cap)"
+        let stalled = record.stalledOn
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
+        if let first = stalled.first {
+            parts = ["swarm stalled on \(first)\(stalled.count > 1 ? " and \(stalled.count - 1) more" : "") · \(counts)"]
+        }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
@@ -136,6 +141,15 @@ extension SwarmService {
             if let agent = record.agent(session) { return (record, agent) }
         }
         return nil
+    }
+
+    /// An agent with no task, while its swarm is not stopped: it finished or lost its last one. It may go
+    /// on editing, so it can still be refused what another agent has locked, and it has no task to lock
+    /// files for. One that was never prompted has done nothing yet.
+    func formerAgent(_ session: UUID) -> LockService.Managed? {
+        guard let (record, agent) = agentRecord(session), record.state != .stopped,
+              agent.task == nil, agent.neverPrompted != true else { return nil }
+        return .init(holder: LockHolder(session: session, agentName: agent.agentName, task: nil, lane: "main"), project: record.project)
     }
 
     func lastActiveAt(for session: UUID) -> Date? { host?.lastActiveAt(for: session) }
@@ -343,6 +357,9 @@ struct SwarmAssignmentDetail: Equatable {
     /// The leased account's meter, drawn under the lines. Only the reference is held here: the
     /// drawer builds the model from the live ledger so it does not go stale.
     var meter: AssignmentMeterRef? = nil
+    /// What the agent waits for, and the refusal. Not among the lines: it comes and goes, and the
+    /// drawer, which the terminal is above, must not change height with it.
+    var contest: [String] = []
 }
 
 struct AssignmentMeterRef: Equatable {
@@ -402,7 +419,7 @@ extension SwarmService {
         if let lease = agent.lease?.lease, let id = lease.account.id {
             detail.meter = AssignmentMeterRef(pool: lease.pool, account: id)
         }
-        if let contest = contest(for: session) { detail.lines += SwarmAnnotations.contestLines(contest, now: now) }
+        if let contest = contest(for: session) { detail.contest = SwarmAnnotations.contestLines(contest, now: now) }
         return detail
     }
 }
@@ -411,6 +428,7 @@ extension SwarmAnnotations {
     /// Spec §7.5's drawer sentence and the quoted message.
     static func contestLines(_ contest: Contest, now: Date) -> [String] {
         let minutes = Int(now.timeIntervalSince(contest.heldSince ?? contest.at) / 60)
-        return ["waits on \(contest.file), held by \(contest.holder) · \(minutes) min", "“\(contest.message)”"]
+        return ["waits on \(LockText.shown(contest.file)), held by \(LockText.shownName(contest.holder)) · \(minutes) min",
+                "“\(LockText.shown(contest.message))”"]
     }
 }

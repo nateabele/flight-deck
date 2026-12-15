@@ -1,3 +1,4 @@
+import FleetKit
 import XCTest
 import IntakeKit
 @testable import FlightDeck
@@ -24,7 +25,7 @@ final class HandoffPromptTests: XCTestCase {
         Its transcript is at /Users/n/.claude/projects/-p-proj/abc.jsonl (JSONL). Read it to understand what was done and decided.
         Read the last 200 lines first.
         Run `git status` and `git diff` before changing anything. The work may be half done.
-        Re-reserve these files before editing: Sources/A.swift, Sources/B.swift.
+        Flight Deck moved its file locks to you. These files may hold uncommitted work: Sources/A.swift, Sources/B.swift.
         Then finish the task as described in `br show fd-3x9`.
         """)
     }
@@ -49,10 +50,35 @@ final class HandoffPromptTests: XCTestCase {
         XCTAssertFalse(text.contains("Its transcript is at"))
     }
 
-    func testNoReservationsSaysToReserveRatherThanListingNothing() {
+    func testNoLocksSaysNothingOfThem() {
         let text = HandoffPrompt.render(request(transcript: nil, files: []))
-        XCTAssertTrue(text.contains("It held no file reservations. Reserve the files you will edit with Agent Mail before you edit them."))
-        XCTAssertFalse(text.contains("Re-reserve these files before editing: ."))
+        XCTAssertTrue(text.hasSuffix("""
+        Run `git status` and `git diff` before changing anything. The work may be half done.
+        Then finish the task as described in `br show fd-3x9`.
+        """), text)
+    }
+
+    func testNoPromptNamesAgentMail() {
+        for files in [[], ["a.swift"]] {
+            let text = HandoffPrompt.render(request(transcript: nil, files: files))
+            for word in ["Agent Mail", "eserv"] { XCTAssertFalse(text.contains(word), text) }
+        }
+    }
+
+    /// Every edit takes a lock, so the list can be long, and a prompt has a limit
+    /// (`PromptText.maxCharacters`): past it no hand-off would ever start.
+    func testALongListIsCut() {
+        let files = (1...300).map { "Sources/Some/Long/Folder/Name/File\($0).swift" }
+        let text = HandoffPrompt.render(request(transcript: nil, files: files))
+        XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.contains("File20.swift and 280 more."), text)
+        XCTAssertFalse(text.contains("File21.swift"))
+    }
+
+    func testAFileNameWithALineBreakPassesThePromptsGate() {
+        let text = HandoffPrompt.render(request(transcript: nil, files: ["a\u{1B}\nb.swift"]))
+        XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.contains("a??b.swift."), text)
     }
 
     private func snapshot(lease: AccountLease?, task: TaskRef? = TaskRef(id: "fd-3x9", project: URL(fileURLWithPath: "/p/proj"))) -> SwarmAgentSnapshot {

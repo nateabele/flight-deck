@@ -132,6 +132,7 @@ struct ModelListRefresher: Sendable {
 /// variables scrubbed) from a temporary directory, with no session written.
 enum ClaudeModelProcess {
     static func run(_ account: ModelListTargets.Account, _ model: String?) -> Data? {
+        guard !CodexTestGuard.isBlocking else { return nil }
         let base = LoginShellPath.repairing()
         return run(account, model, path: base["PATH"], base: base)
     }

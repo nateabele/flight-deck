@@ -103,7 +103,7 @@ final class TaskGraphRenderTests: XCTestCase {
         let planSide = try intake(.review)
         let released = try intake(.released) {
             $0.release = ReleaseRecord(releasedAt: Date(), appliedSteps: 7, idMap: ["store": "fd-20", "apply": "fd-21", "migrate": "fd-22"],
-                                       warnings: ["BlueFalcon's session didn't take the message; mail was sent."])
+                                       warnings: ["BlueFalcon was not told that fd-12 changed: the comment on the task failed (exit 1): database is locked"])
         }
         let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"),
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })

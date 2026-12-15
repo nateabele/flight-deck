@@ -31,6 +31,12 @@ import IntakeKit
 /// - grok: `$GROK_HOME/commands/switch-account.md` and `$GROK_HOME/hooks/flightdeck.json`
 ///   (`GrokHomeFiles`).
 ///
+/// In a Flight Control project, each agent but OpenCode asks Flight Deck before it edits a file,
+/// through its own pre-edit hook and `scripts/lock-edit.sh`:
+/// - claude: the plugin's `hooks.json`.
+/// - codex and grok: beside the `/switch-account` hook, in the same thread config and the same file.
+/// - Gemini (agy): in the orientation plugin, which carries a copy of the script (`AgyOrientation`).
+///
 /// A tab in a guided project is also told about the guide (`GuideLaunch.orientationText`) and can see
 /// its skills (`CodexBundledSkill.guideSet`), and no other tab's launch changes:
 /// - grok: the same `--rules`, reading a second file (`GrokAdapter.guideFile`), and the guide's gates
@@ -65,8 +71,27 @@ enum AgentOrientation {
     /// the next startup refresh replaces).
     static func promptHookScript(bundle: Bundle = .main,
                                  materialized: URL = ClaudePluginLocation.materializedDirectory) -> URL? {
+        script("prompt-hook.sh", bundle: bundle, materialized: materialized)
+    }
+
+    private static let lockEditName = "lock-edit.sh"
+
+    /// The pre-edit hook's script, found as `promptHookScript` is.
+    static func lockEditScript(bundle: Bundle = .main,
+                               materialized: URL = ClaudePluginLocation.materializedDirectory) -> URL? {
+        script(lockEditName, bundle: bundle, materialized: materialized)
+    }
+
+    /// The pre-edit hook's script in the folder of `script`, or nil when it is not there: a plugin
+    /// copy from before it shipped, where a hook naming it would fail on every edit.
+    static func lockEditScript(beside script: URL) -> URL? {
+        let edit = script.deletingLastPathComponent().appendingPathComponent(lockEditName)
+        return FileManager.default.isExecutableFile(atPath: edit.path) ? edit : nil
+    }
+
+    private static func script(_ name: String, bundle: Bundle, materialized: URL) -> URL? {
         for root in [materialized, ClaudePluginLocation.directory(bundle: bundle)] {
-            guard let script = root?.appendingPathComponent("scripts/prompt-hook.sh"),
+            guard let script = root?.appendingPathComponent("scripts/\(name)"),
                   FileManager.default.isExecutableFile(atPath: script.path) else { continue }
             return script
         }
@@ -104,16 +129,19 @@ enum AgentOrientation {
     /// conversation id. `SessionStore.createSession` calls this before such a tab launches,
     /// because that path never reaches `AgentAdapter.prepare`. codex installs from its stack
     /// (`SessionStore.startCodex`), claude and OpenCode take everything at launch, so they
-    /// need nothing here. Bounded, never throwing, skipped in Debug builds.
+    /// need nothing here. Bounded, never throwing, skipped in Debug builds. `materialized` is the
+    /// plugin copy the grok hooks name; tests pass a folder of their own, because the real one is
+    /// whatever build last refreshed it on this Mac.
     static func installForLaunch(agent: AgentID, home: URL, bundle: Bundle = .main,
-                                 debugBuild: Bool = SessionDaemon.isDebugBuild) async {
+                                 debugBuild: Bool = SessionDaemon.isDebugBuild,
+                                 materialized: URL = ClaudePluginLocation.materializedDirectory) async {
         switch agent {
         case .grok:
             await CodexBundledSkill.installOffMainActor(
                 skills: homeSkills, codexHome: home, bundle: bundle, debugBuild: debugBuild)
             // The same skip as the skills: the hook names the materialized plugin copy of THIS
             // build, and a Debug build rewriting it would repoint the release app's tabs.
-            if !debugBuild, let script = promptHookScript(bundle: bundle) {
+            if !debugBuild, let script = promptHookScript(bundle: bundle, materialized: materialized) {
                 await bounded(seconds: 2) { GrokHomeFiles.install(home: home, script: script) }
             }
         case .gemini:
