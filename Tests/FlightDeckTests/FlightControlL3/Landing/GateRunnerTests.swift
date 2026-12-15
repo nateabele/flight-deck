@@ -29,10 +29,11 @@ final class GateRunnerTests: XCTestCase {
     /// tests that end a run in its first moments use a short `killGrace`.
     /// `ahead` is time awake, `asleep` only moves the clock on the wall.
     private func runner(shell: String = "/bin/sh", limit: TimeInterval = 10_800, killGrace: TimeInterval = 10,
-                        ahead: TimeInterval = 0, asleep: TimeInterval = 0) -> GateRunner {
+                        ahead: TimeInterval = 0, asleep: TimeInterval = 0,
+                        signal: @escaping (pid_t, Int32) -> Int32 = Darwin.kill) -> GateRunner {
         GateRunner(root: root, shell: shell, limit: limit, killGrace: killGrace,
                    now: { Date().addingTimeInterval(ahead + asleep) },
-                   uptime: { ProcessInfo.processInfo.systemUptime + ahead })
+                   uptime: { ProcessInfo.processInfo.systemUptime + ahead }, signal: signal)
     }
 
     /// Every login shell of this Mac that a user is likely to have.
@@ -184,18 +185,126 @@ final class GateRunnerTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     }
 
+    // MARK: - What a startup file can do
+
+    /// Puts `text` in the file that each login shell reads from this test's `HOME`.
+    private func startup(_ text: String, fish: String? = nil) throws {
+        let config = temp.appendingPathComponent(".config/fish", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        for (name, text) in [(".profile", text), (".zprofile", text), (".config/fish/config.fish", fish ?? text)] {
+            try (text + "\n").write(to: temp.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+    }
+
     /// A startup file that ends the shell, or replaces it, ends with 0 and has run no test.
     func testALoginShellThatNeverRunsTheCommandDoesNotPass() async throws {
-        for name in [".profile", ".zprofile"] {
-            try "exit 0\n".write(to: temp.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        for text in ["exit 0", "exec /usr/bin/true"] {
+            try startup(text)
+            for shell in Self.shells {
+                // In fish, `exit` ends only the startup file, so there the command does run.
+                if shell.hasSuffix("fish"), text == "exit 0" { continue }
+                let runner = runner(shell: shell)
+                let id = try start("true", on: runner)
+                let state = try await end(of: id, on: runner)
+                XCTAssertEqual(state, .finished(125), "\(shell): \(text)")
+                XCTAssertEqual(runner.tail(id, lines: 1), "Flight Deck: the login shell ended before it ran the tests.", shell)
+            }
         }
-        for shell in ["/bin/sh", "/bin/zsh"] {
+    }
+
+    /// The tests would run in another checkout, and the one to land would never be tested.
+    func testAStartupFileThatChangesTheFolderDoesNotMoveTheTests() async throws {
+        try startup("cd /usr")
+        let real = try XCTUnwrap(realpath(temp.path, nil))
+        defer { free(real) }
+        for shell in Self.shells {
             let runner = runner(shell: shell)
-            let id = try start("true", on: runner)
+            let id = try start("/bin/pwd -P; exit 6", on: runner)
             let state = try await end(of: id, on: runner)
-            XCTAssertEqual(state, .finished(125), shell)
-            XCTAssertEqual(runner.tail(id, lines: 1), "Flight Deck: the login shell ended before it ran the tests.", shell)
+            XCTAssertEqual(state, .finished(6), shell)
+            XCTAssertEqual(runner.tail(id, lines: 1), String(cString: real), shell)
         }
+    }
+
+    /// The run's folder is in the text that each login shell reads.
+    func testFoldersWithOddNames() async throws {
+        root = temp.appendingPathComponent(#"it's a \ "run" $HOME"#, isDirectory: true)
+        let place = temp.appendingPathComponent(#"-it's a \ place"#, isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        for shell in Self.shells {
+            let runner = runner(shell: shell)
+            let id = try runner.start("echo \"${PWD##*/}\"; exit 6", in: place.path, environment: ["PATH": "/usr/bin:/bin", "HOME": temp.path])
+            let state = try await end(of: id, on: runner)
+            XCTAssertEqual(state, .finished(6), shell)
+            XCTAssertEqual(runner.tail(id, lines: 1), place.lastPathComponent, shell)
+        }
+    }
+
+    func testAStartupFileCannotChangeTheCommand() async throws {
+        let names = ["FLIGHT_DECK_GATE_COMMAND", "FLIGHT_DECK_GATE_STARTED", "FLIGHT_DECK_CONTROL_SOCKET", "HOME"]
+        let values = ["FLIGHT_DECK_GATE_COMMAND": "true", "PATH": "/nowhere", "CDPATH": "/usr", "ENV": "/nowhere", "BASH_ENV": "/nowhere",
+                      "IFS": "/", "POSIXLY_CORRECT": "1"]
+        let texts = [
+            ("unset " + names.joined(separator: " "), names.map { "set -e \($0)" }.joined(separator: "\n")),
+            (values.map { "export \($0.key)='\($0.value)'" }.joined(separator: "\n") + "\ncd /",
+             values.map { "set -gx \($0.key) '\($0.value)'" }.joined(separator: "\n") + "\ncd /"),
+        ]
+        for (text, fish) in texts {
+            try startup(text, fish: fish)
+            for shell in Self.shells {
+                let runner = runner(shell: shell)
+                let id = try start("echo \"ran\"; exit 6", on: runner)
+                let state = try await end(of: id, on: runner)
+                XCTAssertEqual(state, .finished(6), "\(shell): \(text)")
+                XCTAssertEqual(runner.tail(id, lines: 1), "ran", shell)
+            }
+        }
+    }
+
+    /// Some of these end the start for good, some change nothing. None may pass without the command.
+    func testNoStartupFileMakesAPassWithoutTheCommand() async throws {
+        let mark = temp.appendingPathComponent("mark")
+        // `noexec` from the environment makes bash read a command, run nothing and exit with 0. bash
+        // itself cannot export it: there the name is read-only.
+        for (text, fish) in [("alias exec=true", "alias exec=true"), ("alias exec=true; set -n", "alias exec=true"),
+                             ("export SHELLOPTS=noexec", "set -gx SHELLOPTS noexec")] {
+            try startup(text, fish: fish)
+            for shell in Self.shells {
+                try? FileManager.default.removeItem(at: mark)
+                let runner = runner(shell: shell)
+                let id = try start("/usr/bin/touch mark", on: runner)
+                let state = try await end(of: id, on: runner)
+                let ran = FileManager.default.fileExists(atPath: mark.path)
+                XCTAssertTrue(ran ? state == .finished(0) : state != .finished(0), "\(shell): \(text): \(state), ran: \(ran)")
+            }
+        }
+    }
+
+    /// An ignored SIGTERM goes on through `exec`, and then `kill $$` does nothing.
+    func testAStartupFileThatIgnoresSIGTERMStopsTheRun() async throws {
+        try startup("trap '' TERM")
+        for shell in Self.shells {
+            let runner = runner(shell: shell, killGrace: 1)
+            let id = try start("false || kill $$", on: runner)
+            let state = try await end(of: id, on: runner)
+            // fish gives its children the default again, so there the command runs, and fails.
+            if shell.hasSuffix("fish"), state == .finished(143) { continue }
+            XCTAssertEqual(state, .finished(125), shell)
+            XCTAssertEqual(runner.tail(id, lines: 1), "Flight Deck: the tests did not run, because SIGTERM is ignored and a test that stops itself "
+                + "would read as passed. Look for `trap '' TERM` in the startup files of the login shell.", shell)
+        }
+    }
+
+    func testARunThatCannotRecordItsStartDoesNotRunTheCommand() async throws {
+        try startup(#"for d in "$HOME"/gates/*; do mkdir "$d/started"; done"#)
+        let runner = runner()
+        let id = try start("touch ran", on: runner)
+        let state = try await end(of: id, on: runner)
+        XCTAssertEqual(state, .finished(125))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temp.appendingPathComponent("ran").path))
+        let log = runner.tail(id, lines: 5)
+        XCTAssertTrue(log.hasSuffix("Flight Deck: the tests did not run, because their start could not be recorded in \(folder(id).path)."), log)
+        XCTAssertFalse(log.contains("the login shell ended"), log)
     }
 
     func testWhatTheCommandLeavesBehindIsEndedBeforeTheResult() async throws {
@@ -299,10 +408,10 @@ final class GateRunnerTests: XCTestCase {
         func run(_ input: String) throws -> Bool {
             let mark = temp.appendingPathComponent("ran")
             let process = Process(), pipe = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = ["-p", "-c", GateRunner.wrapper, "gate", "/bin/sh", temp.path, "10"]
-            process.environment = ["FLIGHT_DECK_GATE_COMMAND": "/usr/bin/touch '\(mark.path)'",
-                                   "FLIGHT_DECK_GATE_STARTED": temp.path + "/started"]
+            try GateRunner.prepare(temp, command: "/usr/bin/touch '\(mark.path)'", directory: temp.path)
+            let arguments = GateRunner.arguments(shell: "/bin/sh", folder: temp, killGrace: 1)
+            process.executableURL = URL(fileURLWithPath: arguments[0])
+            process.arguments = Array(arguments.dropFirst())
             process.standardInput = pipe
             try process.run()
             try pipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
@@ -444,6 +553,31 @@ final class GateRunnerTests: XCTestCase {
         let state = try await end(of: other, on: runner)
         XCTAssertEqual(state, .finished(0))
         XCTAssertFalse(isAlive(child))
+    }
+
+    /// A root process, for one: no signal of this app reaches it, so waiting would never end.
+    func testAProcessThatMayNotBeSignalledDoesNotKeepTheRunForEver() async throws {
+        var child: pid_t = 0
+        var tried = 0
+        let runner = runner(killGrace: 0.5) { pid, signal in
+            guard pid == child else { return Darwin.kill(pid, signal) }
+            tried += 1
+            errno = EPERM
+            return -1
+        }
+        let id = try start("set -m; " + Self.stubborn + "until [ -s child ]; do sleep 0.05; done; exit 5", on: runner)
+        child = try await pid(in: "child")
+        XCTAssertEqual(runner.state(id), .running)
+        let state = try await end(of: id, on: runner)
+        XCTAssertEqual(state, .finished(5))
+        XCTAssertGreaterThan(tried, 0)
+        XCTAssertTrue(isAlive(child))
+        XCTAssertEqual(self.runner().state(id), .finished(5), "a new app does not start over")
+        let log = runner.tail(id, lines: 10)
+        XCTAssertTrue(log.hasPrefix("Flight Deck: this process of the tests is still running, because Flight Deck may not end it: "), log)
+        XCTAssertTrue(log.hasSuffix("sh (pid \(child))."), log)
+        XCTAssertFalse(log.contains("\n"), "named once: \(log)")
+        Darwin.kill(child, SIGKILL)
     }
 
     private func getppid(of pid: pid_t) -> pid_t {

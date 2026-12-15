@@ -41,6 +41,8 @@ final class GateRunner {
         var uptime: TimeInterval
         /// Why this run was told to end. Kept here so that the next app gives the same answer.
         var stop: Stop?
+        /// What was left of an ended run and could not be ended, because it belongs to another user.
+        var outOfReach: [pid_t]?
     }
 
     struct Failure: Error, CustomStringConvertible {
@@ -50,18 +52,59 @@ final class GateRunner {
         var description: String { code == 0 ? what : "\(what): \(String(cString: strerror(code)))" }
     }
 
-    /// What the login shell is given. It only prepares the environment: the project's command comes
-    /// from a shared file, so it is /bin/sh syntax whatever each user's shell is. This text means the
-    /// same in sh, bash, zsh, dash, ksh and fish.
+    /// What the login shell is given. It only prepares the environment and then replaces itself: a
+    /// login shell that stays around the command is hit by the command's `kill 0`, and keeping it
+    /// alive through that turned failures into exit 0.
     ///
-    /// `exec`, because a login shell that stays around the command is hit by the command's `kill 0`.
-    /// Keeping it alive through that turned failures into exit 0, so it is gone instead. The file is the
-    /// proof that the command ran: a startup file that ends the shell ends it with 0.
-    nonisolated static let loginCommand =
-        #"echo >"$FLIGHT_DECK_GATE_STARTED"; exec /bin/sh -c "$FLIGHT_DECK_GATE_COMMAND""#
+    /// The path is in the text and not in a variable, because a startup file can change any variable.
+    /// Quoted like this it means the same in sh, bash, zsh, dash, ksh and fish; `ShellQuote` does not,
+    /// because fish reads a backslash inside single quotes as an escape.
+    nonisolated static func loginCommand(_ folder: URL) -> String {
+        let path = folder.appendingPathComponent("start").path
+            .map { $0 == "'" ? #"'\''"# : $0 == "\\" ? #"'\\'"# : String($0) }.joined()
+        return "exec /bin/bash -p '\(path)'"
+    }
 
-    /// The leader of a run's session: `$1` is the login shell, `$2` the run's folder and `$3` the grace
-    /// time in tenths of a second.
+    /// `start` in the run's folder: everything between the login shell and the project's command. It
+    /// trusts nothing that a startup file could have changed. Until it has written `started`, the run
+    /// cannot pass.
+    ///
+    /// - **It goes back to the folder to test.** After a `cd` in a startup file the tests ran in another
+    ///   checkout, and the one to land was never tested.
+    /// - **It refuses to run with SIGTERM ignored.** That survives `exec`, and then a test that stops
+    ///   itself with `kill $$` goes on to exit 0.
+    /// - **The command is /bin/sh syntax** whatever each user's shell is, because it comes from a
+    ///   shared file. /bin/sh is bash, and bash with `noexec` in `SHELLOPTS` runs nothing and exits 0.
+    ///
+    /// bash by name and with `-p`, so that it takes no function and no option from the environment.
+    nonisolated static let startScript = """
+        fd_gate_dir=${0%/*}
+        fd_gate_fail() {
+            {
+                [ -z "$(/usr/bin/tail -c 1 "$fd_gate_dir/log")" ] || echo
+                echo "Flight Deck: the tests did not run, $1"
+            } >>"$fd_gate_dir/log"
+            exit 125
+        }
+        # The x keeps the line breaks at the end, which $() removes.
+        fd_gate_where=$(/bin/cat "$fd_gate_dir/directory" && echo x) || fd_gate_fail "because $fd_gate_dir could not be read."
+        fd_gate_command=$(/bin/cat "$fd_gate_dir/command" && echo x) || fd_gate_fail "because $fd_gate_dir could not be read."
+        fd_gate_where=${fd_gate_where%x}
+        cd -- "$fd_gate_where" && [ . -ef "$fd_gate_where" ] || fd_gate_fail "because their folder could not be opened: $fd_gate_where"
+        # bash reports the killed child on stderr, which is the log.
+        exec 3>&2 2>/dev/null
+        /bin/bash -p -c 'kill -TERM $$'
+        fd_gate_status=$?
+        exec 2>&3 3>&-
+        [ "$fd_gate_status" -eq 143 ] || fd_gate_fail "because SIGTERM is ignored and a test that stops itself would read as passed. \
+        Look for \\`trap '' TERM\\` in the startup files of the login shell."
+        echo >"$fd_gate_dir/started" || fd_gate_fail "because their start could not be recorded in $fd_gate_dir."
+        exec /usr/bin/env -u SHELLOPTS /bin/sh -c "${fd_gate_command%x}"
+
+        """
+
+    /// The leader of a run's session: `$1` is the login shell, `$2` the run's folder, `$3` the grace
+    /// time in tenths of a second and `$4` the `loginCommand`.
     ///
     /// - **It waits for the app to record its pid.** If the app dies before that, `read` meets the end
     ///   of the pipe and the command never runs: an unrecorded run would go on in the worktree while
@@ -96,7 +139,7 @@ final class GateRunner {
         trap 'fd_gate_stopped=1; fd_gate_end' TERM
         [ -z "$fd_gate_stopped" ] || exit 143
         set -m
-        "$1" -lc '\(loginCommand)' </dev/null 2>&3 3>&- &
+        "$1" -lc "$4" </dev/null 2>&3 3>&- &
         fd_gate_group=$!
         set +m
         [ -z "$fd_gate_stopped" ] || fd_gate_end
@@ -104,8 +147,9 @@ final class GateRunner {
         fd_gate_status=$?
         fd_gate_end
         [ -z "$fd_gate_stopped" ] || exit 143
-        if [ ! -e "$fd_gate_dir/started" ]; then
-            fd_gate_say 'the login shell ended before it ran the tests.'
+        if [ ! -f "$fd_gate_dir/started" ]; then
+            # 125 is from `start`, which has said why.
+            [ "$fd_gate_status" -eq 125 ] || fd_gate_say 'the login shell ended before it ran the tests.'
             [ "$fd_gate_status" -ne 0 ] || fd_gate_status=125
         elif [ "$fd_gate_status" -eq 143 ]; then
             fd_gate_say 'the tests were ended by SIGTERM. If a script stops its own helpers with `kill 0`, make that script the whole test command.'
@@ -126,13 +170,16 @@ final class GateRunner {
     private let killGrace: TimeInterval
     private let now: () -> Date
     private let uptime: () -> TimeInterval
+    /// `kill(2)`, which a test replaces to have a process that it may not signal.
+    private let signal: (pid_t, Int32) -> Int32
     private let processes = ProcessTree()
     /// When a run's session was last known to be that run's (see `members`).
     private var lastSeen: [UUID: Date] = [:]
 
     init(root: URL, shell: String? = nil, limit: TimeInterval = 10_800, killGrace: TimeInterval = 10,
          now: @escaping () -> Date = Date.init,
-         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         signal: @escaping (pid_t, Int32) -> Int32 = Darwin.kill) {
         self.root = root
         // Not a default argument: those are evaluated outside the main actor, where `loginShell` lives.
         self.shell = shell ?? InfraService.loginShell()
@@ -140,6 +187,7 @@ final class GateRunner {
         self.killGrace = killGrace
         self.now = now
         self.uptime = uptime
+        self.signal = signal
     }
 
     /// Starts `command` in the login shell. `environment` is the whole environment: nothing is
@@ -154,6 +202,7 @@ final class GateRunner {
             try FileManager.default.createDirectory(
                 at: folder(id), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try write(run, id)
+            try Self.prepare(folder(id), command: command, directory: directory)
 
             var ends: [Int32] = [0, 0]
             guard pipe(&ends) == 0 else { throw Failure(what: "cannot start the tests") }
@@ -163,7 +212,7 @@ final class GateRunner {
             // A wrapper that died at once must not take the app with it.
             _ = fcntl(ends[1], F_SETNOSIGPIPE, 1)
 
-            let pid = try spawn(command, in: directory, environment: environment, id: id, input: ends[0])
+            let pid = try spawn(in: directory, environment: environment, id: id, input: ends[0])
             guard let startTime = processes.startTime(of: pid) else { throw Failure(what: "the tests ended at once", code: ESRCH) }
             run.pid = pid
             run.startTime = startTime
@@ -181,6 +230,7 @@ final class GateRunner {
     /// the limit, because a timer would end with the app that set it.
     func state(_ id: UUID) -> State {
         guard let run = load(id) else { return .interrupted }
+        if run.outOfReach != nil { return result(id, run) }
         // Before `exit` is read: a run that ends between the two reads has then written it.
         let live = isLive(run)
         if live, run.stop == nil {
@@ -189,20 +239,28 @@ final class GateRunner {
             return .running
         }
         let left = members(id, run)
-        guard live || !left.isEmpty else {
-            switch run.stop?.reason {
-            case .timedOut: return .timedOut
-            case .cancelled: return .interrupted
-            case .leftovers, nil: return exitCode(id).map(State.finished) ?? .interrupted
-            }
-        }
+        guard live || !left.isEmpty else { return result(id, run) }
         if let stop = run.stop {
             // The wrapper had the grace time for itself first.
-            if uptime() - stop.uptime >= killGrace + (live ? Self.wrapperMargin : 0) { finish(run, left) }
+            guard uptime() - stop.uptime >= killGrace + (live ? Self.wrapperMargin : 0) else { return .running }
+            let blocked = finish(run, left)
+            if !live, blocked.count == left.count {
+                giveUp(id, run, blocked)
+                return result(id, run)
+            }
         } else {
             end(id, run, .leftovers)
         }
         return .running
+    }
+
+    /// The run has ended, whatever is left of it.
+    private func result(_ id: UUID, _ run: Run) -> State {
+        switch run.stop?.reason {
+        case .timedOut: return .timedOut
+        case .cancelled: return .interrupted
+        case .leftovers, nil: return exitCode(id).map(State.finished) ?? .interrupted
+        }
     }
 
     func log(_ id: UUID) -> URL { folder(id).appendingPathComponent("log") }
@@ -336,22 +394,66 @@ final class GateRunner {
         // cleaning up, so only the others hear it from here.
         let told = Set(processes.children(of: leader).compactMap(processes.pgid(of:))).union([leader])
         for process in left where !told.contains(processes.pgid(of: process.pid) ?? leader) { send(SIGTERM, to: process) }
-        if isLive(run) { kill(leader, SIGTERM) }
+        if isLive(run) { _ = signal(leader, SIGTERM) }
     }
 
     /// The grace time is over. A wrapper goes last, when it is alone: it still ends the group by itself.
-    private func finish(_ run: Run, _ left: [ProcessIdentity]) {
-        left.forEach { send(SIGKILL, to: $0) }
-        if left.isEmpty, let leader = run.pid, isLive(run) { kill(leader, SIGKILL) }
+    /// Returns the processes that this app may not signal.
+    private func finish(_ run: Run, _ left: [ProcessIdentity]) -> [ProcessIdentity] {
+        if left.isEmpty, let leader = run.pid, isLive(run) { _ = signal(leader, SIGKILL) }
+        return left.filter { !send(SIGKILL, to: $0) }
     }
 
-    /// Asked once more right before, because the process may have ended since it was found.
-    private func send(_ signal: Int32, to process: ProcessIdentity) {
-        if processes.isAlive(process) { kill(process.pid, signal) }
+    /// Only processes of another user are left, a root one for example. Nothing here can end them, and
+    /// waiting for them would hold up every later landing. So the run ends and its log names them.
+    private func giveUp(_ id: UUID, _ run: Run, _ blocked: [ProcessIdentity]) {
+        var run = run
+        run.outOfReach = blocked.map(\.pid)
+        let table = ProcessSnapshot.capture()
+        let names = blocked.map { "\(table?.comm(of: $0.pid) ?? "unknown") (pid \($0.pid))" }.joined(separator: ", ")
+        let what = blocked.count == 1 ? "this process of the tests is" : "these processes of the tests are"
+        let line = "Flight Deck: \(what) still running, because Flight Deck may not end \(blocked.count == 1 ? "it" : "them"): \(names).\n"
+        do {
+            // First, so that the line is written once.
+            try write(run, id)
+            let file = try FileHandle(forUpdating: log(id))
+            defer { try? file.close() }
+            let size = try file.seekToEnd()
+            var broken = false
+            if size > 0 {
+                try file.seek(toOffset: size - 1)
+                broken = try file.read(upToCount: 1) != Data([0x0A])
+            }
+            try file.write(contentsOf: Data(((broken ? "\n" : "") + line).utf8))
+        } catch {
+            Self.logger.error("run \(id, privacy: .public): \(line, privacy: .public) \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// False when this app may not signal the process. It is looked up once more right before, because
+    /// it may have ended since it was found.
+    @discardableResult
+    private func send(_ number: Int32, to process: ProcessIdentity) -> Bool {
+        guard processes.isAlive(process) else { return true }
+        return signal(process.pid, number) == 0 || errno != EPERM
+    }
+
+    /// What `start` reads. Files, because the login shell in between can change any variable.
+    nonisolated static func prepare(_ folder: URL, command: String, directory: String) throws {
+        let path = URL(fileURLWithPath: directory, isDirectory: true).path
+        for (name, text) in [("start", startScript), ("command", command), ("directory", path)] {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+    }
+
+    nonisolated static func arguments(shell: String, folder: URL, killGrace: TimeInterval) -> [String] {
+        // bash by name, because `set -m` must work without a terminal. `-p` keeps it from running
+        // the file that `BASH_ENV` names.
+        ["/bin/bash", "-p", "-c", wrapper, "flightdeck-gate", shell, folder.path, String(Int(killGrace * 10)), loginCommand(folder)]
     }
 
     /// `posix_spawn`, because `Process` cannot give the child a session of its own.
-    private func spawn(_ command: String, in directory: String, environment: [String: String], id: UUID,
+    private func spawn(in directory: String, environment: [String: String], id: UUID,
                        input: Int32) throws -> pid_t {
         let logFD = open(log(id).path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
         guard logFD >= 0 else { throw Failure(what: "cannot open \(log(id).path)") }
@@ -380,13 +482,7 @@ final class GateRunner {
         posix_spawnattr_setflags(&attributes, Int16(
             Int32(POSIX_SPAWN_SETSID) | Int32(POSIX_SPAWN_SETSIGDEF) | Int32(POSIX_SPAWN_SETSIGMASK) | Int32(POSIX_SPAWN_CLOEXEC_DEFAULT)))
 
-        // bash by name, because `set -m` must work without a terminal. `-p` keeps it from running
-        // the file that `BASH_ENV` names.
-        let argv = ["/bin/bash", "-p", "-c", Self.wrapper, "flightdeck-gate", shell, folder(id).path, String(Int(killGrace * 10))]
-        let environment = environment.merging([
-            "FLIGHT_DECK_GATE_COMMAND": command,
-            "FLIGHT_DECK_GATE_STARTED": folder(id).appendingPathComponent("started").path,
-        ]) { $1 }
+        let argv = Self.arguments(shell: shell, folder: folder(id), killGrace: killGrace)
         var arguments: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
         var variables: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { (arguments + variables).forEach { free($0) } }
