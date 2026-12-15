@@ -277,16 +277,15 @@ final class BugReportConsentTests: XCTestCase {
     func testAFileDeletedInTheFinderIsNeverSent() async throws {
         let fixture = try BugReportFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        continueAfterFailure = false
         var draft = BugReportFixture.draft()
         draft.title = "A task is stuck"; draft.description = "It never starts."
         let sheet = BugReportSheetModel(draft: draft, record: nil, conversation: nil,
                                         collector: fixture.collector(), sender: sender, settle: .zero)
         let isReady = await reached(15) { sheet.canSend }
-        XCTAssertTrue(isReady)
+        guard isReady else { return XCTFail("\(sheet.phase)") }
         try FileManager.default.removeItem(at: try XCTUnwrap(sheet.directory).appendingPathComponent("intake-plan.md"))
         sheet.send()
-        XCTAssertNotEqual(sheet.phase, .sending)
+        guard sheet.phase != .sending else { return XCTFail("sent what they deleted") }
         let again = await reached(15) { sheet.canSend }
         XCTAssertTrue(again)
         XCTAssertEqual(sender.sent, [])
