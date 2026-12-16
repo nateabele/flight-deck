@@ -63,6 +63,10 @@ final class PreferencesStore: ObservableObject {
     /// is, and nil whenever nobody has pointed the pane anywhere in particular.
     @Published var selectedProjectPath: String?
 
+    /// The project whose parallel intakes the Flight Control pane is asked to open; the pane clears it. A
+    /// standardized path, and transient, as `selectedProjectPath`.
+    @Published var laneSettingsProject: String?
+
     private let persistence: PreferencesPersisting?
 
     init(persistence: PreferencesPersisting?) {

@@ -94,13 +94,40 @@ final class LaneKeeperTests: XCTestCase {
 
     func testAProjectThatIsNotReadySharesMainAndSaysWhy() {
         for (readiness, note) in [
-            (LaneReadiness.notSetUp, "separate branches are not set up for this project"),
+            (LaneReadiness.notSetUp, "separate branches are not set up"),
             (.needsApproval(LaneSettings(gate: "x")), "the commands for separate branches wait for your approval"),
             (.invalid("lanes.json could not be read"), "the settings for separate branches cannot be used: lanes.json could not be read"),
         ] {
             rig.readiness = readiness
             XCTAssertEqual(choose([record()]), .main(note: note))
         }
+    }
+
+    /// Stop Using Branches: no new branch, and an intake that has one goes on in it.
+    func testAfterAStopNewIntakesShareMainAndOldOnesGoOn() {
+        let stopped = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(LaneSettings(gate: "true")) }, setup: rig.setup.setup,
+                                 laneStarted: { _ in }, isStopped: { _ in true })
+        func choose(_ previous: SwarmRecord?) -> LaneKeeper.Choice {
+            stopped.choose(project: rig.project, intake: intake, title: "t", others: [record()], previous: previous)
+        }
+        XCTAssertEqual(choose(nil), .main(note: "separate branches are turned off"))
+        let previous = record(.stopped, index: 3, made: true)
+        XCTAssertEqual(choose(previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3))
+        XCTAssertFalse(stopped.isSetUp(rig.project))
+        XCTAssertTrue(keeper.isSetUp(rig.project))
+    }
+
+    /// It was getting its branch when the person stopped, or that had failed: its Resume still makes it.
+    func testAfterAStopABranchThatIsStillToBeMadeIsMade() async {
+        rig.readiness = .ready(LaneSettings(setup: "make", gate: "true"))
+        let worktrees = LaneWorktree(runner: rig.runner, loginPath: { nil }), environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        let stopped = LaneKeeper(worktrees: worktrees, git: LandingGit(runner: rig.runner, environment: { environment }), settings: { [rig] _ in rig!.readiness },
+                                 setup: rig.setup.setup, laneStarted: { _ in }, isStopped: { _ in true })
+        let lane = record(index: 1)
+        let made = await stopped.prepare(lane)
+        XCTAssertEqual(made, .success(()))
+        XCTAssertTrue(rig.exists(lane.checkout))
+        XCTAssertEqual(rig.setup.started.map(\.command), ["make"])
     }
 
     func testTwoLanesNeverShareAnIndex() {

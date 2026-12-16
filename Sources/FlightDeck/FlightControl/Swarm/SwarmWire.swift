@@ -24,7 +24,7 @@ enum SwarmWireProjection {
         }
         var wire = WireSwarm(state: record.state.rawValue, summary: summary.text, banner: record.banner,
                              agents: agents, meters: meters, waiting: record.waiting.count,
-                             id: record.id, intake: record.intake, lane: lane(record.lane))
+                             id: record.id, intake: record.intake, lane: lane(record.lane), landing: service.landings?.view(record.id))
         // Only an intake swarm has an ETA. Its numbers are the snapshot's own (`etaAt` is when it was
         // built, not `now`), so a clock tick alone changes nothing and sends nothing.
         if case .intake(let id, _) = record.filter, let snapshot = eta(id) {

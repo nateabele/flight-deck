@@ -97,7 +97,8 @@ struct FlightControlSidebarStatus: Equatable {
             case .waitingOnYou: return "answer its needs"
             case .stalled: return "it stopped making progress"
             case .unstaffed: return "no agent took its ready work"
-            case .waiting: return "waiting on a gate for a day"
+            case .landing: return "its landing stopped"
+            case .waiting: return "waiting on \(s.waitingOn ?? "a gate") for a day"
             // A pause by hand never needs you, so a paused plan that does paused itself.
             case .paused: return "its swarm paused itself, resume it"
             default: return "check its tasks"

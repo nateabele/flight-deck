@@ -388,9 +388,17 @@ final class SwarmReconciler {
                 if failure.wait <= ClaimFailure.firstWait { quiet.insert(task) }
             }
         }
+        // The planner says ready or not; whether it is only the code that is missing is in the reason.
+        let code = members.reduce(into: [String: String]()) { code, task in
+            switch plan.why[task] {
+            case .waitingForCode(_, let title), .codeUnknown(_, let title): code[task] = title
+            default: break
+            }
+        }
         return IntakeSwarmView(pause: pause, active: active.subtracting(stalled), starting: starting, stalled: stalled, quiet: quiet,
                                runnable: plan.waitingOn[intake] == nil, unstaffedSince: timers.unstaffedSince[intake],
-                               waitingSince: timers.waitingSince[intake], hasLanePaused: live?.laneRef != nil && live?.state == .paused)
+                               waitingSince: timers.waitingSince[intake], hasLanePaused: live?.laneRef != nil && live?.state == .paused,
+                               waitingForCode: code)
     }
 
     /// Sets `since[key]` when the condition starts, keeps it while it holds, clears it when it ends.

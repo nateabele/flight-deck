@@ -1569,6 +1569,9 @@ final class IntakeService: ObservableObject {
     /// reconciler's first pass over its project. Handed in by `SessionStore`, which owns the
     /// reconciler; a service with none reads every released intake by its tasks alone.
     var swarmView: (UUID) -> IntakeSwarmView? = { _ in nil }
+    /// What main lacks of an intake's work (`SwarmService.landing`). Not part of `swarmView`: an intake must not
+    /// read Completed before the reconciler's first pass either.
+    var landing: (_ project: String, _ intake: UUID) -> IntakeLanding? = { _, _ in nil }
     /// A project's open tasks that an unmet need blocks (`SwarmService.needBlockers`' dependents).
     var needTasks: (_ project: String) -> Set<String> = { _ in [] }
     /// The released intakes that need the human, as of the last execution beat. A deadline crossing

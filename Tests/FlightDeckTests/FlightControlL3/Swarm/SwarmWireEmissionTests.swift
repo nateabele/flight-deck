@@ -66,6 +66,27 @@ final class SwarmWireEmissionTests: XCTestCase {
         XCTAssertEqual(events, [.projectSwarms(project: repo, swarms: next.map { [$0] } ?? []), .projectSwarm(project: repo, swarm: next)])
     }
 
+    func testALandingTravelsWithItsSwarmAndOnlyWhenItMoves() {
+        let rig = SwarmRig()
+        let (record, _) = intakeSwarm(rig)
+        let (_, service, repo) = setUp(rig)
+        let landings = FakeLandings()
+        service.landings = landings
+        func wire(at: Double) -> WireSwarm? { SwarmWireProjection.wire(record, service: service, now: Date(timeIntervalSince1970: at)) }
+        let before = wire(at: 1_800_000_000)
+        XCTAssertNotNil(before)
+        XCTAssertNil(before?.landing)
+        let landing = WireLanding(stage: "testing", line: "Landing wave 2 · running tests", wave: 2, since: rig.now, needsYou: false)
+        landings.views[record.id] = landing
+        let after = wire(at: 1_800_000_000)
+        XCTAssertEqual(after?.landing, landing)
+        func events(_ old: WireSwarm?, _ new: WireSwarm?) -> [FleetEvent] {
+            SwarmWireProjection.changes(from: [repo: old.map { [$0] } ?? []], to: [repo: new.map { [$0] } ?? []], legacy: [repo: new])
+        }
+        XCTAssertEqual(events(before, after).count, 2)
+        XCTAssertEqual(events(after, wire(at: 1_800_000_600)), [])
+    }
+
     func testAClockTickAloneEmitsNothing() {
         let rig = SwarmRig()
         let (record, intake) = intakeSwarm(rig)
