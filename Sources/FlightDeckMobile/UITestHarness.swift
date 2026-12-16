@@ -45,6 +45,9 @@ enum UITestHarness {
     /// The real `SessionTimelineScreen` over a 2,000-message transcript paged from a stub Mac,
     /// for `ScrollbackUITests`.
     static let scrollback = "scrollback"
+    /// The real `PlanReviewScreen` over a long plan whose blocks take comments, for
+    /// `PlanReviewScrollUITests`.
+    static let planReview = "planReview"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -81,6 +84,8 @@ enum UITestHarness {
             SelectableTimelineHarness()
         case scrollback:
             ScrollbackHarness()
+        case planReview:
+            PlanReviewHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")
@@ -468,5 +473,38 @@ private struct SelectableTimelineHarness: View {
         NavigationStack {
             SessionTimelineScreen(session: session, model: model, onAbortBlocked: { _ in })
         }
+    }
+}
+
+/// A plan of every kind of block, several screens long, in the `annotate` tier: there each block
+/// takes a tap, and it is those taps that can cost the screen its scrolling.
+private struct PlanReviewHarness: View {
+    @State private var model = PlanReviewModel(
+        session: UUID(),
+        gate: WirePlanGate(callID: "toolu_plan", tier: "annotate", plan: plan,
+                           startedAt: "2026-12-15T10:00:00Z", annotationCount: 0)) { _ in }
+
+    private static let plan = (1...12).map { n in
+        """
+        ## Section \(n)
+
+        Paragraph \(n) explains what this part of the plan changes, at enough length to wrap \
+        over several lines on a phone, so that a finger put down anywhere lands on a block.
+
+        - Step one of section \(n)
+        - Step two of section \(n), with `inline code`
+
+        | Column | Value |
+        |---|---|
+        | row \(n) | \(n * 7) |
+
+        ```swift
+        let section = \(n)
+        ```
+        """
+    }.joined(separator: "\n\n")
+
+    var body: some View {
+        NavigationStack { PlanReviewScreen(model: model) }
     }
 }
