@@ -577,10 +577,12 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertGreaterThan(tried, 0)
         XCTAssertTrue(isAlive(child))
         XCTAssertEqual(self.runner().state(id), .finished(5), "a new app does not start over")
-        let log = runner.tail(id, lines: 10)
+        // The shell of some Macs writes a line of its own about the child that was killed.
+        let all = runner.tail(id, lines: 10), ours = all.split(separator: "\n").filter { $0.contains("Flight Deck: ") }
+        XCTAssertEqual(ours.count, 1, "named once: \(all)")
+        let log = String(ours.first ?? "")
         XCTAssertTrue(log.hasPrefix("Flight Deck: this process of the tests is still running, because Flight Deck may not end it: "), log)
         XCTAssertTrue(log.hasSuffix("sh (pid \(child))."), log)
-        XCTAssertFalse(log.contains("\n"), "named once: \(log)")
         Darwin.kill(child, SIGKILL)
     }
 

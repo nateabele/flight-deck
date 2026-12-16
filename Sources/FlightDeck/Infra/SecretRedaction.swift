@@ -27,17 +27,23 @@ enum SecretRedaction {
         // After the tokens, one of which is a prefix and as many digits.
         (try! NSRegularExpression(pattern: "[0-9A-Fa-f]{64,}"), "[redacted]"),
         (try! NSRegularExpression(pattern: "(hooks\\.slack\\.com/services/)[A-Za-z0-9/]+"), "$1[redacted]"),
-        // To the end of the text where the end of the key was cut off, and from its start where that was.
-        (try! NSRegularExpression(pattern: "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\\z)"), "[redacted]"),
-        (try! NSRegularExpression(pattern: "(?:[A-Za-z0-9+/=]{20,}\\s+)+-----END [A-Z ]*PRIVATE KEY-----"), "[redacted]"),
+        // Up to its end, or for 100 lines: a test can print the first line of a key and nothing more of it.
+        (try! NSRegularExpression(pattern: "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+\\n){0,100}+(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?+"), "[redacted]"),
+        // And from its start, where that was cut off.
+        (try! NSRegularExpression(pattern: "(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/=]{20,}+\\s++)+-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----"), "[redacted]"),
         // `https://user:password@host`
-        (try! NSRegularExpression(pattern: "(://[^\\s:/@]*:)[^\\s/@]+(?=@)"), "$1[redacted]"),
-        (try! NSRegularExpression(pattern: "eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "[redacted]"),
+        (try! NSRegularExpression(pattern: "(://[^\\s:/@]*+:)[^\\s/@]++(?=@)"), "$1[redacted]"),
+        (try! NSRegularExpression(pattern: "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{20,}+\\.[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]+"), "[redacted]"),
         // Before the generic assignment below, whose `secret` would stop short of this key's name.
         (try! NSRegularExpression(pattern: "(?i)(aws_secret_access_key[\"']?\\s*[=:]\\s*[\"']?)[A-Za-z0-9/+=]{40}"), "$1[redacted]"),
         (try! NSRegularExpression(pattern: "(?i)(\\b(?:Bearer|Authorization:\\s*Basic)\\s+)[A-Za-z0-9._~+/=-]+"), "$1[redacted]"),
-        (try! NSRegularExpression(pattern: "(?i)((?:password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\"']?\\s*[=:]\\s*)(?!\\[redacted\\])\\S+"),
-         "$1[redacted]"),
+        // `--password x`, with the option's own name in front or not.
+        (try! NSRegularExpression(pattern: "(?i)((?<![\\w-])--[a-z-]*(?:password|passwd|passphrase|token|secret|api-?key|access-?key)\\s++)(?![-\\[])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
+        // A value in quotes goes whole, to the end of the line where it is not closed.
+        (try! NSRegularExpression(pattern: "(?i)((?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\"']?\\s*+[=:]\\s*+)(?!\\[redacted\\])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
+        // A test's name often ends in "Token", and "Unexpected token: }" is no secret: after a colon, a short word
+        // with no digit stays.
+        (try! NSRegularExpression(pattern: "(?i)(token[\"']?\\s*+(?:=|:(?!\\s*+[^\\s0-9]{1,15}(?!\\S)))\\s*+)(?!\\[redacted\\])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
     ]
 
     static func redact(_ text: String) -> String {

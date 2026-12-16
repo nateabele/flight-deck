@@ -23,7 +23,7 @@ final class SecretRedactionTests: XCTestCase {
         XCTAssertEqual(SecretRedaction.redact("access_token=abc123"), "access_token=[redacted]")
         XCTAssertEqual(SecretRedaction.redact("client secret = s3cr3t"), "client secret = [redacted]")
         XCTAssertEqual(SecretRedaction.redact("API-KEY:xyz api_key = q apikey=r"), "API-KEY:[redacted] api_key = [redacted] apikey=[redacted]")
-        XCTAssertEqual(SecretRedaction.redact(#"{"password": "hunter2"}"#), #"{"password": [redacted]"#)
+        XCTAssertEqual(SecretRedaction.redact(#"{"password": "hunter2"}"#), #"{"password": [redacted]}"#)
         let aws = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
         XCTAssertEqual(aws.count, 40)
         XCTAssertEqual(SecretRedaction.redact("aws_secret_access_key = \(aws)"), "aws_secret_access_key = [redacted]")
@@ -55,5 +55,47 @@ final class SecretRedactionTests: XCTestCase {
                      "testKeychainTokenIsStored passed", "GlyphTests.swift:12 failed"] {
             XCTAssertEqual(SecretRedaction.redact(text), text)
         }
+    }
+
+    /// For each pattern, the text that it has to look at longest without a match.
+    func testNoPatternTakesLong() {
+        func long(_ part: String) -> String { String(repeating: part, count: 100_000 / part.count) }
+        for (name, text) in [
+            ("base64", long("aB3+/")), ("base64 in lines", long(String(repeating: "aB3+", count: 16) + "\n")), ("hex", long("0aF") + "x"), ("jwt", long("eyJ")),
+            ("jwt with a dot", long("eyJ") + "."), ("jwt parts", long("eyJaaaaaaaaaaaaaaaaaaaaaa.")), ("key starts", long("-----BEGIN ")), ("key start", "-----BEGIN PRIVATE KEY-----" + long("a\n")),
+            ("keys", long("-----BEGIN A PRIVATE KEY-----")), ("address", "://" + long("a")), ("addresses", long("://a:")), ("address with a password", "://a:" + long("b")),
+            ("dashes", long("-")), ("flags", long("--a")), ("flag", "--" + long("a-") + "password"), ("flag and blanks", "--password" + long(" ")), ("assignments", long("password=\"")),
+            ("assignment and blanks", "password" + long(" ")), ("value of blanks", "password:" + long(" ")), ("quoted", "password=\"" + long("\\\"")), ("tokens", long("token:")),
+            ("bearer", "Bearer" + long(" ")), ("bearers", long("Bearer ")), ("aws", "aws_secret_access_key" + long(" ")), ("sk", long("sk-")), ("github", long("ghp_")), ("gitlab", long("glpat-")),
+            ("slack", long("xoxb-")), ("slack hook", long("hooks.slack.com/services/")), ("tailscale", long("tskey-")), ("sendgrid", long("SG.")), ("google", long("AIza")), ("words", long("word "))] {
+            let start = ProcessInfo.processInfo.systemUptime
+            _ = SecretRedaction.redact(text)
+            XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1, name)
+        }
+    }
+
+    /// A test's name often ends in "Token", and its message would go with the word after it.
+    func testWordsAfterTokenStay() {
+        for text in ["testRefreshToken: XCTAssertEqual failed", "Unexpected token: }", "token: String"] { XCTAssertEqual(SecretRedaction.redact(text), text) }
+        XCTAssertEqual(SecretRedaction.redact("token: abc123 x"), "token: [redacted] x")
+        XCTAssertEqual(SecretRedaction.redact("token: abcdefghijklmnopq x"), "token: [redacted] x", "16 characters and more")
+        XCTAssertEqual(SecretRedaction.redact("token=abcdef x"), "token=[redacted] x")
+        XCTAssertEqual(SecretRedaction.redact("password: hunter x"), "password: [redacted] x")
+    }
+
+    func testOptionsAndQuotedValues() {
+        XCTAssertEqual(SecretRedaction.redact("run --password hunter2 --token abc -v"), "run --password [redacted] --token [redacted] -v")
+        XCTAssertEqual(SecretRedaction.redact("run --db-password 'my pass word' -v"), "run --db-password [redacted] -v")
+        XCTAssertEqual(SecretRedaction.redact("run --password --verbose"), "run --password --verbose", "no value")
+        XCTAssertEqual(SecretRedaction.redact("password=\"my pass word\" user=sam"), "password=[redacted] user=sam")
+        XCTAssertEqual(SecretRedaction.redact(#"secret: "a \" b" then"#), "secret: [redacted] then")
+    }
+
+    /// A test that prints one line of a key must not cost the rest of its log.
+    func testAKeyThatNeverEndsStopsSomewhere() {
+        let text = "-----BEGIN PRIVATE KEY-----\n" + String(repeating: "aGVsbG8=\n", count: 120) + "the end"
+        let left = SecretRedaction.redact(text)
+        XCTAssertTrue(left.hasPrefix("[redacted]") && left.hasSuffix("the end"), String(left.suffix(40)))
+        XCTAssertLessThan(left.count, 300)
     }
 }
