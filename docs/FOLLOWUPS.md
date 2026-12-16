@@ -5,6 +5,26 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Voice fixes before the tower (2026-12-16)
+
+On `fix/voice-before-tower`: a spoken prompt is typed into a busy agent at once, voice says when a
+spoken prompt was never delivered, and "read it" reads the open plan, else an open question or
+permission request, else the last reply. Left:
+
+- **A reply to a mid-turn prompt may be read at the wrong moment, or not conditioned.** claude queues
+  a prompt typed mid-turn, and the running turn's `Stop` may delete the voice marker. The control
+  tower (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md) is the fix; until then
+  this stays.
+- **A drop is missed if the phone was away long enough to need a full resync.** The phone learns of
+  `promptExpired` from the event feed; after a resync that missed it, "never got your message" is
+  not said.
+- **A long plan is read about 40 words at a time with "read more"** until the tower's summaries
+  ship. "Read more" stops being offered once the plan is answered or replaced.
+- **A send that timed out or lost its link keeps its record for 30 minutes.** If the Mac never
+  reports on it, nothing is said; the record is then dropped.
+- **Nothing has been tried on a real phone.** Docs/MOBILE.md item 107 lists what to try, and the
+  Mac and the phone both need the new build first.
+
 ## Phone scrolling: history paging and plans (2026-12-15)
 
 - **Installed on Mobile3 on 2026-12-16 but not tried there yet:** docs/MOBILE.md item 18, and scrolling a plan that takes comments. Both were

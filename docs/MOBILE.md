@@ -865,6 +865,15 @@ page.
     jumps or re-measures when its paths resolve, or the list stuttering while a long conversation
     first loads (every distinct path is one zero-byte `file.read`, at most four at a time:
     `FilePathIndex`).
+107. **Voice: speak to a busy agent, and read an open plan or question.** Needs voice mode on and
+    a Mac running the build with these fixes. With an agent mid-run, speak a prompt: it appears in
+    the session at once, not after the run. Open a plan and say "read it": the plan is read about
+    40 words at a time, with the offer of the rest, and "read more" continues it. With a question
+    open, "read it" reads the question and its options, and "read more" reads it again. Then
+    speak a prompt, turn the Mac's network off before the Mac types it, and wait for the Mac to
+    drop it: voice says "<session> never got your message: ..." (at the next turn on if voice
+    was off). Wrong: a prompt held until the run ends, "Nothing to read." with a plan up, or a
+    lost prompt that is never mentioned.
 
 ## A second checklist: the iOS plumbing
 

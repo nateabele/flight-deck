@@ -2367,6 +2367,22 @@ shape in the other direction: an open question replicates as `OpenPrompt`, the p
 a card with one button per option, and `FleetCommand.answerPrompt` sends the choice.
 `PhonePromptLoopbackTests` and `AnswerLoopbackTests` are the end-to-end proofs.
 
+**A prompt spoken to a busy agent is typed at once, and a lost one is announced.** Voice prompts
+take the same queue as typed ones; `SessionStore.flushPromptQueue` no longer holds a voice prompt
+until the tab is idle (it lost them at `phonePromptWindow` behind a long turn). claude queues the
+text, and the running turn's `Stop` may delete the voice marker, so a reply can go unconditioned or
+be read at the wrong moment until the control tower ships
+(docs/superpowers/specs/2026-12-16-voice-control-tower-design.md). The phone keeps what it said
+for each spoken prompt (`VoiceSession.spokenPrompts`) until the Mac types it, refuses it, or
+sends `promptExpired`, and says "<session> never got your message" for an expiry. A send that
+failed with a disconnect or timeout keeps its record, because the Mac may still drop the prompt
+later; one the Mac refused (`err`) does not. A record older than 30 minutes is dropped.
+**"Read it"** (`VoiceCommander.read`) reads, in this order, the plan under review (`SpokenText.planChunks`: headings,
+list items, tables and fenced code turned into sentences, about 40 words a chunk), else the open
+question or permission request, else the last reply. "Read more" continues the chunks of what is
+still open. A fetch that lands after the plan closed or was replaced reads whatever is open now,
+at most twice in a row.
+
 **A message that disappears is reported, and the report can start an agent.** The outbox knows
 when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into
 reports, one per entry per stage. `noAck`: still `.sending` after 30 s, or the link died with
