@@ -217,6 +217,36 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         await fulfillment(of: [replied], timeout: 5)
     }
 
+    /// A measurement, with `PEER_LOSS_LONG=1`: what 100 ordinary sends through the app cost its main thread.
+    func testMeasureTheMainThreadDuringOrdinarySends() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["PEER_LOSS_LONG"] == "1" || env["TEST_RUNNER_PEER_LOSS_LONG"] == "1" else { throw XCTSkip("set PEER_LOSS_LONG=1") }
+        func mainThreadSeconds() -> Double {
+            var info = thread_basic_info(), size = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+            let port = pthread_mach_thread_np(pthread_self())
+            _ = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(size)) { thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &size) }
+            }
+            return Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
+        }
+        let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
+        var gaps: [TimeInterval] = [], last = Date()
+        let pulse = Task { @MainActor in
+            while !Task.isCancelled { gaps.append(Date().timeIntervalSince(last)); last = Date(); try? await Task.sleep(for: .milliseconds(2)) }
+        }
+        let before = mainThreadSeconds()
+        var times: [TimeInterval] = []
+        for index in 0..<100 {
+            let started = Date()
+            let answer = try await peers.request(.init(operation: "send", target: address, message: "ordinary \(index)"), caller: .session(first.id))
+            times.append(Date().timeIntervalSince(started))
+            XCTAssertTrue(answer.contains("\"confirmed\":true"), answer)
+        }
+        let spent = mainThreadSeconds() - before
+        pulse.cancel(); gaps.sort(); times.sort()
+        print("PEER MAIN THREAD: 100 sends, one p50 \(times[50]) s p95 \(times[95]) s; main-thread CPU \(spent) s in all; gap p95 \(gaps[gaps.count * 95 / 100]) s, longest \(gaps.last ?? 0) s")
+    }
+
     /// What `flightdeck peer ask` is answered when the other tab's helper takes nothing.
     func testAnUnconfirmedQuestionReachesTheCallerAsUnknown() async throws {
         let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
