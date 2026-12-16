@@ -572,21 +572,28 @@ final class VoiceSession {
             return
         }
         fleet.fetchOpenPrompt(for: session.id) { [weak self] prompt in
-            // Connected as well: a fetch that answers after "Lost the Mac." describes a fleet
-            // the phone can no longer see, and must not be the line after that one (§7).
-            guard let self, isOn, fleet.isConnected,
-                  fleet.voiceSessions.first(where: { $0.id == session.id })?.activity == "waiting"
-            else { return }
-            let line: String? = switch prompt {
-            case .permission(_, let tool, let summary)?:
-                VoiceLines.permission(session.title, tool: tool, summary: summary)
-            case .question(_, let questions)?:
-                questions.first.map { VoiceLines.question($0, offerOther: session.acceptsTypedAnswers) }
-            case .signIn?, nil:
-                nil
-            }
-            if let line { queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true) }
+            self?.speakFetched(prompt, for: session)
         }
+    }
+
+    /// Speaks a prompt `fetchOpenPrompt` already answered, so a caller that fetched it for its
+    /// own reasons ("read it") does not fetch a second time. The checks are the ones a read-out
+    /// needs when the answer lands late.
+    func speakFetched(_ prompt: OpenPrompt?, for session: WireSession) {
+        // Connected as well: a fetch that answers after "Lost the Mac." describes a fleet
+        // the phone can no longer see, and must not be the line after that one (§7).
+        guard isOn, fleet.isConnected,
+              fleet.voiceSessions.first(where: { $0.id == session.id })?.activity == "waiting"
+        else { return }
+        let line: String? = switch prompt {
+        case .permission(_, let tool, let summary)?:
+            VoiceLines.permission(session.title, tool: tool, summary: summary)
+        case .question(_, let questions)?:
+            questions.first.map { VoiceLines.question($0, offerOther: session.acceptsTypedAnswers) }
+        case .signIn?, nil:
+            nil
+        }
+        if let line { queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true) }
     }
 
     /// A voice reply with nothing to say aloud: all code, or the fetch failed.

@@ -64,8 +64,35 @@ final class VoiceCommanderTests: XCTestCase {
         fleet.prompts[id] = prompt
     }
 
-    private func gate(_ call: String = "toolu_plan") -> WirePlanGate {
-        WirePlanGate(callID: call, tier: "verdict", plan: "# Seed the cache\n\nSteps.", startedAt: "", annotationCount: 0)
+    private func gate(_ call: String = "toolu_plan", plan: String? = "# Seed the cache\n\nSteps.") -> WirePlanGate {
+        WirePlanGate(callID: call, tier: "verdict", plan: plan, startedAt: "", annotationCount: 0)
+    }
+
+    private let userTurn = TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "go"))
+
+    private func reply(_ text: String, _ id: String = "2#0") -> TimelineItem {
+        TimelineItem(id: id, kind: .assistantText, status: .complete, body: .init(text: text))
+    }
+
+    /// The `ExitPlanMode` call a verdict-tier gate names, holding the plan in its input.
+    private func exitPlanMode(_ callID: String, plan: String, id: String = "3#0") -> TimelineItem {
+        let escaped = plan
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+        return TimelineItem(
+            id: id, kind: .toolCall, status: .complete,
+            body: .init(text: "{\"plan\": \"\(escaped)\"}", tool: "ExitPlanMode", callID: callID)
+        )
+    }
+
+    /// Thirty one-line items: several chunks of about forty words.
+    private var longPlan: String {
+        "# Big plan\n\n" + (1...30).map { "- Item number \($0) is here" }.joined(separator: "\n")
+    }
+
+    private func openPlan(_ gate: WirePlanGate) {
+        set(seed) { $0.activity = "waiting"; $0.planGate = gate }
     }
 
     /// Every line spoken so far, letting each finish so the queue moves on.
@@ -587,6 +614,140 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertEqual(spoken.last, "Done. Tests pass. Pushed.")
         say("more")
         XCTAssertEqual(spoken.last, VoiceLines.endOfReply)
+    }
+
+    // MARK: "Read it" reads what is open
+
+    /// Before the fix the agent's silence since the prompt made this "Nothing to read.", with a
+    /// plan open on screen.
+    func testReadItReadsAnOpenPlanWhenTheAgentHasSaidNothing() {
+        openPlan(gate())
+        fleet.items[seed] = [userTurn]
+        say("read it")
+        XCTAssertEqual(spoken.last, "Seed the cache. Steps.")
+    }
+
+    func testReadItPrefersTheOpenPlanOverAnOlderReply() {
+        openPlan(gate())
+        fleet.items[seed] = [userTurn, reply("An older reply about something else.")]
+        say("read it")
+        XCTAssertEqual(spoken.last, "Seed the cache. Steps.")
+    }
+
+    func testReadItFindsAPlanHeldOnlyInTheTranscript() {
+        openPlan(gate("toolu_plan", plan: nil))
+        fleet.items[seed] = [
+            userTurn,
+            exitPlanMode("toolu_other", plan: "# Some other plan"),
+            exitPlanMode("toolu_plan", plan: "# From the transcript\n\nDo it."),
+        ]
+        say("read it")
+        XCTAssertEqual(spoken.last, "From the transcript. Do it.")
+    }
+
+    func testReadMoreContinuesThePlanThenEnds() {
+        openPlan(gate(plan: longPlan))
+        let chunks = SpokenText.planChunks(longPlan)
+        XCTAssertGreaterThan(chunks.count, 2)
+        say("read it")
+        XCTAssertEqual(spoken.last, chunks[0] + " " + VoiceLines.readMoreOffer)
+        for chunk in chunks.dropFirst() {
+            say("read more")
+            XCTAssertEqual(spoken.last, chunk)
+        }
+        say("read more")
+        XCTAssertEqual(spoken.last, VoiceLines.endOfReply)
+    }
+
+    func testReadMoreDoesNotContinueAPlanThatClosedOrChanged() {
+        openPlan(gate(plan: longPlan))
+        say("read it")
+        // A different plan is up now: "read more" is a fresh "read it" for that one.
+        set(seed) { $0.planGate = self.gate("toolu_plan2", plan: "# Second plan\n\nShort.") }
+        say("read more")
+        XCTAssertEqual(spoken.last, "Second plan. Short.")
+
+        // The plan was answered: nothing of it is continued, the reply is read instead.
+        openPlan(gate(plan: longPlan))
+        say("read it")
+        set(seed) { $0.planGate = nil; $0.activity = "idle" }
+        fleet.items[seed] = [userTurn, reply("All done here.")]
+        say("read more")
+        XCTAssertEqual(spoken.last, "All done here.")
+    }
+
+    /// The other direction: a reply cut to its brief is not continued once a plan is open.
+    func testReadMoreDoesNotContinueAReplyOnceAPlanIsOpen() {
+        let long = (1...12).map { "Sentence number \($0) has a few words in it." }.joined(separator: " ")
+        fleet.items[seed] = [userTurn, reply(long)]
+        say("read it")
+        openPlan(gate())
+        say("read more")
+        XCTAssertEqual(spoken.last, "Seed the cache. Steps.")
+    }
+
+    func testReadItReadsAnOpenQuestion() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        fleet.items[seed] = [userTurn, reply("An older reply.")]
+        say("read it")
+        XCTAssertEqual(spoken.last, VoiceLines.question(rustOrGo, offerOther: false))
+    }
+
+    func testReadItReadsAnOpenPermissionRequest() {
+        waiting(on: .permission(callID: "toolu_a", tool: "Bash", summary: "make"))
+        say("read it")
+        XCTAssertEqual(spoken.last, VoiceLines.permission("Seed", tool: "Bash", summary: "make"))
+    }
+
+    func testReadItFallsBackToTheReplyWhenNoDialogIsFound() {
+        set(seed) { $0.activity = "waiting" }
+        fleet.items[seed] = [userTurn, reply("Done. Tests pass. Pushed.")]
+        say("read it")
+        XCTAssertEqual(spoken.last, "Done. Tests pass. Pushed.")
+    }
+
+    func testReadItSaysItCouldNotGetTheTextWhenTheFetchFails() {
+        fleet.itemsFailure = .disconnected
+        openPlan(gate("toolu_plan", plan: nil))
+        say("read it")
+        XCTAssertEqual(spoken.last, VoiceLines.couldNotRead)
+
+        set(seed) { $0.planGate = nil; $0.activity = "idle" }
+        say("read it")
+        XCTAssertEqual(Array(spoken.suffix(2)), [VoiceLines.couldNotRead, VoiceLines.couldNotRead])
+    }
+
+    /// The fetch worked and the gate's call is not in the page: the text is unknown, not absent.
+    func testReadItSaysItCouldNotGetTheTextWhenAPlanIsNowhere() {
+        openPlan(gate("toolu_plan", plan: nil))
+        fleet.items[seed] = [userTurn]
+        say("read it")
+        XCTAssertEqual(spoken.last, VoiceLines.couldNotRead)
+    }
+
+    /// The fetch answers after the gate was approved elsewhere: the plan's text is stale news.
+    func testReadItSaysNothingStaleWhenThePlanClosesDuringTheFetch() {
+        openPlan(gate("toolu_plan", plan: nil))
+        fleet.items[seed] = [userTurn, exitPlanMode("toolu_plan", plan: "# Old plan")]
+        fleet.holdsItemFetches = true
+        say("read it")
+        set(seed) { $0.planGate = nil; $0.activity = "busy" }
+        fleet.holdsItemFetches = false
+        fleet.releaseItemFetches()
+        XCTAssertFalse(spoken.contains { $0.contains("Old plan") }, "spoke \(spoken)")
+    }
+
+    func testApproveStillWorksAfterReadingPartOfAPlan() {
+        openPlan(gate(plan: longPlan))
+        say("read it")
+        say("approve")
+        XCTAssertEqual(spoken.last, "Approve the plan for Seed. Say confirm.")
+        say("confirm")
+        guard case .resolvePlan(_, _, let call, let approve, _, _)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(call, "toolu_plan")
+        XCTAssertTrue(approve)
     }
 
     // MARK: A spoken prompt the Mac never typed

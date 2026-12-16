@@ -30,6 +30,8 @@ public enum VoiceLines {
     public static let readMoreOffer = "Say read more for the rest."
     /// "Read it" on a session whose agent has said nothing since the last prompt.
     public static let nothingToRead = "Nothing to read."
+    /// "Read it" when the text could not be fetched: not the same as there being nothing to read.
+    public static let couldNotRead = "I couldn't get the text. Try again, or use the screen."
     /// "Read more" after the last chunk.
     public static let endOfReply = "That's the end."
 

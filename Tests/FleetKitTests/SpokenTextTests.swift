@@ -188,4 +188,57 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertEqual(SpokenText.planTitle("no heading here"), "a plan")
         XCTAssertEqual(SpokenText.planTitle(nil), "a plan")
     }
+
+    // MARK: planChunks
+
+    func testPlanChunksReadHeadingsTablesAndCodeAsSentences() {
+        let plan = """
+        # Seed the cache
+
+        ## Steps
+        - Add a key
+        - Warm it
+
+        | Topic | Choice |
+        |---|---|
+        | Store | Redis |
+
+        ```swift
+        let x = 1
+        ```
+        """
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "Seed the cache. Steps. Add a key. Warm it. Topic: Store. Choice: Redis. There's a code example on screen.")
+    }
+
+    /// A `#` or `|` line inside a fence is code. An unterminated fence runs to the end.
+    func testPlanChunksTreatFencedHashAndPipeLinesAsCode() {
+        let plan = "Before.\n\n```sh\n# not a heading\n| not | a row |\n```\nAfter.\n\n```\n# cut off"
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "Before. There's a code example on screen. After. There's a code example on screen.")
+    }
+
+    /// A wrapped paragraph is one sentence, and so is a list item wrapped over lines.
+    func testPlanChunksJoinWrappedLines() {
+        let plan = "First half of a\nsentence that wraps\n\n1. A numbered item\n   that wraps too\n2. Next"
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "First half of a sentence that wraps. A numbered item that wraps too. Next.")
+    }
+
+    func testPlanChunksKeepAnExistingEndMarkAndSwapATrailingColon() {
+        XCTAssertEqual(SpokenText.planChunks("## Why?\nSteps:\n- one").joined(separator: " "), "Why? Steps. one.")
+    }
+
+    func testPlanChunksSplitALongPlanIntoChunks() {
+        let plan = (1...30).map { "- Item number \($0) is here" }.joined(separator: "\n")
+        let chunks = SpokenText.planChunks(plan)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertTrue(chunks.allSatisfy { SpokenText.wordCount($0) <= 40 })
+        XCTAssertTrue(chunks[0].hasPrefix("Item number 1 is here."))
+    }
+
+    func testPlanChunksOfNothingAreEmpty() {
+        XCTAssertEqual(SpokenText.planChunks(""), [])
+        XCTAssertEqual(SpokenText.planChunks("\n---\n\n"), [])
+    }
 }

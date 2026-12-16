@@ -117,6 +117,111 @@ public enum SpokenText {
         return out
     }
 
+    // MARK: Plans
+
+    /// The sentence a fenced code block is spoken as. `clean` drops fences whole, which suits a
+    /// reply but would have a plan's code vanish silently; a listener should know it is there.
+    static let codeExampleLine = "There's a code example on screen."
+
+    /// A whole plan in reading order, in the sizes `chunks` uses. `clean` flattens a document to
+    /// one line, which would run a heading into the sentence after it with no pause and read a
+    /// table as a stream of cells, so the structure is turned into sentences first:
+    /// a heading, list item or paragraph is one sentence; a table row is "Header: cell." per
+    /// cell; a fence is `codeExampleLine`. Inside a fence a `#` or `|` line is code, not a
+    /// heading or row, and an unterminated fence runs to the end (as in `clean`).
+    public static func planChunks(_ markdown: String) -> [String] {
+        var pieces: [String] = []
+        // The paragraph or list item being built. Plain lines after it continue it: markdown
+        // wraps a paragraph or item over several lines, and each line is not a sentence.
+        var block: [String] = []
+        var table: [String] = []
+        var inFence = false
+
+        func add(_ raw: String) {
+            let text = clean(raw)
+            guard !text.isEmpty else { return }
+            pieces.append(endSentence(text))
+        }
+        func flushBlock() {
+            if !block.isEmpty { add(block.joined(separator: " ")) }
+            block = []
+        }
+        func flushTable() {
+            defer { table = [] }
+            guard !table.isEmpty else { return }
+            let rows = table.map(tableCells)
+            let hasHeader = rows.count > 1 && isTableSeparator(table[1])
+            let header = hasHeader ? rows[0] : []
+            for (n, row) in rows.enumerated() where !(hasHeader && n < 2) && !isTableSeparator(table[n]) {
+                for (i, cell) in row.enumerated() where !clean(cell).isEmpty {
+                    let label = i < header.count ? clean(header[i]) : ""
+                    add(label.isEmpty ? cell : "\(label): \(clean(cell))")
+                }
+            }
+        }
+
+        for line in markdown.components(separatedBy: .newlines) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") || t.hasPrefix("~~~") {
+                if inFence { inFence = false; continue }
+                inFence = true
+                flushBlock(); flushTable()
+                if pieces.last != codeExampleLine { pieces.append(codeExampleLine) }
+                continue
+            }
+            if inFence { continue }
+            if t.isEmpty { flushBlock(); flushTable(); continue }
+            if t.hasPrefix("|") {
+                flushBlock()
+                table.append(t)
+                continue
+            }
+            flushTable()
+            if match(t, "^([-*_][ \\t]*){3,}$") != nil {
+                flushBlock()
+            } else if let heading = match(t, "^#{1,6}[ \\t]+(.*?)(?:[ \\t]+#+)?$") {
+                flushBlock(); add(heading)
+            } else if let item = match(t, "^(?:[-*+]|\\d+[.)])[ \\t]+(.*)$") {
+                flushBlock(); block = [item]
+            } else {
+                block.append(match(t, "^>[ \\t]?(.*)$") ?? t)
+            }
+        }
+        flushBlock(); flushTable()
+        return chunks(pieces.joined(separator: " "))
+    }
+
+    /// Ends `text` with a full stop unless it already ends a sentence. A trailing colon or
+    /// comma ("Steps:") becomes the stop rather than getting one after it.
+    private static func endSentence(_ text: String) -> String {
+        guard let last = text.last else { return text }
+        if ".!?".contains(last) { return text }
+        if ":;,".contains(last) { return String(text.dropLast()) + "." }
+        return text + "."
+    }
+
+    private static func tableCells(_ row: String) -> [String] {
+        var cells = row.split(separator: "|", omittingEmptySubsequences: false).map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        if cells.first == "" { cells.removeFirst() }
+        if cells.last == "" { cells.removeLast() }
+        return cells
+    }
+
+    private static func isTableSeparator(_ row: String) -> Bool {
+        row.contains("-") && row.allSatisfy { "|:- \t".contains($0) }
+    }
+
+    /// The first capture group of `pattern` in `text`, else nil.
+    private static func match(_ text: String, _ pattern: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let m = re.firstMatch(in: text, range: range) else { return nil }
+        guard m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: text) else { return "" }
+        return String(text[r])
+    }
+
     // MARK: Small helpers
 
     /// A tab title cut to its first four words, so an announcement names a session briefly.
