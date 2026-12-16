@@ -135,6 +135,14 @@ enum GuideLaunch {
             + "follow it: \(files.joined(separator: " or "))."
     }
 
+    /// `skillFiles` with the folder named once, for grok, whose launch line the tty cuts at 1023 bytes
+    /// (`GrokAdapter.typed`). With a path for every skill, a third skill took a long folder past it.
+    static func skillFolder(guidePack: URL) -> String {
+        let names = CodexBundledSkill.guideSet.map { "`\($0.name)`" }.joined(separator: ", ")
+        return "If one of the skills \(names) is not in your skill list, read its file and follow it: "
+            + "`\(GuidePluginLocation.skillFile("NAME", in: guidePack).path)`, where NAME is the skill."
+    }
+
     /// `orientationText`, and `skillFiles` after it for everyone but a worker.
     static func orientation(guidePack: URL?, worker: Bool) -> String? {
         guard let guidePack, let text = orientationText(guidePack: guidePack, worker: worker) else { return nil }

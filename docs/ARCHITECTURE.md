@@ -742,7 +742,7 @@ decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no projec
 |---|---|
 | `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
 | `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
-| `brief request-confirm` | raises the confirm card (below), for an agent with no plan approval |
+| `brief request-confirm` | raises the confirm card (below) |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
 | `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
@@ -759,10 +759,11 @@ open: a gate acts only on `confirmed`. A decision is `## <ISO time> — <what>` 
 and `To change` lines; newlines in a field fold to spaces, so no field can forge a heading, and a log
 that cannot be read makes the append throw rather than be overwritten.
 
-**The brief confirm card.** claude confirms through its own plan approval, and `guide-start` then runs
+**The brief confirm card.** `new-project` and `guide-start` ask every agent for the approval the same way,
+with `fd-guide brief request-confirm`, in the background so that the person can still talk. Only when that exits
+69, which says no app was there to ask, does claude go to its own plan mode. The skill then runs
 `fd-guide brief confirm --via plan-approval`, the only `--via` the command line takes: `card` is the app's to
-write, or an agent could confirm its own brief and say the person had. An agent with no plan approval runs
-`fd-guide brief request-confirm`, which runs `flightdeck guide confirm-brief --project P --wait`. It finds
+write, or an agent could confirm its own brief and say the person had. `request-confirm` runs `flightdeck guide confirm-brief --project P --wait`. It finds
 that CLI through `FLIGHTDECK_CLI`, then beside its own executable, then on `PATH` (`FlightDeckCLI.locate`),
 because the commands of a shared codex or OpenCode server have no such variable.
 
@@ -840,8 +841,9 @@ stuck. The mark is set at birth: a worker a person takes over stays one, and a w
 resumed from search opens as a person's tab.
 
 **The guide pack** (`Resources/GuidePlugin/`) is shaped like a claude plugin named `fd`:
-`skills/guide-start` (the intake conversation, the brief, and amendments) and `skills/guide-explain`
-(read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
+`skills/new-project` (the conversation from "What would you like to make?" to an approved brief, which it writes
+as a draft after each answer, with keys for the stage), `skills/guide-start` (amendments, and a folder for each
+later product) and `skills/guide-explain` (read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
 `guided-worker.md` (a swarm worker's: decide, log, `BLOCKED:`, interview nobody),
 `hooks/hooks.json`, `hooks.manifest.json` and `bin/fd-guide-hook`. Every skill's first step is
 `fd-guide brief status`, and it stops unless that says the project is guided, because grok, agy and codex
@@ -854,7 +856,8 @@ signature. An app update refreshes the copy at startup (`refreshAtStartup`), and
 running from before reloads its plugins when it is next activated (`PluginReload`).
 
 How each agent receives the pack. After the orientation, every agent but claude, and no worker, is also told
-where each skill's file is, for a home whose copy the person deleted (`GuideLaunch.skillFiles`). Tabs of grok and agy are their own processes and see the tab's
+where each skill's file is, for a home whose copy the person deleted (`GuideLaunch.skillFiles`; for grok
+`skillFolder`, which names the folder once because the tty cuts its launch line at 1023 bytes). Tabs of grok and agy are their own processes and see the tab's
 variables. Codex and OpenCode run a session's commands in a shared server, so they are sent theirs:
 
 | Agent | Skills | Orientation | Variables |
@@ -869,7 +872,7 @@ Codex: the skills are copied once per account per run, not with `launchSet`, so 
 runs a guided tab never lists them; a restore installs once per account and names every guided folder in
 one `skills/list`. The variables were probed on codex-cli 0.177.4 with `thread/shellCommand`: the table
 merges with the user's own `set`, ours winning on a name, but a user's `include_only` that does not list
-them drops them. `PATH` is not sent, so the orientation and `guide-start` say to run
+them drops them. `PATH` is not sent, so the orientation and each skill say to run
 `"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found. A thread older than its project's guided switch
 gets no orientation, the rule the normal orientation has. Whether an account's home holds the skills, for
 `FD_GUIDED=0` above, is looked up off the main actor at a tab's create, move or restore, and only a yes is

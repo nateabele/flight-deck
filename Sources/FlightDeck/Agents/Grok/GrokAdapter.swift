@@ -120,7 +120,7 @@ struct GrokAdapter: AgentAdapter {
     /// tab, because this adapter is the account's and starts both kinds.
     var guideFile: (Session) -> URL? = { _ in nil }
 
-    /// Where that tab reads the guide skills if grok does not list them (`GuideLaunch.skillFiles`).
+    /// Where that tab reads the guide skills if grok does not list them (`GuideLaunch.skillFolder`).
     /// Its paths differ from Mac to Mac, so it is in no file and has to be typed.
     var guideNote: (Session) -> String? = { _ in nil }
 
