@@ -131,6 +131,24 @@ final class GuideLaunchTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link), "/Fake.app/Contents/MacOS/fd-guide")
     }
 
+    /// By the person's answer, not the project: someone who does not code sees the classic renderer and
+    /// no question about it in every claude tab, and someone who codes keeps what claude gives them.
+    func testOnlyAPersonWhoDoesNotCodeIsHeldToTheClassicRenderer() throws {
+        let key = "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"
+        let store = makeStore()
+        let id = store.newSession(in: temp).id
+        XCTAssertNil(try environment(store, id)[key])
+        store.preferences?.setProjectSettings(temp.path, ProjectSettings(guided: true))
+        XCTAssertNil(try environment(store, id)[key], "a coder with one guided project")
+        for mode in [GuideMode.guided, .guidedExplain] {
+            store.preferences?.guideMode = mode
+            store.preferences?.preferences.shell.environment[key] = "0"
+            XCTAssertEqual(try environment(store, id)[key], "1", "\(mode)")
+        }
+        store.preferences?.setProjectSettings(temp.path, ProjectSettings(guided: false))
+        XCTAssertEqual(try environment(store, id)[key], "1", "guided mode off here; still not a coder")
+    }
+
     // MARK: The worker mark
 
     /// A restored tab is relaunched before the swarm records are loaded, so the mark has to come

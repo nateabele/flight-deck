@@ -3983,6 +3983,10 @@ final class SessionStore: ObservableObject {
         // gates of a guided tab. Adds nothing to a tab whose project is not guided.
         let guided = preferences?.isGuided(project: session.workingDirectory) ?? false
         for (key, value) in guideEnvironment(for: session) { environment[key] = value }
+        if session.agent == .claude {
+            let renderer = GuideLaunch.claudeRenderer(for: preferences?.guideMode ?? .developer)
+            for (key, value) in renderer { environment[key] = value }
+        }
         // After the Shell pane, so the shim directory goes in front of whatever `PATH` the
         // user configured there rather than being replaced by it. This also (re)builds the
         // tab's shim directory, the one side effect this function has: every surface a tab

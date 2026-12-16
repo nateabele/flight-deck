@@ -684,6 +684,11 @@ answer (about a second; at once under Reduce Motion). The picture is hidden from
 key carries its meaning in words. No answer is preselected, so Return does nothing until an arrow key
 has picked one.
 
+*The renderer.* In every claude tab of a person who answered No or A little, `GuideLaunch.claudeRenderer`
+sets `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`: claude's classic renderer, and no startup question about the
+fullscreen one. It follows the person's answer (`guideMode`), not the project, so a coder with one guided
+project keeps claude's own choice. It also means `/tui fullscreen` has no effect for that person.
+
 *The first run.* The sheet is offered when the app starts with no `sessions.json` and nothing answered
 (`FirstRun.shouldPresent`), so an upgrading user is never asked. A mode chosen in Settings is an answer.
 Once on screen the question is noted as pending, and a launch after a crash asks it again, since by then
