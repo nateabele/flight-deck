@@ -737,6 +737,78 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertFalse(spoken.contains { $0.contains("Old plan") }, "spoke \(spoken)")
     }
 
+    /// The plan was replaced while its text was fetched: the new one is read, never the old.
+    func testReadItReadsTheReplacementWhenThePlanIsReplacedDuringTheFetch() {
+        openPlan(gate("toolu_plan", plan: nil))
+        fleet.items[seed] = [userTurn, exitPlanMode("toolu_plan", plan: "# Old plan")]
+        fleet.holdsItemFetches = true
+        say("read it")
+        set(seed) { $0.planGate = gate("toolu_new", plan: "# New plan\n\nShip it.") }
+        fleet.holdsItemFetches = false
+        fleet.releaseItemFetches()
+        XCTAssertEqual(spoken.last, "New plan. Ship it.")
+        XCTAssertFalse(spoken.contains { $0.contains("Old plan") }, "spoke \(spoken)")
+    }
+
+    /// The plan closed while its text was fetched: "read it" falls to the last reply, not silence.
+    func testReadItReadsTheReplyWhenThePlanClosesDuringTheFetch() {
+        openPlan(gate("toolu_plan", plan: nil))
+        fleet.items[seed] = [userTurn, exitPlanMode("toolu_plan", plan: "# Old plan"), reply("Done. All pushed.", "4#0")]
+        fleet.holdsItemFetches = true
+        say("read it")
+        set(seed) { $0.planGate = nil; $0.activity = "busy" }
+        fleet.holdsItemFetches = false
+        fleet.releaseItemFetches()
+        XCTAssertEqual(spoken.last, "Done. All pushed.")
+        XCTAssertFalse(spoken.contains { $0.contains("Old plan") }, "spoke \(spoken)")
+    }
+
+    /// A gate that changes under every fetch ends in "could not read", not in a loop.
+    func testReadItGivesUpWhenThePlanKeepsChangingUnderEveryFetch() {
+        openPlan(gate("toolu_a", plan: nil))
+        fleet.items[seed] = [userTurn]
+        fleet.holdsItemFetches = true
+        say("read it")
+        for n in 0..<5 {
+            set(seed) { $0.planGate = gate("toolu_b\(n)", plan: nil) }
+            fleet.releaseItemFetches()
+        }
+        XCTAssertEqual(spoken.last, VoiceLines.couldNotRead)
+    }
+
+    /// "Read more" after a question was read reads the question again: nothing is left to continue.
+    func testReadMoreAfterReadingAQuestionReadsTheQuestionAgain() {
+        waiting(on: .question(callID: "q1", [rustOrGo]))
+        say("read it")
+        guard let first = spoken.last else { return XCTFail("nothing spoken") }
+        XCTAssertTrue(first.contains("Which language?"), first)
+        say("read more")
+        XCTAssertEqual(Array(spoken.suffix(2)), [first, first])
+    }
+
+    /// A dialog fetch started by "read it" lands after voice went off or the link dropped.
+    func testLateDialogFetchFromReadItSaysNothingOnceVoiceIsOff() {
+        waiting(on: .permission(callID: "c1", tool: "Bash", summary: "ls"))
+        fleet.holdsPromptFetches = true
+        say("read it")
+        let before = spoken.count
+        voice.turnOff()
+        fleet.holdsPromptFetches = false
+        fleet.releasePromptFetches()
+        XCTAssertEqual(spoken.count, before)
+    }
+
+    func testLateDialogFetchFromReadItSaysNothingOnceTheLinkIsDown() {
+        waiting(on: .permission(callID: "c1", tool: "Bash", summary: "ls"))
+        fleet.holdsPromptFetches = true
+        say("read it")
+        let before = spoken
+        fleet.isConnected = false
+        fleet.holdsPromptFetches = false
+        fleet.releasePromptFetches()
+        XCTAssertEqual(spoken, before)
+    }
+
     func testApproveStillWorksAfterReadingPartOfAPlan() {
         openPlan(gate(plan: longPlan))
         say("read it")
@@ -783,11 +855,42 @@ final class VoiceCommanderTests: XCTestCase {
     }
 
     func testRefusedSendIsNotAnnouncedWhenItExpires() {
-        fleet.reply = .failure(.disconnected)
+        fleet.reply = .failure(.server(code: "unknown_session"))
         guard let token = sendRunTheTests() else { return }
         let before = spoken
         fleet.onPromptExpired?(seed, token)
         XCTAssertEqual(spoken, before, "a refused send was already spoken as such")
+    }
+
+    /// A dropped link says nothing about what the Mac got: it may hold the prompt and drop it.
+    func testExpiryAfterADisconnectedSendIsStillAnnounced() {
+        fleet.reply = .failure(.disconnected)
+        guard let token = sendRunTheTests() else { return }
+        XCTAssertEqual(spoken.last, VoiceLines.notConnected)
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken.last, "Seed never got your message: run the tests.")
+    }
+
+    /// A record kept after a failed send still ends: 30 minutes on, it is dropped.
+    func testRecordOfAFailedSendIsDroppedAfterThirtyMinutes() {
+        fleet.reply = .failure(.disconnected)
+        guard let stale = sendRunTheTests() else { return }
+        clock.advance(31 * 60)
+        fleet.reply = .success(())
+        say("fix the build")
+        clock.advance(2)
+        let before = spoken
+        fleet.onPromptExpired?(seed, stale)
+        XCTAssertEqual(spoken, before, "a record 31 minutes old was dropped")
+    }
+
+    /// A session that left the fleet without a publish: the line has no title to name.
+    func testExpiryOfASessionMissingFromTheFleetIsNotAnnouncedWithoutAPublish() {
+        guard let token = sendRunTheTests() else { return }
+        fleet.voiceSessions = [session(auth, "Auth", "idle")]
+        let before = spoken
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken, before)
     }
 
     func testExpiryOfASessionThatLeftTheFleetIsNotAnnounced() {

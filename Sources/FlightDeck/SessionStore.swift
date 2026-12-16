@@ -9238,7 +9238,8 @@ final class SessionStore: ObservableObject {
         // Spoken prompts are typed mid-turn on purpose, as typed ones are. Holding them until
         // idle lost them at `phonePromptWindow` behind a long turn. The cost: claude queues the
         // text, and the running turn's `Stop` may delete the marker, so a reply can go
-        // unconditioned, or be read at the wrong moment, until the tower ships.
+        // unconditioned, or be read at the wrong moment, until the voice control tower ships
+        // (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md).
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {

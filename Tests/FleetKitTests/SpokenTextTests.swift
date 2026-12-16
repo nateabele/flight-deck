@@ -241,4 +241,29 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertEqual(SpokenText.planChunks(""), [])
         XCTAssertEqual(SpokenText.planChunks("\n---\n\n"), [])
     }
+
+    /// A one-line ```code``` is inline code, not a fence: it must not swallow the plan.
+    func testPlanChunksSingleLineTripleBacktickDoesNotSwallowThePlan() {
+        let spoken = SpokenText.planChunks("Before.\n\n```let x = 1```\n\nAfter that, ship it.\n- Last step").joined(separator: " ")
+        XCTAssertTrue(spoken.contains("After that, ship it."), spoken)
+        XCTAssertTrue(spoken.contains("Last step."), spoken)
+        XCTAssertFalse(spoken.contains(SpokenText.codeExampleLine), spoken)
+    }
+
+    /// A fence closes with its own marker: ``` inside ~~~ is code, and so is a shorter run.
+    func testPlanChunksFenceClosesOnlyWithItsOwnMarker() {
+        let tilde = "Before.\n\n~~~\n```\nstill code\n~~~\nAfter."
+        XCTAssertEqual(SpokenText.planChunks(tilde).joined(separator: " "),
+            "Before. There's a code example on screen. After.")
+        let long = "Before.\n\n````\n```\nstill code\n````\nAfter."
+        XCTAssertEqual(SpokenText.planChunks(long).joined(separator: " "),
+            "Before. There's a code example on screen. After.")
+    }
+
+    /// A sentence closed inside quotes or brackets is already ended: no extra full stop.
+    func testPlanChunksAddNoStopAfterAClosingQuoteOrBracket() {
+        let plan = "He said \"done.\"\n\nIs it ready?)\n\nAnd \"why?\"\n\nNo mark\n"
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "He said \"done.\" Is it ready?) And \"why?\" No mark.")
+    }
 }

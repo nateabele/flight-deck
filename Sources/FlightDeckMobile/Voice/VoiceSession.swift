@@ -109,10 +109,15 @@ final class VoiceSession {
 
     /// What was spoken to each prompt this phone sent and the Mac has not yet typed or dropped,
     /// by token. `turns` cannot serve: it forgets after 60 s and `promptExpired` comes at 900.
-    /// An entry goes when its prompt is typed, expired or refused, and when its session leaves
-    /// the fleet, so the record cannot outgrow what is genuinely in flight.
-    @ObservationIgnored private var spokenPrompts: [UUID: (session: UUID, text: String)] = [:]
+    /// An entry goes when its prompt is typed, expired or refused by the Mac, when its session
+    /// leaves the fleet, and `spokenPromptLife` after it was spoken (a send that timed out may
+    /// never hear from the Mac again), so the record cannot outgrow what is in flight.
+    @ObservationIgnored private var spokenPrompts: [UUID: (session: UUID, text: String, at: Date)] = [:]
+    /// Past the Mac's 900 s expiry, with room for a phone that was away.
+    private static let spokenPromptLife: TimeInterval = 30 * 60
     /// Never-delivered lines that came due while voice was off, said once at the next `turnOn`.
+    /// The line is resolved at expiry, so a session renamed or gone by the next `turnOn` is
+    /// still named as it was then.
     @ObservationIgnored private var missedWhileOff: [String] = []
 
     @ObservationIgnored private var announcer = Announcer()
@@ -405,10 +410,12 @@ final class VoiceSession {
 
     /// The commander recorded a prompt it is about to send. See `spokenPrompts`.
     func noteSpokenPrompt(token: UUID, session: UUID, text: String) {
-        spokenPrompts[token] = (session, text)
+        let now = scheduler.now()
+        spokenPrompts = spokenPrompts.filter { now.timeIntervalSince($0.value.at) < Self.spokenPromptLife }
+        spokenPrompts[token] = (session, text, now)
     }
 
-    /// The send was refused, so the Mac holds nothing that could expire.
+    /// The Mac itself refused the send, so it holds nothing that could expire.
     func forgetSpokenPrompt(token: UUID) { spokenPrompts[token] = nil }
 
     /// The Mac dropped a queued prompt unsent. Said only for one this phone spoke; a prompt typed

@@ -135,7 +135,9 @@ public enum SpokenText {
         // wraps a paragraph or item over several lines, and each line is not a sentence.
         var block: [String] = []
         var table: [String] = []
-        var inFence = false
+        /// The marker that opened the fence being skipped: only a line of its own character,
+        /// at least as long, closes it. A ``` line inside a ~~~ fence is code.
+        var fence: (char: Character, length: Int)?
 
         func add(_ raw: String) {
             let text = clean(raw)
@@ -162,14 +164,16 @@ public enum SpokenText {
 
         for line in markdown.components(separatedBy: .newlines) {
             let t = line.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("```") || t.hasPrefix("~~~") {
-                if inFence { inFence = false; continue }
-                inFence = true
+            if let open = fence {
+                if t.count >= open.length, t.allSatisfy({ $0 == open.char }) { fence = nil }
+                continue
+            }
+            if let marker = fenceMarker(t) {
+                fence = marker
                 flushBlock(); flushTable()
                 if pieces.last != codeExampleLine { pieces.append(codeExampleLine) }
                 continue
             }
-            if inFence { continue }
             if t.isEmpty { flushBlock(); flushTable(); continue }
             if t.hasPrefix("|") {
                 flushBlock()
@@ -191,11 +195,24 @@ public enum SpokenText {
         return chunks(pieces.joined(separator: " "))
     }
 
+    /// The fence a line opens, or nil. A run of three or more backticks or tildes; a backtick
+    /// fence whose own line holds another backtick is inline code (```code```), not a fence,
+    /// and would otherwise swallow the rest of the plan.
+    private static func fenceMarker(_ line: String) -> (char: Character, length: Int)? {
+        guard let char = line.first, char == "`" || char == "~" else { return nil }
+        let length = line.prefix { $0 == char }.count
+        guard length >= 3 else { return nil }
+        if char == "`", line.dropFirst(length).contains("`") { return nil }
+        return (char, length)
+    }
+
     /// Ends `text` with a full stop unless it already ends a sentence. A trailing colon or
     /// comma ("Steps:") becomes the stop rather than getting one after it.
     private static func endSentence(_ text: String) -> String {
         guard let last = text.last else { return text }
-        if ".!?".contains(last) { return text }
+        // A sentence closed inside quotes or brackets (`done."`, `ready?)`) is already ended.
+        let closers: Set<Character> = ["\"", "'", ")", "]", "\u{201D}", "\u{2019}"]
+        if let end = text.last(where: { !closers.contains($0) }), ".!?".contains(end) { return text }
         if ":;,".contains(last) { return String(text.dropLast()) + "." }
         return text + "."
     }
