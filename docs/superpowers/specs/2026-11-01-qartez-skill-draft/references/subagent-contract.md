@@ -23,7 +23,8 @@ Treat a session as delegated when any of the following apply:
 
 - Start with the index tools; do not lead with Glob/Grep on code.
 - On a denial, read the `permissionDecisionReason` and use the tool it names.
-- On a load-bearing-file denial, call `qartez_impact` for the file, then retry the edit.
+- On a load-bearing-file denial, run the `flightdeck index impact` command it names (or the
+  index's impact tool, if you have it), then retry the edit.
 - Mutators preview by default; repeat with `apply=true` after reading the diff.
 - Do not mark a task complete on a denial alone.
 
@@ -41,7 +42,8 @@ glob/ls/find -> qartez_map
 grep/rg on code -> qartez_grep or qartez_find
 read on source -> qartez_read or qartez_outline
 Absolute paths are fine. Check the `view:` line names your worktree.
-If a built-in tool is denied, use the tool the message names (load-bearing edit: qartez_impact first).
+If a built-in tool is denied, use the tool or command the message names
+(load-bearing edit: run `flightdeck index impact FILE` first; it works without the MCP server).
 If a result says `state: UNAVAILABLE`, fall back to rg and Read and say so.
 End with the QARTEZ_EXECUTION_REPORT footer.
 ```

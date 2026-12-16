@@ -12,11 +12,11 @@
 //!   directory is in an indexed project, whatever the pattern: the message routes the agent to the
 //!   index tools. Not indexed, nothing is said.
 //! - `Edit`, `Write`, `MultiEdit` (Gemini's `replace` and `write_file`) of a file whose PageRank
-//!   is at least `--pagerank-min` (env `QARTEZ_GUARD_PAGERANK_MIN`, default 0.05) or whose blast
-//!   radius is at least `--blast-min` (`QARTEZ_GUARD_BLAST_MIN`, default 10) are denied unless an
-//!   ack for the file is no older than `--ack-ttl-secs` (`QARTEZ_GUARD_ACK_TTL_SECS`, default 600).
+//!   is at least `--pagerank-min` (env `FLIGHTDECK_INDEX_GUARD_PAGERANK_MIN`, default 0.05) or whose blast
+//!   radius is at least `--blast-min` (`FLIGHTDECK_INDEX_GUARD_BLAST_MIN`, default 10) are denied unless an
+//!   ack for the file is no older than `--ack-ttl-secs` (`FLIGHTDECK_INDEX_GUARD_ACK_TTL_SECS`, default 600).
 //!   A file the index does not know (a new file, a README) is not guarded.
-//! - `QARTEZ_GUARD_DISABLE` set to anything but empty, `0` or `false` turns the whole hook off.
+//! - `FLIGHTDECK_INDEX_GUARD_DISABLE` set to anything but empty, `0` or `false` turns the whole hook off.
 //! - Input it cannot make sense of is allowed, silently.
 //!
 //! What differs, on purpose:
@@ -24,6 +24,9 @@
 //! - **The index being unavailable never blocks an agent.** The daemon not running, not answering,
 //!   or still building the view allows the call and says why on stderr. The old hook had nothing
 //!   comparable to fail: it read a file.
+//! - Its messages name the `flightdeck index` commands and `FLIGHTDECK_INDEX_GUARD_*` variables,
+//!   never qartez: an agent can run a command whether or not an MCP server is connected. The
+//!   `QARTEZ_GUARD_*` variables still work, behind the new names.
 //! - A file in any worktree is judged by that worktree's view and its acks (`<worktree>/.qartez/acks`),
 //!   found from the file's path through the daemon, not from the project directory the session
 //!   started in. `$CLAUDE_PROJECT_DIR` and `--project-root` only stand in for a missing `cwd`.
@@ -48,8 +51,8 @@ const DAEMON_TIMEOUT: Duration = Duration::from_millis(2500);
 /// How long the daemon may spend building a view that is not ready before the hook allows the call.
 const BUILD_WAIT_MS: u64 = 1500;
 
-const GLOB_ROUTE: &str = "STOP: qartez MCP is available. Use `qartez_map` for project structure or `qartez_find` to locate symbols. Use Glob ONLY for non-code file patterns (e.g., *.toml, *.json) — if so, use Bash find/ls instead.";
-const GREP_ROUTE: &str = "STOP: qartez MCP is available. Use `qartez_grep` for symbol search or `qartez_find` for definitions. Use Grep ONLY for non-symbol text search (e.g., TODO comments, string literals) — if so, use Bash grep instead.";
+const GLOB_ROUTE: &str = "STOP: this project has a code index. Run `flightdeck index map` in Bash for project structure or `flightdeck index find NAME` to locate symbols (or the index's map and find tools, if you have them). Use Glob ONLY for non-code file patterns (e.g., *.toml, *.json) — if so, use Bash find/ls instead.";
+const GREP_ROUTE: &str = "STOP: this project has a code index. Run `flightdeck index grep PREFIX` in Bash for symbol search or `flightdeck index find NAME` for definitions (or the index's grep and find tools, if you have them). Use Grep ONLY for non-symbol text search (e.g., TODO comments, string literals) — if so, use Bash rg instead.";
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -61,14 +64,16 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Flags win over the environment, which wins over the defaults, as the old hook's did.
+    /// Flags win over the environment, which wins over the defaults, as the old hook's did. Each
+    /// variable has a `FLIGHTDECK_INDEX_GUARD_` name, which wins; the old `QARTEZ_` names are still
+    /// read so a config written for qartez-guard keeps working, but no message names them.
     pub fn from(flags: &Map<String, Value>, env: &dyn Fn(&str) -> Option<String>) -> Settings {
         let flag = |k: &str| flags.get(k).and_then(|v| v.as_str().map(str::to_string));
         let number = |k: &str, vars: &[&str]| flag(k).or_else(|| vars.iter().find_map(|v| env(v)));
         Settings {
-            pagerank_min: number("pagerank_min", &["QARTEZ_GUARD_PAGERANK_MIN"]).and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_PAGERANK_MIN),
-            blast_min: number("blast_min", &["QARTEZ_GUARD_BLAST_MIN"]).and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_BLAST_MIN),
-            ack_ttl: number("ack_ttl_secs", &["QARTEZ_GUARD_ACK_TTL_SECS", "QARTEZ_ACK_TTL_SECS"]).and_then(|v| v.trim().parse().ok()).map(Duration::from_secs).unwrap_or(ack::DEFAULT_TTL),
+            pagerank_min: number("pagerank_min", &["FLIGHTDECK_INDEX_GUARD_PAGERANK_MIN", "QARTEZ_GUARD_PAGERANK_MIN"]).and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_PAGERANK_MIN),
+            blast_min: number("blast_min", &["FLIGHTDECK_INDEX_GUARD_BLAST_MIN", "QARTEZ_GUARD_BLAST_MIN"]).and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_BLAST_MIN),
+            ack_ttl: number("ack_ttl_secs", &["FLIGHTDECK_INDEX_GUARD_ACK_TTL_SECS", "QARTEZ_GUARD_ACK_TTL_SECS", "QARTEZ_ACK_TTL_SECS"]).and_then(|v| v.trim().parse().ok()).map(Duration::from_secs).unwrap_or(ack::DEFAULT_TTL),
             project_root: flag("project_root"),
         }
     }
@@ -84,7 +89,7 @@ pub struct Env {
 impl Env {
     pub fn current() -> Env {
         Env {
-            disable: std::env::var("QARTEZ_GUARD_DISABLE").ok(),
+            disable: ["FLIGHTDECK_INDEX_GUARD_DISABLE", "QARTEZ_GUARD_DISABLE"].iter().find_map(|v| std::env::var(v).ok()),
             project_dir: std::env::var("CLAUDE_PROJECT_DIR").ok().filter(|v| !v.is_empty()),
             process_cwd: std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         }
@@ -141,7 +146,7 @@ fn kind(tool: &str) -> Option<Kind> {
         "Edit" | "Write" | "MultiEdit" | "replace" | "write_file" => Some(Kind::Edit),
         t if t.eq_ignore_ascii_case("glob") => Some(Kind::Search { glob: true }),
         t if t.eq_ignore_ascii_case("grep") => Some(Kind::Search { glob: false }),
-        // The old hook gives Gemini's `grep_search` the Glob message (it routes to `qartez_map`);
+        // The old hook gives Gemini's `grep_search` the Glob message (it routes to `map`);
         // kept as it was, since agents were trained on it.
         t if t.eq_ignore_ascii_case("grep_search") => Some(Kind::Search { glob: true }),
         _ => None,
@@ -155,6 +160,12 @@ fn deny(reason: &str) -> Verdict {
 
 fn allow_with(note: impl Into<String>) -> Verdict {
     Verdict { stdout: String::new(), stderr: format!("fdindex guard: {}\n", note.into()) }
+}
+
+/// `s` as one shell word: as it is when plain, else single-quoted.
+fn shell_arg(s: &str) -> String {
+    let plain = !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "/._-+@,:".contains(c));
+    if plain { s.to_string() } else { format!("'{}'", s.replace('\'', r"'\''")) }
 }
 
 /// Decide one PreToolUse call. `input` is the hook's stdin.
@@ -212,9 +223,13 @@ pub fn decide(input: &str, settings: &Settings, env: &Env, now: SystemTime, inde
                 return Verdict::default();
             }
             let hot: Vec<String> = answer["hot"].as_array().into_iter().flatten().map(|h| format!("{} (pr={:.3})", h["name"].as_str().unwrap_or(""), h["pr"].as_f64().unwrap_or(0.0))).collect();
+            // The absolute path, so the command acks this view's file from whatever directory it is
+            // run in, and the CLI first, because the session may have no MCP server.
+            let path = PathBuf::from(worktree).join(rel).to_string_lossy().to_string();
             let mut reason = format!(
-                "STOP: `{rel}` is load-bearing ({}). Call `qartez_impact` with file_path=\"{rel}\" FIRST to review direct and transitive importers, then retry the edit. Opt out for this project: `QARTEZ_GUARD_DISABLE=1`.",
-                reasons.join(", ")
+                "STOP: `{rel}` is load-bearing ({}). Run `flightdeck index impact {arg}` in Bash (same as `fdindex impact {arg}`; or the index's impact tool with file_path=\"{path}\", if you have it) FIRST to review direct and transitive importers, then retry the edit. Opt out: `FLIGHTDECK_INDEX_GUARD_DISABLE=1`.",
+                reasons.join(", "),
+                arg = shell_arg(&path)
             );
             if !hot.is_empty() {
                 reason.push_str(&format!(" Hot symbols in this file: {}.", hot.join(", ")));
@@ -264,6 +279,12 @@ mod tests {
         let s = Settings::from(&flags, &env);
         assert_eq!((s.pagerank_min, s.blast_min, s.ack_ttl), (0.9, 3, Duration::from_secs(50)));
         assert_eq!(Settings::from(&Map::new(), &env).pagerank_min, 0.2);
+        let both = |k: &str| match k {
+            "FLIGHTDECK_INDEX_GUARD_PAGERANK_MIN" => Some("0.3".to_string()),
+            "QARTEZ_GUARD_PAGERANK_MIN" => Some("0.2".to_string()),
+            _ => None,
+        };
+        assert_eq!(Settings::from(&Map::new(), &both).pagerank_min, 0.3, "the new name wins over the old one");
     }
 
     #[test]
@@ -304,11 +325,14 @@ mod tests {
         let ready = json!({"state": "READY"});
         let glob = run(json!({"tool_name": "Glob", "cwd": "/work", "tool_input": {"pattern": "**/*.toml"}}), Ok(ready.clone()));
         assert_eq!(glob.stdout, format!("{}\n", json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": GLOB_ROUTE}})));
-        assert!(glob.stdout.starts_with(r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"STOP: qartez MCP is available."#));
+        assert!(glob.stdout.starts_with(r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"STOP: this project has a code index."#));
         let grep = run(json!({"tool_name": "Grep", "cwd": "/work", "tool_input": {"pattern": "x"}}), Ok(ready.clone()));
-        assert!(grep.stdout.contains("Use `qartez_grep` for symbol search"));
+        assert!(grep.stdout.contains("Run `flightdeck index grep PREFIX` in Bash for symbol search"));
+        for route in [&glob.stdout, &grep.stdout] {
+            assert!(!route.to_lowercase().contains("qartez"), "{route}");
+        }
         let gemini = run(json!({"tool_name": "grep_search", "cwd": "/work", "tool_input": {"pattern": "x"}}), Ok(ready));
-        assert!(gemini.stdout.contains("Use `qartez_map` for project structure"), "the old hook gives grep_search the Glob message");
+        assert!(gemini.stdout.contains("Run `flightdeck index map` in Bash for project structure"), "the old hook gives grep_search the Glob message");
         let none = run(json!({"tool_name": "Grep", "cwd": "/work", "tool_input": {"pattern": "x"}}), Ok(json!({"state": "NONE"})));
         assert_eq!(none, Verdict::default());
     }
@@ -319,18 +343,27 @@ mod tests {
     }
 
     #[test]
-    fn a_load_bearing_edit_is_denied_in_the_old_wording_with_both_reasons() {
+    fn a_load_bearing_edit_is_denied_with_both_reasons_and_the_command_that_acks_it() {
         let v = run(edit("/work/src/core.ts"), Ok(hub(0.4675, 20, "/nonexistent")));
         let reason: Value = serde_json::from_str(&v.stdout).unwrap();
         assert_eq!(
             reason["hookSpecificOutput"]["permissionDecisionReason"],
-            "STOP: `src/core.ts` is load-bearing (PageRank 0.4675 >= 0.0500, blast radius 20 >= 10). Call `qartez_impact` with file_path=\"src/core.ts\" FIRST to review direct and transitive importers, then retry the edit. Opt out for this project: `QARTEZ_GUARD_DISABLE=1`. Hot symbols in this file: core (pr=0.433), core2 (pr=0.071)."
+            "STOP: `src/core.ts` is load-bearing (PageRank 0.4675 >= 0.0500, blast radius 20 >= 10). Run `flightdeck index impact /nonexistent/src/core.ts` in Bash (same as `fdindex impact /nonexistent/src/core.ts`; or the index's impact tool with file_path=\"/nonexistent/src/core.ts\", if you have it) FIRST to review direct and transitive importers, then retry the edit. Opt out: `FLIGHTDECK_INDEX_GUARD_DISABLE=1`. Hot symbols in this file: core (pr=0.433), core2 (pr=0.071)."
         );
         let blast_only = run(edit("/work/src/core.ts"), Ok(hub(0.01, 10, "/nonexistent")));
         assert!(blast_only.stdout.contains("load-bearing (blast radius 10 >= 10)"), "{}", blast_only.stdout);
+        assert!(!v.stdout.to_lowercase().contains("qartez"), "{}", v.stdout);
         let rank_only = run(edit("/work/src/core.ts"), Ok(hub(0.05, 9, "/nonexistent")));
         assert!(rank_only.stdout.contains("load-bearing (PageRank 0.0500 >= 0.0500)"));
         assert_eq!(run(edit("/work/src/core.ts"), Ok(hub(0.049, 9, "/nonexistent"))), Verdict::default());
+    }
+
+    #[test]
+    fn the_command_in_a_denial_quotes_a_path_the_shell_would_split() {
+        let v = run(edit("/work/src/core.ts"), Ok(hub(0.4, 20, "/no such/it's")));
+        let out: Value = serde_json::from_str(&v.stdout).unwrap();
+        let reason = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains(r"`flightdeck index impact '/no such/it'\''s/src/core.ts'`"), "{reason}");
     }
 
     #[test]
