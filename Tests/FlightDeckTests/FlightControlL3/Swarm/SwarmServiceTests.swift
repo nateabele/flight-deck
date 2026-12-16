@@ -319,6 +319,47 @@ final class SwarmServiceTests: XCTestCase {
         XCTAssertEqual(s.newestRecord(project: SwarmFixtures.project)?.agents.first?.lastTask, "fx-1")
     }
 
+    private func report(_ tasks: [String]) -> [String: FlywheelProjection] {
+        let beads = tasks.map { FlywheelReadCommands.RawBead(id: $0, title: $0, status: "in_progress", assignee: nil) }
+        return [SwarmService.key(SwarmFixtures.project): FlywheelProjection.project(
+            FlywheelSnapshot(agents: [], beads: beads, reservations: nil, depEdges: nil, events: nil),
+            now: SwarmFixtures.at, stallThreshold: 600, previous: nil)]
+    }
+
+    /// Each report is handled in a task of its own, which waits for br: the older one can end last.
+    func testAnOlderReportThatEndsLastDoesNotReplaceTheNewerOne() async throws {
+        let rig = SwarmRig()
+        let swarms = ["t1", "t2"].map { task -> SwarmRecord in
+            var agent = rig.agent("Agent-\(task)", state: .working, task: task)
+            agent.turnSeen = true
+            return rig.record(cap: 1, filter: .intake(id: UUID(), tasks: [task]), agents: [agent])
+        }
+        rig.store.save(swarms)
+        let s = service(rig)
+        await s.resumeRestored()
+        await s.settle()
+
+        func until(_ condition: () -> Bool) async {
+            for _ in 0..<100_000 where !condition() { await Task.yield() }
+            XCTAssertTrue(condition())
+        }
+        var held: CheckedContinuation<Void, Never>?, calls = 0
+        rig.backend.onOpenNeeds = {
+            calls += 1
+            if calls == 1 { await withCheckedContinuation { held = $0 } }
+        }
+        s.projectionsChanged(report(["t1", "t2"]))
+        await until { held != nil }
+        s.projectionsChanged(report([]))                 // both closed, but br does not answer about them yet
+        await until { calls == 2 && s.pendingWorkCount == 1 }
+        held?.resume()
+        await s.settle()
+        for task in ["t1", "t2"] { rig.backend.statuses[task] = TaskStatusReading(status: "closed", assignee: "Agent-\(task)") }
+        for swarm in swarms { await s.controller(id: swarm.id)?.tick() }
+        await s.settle()
+        XCTAssertEqual(swarms.map { s.record(id: $0.id)?.agents.first?.lastTask }, ["t1", "t2"])
+    }
+
     func testClockTicksAreThrottled() async {
         let rig = SwarmRig()
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]   // no lease: waits, keeps running

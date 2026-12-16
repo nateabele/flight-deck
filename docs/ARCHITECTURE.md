@@ -4186,6 +4186,11 @@ The prompt tells agents never to ask for a secret value as a field.
   idle agent's task goes back to open, and the agent is marked "never started" and never reused. Only an agent with a status
   registry (claude) can be found lost; any doubt leaves the task where it is. The failure count resets at `turnSeen`, not when
   the prompt is typed, so three lost in a row pause the swarm.
+- *A task can end while its agent still counts as starting*, or while `br` does not answer. The Observe watcher reports the
+  in-progress tasks only when `br` was written to, so `SwarmService` keeps each project's last report (`InProgressReport`), and
+  each tick asks `br show` about a working agent's task that it lacks (`freeEndedTasks`). A task that `br` confirms is added to
+  it. The pass ends at the first read with no answer, and the next one begins with the agent after that. The report is stored
+  before anything is awaited, because an older one can be handled last.
 - *A swarm that paused itself tries again* after 5, 15, 30, then every 60 minutes (`launchRetry`, saved with the swarm): one
   launch at a time until an agent starts work. One more failure pauses it for longer. The banner says when it tries next. A
   hand pause or resume ends the retrying. After a relaunch it waits for the reconciler's first pass. Only an agent the trial launched ends

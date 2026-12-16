@@ -39,10 +39,13 @@ repositories in about 12 s, with no refusal or warning, matching the dry run. Le
 - **Agent Mail leaves untracked files the cutover does not touch:** its Windows launchers
   (`.githooks/*.cmd`, `*.ps1`) and its `__pycache__` in one project, and `.agent-mail.yaml` in five
   (tracked in two). All are inert.
-- **SwarmUITests fail on master and on the branch alike** on the UI-test Mac: an
-  `NSInvalidArgumentException` ("Can't do regex matching on object 3") inside XCTest's element query
-  in the right-click menu helper, and the hand-off test's task chip not found. So the drawer and the
-  sidebar mark have still not been seen in that suite.
+- Fixed since: SwarmUITests failed on master and on the branch alike. Both cases pass on the UI-test Mac
+  since 2026-12-15, and the drawer and the sidebar mark were seen there. The last cause was in the app: a
+  task that closed while its agent still counted as starting kept its agent and slot until something else
+  was written to `br`.
+- **The fixture's stub agent reads a prompt line by line.** Its `read -t 0.5` is an error in macOS's bash
+  3.2, which takes whole seconds only, so each further line of a prompt is one more short turn, and the
+  error text shows in the tab. No test depends on it.
 - **A test read this Mac's materialized plugin copy** (`GrokHomeFilesTests`), so it passed or failed
   with whichever build last refreshed it. Fixed in 52799a286; other tests may still read
   `ClaudePluginLocation.materializedDirectory` through a default argument.
