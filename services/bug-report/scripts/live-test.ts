@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Sends one made-up report to the deployed Worker and follows it all the way: stored, retried,
 // emailed, fetched, then deleted. `--local` rehearses the same steps on `wrangler dev`, where
-// wrangler writes the email to a file instead of sending it. `--large` sends 20 MB, which is what shows
+// wrangler writes the email to a file instead of sending it. `--large` sends 1.9 MB, which is what shows
 // whether the account's plan allows enough CPU to hash a full-size report.
 
 import { randomBytes } from "node:crypto";
@@ -43,7 +43,7 @@ async function until(what: string, condition: () => boolean | Promise<boolean>):
 
 const contents = [
   { name: "synthetic.txt", data: Buffer.from("Made up by scripts/live-test.ts. Not a real report.\n") },
-  ...(values.large ? [{ name: "synthetic-noise.bin", data: randomBytes(20_000_000) }] : []),
+  ...(values.large ? [{ name: "synthetic-noise.bin", data: randomBytes(1_900_000) }] : []),
 ];
 const bundle = zip(contents);
 const meta = metaFor(bundle, {
@@ -100,6 +100,12 @@ try {
   await until("the email", () => new RegExp(`email-[a-z-]+[^}]*${reference}`).test(logged));
   const outcome = new RegExp(`(email-[a-z-]+)[^}]*${reference}[^}]*`).exec(logged)!;
   check(outcome[1] === "email-accepted", `Cloudflare accepted the email (${outcome[0].replace(/\s+/g, " ")})`);
+  if (!values.local) {
+    // Only Cloudflare can say this: local workerd has no CPU limit and does not report its use.
+    const cpu = [...logged.matchAll(/"cpuTime":\s*([\d.]+)/g)].map((match) => Number(match[1]));
+    if (cpu.length === 0) console.log("  --  the logs did not say how much CPU the requests took; see the Worker's Metrics");
+    else check(Math.max(...cpu) <= 10, `no request took more than the Free plan's 10 ms of CPU (the most was ${Math.max(...cpu)})`);
+  }
 } catch (error) {
   console.error((error as Error).message);
   process.exitCode = 1;

@@ -186,7 +186,7 @@ describe("the report endpoint", () => {
   });
 
   test("stores a bundle that just fits, whole", async () => {
-    const big = zipOf(LIMIT - 64 * 1024);
+    const big = zipOf(LIMIT - 8 * 1024);
     const meta = metaFor(big);
     const answer = await send(server, meta, big);
     assert.equal(answer.status, 201, JSON.stringify(answer.json));
@@ -195,7 +195,7 @@ describe("the report endpoint", () => {
   });
 
   test("a retry of a large report is answered, not cut off", async () => {
-    const big = zipOf(20_000_000);
+    const big = zipOf(1_900_000);
     const meta = metaFor(big);
     assert.equal((await send(server, meta, big)).status, 201);
     assert.equal((await send(server, meta, big)).status, 200);
@@ -207,6 +207,7 @@ describe("the report endpoint", () => {
       const meta = metaFor(big);
       const answer = await send(server, meta, big, { chunked });
       assert.equal(answer.status, 413, JSON.stringify(answer.json));
+      assert.equal(answer.json.error, "the report is over 2 MB; leave some files out and send it again");
       assert.deepEqual(await keysFor(server, meta.id), []);
     });
   }
@@ -389,18 +390,6 @@ describe("what a hostile script can cost", () => {
       assert.equal(await writes(), 3);
     }));
 
-  test("only so many large uploads are started in a day", () =>
-    withCountedBucket({ MAX_LARGE_UPLOADS_PER_DAY: 1 }, async (server, writes, real) => {
-      const large = zipOf(6_000_000);
-      assert.equal((await send(server, wrong(large), large)).status, 400);
-      const spent = await writes();
-      assert.ok(spent <= 2, `the last part waits for the hash, so this is one start and one part: ${spent}`);
-      assert.equal((await send(server, metaFor(large), large)).status, 429);
-      assert.equal(await writes(), spent);
-      assert.equal((await send(server, metaFor(small), small)).status, 201, "small reports still go through");
-      assert.equal((await real.list()).objects.length, 3);
-    }));
-
   test("attempts are counted, and past the day's number the ledger is not even asked", async () => {
     const server = await start({ MAX_ATTEMPTS_PER_DAY: 3 });
     try {
@@ -474,15 +463,14 @@ test("a report cannot take over a reference that points at another one", () =>
 
 test("when storing fails halfway, nothing is left and the same report can be sent again", () =>
   withCountedBucket({}, async (server, bucket, real) => {
-    for (const bundle of [small, zipOf(6_000_000)]) {
-      const before = (await real.list()).objects.length;
-      const meta = metaFor(bundle);
-      await bucket("?fail=1");
-      assert.equal((await send(server, meta, bundle)).status, 503);
-      assert.equal((await real.list()).objects.length, before);
-      assert.equal((await send(server, meta, bundle)).status, 201);
-      assert.equal((await real.list()).objects.length, before + 3);
+    const meta = metaFor(small);
+    for (const query of ["?fail=1", "?fail=1&after=1", "?fail=1&after=2"]) {
+      await bucket(query);
+      assert.equal((await send(server, meta, small)).status, 503, query);
+      assert.deepEqual((await real.list()).objects, [], query);
     }
+    assert.equal((await send(server, meta, small)).status, 201);
+    assert.equal((await real.list()).objects.length, 3);
   }));
 
 test("a sender who hangs up while the report is being stored still has it stored whole", () =>

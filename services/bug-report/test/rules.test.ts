@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
+import { bucketTrouble, dnsTrouble } from "../scripts/expected.ts";
 import * as zips from "../scripts/unzip.ts";
 import { BUCKET, REFERENCE, RETENTION_DAYS, folderFor, referenceFor } from "../src/keys.ts";
 import { LedgerBook } from "../src/ledger-book.ts";
-import { boundaryOf, readMultipart } from "../src/multipart.ts";
+import { boundaryOf, splitParts } from "../src/multipart.ts";
 import { networkOf } from "../src/network.ts";
 import { isClosedTo, remember } from "../src/today.ts";
+import { unstable_readConfig } from "wrangler";
 import { ROOT } from "./harness.ts";
 import { multipart, zip } from "./samples.ts";
 
@@ -74,20 +76,10 @@ describe("the ledger", () => {
     ledger.begin(claim("x"), "b", LIMITS, NOON);
     assert.deepEqual(ledger.begin(claim("x"), "c", LIMITS, NOON), { kind: "closed", to: "everyone", day: "2026-12-15" });
     assert.equal(attempts(), 5);
-    assert.equal(ledger.startLarge(1, NOON), true);
-    assert.equal(ledger.startLarge(1, NOON), false);
     ledger.saltFor(NOON + DAY);
     assert.equal(ledger.begin(claim("x"), "a", LIMITS, NOON + DAY).kind, "new");
     ledger.tidy(NOON + DAY);
     assert.equal(db.prepare("SELECT * FROM networks").all().length, 1, "yesterday's are gone");
-  });
-
-  test("a large upload that passes 5 MB just after midnight opens the new day itself", () => {
-    const { book: ledger } = book();
-    ledger.saltFor(NOON);
-    ledger.begin(claim("1"), "n", LIMITS, NOON);
-    assert.equal(ledger.startLarge(1, NOON + DAY), true);
-    assert.equal(ledger.startLarge(1, NOON + DAY), false);
   });
 
   test("lists the reports whose email failed, latest first", () => {
@@ -149,6 +141,43 @@ test("the folder is the month the report came in, and the config names the same 
   assert.ok(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8").includes(`"bucket_name": "${BUCKET}"`));
 });
 
+test("the config asks for nothing that the Workers Free plan refuses", () => {
+  const config = unstable_readConfig({ config: join(ROOT, "wrangler.jsonc") });
+  assert.equal(config.limits, undefined, "deploying with a CPU limit is refused with 100328");
+  assert.deepEqual(config.exports, { Ledger: { type: "durable-object", storage: "sqlite" } });
+});
+
+describe("what preflight accepts from an earlier run", () => {
+  const rules = JSON.parse(readFileSync(join(ROOT, "lifecycle.json"), "utf8")).rules;
+  const bucket = { rules, publicUrl: false, customDomains: 0 };
+
+  test("the bucket, when it is private and has exactly our rule", () => {
+    assert.deepEqual(bucketTrouble(bucket), []);
+    assert.equal(bucketTrouble({ ...bucket, rules: [] }).length, 1);
+    const sooner = structuredClone(rules);
+    sooner[0].deleteObjectsTransition.condition.maxAge = 86_400;
+    assert.equal(bucketTrouble({ ...bucket, rules: sooner }).length, 1);
+    assert.equal(bucketTrouble({ ...bucket, rules: [...rules, { id: "other", enabled: true }] }).length, 1);
+    assert.equal(bucketTrouble({ ...bucket, publicUrl: true, customDomains: 1 }).length, 2);
+  });
+
+  const dns = {
+    mx: ["route3.mx.cloudflare.net", "route1.mx.cloudflare.net", "route2.mx.cloudflare.net"],
+    spf: ["v=spf1 include:_spf.mx.cloudflare.net ~all"],
+    dkim: ["v=DKIM1; h=sha256; k=rsa; p=MIIB"],
+    cname: [],
+  };
+  const none = { mx: [], spf: [], dkim: [], cname: [] };
+
+  test("the email records, when they are all there or none is", () => {
+    assert.deepEqual(dnsTrouble(dns), { ready: true, trouble: [] });
+    assert.deepEqual(dnsTrouble(none), { ready: false, trouble: [] });
+    for (const changed of [{ mx: dns.mx.slice(1) }, { mx: [...dns.mx, "mail.example.com"] }, { spf: ["v=spf1 -all"] }, { dkim: [] }, { dkim: ["v=DKIM1; p="] }, { cname: ["x.example.com"] }])
+      assert.equal(dnsTrouble({ ...dns, ...changed }).trouble.length, 1, JSON.stringify(changed));
+    assert.ok(dnsTrouble({ ...none, cname: ["x.example.com"] }).trouble.length > 0);
+  });
+});
+
 test("R2 deletes reports on the day the sender was told", () => {
   const { rules } = JSON.parse(readFileSync(join(ROOT, "lifecycle.json"), "utf8"));
   assert.equal(rules[0].deleteObjectsTransition.condition.maxAge, RETENTION_DAYS * 86_400);
@@ -164,40 +193,33 @@ test("an IPv6 address counts as its /48", () => {
 });
 
 describe("the multipart reader", () => {
-  const parse = async (type: string, body: Buffer, step: number) => {
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (let at = 0; at < body.length; at += step) controller.enqueue(body.subarray(at, at + step));
-        controller.close();
-      },
-    });
-    const parts: [string, string][] = [];
-    for await (const { name, data } of readMultipart(stream as never, boundaryOf(type), 1e6)) {
-      const chunks: Buffer[] = [];
-      for await (const chunk of data) chunks.push(Buffer.from(chunk));
-      parts.push([name, Buffer.concat(chunks).toString("latin1")]);
-    }
-    return parts;
-  };
+  const parse = (type: string, body: Buffer, most = 9) =>
+    splitParts(body, boundaryOf(type), most).map(({ name, data }) => [name, Buffer.from(data).toString("latin1")]);
 
-  test("finds the same parts wherever the network splits the body", async () => {
+  test("is not fooled by data that almost is a delimiter", () => {
     const { type } = multipart([]);
     const boundary = boundaryOf(type);
-    // Data made of near misses: what comes right before, and almost is, a delimiter.
     const tricky = `\r\r\n\r\n--${boundary.slice(0, -1)}\r\n-\r\n--`;
     const body = Buffer.from(
-      `ignored\r\n--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${tricky}\r\n--${boundary}\r\n` +
+      `--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${tricky}\r\n--${boundary}\r\n` +
         `content-type: application/zip\r\ncontent-disposition: form-data; filename="a;b"; name=bundle\r\n\r\n\r\n--${boundary}--\r\nignored`,
     );
-    for (let step = 1; step <= body.length; step++)
-      assert.deepEqual(await parse(type, body, step), [["meta", tricky], ["bundle", ""]], `chunks of ${step}`);
+    const expected = [["meta", tricky], ["bundle", ""]];
+    assert.deepEqual(parse(type, body), expected);
+    assert.deepEqual(parse(type, Buffer.concat([Buffer.from("ignored\r\n"), body])), expected);
   });
 
-  test("refuses a body that stops early or has endless headers", async () => {
-    const { type, body } = multipart([{ name: "meta", data: "x" }]);
-    await assert.rejects(parse(type, body.subarray(0, -6), 7), { status: 400 });
-    const endless = Buffer.from(`--${boundaryOf(type)}\r\nX: ${"y".repeat(10_000)}`);
-    await assert.rejects(parse(type, endless, 100), { status: 400 });
+  test("refuses a body wherever it is cut short, and endless headers", () => {
+    const { type, body } = multipart([{ name: "meta", data: "x" }, { name: "bundle", data: "y" }]);
+    for (let length = 0; length < body.length - 2; length++)
+      assert.throws(() => parse(type, body.subarray(0, length)), { status: 400 }, `${length} bytes`);
+    const endless = Buffer.from(`--${boundaryOf(type)}\r\nX: ${"y".repeat(10_000)}\r\n\r\n`);
+    assert.throws(() => parse(type, endless), { status: 400 });
+  });
+
+  test("stops at one part too many, so a body of tiny parts costs nothing", () => {
+    const { type, body } = multipart(Array.from({ length: 5000 }, () => ({ name: "x", data: "" })));
+    assert.throws(() => parse(type, body, 2), { status: 400 });
   });
 
   test("reads the boundary whether or not it is quoted, and nothing else", () => {
