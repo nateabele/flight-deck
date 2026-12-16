@@ -56,7 +56,7 @@ struct StagePaper: View {
         .clipShape(shape)
         .background { shape.fill(ink.edge).offset(y: 7) }
         .overlay(alignment: .top) { StageClip().offset(y: -12) }
-        .background { if let reading = stage.reading { StageReadingWatch(reading: reading, isAtEnd: isAtEnd) } }
+        .background { if let reading = stage.reading { StageReadingWatch(reading: reading, isAtEnd: isAtEnd).id(ObjectIdentifier(reading)) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("guide-stage-plan")
     }
@@ -300,13 +300,15 @@ private struct StageReadingWatch: View {
     @ObservedObject var reading: BriefCardState
     let isAtEnd: Bool
 
-    private struct Seen: Equatable { let reading: ObjectIdentifier, digest: String, isAtEnd: Bool }
+    private struct Seen: Equatable { let digest: String, isAtEnd: Bool }
 
     var body: some View {
         Color.clear
             .onAppear { reading.appeared() }
-            .onChange(of: ObjectIdentifier(reading)) { reading.appeared() }
-            .task(id: Seen(reading: ObjectIdentifier(reading), digest: reading.shown.digest, isAtEnd: isAtEnd)) {
+            // Behind the product, folded, hidden or in another tab: back on screen, it is held again, so that
+            // a click meant for what was there before approves nothing.
+            .onDisappear { reading.disappeared() }
+            .task(id: Seen(digest: reading.shown.digest, isAtEnd: isAtEnd)) {
                 guard isAtEnd else { return }
                 // New words are up before they are laid out, and the old ones' end may still be what
                 // was measured. If it was, this is cancelled.

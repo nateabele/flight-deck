@@ -221,8 +221,8 @@ struct StageProduct: View {
                 // The address means nothing to the person it is for, and is here for the one who asks.
                 .help(url.absoluteString)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(name ?? "Your product"). On this Mac. Only you can see it.")
-                .accessibilityValue(StageWebRules.name(of: url))
+                // In the label: VoiceOver is given no value of an element whose children are ignored.
+                .accessibilityLabel("\(name ?? "Your product"). On this Mac. Only you can see it. \(StageWebRules.name(of: url))")
                 Spacer(minLength: 4)
                 StageBarButton("Reload", symbol: "arrow.clockwise", isOn: cursor == .reload) { act(.reload) }
             }

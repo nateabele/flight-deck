@@ -83,6 +83,67 @@ final class StagePanelLiveTests: XCTestCase {
         XCTAssertFalse(reading.isRead)
     }
 
+    // MARK: Off the screen and back
+
+    private final class Place: ObservableObject {
+        @Published var stage: GuideStage?
+        @Published var form = StagePanel.Form.beside
+        init(_ stage: GuideStage) { self.stage = stage }
+    }
+    private struct Placed: View {
+        @ObservedObject var place: Place
+        let browser: StageBrowser
+        var body: some View {
+            if let stage = place.stage { StagePanel(stage: stage, form: place.form, browser: browser).id(stage.tab) }
+        }
+    }
+
+    /// `leave` takes the plan from the screen and `back` returns it. Each time it has to be up for its second
+    /// again, or a click meant for what was there in between would approve it.
+    private func assertHeldAgain(_ leave: (Place) -> Void, _ back: (Place) -> Void, line: UInt = #line) throws {
+        let stage = PreviewStage.make(.ready), reading = try XCTUnwrap(stage.reading), place = Place(stage)
+        show(Placed(place: place, browser: StageBrowser(retryEvery: .seconds(60))))
+        wait(4) { reading.canConfirm }
+        XCTAssertTrue(reading.canConfirm, line: line)
+        leave(place)
+        wait(0.4)
+        XCTAssertFalse(reading.canConfirm, "off the screen", line: line)
+        wait(1.2)
+        XCTAssertFalse(reading.canConfirm, "and for as long as it is", line: line)
+        back(place)
+        wait(0.3)
+        XCTAssertFalse(reading.canConfirm, "it has only just come back", line: line)
+        wait(4) { reading.canConfirm }
+        XCTAssertTrue(reading.canConfirm, line: line)
+    }
+
+    func testAPlanThatWasFoldedIsHeldAgain() throws {
+        try assertHeldAgain({ $0.form = .folded(console: 174, isOpen: false) }, { $0.form = .folded(console: 174, isOpen: true) })
+    }
+
+    func testAPlanThatWasHiddenIsHeldAgain() throws {
+        var stage: GuideStage?
+        try assertHeldAgain({ stage = $0.stage; $0.stage = nil }, { $0.stage = stage })
+    }
+
+    func testAPlanBehindAnotherTabIsHeldAgain() throws {
+        var stage: GuideStage?
+        try assertHeldAgain({ stage = $0.stage; $0.stage = PreviewStage.make(.question) }, { $0.stage = stage })
+    }
+
+    /// By keyboard, since the choice between the two is the panel's own. It comes in on "Looks right", one
+    /// step after the button that swaps them, and stays on that button.
+    func testAPlanBehindTheProductIsHeldAgain() throws {
+        try assertHeldAgain({ place in
+            place.stage?.receive(.show(URL(string: "http://localhost:9")!))
+            wait(0.2)
+            NotificationCenter.default.post(name: .flightDeckStageKeyboard, object: nil)
+            wait(0.2)
+            press(126, "\u{F700}")
+            press(36, "\r")
+        }, { _ in press(36, "\r") })
+    }
+
     private func scrollView(in view: NSView) -> NSScrollView? {
         (view as? NSScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
     }

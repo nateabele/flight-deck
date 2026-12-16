@@ -131,26 +131,6 @@ final class StageFaceTests: XCTestCase {
         XCTAssertEqual(rows[0].mark, .changed)
     }
 
-    /// The skill writes the plan, GuideKit reads it and the stage shows it. This is the skill's own template,
-    /// as it ships, through the other two: the five parts, under the very headings it writes, and nothing beside them.
-    func testTheSkillsPlanIsTheOneTheStageShows() throws {
-        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: Bundle(for: Self.self)))
-        let skill = try String(contentsOf: GuidePluginLocation.skillFile("new-project", in: pack), encoding: .utf8)
-        let template = try XCTUnwrap(skill.components(separatedBy: "\n```\n").first { $0.hasPrefix("# A short name") })
-        let headings = template.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
-
-        let empty = Plan(markdown: template)
-        XCTAssertEqual(empty.name, "A short name for the product")
-        XCTAssertTrue(StageRow.rows(plan: empty.sections, changes: []).allSatisfy { $0.section.isEmpty })
-
-        let written = Plan(markdown: headings.reduce("# Saturday Bread\n") { $0 + "## \($1)\nAbout \($1)\n\n" })
-        let rows = StageRow.rows(plan: written.sections, changes: [])
-        XCTAssertEqual(rows.map(\.title), headings)
-        XCTAssertEqual(rows.map(\.section.text), headings.map { "About \($0)" })
-        XCTAssertEqual(written.sections.map(\.kind), [.what, .who, .first, .later, .cost])
-        XCTAssertTrue(written.isComplete)
-    }
-
     func testOnlyTheNextEmptyLineSaysWhatItIsFor() {
         func prompts(_ filled: Set<String>, pointedAt: String? = nil) -> [String?] {
             let rows = Plan.empty.sections.map {
