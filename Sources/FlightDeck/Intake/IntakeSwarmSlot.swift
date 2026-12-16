@@ -171,7 +171,7 @@ struct LaneCardLines: View {
         }
         // Read from disk, so not in `body`: again when the person comes back, perhaps from Settings.
         .task(id: Asked(record: record.id, state: record.state, isActive: window != .inactive)) {
-            isSetUp = record.laneNote != nil && swarm.laneKeeper?.isSetUp(record.project) == true
+            isSetUp = swarm.laneKeeper?.isSetUp(record.project, since: record.laneNote) == true
             hasFolder = record.state == .stopped && swarm.laneKeeper?.hasWorktree(record.checkout) == true
         }
     }

@@ -83,7 +83,7 @@ struct LaneCard: Equatable {
         guard note != LaneKeeper.tasksInMain else { return Line(subject: .branch, text: "Shares main: \(note)") }
         // A lane never changes, so this swarm stays where it started.
         guard !isSetUp else { return Line(subject: .branch, text: "Shares main: it started before separate branches were set up") }
-        return Line(subject: .branch, text: "Shares main: \(note)", actions: [.setUp])
+        return Line(subject: .branch, text: "Shares main: \(note)", actions: offers(note))
     }
 
     /// Under the release button: where the intake will work. Nil when it gets main to itself.
@@ -91,10 +91,13 @@ struct LaneCard: Equatable {
         switch choice {
         case .branch: Line(subject: .branch, text: "Will start on its own branch: another intake is running")
         case .main(let note?):
-            note == LaneKeeper.tasksInMain ? nil : Line(subject: .branch, text: "Will share main: \(note)", actions: [.setUp])
+            note == LaneKeeper.tasksInMain ? nil : Line(subject: .branch, text: "Will share main: \(note)", actions: offers(note))
         case .main(nil), nil: nil
         }
     }
+
+    /// Branches are not offered where the agents have worktrees of their own. The settings still let the person.
+    private static func offers(_ note: String) -> [Action] { note == LaneKeeper.ownWorktrees ? [] : [.setUp] }
 
     // MARK: The landing's line
 

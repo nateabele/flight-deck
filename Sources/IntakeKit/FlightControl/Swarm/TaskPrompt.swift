@@ -36,7 +36,7 @@ public enum TaskPrompt {
 
     /// What an agent in a lane must know of its checkout. Also in a hand-off's prompt.
     static func rule(of lane: LaneRef) -> String {
-        "You are working on the branch \(LockText.shown(lane.branch)) in \(LockText.shown(lane.worktree)). Commit there; "
+        "You are working on the branch \(LockText.shown(lane.branch)) in \(LockText.shownFolder(lane.worktree)). Commit there; "
             + "never switch branches, and never edit files in another checkout of this project."
     }
 
@@ -45,12 +45,21 @@ public enum TaskPrompt {
         return "Before you use the \(stack) stack, run `flightdeck lock add stack:\(stack)`, and release it when you are done."
     }
 
-    /// `stack` is the name of the one stack that all lanes of the project share, if they do.
-    public static func text(for task: TaskDetail, lane: LaneRef? = nil, stack: String? = nil) -> String {
+    /// `stack` is the name of the one stack that all lanes of the project share, if they do. `ownWorktrees`: the
+    /// project's agents work in worktrees of their own (`OwnWorktrees`), where no file is locked and no landing
+    /// merges for them. Says nothing about an agent in a lane.
+    public static func text(for task: TaskDetail, lane: LaneRef? = nil, stack: String? = nil, ownWorktrees: Bool = false) -> String {
         let head = "Your task is \(task.id): \(clean(task.title))."
+        let mergesItself = ownWorktrees && lane == nil
+        let locks = mergesItself
+            ? "Flight Deck's file locks cover the main checkout only: there, a file is locked when you first edit it and freed when you commit it, "
+                + "and a refused edit says who is in that file and what to do. "
+                + "For work in a worktree of your own, and for how to merge it, follow this project's own instructions."
+            : "Flight Deck locks each file when you first edit it and frees it when you commit it. "
+                + "If an edit is refused, another agent is in that file: the message says who, and what to do."
         let tail = """
-            Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
-            When the acceptance criteria hold and your work is committed, run `br close \(task.id)`.
+            \(locks) Commit small and often, and name your files: git commit -m "…" -- <files>.
+            When the acceptance criteria hold and your work is committed\(mergesItself ? ", and merged if those instructions ask for that" : ""), run `br close \(task.id)`.
             If you are blocked, say so in one line that starts with BLOCKED:, then stop.
             \(blockerFormRules)
             \(needRules)

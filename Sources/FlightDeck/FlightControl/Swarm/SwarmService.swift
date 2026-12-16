@@ -104,6 +104,9 @@ final class SwarmService: ObservableObject {
     /// Gives a swarm that starts beside another a branch of its own; nil (tests, fixtures): all of them work
     /// in the main checkout. Wired by `SessionStore.useSwarmService`, with the next three.
     var laneKeeper: LaneKeeper?
+    /// Whether a project's agents use worktrees of their own, which decides what a new swarm gets and what its
+    /// agents are told.
+    var ownWorktrees: OwnWorktreesWatch?
     /// What the reconciler asks in each pass about code that a lane lacks.
     var laneCode: LaneCode?
     /// A branch is named after its intake.
@@ -616,6 +619,7 @@ final class SwarmService: ObservableObject {
                         prepareLane: { [weak self] in await self?.prepareLane($0) ?? .failure(.init(why: "the app is shutting down")) },
                         stopLane: { [weak self] in self?.laneKeeper?.stop($0) },
                         stack: { [weak self] in self?.sharedStack(project: key) },
+                        usesOwnWorktrees: { [weak self] in await self?.ownWorktrees?.look(key) ?? false },
                         publicPath: { [weak self] in self?.publicPath($0, project: key) ?? ($0 as NSString).lastPathComponent }),
             now: now)
         // A rebuild orphans the old controller, which may still have launches in flight; only

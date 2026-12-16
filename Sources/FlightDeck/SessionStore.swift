@@ -3107,6 +3107,7 @@ final class SessionStore: ObservableObject {
             self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
         }
         if service.laneKeeper == nil { service.laneKeeper = laneKeeper }
+        if service.ownWorktrees == nil { service.ownWorktrees = ownWorktrees }
         if service.laneCode == nil {
             service.laneCode = LaneCode(visibility: laneVisibility, swarms: { [weak service] in service?.records(forProject: $0) ?? [] })
         }
@@ -3160,7 +3161,13 @@ final class SessionStore: ObservableObject {
                          GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: self?.controlSocket?.path ?? "", shims: nil)
                      }),
         laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) },
-        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true })
+        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true },
+        hasOwnWorktrees: { [weak self] in self?.ownWorktrees.holdsBack($0, self?.preferences?.projectSettings($0)) == true },
+        choseBranches: { [weak self] in self?.preferences?.projectSettings($0).lanesBesideWorktrees == true },
+        newSettings: { [weak self] in self?.laneReadiness($0, forNewBranch: true) ?? .notSetUp })
+
+    /// Which projects' agents use worktrees of their own: their new intakes share main.
+    private(set) lazy var ownWorktrees = OwnWorktreesWatch(now: { [weak self] in self?.now() ?? Date() })
 
     /// Why a project's parallel intakes cannot be set up.
     func laneSettingsRefusal(_ project: String) -> String? {
@@ -3177,13 +3184,15 @@ final class SessionStore: ObservableObject {
     /// Whether the project may have branch lanes, and with which settings. Read each time: `lanes.json` is in
     /// the repository, so a pull can change it.
     ///
-    /// After Stop Using Branches this stays ready while the project keeps a lane, whose landing runs the same
-    /// commands. `LaneKeeper.choose` gives no new lane then.
-    func laneReadiness(_ project: String) -> LaneReadiness {
+    /// While the project keeps a lane, whose landing runs the commands, an approval for the lanes that exist is
+    /// enough (`ProjectSettings.laneCommandsFinishing`). It is none `forNewBranch`.
+    func laneReadiness(_ project: String, forNewBranch: Bool = false) -> LaneReadiness {
         let settings = preferences?.projectSettings(project)
-        let finishing = swarmServiceStorage?.keepsLane(project: project) == true ? settings?.laneCommandsFinishing : nil
-        return LaneReadiness.of(LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true)),
-                                approved: settings?.laneCommandsApproved ?? finishing)
+        let file = LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true))
+        let readiness = LaneReadiness.of(file, approved: settings?.laneCommandsApproved)
+        guard !forNewBranch, case .needsApproval = readiness, let finishing = settings?.laneCommandsFinishing,
+              swarmServiceStorage?.keepsLane(project: project) == true else { return readiness }
+        return LaneReadiness.of(file, approved: finishing)
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.

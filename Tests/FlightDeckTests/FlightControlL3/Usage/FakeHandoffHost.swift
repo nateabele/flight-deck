@@ -40,6 +40,8 @@ final class FakeHandoffHost: HandoffHost {
     func catalogs() async -> AdapterCatalogs { AdapterCatalogs([]) }
     var stack: String?
     func sharedStack(for task: TaskRef) -> String? { stack }
+    var worktrees: [String]?
+    func ownWorktrees(for task: TaskRef) async -> [String]? { worktrees }
     func reservedFiles(of session: SessionRef) -> [String]? { reserved }
     func reassign(task: TaskRef, to agentName: String) async -> String? {
         events.append("reassign"); reassigned.append((task.id, agentName)); return reassignWarning

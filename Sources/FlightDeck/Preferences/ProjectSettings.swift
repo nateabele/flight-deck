@@ -40,9 +40,13 @@ struct ProjectSettings: Codable, Equatable {
     /// The `commandDigest` of the lane `setup` and `gate` the user approved. Kept here, not in
     /// the repo's `lanes.json`, so a pulled change to those commands cannot approve itself.
     var laneCommandsApproved: String?
-    /// The approval that Stop Using Branches withdrew. Only the intakes that had a branch then, or were getting
-    /// one, still use it, so that their work can land; a new one needs an approval of its own.
+    /// An approval that only the intakes that have a branch, or are getting one, still use, so that their work can
+    /// land; a new one needs `laneCommandsApproved`. It is what Stop Using Branches withdrew, or what the person
+    /// approved for those intakes in a project whose agents use worktrees of their own.
     var laneCommandsFinishing: String?
+    /// The person set up separate branches although the project's agents use worktrees of their own
+    /// (`OwnWorktreesWatch`). Nil: they were never asked to choose.
+    var lanesBesideWorktrees: Bool?
 
     init(
         defaultAgent: AgentID? = nil,
@@ -51,7 +55,8 @@ struct ProjectSettings: Codable, Equatable {
         flywheelEnabled: Bool? = nil,
         drawerCollapsed: Bool? = nil,
         laneCommandsApproved: String? = nil,
-        laneCommandsFinishing: String? = nil
+        laneCommandsFinishing: String? = nil,
+        lanesBesideWorktrees: Bool? = nil
     ) {
         self.defaultAgent = defaultAgent
         self.accounts = accounts
@@ -60,11 +65,12 @@ struct ProjectSettings: Codable, Equatable {
         self.drawerCollapsed = drawerCollapsed
         self.laneCommandsApproved = laneCommandsApproved
         self.laneCommandsFinishing = laneCommandsFinishing
+        self.lanesBesideWorktrees = lanesBesideWorktrees
     }
 
     private enum CodingKeys: String, CodingKey {
         case defaultAgent, accounts, accountPools, options, flywheelEnabled, drawerCollapsed, laneCommandsApproved,
-             laneCommandsFinishing
+             laneCommandsFinishing, lanesBesideWorktrees
     }
 
     /// Two keys for one map, on purpose. `accounts` keeps exactly its pre-pool shape —
@@ -86,6 +92,7 @@ struct ProjectSettings: Codable, Equatable {
         drawerCollapsed = try c.decodeIfPresent(Bool.self, forKey: .drawerCollapsed)
         laneCommandsApproved = try c.decodeIfPresent(String.self, forKey: .laneCommandsApproved)
         laneCommandsFinishing = try c.decodeIfPresent(String.self, forKey: .laneCommandsFinishing)
+        lanesBesideWorktrees = try c.decodeIfPresent(Bool.self, forKey: .lanesBesideWorktrees)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -99,6 +106,7 @@ struct ProjectSettings: Codable, Equatable {
         try c.encodeIfPresent(drawerCollapsed, forKey: .drawerCollapsed)
         try c.encodeIfPresent(laneCommandsApproved, forKey: .laneCommandsApproved)
         try c.encodeIfPresent(laneCommandsFinishing, forKey: .laneCommandsFinishing)
+        try c.encodeIfPresent(lanesBesideWorktrees, forKey: .lanesBesideWorktrees)
     }
 
     /// A record that says nothing is deleted rather than stored, matching how an emptied flag
@@ -107,6 +115,7 @@ struct ProjectSettings: Codable, Equatable {
     var isEmpty: Bool {
         defaultAgent == nil && accounts.isEmpty && options.values.allSatisfy(\.isEmpty)
             && flywheelEnabled != true && drawerCollapsed != true && laneCommandsApproved == nil && laneCommandsFinishing == nil
+            && lanesBesideWorktrees != true
     }
 
     /// Stop Using Branches was pressed, and the commands were not approved again since.

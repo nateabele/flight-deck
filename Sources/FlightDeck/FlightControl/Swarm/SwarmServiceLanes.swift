@@ -30,6 +30,13 @@ extension SwarmService {
         }
     }
 
+    /// Before a swarm starts beside another one: whether the project's agents use worktrees of their own must be
+    /// known by then, as `LaneKeeper.choose` does not wait for git. Costs nothing where no other swarm is live.
+    func readOwnWorktrees(project: String, startingFor intake: UUID?) async {
+        guard let ownWorktrees, let intake, liveRecords(forProject: project).contains(where: { $0.intake != intake }) else { return }
+        await ownWorktrees.look(project)
+    }
+
     /// An older build keeps a swarm's `lane` and drops the rest. Such a lane gets the lowest free number, and
     /// one at work is made ready again: its folder is there before its copies and its setup are.
     static func numberLanes(_ records: inout [SwarmRecord]) {
