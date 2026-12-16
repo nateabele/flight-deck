@@ -552,6 +552,15 @@ final class SidebarInputMonitor {
         return (table, rowView, index)
     }
 
+    /// The sidebar's table in the session window, if it is up.
+    static var sidebarTable: NSTableView? {
+        func find(_ view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView, isSidebarTable(table) { return table }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return SessionWindow.main?.contentView.flatMap(find)
+    }
+
     /// Whether `table` is the sidebar's own table, as opposed to some other `NSTableView` in the
     /// session window — `ProjectView`'s Intakes `List` chief among them. See the "Scoping" doc
     /// comment's Intakes paragraph for the bug this exists to stop.
