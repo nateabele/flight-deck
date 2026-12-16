@@ -107,6 +107,14 @@ final class VoiceSession {
     @ObservationIgnored private let permissions: VoicePermissions
     @ObservationIgnored private let scheduler: VoiceScheduler
 
+    /// What was spoken to each prompt this phone sent and the Mac has not yet typed or dropped,
+    /// by token. `turns` cannot serve: it forgets after 60 s and `promptExpired` comes at 900.
+    /// An entry goes when its prompt is typed, expired or refused, and when its session leaves
+    /// the fleet, so the record cannot outgrow what is genuinely in flight.
+    @ObservationIgnored private var spokenPrompts: [UUID: (session: UUID, text: String)] = [:]
+    /// Never-delivered lines that came due while voice was off, said once at the next `turnOn`.
+    @ObservationIgnored private var missedWhileOff: [String] = []
+
     @ObservationIgnored private var announcer = Announcer()
     @ObservationIgnored private var lastAnnounced: UUID?
     /// The next snapshot is read as a baseline: just turned on, or just reconnected.
@@ -142,6 +150,7 @@ final class VoiceSession {
         queue.onIdleAfterPrompting = { [weak self] in self?.openFollowUp() }
         fleet.onSessionsChanged = { [weak self] previous, next in self?.sessionsChanged(previous, next) }
         fleet.onPromptTyped = { [weak self] session, token in self?.promptTyped(session, token) }
+        fleet.onPromptExpired = { [weak self] session, token in self?.promptExpired(session, token) }
     }
 
     // MARK: On and off (§4.1)
@@ -177,6 +186,8 @@ final class VoiceSession {
         needsBaseline = true
         wasConnected = fleet.isConnected
         scheduleFlush()
+        for line in missedWhileOff { queue.enqueue(line, tier: 1, earcon: .failed) }
+        missedWhileOff = []
         return true
     }
 
@@ -392,7 +403,29 @@ final class VoiceSession {
 
     // MARK: Announcements (§4.2)
 
+    /// The commander recorded a prompt it is about to send. See `spokenPrompts`.
+    func noteSpokenPrompt(token: UUID, session: UUID, text: String) {
+        spokenPrompts[token] = (session, text)
+    }
+
+    /// The send was refused, so the Mac holds nothing that could expire.
+    func forgetSpokenPrompt(token: UUID) { spokenPrompts[token] = nil }
+
+    /// The Mac dropped a queued prompt unsent. Said only for one this phone spoke; a prompt typed
+    /// on the screen has its own failed row, and one already typed was delivered after all.
+    private func promptExpired(_ session: UUID, _ token: UUID) {
+        guard let spoken = spokenPrompts.removeValue(forKey: token) else { return }
+        guard let wire = fleet.voiceSessions.first(where: { $0.id == session }) else { return }
+        let line = VoiceLines.neverDelivered(wire.title, text: spoken.text)
+        if isOn {
+            queue.enqueue(line, tier: 1, earcon: .failed)
+        } else {
+            missedWhileOff.append(line)
+        }
+    }
+
     private func promptTyped(_ session: UUID, _ token: UUID) {
+        spokenPrompts[token] = nil
         if turns.typed(token: token, at: scheduler.now()) == nil {
             turns.nonVoicePromptTyped(session: session)
         }
@@ -400,6 +433,10 @@ final class VoiceSession {
 
     private func sessionsChanged(_ previous: [WireSession]?, _ next: [WireSession]) {
         updateTarget()
+        if !spokenPrompts.isEmpty {
+            let present = Set(next.map(\.id))
+            spokenPrompts = spokenPrompts.filter { present.contains($0.value.session) }
+        }
         if isOn { checkConnection() }
 
         if isOn, fleet.isConnected {

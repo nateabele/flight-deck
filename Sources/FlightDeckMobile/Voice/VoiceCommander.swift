@@ -265,8 +265,13 @@ final class VoiceCommander {
         let token = UUID()
         // Recorded before the send: the Mac may type it, and say so, before the ack lands.
         session.turns.sent(token: token, session: wire.id, at: scheduler.now())
-        fleet.sendPrompt(.prompt(id: wire.id, token: token, text: text, voice: true)) { [weak self] in
-            self?.finished($0, session: wire.id) { self?.say(VoiceLines.sent) }
+        // And in the long-lived record the tracker is not: it forgets at 60 s, expiry is at 900.
+        session.noteSpokenPrompt(token: token, session: wire.id, text: text)
+        fleet.sendPrompt(.prompt(id: wire.id, token: token, text: text, voice: true)) { [weak self] result in
+            // A refused send is spoken by `finished`, and the Mac never queued it, so no
+            // `promptExpired` will come to announce it a second time.
+            if case .failure = result { self?.session.forgetSpokenPrompt(token: token) }
+            self?.finished(result, session: wire.id) { self?.say(VoiceLines.sent) }
         }
     }
 

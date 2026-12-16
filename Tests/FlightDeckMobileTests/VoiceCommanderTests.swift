@@ -588,4 +588,80 @@ final class VoiceCommanderTests: XCTestCase {
         say("more")
         XCTAssertEqual(spoken.last, VoiceLines.endOfReply)
     }
+
+    // MARK: A spoken prompt the Mac never typed
+
+    /// "Sent" was said at the ack; 900 s later the Mac drops the prompt. Voice says so.
+    private func sendRunTheTests() -> UUID? {
+        say("run the tests")
+        clock.advance(2)
+        for case .prompt(_, let token, _, _) in fleet.sentCommands { return token }
+        XCTFail("nothing sent: \(fleet.sentCommands)")
+        return nil
+    }
+
+    func testExpiredSpokenPromptIsAnnounced() {
+        guard let token = sendRunTheTests() else { return }
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken.last, "Seed never got your message: run the tests.")
+    }
+
+    func testExpiredTypedPromptIsNotAnnounced() {
+        _ = sendRunTheTests()
+        let before = spoken
+        fleet.onPromptExpired?(seed, UUID())
+        XCTAssertEqual(spoken, before)
+    }
+
+    func testTypedThenExpiredTokenIsNotAnnounced() {
+        guard let token = sendRunTheTests() else { return }
+        fleet.onPromptTyped?(seed, token)
+        let before = spoken
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken, before)
+    }
+
+    func testRefusedSendIsNotAnnouncedWhenItExpires() {
+        fleet.reply = .failure(.disconnected)
+        guard let token = sendRunTheTests() else { return }
+        let before = spoken
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken, before, "a refused send was already spoken as such")
+    }
+
+    func testExpiryOfASessionThatLeftTheFleetIsNotAnnounced() {
+        guard let token = sendRunTheTests() else { return }
+        fleet.publish([session(auth, "Auth", "idle")])
+        let before = spoken
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken, before)
+    }
+
+    func testPromptExpiredWhileVoiceOffIsAnnouncedOnceAtNextTurnOn() async {
+        guard let first = sendRunTheTests() else { return }
+        say("fix the build")
+        clock.advance(2)
+        let tokens = fleet.sentCommands.compactMap { command -> UUID? in
+            if case .prompt(_, let token, _, _) = command { return token }
+            return nil
+        }
+        XCTAssertEqual(tokens.count, 2)
+        voice.turnOff()
+        let before = spoken.count
+        fleet.onPromptExpired?(seed, first)
+        fleet.onPromptExpired?(seed, tokens[1])
+        XCTAssertEqual(spoken.count, before, "voice is off")
+
+        let on = await voice.turnOn()
+        XCTAssertTrue(on)
+        XCTAssertEqual(Array(spoken.suffix(2)), [
+            "Seed never got your message: run the tests.",
+            "Seed never got your message: fix the build.",
+        ])
+
+        voice.turnOff()
+        let again = await voice.turnOn()
+        XCTAssertTrue(again)
+        XCTAssertEqual(spoken.count, before + 2, "said once, not at every turn on")
+    }
 }

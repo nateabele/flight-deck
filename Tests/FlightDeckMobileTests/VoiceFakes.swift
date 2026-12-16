@@ -105,6 +105,7 @@ final class FakeFleetPort: VoiceFleetPort {
     var isConnected = true
     var onSessionsChanged: ((_ previous: [WireSession]?, _ next: [WireSession]) -> Void)?
     var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
+    var onPromptExpired: ((_ session: UUID, _ token: UUID) -> Void)?
     var items: [UUID: [TimelineItem]] = [:]
     var prompts: [UUID: OpenPrompt] = [:]
 

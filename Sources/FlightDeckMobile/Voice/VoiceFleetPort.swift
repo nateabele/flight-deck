@@ -8,6 +8,7 @@ import Foundation
     var isConnected: Bool { get }
     var onSessionsChanged: ((_ previous: [WireSession]?, _ next: [WireSession]) -> Void)? { get set }
     var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)? { get set }
+    var onPromptExpired: ((_ session: UUID, _ token: UUID) -> Void)? { get set }
     func sendPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void)
     func answerPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void)
     func interrupt(_ id: UUID, then completion: @escaping (Result<Void, FleetRequestError>) -> Void)

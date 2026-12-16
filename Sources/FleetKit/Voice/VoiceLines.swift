@@ -61,6 +61,18 @@ public enum VoiceLines {
         return sentence("\(name(title)) stopped: \(reason)")
     }
 
+    /// A spoken prompt the Mac dropped unsent (`promptExpired`, 900 s after it was queued), after
+    /// "Sent." had already been said. Up to twelve words are read back whole, so the person
+    /// knows which message it was; a longer one gives its first eight, since a full read-out of a
+    /// dictated paragraph would be the longest line voice speaks on its own.
+    public static func neverDelivered(_ title: String, text: String) -> String {
+        let words = SpokenText.clean(text).split(whereSeparator: { $0.isWhitespace })
+        let lead = "\(name(title)) never got your message"
+        guard !words.isEmpty else { return "\(lead)." }
+        if words.count <= 12 { return "\(lead): \(stripEnd(words.joined(separator: " ")))." }
+        return "\(lead), starting: \(stripEnd(words.prefix(8).joined(separator: " ")))."
+    }
+
     // MARK: Prompt read-outs (§4.4)
 
     public static func permission(_ title: String, tool: String?, summary: String?) -> String {

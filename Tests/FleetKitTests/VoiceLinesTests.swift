@@ -89,4 +89,22 @@ final class VoiceLinesTests: XCTestCase {
         XCTAssertEqual(VoiceLines.answered(["Rust", "`SQLite`."]), "Answered: Rust, SQLite.")
         XCTAssertEqual(VoiceLines.answered([]), "Answered.")
     }
+
+    func testNeverDeliveredNamesTheSessionAndTheWords() {
+        XCTAssertEqual(VoiceLines.neverDelivered("Seed", text: "run the tests"),
+                       "Seed never got your message: run the tests.")
+        let long = (1...20).map { "w\($0)" }.joined(separator: " ")
+        XCTAssertEqual(VoiceLines.neverDelivered("Seed", text: long),
+                       "Seed never got your message, starting: w1 w2 w3 w4 w5 w6 w7 w8.")
+    }
+
+    func testNeverDeliveredKeepsTheWholeAtTwelveWordsAndDoesNotDoubleTheStop() {
+        let twelve = (1...12).map { "w\($0)" }.joined(separator: " ")
+        XCTAssertEqual(VoiceLines.neverDelivered("Seed", text: twelve),
+                       "Seed never got your message: \(twelve).")
+        let thirteen = twelve + " w13"
+        XCTAssertTrue(VoiceLines.neverDelivered("Seed", text: thirteen).contains(", starting: w1 w2"))
+        XCTAssertEqual(VoiceLines.neverDelivered("Seed", text: "run the tests."),
+                       "Seed never got your message: run the tests.")
+    }
 }

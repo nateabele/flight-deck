@@ -63,6 +63,9 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// model. `timelineModels[id]?.promptTyped` only reaches a tab someone has opened, and a
     /// prompt spoken from the lock screen is exactly one nobody opened.
     @ObservationIgnored var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
+    /// Voice mode's hook on every `.promptExpired`, for the same reason as `onPromptTyped`: a
+    /// spoken prompt's tab usually has no timeline model to hear it.
+    @ObservationIgnored var onPromptExpired: ((_ session: UUID, _ token: UUID) -> Void)?
     /// Voice mode's hook on the session list. `previous` is `nil` for every update during a
     /// resync (from `.connected` until the connector is caught up), so the listener treats them
     /// as a baseline instead of announcing what changed while the phone was away as if it just
@@ -1146,6 +1149,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                     self?.onPromptTyped?(id, token)
                 case .promptExpired(let id, let token):
                     self?.timelineModels[id]?.promptExpired(token)
+                    self?.onPromptExpired?(id, token)
                 case .sessionAdded, .sessionRemoved:
                     // The only two events that can change the reopen stack: a session leaving
                     // is exactly what makes it reopenable, and one reappearing (this phone's
