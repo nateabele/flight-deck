@@ -127,7 +127,7 @@ struct FirstRunSheet: View {
     }
 
     private var console: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 9) {
             HStack(spacing: 16) {
                 ForEach(Self.answers, id: \.mode) { answer in
                     Button { choose(answer.mode) } label: { EmptyView() }
@@ -148,18 +148,11 @@ struct FirstRunSheet: View {
                 .foregroundStyle(.white.opacity(0.62))
         }
         .padding(.horizontal, 26)
-        .padding(.top, 24)
+        .padding(.top, 29)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
         .background {
-            LinearGradient(colors: [Color(red: 0.13, green: 0.15, blue: 0.24), Color(red: 0.07, green: 0.08, blue: 0.14)],
-                           startPoint: .top, endPoint: .bottom)
-                .overlay(alignment: .top) {
-                    VStack(spacing: 0) {
-                        Rectangle().fill(.black.opacity(0.55)).frame(height: 3)
-                        Rectangle().fill(.white.opacity(0.16)).frame(height: 1.5)
-                    }
-                }
+            ConsoleMetal()
         }
     }
 
@@ -203,23 +196,20 @@ struct FirstRunSheet: View {
         /// What the answer does, in the person's words.
         let detail: String
         let identifier: String
-        let face: Color, side: Color, ink: Color
+        let colors: KeyColors
     }
 
     static let answers = [
         Answer(mode: .developer, title: "Yes", detail: "You fly. Flight Deck stays out of your way.",
-               identifier: "first-run-yes", face: Color(red: 0.43, green: 0.39, blue: 0.98),
-               side: Color(red: 0.23, green: 0.19, blue: 0.66), ink: .white),
+               identifier: "first-run-yes", colors: .violet),
         Answer(mode: .guidedExplain, title: "A little", detail: "Your agent flies, and explains as it goes.",
-               identifier: "first-run-little", face: Color(red: 1, green: 0.60, blue: 0.24),
-               side: Color(red: 0.74, green: 0.33, blue: 0.08), ink: Color(red: 0.23, green: 0.08, blue: 0.02)),
+               identifier: "first-run-little", colors: .orange),
         Answer(mode: .guided, title: "No", detail: "Say what you want. Your agent builds it.",
-               identifier: "first-run-no", face: Color(red: 0.22, green: 0.86, blue: 0.76),
-               side: Color(red: 0.05, green: 0.52, blue: 0.47), ink: Color(red: 0.01, green: 0.17, blue: 0.18)),
+               identifier: "first-run-no", colors: .teal),
     ]
 }
 
-/// One chunky console key: a face on a thick side, which the face sinks into when pressed.
+/// One answer, on a key with a lamp that comes on while it is pointed at.
 private struct WelcomeKey: ButtonStyle {
     let answer: FirstRunSheet.Answer
     let isLit: Bool
@@ -227,16 +217,13 @@ private struct WelcomeKey: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed || isDown
-        let travel: CGFloat = down ? 8 : (isLit ? -2 : 0)
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        ZStack(alignment: .top) {
-            shape.fill(answer.side).frame(height: 98).offset(y: 10)
+        ConsoleKeyCap(colors: answer.colors, isLit: isLit, isDown: down) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(answer.title).font(.system(size: 25, weight: .heavy).width(.expanded))
                     Spacer()
                     Circle()
-                        .fill(isLit || down ? Color.white : answer.ink.opacity(0.22))
+                        .fill(isLit || down ? Color.white : answer.colors.ink.opacity(0.22))
                         .frame(width: 11, height: 11)
                         .shadow(color: .white.opacity(isLit || down ? 0.9 : 0), radius: 5)
                 }
@@ -247,18 +234,10 @@ private struct WelcomeKey: ButtonStyle {
                     .opacity(0.88)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(answer.ink)
             .padding(.horizontal, 18)
             .padding(.top, 13)
             .frame(maxWidth: .infinity, minHeight: 98, maxHeight: 98, alignment: .topLeading)
-            .background {
-                shape.fill(answer.face)
-                    .overlay(shape.strokeBorder(.white.opacity(isLit ? 0.85 : 0.28), lineWidth: isLit ? 2.5 : 1.5))
-            }
-            .offset(y: travel)
         }
-        .frame(height: 108)
-        .contentShape(Rectangle())
         .animation(.spring(response: 0.18, dampingFraction: 0.6), value: down)
         .animation(.spring(response: 0.25, dampingFraction: 0.65), value: isLit)
     }
