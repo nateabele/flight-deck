@@ -881,12 +881,14 @@ struct SessionTimelineScreen: View {
                             // again: a 34 MB transcript stopped at whatever the runway reached. This
                             // row is the top of what is held, so while it is on screen the reader is
                             // at that top, and each page that moves `oldest` asks for the next one.
-                            // It stops by itself: once pages push this row out of the list's
-                            // realised range, the task is cancelled. A 40-row "any of these asks"
+                            // It stops by itself: `ScrollbackAnchor` puts each page above the
+                            // reader, which takes this row off screen and cancels the task. Only a
+                            // finger holding the list at its top keeps the row there, and then
+                            // asking page after page is the point. A 40-row "any of these asks"
                             // zone was tried instead and paged through a whole transcript on launch,
                             // because rows inserted above the viewport count as appearing.
                             .task(id: model.feed.oldest) {
-                                guard model.olderFailure == nil else { return }
+                                guard !Task.isCancelled, model.olderFailure == nil else { return }
                                 model.prefetchOlder()
                             }
                     }
@@ -917,7 +919,17 @@ struct SessionTimelineScreen: View {
                                 reportWindow()
                                 guard entry.id == model.prefetchTriggerID else { return }
                                 isNearOldest = true
-                                model.prefetchOlder()
+                                // Asked once the list has settled, and only if the reader really
+                                // is this far up. A page landing above is laid out once before
+                                // `ScrollbackAnchor` puts the reader back, and that pass can show
+                                // this row for an instant: taken at its word, it started another
+                                // run off the end of the last. Anywhere above the row counts, so a
+                                // fling that has already passed it still gets its pages.
+                                Task {
+                                    try? await Task.sleep(for: .milliseconds(50))
+                                    guard readerIsNearOldest else { return }
+                                    model.prefetchOlder()
+                                }
                             }
                             .onDisappear {
                                 visibleIDs.remove(entry.id)
@@ -948,6 +960,8 @@ struct SessionTimelineScreen: View {
                             }
                     }
                 )
+                // Holds the reader's place when history lands above them, which `List` does not.
+                .background(ScrollbackAnchor(model: model))
                 // `.plain` HERE, unlike the fleet list, and the reason is the content rather than
                 // taste: this list holds full-width cards of command output, and inset-grouped's
                 // own card edges cut every one of them short and put a second rounded corner
@@ -1052,6 +1066,17 @@ struct SessionTimelineScreen: View {
                     }
                 }
             }
+        }
+
+        /// Whether any row on screen is at or above the prefetch trigger.
+        ///
+        /// Always, while less than a page is held: every row is that near the top. Said outright
+        /// because the opening jump to the newest message can have no row on screen for a moment,
+        /// and a session asked about then opened with no history read behind it.
+        private var readerIsNearOldest: Bool {
+            let depth = SessionTimelineModel.prefetchDepth
+            return model.rendered.count <= depth
+                || model.rendered.prefix(depth + 1).contains { visibleIDs.contains($0.id) }
         }
 
         /// The first and last visible entry ids, in feed order, handed to the model so it can spill
