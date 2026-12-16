@@ -51,12 +51,12 @@ final class GuideCodexTests: XCTestCase {
     // MARK: The pure half
 
     func testGuideSkillsResolveFromTheGuidePack() throws {
-        for (skill, name) in [(CodexBundledSkill.guideStart, "guide-start"), (.guideExplain, "guide-explain")] {
+        for (skill, name) in [(CodexBundledSkill.newProject, "new-project"), (.guideStart, "guide-start"), (.guideExplain, "guide-explain")] {
             let source = try XCTUnwrap(skill.bundledSource(bundle: bundle))
             XCTAssertTrue(source.path.hasSuffix("GuidePlugin/skills/\(name)"), source.path)
             XCTAssertEqual(skill.directoryName, "flightdeck-\(name)")
         }
-        XCTAssertEqual(CodexBundledSkill.guideSet, [.guideStart, .guideExplain])
+        XCTAssertEqual(CodexBundledSkill.guideSet, [.newProject, .guideStart, .guideExplain])
     }
 
     /// Codex asks, and its own reviewer answers, so nothing waits on a person and nothing the

@@ -2441,7 +2441,7 @@ final class SessionStore: ObservableObject {
             }, guideNote: { [weak self] session in
                 guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false,
                       !session.isSwarmWorker else { return nil }
-                return self.guidePack().map(GuideLaunch.skillFiles)
+                return self.guidePack().map(GuideLaunch.skillFolder)
             })
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)

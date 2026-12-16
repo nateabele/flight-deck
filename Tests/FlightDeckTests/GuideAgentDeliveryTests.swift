@@ -224,8 +224,32 @@ final class GuideAgentDeliveryTests: XCTestCase {
         let store = makeStore()
         _ = try await store.createSession(agent: .grok, in: project("guided")).get()
         let command = try XCTUnwrap(commands().first)
+        XCTAssertTrue(command.contains(GuidePluginLocation.skillFile("NAME", in: pack).path), command)
         for skill in CodexBundledSkill.guideSet {
-            XCTAssertTrue(command.contains(GuidePluginLocation.skillFile(skill.name, in: pack).path), command)
+            XCTAssertTrue(command.contains("`\(skill.name)`"), command)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: GuidePluginLocation.skillFile(skill.name, in: pack).path))
+        }
+    }
+
+    /// What the store's copy puts in each home: one whole folder per guide skill, the same bytes the pack
+    /// ships. A skill the orientation names and a home lacks is one its agent cannot run.
+    func testEveryGuideSkillReachesTheHomesOfCodexGrokAndAgy() async throws {
+        let bundle = Bundle(for: Self.self), names = ["new-project", "guide-start", "guide-explain"]
+        XCTAssertEqual(CodexBundledSkill.guideSet.map(\.name), names)
+        let codex = temp.appendingPathComponent("codex home"), grok = temp.appendingPathComponent("grok home")
+        let agy = temp.appendingPathComponent("agy home")
+        let installed = await CodexBundledSkill.installOffMainActor(
+            skills: CodexBundledSkill.guideSet, codexHome: codex, bundle: bundle, debugBuild: false)
+        XCTAssertTrue(installed)
+        for (agent, home) in [(AgentID.grok, grok), (.gemini, agy)] {
+            let copied = await AgentOrientation.installGuideSkills(agent: agent, home: home, bundle: bundle, debugBuild: false)
+            XCTAssertTrue(copied, "\(agent)")
+        }
+        for folder in [codex.appendingPathComponent("skills"), grok.appendingPathComponent("skills"), agy.appendingPathComponent("config/skills")] {
+            for name in names {
+                let copy = folder.appendingPathComponent("flightdeck-\(name)/SKILL.md")
+                XCTAssertEqual(try? Data(contentsOf: copy), try Data(contentsOf: GuidePluginLocation.skillFile(name, in: pack)), copy.path)
+            }
         }
     }
 
@@ -267,7 +291,7 @@ final class GuideAgentDeliveryTests: XCTestCase {
     }
 
     /// A project can become guided after its tab was made. The resumed tab is told to run
-    /// `guide-start`, so the skill has to be there.
+    /// a guide skill, so the skill has to be there.
     func testARestoredGuidedGrokTabGetsTheSkillsAndTheGuide() async throws {
         let store = makeStore(persistence: restoring(.grok, ["plain", "guided"]))
         XCTAssertTrue(store.restore(directoryExists: { _ in true }))
