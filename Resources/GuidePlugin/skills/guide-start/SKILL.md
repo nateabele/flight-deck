@@ -31,7 +31,7 @@ One folder holds one product and one brief. Never write a second product's brief
 
 ## Ask
 
-Ask what the product is for and who uses it. Ask in plain words. Ask one question at a time. Keep the person's own words. Do not ask about code, tools or hosting. You decide those.
+If the person has not said what they want yet, ask only this: "What would you like to make?" Otherwise ask what you still need to know about what the product is for and who uses it. Ask in plain words. Ask one question at a time. Keep the person's own words. Do not ask about code, tools or hosting. You decide those.
 
 Ask a follow-up only when you cannot write a section without the answer. Stop asking when you can write all five sections. Then write the brief, and confirm it.
 

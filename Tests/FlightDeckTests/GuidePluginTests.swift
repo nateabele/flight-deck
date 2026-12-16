@@ -132,6 +132,19 @@ extension GuidePluginTests {
         XCTAssertEqual(plain.out, "")
     }
 
+    /// A first message of "Test" was answered with "the session is working" and a folder path: the text
+    /// said what to do about a missing brief and never when to look. Real claude turns on the new text
+    /// opened with a question about the product.
+    func testTheFirstReplyOpensTheConversationWhateverThePersonTyped() throws {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: Bundle(for: Self.self)))
+        let start = try String(contentsOf: pack.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
+        for part in ["Before your first reply", "whatever the person's first message says", "leave out folder paths"] {
+            XCTAssertTrue(start.contains(part), part)
+        }
+        let skill = try String(contentsOf: pack.appendingPathComponent("skills/guide-start/SKILL.md"), encoding: .utf8)
+        XCTAssertTrue(skill.contains("What would you like to make?"))
+    }
+
     /// claude reads the orientation again at every `/clear` and compaction. In a tab whose project was
     /// switched off since, it would be told once more never to ask the person anything.
     func testOrientationIsSilentOnceTheProjectIsSwitchedOff() throws {
