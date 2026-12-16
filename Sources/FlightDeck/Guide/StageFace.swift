@@ -124,8 +124,9 @@ struct StageRow: Identifiable, Equatable {
     static func rows(plan: [StageSection], changes: [GuideStage.Change]) -> [StageRow] {
         let before = Dictionary(changes.map { ($0.id, $0.before) }, uniquingKeysWith: { first, _ in first })
         let shown = Set(plan.map(\.id))
-        return plan.map { StageRow(section: $0, before: before[$0.id]) }
-            + changes.filter { !shown.contains($0.id) }.map { StageRow(section: $0.after, before: $0.before) }
+        let extra = changes.filter { !shown.contains($0.id) }.map { StageRow(section: $0.after, before: $0.before) }
+        // A new name goes under the name.
+        return extra.filter { $0.id == "name" } + plan.map { StageRow(section: $0, before: before[$0.id]) } + extra.filter { $0.id != "name" }
     }
 
     /// What an empty part says it is for. Only the next one to talk about says it by itself: the same words
