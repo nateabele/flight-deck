@@ -13365,6 +13365,14 @@ final class SessionStore: ObservableObject {
         return ScreenPromptReader.read(inViewport: viewport)
     }
 
+    /// Whether a claude tab shows one of claude's own setup questions (`ScreenPromptReader.showsSetup`). For
+    /// a tab with no status yet. Same rules as `screenPrompt(for:)`.
+    func showsSetupScreen(for id: UUID) -> Bool {
+        guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude, moving[id] == nil,
+              let viewport = (injectorOverride ?? surfaces[id])?.readViewport() else { return false }
+        return ScreenPromptReader.showsSetup(inViewport: viewport)
+    }
+
     /// A folder-trust screen, when that is what a tab is showing — read with its own agent's
     /// grammar (`AgentAdapter.trustScreen`; claude's and grok's). Same rules as
     /// `screenPrompt(for:)`: never a sleeping or rolling-over tab, and served from the viewport

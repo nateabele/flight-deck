@@ -301,11 +301,16 @@ struct StageStrip: View {
         HStack(spacing: 14) {
             Image(systemName: "arrow.up").stageFont(20, .black).foregroundStyle(.white)
                 .frame(width: 44 * scale, height: 44 * scale).background(Circle().fill(StageColor.coral))
-            Text(face.line).stageFont(16, .bold).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(face.line).stageFont(16, .bold).foregroundStyle(.white)
+                if let detail = face.detail { Text(detail).stageFont(12.5, .medium).foregroundStyle(.white.opacity(0.66)) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(face.line)
+        .accessibilityLabel([face.line, face.detail].compactMap { $0 }.joined(separator: " "))
+        .accessibilityIdentifier("guide-stage-turn")
     }
 
     @ViewBuilder

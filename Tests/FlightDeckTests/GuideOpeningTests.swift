@@ -78,6 +78,7 @@ final class GuideOpeningTests: XCTestCase {
         let words = try ClaudeFlagQuoting.tokenize(typed).map(\.text)
         XCTAssertEqual(Array(words.suffix(2)), ["--", GuideLaunch.openingCommand], "a list flag takes every word up to the next flag: \(typed)")
         XCTAssertTrue(words.contains("/one dir"))
+        XCTAssertTrue(typed.hasPrefix("clear; claude "), "the command itself is nothing for this person to read")
         XCTAssertTrue(typed.hasSuffix("\n") && !typed.dropLast().contains("\n"), "one command, and it is run")
     }
 

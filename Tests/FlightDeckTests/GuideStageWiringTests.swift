@@ -154,7 +154,7 @@ final class GuideStageWiringTests: XCTestCase {
     /// Claude's setup, shown before it reports any status at all.
     func testClaudesSetupScreenIsItsTurnToAsk() throws {
         let store = makeStore(), tab = store.newSession(in: try project("shop").root).id
-        spy.viewportOverride = "Choose the text style that looks best\n\n❯ 1. Dark mode\n  2. Light mode\n"
+        spy.viewportOverride = try TimelineFixtureTests.text("login-theme-picker.captured", in: "Claude")
         store.maintenanceTickForTesting()
         XCTAssertEqual(store.guideStages.byTab[tab]?.turn, .dialog)
         XCTAssertEqual(store.guideStages.byTab[tab]?.keys, [])

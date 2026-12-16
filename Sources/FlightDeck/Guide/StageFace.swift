@@ -44,7 +44,8 @@ struct StageFace: Equatable {
             lamp = .asking
             self.keys = keys
             line = keys.isEmpty ? "\(agent) is asking you something in the terminal." : "\(agent) needs an answer."
-            detail = keys.isEmpty ? nil : "Press one, or answer in the terminal."
+            // Somebody who has never used a terminal cannot see that its lists are not for the mouse.
+            detail = keys.isEmpty ? "Choose with the arrow keys, then press Return." : "Press one, or answer in the terminal."
             return
         case .working:
             lamp = .working
@@ -184,6 +185,22 @@ enum StageArrangement: Equatable {
         let room = width - (cell ?? usualCell) * columns - padding
         guard room >= narrowest * scale else { return .folded(console: foldedHeight(scale)) }
         return .beside(panel: min(max(width * 0.4, narrowest * scale), room, widest * scale).rounded(.down))
+    }
+
+    /// What a window needs for the sidebar, 80 columns and a plan that reads well.
+    static let roomy = CGSize(width: 1360, height: 860)
+
+    /// `window` grown until the plan stands beside the terminal, as far as `screen` has room, and never
+    /// made smaller. The app's first window is 1000 points wide, where the plan folds: a person who had
+    /// just said that they do not write code never saw it.
+    static func roomy(_ window: CGRect, in screen: CGRect) -> CGRect {
+        let width = max(window.width, min(roomy.width, screen.width)), height = max(window.height, min(roomy.height, screen.height))
+        func place(_ middle: CGFloat, _ length: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat {
+            length >= to - from ? from : min(max(middle - length / 2, from), to - length)
+        }
+        guard width > window.width || height > window.height else { return window }
+        return CGRect(x: place(window.midX, width, screen.minX, screen.maxX).rounded(), y: place(window.midY, height, screen.minY, screen.maxY).rounded(),
+                      width: width, height: height)
     }
 
     /// One height whatever is on it. The terminal sits on top of it, and would reflow with every turn

@@ -238,7 +238,7 @@ final class StoreGuideGateSeams: GuideGateSeams {
 extension StoreGuideGateSeams: GuideStageSeams {
     func status(of tab: UUID) -> SessionStatus? { store?.status(for: tab) }
     func draft(of tab: UUID, fresh: Bool) -> String? { store?.composerDraft(of: tab, fresh: fresh) }
-    func showsSetupScreen(_ tab: UUID) -> Bool { store?.screenPrompt(for: tab) != nil }
+    func showsSetupScreen(_ tab: UUID) -> Bool { store?.showsSetupScreen(for: tab) ?? false }
     func gateHasDialog(_ tab: UUID) -> Bool { store?.guideGate?.isHandlingDialog(tab) ?? false }
 
     func dialogCall(of tab: UUID) -> String? { store?.openPromptCalls[tab] }

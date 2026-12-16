@@ -4,51 +4,41 @@ import XCTest
 /// stage, in the real app with a real claude. Every part of it has tests of its own; this is the only
 /// one that has all of them at once.
 ///
-/// **Spends real model turns and makes `~/Products`**, so it is skipped unless asked for, and it is for
-/// the UI-test Mac only (AGENTS.md rule 4). Never loop it:
-///
-///     TEST_RUNNER_FLIGHTDECK_GUIDED_LIVE=1 FD_UITEST_ONLY=FlightDeckUITests/GuidedLiveUITests ./scripts/smoke-remote.sh
+/// **Spends real model turns and makes `~/Products`**, so it is skipped unless `scripts/test-ui-guided-live.sh`
+/// runs it, which gives it a Mac nobody has used Flight Deck on and cleans up after it. For the UI-test Mac
+/// only (AGENTS.md rule 4), and never looped.
 ///
 /// It reads the stage the way a person does, and says what it sees: every change is a line
 /// "GUIDED-LIVE +12.3s …" in the run's log, and each step leaves a screenshot and the terminal's text.
-/// Nothing of that Mac's own is used but claude's API key: the state, the preferences and the claude
-/// profile are new, so claude asks here what it asks a person on their first day.
 final class GuidedLiveUITests: XCTestCase {
     private static let sentence = "I run a small bakery and want people to order bread for Saturday pickup."
     private static let offScript = "Hang on, is this going to cost me money? My sister says apps are expensive."
     /// Questions answered with a key before the plan has to be whole.
     private static let mostRounds = 7
 
-    /// Short: the app's control socket is in here, and a socket's path holds 103 bytes. The runner's own
-    /// temporary folder took it past that.
-    private static let root = URL(fileURLWithPath: "/tmp/fd-guided-live", isDirectory: true)
-    private static let claudeHome = root.appendingPathComponent("claude-home", isDirectory: true)
-    private static let suite = "dev.flightdeck.guided-live"
-    private static let home = FileManager.default.homeDirectoryForCurrentUser
-    private static let products = home.appendingPathComponent("Products", isDirectory: true)
-    private static let product = products.appendingPathComponent("First product", isDirectory: true)
-    private static let confirmation = product.appendingPathComponent(".guide/direction.confirmed.json")
+    /// What the script made: the folder of this run, its preferences, and the real home folder, which the
+    /// sandboxed runner does not get from `FileManager`.
+    private static let given = ProcessInfo.processInfo.environment
+    private static let product = (given["GUIDED_LIVE_HOME"] ?? "") + "/Products/First product"
+    private static let confirmation = product + "/.guide/direction.confirmed.json"
 
     private struct Stopped: Error, CustomStringConvertible { let description: String }
 
     private var app: XCUIApplication!
     private var start = Date()
     private var shots = 0
-    private var madeProducts = false
 
     // MARK: The run
 
     func testAPersonWhoDoesNotCodeGetsFromNoToAProduct() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["FLIGHTDECK_GUIDED_LIVE"] == "1",
-                          "spends real model turns; set TEST_RUNNER_FLIGHTDECK_GUIDED_LIVE=1 and run it on the UI-test Mac")
+        let given = Self.given
+        guard let root = given["GUIDED_LIVE_ROOT"], let suite = given["GUIDED_LIVE_SUITE"] else {
+            throw XCTSkip("run scripts/test-ui-guided-live.sh")
+        }
         continueAfterFailure = true
-        // Never in a folder somebody keeps products in.
-        guard !FileManager.default.fileExists(atPath: Self.products.path) else { throw Stopped(description: "~/Products is already there") }
-        madeProducts = true
         dismissFlightDeckCrashReports()
-        try prepare()
-        launch()
-        defer { finish() }
+        launch(root: root, suite: suite)
+        defer { app.terminate() }
         do {
             try welcome()
             try claudeSpeaksFirst()
@@ -165,11 +155,11 @@ final class GuidedLiveUITests: XCTestCase {
         let more = app.buttons["guide-stage-more"]
         for _ in 0..<6 where !button.isEnabled && more.exists { more.click(); wait(1) }
         guard until(8, { $0.approve == true }) else { throw Stopped(description: "\"Looks right\" never came on") }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.confirmation.path), "approved before anyone pressed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.confirmation), "approved before anyone pressed")
         shoot("ready")
         button.click()
         note("pressed Looks right")
-        let saved = until(5) { _ in FileManager.default.fileExists(atPath: Self.confirmation.path) }
+        let saved = until(5) { _ in FileManager.default.fileExists(atPath: Self.confirmation) }
         XCTAssertTrue(saved, ".guide/direction.confirmed.json was not written")
         if until(45, { look in ["is working", "is building"].contains { look.line?.contains($0) == true } }) {
             note("claude heard the approval")
@@ -295,10 +285,11 @@ final class GuidedLiveUITests: XCTestCase {
                 look.other.append("the brief card is up")
             }
             if node.elementType == .webView { look.hasProduct = true }
-            if node.elementType == .textView, let text = node.value as? String, text.count > look.terminal.count { look.terminal = text }
             node.children.forEach(walk)
         }
         walk(tree)
+        // Not from the snapshot, which cuts a value off after 512 characters.
+        look.terminal = terminal.value as? String ?? ""
         if let approve = look.approve, firstSeenApprove == nil { firstSeenApprove = approve }
         if look.summary != lastSummary { lastSummary = look.summary; note(look.summary) }
         return look
@@ -336,76 +327,17 @@ final class GuidedLiveUITests: XCTestCase {
         add(attachment)
     }
 
-    // MARK: A Mac nobody has used Flight Deck on
-
-    private func prepare() throws {
-        let files = FileManager.default
-        try? files.removeItem(at: Self.root)
-        try files.createDirectory(at: Self.claudeHome, withIntermediateDirectories: true)
-        // claude reads .claude/CLAUDE.md in every folder above the one it works in, so from ~/Products it
-        // finds this Mac's own, which the person this test plays does not have.
-        try Data(#"{"claudeMdExcludes": ["\#(Self.home.path)/.claude/**"]}"#.utf8)
-            .write(to: Self.claudeHome.appendingPathComponent("settings.json"))
-        let id = "F11D0000-0000-4000-8000-000000000002"
-        let account = #"{"agent":"claude","displayName":"First run","home":"\#(Self.claudeHome.absoluteString)","id":"\#(id)"}"#
-        let preferences = #"{"globalFlags":{"passthrough":[],"values":{}},"projectFlags":{},"#
-            + #""shell":{"clearChildSessionMarker":true,"environment":{}},"#
-            + #""storedAccountList":{"entries":[{"account":\#(account)}]},"storedAccounts":[\#(account)],"#
-            + #""storedAgentAccountDefaults":{"accounts":{"claude":"\#(id)"}}}"#
-        UserDefaults().removePersistentDomain(forName: Self.suite)
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: Self.suite))
-        defaults.set(Data(preferences.utf8), forKey: "preferences.v1")
-        XCTAssertTrue(defaults.synchronize())
-    }
-
-    private func launch() {
+    private func launch(root: String, suite: String) {
         app = XCUIApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
-            "-FlightDeckStateDir", Self.root.appendingPathComponent("state").path,
-            "-FlightDeckPreferencesSuite", Self.suite,
+            "-FlightDeckStateDir", root + "/state",
+            "-FlightDeckPreferencesSuite", suite,
             "-FlightDeckOfferFirstRun", "YES",
         ]
         app.launch()
         app.activate()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15), "no window appeared")
-    }
-
-    /// What claude wrote and ran goes with the run's result, then everything this made is removed.
-    /// `smoke-remote.sh` ends the tabs' daemons with their claude.
-    private func finish() {
-        let files = FileManager.default
-        for folder in [Self.product.appendingPathComponent(".guide"), Self.claudeHome.appendingPathComponent("projects")] {
-            for case let file as URL in files.enumerator(at: folder, includingPropertiesForKeys: nil) ?? .init() {
-                guard !file.hasDirectoryPath, let data = try? Data(contentsOf: file) else { continue }
-                attach(XCTAttachment(data: data, uniformTypeIdentifier: "public.plain-text"), "file " + file.lastPathComponent)
-            }
-        }
-        app.terminate()
-        guard madeProducts else { return }
-        // The product's own server outlives the tab when claude detached it.
-        for pid in processes(in: Self.products) { kill(pid, SIGTERM) }
-        wait(1)
-        try? files.removeItem(at: Self.products)
-        try? files.removeItem(at: Self.root)
-        UserDefaults().removePersistentDomain(forName: Self.suite)
-        XCTAssertFalse(files.fileExists(atPath: Self.products.path), "~/Products was left behind")
-    }
-
-    private func processes(in folder: URL) -> [pid_t] {
-        let lsof = Process(), output = Pipe()
-        lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        lsof.arguments = ["-a", "-u", String(getuid()), "-d", "cwd", "-Fpn"]
-        lsof.standardOutput = output
-        lsof.standardError = FileHandle.nullDevice
-        guard (try? lsof.run()) != nil else { return [] }
-        let text = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        var pid: pid_t = 0, found: [pid_t] = []
-        for line in text.split(separator: "\n") {
-            if line.hasPrefix("p") { pid = pid_t(line.dropFirst()) ?? 0 }
-            if line.hasPrefix("n"), pid > 1, line.dropFirst() == folder.path || line.dropFirst().hasPrefix(folder.path + "/") { found.append(pid) }
-        }
-        return found
     }
 }
 

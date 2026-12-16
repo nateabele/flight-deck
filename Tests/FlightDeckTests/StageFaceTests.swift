@@ -47,6 +47,7 @@ final class StageFaceTests: XCTestCase {
         XCTAssertNil(readable.approve, "approving must wait for the question in the terminal")
         let unreadable = face(.dialog, approval: .changed(digest: "d"), canKeep: true)
         XCTAssertEqual(unreadable.line, "Claude is asking you something in the terminal.")
+        XCTAssertEqual(unreadable.detail, "Choose with the arrow keys, then press Return.", "nobody is born knowing that")
         XCTAssertNil(unreadable.approve)
         XCTAssertEqual(unreadable.lamp, .asking)
     }

@@ -148,6 +148,9 @@ struct RootView: View {
         .sheet(.firstRun, in: sheets, isPresented: firstRunPresented, onDismiss: refocusTerminal) {
             FirstRunSheet { mode in
                 if let preferences { FirstRun.answer(mode, in: preferences, for: store) }
+                if mode != .developer, let window = SessionWindow.main, let screen = window.screen {
+                    window.setFrame(StageArrangement.roomy(window.frame, in: screen.visibleFrame), display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                }
                 firstRunOpen = false
             }
             .onAppear { if let preferences { FirstRun.offered(in: preferences, forced: FlightDeckApp.offersFirstRun()) } }
