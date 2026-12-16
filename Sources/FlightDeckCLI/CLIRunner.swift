@@ -235,6 +235,10 @@ final class CLIRunner {
             }
             return finish(69)
         }
+        if case .guideStage = invocation.command {
+            if Self.isSandboxRefusal(error) { err("flightdeck: the agent's sandbox blocked Flight Deck's control socket.") }
+            return finish(69)
+        }
         if Self.isSandboxRefusal(error) { return finish(77) }
         if delegateRunner == nil, case .delegate(let command) = invocation.command,
            DelegateCommandRunner.isRunVerb(command) {
@@ -380,6 +384,8 @@ final class CLIRunner {
             request(.accountSwitch(session: id, target: target))
         case .guideConfirmBrief(let path, let wait):
             confirmBrief(Self.absolutePath((path as NSString).expandingTildeInPath, cwd: context.cwd), wait: wait)
+        case .guideStage(let change):
+            changeStage(change)
         case .accountPick(let token):
             guard let id = sessionID(token) else { return }
             request(.accountPick(session: id))
@@ -953,6 +959,24 @@ final class CLIRunner {
                 let outOfScope = code == "out_of_scope" ? "Flight Deck’s settings do not let this tab ask about that project." : nil
                 self.err("flightdeck: \(message ?? outOfScope ?? code)")
                 self.finish(status)
+            default:
+                self.err("flightdeck: unexpected_reply")
+                self.finish(69)
+            }
+        }
+    }
+
+    /// `guide stage`. The skill goes on whatever this says, so it acts on none of these: 0 done, 2 refused
+    /// with one sentence, 69 no stage to change.
+    private func changeStage(_ change: String) {
+        let cid = transport.send(.guideStage(change: change))
+        replies[cid] = { frame in
+            switch frame {
+            case .ack: self.finish(0)
+            case .err(_, let code, let message):
+                let outOfScope = code == "out_of_scope" ? "Flight Deck’s settings do not let this tab change its stage." : nil
+                self.err("flightdeck: \(message ?? outOfScope ?? code)")
+                self.finish(code == "stage_refused" || code == "out_of_scope" ? 2 : 69)
             default:
                 self.err("flightdeck: unexpected_reply")
                 self.finish(69)

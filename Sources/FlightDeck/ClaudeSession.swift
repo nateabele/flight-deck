@@ -138,6 +138,14 @@ enum ClaudeSession {
             + (tail.isEmpty ? "" : " \(tail)") + "\n"
     }
 
+    /// `command`, a `launchCommand`, with the first message claude is given. It comes last and behind `--`,
+    /// because a list flag takes every word up to the next flag: after `--add-dir /a` the message was one
+    /// more folder, and claude opened with nothing to do (probed on 2.1.348). Never for `resumeCommand`,
+    /// which would say it again.
+    static func opening(_ command: String, with prompt: String) -> String {
+        "\(command.trimmingCharacters(in: .newlines)) -- \(shellQuoted(prompt))\n"
+    }
+
     /// The command for a session restored from a previous app launch. Reattaches to the
     /// existing conversation, falling back to a fresh session with the same id when the
     /// transcript has been deleted or pruned (`--resume` exits 1 in that case).

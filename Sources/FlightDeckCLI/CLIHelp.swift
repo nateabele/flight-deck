@@ -1291,6 +1291,19 @@ public enum CLIHelp {
                     ],
                     examples: ["flightdeck guide confirm-brief --project . --wait"]
                 ),
+                Page(
+                    name: "guide stage", summary: "change the stage beside this tab's terminal",
+                    usage: ["flightdeck guide stage CHANGE"],
+                    about: """
+                    The stage is the panel beside a guided tab that shows the plan and offers the
+                    person the next things to say. fd-guide keys, fd-guide show and fd-guide building
+                    run this with CHANGE, a piece of JSON; run those instead. It only ever changes
+                    the stage of the tab it is run in.
+
+                    Exits 0 when done, 2 when the change was refused, with the reason, and 69 when
+                    the tab has no stage open or Flight Deck could not be reached.
+                    """
+                ),
             ]
         ),
         Section(
@@ -1340,7 +1353,7 @@ public enum CLIHelp {
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
         Family(name: "lock", summary: "see and manage file locks",
                about: "Keeps agents of a swarm from editing one file at the same time. Editing a file locks it for the agent, and committing it frees it."),
-        Family(name: "guide", summary: "confirm a guided project's direction brief",
+        Family(name: "guide", summary: "confirm a guided project's direction brief, and change its stage",
                about: "A guided project is steered by a direction brief, .guide/direction.md, that the person confirms."),
         Family(name: "project", summary: "per-project settings",
                about: "Settings of a project open in Flight Deck: whether Flight Control is on."),

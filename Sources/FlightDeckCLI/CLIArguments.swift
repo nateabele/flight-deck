@@ -110,6 +110,8 @@ public enum CLICommand: Equatable {
     /// `guide confirm-brief --project P [--wait]`: P as typed. A path, not a project token: the app
     /// finds the brief at or above it, and a tab's worktree is in no project list.
     case guideConfirmBrief(project: String, wait: Bool)
+    /// `guide stage CHANGE`: what `fd-guide keys|show|building` hands on, already checked there.
+    case guideStage(change: String)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -565,6 +567,11 @@ public enum CLIArguments {
 
     private static func parseGuide(_ c: inout Cursor) throws -> CLICommand {
         let sub = try c.requirePositional("guide: missing subcommand")
+        if sub == "stage" {
+            let change = try c.requirePositional("guide stage: missing change")
+            if let extra = c.nextFlag() { throw Cursor.unknownFlag(extra, in: "guide stage") }
+            return .guideStage(change: change)
+        }
         guard sub == "confirm-brief" else { throw CLIUsageError("guide: unknown subcommand \"\(sub)\"") }
         var project: String?
         var wait = false

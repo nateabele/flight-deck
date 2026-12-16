@@ -1,0 +1,54 @@
+import FleetKit
+import Foundation
+import GuideKit
+
+// Which tabs have a stage, and what the store does for them.
+
+extension SessionStore {
+    func hasGuideStage(_ session: Session) -> Bool {
+        GuideLaunch.hasStage(mode: preferences?.guideMode ?? .developer,
+                             guided: preferences?.isGuided(project: session.workingDirectory) ?? false, worker: session.isSwarmWorker)
+    }
+
+    /// Gives every tab that should have a stage one, and takes it from the rest. On every beat, because a
+    /// mode or a project can be switched under an open tab. Two looks and nothing else for a coder.
+    func syncGuideStages() {
+        guard guideStages.seams != nil, preferences?.guideMode != .developer || !guideStages.byTab.isEmpty else { return }
+        guideStages.sync(Set(repos.flatMap(\.sessions).filter(hasGuideStage).map(\.id)))
+    }
+
+    func refreshGuideStages() {
+        syncGuideStages()
+        guideStages.refresh()
+    }
+
+    /// Whether a conversation that is just being made starts its project: there is a person to ask and no
+    /// brief yet. Asked only where a new conversation is launched, never for a resumed or restored one.
+    func opensNewProject(_ session: Session) -> Bool {
+        guard hasGuideStage(session) else { return false }
+        let project = GuideProject.locate(from: URL(fileURLWithPath: session.transcriptDirectory, isDirectory: true),
+                                          ceiling: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))
+        return project.map(Brief.state) ?? .absent == .absent
+    }
+
+    /// Whether `project`'s brief is on a stage the person can see, beside one of `askers`' terminals.
+    func isOnStage(_ project: URL, askers: Set<UUID>) -> Bool {
+        askers.contains { tab in
+            guard guideStages.visible(for: tab) != nil, let shown = guideStages.seams?.projectRoot(of: tab) else { return false }
+            return shown.resolvingSymlinksInPath().path == project.resolvingSymlinksInPath().path
+        }
+    }
+
+    /// `guide.stage` from `caller`. Only the caller's own stage, whose tab its token names: a plain shell
+    /// has none, and nothing in the request could name another.
+    func changeGuideStage(_ text: String, caller: ControlCaller, cid: Int) -> ServerFrame {
+        let change: StageChange
+        do { change = try StageRules.read(text) } catch {
+            return .err(cid: cid, code: "stage_refused", message: (error as? StageRefusal)?.message)
+        }
+        guard case .session(let tab) = caller, guideStages.apply(change, to: tab) else {
+            return .err(cid: cid, code: "no_stage", message: "No stage is open beside this tab.")
+        }
+        return .ack(cid: cid)
+    }
+}

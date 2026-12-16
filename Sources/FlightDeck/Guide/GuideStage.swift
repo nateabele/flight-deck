@@ -7,12 +7,15 @@ import GuideKit
 // Contract: docs/superpowers/specs/2026-12-15-new-project-stage.md.
 
 /// One per guided tab. Get it from `SessionStore.guideStages`.
+///
+/// It is told when something is sent and what the agent changes. Everything else it looks at, on the
+/// app's own half-second beat: the tab's status, the prompt, the brief. Nothing here keeps a timer.
 @MainActor
 final class GuideStage: ObservableObject {
     enum Turn: Equatable {
         /// The agent has finished and waits for the person.
         case theirs
-        /// The agent is busy, or a pressed key is on its way to it (`saying`).
+        /// The agent is busy, or a message is on its way to it (`saying`, when it was a key's).
         case working
         /// The person has text of their own in the prompt. The keys stay, dimmed: "Press Return to send yours."
         case typing
@@ -23,7 +26,7 @@ final class GuideStage: ObservableObject {
 
     enum Approval: Equatable {
         case notReady
-        /// Complete and waiting for "Looks right".
+        /// Waiting for "Looks right": the plan is whole, or its agent asks.
         case ready(digest: String)
         case approved
         /// Edited after it was approved. `changes` says how.
@@ -48,17 +51,19 @@ final class GuideStage: ObservableObject {
     /// Keys have just appeared and take no press yet. Only for how they look: `press` checks by itself.
     @Published private(set) var isSettling = false
     @Published private(set) var product: URL?
-    /// What is being built, while the product is not there to look at.
+    /// What is being built now. A turn that ends, or a product to look at, ends it.
     @Published private(set) var building: String?
     @Published private(set) var approval: Approval = .notReady
-    /// What an amendment changed. Empty unless `approval` is `.changed`.
+    /// What an amendment changed. Empty unless `approval` is `.changed`, and also when the approved text
+    /// was not kept.
     @Published private(set) var changes: [Change] = []
     /// Whether the approved text is at hand, so "Keep the old plan" can be offered.
     @Published private(set) var canKeepOldPlan = false
     /// The brief card's own rules (held for a second, read to its end) for the text on the stage, or nil
-    /// when there is nothing to approve. The view calls `appeared()` once the plan is on screen and
-    /// `reachedEnd(of:)` when its end has been, with this text's digest, and enables the approve button
-    /// on `canConfirm`. New text starts over by itself. `shown.notice` is a sentence to show.
+    /// when there is nothing to approve. The view calls `appeared()` once the plan is on screen,
+    /// `disappeared()` when it goes, and `reachedEnd(of:)` when its end has been on screen, with this
+    /// text's digest. It enables the approve button on `canConfirm`. New text starts over by itself.
+    /// `shown.notice` is a sentence to show.
     @Published private(set) var reading: BriefCardState?
 
     private let seams: GuideStageSeams?
@@ -66,6 +71,8 @@ final class GuideStage: ObservableObject {
     private let now: () -> Date
     private let pause: () async -> Void
 
+    /// `hold` is how long new text waits before it can be answered, and `pause` the wait between a turn's
+    /// end and reading its reply, which some agents write down a moment later.
     init(tab: UUID, seams: GuideStageSeams? = nil, hold: Duration = .seconds(1), now: @escaping () -> Date = Date.init,
          pause: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(400)) }) {
         self.tab = tab
@@ -75,23 +82,346 @@ final class GuideStage: ObservableObject {
         self.pause = pause
     }
 
-    func refresh() {}
-    func somethingWasSent() {}
-    func receive(_ change: StageChange) {}
-    func settle() async {}
+    // MARK: What the person does
 
     /// Types the key's sentence and sends it, or answers the dialog with it. Nothing while the keys
     /// settle, over the person's own text, or for a key that is not up any more.
-    func press(_ key: GuideKey) {}
-
-    /// "Looks right" and "Approve the change". Nothing unless `reading` allows it for this very text.
-    func approve(digest: String) {}
-
-    /// "Keep the old plan": puts the approved text back.
-    func keepOldPlan(digest: String) {}
+    func press(_ key: GuideKey) {
+        guard keys.contains(key), now().timeIntervalSince(keysCameUp) >= Self.settling else { return }
+        switch turn {
+        case .theirs: say(key.says)
+        case .dialog:
+            guard let dialog, let choice = choices.first(where: { $0.key == key }),
+                  seams?.answer(dialog, choice.answer, in: tab) == true else { return }
+            answered = (dialog.callID, now())
+            put([])
+            turn = .working
+        case .working, .typing: return
+        }
+    }
 
     /// A click on a section: asks the agent to talk about it next. Works when a key would.
-    func talkAbout(_ section: GuideKit.PlanSection) {}
+    func talkAbout(_ section: GuideKit.PlanSection) {
+        guard turn == .theirs else { return }
+        say("Let’s talk about “\(section.title.prefix(60))” next.")
+    }
+
+    /// "Looks right" and "Approve the change". Nothing unless `reading` allows it for this very text.
+    func approve(digest: String) { answer(digest, true) }
+
+    /// "Keep the old plan": puts the approved text back.
+    func keepOldPlan(digest: String) {
+        guard canKeepOldPlan else { return }
+        answer(digest, false)
+    }
+
+    private func say(_ text: String) {
+        // Looked at now and not as of the last beat: the person may have begun typing since.
+        guard (seams?.draft(of: tab, fresh: true) ?? "").isEmpty else {
+            turn = .typing
+            promptWasEmpty = false
+            return
+        }
+        // `somethingWasSent` runs inside, as for a message from anywhere else.
+        if seams?.say(text, to: tab) == true { saying = text }
+    }
+
+    // MARK: Keys
+
+    /// New keys ignore presses this long: the press was aimed at what was there before.
+    private static let settling: TimeInterval = 0.5
+    /// How long a message may go without its turn being seen before the person gets their keys back.
+    private static let patience: TimeInterval = 5
+
+    /// The keys the skill sent in this turn.
+    private var sent: [GuideKey] = []
+    private var keysCameUp = Date.distantPast
+    private var settlingEnds: Task<Void, Never>?
+    private var readingReply: Task<Void, Never>?
+
+    /// What the tab's status said at the last look.
+    private enum Seen { case nothing, busy, dialog, idle }
+    private var seen = Seen.nothing
+    /// When a message was last sent, until the agent is seen to start on it.
+    private var sentAt: Date?
+    private var promptWasEmpty = true
+
+    /// Anything at all was sent to the agent: a key, the phone, another agent, Flight Deck itself.
+    func somethingWasSent() {
+        sentAt = now()
+        sent = []
+        put([])
+        turn = .working
+    }
+
+    /// Published properties are written only when they change: the view redraws on every write.
+    private func forgetMessage() {
+        sentAt = nil
+        if saying != nil { saying = nil }
+    }
+
+    /// What the agent changed. Checked by `StageRules` before it comes here.
+    func receive(_ change: StageChange) {
+        switch change {
+        case .keys(let keys):
+            sent = keys
+            // The command and the status come by different ways, so the turn may be over already.
+            if seen == .idle, sentAt == nil { offerKeys() }
+        case .show(let url):
+            product = url
+            building = nil
+        case .building(let text): building = text
+        }
+    }
+
+    private func put(_ new: [GuideKey]) {
+        readingReply?.cancel()
+        guard new != keys else { return }
+        keys = new
+        settlingEnds?.cancel()
+        isSettling = !new.isEmpty
+        guard isSettling else { return }
+        keysCameUp = now()
+        settlingEnds = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.settling))
+            if !Task.isCancelled { self?.isSettling = false }
+        }
+    }
+
+    /// The keys for the reply that has just ended: the skill's, or the standard set for such a reply.
+    private func offerKeys() {
+        guard sent.isEmpty else { return put(sent) }
+        readingReply?.cancel()
+        readingReply = Task { [weak self, pause, seams, tab] in
+            await pause()
+            let reply = Task.isCancelled ? nil : await seams?.lastReply(of: tab)
+            guard let self, !Task.isCancelled else { return }
+            self.put(StageRules.standardKeys(afterQuestion: reply.map(StageRules.asks) ?? false))
+        }
+    }
+
+    /// Waits for what `refresh` started. For tests.
+    func settle() async { await readingReply?.value }
+
+    // MARK: Looking
+
+    /// The app's beat, and every status commit.
+    func refresh() {
+        refreshPlan()
+        refreshTurn()
+    }
+
+    private func refreshTurn() {
+        guard let seams else { return }
+        let status = seams.status(of: tab), before = seen
+        // The agent's own activity: with helpers running behind an idle prompt, the person can talk.
+        switch status?.agentActivity {
+        case nil: seen = .nothing
+        case .busy?: seen = .busy
+        case .waiting?: seen = status?.answerless == true || seams.gateHasDialog(tab) ? .busy : .dialog
+        case .idle?: seen = .idle
+        }
+        if seen != .dialog { (dialog, choices, answered) = (nil, [], nil) }
+        switch seen {
+        case .nothing:
+            put([])
+            if building != nil { building = nil }
+            let next: Turn = seams.showsSetupScreen(tab) ? .dialog : .working
+            if turn != next { turn = next }
+        case .busy:
+            // Out of a dialog it is the same turn going on. And a message's own turn may have sent keys
+            // already, before its status said it had begun: `somethingWasSent` dropped the older ones.
+            if before == .idle, sentAt == nil { sent = [] }
+            forgetMessage()
+            put([])
+            if turn != .working { turn = .working }
+        case .dialog: lookAtDialog(seams)
+        case .idle:
+            if building != nil, status?.activity == .idle { building = nil }
+            if let at = sentAt {
+                // Still to be typed, or typed and not seen to start. A turn too quick to be seen ends here too.
+                guard !seams.hasQueuedPrompt(tab), now().timeIntervalSince(at) > Self.patience else { return }
+                forgetMessage()
+                offerKeys()
+            } else if before != .idle { offerKeys() }
+            let isEmpty = (seams.draft(of: tab, fresh: false) ?? "").isEmpty
+            // An empty prompt may be one that was just sent, so it is believed on the second look.
+            let next: Turn = isEmpty && (promptWasEmpty || turn != .typing) ? .theirs : .typing
+            promptWasEmpty = isEmpty
+            if turn != next { turn = next }
+        }
+    }
+
+    // MARK: Dialogs
+
+    private struct Choice {
+        let key: GuideKey
+        let answer: PromptAnswer
+    }
+
+    private var dialog: OpenPrompt?
+    private var choices: [Choice] = []
+    /// The dialog a key answered, and when.
+    private var answered: (call: String, at: Date)?
+
+    private func lookAtDialog(_ seams: GuideStageSeams) {
+        forgetMessage()
+        let call = seams.dialogCall(of: tab)
+        if let call, call == answered?.call {
+            // Accepted is not landed. One still up after a while is asked about in the terminal.
+            if let answered, now().timeIntervalSince(answered.at) > Self.patience, turn != .dialog { turn = .dialog }
+            return
+        }
+        // The words only when there is another dialog: reading them can mean reading the transcript.
+        if call == nil || call != dialog?.callID {
+            dialog = call.flatMap { call in seams.dialog(of: tab).flatMap { $0.callID == call ? $0 : nil } }
+            choices = dialog.map(Self.choices) ?? []
+            // Keys that look the same for the next question are new keys all the same.
+            put([])
+            put(choices.map(\.key))
+        }
+        if turn != .dialog { turn = .dialog }
+    }
+
+    /// The choices of `open` as keys, or none when they cannot all be shown: some of them would hide the rest.
+    private static func choices(of open: OpenPrompt) -> [Choice] {
+        switch open {
+        case .question(_, let questions):
+            guard questions.count == 1, let question = questions.first, question.isAnswerable, !question.multiSelect,
+                  (1...StageRules.maxKeys).contains(question.options.count) else { return [] }
+            return question.options.enumerated().map { at, option in
+                let label = VisibleText.spelledOut(option.label)
+                return Choice(key: GuideKey(label: label, says: label, note: option.detail.map { VisibleText.spelledOut($0) }),
+                              answer: .option(index: at, label: option.label))
+            }
+        case .permission:
+            return [Choice(key: GuideKey(label: "Allow", says: "Allow", note: "Just this once"), answer: .allow),
+                    Choice(key: GuideKey(label: "Don’t allow", says: "Don’t allow"), answer: .deny)]
+        case .signIn: return []
+        }
+    }
+
+    // MARK: The plan and its approval
+
+    /// The two files an approval is made of, as they were last read.
+    private struct Stamp: Equatable {
+        private struct File: Equatable { var inode: UInt64, size: Int64, seconds: Int, nanoseconds: Int }
+        let root: URL?
+        private let brief: File?, confirmation: File?
+        let isAsked: Bool
+        var hasBrief: Bool { brief != nil }
+
+        init(root: URL?, isAsked: Bool) {
+            func file(_ url: URL) -> File? {
+                var info = stat()
+                guard stat(url.path, &info) == 0 else { return nil }
+                return File(inode: info.st_ino, size: info.st_size, seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+            }
+            self.root = root
+            self.isAsked = isAsked
+            let project = root.map(GuideProject.init(root:))
+            brief = project.flatMap { file($0.briefURL) }
+            confirmation = project.flatMap { file($0.confirmationURL) }
+        }
+    }
+
+    private static let changedNotice = "The plan changed while you were reading. Read it again before you approve it."
+
+    private var stamp: Stamp?
+    private var missedBrief = false
+    private let request = UUID()
+
+    /// Two `stat`s a beat, and a read only when one of them says so. Watching the folder instead misses a
+    /// file written in place, and watching the file misses one that is replaced.
+    private func refreshPlan(notice: String? = nil) {
+        guard let seams else { return }
+        let root = seams.projectRoot(of: tab), now = Stamp(root: root, isAsked: root.map(seams.isAsked) ?? false)
+        guard now != stamp || notice != nil else { return }
+        // An agent may save a file by deleting it and writing it again.
+        if stamp?.hasBrief == true, !now.hasBrief, !missedBrief {
+            missedBrief = true
+            return
+        }
+        missedBrief = false
+        stamp = now
+        guard let root, now.hasBrief else { return show(.empty, .notReady) }
+        let project = GuideProject(root: root)
+        // One that cannot be shown whole cannot be approved here. What it said before stays up.
+        guard let brief = try? BriefRequest.read(project) else {
+            (changes, canKeepOldPlan) = ([], false)
+            return offer(.notReady, nil)
+        }
+        let plan = Plan(markdown: brief.markdown)
+        var old: BriefConfirmation?
+        let next: Approval
+        switch Brief.state(in: project) {
+        case .confirmed(let confirmation) where confirmation.digest == brief.digest: next = .approved
+        case .stale(let confirmation, brief.digest):
+            next = .changed(digest: brief.digest)
+            old = confirmation
+        case .draft(brief.digest): next = plan.isComplete || now.isAsked ? .ready(digest: brief.digest) : .notReady
+        default:
+            // Written between the two reads.
+            stamp = nil
+            return
+        }
+        show(plan, next, old: old, reading: BriefRequest(id: request, project: root, markdown: brief.markdown, digest: brief.digest, notice: notice))
+    }
+
+    private func show(_ plan: Plan, _ approval: Approval, old: BriefConfirmation? = nil, reading: BriefRequest? = nil) {
+        func visible(_ text: String) -> String {
+            text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { VisibleText.spelledOut($0) }.joined(separator: "\n")
+        }
+        func visible(_ section: GuideKit.PlanSection) -> GuideKit.PlanSection {
+            GuideKit.PlanSection(kind: section.kind, title: visible(section.title), text: visible(section.text), id: section.id)
+        }
+        let name = plan.name.map { visible($0) }, sections = plan.sections.map { visible($0) }
+        if name != self.name { self.name = name }
+        if sections != self.plan { self.plan = sections }
+        let changes = old?.approvedText.map {
+            Plan.changes(from: Plan(markdown: $0), to: plan).map { Change(before: visible($0.before), after: visible($0.after)) }
+        } ?? []
+        if changes != self.changes { self.changes = changes }
+        let canKeep = old?.approvedText != nil
+        if canKeep != canKeepOldPlan { canKeepOldPlan = canKeep }
+        offer(approval, reading)
+    }
+
+    private func offer(_ approval: Approval, _ request: BriefRequest?) {
+        if approval != self.approval { self.approval = approval }
+        switch approval {
+        case .notReady, .approved: if reading != nil { reading = nil }
+        case .ready, .changed:
+            guard let request else { return }
+            if let reading { return reading.show(request) }
+            reading = BriefCardState(request: request, hold: hold) { [weak self] in self?.resolve($0, approved: $1) }
+        }
+    }
+
+    /// Every answer goes through the card's own state, which refuses one given too soon or unread.
+    private func answer(_ digest: String, _ approved: Bool) {
+        guard let reading, reading.shown.digest == digest else { return }
+        reading.answer(approved)
+    }
+
+    private func resolve(_ shown: BriefRequest, approved: Bool) {
+        guard let seams else { return }
+        var notice: String?
+        do {
+            if approved {
+                try seams.approve(shown.project, digest: shown.digest, on: tab)
+            } else {
+                try seams.keepOldPlan(shown.project, over: shown.digest, on: tab)
+            }
+        } catch BriefError.changed {
+            // They answered the old text, so the new one is shown.
+            notice = Self.changedNotice
+        } catch BriefError.noBrief, BriefError.noApprovedText {
+        } catch {
+            notice = "Couldn’t save your answer: \(error.localizedDescription)"
+        }
+        refreshPlan(notice: notice)
+    }
 }
 
 /// What a stage asks of the app. `StoreGuideGateSeams` is the real one.
@@ -99,7 +429,8 @@ final class GuideStage: ObservableObject {
 protocol GuideStageSeams: AnyObject {
     func status(of tab: UUID) -> SessionStatus?
     /// What is in the tab's prompt: "" for an empty one, nil when no prompt can be read. Wakes no sleeping tab.
-    func draft(of tab: UUID) -> String?
+    /// `fresh` for the screen as it is now and not as it was up to half a second ago.
+    func draft(of tab: UUID, fresh: Bool) -> String?
     /// Whether the agent, not far enough along to report a status, shows a question of its own on the screen.
     func showsSetupScreen(_ tab: UUID) -> Bool
     /// Whether a message for this tab is accepted and not typed yet.
@@ -131,19 +462,56 @@ final class GuideStages: ObservableObject {
     @Published private(set) var byTab: [UUID: GuideStage] = [:]
     /// The person's choice, for every tab, from the View menu or the panel's own button. Remembered.
     /// While it is false the brief card comes back, and `fd-guide keys` answers that no stage is open.
-    @Published var isShown = true
+    @Published var isShown: Bool {
+        didSet {
+            guard isShown != oldValue else { return }
+            defaults?.set(!isShown, forKey: Self.hiddenKey)
+            onChange()
+        }
+    }
+
     /// Set once by `FleetService.init`, which owns the services a stage reads. No tab has one before that.
     var seams: GuideStageSeams?
+    /// Called when a stage has come into the person's sight or gone out of it. A brief that waits on one
+    /// that is gone needs its card back.
+    var onChange: () -> Void = {}
     var defaults: UserDefaults?
-    init(defaults: UserDefaults? = .standard) { self.defaults = defaults }
+    private static let hiddenKey = "GuideStageHidden"
 
-    func sync(_ tabs: Set<UUID>) {}
-    func refresh() {}
-    func somethingWasSent(to tab: UUID) {}
-    func apply(_ change: StageChange, to tab: UUID) -> Bool { false }
+    init(defaults: UserDefaults? = .standard) {
+        self.defaults = defaults
+        isShown = defaults?.bool(forKey: Self.hiddenKey) != true
+    }
 
     /// The stage to draw beside `tab`'s terminal, or nil.
     func visible(for tab: UUID?) -> GuideStage? { isShown ? tab.flatMap { byTab[$0] } : nil }
+
+    /// Gives each of `tabs` a stage, and takes away every other.
+    func sync(_ tabs: Set<UUID>) {
+        let gone = Set(byTab.keys).subtracting(tabs), new = tabs.subtracting(byTab.keys)
+        guard let seams, !gone.isEmpty || !new.isEmpty else { return }
+        for tab in gone { byTab[tab] = nil }
+        for tab in new {
+            let stage = GuideStage(tab: tab, seams: seams)
+            byTab[tab] = stage
+            stage.refresh()
+        }
+        onChange()
+    }
+
+    func close(_ tab: UUID) { if byTab[tab] != nil { byTab[tab] = nil } }
+
+    /// Costs a coder one look at an empty dictionary.
+    func refresh() { for stage in byTab.values { stage.refresh() } }
+
+    func somethingWasSent(to tab: UUID) { byTab[tab]?.somethingWasSent() }
+
+    /// False when `tab` has no stage open.
+    func apply(_ change: StageChange, to tab: UUID) -> Bool {
+        guard let stage = visible(for: tab) else { return false }
+        stage.receive(change)
+        return true
+    }
 }
 
 /// The stage at each step of a conversation, for previews and layout tests. Nothing is behind it: its
