@@ -41,6 +41,113 @@ final class SwarmControllerCompletionTests: XCTestCase {
         XCTAssertEqual(c.record.agent(a)?.state, .working, "a watcher snapshot older than the claim is not a completion")
     }
 
+    // MARK: The watcher says a change once
+
+    /// A prompt is typed some time before `deliver` returns, so a quick agent closes its task while it
+    /// still counts as starting. Nothing else writes to br after that, so the watcher does not say it again.
+    func testATaskClosedWhileItsAgentStillCountsAsStartingFreesTheSlot() async {
+        let rig = SwarmRig()
+        rig.leases("codex-subs", 1)
+        rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block()), SwarmFixtures.task("fx-2", SwarmFixtures.block())]
+        let c = rig.controller(rig.record(cap: 1))
+        var states: [SwarmAgentState?] = []
+        rig.launcher.duringDeliver = { session in
+            guard states.isEmpty else { return }
+            rig.backend.statuses["fx-1"] = TaskStatusReading(status: "closed", assignee: "Agent1")
+            states.append(c.record.agent(session)?.state)
+            await c.taskSetChanged(inProgress: [])
+        }
+        await rig.run(c)
+        XCTAssertEqual(states, [.starting], "the close came before the launch was over")
+        await rig.run(c)
+        XCTAssertEqual(rig.backend.claims.map(\.task), ["fx-1", "fx-2"])
+        XCTAssertEqual(c.record.agents.map(\.task), ["fx-2"], "the same agent has the next task")
+        XCTAssertEqual(rig.launcher.resets, c.record.agents.map(\.session))
+        XCTAssertEqual(rig.store.log(swarm: c.record.id).filter { $0.kind == .close }.map(\.task), ["fx-1"])
+    }
+
+    /// The same for a change that br could not be asked about when the watcher said it.
+    func testACloseThatCouldNotBeReadFreesTheSlotOnceBrAnswers() async {
+        let rig = SwarmRig()
+        let (c, a) = await working(rig)
+        rig.backend.ready = [SwarmFixtures.task("fx-2", SwarmFixtures.block())]
+        rig.backend.statuses["fx-1"] = nil
+        await c.taskSetChanged(inProgress: [])
+        XCTAssertEqual(c.record.agent(a)?.task, "fx-1", "nothing is known yet")
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "closed", assignee: "Agent1")
+        await rig.run(c)
+        XCTAssertEqual(c.record.agent(a)?.task, "fx-2")
+    }
+
+    /// Nor, once br has answered, about one that a snapshot older than the claim lacks.
+    func testATickAsksNothingAboutATaskKnownToBeInProgress() async {
+        for (seen, asks) in [(Set(["fx-1"]), 0), ([], 1)] {
+            let rig = SwarmRig()
+            let (c, a) = await working(rig)
+            let before = rig.backend.statusCalls
+            await c.taskSetChanged(inProgress: seen)
+            for _ in 0..<3 { await rig.run(c) }
+            XCTAssertEqual(rig.backend.statusCalls - before, asks, "\(seen)")
+            XCTAssertEqual(c.record.agent(a)?.state, .working)
+        }
+    }
+
+    /// Three agents at work on t1, t2 and t3, which br has as they do.
+    private func three(_ rig: SwarmRig) -> SwarmController {
+        let agents = (1...3).map { n -> SwarmAgentRecord in
+            var agent = rig.agent("Agent\(n)", state: .working, task: "t\(n)")
+            agent.turnSeen = true
+            rig.backend.statuses["t\(n)"] = TaskStatusReading(status: "in_progress", assignee: agent.agentName)
+            return agent
+        }
+        return rig.controller(rig.record(cap: 3, agents: agents))
+    }
+
+    func testEachTaskAReportLacksIsAskedAboutOnce() async {
+        let rig = SwarmRig(), c = three(rig)
+        var asked: [String] = []
+        rig.backend.onStatus = { asked.append($0) }
+        await c.taskSetChanged(inProgress: [])
+        for _ in 0..<3 { await rig.run(c) }
+        XCTAssertEqual(asked, ["t1", "t2", "t3"])
+    }
+
+    /// An answer from before a report says nothing about it, also when that report lists the same tasks.
+    func testAnAnswerFromBeforeAReportWithTheSameTasksIsNotHeldAgainstIt() async {
+        let rig = SwarmRig()
+        let (c, a) = await working(rig)
+        let ours = TaskStatusReading(status: "in_progress", assignee: "Agent1")
+        var asked = 0
+        rig.backend.onStatus = { _ in
+            asked += 1
+            guard asked == 1 else { return }
+            rig.backend.statuses["fx-1"] = nil            // br does not answer about the next report
+            await c.taskSetChanged(inProgress: [])
+            rig.backend.statuses["fx-1"] = ours
+        }
+        await c.taskSetChanged(inProgress: [])
+        XCTAssertEqual(asked, 2)
+        rig.backend.statuses["fx-1"] = TaskStatusReading(status: "closed", assignee: "Agent1")
+        await rig.run(c)
+        XCTAssertEqual(c.record.agent(a)?.lastTask, "fx-1")
+    }
+
+    /// Each read of a br that hangs takes a minute, and the swarm does nothing else meanwhile.
+    func testAPassEndsAtTheFirstReadWithNoAnswerAndTheNextStartsWithAnotherAgent() async {
+        let rig = SwarmRig(), c = three(rig)
+        rig.backend.statuses = [:]
+        var asked: [String] = []
+        rig.backend.onStatus = { asked.append($0) }
+        await c.taskSetChanged(inProgress: [])
+        XCTAssertEqual(asked, ["t1"])
+        for _ in 0..<3 { await rig.run(c) }
+        XCTAssertEqual(asked, ["t1", "t2", "t3", "t1"])
+        // One that never answers keeps no other agent.
+        rig.backend.statuses["t3"] = TaskStatusReading(status: "closed", assignee: "Agent3")
+        for _ in 0..<2 { await rig.run(c) }
+        XCTAssertEqual(c.record.agents.map(\.lastTask), [nil, nil, "t3"])
+    }
+
     func testATaskBackToOpenIsLoggedAndTheAgentTreatedAsIdle() async {
         let rig = SwarmRig()
         let (c, a) = await working(rig)

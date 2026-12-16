@@ -27,6 +27,8 @@ final class SwarmController {
         var ownedByIntake: (String) -> Bool = { _ in false }
         /// The agents' file locks. A closure, because the app sets them after it makes the swarm.
         var locks: () -> (any SwarmLocks)? = { nil }
+        /// The watcher's last report, which the project's swarms share.
+        var inProgress = InProgressReport()
         /// How long an agent that holds a claim may take to be reset before its task goes back.
         var resetPatience: TimeInterval = SwarmTiming.resetPatience
         /// Whether the agent said BLOCKED: and sits idle since.
@@ -97,6 +99,8 @@ final class SwarmController {
     /// Task → the released agent still holding it: a need release whose give-back failed. Every
     /// tick retries exactly these, while br still says that agent holds the task.
     private var unreturned: [String: String] = [:]
+    /// The agent whose task br last gave no answer about.
+    private var unanswered: UUID?
     /// Tasks going on hold, which we may still write to ourselves.
     private var goingOnHold: Set<String> = []
     /// Config → the tasks whose agents never took their prompts. Whether that was the config's fault or
@@ -149,6 +153,7 @@ final class SwarmController {
         await retryUnreconciled()
         await retryUnreturned()
         await sweepClosedTabs()
+        _ = await freeEndedTasks()
         await returnLostTasks()
         noteWaits()
         retryLaunches()
@@ -162,15 +167,34 @@ final class SwarmController {
         changed()
     }
 
-    /// Called with the Observe watcher's in-progress task ids for this project. A working agent
-    /// whose task left that set is asked about through `br show`, because "left in_progress"
-    /// means closed, reopened, or merely a watcher snapshot that predates the claim.
-    func taskSetChanged(inProgress: Set<String>) async {
+    /// The Observe watcher reported this project's in-progress tasks (`Dependencies.inProgress`).
+    func taskSetChanged() async {
+        let freed = await freeEndedTasks()
+        changed()
+        if freed { await tick(); await settle() }
+    }
+
+    /// A working agent whose task the last report lacks is asked about through `br show`, because that
+    /// means closed, reopened, or merely a report that predates the claim. True when an agent was freed.
+    ///
+    /// The pass ends at the first read with no answer: br may hang, each read then takes a minute, and
+    /// the tick waits for it. The next pass begins with the agent after that one, so that a task br can
+    /// never read keeps no other agent.
+    private func freeEndedTasks() async -> Bool {
         var freed = false
-        for agent in record.agents where agent.state == .working {
+        var agents = record.agents.filter { $0.state == .working }
+        if let last = agents.firstIndex(where: { $0.session == unanswered }) {
+            agents = Array(agents[(last + 1)...] + agents[...last])
+        }
+        for agent in agents {
             // A task being reclaimed reads as open before its agent is retired.
-            guard let task = agent.task, !inProgress.contains(task), !deps.inHandoff(task), !reclaiming.contains(agent.session),
-                  let reading = await deps.backend.status(task, project: project) else { continue }
+            guard let task = agent.task, deps.inProgress.lacks(task), !deps.inHandoff(task),
+                  !reclaiming.contains(agent.session) else { continue }
+            let report = deps.inProgress.number
+            guard let reading = await deps.backend.status(task, project: project) else {
+                unanswered = agent.session
+                break
+            }
             // The loop walks a snapshot. A sweep (closed tab) or stop() may have retired this
             // agent during the read, releasing its lease; setting it idle again would revive it
             // with that lease, and the next sweep would release it a second time.
@@ -186,7 +210,7 @@ final class SwarmController {
                 await noteClose(task)
                 freed = true
             } else if reading.status == "in_progress", reading.assignee == agent.agentName {
-                continue
+                deps.inProgress.confirm(task, in: report)
             } else {
                 // Spec §4: back to open (or taken over) while its agent still held it.
                 record.update(agent.session) { $0.state = .idle; $0.task = nil; $0.stateSince = now() }
@@ -198,8 +222,7 @@ final class SwarmController {
                 freed = true
             }
         }
-        changed()
-        if freed { await tick(); await settle() }
+        return freed
     }
 
     /// A tab the user closed (Review Focus): its claim goes back to open unless the task is

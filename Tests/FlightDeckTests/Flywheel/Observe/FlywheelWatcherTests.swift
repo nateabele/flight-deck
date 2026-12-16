@@ -109,6 +109,58 @@ final class FlywheelWatcherTests: XCTestCase {
                        "a write that lands during an in-flight repoll must not be silently absorbed into the new baseline")
     }
 
+    /// br as it was when a read began: the first in-progress read answers only once the test lets it.
+    /// Like the real runner, it has no answer for a task that was cancelled.
+    private final class HeldRunner: FlywheelProcessRunner, @unchecked Sendable {
+        private let lock = NSLock()
+        private var lists = 0
+        private var held: CheckedContinuation<Void, Never>?
+        var isHeld: Bool { lock.withLock { held != nil } }
+        func release() { lock.withLock { held }?.resume() }
+
+        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+            guard args.first == "list" else { return ("", 127) }
+            let isFirst = lock.withLock { lists += 1; return lists == 1 }
+            if isFirst { await withCheckedContinuation { c in lock.withLock { held = c } } }
+            try Task.checkCancellation()
+            guard isFirst else { return (#"{"issues":[]}"#, 0) }
+            return (#"{"issues":[{"id":"t-1","title":"t","status":"in_progress","assignee":"CopperDuck"}]}"#, 0)
+        }
+    }
+
+    /// The beat that sees the change uses it up, and the poll it asks for is refused while one runs.
+    func testAChangeDuringAPollIsSeenWithoutAFurtherChange() async throws {
+        try await changeDuringAPoll { await $0.repollNow() }
+    }
+
+    /// The same for a poll that a beat asked for: the next beat's wait replaces that one's.
+    func testAChangeDuringAPollThatABeatAskedForIsSeenToo() async throws {
+        try await changeDuringAPoll { $0.drain() }
+    }
+
+    private func changeDuringAPoll(line: UInt = #line, _ start: @escaping @MainActor (FlywheelWatcher) async -> Void) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let beads = dir.appendingPathComponent("beads.db")
+        try Data().write(to: beads)
+        let br = HeldRunner()
+        var seen: [[String]?] = []       // nil: a read without an answer
+        let w = FlywheelWatcher(project: dir.path, watchPaths: [beads], reads: FlywheelReadCommands(runner: br, brPath: "br"), clock: nil,
+                                debounce: .milliseconds(10), onChange: { seen.append($0.beads?.map(\.id)) })
+        let poll = Task { await start(w) }
+        for _ in 0..<500 where !br.isHeld { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(br.isHeld, line: line)
+        try "closed".write(to: beads, atomically: true, encoding: .utf8)
+        w.drain()
+        try await Task.sleep(for: .milliseconds(300))      // past the debounce, with the poll still running
+        XCTAssertEqual(seen, [], line: line)
+        br.release()
+        await poll.value
+        for _ in 0..<3 { w.drain(); try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(seen, [["t-1"], []], line: line)
+    }
+
     // MARK: Local lanes
 
     /// A watcher over a br that has answered once, a settable clock and settable local lanes.
