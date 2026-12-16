@@ -40,7 +40,7 @@ email never fails the request.
 Where the contract leaves room, the Worker takes the reading that refuses fewer reports.
 
 - 2 MB is 2 MiB (2,097,152 bytes) for the whole body: the zip, `meta` and the multipart framing. 64 KB is
-  65,536 bytes. Send a `Content-Length`: without one the Worker uses several times the CPU to read the body.
+  65,536 bytes. This is the hard cap; the app trims its reports to 750 KB. Send a `Content-Length`: without one the Worker uses several times the CPU to read the body.
 - "Characters" are what a person counts (Swift's `count`), not bytes or UTF-16 units.
 - `contact` may be left out; that means `null`. Fields the contract does not name are dropped.
 - A file name in `files` is at most 512 characters.
@@ -184,10 +184,16 @@ That is because of CPU. On Workers Free a request may use 10 ms; a Durable Objec
 - [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/): "CPU per request | 30
   seconds (default)". Other rows of that table give Free and Paid different values; this one does not.
 
-When the Worker still did everything, Cloudflare measured 7 to 14 ms for the first report and 1 ms for its retry.
-The work itself is small (in local workerd, once warm: 0.4 ms for a 0.4 MB zip and 1.6 ms for 2 MB, more than half of
-it hashing), but reports are rare, so nearly every real one is the first of its process.
-`npm run live-test` prints what Cloudflare measures for each request and each ledger call.
+Cloudflare measured this on the live service on 2026-12-15, with `npm run live-test`:
+
+| Zip | First report | Its retry | `ledger.keep` |
+|---|---|---|---|
+| 0.4 MB, like a real one | 7 ms | 2 ms | 6 ms |
+| 1.9 MB, near the hard cap | **17 ms** | 5 ms | 14 ms |
+
+The first column is the one to watch. Reports are rare, so nearly every real one is the first of its process. It grows
+by about 7 ms for each MB, so **the app trims its reports to 750 KB**, which should take about 9 ms. 2 MB stays the
+hard cap: a report between the two still goes through as long as it is rare.
 
 What this asks of the ledger:
 

@@ -171,8 +171,10 @@ Each sends one made-up report and checks the 201, the 200 for a retry, that the 
 objects in R2 through `fetch-report`, and that Cloudflare accepted the email. Then it deletes what it
 stored and ends with `LIVE TEST PASS`. If anything could not be deleted, it fails and names the object.
 
-Both print the CPU time that Cloudflare measured for each request and each ledger call, and fail if a request took
-more than the Free plan's 10 ms. Ledger calls have 30 s. `--large` sends 1.9 MB, close to the most allowed.
+Both print the CPU time that Cloudflare measured for each request and each ledger call. The first sends 400 KB, like a
+real report, and fails if a request took more than the Free plan's 10 ms; it took 7 on 2026-12-15. `--large` sends
+1.9 MB, near the hard cap of 2 MB, and took 17. That only prints a warning, because the app trims its reports to
+750 KB and Cloudflare tolerates rare overruns. Ledger calls have 30 s; storing took them 6 and 14 ms.
 
 "Accepted" means that Cloudflare took the email, not that it arrived. **Look for two emails titled
 `SYNTHETIC LIVE TEST`**, in spam as well. Each test also leaves one line in the ledger, with no report text,
