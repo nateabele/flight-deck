@@ -10,9 +10,9 @@ struct LaneSettingsSection: View {
     @StateObject private var model: LaneSetupModel
     @Environment(\.controlActiveState) private var window
 
-    init(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL? = { nil }) {
+    init(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL? = { nil }, keepsBranch: @escaping () -> Bool = { false }) {
         self.init(project: project, preferences: preferences,
-                  model: LaneSetupModel(.live(project: project, preferences: preferences, lastLog: lastLog)))
+                  model: LaneSetupModel(.live(project: project, preferences: preferences, lastLog: lastLog, keepsBranch: keepsBranch)))
     }
 
     /// `model`: one that a render has brought to the state it draws.
@@ -89,6 +89,9 @@ struct LaneSettingsSection: View {
 enum LaneSettingsText {
     static let place = "These settings are kept in .flightdeck/lanes.json in this project."
 
+    /// Beside Stop Using Branches.
+    static let stopping = "New intakes share main again. Intakes that have a branch, or are getting one, go on until their work has landed."
+
     struct Header: Equatable {
         var title: String
         var detail: String
@@ -106,6 +109,9 @@ enum LaneSettingsText {
         } else if state == .ready, case .reviewing = step {
             header.title = "Changed, and not approved yet"
             header.detail = "The commands that you approved before are used until you approve these."
+        } else if state == .stopped {
+            header.title = "Use branches again"
+            header.detail = "Once you approve the commands, a second intake works on its own branch again."
         }
         return header
     }
@@ -121,7 +127,10 @@ enum LaneSettingsText {
         case .ready:
             Header(title: "Ready", detail: "A second intake works on its own branch. Each finished wave lands on main after the project's tests pass.", button: "Edit…")
         case .stopped:
-            Header(title: "Not used", detail: "New intakes share main. Branches that exist go on until their work has landed.", button: "Use Again…")
+            Header(title: "Not used", detail: "New intakes share main. Intakes that have a branch, or are getting one, go on until their work has landed.", button: "Use Again…")
+        case .finishingNeedsApproval:
+            Header(title: "Changed since you approved it", detail: "Intakes that have a branch wait until you approve the commands. New intakes still share main.",
+                   needsYou: true, button: "Review…")
         case .invalid(let why):
             Header(title: "The settings file cannot be used", detail: "\(why). Flight Deck does not write over it: correct it, or delete it and set up again.",
                    needsYou: true, button: "Show File")
@@ -149,7 +158,7 @@ private struct LaneSettingsFields: View {
     /// What it does stands beside it, and an approval undoes it, so it asks nothing more.
     private var stop: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            LaneCaption("New intakes share main again. Branches that exist go on until their work has landed.")
+            LaneCaption(LaneSettingsText.stopping)
             Spacer(minLength: 0)
             Button("Stop Using Branches") { model.stopUsing() }
                 .fixedSize()

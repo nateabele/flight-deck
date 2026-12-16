@@ -278,6 +278,29 @@ final class LaneCardTests: XCTestCase {
         XCTAssertNil(desk.answer(.showLog, swarm: record.id))
     }
 
+    /// Each answer takes a line, and in a low window the branch's line was pushed out of view.
+    func testOnlyTheNewestAnswerShows() async {
+        let record = record()
+        let (service, landings, desk) = desk(record)
+        landings.views[record.id] = landing(.halted, "Landing stopped", needsYou: true)
+        landings.logs[record.id] = URL(fileURLWithPath: "/tmp/log")
+        landings.refusal = "another landing has the turn"
+        var isThere = false
+        desk.files = .init(exists: { _ in isThere }, open: { _ in }, reveal: { _ in })
+        let buttons: [LaneCard.Action] = [.showLog, .retry]
+        XCTAssertNil(desk.newestAnswer(to: buttons, swarm: record.id))
+        desk.perform(.showLog, record: record, service: service)
+        desk.perform(.retry, record: record, service: service)
+        await settle(desk)
+        XCTAssertEqual(desk.newestAnswer(to: buttons, swarm: record.id), .init(action: .retry, text: "another landing has the turn"))
+        desk.perform(.showLog, record: record, service: service)
+        XCTAssertEqual(desk.newestAnswer(to: buttons, swarm: record.id), .init(action: .showLog, text: "The log is gone"), "asked again")
+        isThere = true
+        desk.perform(.showLog, record: record, service: service)
+        XCTAssertEqual(desk.newestAnswer(to: buttons, swarm: record.id)?.action, .retry, "it still stands")
+        XCTAssertNil(desk.newestAnswer(to: [.showLog], swarm: record.id), "only for a button that is there")
+    }
+
     func testAFolderThatIsGoneSaysSo() {
         let record = record(.stopped)
         let (service, _, desk) = desk(record)

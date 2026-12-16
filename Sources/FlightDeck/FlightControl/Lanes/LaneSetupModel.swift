@@ -19,13 +19,21 @@ final class LaneSetupModel: ObservableObject {
         /// The local branches; nil when git cannot say.
         var branches: () async -> Set<String>? = { nil }
         var lastLog: () -> URL? = { nil }
-        /// The person stopped using branches, and did not approve the commands again since.
-        var isStopped: () -> Bool = { false }
+        /// The commands that the intakes with a branch still run, once the person stopped using branches; nil when
+        /// they did not, or approved the commands for all again since.
+        var finishing: () -> String? = { nil }
+        /// Changes that approval, and no other.
+        var approveFinishing: (String) -> Void = { _ in }
+        /// An intake has a branch, or is getting one.
+        var keepsBranch: () -> Bool = { false }
         var stop: () -> Void = {}
         var folderExists: () -> Bool = { true }
     }
 
-    enum State: Equatable { case notSetUp, needsApproval(isChanged: Bool), ready, stopped, invalid(String) }
+    enum State: Equatable { case notSetUp, needsApproval(isChanged: Bool), ready, stopped, invalid(String)
+        /// Stopped, and the commands that the intakes with a branch run have changed since.
+        case finishingNeedsApproval
+    }
 
     enum Step: Equatable {
         case closed
@@ -88,7 +96,13 @@ final class LaneSetupModel: ObservableObject {
         let approved = inputs.approved()
         state = switch LaneReadiness.of(loaded, approved: approved) {
         case .notSetUp: .notSetUp
-        case .needsApproval: inputs.isStopped() ? .stopped : .needsApproval(isChanged: approved != nil)
+        case .needsApproval(let settings):
+            if let finishing = inputs.finishing() {
+                // With no branch left nobody runs them, whatever they say.
+                finishing == settings.commandDigest || !inputs.keepsBranch() ? .stopped : .finishingNeedsApproval
+            } else {
+                .needsApproval(isChanged: approved != nil)
+            }
         case .ready: .ready
         case .invalid(let why): .invalid(why)
         }
@@ -104,12 +118,14 @@ final class LaneSetupModel: ObservableObject {
         if case .invalid = state {} else { readBranches() }
         switch state {
         case .invalid: break
-        case .needsApproval, .stopped: if case .loaded(let settings) = loaded { step = .reviewing(Self.cleaned(settings)) }
+        case .needsApproval, .stopped, .finishingNeedsApproval: if case .loaded(let settings) = loaded { step = .reviewing(Self.cleaned(settings)) }
         case .ready: if case .loaded(let settings) = loaded { edit(settings) }
         case .notSetUp:
             isProposal = true
             step = .looking
-            look { [weak self] scan in
+            var copy: [String] = []
+            if case .loaded(let settings) = loaded { copy = settings.copy }
+            look(for: copy) { [weak self] scan in
                 guard let self, step == .looking else { return }
                 // A file with no test command yet keeps the rest of what it says.
                 var proposal = scan.proposal
@@ -149,7 +165,7 @@ final class LaneSetupModel: ObservableObject {
         draft = settings
         step = .editing
         listFiles()
-        if scan == nil { look { [weak self] _ in self?.listFiles() } }
+        if scan == nil { look(for: settings.copy) { [weak self] _ in self?.listFiles() } }
     }
 
     /// Either shows the commands for approval, or saves at once when they are as they were approved.
@@ -175,7 +191,8 @@ final class LaneSetupModel: ObservableObject {
         return "Copies \(settings.copy.count) file\(settings.copy.count == 1 ? "" : "s"): " + settings.copy.joined(separator: ", ")
     }
 
-    /// No new branch is cut. The approval stays with those that exist, until they have landed.
+    /// No new intake gets a branch. One that has a branch, or is getting one, keeps the approval until its work
+    /// has landed: a branch that is still to be made, or whose making failed, is made after this too.
     func stopUsing() {
         guard state == .ready else { return }
         inputs.stop()
@@ -184,7 +201,8 @@ final class LaneSetupModel: ObservableObject {
 
     func approve() {
         guard canApprove, case .reviewing(let shown) = step, write(shown) else { return }
-        inputs.approve(shown.commandDigest)
+        // Approved for what the header says: after a stop, the intakes that have a branch, and nobody else.
+        if state == .finishingNeedsApproval { inputs.approveFinishing(shown.commandDigest) } else { inputs.approve(shown.commandDigest) }
         close()
     }
 
@@ -287,10 +305,11 @@ final class LaneSetupModel: ObservableObject {
         }
     }
 
-    private func look(_ then: @escaping (LaneScan) -> Void) {
+    /// `copy`: what the settings that are opened copy. Not the draft's, which can be that of the last time.
+    private func look(for copy: [String], _ then: @escaping (LaneScan) -> Void) {
         isScanning = true
-        work = Task { [weak self, inputs, draft] in
-            let scan = await inputs.scan(draft.copy)
+        work = Task { [weak self, inputs] in
+            let scan = await inputs.scan(copy)
             guard !Task.isCancelled, let self else { return }
             self.scan = scan
             isScanning = false
@@ -344,7 +363,8 @@ enum LanePatternTrial {
 
 extension LaneSetupModel.Inputs {
     @MainActor
-    static func live(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL?) -> Self {
+    static func live(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL?,
+                     keepsBranch: @escaping () -> Bool = { false }) -> Self {
         let url = URL(fileURLWithPath: project, isDirectory: true), store = LaneSettingsStore()
         return Self(load: { store.load(project: url) }, save: { try store.save($0, project: url) },
                     approved: { preferences.projectSettings(project).laneCommandsApproved },
@@ -357,7 +377,17 @@ extension LaneSetupModel.Inputs {
                     scan: { await LaneScan.run(project: project, copy: $0) },
                     branches: { await LandingGit().branches(in: project).map { Set($0.tips.keys) } },
                     lastLog: lastLog,
-                    isStopped: { preferences.projectSettings(project).hasStoppedLanes },
+                    finishing: {
+                        let settings = preferences.projectSettings(project)
+                        return settings.hasStoppedLanes ? settings.laneCommandsFinishing : nil
+                    },
+                    approveFinishing: { digest in
+                        var settings = preferences.projectSettings(project)
+                        guard settings.hasStoppedLanes else { return }
+                        settings.laneCommandsFinishing = digest
+                        preferences.setProjectSettings(project, settings)
+                    },
+                    keepsBranch: keepsBranch,
                     stop: {
                         var settings = preferences.projectSettings(project)
                         settings.laneCommandsFinishing = settings.laneCommandsApproved

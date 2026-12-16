@@ -13,6 +13,8 @@ struct FlightControlRoutingPane: View {
     let project: String?
     /// The newest log of a project's tests, for its parallel intakes.
     var lastTestLog: (String) -> URL? = { _ in nil }
+    /// Whether an intake of a project has a branch, or is getting one.
+    var keepsBranch: (String) -> Bool = { _ in false }
 
     @FocusState private var focus: RoutingFocus?
     @State private var selection: String?
@@ -22,9 +24,11 @@ struct FlightControlRoutingPane: View {
     @State private var drop: DropMark?
     @State private var showsCompiler = false
 
-    init(routing: RoutingService, preferences: PreferencesStore, project: String?, lastTestLog: @escaping (String) -> URL? = { _ in nil }) {
+    init(routing: RoutingService, preferences: PreferencesStore, project: String?, lastTestLog: @escaping (String) -> URL? = { _ in nil },
+         keepsBranch: @escaping (String) -> Bool = { _ in false }) {
         self.init(routing: routing, preferences: preferences, project: project, drafts: [:], editing: nil)
         self.lastTestLog = lastTestLog
+        self.keepsBranch = keepsBranch
     }
 
     /// `drafts` and `editing` start the pane mid-typing, for `RoutingRenderTests`: both trap
@@ -53,7 +57,8 @@ struct FlightControlRoutingPane: View {
         Form {
             // First, so that Set Up… on an intake opens it in view; closed, it is one row.
             if let project {
-                LaneSettingsSection(project: project, preferences: preferences, lastLog: { [lastTestLog] in lastTestLog(project) })
+                LaneSettingsSection(project: project, preferences: preferences, lastLog: { [lastTestLog] in lastTestLog(project) },
+                                    keepsBranch: { [keepsBranch] in keepsBranch(project) })
             }
             ForEach(scopes, id: \.self) { scope in
                 Section {

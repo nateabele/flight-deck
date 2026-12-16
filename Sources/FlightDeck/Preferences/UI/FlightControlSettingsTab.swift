@@ -82,7 +82,8 @@ struct FlightControlSettingsTab: View {
                 switch section {
                 case .routing:
                     FlightControlRoutingPane(routing: routing, preferences: preferences, project: project,
-                                             lastTestLog: { [weak sessions] in sessions?.swarmServiceIfBuilt?.lastTestLog(project: $0) })
+                                             lastTestLog: { [weak sessions] in sessions?.swarmServiceIfBuilt?.lastTestLog(project: $0) },
+                                             keepsBranch: { [weak sessions] in sessions?.swarmServiceIfBuilt?.keepsLane(project: $0) == true })
                 case .kinds: TaskKindsPane(routing: routing, project: project)
                 case .capabilityIndex:
                     if let index = sessions.capabilityIndexService {

@@ -16,7 +16,8 @@ final class LaneSettingsSectionTests: XCTestCase {
         var scan = LaneScan(ignored: [.init(path: "node_modules", bytes: 900_000_000), .init(path: ".env", bytes: 1_200), .init(path: "vendor/lib", bytes: 48_000_000)],
                             proposal: LaneSettings(copy: [".env", "vendor/lib"], gate: "scripts/test.sh", main: "main"))
         var branches: Set<String>? = ["main"]
-        var isStopped = false
+        var finishing: String?
+        var keepsBranch = false
         var hasFolder = true
         var scans = 0
         private(set) var asked: [[String]] = []
@@ -28,9 +29,10 @@ final class LaneSettingsSectionTests: XCTestCase {
             LaneSetupModel(.init(load: { self.file }, save: {
                 if let why = self.refuses { throw Refused(errorDescription: why) }
                 self.saves.append($0); self.file = .loaded($0)
-            }, approved: { self.approved }, approve: { self.approved = $0; self.isStopped = false },
+            }, approved: { self.approved }, approve: { self.approved = $0; self.finishing = nil },
                scan: { self.scans += 1; self.asked.append($0); return self.scan }, branches: { self.branches }, lastLog: { self.log },
-               isStopped: { self.isStopped }, stop: { self.approved = nil; self.isStopped = true }, folderExists: { self.hasFolder }))
+               finishing: { self.finishing }, approveFinishing: { self.finishing = $0 }, keepsBranch: { self.keepsBranch },
+               stop: { self.finishing = self.approved; self.approved = nil }, folderExists: { self.hasFolder }))
         }
     }
 
@@ -294,6 +296,23 @@ final class LaneSettingsSectionTests: XCTestCase {
         XCTAssertEqual(desk.scans, 2, "read anew each time it opens")
     }
 
+    /// The file was written by hand, and its test command is still to come.
+    func testWhatAFileWithNoTestCommandCopiesIsLookedFor() async {
+        desk.file = .loaded(LaneSettings(copy: ["vendor/*"]))
+        desk.scan.others = ["vendor/*": 48_000_000]
+        let model = desk.model()
+        model.open()
+        await settle(model)
+        XCTAssertEqual(desk.asked, [["vendor/*"]])
+        XCTAssertEqual(model.chosenFiles, [.init(path: "vendor/*", bytes: 48_000_000)])
+        // Nor may the next look ask for what the last one copied.
+        model.close()
+        desk.file = .missing
+        model.open()
+        await settle(model)
+        XCTAssertEqual(desk.asked.last, [])
+    }
+
     func testAFileIsNotCalledMissingBeforeItWasLookedFor() {
         desk.file = .loaded(settings)
         desk.approved = settings.commandDigest
@@ -354,15 +373,60 @@ final class LaneSettingsSectionTests: XCTestCase {
         XCTAssertNil(desk.approved)
         XCTAssertEqual(desk.file, .loaded(settings))
         XCTAssertEqual(model.step, .closed)
-        XCTAssertEqual(header(model), .init(title: "Not used", detail: "New intakes share main. Branches that exist go on until their work has landed.",
+        XCTAssertEqual(header(model), .init(title: "Not used", detail: "New intakes share main. Intakes that have a branch, or are getting one, go on until their work has landed.",
                                             button: "Use Again…"))
         model.stopUsing()
         XCTAssertEqual(model.state, .stopped)
         model.open()
         await settle(model)
         XCTAssertEqual(model.step, .reviewing(settings), "the commands are approved anew")
+        XCTAssertEqual(header(model), .init(title: "Use branches again", detail: "Once you approve the commands, a second intake works on its own branch again.",
+                                            button: "Cancel"))
         model.approve()
         XCTAssertEqual(model.state, .ready)
+    }
+
+    func testStoppingSaysWhoGoesOn() {
+        XCTAssertEqual(LaneSettingsText.stopping,
+                       "New intakes share main again. Intakes that have a branch, or are getting one, go on until their work has landed.")
+    }
+
+    /// The card of such an intake says that the commands wait for an approval. The settings must not say that
+    /// nothing is used, and approving must not turn branches on again for the others.
+    func testAfterAStopAChangedCommandIsApprovedForTheIntakesWithABranchOnly() async {
+        desk.file = .loaded(settings)
+        desk.approved = settings.commandDigest
+        desk.keepsBranch = true
+        let model = desk.model()
+        model.stopUsing()
+        XCTAssertEqual(model.state, .stopped, "as it was approved")
+        var pulled = settings
+        pulled.gate = "make check"
+        desk.file = .loaded(pulled)
+        model.refresh()
+        XCTAssertEqual(model.state, .finishingNeedsApproval)
+        let waits = LaneSettingsText.Header(title: "Changed since you approved it",
+                                            detail: "Intakes that have a branch wait until you approve the commands. New intakes still share main.",
+                                            needsYou: true, button: "Review…")
+        XCTAssertEqual(header(model), waits)
+        model.open()
+        await settle(model)
+        XCTAssertEqual(model.step, .reviewing(pulled))
+        XCTAssertEqual(header(model).detail, waits.detail)
+        model.approve()
+        XCTAssertEqual(desk.finishing, pulled.commandDigest)
+        XCTAssertNil(desk.approved, "new intakes still share main")
+        XCTAssertEqual(model.state, .stopped)
+    }
+
+    func testAfterAStopAChangedCommandMattersOnlyWhileABranchIsKept() {
+        desk.finishing = "old"
+        desk.file = .loaded(settings)
+        XCTAssertEqual(desk.model().state, .stopped, "nobody runs them")
+        desk.keepsBranch = true
+        XCTAssertEqual(desk.model().state, .finishingNeedsApproval)
+        desk.finishing = nil
+        XCTAssertEqual(desk.model().state, .needsApproval(isChanged: false), "it was not stopped")
     }
 
     func testAProjectWhoseFolderIsGoneIsNotSetUp() {

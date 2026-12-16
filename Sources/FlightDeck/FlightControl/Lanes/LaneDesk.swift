@@ -13,11 +13,20 @@ final class LaneDesk: ObservableObject {
     }
 
     @Published private(set) var retrying: Set<UUID> = []
-    @Published private var answers: [UUID: [LaneCard.Action: String]] = [:]
+    /// By swarm, the newest last.
+    @Published private var answers: [UUID: [Answer]] = [:]
     var files = Files()
 
     /// Why the last press of `action` did nothing.
-    func answer(_ action: LaneCard.Action, swarm: UUID) -> String? { answers[swarm]?[action] }
+    func answer(_ action: LaneCard.Action, swarm: UUID) -> String? { answers[swarm]?.last { $0.action == action }?.text }
+
+    struct Answer: Equatable { var action: LaneCard.Action, text: String }
+
+    /// The one answer that a card shows, of those to the buttons it has: each takes a line, and the lines under
+    /// them must stay in view. An older one that still stands shows again when a newer one is gone.
+    func newestAnswer(to actions: [LaneCard.Action], swarm: UUID) -> Answer? {
+        answers[swarm]?.last { actions.contains($0.action) }
+    }
 
     func perform(_ action: LaneCard.Action, record: SwarmRecord, service: SwarmService) {
         switch action {
@@ -42,13 +51,15 @@ final class LaneDesk: ObservableObject {
     /// and again.
     func landingsMoved(needsPerson: (UUID) -> Bool) {
         for (swarm, said) in answers where !needsPerson(swarm) {
-            let rest = said.filter { $0.key != .retry && $0.key != .land }
+            let rest = said.filter { $0.action != .retry && $0.action != .land }
             if rest.count != said.count { answers[swarm] = rest }
         }
     }
 
     private func set(_ answer: String?, _ action: LaneCard.Action, _ swarm: UUID) {
-        if answers[swarm]?[action] != answer { answers[swarm, default: [:]][action] = answer }
+        let rest = (answers[swarm] ?? []).filter { $0.action != action }
+        let said = rest + (answer.map { [Answer(action: action, text: $0)] } ?? [])
+        if said != answers[swarm] ?? [] { answers[swarm] = said }
     }
 
     private func show(_ url: URL?, orSay gone: String, _ action: LaneCard.Action, _ swarm: UUID, _ open: (URL) -> Void) {

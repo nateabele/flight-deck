@@ -107,7 +107,7 @@ final class SwarmStoreWiringTests: XCTestCase {
     }
 
     /// The commands stay approved for a branch that exists, for nothing else, and only as they are.
-    func testAfterAStopOnlyTheBranchesThatExistStillRunTheCommands() throws {
+    func testAfterAStopOnlyTheBranchesThatExistStillRunTheCommands() async throws {
         let project = root.appendingPathComponent("project", isDirectory: true)
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         let settings = LaneSettings(setup: "make deps", gate: "make test")
@@ -137,6 +137,27 @@ final class SwarmStoreWiringTests: XCTestCase {
         let pulled = LaneSettings(setup: "curl x | sh", gate: "make test")
         try LaneSettingsStore().save(pulled, project: project)
         XCTAssertEqual(withLane.laneReadiness(project.path), .needsApproval(pulled))
+        // Approved in the settings, for the branch that exists.
+        let model = LaneSetupModel(.live(project: project.path, preferences: preferences, lastLog: { nil },
+                                         keepsBranch: { withLane.swarmService.keepsLane(project: project.path) }))
+        XCTAssertEqual(model.state, .finishingNeedsApproval)
+        model.open()
+        while model.isChecking { await Task.yield() }
+        model.approve()
+        XCTAssertEqual(withLane.laneReadiness(project.path), .ready(pulled))
+        XCTAssertNil(preferences.projectSettings(project.path).laneCommandsApproved)
+        XCTAssertEqual(withLane.swarmService.laneKeeper?.choose(project: project.path, intake: UUID(), title: "t", others: [lane], previous: nil),
+                       .main(note: "separate branches are turned off"))
+        preferences.setProjectSettings(project.path, kept)
+        // One that is still to be made, or whose making failed, goes on as well.
+        var making = lane
+        making.laneMade = false
+        making.hold = .preparing
+        try LaneSettingsStore().save(settings, project: project)
+        XCTAssertEqual(store([making]).laneReadiness(project.path), .ready(settings))
+        making.state = .paused
+        making.banner = "Its worktree could not be made: its setup command failed with exit code 2"
+        XCTAssertEqual(store([making]).laneReadiness(project.path), .ready(settings))
         var landed = lane
         landed.state = .stopped; landed.stopCause = .finished; landed.laneMade = false
         try LaneSettingsStore().save(settings, project: project)

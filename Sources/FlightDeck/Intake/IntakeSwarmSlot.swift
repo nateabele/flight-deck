@@ -161,12 +161,11 @@ struct LaneCardLines: View {
                                       waiting: status?.waitingForCode.isEmpty == false ? status?.waitingLine : nil,
                                       allTasksClosed: status?.isEveryTaskClosed == true, isSetUp: isSetUp, hasFolder: hasFolder),
                                 now: context.date)
+            let answer = desk.newestAnswer(to: card.lines.flatMap(\.actions), swarm: record.id)
             VStack(alignment: .trailing, spacing: 6) {
                 ForEach(card.lines, id: \.subject) { line in
                     LaneLine(line: line, isBusy: desk.retrying.contains(record.id)) { desk.perform($0, record: record, service: swarm) }
-                    ForEach(line.actions, id: \.self) { action in
-                        if let answer = desk.answer(action, swarm: record.id) { LaneAnswer(text: answer) }
-                    }
+                    if let answer, line.actions.contains(answer.action) { LaneAnswer(text: answer.text) }
                 }
             }
         }

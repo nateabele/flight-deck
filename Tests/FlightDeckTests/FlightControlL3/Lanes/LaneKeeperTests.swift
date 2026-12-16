@@ -117,6 +117,19 @@ final class LaneKeeperTests: XCTestCase {
         XCTAssertTrue(keeper.isSetUp(rig.project))
     }
 
+    /// It was getting its branch when the person stopped, or that had failed: its Resume still makes it.
+    func testAfterAStopABranchThatIsStillToBeMadeIsMade() async {
+        rig.readiness = .ready(LaneSettings(setup: "make", gate: "true"))
+        let worktrees = LaneWorktree(runner: rig.runner, loginPath: { nil }), environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        let stopped = LaneKeeper(worktrees: worktrees, git: LandingGit(runner: rig.runner, environment: { environment }), settings: { [rig] _ in rig!.readiness },
+                                 setup: rig.setup.setup, laneStarted: { _ in }, isStopped: { _ in true })
+        let lane = record(index: 1)
+        let made = await stopped.prepare(lane)
+        XCTAssertEqual(made, .success(()))
+        XCTAssertTrue(rig.exists(lane.checkout))
+        XCTAssertEqual(rig.setup.started.map(\.command), ["make"])
+    }
+
     func testTwoLanesNeverShareAnIndex() {
         func index(_ others: [SwarmRecord], _ previous: SwarmRecord? = nil) -> Int? {
             guard case .branch(_, _, let index) = choose(others, previous: previous) else { return nil }

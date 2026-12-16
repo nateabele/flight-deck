@@ -246,6 +246,18 @@ final class LaneRenderTests: XCTestCase {
         changed.approve()
         let stopped = await model(.loaded(settings), approved: settings.commandDigest)
         stopped.stopUsing()
+        let usedAgain = await model(.loaded(settings), approved: settings.commandDigest)
+        usedAgain.stopUsing()
+        usedAgain.open()
+        let finishing = await model(.loaded(settings))
+        desks.last?.finishing = "old"
+        desks.last?.keepsBranch = true
+        finishing.refresh()
+        let finishingOpen = await model(.loaded(settings))
+        desks.last?.finishing = "old"
+        desks.last?.keepsBranch = true
+        finishingOpen.open()
+        while usedAgain.isChecking || finishingOpen.isChecking { await Task.yield() }
         let gone = await model(.missing)
         desks.last?.hasFolder = false
         gone.open()
@@ -260,7 +272,8 @@ final class LaneRenderTests: XCTestCase {
             ("settings with a problem, open", await model(.loaded(wrong)) { $0.open() }, 380),
             ("changed while it was open", changed, 130),
             ("a copy that is not found", await model(.loaded(missing), approved: missing.commandDigest) { $0.open() }, 760),
-            ("not used any more", stopped, 110),
+            ("not used any more", stopped, 130), ("used again", usedAgain, 400),
+            ("stopped, and the commands changed", finishing, 130), ("stopped, and the commands changed, open", finishingOpen, 400),
             ("folder gone", gone, 130),
             ("invalid file", await model(.invalid("stackName must be 1 to 32 of a-z, 0-9 and -")), 110),
         ]

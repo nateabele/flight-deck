@@ -40,8 +40,8 @@ struct ProjectSettings: Codable, Equatable {
     /// The `commandDigest` of the lane `setup` and `gate` the user approved. Kept here, not in
     /// the repo's `lanes.json`, so a pulled change to those commands cannot approve itself.
     var laneCommandsApproved: String?
-    /// The approval that Stop Using Branches withdrew. Only the branches that exist then still use it, so that
-    /// their work can land; a new one needs an approval of its own.
+    /// The approval that Stop Using Branches withdrew. Only the intakes that had a branch then, or were getting
+    /// one, still use it, so that their work can land; a new one needs an approval of its own.
     var laneCommandsFinishing: String?
 
     init(
