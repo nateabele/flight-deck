@@ -1391,7 +1391,11 @@ it after the press, and `SidebarClickIntent.inChevronZone` is everything left of
 name, measured from the row's cell view (`SidebarInputMonitor.contentLeadingX`), not from the
 `NSTableRowView`. The two differ by 10pt on macOS 14/15, where the row view starts at the window
 edge; measuring from the row edge left only the glyph clickable there. A click right of the
-zone selects the project.
+zone selects the project. Every toggle made in the sidebar (chevron, context menu, ← and →), of a project or an
+intake's group, slides its rows through `SidebarRowSlide`. `withAnimation` does not do it: SwiftUI's
+`List` gives the table's row inserts and removals no animation, so the helper applies the change at
+once and then moves the row layers from where they were. A change from elsewhere (the phone, a tab
+opened in a collapsed project) is not animated.
 
 A rename field and the terminal compete for focus when the row menu renames a row that was not
 selected: the selection change re-parents that row's terminal, and `TerminalPane` normally hands
@@ -4182,6 +4186,11 @@ The prompt tells agents never to ask for a secret value as a field.
   idle agent's task goes back to open, and the agent is marked "never started" and never reused. Only an agent with a status
   registry (claude) can be found lost; any doubt leaves the task where it is. The failure count resets at `turnSeen`, not when
   the prompt is typed, so three lost in a row pause the swarm.
+- *A task can end while its agent still counts as starting*, or while `br` does not answer. The Observe watcher reports the
+  in-progress tasks only when `br` was written to, so `SwarmService` keeps each project's last report (`InProgressReport`), and
+  each tick asks `br show` about a working agent's task that it lacks (`freeEndedTasks`). A task that `br` confirms is added to
+  it. The pass ends at the first read with no answer, and the next one begins with the agent after that. The report is stored
+  before anything is awaited, because an older one can be handled last.
 - *A swarm that paused itself tries again* after 5, 15, 30, then every 60 minutes (`launchRetry`, saved with the swarm): one
   launch at a time until an agent starts work. One more failure pauses it for longer. The banner says when it tries next. A
   hand pause or resume ends the retrying. After a relaunch it waits for the reconciler's first pass. Only an agent the trial launched ends

@@ -123,12 +123,14 @@ The hook (`fdindex guard`) denies `Glob` and `Grep` in a project whose index is 
 `Edit`/`Write`/`MultiEdit` of a load-bearing file. A denial is a **routing signal**, not completion.
 The hook output is a `permissionDecisionReason` in plain text:
 
-- `STOP: qartez MCP is available. Use qartez_map ... / qartez_grep ...`: use the named tool; for
-  non-code text search use `rg` through Bash.
-- ``STOP: `src/x.rs` is load-bearing (PageRank 0.12 >= 0.05, blast radius 34 >= 10). Call qartez_impact ...``:
-  call `qartez_impact` with that `file_path`, read the blast radius, retry the edit. The
-  acknowledgement lasts 10 minutes, belongs to that file in that worktree, and is written by
-  `qartez_impact` itself.
+- `STOP: this project has a code index. Run `flightdeck index map` ... / `flightdeck index grep PREFIX` ...`:
+  run the named command (or the matching index tool, if you have it); for non-code text search use
+  `rg` through Bash.
+- ``STOP: `src/x.rs` is load-bearing (PageRank 0.12 >= 0.05, blast radius 34 >= 10). Run `flightdeck index impact /abs/src/x.rs` ...``:
+  run that command in Bash, or call the index's impact tool with that `file_path` if you have it
+  (the MCP server may be off or disconnected; the command works without it). Read the blast radius, then
+  retry the edit. Either one writes the acknowledgement, which lasts 10 minutes and belongs to that
+  file in that worktree.
 
 If the index is not available the hook **allows** the call and prints a note on stderr; that is the
 signal to use rg, not an error to work around.
@@ -140,7 +142,7 @@ signal to use rg, not an error to work around.
 **Explore (read-only):** `qartez_map`, `qartez_find`, `qartez_grep`, `qartez_read`,
 `qartez_outline`, `qartez_refs`, `qartez_calls`, `qartez_deps`, `qartez_stats`, `qartez_analyze`.
 
-**Change (edit-authorised):** `qartez_impact` first, then a mutator.
+**Change (edit-authorised):** `qartez_impact` (or `flightdeck index impact FILE`) first, then a mutator.
 
 Prefer the mutators for structural changes (replace a symbol, add a sibling, rename, move, delete):
 they need no prior `Read`, are not subject to the load-bearing gate, and re-index what they write
@@ -166,7 +168,7 @@ changes inside one symbol, after a `Read` of the range.
 
 `qartez find update --kind function`, `qartez --root /abs/worktree map`, `fdindex impact src/a.rs`
 and `flightdeck index ...` are the same thing as the MCP tools; use them where MCP is disabled
-(Codex intakes). `--json` prints the raw reply. Exit status 3 plus `state: UNAVAILABLE` on stderr
+(Codex intakes) or the server has disconnected. `--json` prints the raw reply. Exit status 3 plus `state: UNAVAILABLE` on stderr
 means the daemon could not be reached.
 
 ---

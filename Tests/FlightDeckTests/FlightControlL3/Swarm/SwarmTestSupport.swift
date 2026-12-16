@@ -128,7 +128,13 @@ final class FakeSwarmBackend: SwarmBackend {
         if estimateFails.contains(id) { return false }
         estimates.append((id, minutes)); return true
     }
-    func openNeeds(project: URL) async -> [OpenNeed] { openNeedsCalls += 1; return needs }
+    /// Runs inside `openNeeds`, before it answers.
+    var onOpenNeeds: (() async -> Void)?
+    func openNeeds(project: URL) async -> [OpenNeed] {
+        openNeedsCalls += 1
+        await onOpenNeeds?()
+        return needs
+    }
     private(set) var needKeys: [String: String] = [:]
     func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String? {
         await onCreateNeed?()
@@ -417,6 +423,14 @@ final class SwarmRig {
     func run(_ controller: SwarmController) async {
         await controller.tick()
         await controller.settle()
+    }
+}
+
+extension SwarmController {
+    /// The watcher's report, as `SwarmService` passes it on.
+    func taskSetChanged(inProgress: Set<String>) async {
+        deps.inProgress.take(inProgress)
+        await taskSetChanged()
     }
 }
 

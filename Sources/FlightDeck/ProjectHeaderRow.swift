@@ -237,7 +237,8 @@ struct ProjectHeaderRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: repo.isCollapsed)
+        // The chevron turns with the rows it discloses, not ahead of them.
+        .animation(SessionSidebar.disclosure, value: repo.isCollapsed)
         // `.contextMenu`'s content closure is NOT menu-open-only — measured (a build counter
         // inside the closure incremented on every `@Published` re-render, 11 builds for 1
         // mount + 10 state changes with the menu never opened) — so `flywheelStatus`'s on-demand
@@ -400,7 +401,7 @@ struct ProjectHeaderRow: View {
     }
 
     private func toggle() {
-        store.setCollapsed(!repo.isCollapsed, forProjectAt: repo.id)
+        SessionSidebar.toggleProject(repo.id, in: store)
     }
 
     private var projectSwarmHeader: ProjectSwarmHeader? {

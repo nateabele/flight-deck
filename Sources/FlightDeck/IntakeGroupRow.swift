@@ -84,13 +84,13 @@ struct IntakeGroupRow: View {
         .environment(\.backgroundProminence, isSelected && isSidebarFocused && controlActiveState == .key ? .increased : .standard)
         .listRowBackground(selectionHighlight)
         .contentShape(Rectangle())
-        .animation(.easeInOut(duration: 0.22), value: isCollapsed)
+        .animation(SessionSidebar.disclosure, value: isCollapsed)
         .onAppear { model.attach(service: store.intakeService, intake: intake) }
         .onChange(of: intake) { model.attach(service: store.intakeService, intake: intake) }
         .contextMenu {
             Button("Open Intake") { store.openIntake(intake, inProject: repo.id) }
             Button(isCollapsed ? "Expand" : "Collapse") {
-                withAnimation(SessionSidebar.intakeDisclosure) { store.toggleIntakeCollapsed(intake) }
+                SessionSidebar.toggleIntake(intake, project: repo.id, in: store)
             }
         }
         .accessibilityElement(children: .combine)

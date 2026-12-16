@@ -5,6 +5,30 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone scrolling: history paging and plans (2026-12-15)
+
+- **Installed on Mobile3 on 2026-12-16 but not tried there yet:** docs/MOBILE.md item 18, and scrolling a plan that takes comments. Both were
+  driven with real touches on the simulator (`ScrollbackUITests`, `PlanReviewScrollUITests`); history paging
+  was also run on iOS 18.3, before its delayed third page was added.
+- **The app-hosted Mac tests did not run for these commits**: the UI-test Mac was offline. No Mac target
+  compiles a file they changed.
+
+## Index guard names `flightdeck index`, not qartez (2026-12-15)
+
+The guard's denials and opt-out (`FLIGHTDECK_INDEX_GUARD_DISABLE`) no longer say qartez (1dbdcec98),
+installed at `~/.local/bin/fdindex`. Left:
+- **The skill an agent reads is still `qartez`.** `~/.claude*/skills/qartez` and its draft in
+  `docs/superpowers/specs/2026-11-01-qartez-skill-draft/` keep the name and the `qartez_*` MCP tool
+  names (the MCP server is still registered as `qartez`). Renaming the server changes every tool
+  name agents call; it needs its own switchover step.
+- **The app bundle's embedded `fdindex` is older** until the next Release swap. The hooks run
+  `~/.local/bin/fdindex`, so only `flightdeck index` from a tab uses the bundled copy.
+- **`Packages/FlightIndex/scripts/guard-parity.sh` compares nothing now.** `qartez-guard` allows
+  every case since the switchover. Retire the script, or keep it only as a record.
+- **The first guard call after a commit timed out once** (2.5 s, "daemon connection lost") while the
+  view re-indexed. It allowed the edit, as designed; worth watching if agents report edits slipping
+  past the gate.
+
 ## Flight Control locks shipped: the Agent Mail cutover (2026-12-15)
 
 Phase 2 (`feat/fc-locks`) was installed at 00:53. The cutover moved all six Flight Control
@@ -23,10 +47,13 @@ repositories in about 12 s, with no refusal or warning, matching the dry run. Le
 - **Agent Mail leaves untracked files the cutover does not touch:** its Windows launchers
   (`.githooks/*.cmd`, `*.ps1`) and its `__pycache__` in one project, and `.agent-mail.yaml` in five
   (tracked in two). All are inert.
-- **SwarmUITests fail on master and on the branch alike** on the UI-test Mac: an
-  `NSInvalidArgumentException` ("Can't do regex matching on object 3") inside XCTest's element query
-  in the right-click menu helper, and the hand-off test's task chip not found. So the drawer and the
-  sidebar mark have still not been seen in that suite.
+- Fixed since: SwarmUITests failed on master and on the branch alike. Both cases pass on the UI-test Mac
+  since 2026-12-15, and the drawer and the sidebar mark were seen there. The last cause was in the app: a
+  task that closed while its agent still counted as starting kept its agent and slot until something else
+  was written to `br`.
+- **The fixture's stub agent reads a prompt line by line.** Its `read -t 0.5` is an error in macOS's bash
+  3.2, which takes whole seconds only, so each further line of a prompt is one more short turn, and the
+  error text shows in the tab. No test depends on it.
 - **A test read this Mac's materialized plugin copy** (`GrokHomeFilesTests`), so it passed or failed
   with whichever build last refreshed it. Fixed in 52799a286; other tests may still read
   `ClaudePluginLocation.materializedDirectory` through a default argument.
@@ -5507,3 +5534,16 @@ A to E are the five projects that had Flight Control on. Left:
 - **Desktop swap not done by this closeout.** The only desktop change since the 06:49 swap is b94547811 (fc
   re-estimate), committed 22:20 by another live session; FC Stalls / FC Task Flow / Keyboard Shortcuts were busy
   and the checkout held their uncommitted desktop edits, so a swap from here risked clobbering theirs.
+
+## Sidebar projects and intake groups slide (2026-12-15)
+- **The slide has not been watched in the installed app.** `9ae3851e0` is installed (swap at 13:47). The evidence is
+  `SidebarDisclosureAnimationTests` on macOS 26 and, after that commit's message was written, on macOS 15.7.2 too,
+  plus a standalone rig. Look at a real toggle with many sessions open.
+- **Some changes still jump.** Only a toggle made in the sidebar slides. One from the phone, a tab opened in a
+  collapsed project, and an intake with sessions in two projects (both its groups change at once) do not.
+- **hostd was not rebuilt.** FleetKit changed, but none of the files that the Linux host compiles did
+  (`Packages/HostDaemonLinux/Sources/PairingCore`).
+- **The installed app has uncommitted index code in it.** The swap was built with another session's edits to
+  `Packages/FlightIndex/src/guard.rs` in the checkout.
+- **Full gate on the UI-test Mac:** 3031 logic tests passed; of 9846 app tests, only the two
+  `IntakeThreadServiceTests` recorded above on master failed (the runner is started twice). They are still open.

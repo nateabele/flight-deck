@@ -135,6 +135,27 @@ final class SwarmClaimAdoptionTests: XCTestCase {
         XCTAssertEqual(s.record(id: launched.id)?.agent(blueLake.session)?.state, .working)
     }
 
+    /// The watcher reported the close before this swarm was launched, and reports nothing more.
+    func testAnAdoptedAgentWhoseTaskHadEndedIsFreedAtOnce() async throws {
+        let rig = SwarmRig()
+        let a = UUID()
+        let blueLake = stoppedSwarm(rig, intake: a)
+        let s = service(rig)
+        s.projectionsChanged([SwarmService.key(SwarmFixtures.project): FlywheelProjection.project(
+            FlywheelSnapshot(agents: [], beads: [], reservations: nil, depEdges: nil, events: nil),
+            now: rig.now, stallThreshold: 600, previous: nil)])
+        await s.settle()
+        var asked = 0
+        rig.backend.onStatus = { _ in
+            asked += 1        // the first is the adoption's, which br does not answer
+            if asked == 2 { rig.backend.statuses["t1"] = TaskStatusReading(status: "closed", assignee: "BlueLake") }
+        }
+        let launched = try relaunch(s, intake: a)
+        await s.settle()
+        XCTAssertTrue(rig.store.log(swarm: launched.id).contains { $0.kind == .adopt && $0.task == "t1" })
+        XCTAssertEqual(s.record(id: launched.id)?.agent(blueLake.session)?.lastTask, "t1")
+    }
+
     func testAStopThenRelaunchLeavesNoClaimUntracked() async throws {
         let rig = SwarmRig(); rig.leases("codex-subs", 2)
         rig.backend.ready = ["t1", "t2"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
