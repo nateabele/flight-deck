@@ -5,6 +5,16 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone scrolling: history paging and plans (2026-12-15)
+
+- **The phone build is due** (437fc289c, 08789ec86). The Release build succeeded, but Mobile3 did not
+  answer on Wi-Fi. Unlock it and run `./scripts/deploy-phone.sh --release`.
+- **Not tried on a phone yet:** docs/MOBILE.md item 18, and scrolling a plan that takes comments. Both were
+  driven with real touches on the simulator (`ScrollbackUITests`, `PlanReviewScrollUITests`); history paging
+  was also run on iOS 18.3, before its delayed third page was added.
+- **The app-hosted Mac tests did not run for these commits**: the UI-test Mac was offline. No Mac target
+  compiles a file they changed.
+
 ## Index guard names `flightdeck index`, not qartez (2026-12-15)
 
 The guard's denials and opt-out (`FLIGHTDECK_INDEX_GUARD_DISABLE`) no longer say qartez (1dbdcec98),
