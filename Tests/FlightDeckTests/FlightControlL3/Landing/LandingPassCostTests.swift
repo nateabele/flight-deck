@@ -6,6 +6,23 @@ import XCTest
 /// is closed.
 @MainActor
 final class LandingPassCostTests: XCTestCase {
+    /// A pass runs three times a minute, all day. Each git it starts wakes the Mac.
+    func testAPassWithNothingToDoReadsTheBranchesOnce() async throws {
+        let r = try LandingServiceRig()
+        try await r.start()
+        _ = try await r.two(b: ["b1"])
+        _ = r.lane.release(["c1"], title: "Export"); _ = r.lane.release(["d1"], title: "Import")
+        await r.pass(); await r.pass()
+        XCTAssertEqual(r.lane.service.allRecords.filter(\.keepsLane).count, 3)
+        for _ in 0..<3 {
+            r.lane.runner.forget()
+            await r.landing.pass()
+            await r.landing.settle()
+            XCTAssertEqual(r.lane.runner.calls.map { $0.first { !$0.hasPrefix("-") } ?? "" }, ["for-each-ref"], "\(r.lane.runner.calls)")
+        }
+        await r.remove()
+    }
+
     func testAPassOverTwoThousandTasksAndThreeBranches() async throws {
         let r = try LandingServiceRig()
         try await r.start()

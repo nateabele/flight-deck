@@ -1,0 +1,185 @@
+import FleetKit
+import IntakeKit
+import XCTest
+@testable import FlightDeck
+
+/// Git, or the app, stopped in the middle of an update of main's checkout. Nothing lands until the files are as
+/// main has them, and the card says for each one what to do.
+@MainActor
+final class LandingHalfTests: XCTestCase {
+    private typealias Op = WireLandingRequest.Op
+    private var r: LandingServiceRig!
+
+    override func setUp() async throws {
+        r = try LandingServiceRig()
+        try await r.start()
+    }
+    override func tearDown() async throws { await r.remove() }
+
+    private func said(_ intake: ReleasedIntakeRef) -> String { ((try? r.line(intake)) ?? nil) ?? "nothing" }
+    private func remove(_ names: String...) throws { for name in names { try FileManager.default.removeItem(atPath: r.project + "/" + name) } }
+
+    /// A landing that passed its tests and waits for the person over b1.swift. The branch also changes a.txt and
+    /// b.txt, which main has, and adds whatever `adds` does.
+    private func waiting(_ adds: (String) async throws -> Void = { _ in }) async throws -> (intake: ReleasedIntakeRef, merge: String) {
+        for name in ["a.txt", "b.txt", "slow.txt"] { try await r.commitOnMain(name, "main's") }
+        let (_, b) = try await r.two(b: ["b1"])
+        let checkout = try r.lane.swarm(b).checkout
+        for name in ["a.txt", "b.txt", "slow.txt"] { try r.write("the branch's", to: name, in: checkout) }
+        try await adds(checkout)
+        try r.write("mine", to: "b1.swift")
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "it waits") { try r.view(b)?.needsYou == true }
+        let book = try XCTUnwrap(LandingStore(root: r.stateRoot).load().values.first)
+        return (b, try XCTUnwrap(book.runs.first?.merge))
+    }
+
+    /// What the app saves right before it has git bring `files`.
+    private func note(_ files: [String], _ merge: String, _ intake: ReleasedIntakeRef) throws {
+        let (key, saved) = try XCTUnwrap(LandingStore(root: r.stateRoot).load().first)
+        var book = saved
+        book.moving = .init(files: files, branch: try XCTUnwrap(try r.lane.swarm(intake).laneRef).branch, merge: merge)
+        LandingStore(root: r.stateRoot).save(book, project: key)
+    }
+
+    func testEachKindOfFileIsNamedWithWhatToDo() async throws {
+        let (b, merge) = try await waiting { checkout in
+            try self.r.write("new", to: "new.txt", in: checkout)
+            try FileManager.default.createSymbolicLink(atPath: checkout + "/link", withDestinationPath: "a.txt")
+        }
+        // As a fast-forward leaves it whose filter failed: one written, one removed, and the new ones.
+        try r.write("the branch's", to: "a.txt")
+        try remove("b.txt")
+        try r.write("new", to: "new.txt")
+        try FileManager.default.createSymbolicLink(atPath: r.project + "/link", withDestinationPath: "a.txt")
+        try note(["a.txt", "b.txt", "b1.swift", "link", "new.txt", "slow.txt"], merge, b)
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        let line = said(b)
+        XCTAssertTrue(line.contains("Move these to the Trash") && line.contains("link and new.txt"), line)
+        XCTAssertTrue(line.contains("Look at b1.swift first"), line)
+        XCTAssertTrue(line.hasSuffix("git restore -- a.txt b.txt"), line)
+        XCTAssertFalse(line.contains("slow.txt"), "git had not come to it: \(line)")
+        XCTAssertNil(line.range(of: "commit", options: .caseInsensitive), line)
+        XCTAssertEqual(try r.view(b)?.needsYou, true)
+        let retry = await r.request(Op.retry, b)
+        XCTAssertEqual(retry.status, "refused")
+        XCTAssertTrue(retry.text?.hasSuffix("git restore -- a.txt b.txt") == true, "a command can be copied: \(retry.text ?? "")")
+
+        // The wrong one of the two. It is no edit, and there is still a way out.
+        try remove("a.txt", "b1.swift", "link", "new.txt")
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).hasSuffix("git restore -- a.txt b.txt") && !said(b).contains("first"), said(b))
+        try await r.lane.git("restore", "--", "a.txt", "b.txt", in: r.project)
+        try await r.landed(b, "new.txt")
+        XCTAssertEqual(r.read("a.txt"), "the branch's")
+        XCTAssertEqual(r.ran.count, 2)
+        XCTAssertEqual(r.messages.count, 0)
+    }
+
+    /// `git status` is silent about a file that main ignores.
+    func testAnIgnoredFileHoldsTheLandingToo() async throws {
+        try await r.commitOnMain(".gitignore", "ignored.txt\n")
+        let (b, merge) = try await waiting { checkout in
+            try self.r.write("made", to: "ignored.txt", in: checkout)
+            try await self.r.lane.git("add", "-f", "ignored.txt", in: checkout)
+        }
+        try remove("b1.swift")
+        try r.write("made", to: "ignored.txt")
+        try note(["b1.swift", "ignored.txt"], merge, b)
+        r.relaunch()
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git stopped halfway") && said(b).contains("ignored.txt"), said(b))
+        XCTAssertLessThan(r.alerts.count, 3, "one for b1.swift and one for this: \(r.alerts)")
+        XCTAssertEqual(r.ran.count, 1, "it is not tested again and again")
+        try remove("ignored.txt")
+        try await r.landed(b, "ignored.txt")
+    }
+
+    // MARK: A git that really stops
+
+    /// main's checkout is updated by a real git whose filter blocks at slow.txt.
+    private func blockedUpdate() async throws -> (intake: ReleasedIntakeRef, git: Process) {
+        let script = r.root + "/slow.sh"
+        try Data("""
+            case "$PWD" in */repo)
+                if [ -e '\(r.root)/block' ]; then : > '\(r.root)/blocked'; while [ -e '\(r.root)/block' ]; do sleep 0.05; done; fi;;
+            esac
+            cat
+            """.utf8).write(to: URL(fileURLWithPath: script))
+        try await r.lane.git("config", "filter.slow.smudge", "sh '\(script)'", in: r.project)
+        try await r.lane.git("config", "filter.slow.clean", "cat", in: r.project)
+        try await r.commitOnMain(".gitattributes", "slow.txt filter=slow\n")
+        let (b, merge) = try await waiting()
+        try remove("b1.swift")
+        try note(["a.txt", "b.txt", "b1.swift", "slow.txt"], merge, b)
+        try r.write("", to: "block", in: r.root)
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        git.arguments = ["git", "merge", "-q", "--ff-only", merge]
+        git.currentDirectoryURL = URL(fileURLWithPath: r.project)
+        git.standardError = FileHandle.nullDevice
+        try git.run()
+        let end = Date() + 20
+        while !r.lane.exists(r.root + "/blocked"), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(r.lane.exists(r.root + "/blocked"), "precondition")
+        XCTAssertNil(r.read("slow.txt"), "precondition: git removes a file before it writes the new one")
+        r.usesRealProcesses = true
+        return (b, git)
+    }
+
+    func testAGitThatWasKilledLeavesNobodysFiles() async throws {
+        let (b, git) = try await blockedUpdate()
+        let end = Date() + 10
+        kill(git.processIdentifier, SIGKILL)
+        git.waitUntilExit()
+        try remove("../block")
+        while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        try? FileManager.default.removeItem(atPath: r.project + "/.git/index.lock")
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertFalse(said(b).contains("no agent holds"), said(b))
+        XCTAssertTrue(said(b).hasSuffix("git restore -- a.txt b.txt slow.txt"), said(b))
+        XCTAssertTrue(said(b).contains("to the Trash") && said(b).contains("b1.swift"), said(b))
+        try remove("b1.swift")
+        try await r.lane.git("restore", "--", "a.txt", "b.txt", "slow.txt", in: r.project)
+        try await r.landed(b, "b1.swift")
+        let merges = try await r.merges()
+        XCTAssertEqual(merges, 1)
+    }
+
+    /// In an app swap that git goes on, and may simply finish.
+    func testAGitThatStillWritesIsWaitedForAndItsLandingNoted() async throws {
+        let (b, git) = try await blockedUpdate()
+        r.relaunch()
+        let alerts = r.alerts.count
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertEqual(said(b), "Landing wave 1 · git still writes the files of a landing in the main checkout")
+        XCTAssertEqual(try r.view(b)?.needsYou, false)
+        try remove("../block")
+        git.waitUntilExit()
+        XCTAssertEqual(git.terminationStatus, 0)
+        try await r.landed(b, "b1.swift")
+        XCTAssertEqual(r.read("slow.txt"), "the branch's")
+        let merges = try await r.merges()
+        XCTAssertEqual(merges, 1)
+        XCTAssertEqual(r.ran.count, 1, "nothing is tested or landed again")
+        XCTAssertEqual(r.alerts.count, alerts)
+    }
+
+    /// Nothing lands for as long as it takes the person, so what the tests used is free meanwhile.
+    func testTheStackIsFreeWhileTheProjectWaits() async throws {
+        r.settings.stackName = "web"
+        r.lane.readiness = .ready(r.settings)
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate("while [ ! -e '\(r.root)/go' ]; do sleep 0.05; done")
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the tests run") { r.ran.count == 1 }
+        XCTAssertEqual(r.locks.held(project: r.project).count, 1, "precondition")
+        try note(["b1.swift"], try XCTUnwrap(r.ran.first), b)
+        try r.write("b1", to: "b1.swift")
+        r.relaunch()
+        try await r.passes(until: "the stack is free") { r.gates.unfinished(in: r.folder).isEmpty && r.locks.held(project: r.project).isEmpty }
+        XCTAssertTrue(said(b).contains("git stopped halfway"), said(b))
+    }
+}

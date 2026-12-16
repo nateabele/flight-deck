@@ -68,7 +68,14 @@ extension ProjectLandings {
         book.moving = .init(files: files, branch: run.branch, merge: merge)
         commit()
         let answer = await git.land(merge, branch: main, checkout: project)
-        book.moving = nil
+        switch answer {
+        // Git can have stopped anywhere, or still be at it. Its files say which (`isUpdateSettled`).
+        case .partly, .failed:
+            guard await isUpdateSettled() else { return false }
+            if await git.isIn(merge, "HEAD", in: project) == true { landed(run, merge); return true }
+        // It refused before it wrote anything.
+        case .landed, .mainMoved, .busy, .inTheWay, .wrongBranch: book.moving = nil
+        }
         switch answer {
         case .landed:
             landed(run, merge)
@@ -77,11 +84,8 @@ extension ProjectLandings {
         case .busy: return retry("another git command is running in the main checkout")
         case .inTheWay(let words): return isInTheWay(run, .inTheWay, LandingText.inTheWay(LandingText.files(inWords: words), words: words))
         case .wrongBranch(let other): return isInTheWay(run, .wrongBranch, LandingText.wrongBranch(other, main: main))
-        // Nothing tells these files from an agent's any more, so no agent is asked about them.
-        case .partly(let files):
-            book.partly = .init(files: files, branch: run.branch, merge: merge)
-            holdForPartly()
-            return false
+        // Its files are as they were already.
+        case .partly: return retry(LandingText.gitIsSilentThere)
         case .failed(let why): return current(run) == nil ? true : stumble(run, why)
         }
     }

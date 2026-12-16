@@ -25,6 +25,8 @@ final class LandingService: LandingSurface {
         var reach: (_ intake: UUID) -> Reach
         /// Which commit closed which task, oldest first.
         var closed: (_ project: String) -> [LaneVisibility.Closed]
+        /// Those of these tasks that were closed at a commit which nobody could read yet. Asks for it again first.
+        var unread: (_ project: String, _ tasks: Set<String>) async -> Set<String>
         /// Tells a tab's agent something. Whether it has it.
         var message: (_ session: UUID, _ text: String) async -> Bool
         /// Tells the person. A later one with the same id takes its place.
@@ -83,7 +85,9 @@ final class LandingService: LandingSurface {
     private func beginIfDue(_ swarm: UUID) async {
         guard let record = swarms?.record(id: swarm), record.keepsLane, load() else { return }
         let landings = project(SwarmService.key(record.project))
-        guard isOn(record.project), !landings.isFirst else { return }
+        guard isOn(record.project) else { return }
+        await landings.launched()
+        guard isOn(record.project), let record = swarms?.record(id: swarm) else { return }
         await landings.beginIfDue(record)
         if landings.run(for: record) != nil { landings.kick() }
     }

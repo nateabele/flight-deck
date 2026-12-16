@@ -377,7 +377,8 @@ final class LaneVisibilityTests: XCTestCase {
         XCTAssertEqual(p1["lane"] as? String, VisibilityRig.branch)
         XCTAssertEqual(p1["at"] as? String, "2027-01-15T08:00:00Z")
         XCTAssertEqual(p1["checkout"] as? String, rig.lane)
-        XCTAssertEqual(p1.count, 4)
+        XCTAssertEqual(p1["branch"] as? String, VisibilityRig.branch)
+        XCTAssertEqual(p1.count, 5)
         visibility = make()
         let waits = await hidden(in: rig.main)
         XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
@@ -662,14 +663,16 @@ final class LaneVisibilityTests: XCTestCase {
     }
 
     /// A lane's agent went to another branch, or to none, and closed the task there. The lane's own branch
-    /// does not have that code, and nobody knows yet which commit will.
-    func testACloseOffTheLanesBranchIsUnsureUntilItIsBack() async throws {
+    /// does not have that code.
+    func testACloseOffTheLanesBranchIsHeldUntilItsCodeIsThere() async throws {
         for (task, away) in [("p1", "side"), ("p2", nil)] {
             if let away { try rig.git("checkout", "-q", "-b", away, in: rig.lane) } else { try rig.git("checkout", "-q", "--detach", in: rig.lane) }
             let commit = try rig.commit(task, in: rig.lane), graph = graph([("a1", task)], closed: [task])
             await closeInLane(task)
             var waits = await hidden(in: rig.main, graph)
-            XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: task, unsure: true)])
+            // That branch's tip is the closing commit. With no branch nobody can say what becomes of it.
+            XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: task, unsure: away == nil)])
+            XCTAssertEqual(try rig.closes()[task]?["commit"] as? String, away == nil ? nil : commit)
             try rig.git("checkout", "-q", VisibilityRig.branch, in: rig.lane)
             try rig.git("merge", "-q", commit, in: rig.lane)
             waits = await hidden(in: rig.main, graph)
@@ -678,5 +681,94 @@ final class LaneVisibilityTests: XCTestCase {
             waits = await hidden(in: rig.main, graph)
             XCTAssertEqual(waits, [:])
         }
+    }
+
+    // MARK: The same changes under another id
+
+    /// Two commits of the lane, the second of them the one that closed p1, and main moved on.
+    private func twoInLane() async throws -> [String] {
+        visibility.laneStarted(project: rig.main)
+        let ids = [try rig.commit("p0", in: rig.lane), try rig.commit("p1", in: rig.lane)]
+        await closeInLane("p1")
+        try rig.commit("elsewhere", in: rig.main)
+        let waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")], "precondition")
+        return ids
+    }
+
+    /// Somebody rebased the branch into main by hand and kept it. Its own commits never arrive.
+    func testABranchRebasedIntoMainAndKeptHoldsNothing() async throws {
+        let ids = try await twoInLane()
+        try rig.git("cherry-pick", ids[0], ids[1], in: rig.main)
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:])
+        // Final, like a commit that arrived: what the branch does next brings nothing back.
+        runner.forget()
+        try rig.commit("later", in: rig.lane)
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:])
+        XCTAssertEqual(runner.calls.filter { $0.first == "cherry" }, [])
+    }
+
+    func testARebaseThatLeftOneCommitOutStillHolds() async throws {
+        let ids = try await twoInLane()
+        try rig.git("cherry-pick", ids[1], in: rig.main)
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
+        runner.forget()
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
+        XCTAssertEqual(runner.calls.filter { $0.first == "cherry" }, [], "not asked again while neither branch moves")
+        try rig.git("cherry-pick", ids[0], in: rig.main)
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:])
+    }
+
+    func testACherryPickWithAChangedHunkStillHolds() async throws {
+        let ids = try await twoInLane()
+        try rig.git("cherry-pick", ids[0], ids[1], in: rig.main)
+        try Data("another p1".utf8).write(to: URL(fileURLWithPath: rig.main + "/p1.swift"))
+        try rig.git("commit", "-q", "-a", "--amend", "-m", "p1", in: rig.main)
+        let waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
+    }
+
+    /// `git cherry` leaves merges out, and one can hold lines that somebody wrote to solve a conflict.
+    func testAMergeWithLinesOfItsOwnStillHolds() async throws {
+        visibility.laneStarted(project: rig.main)
+        try rig.commit("same", in: rig.lane)
+        let own = try rig.git("rev-parse", "HEAD", in: rig.lane)
+        try Data("main's".utf8).write(to: URL(fileURLWithPath: rig.main + "/same.swift"))
+        try rig.git("add", "-A", in: rig.main)
+        try rig.git("commit", "-q", "-m", "main's", in: rig.main)
+        XCTAssertThrowsError(try rig.git("merge", "-q", "main", in: rig.lane))
+        try Data("solved".utf8).write(to: URL(fileURLWithPath: rig.lane + "/same.swift"))
+        try rig.git("commit", "-q", "-a", "-m", "merge", in: rig.lane)
+        await closeInLane("p1")
+        // The lane's commit on main, without what the merge made of it.
+        try rig.git("rm", "-q", "same.swift", in: rig.main)
+        try rig.git("commit", "-q", "-m", "away", in: rig.main)
+        try rig.git("cherry-pick", own, in: rig.main)
+        let waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
+    }
+
+    /// More than that is not looked through, and a git that fails says nothing: both hold.
+    func testNoAnswerAboutTheSameChangesHolds() async throws {
+        let ids = try await twoInLane()
+        try rig.git("cherry-pick", ids[0], ids[1], in: rig.main)
+        runner.fail { $0.first == "cherry" }
+        var waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
+        runner.work()
+        waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, [:], "asked again, though no branch moved")
+
+        for n in 0..<201 { try rig.git("commit", "-q", "--allow-empty", "-m", "\(n)", in: rig.lane) }
+        await closeInLane("p2")
+        runner.forget()
+        waits = await hidden(in: rig.main, graph([("a1", "p2")], closed: ["p2"]))
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p2")])
+        XCTAssertEqual(runner.calls.filter { $0.first == "cherry" }, [])
     }
 }

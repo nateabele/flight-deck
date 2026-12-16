@@ -62,21 +62,40 @@ extension ProjectLandings {
                 fail(run, LandingText.nothingRan(why))
                 return false
             }
-            // A green one says something only about the files it ran on, and an agent may have been there.
-            if code == 0, !isMain || mainTest(main, for: run)?.isChecked != true {
+            // It says something only about the files it ran on, red or green: a red main lets a red branch land.
+            if !isMain || mainTest(main, for: run)?.isChecked != true {
                 guard let strayed = await git.strayed(from: isMain ? main : merge, in: landing) else {
                     waits(run, for: .retrying("git does not answer in the landing folder"))
                     return false
                 }
                 guard let now = current(run), awaited(now) == test else { return true }
-                guard strayed.isNothing else { return again(test, of: run, or: LandingText.changedUnderTest(strayed.files)) }
+                if let why = disturbed(test, strayed) { return again(test, of: run, because: why) }
             }
             if isMain, let i = book.mainTests.firstIndex(where: { $0.run == test }) { book.mainTests[i].isChecked = true }
             return await judge(run, merge: merge, main: main)
         }
     }
 
-    /// The run does not count. Another one once, and then the person hears why.
+    /// Why a run says nothing about its commit, or nil. Tests may rewrite tracked files, such as a lock file or a
+    /// snapshot, as long as nobody else can have done it. With nothing changed nobody has to be asked.
+    private func disturbed(_ test: UUID, _ strayed: LandingGit.Strayed) -> LandingText.Disturbed? {
+        guard !strayed.isNothing else { return nil }
+        let files = strayed.isElsewhere ? [] : strayed.files
+        let helper = service.helper, since = gates.startedAt(test) ?? .distantPast
+        if let tab = users[test] ?? helper?.wasAtWork(project: project, since: since)?.name { return .tab(tab, files: files) }
+        // An app that was not there saw nobody.
+        if !watched.contains(test) { return .appWasClosed(files: files) }
+        return strayed.isElsewhere ? .otherCommit : nil
+    }
+
+    /// The run does not count. Another one once, and then the person hears why. A swap of the app is no
+    /// reason to stop: somebody who swaps it often would never get a landing.
+    private func again(_ test: UUID, of run: LandingRun, because why: LandingText.Disturbed) -> Bool {
+        if case .appWasClosed = why { forget(test, of: run) } else if !again(test, of: run, or: why.twice) { return false }
+        book[notes: run.id].again = why
+        return true
+    }
+
     private func again(_ test: UUID, of run: LandingRun, or why: String) -> Bool {
         forget(test, of: run)
         book[notes: run.id].cutOff += 1
@@ -111,6 +130,7 @@ extension ProjectLandings {
             return stumble(run, "the tests could not start: \(error)")
         }
         book.tests.insert(test)
+        watched.insert(test)
         book.logs[run.intake.uuidString] = test
         if isMain {
             book.mainTests = (book.mainTests + [.init(commit: commit, command: settings.gate, run: test)]).suffix(LandingBook.keptMainTests)

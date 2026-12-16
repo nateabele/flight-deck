@@ -153,7 +153,7 @@ final class LandingServiceTests: XCTestCase {
         try await r.finish("b1", in: b)
         try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
         let line = try XCTUnwrap(try r.line(b))
-        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway, and left "), line)
+        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway in the main checkout, "), line)
         XCTAssertTrue(line.contains("b1.swift"), line)
         XCTAssertEqual(r.alerts.count, 1)
         XCTAssertEqual(r.messages.count, 0, "no agent is asked to commit it")
@@ -623,11 +623,15 @@ final class LandingServiceTests: XCTestCase {
         await r.lane.visibility.noteClose("a2", project: r.project, lane: "main", checkout: r.project)
         await r.lane.visibility.settle()
         let run = try XCTUnwrap(savedRuns().first)
+        // Closes of weeks ago, which git must not be asked about one by one.
+        let old = (0..<40).map { LaneVisibility.Closed(task: "old\($0)", commit: String(format: "%040d", $0), lane: "main", at: .distantPast) }
         let sides = LandingSides(git: LandingGit(runner: r.lane.runner, environment: { ProcessInfo.processInfo.environment }),
-                                 closed: r.lane.visibility.closed(project: r.project), backend: r.lane.rig.backend)
+                                 closed: old + r.lane.visibility.closed(project: r.project), backend: r.lane.rig.backend)
+        r.lane.runner.forget()
         let found = await sides.sides(of: run, files: ["first.swift"], plan: { $0 == a.id ? "docs/plans/search/plan.md" : nil },
                                       owners: ["a1": a.id, "b1": b.id])
         XCTAssertEqual(found.main.tasks.map(\.id), ["a1"])
+        XCTAssertLessThan(r.lane.runner.calls.filter { $0.contains("rev-list") }.count, 10)
         XCTAssertEqual(found.main.plan, "docs/plans/search/plan.md")
         XCTAssertEqual(found.branch.tasks.map(\.id), ["b1"])
         let brought = await sides.tasks(of: run)

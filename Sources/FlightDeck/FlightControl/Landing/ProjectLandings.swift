@@ -41,7 +41,10 @@ final class ProjectLandings {
     var readings: [String: GateResult] = [:]
     /// Lane and main → whether the lane has commits that main lacks.
     var aheadOf: [String: Bool] = [:]
-    var isFirst = true
+    /// What the app before left is being put right, or was.
+    var launching: Task<Void, Never>?
+    /// The branches as this pass read them.
+    var refsNow: Refs?
     /// Tasks that an agent closed, and when. The read of all tasks that the waves come from can be older.
     var justClosed: [String: Date] = [:]
     /// Task → its intake, read once in each pass: it is made from all the project's tasks.
@@ -54,6 +57,10 @@ final class ProjectLandings {
     }
     /// "<commit> <tip>" → whether that tip has it.
     var contained: [String: Bool] = [:]
+    /// The test runs that this app started, and has watched since.
+    var watched: Set<UUID> = []
+    /// Test run → the tab that was seen at work in its folder.
+    var users: [UUID: String] = [:]
     /// No git of an app that quit works in the landing folder any more.
     var hasNoOrphan = false
     /// How long that is believed against the read: somebody may have opened the task again.
@@ -172,6 +179,7 @@ final class ProjectLandings {
         }
         if after.stage != .halted { notes.goesOnWith = nil }
         if after.stage == .draining { notes.left = [] }
+        if !Self.testStages.contains(after.stage) || after.gates.isEmpty { notes.again = nil }
         book[notes: id] = notes
         if after.question != before.question { asked[id] = nil }
         if after.stage == .landed { return finish(after) }
@@ -376,7 +384,7 @@ final class ProjectLandings {
 
     func wire(_ run: LandingRun) -> WireLanding {
         let wait = book[notes: run.id].wait
-        return WireLanding(stage: run.stage.rawValue, line: LandingText.line(run, waiting: wait?.what, left: book[notes: run.id].left), wave: run.wave,
+        return WireLanding(stage: run.stage.rawValue, line: LandingText.line(run, waiting: wait?.what, left: book[notes: run.id].left, again: book[notes: run.id].again), wave: run.wave,
                            since: wait?.since ?? run.since, needsYou: run.needsYou || wait?.told == true)
     }
 

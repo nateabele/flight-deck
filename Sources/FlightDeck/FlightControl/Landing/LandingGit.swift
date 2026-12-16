@@ -92,6 +92,10 @@ struct LandingGit: Sendable {
     /// `main`, then `master`, then what the main checkout is on.
     func mainBranch(named name: String?, in checkout: String) async -> Main {
         guard let branches = await branches(in: checkout) else { return .unknown }
+        return Self.mainBranch(named: name, among: branches)
+    }
+
+    static func mainBranch(named name: String?, among branches: Branches) -> Main {
         if let name {
             return branches.tips[name] == nil ? .missing("there is no branch \(name), which the project's settings name as main") : .branch(name)
         }
@@ -193,6 +197,27 @@ struct LandingGit: Sendable {
         guard let out = await git(["rev-list", "--parents", "-n", "1", "HEAD"], in: landing), out.exitCode == 0 else { return nil }
         let ids = Self.line(out).split(separator: " ").map(String.init)
         return ids.first.map { ($0, Array(ids.dropFirst())) }
+    }
+
+    /// `contains`, for a commit that is known to be there.
+    func isIn(_ commit: String, _ ref: String, in checkout: String) async -> Bool? { await isAncestor(commit, of: ref, in: checkout) }
+
+    /// Commits of a branch whose changes are compared one by one.
+    private static let mostCompared = 200
+
+    /// Whether `tip` has the changes of `commit` and of every commit before it that `tip` lacks, under other ids:
+    /// somebody rebased or cherry-picked them by hand and kept the branch. False for more than `mostCompared`.
+    /// A squash of several commits into one is not seen. Nil when git could not say.
+    func hasSameChanges(as commit: String, in tip: String, checkout: String) async -> Bool? {
+        guard let count = await git(["rev-list", "--count", "--max-count=\(Self.mostCompared + 1)", commit, "^" + tip], in: checkout),
+              count.exitCode == 0, let number = Int(Self.line(count)) else { return nil }
+        guard number <= Self.mostCompared else { return false }
+        guard let out = await git(["cherry", tip, commit], in: checkout), out.exitCode == 0 else { return nil }
+        guard Self.line(out).split(separator: "\n").allSatisfy({ $0.hasPrefix("- ") }) else { return false }
+        // Merges are not in that list. `--cc` shows what one has that neither of its sides had.
+        guard let merges = await git(["log", "--merges", "--cc", "--format=", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color", commit, "^" + tip], in: checkout),
+              merges.exitCode == 0 else { return nil }
+        return Self.line(merges).isEmpty
     }
 
     private func isAncestor(_ commit: String, of other: String, in checkout: String) async -> Bool? {
@@ -566,30 +591,82 @@ struct LandingGit: Sendable {
         return await isMidMerge(top) ? .inTheWay(Self.words(out)) : .failed(Self.words(out))
     }
 
-    /// Which of `files` hold now what `commit` has, or are gone as they are there. The others were changed since.
-    /// Nil when git could not say.
-    func copies(_ files: [String], of commit: String, in checkout: String) async -> Set<String>? {
-        var ids: [String: (mode: String, id: String)] = [:]
+    /// Which of `files` are not in `checkout` as its commit has them, after an update to `merge` stopped halfway.
+    /// Asked of each file itself: `status` says nothing of one that is ignored. Nil when git could not say.
+    func left(_ files: [String], of merge: String, in checkout: String) async -> LandingLeft? {
+        guard let mains = await entries(files, of: "HEAD", in: checkout), let branches = await entries(files, of: merge, in: checkout),
+              let modes = await git(["config", "--type=bool", "core.fileMode"], in: checkout), modes.exitCode <= 1 else { return nil }
+        let readsModes = Self.line(modes) != "false"
+        let regular = files.filter { Self.kind(checkout + "/" + $0) == S_IFREG }
+        var ids: [String: Set<String>] = [:]
+        // Either id will do: some files differ from their commit after git's filters, and some before them.
+        for filtered in [true, false] {
+            for some in Self.batches(regular) {
+                for (file, id) in zip(some, await contentIDs(some, filtered: filtered, in: checkout)) { if let id { ids[file, default: []].insert(id) } }
+            }
+        }
+        func isAs(_ entry: Entry?, _ file: String, withMode: Bool) async -> Bool? {
+            guard let entry else { return false }
+            switch Self.kind(checkout + "/" + file) {
+            case S_IFREG:
+                guard entry.mode.hasPrefix("100"), ids[file]?.contains(entry.id) == true else { return false }
+                return !withMode || !readsModes || FileManager.default.isExecutableFile(atPath: checkout + "/" + file) == (entry.mode == "100755")
+            case S_IFLNK:
+                guard entry.mode == Change.link else { return false }
+                guard let blob = await git(["cat-file", "blob", entry.id], in: checkout), blob.exitCode == 0 else { return nil }
+                return (try? FileManager.default.destinationOfSymbolicLink(atPath: checkout + "/" + file)).map { Data($0.utf8) == blob.stdout } ?? false
+            default: return false
+            }
+        }
+        var left = LandingLeft()
+        for file in files {
+            let main = mains[file], branch = branches[file], kind = Self.kind(checkout + "/" + file)
+            if main?.mode == Change.submodule || (main == nil && branch?.mode == Change.submodule) {
+                // A folder of its own, which only git can compare. Git makes an empty one for a new submodule.
+                guard let out = await git(["--literal-pathspecs", "status", "--porcelain", "--ignore-submodules=none", "--", file], in: checkout), out.exitCode == 0 else { return nil }
+                if !Self.line(out).isEmpty { left.edited.append(file) }
+                continue
+            }
+            guard let kind else {
+                // Gone. Nobody's edit, and nothing to keep.
+                if main != nil { left.mains.append(file) }
+                continue
+            }
+            guard let isMains = await isAs(main, file, withMode: true), let isMainsText = await isAs(main, file, withMode: false),
+                  let isBranchs = await isAs(branch, file, withMode: false) else { return nil }
+            if isMains { continue }
+            if kind == S_IFDIR {
+                // The branch has a folder where main has a file. What is in it is on the list by itself.
+                if main != nil { left.mains.append(file) } else if branch != nil { left.edited.append(file) }
+            } else if isBranchs || isMainsText {
+                if main == nil { left.copies.append(file) } else { left.mains.append(file) }
+            } else {
+                left.edited.append(file)
+            }
+        }
+        return left
+    }
+
+    private struct Entry { var mode: String; var id: String }
+
+    /// What a commit has at these paths.
+    private func entries(_ files: [String], of commit: String, in checkout: String) async -> [String: Entry]? {
+        var entries: [String: Entry] = [:]
         for some in Self.batches(files) {
             guard let out = await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + some, in: checkout), out.exitCode == 0 else { return nil }
             for record in Self.records(out) {
                 guard let tab = record.firstIndex(of: "\t") else { continue }
                 let fields = record[..<tab].split(separator: " ")
-                if fields.count == 3 { ids[String(record[record.index(after: tab)...])] = (String(fields[0]), String(fields[2])) }
+                if fields.count == 3 { entries[String(record[record.index(after: tab)...])] = Entry(mode: String(fields[0]), id: String(fields[2])) }
             }
         }
-        var copies: Set<String> = [], written: [String] = []
-        for file in files {
-            switch Self.kind(checkout + "/" + file) {
-            case nil: if ids[file] == nil { copies.insert(file) }
-            case S_IFREG where ids[file]?.mode.hasPrefix("100") == true: written.append(file)
-            default: break
-            }
-        }
-        for some in Self.batches(written) {
-            for (file, id) in zip(some, await contentIDs(some, filtered: true, in: checkout)) where id == ids[file]?.id { copies.insert(file) }
-        }
-        return copies
+        return entries
+    }
+
+    /// Whether any branch has the commit. One that has none is what an amend or a rebase leaves behind.
+    func isOnABranch(_ commit: String, in checkout: String) async -> Bool? {
+        guard let out = await git(["for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit, "refs/heads"], in: checkout), out.exitCode == 0 else { return nil }
+        return !Self.line(out).isEmpty
     }
 
     /// Nil when `branch` is checked out there.

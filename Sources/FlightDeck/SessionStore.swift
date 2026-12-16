@@ -8676,8 +8676,8 @@ final class SessionStore: ObservableObject {
         commitStatuses(statuses, backgroundWork: backgroundWorkSessions)
     }
 
-    func applyRegistryForTesting(_ next: [UUID: SessionStatus]) {
-        commitStatuses(next, backgroundWork: backgroundWorkSessions)
+    func applyRegistryForTesting(_ next: [UUID: SessionStatus], backgroundWork: Set<UUID>? = nil) {
+        commitStatuses(next, backgroundWork: backgroundWork ?? backgroundWorkSessions)
     }
 
     /// The hook watcher's dialog feed, without a hook log on disk.

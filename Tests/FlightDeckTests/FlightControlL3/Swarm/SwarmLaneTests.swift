@@ -911,7 +911,7 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(try r.swarm(b).banner, "Its worktree is on side, not on \(branch)")
         await r.pass()
         XCTAssertFalse(r.claimed.contains("a2"))
-        XCTAssertEqual(r.why("a2"), "waiting: git could not say whether Task b1 has reached this branch")
+        XCTAssertEqual(r.why("a2"), "waiting for Task b1 to reach this branch")
         XCTAssertFalse(r.claimed.contains("b3"))
 
         r.service.resume(swarm: swarm.id)

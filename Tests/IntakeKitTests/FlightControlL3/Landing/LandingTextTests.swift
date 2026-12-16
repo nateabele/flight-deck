@@ -79,7 +79,7 @@ final class LandingTextTests: XCTestCase {
 
     func testNoSentenceSaysLane() {
         let texts = LandingStage.allCases.map { LandingText.line(run($0)) } + [LandingText.kept, LandingText.working, LandingText.noBranch, LandingText.openTasks,
-            LandingText.allOnMain, LandingText.notSetUp, LandingText.partly(["a"], branch: "fc/x"), LandingText.gone("fc/x"), LandingText.notThere(["a"], branch: "fc/x"),
+            LandingText.allOnMain, LandingText.notSetUp, LandingText.halfway(.init(copies: ["a"], mains: ["b"], edited: ["c"]), branch: "fc/x"), LandingText.uncommitted(["a"]), LandingText.notKnownYet(["a"]), LandingText.gone("fc/x"), LandingText.notThere(["a"], branch: "fc/x"),
             LandingText.invalidSettings("lanes.json is not valid").replacingOccurrences(of: "lanes.json", with: ""), LandingText.askToCommit(branch: "fc/x", files: ["a"]), LandingText.notYours]
         for text in texts { XCTAssertNil(text.range(of: "\\blanes?\\b", options: [.regularExpression, .caseInsensitive]), text) }
     }
@@ -92,18 +92,37 @@ final class LandingTextTests: XCTestCase {
             ("clang -I/opt/x/include -c a.c", "clang -Iinclude -c a.c"), ("file:///private/tmp/a/b.html", "b.html"),
             ("PATH=/opt/a/bin:/usr/local/bin", "PATH=bin:bin"), ("<testcase file=\"/Volumes/w/T.swift\">", "<testcase file=\"T.swift\">"),
             ("https://example.com/a/b and src/a/b.swift and a // b and 1/2/3", "https://example.com/a/b and src/a/b.swift and a // b and 1/2/3"),
-            ("~/Library/x", "~/Library/x")] {
+            ("~/Library/x", "~/Library/x"), ("clang -isystem/opt/x/include a.c", "clang -isysteminclude a.c")] {
             XCTAssertEqual(cut(text), left)
         }
     }
 
     func testWhatGitLeftIsNobodysToCommit() {
-        let one = LandingText.partly(["b1.swift"], branch: "fc/x")
-        XCTAssertEqual(one, "git stopped halfway, and left a copy of the branch's b1.swift in the main checkout. Nothing lands until it is gone: move it to the Trash, or put it back as it is on main. The work is safe on fc/x")
-        for text in [one, LandingText.partly(["a", "b"], branch: "fc/x")] { XCTAssertNil(text.range(of: "commit", options: .caseInsensitive)) }
-        XCTAssertEqual(LandingText.plain(one), one, "it fits the card")
-        let edited = LandingText.partly(["a", "b"], edited: ["b"], branch: "fc/x")
-        XCTAssertEqual(edited, "git stopped halfway, and left files of the branch in the main checkout. Nothing lands until they are gone. b was changed there since, so keep that work first")
+        let head = "git stopped halfway in the main checkout, and nothing lands until these files are there as main has them. "
+        XCTAssertEqual(LandingText.halfway(.init(copies: ["b1.swift"]), branch: "fc/x"), head + "Move this one to the Trash, a copy of what is on fc/x: b1.swift")
+        let all = LandingText.halfway(.init(copies: ["a", "b"], mains: ["c", "d e"], edited: ["f", "g"]), branch: "fc/x")
+        XCTAssertEqual(all, head + "Move these to the Trash, copies of what is on fc/x: a and b. Look at f and g first: they are neither main's nor the branch's, so they can hold somebody's work. "
+            + "Put these back as main has them: git restore -- c 'd e'")
+        XCTAssertNil(all.range(of: "commit", options: .caseInsensitive))
+        let many = LandingText.halfway(.init(mains: (1...12).map { "f\($0)" }), branch: "fc/x")
+        XCTAssertTrue(many.hasSuffix("Put these back as main has them, then 2 more: git restore -- f1 f2 f3 f4 f5 f6 f7 f8 f9 f10"), many)
+    }
+
+    /// The command brings back the named file and no other, whatever its name is.
+    func testTheCommandNamesOnlyItsFiles() {
+        func command(_ file: String) -> String { String(LandingText.halfway(.init(mains: [file]), branch: "fc/x").components(separatedBy: "restore -- ")[1]) }
+        XCTAssertEqual(command("a/B-1.swift"), "a/B-1.swift")
+        XCTAssertEqual(command("it's $HOME"), "'it'\\''s $HOME'")
+        XCTAssertEqual(command("a*.txt"), "':(literal)a*.txt'")
+        XCTAssertEqual(command("a[1].txt"), "':(literal)a[1].txt'")
+        XCTAssertEqual(command(":x"), "':(literal):x'")
+        XCTAssertEqual(command("a\nrm"), "':(literal)a?rm'", "one line, and it finds nothing")
+    }
+
+    func testTerminalCodesAreTakenOut() {
+        for (text, left) in [("\u{1B}[32mok\u{1B}[0m", "|ok|"), ("a\u{1B}]8;;http://x\u{07}b", "a|b"), ("\u{1B}[1;38;5;9mx\u{1B}[K", "|x|"), ("a\tb\nc", "a\tb\nc"), ("\u{1B}(Bx", "|x")] {
+            XCTAssertEqual(LandingText.withoutCodes(text, mark: "|"), left)
+        }
     }
 
     /// Who has the file now need not be who had it for all that time.

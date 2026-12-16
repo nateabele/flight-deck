@@ -22,6 +22,15 @@ public enum LockText {
         return name.count <= 60 ? name : name.prefix(59) + "…"
     }
 
+    /// A file for a command that a person copies: bare where a shell reads it as it is.
+    static func argument(_ path: String) -> String {
+        let path = shown(path)
+        // Git reads these as a pattern, which could name a file with somebody's work in it too.
+        if path.hasPrefix(":") || path.contains(where: { "*?[\\".contains($0) }) { return quoted(":(literal)" + path) }
+        let isPlain = path.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || "_./+@%-".unicodeScalars.contains($0)) }
+        return isPlain ? path : quoted(path)
+    }
+
     /// One literal argument in a POSIX shell.
     private static func quoted(_ argument: String) -> String {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"

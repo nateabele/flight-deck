@@ -21,6 +21,8 @@ struct LandingNotes: Codable, Equatable {
     var left: [String] = []
     /// It could not be told from the logs whose the failure is.
     var isUndecided = false
+    /// Why the last run of the tests did not count, while they run again.
+    var again: LandingText.Disturbed?
     /// What it halted over, where that can end without the person's Retry.
     var goesOnWith: Cause?
     var wait: LandingWait?
@@ -37,8 +39,10 @@ struct LandingNotes: Codable, Equatable {
         case settings
         /// Its swarm was stopped, and may be started again.
         case swarm
-        /// Git left a part of a landing in main's checkout (`LandingBook.partly`).
-        case partly
+        /// An update of main's checkout stopped halfway (`LandingBook.moving`).
+        case halfway
+        /// Its branch was gone.
+        case branch
     }
 }
 
@@ -50,6 +54,7 @@ extension LandingNotes {
                   letGo: try c.decodeIfPresent(Bool.self, forKey: .letGo) ?? false,
                   waited: try c.decodeIfPresent(TimeInterval.self, forKey: .waited) ?? 0, left: try c.decodeIfPresent([String].self, forKey: .left) ?? [],
                   isUndecided: try c.decodeIfPresent(Bool.self, forKey: .isUndecided) ?? false,
+                  again: (try? c.decodeIfPresent(LandingText.Disturbed.self, forKey: .again)) ?? nil,
                   goesOnWith: (try? c.decodeIfPresent(Cause.self, forKey: .goesOnWith)) ?? nil,
                   // A wait that only a newer build knows starts again.
                   wait: (try? c.decodeIfPresent(LandingWait.self, forKey: .wait)) ?? nil,
@@ -69,14 +74,17 @@ struct LandingBook: Codable, Equatable {
         /// It ended, and ran on that commit. Until then its result is nobody's.
         var isChecked: Bool?
     }
-    /// What git left in main's checkout of a landing that it did not finish. Nobody's work: it is on the branch.
-    struct Partly: Codable, Equatable {
+    /// An update of main's checkout. Saved right before git begins, when all of its files were as main has them,
+    /// and gone only when they are that again or main has the merge. What else is found there meanwhile came from
+    /// this update, whoever stopped it.
+    struct Moving: Codable, Equatable {
         var files: [String]
         var branch: String
-        /// The merge that they are copies from.
         var merge: String
-        /// Those that are no copies any more: somebody changed them since.
-        var edited: [String] = []
+        /// What was not as main has it at the last look. Nil until there was one.
+        var left: LandingLeft?
+        /// The person heard of it.
+        var isTold: Bool?
     }
     /// Main fails its own tests, and who was told.
     struct RedMain: Codable, Equatable {
@@ -111,11 +119,12 @@ struct LandingBook: Codable, Equatable {
     /// Newest last.
     var mainTests: [MainTest] = []
     var redMain: RedMain?
-    /// Until none of its files is changed there, nothing lands in this project.
-    var partly: Partly?
-    /// The files that git is bringing to main's checkout at this moment, all clean before. An app that quits now
-    /// finds here that what is left of them is not somebody's work.
-    var moving: Partly?
+    /// While there is one, nothing lands in this project.
+    var moving: Moving?
+    /// Intake → the closed tasks that a person said miss nothing, though their commit is not on the branch.
+    var accepted: [String: Set<String>] = [:]
+    /// Branch → what nobody committed in its folder when a wave with nothing to land was noted.
+    var uncommitted: [String: [String]] = [:]
     /// Branch → what the person was told of its finished work that cannot land.
     var restingTold: [String: String] = [:]
     var folder: Folder?
@@ -148,7 +157,8 @@ extension LandingBook {
         self.init(runs: try c.decodeIfPresent(LandingRuns.self, forKey: .runs)?.runs ?? [],
                   notes: get(.notes, [String: LandingNotes].self) ?? [:], landed: get(.landed, [String: Set<Int>].self) ?? [:],
                   turn: get(.turn, UUID.self), tests: get(.tests, Set<UUID>.self) ?? [], logs: get(.logs, [String: UUID].self) ?? [:],
-                  mainTests: get(.mainTests, [MainTest].self) ?? [], redMain: get(.redMain, RedMain.self), partly: get(.partly, Partly.self), moving: get(.moving, Partly.self),
+                  mainTests: get(.mainTests, [MainTest].self) ?? [], redMain: get(.redMain, RedMain.self), moving: get(.moving, Moving.self),
+                  accepted: get(.accepted, [String: Set<String>].self) ?? [:], uncommitted: get(.uncommitted, [String: [String]].self) ?? [:],
                   restingTold: get(.restingTold, [String: String].self) ?? [:], folder: get(.folder, Folder.self),
                   behind: get(.behind, Set<String>.self) ?? [], holder: get(.holder, UUID.self) ?? UUID())
     }

@@ -20,6 +20,8 @@ protocol LandingIntegrator: LandingHelper {
     /// A tab whose agent works in the project's landing folder, with a question open or not. Nothing else may
     /// use the folder meanwhile.
     func atWork(project: String) -> LandingAgent.Worker?
+    /// The same, or one that had a turn since then.
+    func wasAtWork(project: String, since: Date) -> LandingAgent.Worker?
 }
 
 /// The Integrator: one agent tab per project, opened in the project's landing worktree when a landing
@@ -63,6 +65,10 @@ final class LandingAgent: LandingIntegrator {
         /// All tabs whose agent runs in a folder, also one that this no longer knows.
         var tabs: (_ folder: String) -> [UUID] = { _ in [] }
         var name: (UUID) -> String? = { _ in nil }
+        /// Whether a tab's agent works, or a command that it left in the background.
+        var isAtWork: (UUID) -> Bool = { _ in false }
+        /// When a tab's agent last began or ended a turn.
+        var lastActive: (UUID) -> Date? = { _ in nil }
         /// Closes a tab so that its conversation can be reopened.
         var close: (UUID) -> Void
         /// What the project's rules say for the kind `integrate`; nil when none matches.
@@ -127,6 +133,15 @@ final class LandingAgent: LandingIntegrator {
     private var delivering: Set<String> = []
     /// Projects whose tab is being told that its question is over.
     private var telling: Set<String> = []
+    /// Projects whose tab is being reminded of its question.
+    private var reminding: Set<String> = []
+    /// Project → when its tab was last told something that no landing waits for, and how often that failed.
+    private var toldAt: [String: Date] = [:]
+    private var untold: [String: Int] = [:]
+    /// How long after a message a tab counts as at work, until its status says so itself.
+    private static let wakesWithin: TimeInterval = 60
+    /// Passes after which an idle tab that takes no message is closed.
+    private static let mostUntold = 3
     private var isLoaded = false
     private let startedAt: Date
     /// Project → when tabs were opened since one last took a question.
@@ -163,11 +178,24 @@ final class LandingAgent: LandingIntegrator {
 
     func atWork(project: String) -> Worker? {
         let known = tabs[project]?.session
-        // One that is getting a question is about to work.
-        if let known, delivering.contains(project), isUsable(known) { return Worker(session: known, name: name(known)) }
+        // One that is getting a message is about to work, and so is one that still has to get it: told in the
+        // middle of the next landing's tests, it would begin a turn under them.
+        if delivering.contains(project) { return known.map { Worker(session: $0, name: name($0)) } ?? Worker(session: UUID(), name: "Integrator") }
+        if let known, let tab = tabs[project], isUsable(known), reminding.contains(project) || isOwedWord(tab) || toldAt[project].map({ now().timeIntervalSince($0) < Self.wakesWithin }) == true {
+            return Worker(session: known, name: name(known))
+        }
         return ([known].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))).first(where: isWorking)
             .map { Worker(session: $0, name: name($0)) }
     }
+
+    func wasAtWork(project: String, since: Date) -> Worker? {
+        if let worker = atWork(project: project) { return worker }
+        return ([tabs[project]?.session].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))).first { (inputs.lastActive($0) ?? .distantPast) >= since }
+            .map { Worker(session: $0, name: name($0)) }
+    }
+
+    /// Whether it still has to hear that its question is over.
+    private func isOwedWord(_ tab: Tab) -> Bool { tab.over != nil || (tab.question != nil && openQuestion(tab) == nil) }
 
     private func name(_ session: UUID) -> String { inputs.name(session) ?? "Integrator" }
 
@@ -176,6 +204,7 @@ final class LandingAgent: LandingIntegrator {
 
     private func isWorking(_ session: UUID) -> Bool {
         guard isUsable(session) else { return false }
+        if inputs.isAtWork(session) { return true }
         switch inputs.status(session)?.activity {
         case .busy: return true
         // It goes on once somebody answers its dialog. At the trust screen it has not begun.
@@ -227,6 +256,7 @@ final class LandingAgent: LandingIntegrator {
                 opened[project] = nil
                 guard isWanted(run, about) else {
                     _ = await inputs.deliver(session, LandingPrompt.over(run))
+                    toldAt[project] = now()
                     return refuse(project, Self.over)
                 }
                 tabs[project] = Tab(session: session, question: Question(run: run.id, about: about, askedAt: now(), over: LandingPrompt.over(run)))
@@ -373,8 +403,17 @@ final class LandingAgent: LandingIntegrator {
             Task {
                 let has = await inputs.tell(tab.session, text)
                 telling.remove(project)
-                guard has, tabs[project]?.session == tab.session, tabs[project]?.over == text else { return }
-                tabs[project]?.over = nil
+                guard tabs[project]?.session == tab.session, tabs[project]?.over == text else { return }
+                untold[project] = has ? nil : untold[project, default: 0] + 1
+                if has {
+                    toldAt[project] = now()
+                    tabs[project]?.over = nil
+                } else if untold[project, default: 0] >= Self.mostUntold, !isWorking(tab.session) {
+                    // It sleeps, or takes nothing. Closed, it cannot begin again either, and the folder is free.
+                    untold[project] = nil
+                    tabs[project] = nil
+                    inputs.close(tab.session)
+                }
                 save()
             }
         }
@@ -382,10 +421,13 @@ final class LandingAgent: LandingIntegrator {
 
     private func remind(_ project: String, _ question: Question) {
         Task {
-            // It can have answered since.
+            // It can have answered since. Until this is typed, the folder is not free (`atWork`).
             guard !delivering.contains(project), let tab = tabs[project], let open = openQuestion(tab), open.question.run == question.run,
                   open.question.about == question.about, inputs.status(tab.session)?.activity == .idle else { return }
+            reminding.insert(project)
             _ = await inputs.deliver(tab.session, LandingPrompt.nudge(open.run))
+            reminding.remove(project)
+            toldAt[project] = now()
         }
     }
 

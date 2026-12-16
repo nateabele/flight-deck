@@ -1389,24 +1389,40 @@ final class LandingGitTests: XCTestCase {
         XCTAssertNil(unknown)
     }
 
-    /// Which of the files that git left are still its copies, and which somebody changed.
-    func testACopyIsToldFromAnEdit() async throws {
+    /// What to do with each file that an update which stopped halfway left in main's checkout.
+    func testEachFileOfAHalfLandingIsToldApart() async throws {
         let r = try LandingRig()
         defer { try? FileManager.default.removeItem(at: r.root) }
         let git = LandingGit(environment: { [environment = r.environment] in environment })
+        let files = FileManager.default, main = r.main.path
+        try r.write("main\n", to: "edited.swift")
+        try r.write("main\n", to: "gone.swift")
+        try r.write("main\n", to: "run.sh")
+        try files.createSymbolicLink(atPath: main + "/link", withDestinationPath: "gone.swift")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
         try r.write("lane\n", to: "shared.swift", in: r.lane)
         try r.write("new\n", to: "a b/new.swift", in: r.lane)
         try r.write("other\n", to: "other.swift", in: r.lane)
+        try r.write("lane\n", to: "edited.swift", in: r.lane)
+        try files.createSymbolicLink(atPath: r.lane.path + "/new link", withDestinationPath: "nowhere")
         let commit = try r.commit("lane", in: r.lane)
+        let all = ["shared.swift", "a b/new.swift", "other.swift", "edited.swift", "gone.swift", "run.sh", "link", "new link"]
+        var left = await git.left(all, of: commit, in: main)
+        XCTAssertEqual(left, LandingLeft(), "nothing was written")
+
         try r.write("lane\n", to: "shared.swift")
         try r.write("new\n", to: "a b/new.swift")
-        try r.write("edited\n", to: "other.swift")
-        let files = ["shared.swift", "a b/new.swift", "other.swift", "missing.swift"]
-        let copies = await git.copies(files, of: commit, in: r.main.path)
-        XCTAssertEqual(copies, ["shared.swift", "a b/new.swift", "missing.swift"])
-        try r.delete("other.swift")
-        let deleted = await git.copies(["other.swift"], of: commit, in: r.main.path), unknown = await git.copies(files, of: "nothing", in: r.main.path)
-        XCTAssertEqual(deleted, [], "the branch has it")
+        try files.createSymbolicLink(atPath: main + "/new link", withDestinationPath: "nowhere")
+        try r.write("mine\n", to: "other.swift")
+        try r.write("mine\n", to: "edited.swift")
+        try r.delete("gone.swift")
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: main + "/run.sh")
+        try files.removeItem(atPath: main + "/link")
+        try files.createSymbolicLink(atPath: main + "/link", withDestinationPath: "elsewhere")
+        left = await git.left(all, of: commit, in: main)
+        XCTAssertEqual(left, LandingLeft(copies: ["a b/new.swift", "new link"], mains: ["shared.swift", "gone.swift", "run.sh"], edited: ["other.swift", "edited.swift", "link"]))
+        let unknown = await git.left(all, of: "nothing", in: main)
         XCTAssertNil(unknown)
     }
 }
