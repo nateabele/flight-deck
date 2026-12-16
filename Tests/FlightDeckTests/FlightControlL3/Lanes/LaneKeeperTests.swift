@@ -117,6 +117,27 @@ final class LaneKeeperTests: XCTestCase {
         XCTAssertTrue(keeper.isSetUp(rig.project))
     }
 
+    func testAProjectWhoseAgentsUseTheirOwnWorktreesSharesMain() {
+        var stopped = false
+        let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { [rig] _ in rig!.readiness }, setup: rig.setup.setup,
+                                laneStarted: { _ in }, isStopped: { _ in stopped }, hasOwnWorktrees: { [rig] in $0 == rig!.project })
+        func choose(_ others: [SwarmRecord], _ previous: SwarmRecord? = nil) -> LaneKeeper.Choice {
+            keeper.choose(project: rig.project, intake: intake, title: "t", others: others, previous: previous)
+        }
+        let note = "this project's agents already use their own worktrees"
+        for readiness in [LaneReadiness.notSetUp, .ready(LaneSettings(gate: "true"))] {
+            rig.readiness = readiness
+            XCTAssertEqual(choose([record()]), .main(note: note))
+            XCTAssertEqual(choose([]), .main(note: nil), "it has main to itself")
+        }
+        XCTAssertFalse(keeper.isSetUp(rig.project))
+        XCTAssertTrue(keeper.isSetUp("/elsewhere"))
+        let previous = record(.stopped, index: 3, made: true)
+        XCTAssertEqual(choose([record()], previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3), "a branch that exists goes on")
+        stopped = true
+        XCTAssertEqual(choose([record()]), .main(note: "separate branches are turned off"), "what the person did goes first")
+    }
+
     /// It was getting its branch when the person stopped, or that had failed: its Resume still makes it.
     func testAfterAStopABranchThatIsStillToBeMadeIsMade() async {
         rig.readiness = .ready(LaneSettings(setup: "make", gate: "true"))

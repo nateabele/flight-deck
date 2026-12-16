@@ -10,9 +10,11 @@ struct LaneSettingsSection: View {
     @StateObject private var model: LaneSetupModel
     @Environment(\.controlActiveState) private var window
 
-    init(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL? = { nil }, keepsBranch: @escaping () -> Bool = { false }) {
+    init(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL? = { nil }, keepsBranch: @escaping () -> Bool = { false },
+         ownWorktrees: OwnWorktreesWatch? = nil) {
         self.init(project: project, preferences: preferences,
-                  model: LaneSetupModel(.live(project: project, preferences: preferences, lastLog: lastLog, keepsBranch: keepsBranch)))
+                  model: LaneSetupModel(.live(project: project, preferences: preferences, lastLog: lastLog, keepsBranch: keepsBranch,
+                                              ownWorktrees: ownWorktrees)))
     }
 
     /// `model`: one that a render has brought to the state it draws.
@@ -36,6 +38,7 @@ struct LaneSettingsSection: View {
         .onChange(of: preferences.laneSettingsProject) { openIfAsked() }
         // The file is in the repository: a pull may have changed it while the window was behind another.
         .onChange(of: window) { model.refresh() }
+        .task(id: window) { await model.look() }
     }
 
     private func openIfAsked() {
@@ -112,6 +115,9 @@ enum LaneSettingsText {
         } else if state == .stopped {
             header.title = "Use branches again"
             header.detail = "Once you approve the commands, a second intake works on its own branch again."
+        } else if state == .ownWorktrees {
+            header.title = "Set up anyway"
+            header.detail = "Once you approve the commands, a second intake works on its own branch."
         }
         return header
     }
@@ -131,6 +137,8 @@ enum LaneSettingsText {
         case .finishingNeedsApproval:
             Header(title: "Changed since you approved it", detail: "Intakes that have a branch wait until you approve the commands. New intakes still share main.",
                    needsYou: true, button: "Review…")
+        case .ownWorktrees:
+            Header(title: "Not used", detail: "This project's agents already use their own worktrees, so new intakes share main.", button: "Set Up Anyway…")
         case .invalid(let why):
             Header(title: "The settings file cannot be used", detail: "\(why). Flight Deck does not write over it: correct it, or delete it and set up again.",
                    needsYou: true, button: "Show File")

@@ -3107,6 +3107,7 @@ final class SessionStore: ObservableObject {
             self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
         }
         if service.laneKeeper == nil { service.laneKeeper = laneKeeper }
+        if service.ownWorktrees == nil { service.ownWorktrees = ownWorktrees }
         if service.laneCode == nil {
             service.laneCode = LaneCode(visibility: laneVisibility, swarms: { [weak service] in service?.records(forProject: $0) ?? [] })
         }
@@ -3160,7 +3161,11 @@ final class SessionStore: ObservableObject {
                          GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: self?.controlSocket?.path ?? "", shims: nil)
                      }),
         laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) },
-        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true })
+        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true },
+        hasOwnWorktrees: { [weak self] in self?.ownWorktrees.holdsBack($0, self?.preferences?.projectSettings($0)) == true })
+
+    /// Which projects' agents use worktrees of their own: their new intakes share main.
+    private(set) lazy var ownWorktrees = OwnWorktreesWatch(now: { [weak self] in self?.now() ?? Date() })
 
     /// Why a project's parallel intakes cannot be set up.
     func laneSettingsRefusal(_ project: String) -> String? {

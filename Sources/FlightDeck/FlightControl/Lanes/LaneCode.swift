@@ -96,7 +96,7 @@ final class LaneCode {
         }
     }
 
-    private static func wait(for task: Task<Void, Never>, until deadline: ContinuousClock.Instant) async {
+    static func wait(for task: Task<Void, Never>, until deadline: ContinuousClock.Instant) async {
         let (ends, end) = AsyncStream.makeStream(of: Void.self)
         let waiter = Task { await task.value; end.yield() }
         let timer = Task { try? await Task.sleep(until: deadline, clock: .continuous); end.yield() }

@@ -28,11 +28,17 @@ final class LaneSetupModel: ObservableObject {
         var keepsBranch: () -> Bool = { false }
         var stop: () -> Void = {}
         var folderExists: () -> Bool = { true }
+        /// The project's agents use worktrees of their own, and the person did not set up branches all the same.
+        /// As far as it is known; `look` finds out.
+        var hasOwnWorktrees: () -> Bool = { false }
+        var look: () async -> Void = {}
     }
 
     enum State: Equatable { case notSetUp, needsApproval(isChanged: Bool), ready, stopped, invalid(String)
         /// Stopped, and the commands that the intakes with a branch run have changed since.
         case finishingNeedsApproval
+        /// New intakes share main, whatever the file says.
+        case ownWorktrees
     }
 
     enum Step: Equatable {
@@ -93,19 +99,27 @@ final class LaneSetupModel: ObservableObject {
         if case .reviewing = step, inputs.load() != loaded { return giveUp() }
         guard step == .closed else { return }
         loaded = inputs.load()
-        let approved = inputs.approved()
+        let approved = inputs.approved(), hasOwnWorktrees = inputs.hasOwnWorktrees()
         state = switch LaneReadiness.of(loaded, approved: approved) {
-        case .notSetUp: .notSetUp
+        case .notSetUp: hasOwnWorktrees ? .ownWorktrees : .notSetUp
         case .needsApproval(let settings):
             if let finishing = inputs.finishing() {
                 // With no branch left nobody runs them, whatever they say.
                 finishing == settings.commandDigest || !inputs.keepsBranch() ? .stopped : .finishingNeedsApproval
+            } else if hasOwnWorktrees {
+                inputs.keepsBranch() ? .finishingNeedsApproval : .ownWorktrees
             } else {
                 .needsApproval(isChanged: approved != nil)
             }
-        case .ready: .ready
+        case .ready: hasOwnWorktrees ? .ownWorktrees : .ready
         case .invalid(let why): .invalid(why)
         }
+    }
+
+    /// Finds out whether the project's agents use worktrees of their own.
+    func look() async {
+        await inputs.look()
+        refresh()
     }
 
     // MARK: Steps
@@ -120,7 +134,9 @@ final class LaneSetupModel: ObservableObject {
         case .invalid: break
         case .needsApproval, .stopped, .finishingNeedsApproval: if case .loaded(let settings) = loaded { step = .reviewing(Self.cleaned(settings)) }
         case .ready: if case .loaded(let settings) = loaded { edit(settings) }
-        case .notSetUp:
+        case .notSetUp, .ownWorktrees:
+            // Set up before its agents had worktrees, or by somebody else.
+            if case .needsApproval(let settings) = LaneReadiness.of(loaded, approved: nil) { step = .reviewing(Self.cleaned(settings)); return }
             isProposal = true
             step = .looking
             var copy: [String] = []
@@ -201,7 +217,7 @@ final class LaneSetupModel: ObservableObject {
 
     func approve() {
         guard canApprove, case .reviewing(let shown) = step, write(shown) else { return }
-        // Approved for what the header says: after a stop, the intakes that have a branch, and nobody else.
+        // Approved for what the header says: there, the intakes that have a branch, and nobody else.
         if state == .finishingNeedsApproval { inputs.approveFinishing(shown.commandDigest) } else { inputs.approve(shown.commandDigest) }
         close()
     }
@@ -364,7 +380,7 @@ enum LanePatternTrial {
 extension LaneSetupModel.Inputs {
     @MainActor
     static func live(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL?,
-                     keepsBranch: @escaping () -> Bool = { false }) -> Self {
+                     keepsBranch: @escaping () -> Bool = { false }, ownWorktrees: OwnWorktreesWatch? = nil) -> Self {
         let url = URL(fileURLWithPath: project, isDirectory: true), store = LaneSettingsStore()
         return Self(load: { store.load(project: url) }, save: { try store.save($0, project: url) },
                     approved: { preferences.projectSettings(project).laneCommandsApproved },
@@ -372,6 +388,8 @@ extension LaneSetupModel.Inputs {
                         var settings = preferences.projectSettings(project)
                         settings.laneCommandsApproved = digest
                         settings.laneCommandsFinishing = nil
+                        // Also when git has not answered yet: nothing on the screen said that new intakes share main.
+                        if let ownWorktrees, ownWorktrees.isDetected(project) != false { settings.lanesBesideWorktrees = true }
                         preferences.setProjectSettings(project, settings)
                     },
                     scan: { await LaneScan.run(project: project, copy: $0) },
@@ -383,8 +401,9 @@ extension LaneSetupModel.Inputs {
                     },
                     approveFinishing: { digest in
                         var settings = preferences.projectSettings(project)
-                        guard settings.hasStoppedLanes else { return }
-                        settings.laneCommandsFinishing = digest
+                        // Else new intakes share main because of the agents' own worktrees, which no approval
+                        // without Set Up Anyway changes.
+                        if settings.hasStoppedLanes { settings.laneCommandsFinishing = digest } else { settings.laneCommandsApproved = digest }
                         preferences.setProjectSettings(project, settings)
                     },
                     keepsBranch: keepsBranch,
@@ -397,6 +416,8 @@ extension LaneSetupModel.Inputs {
                     folderExists: {
                         var isFolder: ObjCBool = false
                         return FileManager.default.fileExists(atPath: project, isDirectory: &isFolder) && isFolder.boolValue
-                    })
+                    },
+                    hasOwnWorktrees: { ownWorktrees?.holdsBack(project, preferences.projectSettings(project)) == true },
+                    look: { await ownWorktrees?.look(project) })
     }
 }

@@ -19,6 +19,7 @@ final class LaneSettingsSectionTests: XCTestCase {
         var finishing: String?
         var keepsBranch = false
         var hasFolder = true
+        var hasOwnWorktrees = false
         var scans = 0
         private(set) var asked: [[String]] = []
         var saves: [LaneSettings] = []
@@ -32,7 +33,8 @@ final class LaneSettingsSectionTests: XCTestCase {
             }, approved: { self.approved }, approve: { self.approved = $0; self.finishing = nil },
                scan: { self.scans += 1; self.asked.append($0); return self.scan }, branches: { self.branches }, lastLog: { self.log },
                finishing: { self.finishing }, approveFinishing: { self.finishing = $0 }, keepsBranch: { self.keepsBranch },
-               stop: { self.finishing = self.approved; self.approved = nil }, folderExists: { self.hasFolder }))
+               stop: { self.finishing = self.approved; self.approved = nil }, folderExists: { self.hasFolder },
+               hasOwnWorktrees: { self.hasOwnWorktrees }))
         }
     }
 
@@ -93,6 +95,116 @@ final class LaneSettingsSectionTests: XCTestCase {
         model.open()
         XCTAssertEqual(model.step, .closed)
         XCTAssertEqual(desk.saves, [])
+    }
+
+    // MARK: Agents with worktrees of their own
+
+    func testAProjectWhoseAgentsUseTheirOwnWorktreesSaysSo() {
+        desk.hasOwnWorktrees = true
+        for (file, approved) in [(LaneSettingsLoad.missing, nil), (.loaded(settings), nil), (.loaded(settings), settings.commandDigest)] as [(LaneSettingsLoad, String?)] {
+            desk.file = file
+            desk.approved = approved
+            let model = desk.model()
+            XCTAssertEqual(model.state, .ownWorktrees)
+            XCTAssertEqual(header(model), .init(title: "Not used", detail: "This project's agents already use their own worktrees, so new intakes share main.",
+                                                button: "Set Up Anyway…"))
+        }
+        desk.file = .invalid("lanes.json is not valid")
+        XCTAssertEqual(desk.model().state, .invalid("lanes.json is not valid"))
+        desk.file = .loaded(settings)
+        desk.approved = nil
+        desk.finishing = settings.commandDigest
+        XCTAssertEqual(desk.model().state, .stopped, "the person did that")
+    }
+
+    func testSetUpAnywayLeadsToTheSameApproval() async {
+        desk.hasOwnWorktrees = true
+        let model = desk.model()
+        model.open()
+        await settle(model)
+        XCTAssertEqual(model.step, .editing)
+        XCTAssertTrue(model.isProposal)
+        model.close()
+        XCTAssertNil(desk.approved)
+
+        desk.file = .loaded(settings)
+        desk.approved = settings.commandDigest
+        let known = desk.model()
+        known.open()
+        await settle(known)
+        XCTAssertEqual(known.step, .reviewing(settings), "a second intake runs them once this is approved")
+        XCTAssertEqual(header(known), .init(title: "Set up anyway", detail: "Once you approve the commands, a second intake works on its own branch.", button: "Cancel"))
+        desk.approved = nil
+        known.approve()
+        XCTAssertEqual(desk.approved, settings.commandDigest)
+    }
+
+    /// The landing of a branch that exists needs the approval, and new intakes share main all the same.
+    func testABranchThatExistsStillAsksForChangedCommands() async {
+        desk.hasOwnWorktrees = true
+        desk.file = .loaded(settings)
+        desk.approved = "old"
+        desk.keepsBranch = true
+        let model = desk.model()
+        XCTAssertEqual(model.state, .finishingNeedsApproval)
+        model.open()
+        await settle(model)
+        model.approve()
+        XCTAssertEqual(desk.finishing, settings.commandDigest)
+        XCTAssertEqual(desk.approved, "old", "not for new intakes")
+    }
+
+    private func withProject(_ body: (URL) async throws -> Void) async throws {
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent("lane-anyway-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
+        try LaneSettingsStore().save(settings, project: project)
+        try await body(project)
+    }
+
+    func testTheChoiceIsSavedWithTheApproval() async throws {
+        try await withProject { project in
+            let memory = PreferencesStoreTests.MemoryPersistence(), preferences = PreferencesStore(persistence: memory)
+            let watch = OwnWorktreesWatch(look: { _ in true })
+            var keepsBranch = false
+            let model = LaneSetupModel(.live(project: project.path, preferences: preferences, lastLog: { nil }, keepsBranch: { keepsBranch }, ownWorktrees: watch))
+            XCTAssertEqual(model.state, .needsApproval(isChanged: false), "nobody has looked")
+            await model.look()
+            XCTAssertEqual(model.state, .ownWorktrees)
+
+            // For a branch that exists, and no other.
+            keepsBranch = true
+            model.refresh()
+            XCTAssertEqual(model.state, .finishingNeedsApproval)
+            model.open()
+            await settle(model)
+            model.approve()
+            XCTAssertEqual(preferences.projectSettings(project.path).laneCommandsApproved, settings.commandDigest)
+            XCTAssertNil(preferences.projectSettings(project.path).lanesBesideWorktrees)
+            XCTAssertEqual(model.state, .ownWorktrees)
+
+            model.open()
+            await settle(model)
+            model.approve()
+            XCTAssertEqual(model.state, .ready)
+            XCTAssertEqual(PreferencesStore(persistence: memory).projectSettings(project.path).lanesBesideWorktrees, true, "also after a restart")
+        }
+    }
+
+    /// Approved before git answered, and so before anybody saw a reason against it.
+    func testAnApprovalThatCameBeforeTheAnswerCounts() async throws {
+        for (answer, saved) in [(nil, true), (false, nil)] as [(Bool?, Bool?)] {
+            try await withProject { project in
+                let preferences = PreferencesStore(persistence: nil), watch = OwnWorktreesWatch(look: { _ in answer })
+                await watch.look(project.path)
+                let model = LaneSetupModel(.live(project: project.path, preferences: preferences, lastLog: { nil }, ownWorktrees: watch))
+                model.open()
+                await settle(model)
+                model.approve()
+                XCTAssertEqual(preferences.projectSettings(project.path).laneCommandsApproved, settings.commandDigest)
+                XCTAssertEqual(preferences.projectSettings(project.path).lanesBesideWorktrees, saved)
+            }
+        }
     }
 
     // MARK: Setting up

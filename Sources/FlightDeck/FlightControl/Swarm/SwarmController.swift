@@ -53,6 +53,8 @@ final class SwarmController {
         var worktreeExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
         /// The stack that all lanes share, while there is a lane.
         var stack: () -> String? = { nil }
+        /// Whether the project's agents work in worktrees of their own, where Flight Deck locks and lands nothing.
+        var usesOwnWorktrees: () async -> Bool = { false }
         /// A file as a task's comment may name it. br keeps comments in `.beads`, which a project may
         /// publish, so never an absolute path.
         var publicPath: (String) -> String = { ($0.hasPrefix("/") ? ($0 as NSString).lastPathComponent : $0) }
@@ -1001,6 +1003,8 @@ final class SwarmController {
             // One that was retired meanwhile gives the task back below.
             if reset != .done, isLive(session) { return await notReset(agent, holding: task, marker: reset.marker) }
         }
+        // Asked before the last look at whether the agent is still there, as it may wait for git.
+        let ownWorktrees = record.laneRef == nil ? await deps.usesOwnWorktrees() : false
         let detail = await deps.backend.taskDetail(task.id, project: project)
             ?? TaskDetail(id: task.id, title: task.title, description: "", acceptance: "",
                           status: "in_progress", assignee: agent.agentName)
@@ -1020,7 +1024,7 @@ final class SwarmController {
         // From here a turn it starts is this task's.
         record.update(session) { $0.neverPrompted = nil; $0.turnSeen = nil; $0.waitsOnPerson = nil }
         changed()
-        switch await deps.launcher.deliver(TaskPrompt.text(for: detail, lane: record.laneRef, stack: deps.stack()), to: session) {
+        switch await deps.launcher.deliver(TaskPrompt.text(for: detail, lane: record.laneRef, stack: deps.stack(), ownWorktrees: ownWorktrees), to: session) {
         case .success:
             // The failure count is not reset yet: a prompt that was typed may still be lost.
             // `turnStarted` resets it.

@@ -30,6 +30,9 @@ final class LaneKeeper {
     private let exists: (String) -> Bool
     /// The person stopped using separate branches in the project: those that exist go on, no new one is cut.
     private let isStopped: (String) -> Bool
+    /// The project's agents use worktrees of their own, and the person did not choose branches all the same.
+    /// From memory: `choose` waits for nothing.
+    private let hasOwnWorktrees: (String) -> Bool
     /// The project gets a branch lane. Before its branch is cut (`LaneVisibility.laneStarted`).
     private let laneStarted: (String) -> Void
 
@@ -45,10 +48,11 @@ final class LaneKeeper {
     private let limit: Duration
 
     init(worktrees: LaneWorktree, git: LandingGit, settings: @escaping (String) -> LaneReadiness, setup: Setup,
-         laneStarted: @escaping (String) -> Void, isStopped: @escaping (String) -> Bool = { _ in false }, limit: Duration = .seconds(600),
+         laneStarted: @escaping (String) -> Void, isStopped: @escaping (String) -> Bool = { _ in false },
+         hasOwnWorktrees: @escaping (String) -> Bool = { _ in false }, limit: Duration = .seconds(600),
          exists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
         self.worktrees = worktrees; self.git = git; self.settings = settings; self.setup = setup
-        self.laneStarted = laneStarted; self.isStopped = isStopped; self.limit = limit; self.exists = exists
+        self.laneStarted = laneStarted; self.isStopped = isStopped; self.hasOwnWorktrees = hasOwnWorktrees; self.limit = limit; self.exists = exists
     }
 
     // MARK: Choosing
@@ -57,7 +61,8 @@ final class LaneKeeper {
     /// 1. Its intake's last swarm had a branch that is still there: that one.
     /// 2. Its intake's last swarm has agents on open tasks in the main checkout: there, with their edits.
     /// 3. No other swarm is live, or it runs no intake: the main checkout.
-    /// 4. A branch of its own, if the project is set up for that and the person did not stop using branches.
+    /// 4. A branch of its own, if the project is set up for that, the person did not stop using branches, and
+    ///    its agents do not already work in worktrees of their own: those would go around the landing.
     /// 5. The main checkout, with a note that says why.
     ///
     /// `others`: the project's other swarms, stopped ones too, because a lane that was kept keeps its number.
@@ -79,6 +84,7 @@ final class LaneKeeper {
             return .main(note: Self.tasksInMain)
         }
         guard !isStopped(project) else { return .main(note: Self.stopped) }
+        guard !hasOwnWorktrees(project) else { return .main(note: Self.ownWorktrees) }
         switch settings(project) {
         case .ready:
             return .branch(name: LaneNames.branch(title: title, intake: intake),
@@ -93,9 +99,11 @@ final class LaneKeeper {
 
     static let stopped = "separate branches are turned off"
 
+    static let ownWorktrees = "this project's agents already use their own worktrees"
+
     /// Whether a new intake could get a branch here. Reads the project's settings file.
     func isSetUp(_ project: String) -> Bool {
-        if !isStopped(project), case .ready = settings(project) { return true }
+        if !isStopped(project), !hasOwnWorktrees(project), case .ready = settings(project) { return true }
         return false
     }
 

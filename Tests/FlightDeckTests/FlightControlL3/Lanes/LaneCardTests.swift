@@ -89,6 +89,17 @@ final class LaneCardTests: XCTestCase {
         XCTAssertEqual(lines(shared), [])
     }
 
+    /// Branches are not offered there, so there is no button.
+    func testAnIntakeBesideAgentsWithTheirOwnWorktreesSaysWhy() {
+        var shared = record(onBranch: false)
+        shared.laneNote = LaneKeeper.ownWorktrees
+        XCTAssertEqual(lines(shared), [.init(subject: .branch, text: "Shares main: this project's agents already use their own worktrees")])
+        XCTAssertEqual(lines(shared) { $0.isSetUp = true },
+                       [.init(subject: .branch, text: "Shares main: it started before separate branches were set up")])
+        XCTAssertEqual(LaneCard.start(.main(note: LaneKeeper.ownWorktrees)),
+                       .init(subject: .branch, text: "Will share main: this project's agents already use their own worktrees"))
+    }
+
     // MARK: The landing
 
     func testTheLandingComesFirstAndTellsItsMinutes() {
