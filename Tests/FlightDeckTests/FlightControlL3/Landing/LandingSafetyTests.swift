@@ -320,7 +320,7 @@ final class LandingSafetyTests: XCTestCase {
 
     /// One press says that nothing is missing, and lands the rest.
     func testOneRetryLandsWhatIsThere() async throws {
-        let (_, b) = try await r.two(b: ["b1", "b2", "b3"], waves: [1: ["b1", "b2"], 2: ["b3"]])
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3", "b4"], waves: [1: ["b1", "b2"], 2: ["b3"], 3: ["b4"]])
         let checkout = try lane(b), branch = try XCTUnwrap(try r.lane.swarm(b).laneRef).branch
         try await r.lane.git("checkout", "-q", "-b", "aside", in: checkout)
         try await r.finish("b1", in: b)
@@ -337,6 +337,7 @@ final class LandingSafetyTests: XCTestCase {
         try await r.finish("b3", in: b)
         try await r.landed(b, "b2.swift")
         for _ in 0..<3 { await r.pass() }
+        XCTAssertEqual(try r.lane.swarm(b).state, .running, "precondition: b4 is open")
         XCTAssertNil(try r.view(b), "one press was enough")
         XCTAssertNil(r.read("b1.swift"))
     }
