@@ -712,12 +712,20 @@ project keeps claude's own choice. It also means `/tui fullscreen` has no effect
 Once on screen the question is noted as pending, and a launch after a crash asks it again, since by then
 the first tab is in `sessions.json`. It is never offered under XCTest or with `-FlightDeckStateDir`, where a
 modal sheet would cover the terminal a test drives; `-FlightDeckOfferFirstRun YES` asks it there all the
-same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares.
+same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares,
+unless `-FlightDeckPreferencesSuite` names others.
 The first tab is already open behind the sheet, in the home folder and launched as a developer's. "No" and
 "A little" make `~/Products/First product` (or `First product 2`, the next free name; a plain folder, no
 git), open a guided tab there as its own project and select it. The first tab, and the home folder's row with
 it, goes without a trace in Recently Closed if nothing was done in it, and stays if something was
 (`SessionStore.guideFirstTab`). When the folder cannot be made, the guided tab opens in the home folder.
+The window then grows until the plan fits beside the terminal, as far as the screen allows
+(`StageArrangement.roomy`): at its first size, 1000 by 700, the stage would only ever be seen folded.
+
+*The whole of it, live.* `scripts/test-ui-guided-live.sh` takes the first run from "No" to a product in the real
+app with the real claude, on the UI-test Mac (`GuidedLiveUITests`). With `FD_GUIDED_LIVE_SCRIPTED=1` a local
+server answers for the model (`scripts/guidedprobe/scripted_model.py`): no cost, no sign-in, and no word on how a
+model follows the skill. Without it, it spends real turns and needs that Mac's claude to be signed in.
 
 *One folder, one product.* The home folder is never a project (`GuideProject.locate`): a brief there would
 govern, and be overwritten by, every product. `fd-guide brief status` answers `"project": null` in a tab

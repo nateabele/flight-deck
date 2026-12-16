@@ -70,7 +70,7 @@ final class GuidedLiveUITests: XCTestCase {
     private func claudeSpeaksFirst() throws {
         var answered: [String] = []
         let spoke = until(180) { look in
-            if look.isTheirs, !look.keys.isEmpty { return true }
+            if look.isTheirs, !look.keys.isEmpty || Self.signedOut.contains(where: look.terminal.contains) { return true }
             // Not before the stage is there: the first tab, behind the question, shows the same screens.
             if look.line != nil, let screen = SetupScreen.read(look.terminal), answered.last != screen.name || look.terminal != self.lastSetup {
                 // Read twice: a screen half drawn is answered wrong.
@@ -257,7 +257,7 @@ final class GuidedLiveUITests: XCTestCase {
         var lamp: Lamp {
             guard let line else { return .working }
             if line.contains("asking you") || line.contains("needs an answer") { return .asking }
-            return ["Your turn", "Does the plan look right?", "The plan changed", "Try it, then say"].contains { line.hasPrefix($0) } ? .theirs : .working
+            return ["Your turn", "Does the plan look right?", "The plan changed", "Try it, then say", "Claude is not signed in", "Claude could not answer"].contains { line.hasPrefix($0) } ? .theirs : .working
         }
         var filled: [String] { sections.filter { $0.text != "Nothing yet" }.map(\.id) }
         var squeezed: String { GuidedLiveUITests.squeeze(terminal) }

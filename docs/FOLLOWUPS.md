@@ -123,6 +123,15 @@ below it belong to it: the hooks that could not be installed, and what is left f
   A shell still running its startup files when the question is answered counts as in use, and the person
   gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
   argument moves the sessions, not the preferences (`-FlightDeckPreferencesSuite` moves those).
+- **The first run has not been seen with a real model.** 2026-12-15: the UI-test Mac's claude was signed out and its
+  API key refused, so `test-ui-guided-live.sh` went through only with its scripted model. Auto mode, how long a real
+  turn takes, and whether a model keeps to the skill are unseen. Sign claude in there, then run it once.
+- **A guided terminal still shows the machinery.** Each turn prints `Bash(fd-guide keys '[{"label"…` and the plan's
+  file as a diff, above the one sentence the person has to read. Claude has no setting seen to hide it per tool.
+- **On the folder-trust screen "No, exit" is the first key**, in the colour the stage gives the expected answer,
+  because the keys keep claude's order. Pressing it ends claude in a folder Flight Deck has just made.
+- **The UI-test Mac's throttle is taken for a busy lock.** `acquire_lock` counts a refusal for the 120 s cap as a
+  minute's wait, so a run started a little early gives up after 20 tries in a few seconds with "still busy after 20 min".
 - **One reload after the first update that has it.** The guide pack's fingerprint is first recorded by the
   release that brings `refreshAtStartup`, so guided claude tabs adopted by it may reload once for nothing.
 - **A guided project below the top of its repository commits nothing.** `guide-start` commits `.guide/` only

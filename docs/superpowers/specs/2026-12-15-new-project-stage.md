@@ -57,7 +57,10 @@ Stage model, in the app (`@MainActor final class GuideStage: ObservableObject`, 
    screen (digest), only after that text has been up for a second and has been read to its end. A changed brief after approval shows what
    changed, with "Approve the change" and "Keep the old plan".
 4. **The stage never hides a question.** If the terminal shows a dialog, the keys become its choices when Flight Deck can read it.
-   Otherwise they go, and one line says "Claude is asking you something in the terminal."
+   Otherwise they go, and one line says "Claude is asking you something in the terminal.", with how to answer under it.
+   Claude's own setup screens count, though claude reports no status until they are done.
+   A turn that failed offers nothing that would fail again: "Claude is not signed in" says to type /login, and
+   "Claude could not answer" has one key, "Try again". *(Both added after the first live runs.)*
 5. **The terminal stays usable.** It keeps at least 80 columns; when the window is too narrow, the plan folds into a strip above the keys.
    The panel can be closed and brought back from the View menu, and the choice is remembered.
 6. Only for a guided tab with the role `guide`, of a person whose answer was not "Yes". A coder sees no change anywhere.
