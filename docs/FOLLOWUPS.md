@@ -4873,6 +4873,13 @@ switch does, keeping the conversation id, through a real turn. Open:
   the dialog returns and `testAMovedConversationResumesWithClaudesAccountDialogOff` still passes.
 - **A tab whose shell is already running keeps the environment it was launched with.** It gets the
   switch at its next launch.
+- **Not tried in the real app:** run `/switch-account` on a live tab and check that it comes back with
+  no dialog, under the same name.
+- **A tab renamed "(Branch)" by an earlier move keeps that name** until it is renamed by hand.
+- **hostd is rebuilt for both architectures (2026-12-16, `INSTALL PASS`) but not published.** It picks
+  up the lock wire in FleetKit. The build still names `hostd-v0.3.4`, published 2026-11-10, so the
+  app's installer digest does not match that release. Bump the version or replace the assets by hand
+  (docs/HANDOFF.md, "Releasing the Linux host").
 - **A conversation some organizations pin ("Claude Code resumes the conversation only under that
   organization") is a separate refusal** that the switch is not expected to lift. Not probed.
 - **A fresh worktree cannot build without the main checkout's `Package.resolved`.** It lives in the
