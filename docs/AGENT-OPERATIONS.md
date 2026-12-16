@@ -164,7 +164,8 @@ open -n "DerivedData/Build/Products/Debug/Flight Deck.app" \
 ```
 
 Note `-FlightDeckStateDir` redirects `sessions.json` only. Preferences still resolve to the
-shared `UserDefaults` domain, so a debug run can still change a real preference.
+shared `UserDefaults` domain, so a debug run can still change a real preference, unless
+`-FlightDeckPreferencesSuite <name>` gives it a domain of its own for `preferences.v1`.
 
 **Quitting the Debug app does not undo a collision.** Its daemons are detached (children of
 launchd, not of the app), so every session it restored keeps a live fd-abduco daemon in

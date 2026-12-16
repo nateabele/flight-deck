@@ -122,7 +122,7 @@ below it belong to it: the hooks that could not be installed, and what is left f
   Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
   A shell still running its startup files when the question is answered counts as in use, and the person
   gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
-  argument moves the sessions, not the preferences.
+  argument moves the sessions, not the preferences (`-FlightDeckPreferencesSuite` moves those).
 - **One reload after the first update that has it.** The guide pack's fingerprint is first recorded by the
   release that brings `refreshAtStartup`, so guided claude tabs adopted by it may reload once for nothing.
 - **A guided project below the top of its repository commits nothing.** `guide-start` commits `.guide/` only
