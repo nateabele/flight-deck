@@ -30,10 +30,14 @@ final class LaneSettingsSectionTests: XCTestCase {
             LaneSetupModel(.init(load: { self.file }, save: {
                 if let why = self.refuses { throw Refused(errorDescription: why) }
                 self.saves.append($0); self.file = .loaded($0)
-            }, approved: { self.approved }, approve: { self.approved = $0; self.finishing = nil },
+            }, approved: { self.approved }, approve: { self.approved = $0; self.finishing = nil; self.hasOwnWorktrees = false },
                scan: { self.scans += 1; self.asked.append($0); return self.scan }, branches: { self.branches }, lastLog: { self.log },
                finishing: { self.finishing }, approveFinishing: { self.finishing = $0 }, keepsBranch: { self.keepsBranch },
-               stop: { self.finishing = self.approved; self.approved = nil }, folderExists: { self.hasFolder },
+               stop: {
+                if case .ready = LaneReadiness.of(self.file, approved: self.approved) { self.finishing = nil }
+                self.finishing = self.finishing ?? self.approved
+                self.approved = nil
+            }, folderExists: { self.hasFolder },
                hasOwnWorktrees: { self.hasOwnWorktrees }))
         }
     }
@@ -137,6 +141,7 @@ final class LaneSettingsSectionTests: XCTestCase {
         desk.approved = nil
         known.approve()
         XCTAssertEqual(desk.approved, settings.commandDigest)
+        XCTAssertEqual(known.state, .ready)
     }
 
     /// The landing of a branch that exists needs the approval, and new intakes share main all the same.
@@ -152,6 +157,42 @@ final class LaneSettingsSectionTests: XCTestCase {
         model.approve()
         XCTAssertEqual(desk.finishing, settings.commandDigest)
         XCTAssertEqual(desk.approved, "old", "not for new intakes")
+        XCTAssertEqual(model.state, .ownWorktrees, "nothing waits any more")
+        desk.hasOwnWorktrees = false
+        model.refresh()
+        XCTAssertEqual(model.state, .needsApproval(isChanged: true), "nor may it serve new ones when the agents stop that")
+    }
+
+    /// Else it would serve new intakes the day the agents no longer use worktrees.
+    func testAnOlderApprovalCanBeWithdrawn() {
+        desk.hasOwnWorktrees = true
+        desk.file = .loaded(settings)
+        XCTAssertFalse(desk.model().hasOlderApproval)
+        desk.approved = settings.commandDigest
+        let model = desk.model()
+        XCTAssertTrue(model.hasOlderApproval)
+        model.withdraw()
+        XCTAssertNil(desk.approved)
+        XCTAssertEqual(desk.finishing, settings.commandDigest, "a branch that exists still lands")
+        XCTAssertEqual(model.state, .stopped)
+        XCTAssertFalse(model.hasOlderApproval)
+        desk.hasOwnWorktrees = false
+        desk.approved = settings.commandDigest
+        let ready = desk.model()
+        XCTAssertFalse(ready.hasOlderApproval, "Stop Using Branches is there for that")
+        ready.withdraw()
+        XCTAssertEqual(desk.approved, settings.commandDigest)
+    }
+
+    func testALookThatWasCancelledChangesNoScreen() async {
+        var knows = false
+        let model = LaneSetupModel(.init(load: { .missing }, save: { _ in }, approved: { nil }, approve: { _ in }, scan: { _ in LaneScan() },
+                                         hasOwnWorktrees: { knows }, look: { knows = true; try? await Task.sleep(for: .seconds(60)) }))
+        let view = Task { await model.look() }
+        while !knows { await Task.yield() }
+        view.cancel()
+        await view.value
+        XCTAssertEqual(model.state, .notSetUp)
     }
 
     private func withProject(_ body: (URL) async throws -> Void) async throws {
@@ -166,9 +207,10 @@ final class LaneSettingsSectionTests: XCTestCase {
         try await withProject { project in
             let memory = PreferencesStoreTests.MemoryPersistence(), preferences = PreferencesStore(persistence: memory)
             let watch = OwnWorktreesWatch(look: { _ in true })
+            preferences.setProjectSettings(project.path, ProjectSettings(laneCommandsApproved: "old"))
             var keepsBranch = false
             let model = LaneSetupModel(.live(project: project.path, preferences: preferences, lastLog: { nil }, keepsBranch: { keepsBranch }, ownWorktrees: watch))
-            XCTAssertEqual(model.state, .needsApproval(isChanged: false), "nobody has looked")
+            XCTAssertEqual(model.state, .needsApproval(isChanged: true), "nobody has looked")
             await model.look()
             XCTAssertEqual(model.state, .ownWorktrees)
 
@@ -179,15 +221,26 @@ final class LaneSettingsSectionTests: XCTestCase {
             model.open()
             await settle(model)
             model.approve()
-            XCTAssertEqual(preferences.projectSettings(project.path).laneCommandsApproved, settings.commandDigest)
-            XCTAssertNil(preferences.projectSettings(project.path).lanesBesideWorktrees)
+            XCTAssertEqual(preferences.projectSettings(project.path),
+                           ProjectSettings(laneCommandsApproved: "old", laneCommandsFinishing: settings.commandDigest))
             XCTAssertEqual(model.state, .ownWorktrees)
 
             model.open()
             await settle(model)
             model.approve()
             XCTAssertEqual(model.state, .ready)
-            XCTAssertEqual(PreferencesStore(persistence: memory).projectSettings(project.path).lanesBesideWorktrees, true, "also after a restart")
+            XCTAssertEqual(PreferencesStore(persistence: memory).projectSettings(project.path),
+                           ProjectSettings(laneCommandsApproved: settings.commandDigest, lanesBesideWorktrees: true), "also after a restart")
+
+            // And taken back: the choice goes with the approval.
+            model.stopUsing()
+            XCTAssertEqual(preferences.projectSettings(project.path), ProjectSettings(laneCommandsFinishing: settings.commandDigest))
+
+            // One for the branches that exist is newer than what is withdrawn.
+            preferences.setProjectSettings(project.path, ProjectSettings(laneCommandsApproved: "old", laneCommandsFinishing: "new"))
+            model.refresh()
+            model.withdraw()
+            XCTAssertEqual(preferences.projectSettings(project.path), ProjectSettings(laneCommandsFinishing: "new"))
         }
     }
 

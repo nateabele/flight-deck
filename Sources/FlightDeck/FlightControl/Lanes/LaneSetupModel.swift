@@ -19,8 +19,8 @@ final class LaneSetupModel: ObservableObject {
         /// The local branches; nil when git cannot say.
         var branches: () async -> Set<String>? = { nil }
         var lastLog: () -> URL? = { nil }
-        /// The commands that the intakes with a branch still run, once the person stopped using branches; nil when
-        /// they did not, or approved the commands for all again since.
+        /// The commands that the person approved for the intakes with a branch only; nil once they approved them for
+        /// all. With no other approval the person stopped using branches.
         var finishing: () -> String? = { nil }
         /// Changes that approval, and no other.
         var approveFinishing: (String) -> Void = { _ in }
@@ -63,6 +63,8 @@ final class LaneSetupModel: ObservableObject {
 
     @Published private(set) var state = State.notSetUp
     @Published private(set) var step = Step.closed
+    /// The person approved commands before the agents had worktrees of their own.
+    @Published private(set) var hasOlderApproval = false
     @Published var draft = LaneSettings() {
         didSet { if draft.failurePattern != oldValue.failurePattern { trial = nil } }
     }
@@ -99,26 +101,29 @@ final class LaneSetupModel: ObservableObject {
         if case .reviewing = step, inputs.load() != loaded { return giveUp() }
         guard step == .closed else { return }
         loaded = inputs.load()
-        let approved = inputs.approved(), hasOwnWorktrees = inputs.hasOwnWorktrees()
+        let approved = inputs.approved(), finishing = inputs.finishing(), hasOwnWorktrees = inputs.hasOwnWorktrees()
         state = switch LaneReadiness.of(loaded, approved: approved) {
         case .notSetUp: hasOwnWorktrees ? .ownWorktrees : .notSetUp
         case .needsApproval(let settings):
-            if let finishing = inputs.finishing() {
-                // With no branch left nobody runs them, whatever they say.
+            // With no branch left nobody runs them, whatever they say.
+            if approved == nil, finishing != nil {
                 finishing == settings.commandDigest || !inputs.keepsBranch() ? .stopped : .finishingNeedsApproval
             } else if hasOwnWorktrees {
-                inputs.keepsBranch() ? .finishingNeedsApproval : .ownWorktrees
+                finishing == settings.commandDigest || !inputs.keepsBranch() ? .ownWorktrees : .finishingNeedsApproval
             } else {
                 .needsApproval(isChanged: approved != nil)
             }
         case .ready: hasOwnWorktrees ? .ownWorktrees : .ready
         case .invalid(let why): .invalid(why)
         }
+        hasOlderApproval = approved != nil && (state == .ownWorktrees || state == .finishingNeedsApproval)
     }
 
     /// Finds out whether the project's agents use worktrees of their own.
     func look() async {
         await inputs.look()
+        // The window changed its state. It looks again, and this one need not have an answer.
+        guard !Task.isCancelled else { return }
         refresh()
     }
 
@@ -211,6 +216,14 @@ final class LaneSetupModel: ObservableObject {
     /// has landed: a branch that is still to be made, or whose making failed, is made after this too.
     func stopUsing() {
         guard state == .ready else { return }
+        inputs.stop()
+        close()
+    }
+
+    /// Takes back an approval that no new intake uses while the agents have worktrees of their own. It would serve
+    /// them again the day the agents stop. The intakes that have a branch keep it, as after `stopUsing`.
+    func withdraw() {
+        guard step == .closed, hasOlderApproval else { return }
         inputs.stop()
         close()
     }
@@ -395,22 +408,22 @@ extension LaneSetupModel.Inputs {
                     scan: { await LaneScan.run(project: project, copy: $0) },
                     branches: { await LandingGit().branches(in: project).map { Set($0.tips.keys) } },
                     lastLog: lastLog,
-                    finishing: {
-                        let settings = preferences.projectSettings(project)
-                        return settings.hasStoppedLanes ? settings.laneCommandsFinishing : nil
-                    },
+                    finishing: { preferences.projectSettings(project).laneCommandsFinishing },
                     approveFinishing: { digest in
                         var settings = preferences.projectSettings(project)
-                        // Else new intakes share main because of the agents' own worktrees, which no approval
-                        // without Set Up Anyway changes.
-                        if settings.hasStoppedLanes { settings.laneCommandsFinishing = digest } else { settings.laneCommandsApproved = digest }
+                        settings.laneCommandsFinishing = digest
                         preferences.setProjectSettings(project, settings)
                     },
                     keepsBranch: keepsBranch,
                     stop: {
                         var settings = preferences.projectSettings(project)
-                        settings.laneCommandsFinishing = settings.laneCommandsApproved
+                        // One for the branches that exist stays, unless the file says again what was approved for all.
+                        if case .ready = LaneReadiness.of(store.load(project: url), approved: settings.laneCommandsApproved) {
+                            settings.laneCommandsFinishing = nil
+                        }
+                        settings.laneCommandsFinishing = settings.laneCommandsFinishing ?? settings.laneCommandsApproved
                         settings.laneCommandsApproved = nil
+                        settings.lanesBesideWorktrees = nil
                         preferences.setProjectSettings(project, settings)
                     },
                     folderExists: {

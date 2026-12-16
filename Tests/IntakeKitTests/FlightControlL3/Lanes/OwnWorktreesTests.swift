@@ -48,6 +48,27 @@ final class OwnWorktreesTests: XCTestCase {
         XCTAssertFalse(OwnWorktrees.isDetected([entry("/w/a"), entry("/w/b")], tasks: [""]), "an empty id is in every name")
     }
 
+    /// The likeliest first: an agent looks there.
+    func testTheFolderWithExactlyTheTasksNameComesFirst() {
+        let entries = [entry("/w/review-fd-3x9"), entry("/w/new", "fd-3x9-again"), entry("/w/fd-3x9"), entry("/w/x", "task/fd-3x9")]
+        XCTAssertEqual(OwnWorktrees.folders(of: "fd-3x9", in: entries, tasks: tasks), ["/w/fd-3x9", "/w/x", "/w/review-fd-3x9", "/w/new"])
+    }
+
+    func testANameWithTwoTasksIsOfTheFirst() {
+        let entries = [entry("/w/fd-3x9-after-fd-c2"), entry("/w/x", "fd-c2-before-fd-7ab")]
+        XCTAssertEqual(OwnWorktrees.folders(of: "fd-c2", in: entries, tasks: tasks), ["/w/x"])
+        XCTAssertEqual(OwnWorktrees.folders(of: "fd-7ab", in: entries, tasks: tasks), [])
+        XCTAssertEqual(OwnWorktrees.folders(of: "fd-3x9", in: entries, tasks: []), ["/w/fd-3x9-after-fd-c2"], "the store could not be read")
+        XCTAssertTrue(isDetected(entry("/w/fd-3x9-after-fd-c2"), entry("/w/fd-c2")))
+        XCTAssertFalse(isDetected(entry("/w/fd-c2"), entry("/w/fd-c2-then-fd-7ab.1")), "the longer id does not win over the first")
+    }
+
+    func testTheNewestComeFirst() {
+        let entries = [entry("/a", nil, "a"), entry("/b", nil, "b"), entry("/c", nil, "c"), entry("/d", nil, "b")]
+        let times = Data("100 a\n300 b\n".utf8)
+        XCTAssertEqual(OwnWorktrees.newestFirst(entries, times: times).map(\.folder), ["/b", "/d", "/a", "/c"])
+    }
+
     func testTheFoldersOfATask() {
         let entries = [entry("/w/fd-3x9"), entry("/w/x", "task/fd-3x9"), entry("/w/lt-3x9"), entry("/w/fd-3x9.2"), entry("/w/fd-7ab")]
         XCTAssertEqual(OwnWorktrees.folders(of: "fd-3x9", in: entries), ["/w/fd-3x9", "/w/x"])

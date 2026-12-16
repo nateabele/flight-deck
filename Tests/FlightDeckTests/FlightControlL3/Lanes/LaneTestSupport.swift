@@ -122,7 +122,7 @@ final class LaneRig {
             limit: limit) }
         if hasLanes {
             let look = OwnWorktreesLook(runner: runner, environment: { environment })
-            service.ownWorktrees = OwnWorktreesWatch(look: { await look.run($0) }, list: { await look.worktrees($0) }, now: { [rig] in rig.now })
+            service.ownWorktrees = OwnWorktreesWatch(look: { await look.run($0) }, find: { await look.folders(of: $0, in: $1) }, now: { [rig] in rig.now })
         }
         if hasLanes { service.laneCode = LaneCode(visibility: visibility, swarms: { [weak service = service!] in service?.records(forProject: $0) ?? [] },
                                     patience: patience) }

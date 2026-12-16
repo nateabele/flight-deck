@@ -11,20 +11,33 @@ struct OwnWorktreesLook: Sendable {
     func run(_ project: String, now: Date = Date()) async -> Bool? {
         guard let entries = await worktrees(project) else { return nil }
         guard entries.count >= OwnWorktrees.needed else { return false }
-        guard let times = await git(["rev-list", "--no-walk", "--timestamp", "--ignore-missing"] + Set(entries.map(\.commit)).sorted(),
-                                    in: project) else { return nil }
+        guard let times = await times(of: entries, in: project) else { return nil }
         let used = OwnWorktrees.used(entries, times: times, now: now)
         // Before the tasks are read: most leftovers end here.
-        guard used.count >= OwnWorktrees.needed,
-              let store = try? Data(contentsOf: URL(fileURLWithPath: project, isDirectory: true).appendingPathComponent(".beads/issues.jsonl"))
-        else { return false }
-        return OwnWorktrees.isDetected(used, tasks: OwnWorktrees.tasks(store))
+        guard used.count >= OwnWorktrees.needed else { return false }
+        return OwnWorktrees.isDetected(used, tasks: tasks(project))
+    }
+
+    private func tasks(_ project: String) -> Set<String> {
+        let store = URL(fileURLWithPath: project, isDirectory: true).appendingPathComponent(".beads/issues.jsonl")
+        return (try? Data(contentsOf: store)).map(OwnWorktrees.tasks) ?? []
+    }
+
+    private func times(of entries: [OwnWorktrees.Entry], in project: String) async -> Data? {
+        await git(["rev-list", "--no-walk", "--timestamp", "--ignore-missing"] + Set(entries.map(\.commit)).sorted(), in: project)
     }
 
     /// Nil when git could not say.
-    func worktrees(_ project: String) async -> [OwnWorktrees.Entry]? {
+    private func worktrees(_ project: String) async -> [OwnWorktrees.Entry]? {
         guard mayHaveWorktrees(project) else { return [] }
         return await git(["worktree", "list", "--porcelain", "-z"], in: project).map(OwnWorktrees.entries)
+    }
+
+    /// The worktrees that name a task, the likeliest first.
+    func folders(of task: String, in project: String) async -> [String] {
+        guard let entries = await worktrees(project), !entries.isEmpty else { return [] }
+        let newest = OwnWorktrees.newestFirst(entries, times: await times(of: entries, in: project) ?? Data())
+        return OwnWorktrees.folders(of: task, in: newest, tasks: tasks(project))
     }
 
     /// Most projects never had a worktree, and need no git to say so.
@@ -56,7 +69,7 @@ final class OwnWorktreesWatch {
     private struct Answer { var isDetected: Bool?, at: Date }
 
     private let ask: @Sendable (String) async -> Bool?
-    private let list: @Sendable (String) async -> [OwnWorktrees.Entry]?
+    private let find: @Sendable (_ task: String, _ project: String) async -> [String]
     /// How long somebody waits for git. A launch and an agent's prompt wait with them.
     private let patience: Duration
     private let now: () -> Date
@@ -64,9 +77,9 @@ final class OwnWorktreesWatch {
     private var looking: [String: Task<Void, Never>] = [:]
 
     init(look: @escaping @Sendable (String) async -> Bool? = { await OwnWorktreesLook().run($0) },
-         list: @escaping @Sendable (String) async -> [OwnWorktrees.Entry]? = { await OwnWorktreesLook().worktrees($0) },
+         find: @escaping @Sendable (_ task: String, _ project: String) async -> [String] = { await OwnWorktreesLook().folders(of: $0, in: $1) },
          patience: Duration = .seconds(5), now: @escaping () -> Date = Date.init) {
-        ask = look; self.list = list; self.patience = patience; self.now = now
+        ask = look; self.find = find; self.patience = patience; self.now = now
     }
 
     /// What is known already; nil before the first answer.
@@ -78,9 +91,11 @@ final class OwnWorktreesWatch {
         let key = SwarmService.key(project)
         let age = answers[key].map { now().timeIntervalSince($0.at) } ?? .infinity
         if !(0..<Self.keeps).contains(age) {
-            await LaneCode.wait(for: looking[key] ?? start(key), until: .now + patience)
-            // Git hangs. Its answer still counts when it comes, but nobody waits for it again.
-            if looking[key] != nil { answers[key] = Answer(isDetected: answers[key]?.isDetected, at: now()) }
+            let deadline = ContinuousClock.now + patience
+            await LaneCode.wait(for: looking[key] ?? start(key), until: deadline)
+            // Git hangs. Its answer still counts when it comes, but nobody waits for it again. Not when only the
+            // one who asked was cancelled, as a window's views are: the next one is to wait, it may be a launch.
+            if looking[key] != nil, !Task.isCancelled, ContinuousClock.now >= deadline { answers[key] = Answer(isDetected: answers[key]?.isDetected, at: now()) }
         }
         return answers[key]?.isDetected == true
     }
@@ -101,10 +116,10 @@ final class OwnWorktreesWatch {
     /// task, or git does not say in time.
     func folders(of task: String, in project: String) async -> [String]? {
         guard await look(project) else { return nil }
-        var entries: [OwnWorktrees.Entry] = []
-        let listing = Task { [list] in entries = await list(project) ?? [] }
-        await LaneCode.wait(for: listing, until: .now + patience)
-        return OwnWorktrees.folders(of: task, in: entries)
+        var folders: [String] = []
+        let finding = Task { [find] in folders = await find(task, project) }
+        await LaneCode.wait(for: finding, until: .now + patience)
+        return folders
     }
 
     /// Whether the project's new intakes share main because of it. The person's own choice goes first.

@@ -247,7 +247,7 @@ final class TerminologyGuardTests: XCTestCase {
     /// reason that an intake's card can give.
     @MainActor
     func testAPersonReadsOfBranchesNotLanes() {
-        var said = [LaneKeeper.tasksInMain, LaneKeeper.stopped, LaneCard.shared(LaneKeeper.ownWorktrees).text, LaneSettingsText.stopping, SwarmHold.preparing.reason, SwarmHold.lastWave.reason]
+        var said = [LaneKeeper.tasksInMain, LaneKeeper.stopped, LaneCard.shared(LaneKeeper.ownWorktrees).text, LaneSettingsText.stopping, LaneSettingsText.withdrawing, SwarmHold.preparing.reason, SwarmHold.lastWave.reason]
         let states: [LaneSetupModel.State] = [.notSetUp, .needsApproval(isChanged: false), .needsApproval(isChanged: true), .ready, .stopped, .finishingNeedsApproval, .ownWorktrees,
                                               .invalid("it is not valid")]
         for state in states {

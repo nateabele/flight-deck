@@ -28,7 +28,7 @@ struct LaneSettingsSection: View {
         Section("Parallel intakes in \(URL(fileURLWithPath: project).lastPathComponent)") {
             header
             switch model.step {
-            case .closed: EmptyView()
+            case .closed: if model.hasOlderApproval { withdraw }
             case .looking: looking
             case .editing: LaneSettingsFields(model: model)
             case .reviewing(let settings): LaneCommandReview(model: model, settings: settings)
@@ -70,6 +70,16 @@ struct LaneSettingsSection: View {
         }
     }
 
+    private var withdraw: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            LaneCaption(LaneSettingsText.withdrawing)
+            Spacer(minLength: 0)
+            Button("Withdraw Approval") { model.withdraw() }
+                .fixedSize()
+                .accessibilityIdentifier("lanes-withdraw")
+        }
+    }
+
     private func press() {
         if model.step != .closed { model.close(); return }
         if case .invalid = model.state {
@@ -94,6 +104,9 @@ enum LaneSettingsText {
 
     /// Beside Stop Using Branches.
     static let stopping = "New intakes share main again. Intakes that have a branch, or are getting one, go on until their work has landed."
+
+    /// Beside Withdraw Approval.
+    static let withdrawing = "You approved the commands before. Without that approval, new intakes go on sharing main when the agents no longer use worktrees."
 
     struct Header: Equatable {
         var title: String

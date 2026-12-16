@@ -113,8 +113,9 @@ final class LaneKeeperTests: XCTestCase {
         XCTAssertEqual(choose(nil), .main(note: "separate branches are turned off"))
         let previous = record(.stopped, index: 3, made: true)
         XCTAssertEqual(choose(previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3))
-        XCTAssertFalse(stopped.isSetUp(rig.project))
-        XCTAssertTrue(keeper.isSetUp(rig.project))
+        XCTAssertFalse(stopped.isSetUp(rig.project, since: "separate branches are not set up"))
+        XCTAssertTrue(keeper.isSetUp(rig.project, since: "separate branches are not set up"))
+        XCTAssertFalse(keeper.isSetUp(rig.project, since: nil), "it has main to itself")
     }
 
     func testAProjectWhoseAgentsUseTheirOwnWorktreesSharesMain() {
@@ -130,12 +131,31 @@ final class LaneKeeperTests: XCTestCase {
             XCTAssertEqual(choose([record()]), .main(note: note))
             XCTAssertEqual(choose([]), .main(note: nil), "it has main to itself")
         }
-        XCTAssertFalse(keeper.isSetUp(rig.project))
-        XCTAssertTrue(keeper.isSetUp("/elsewhere"))
         let previous = record(.stopped, index: 3, made: true)
         XCTAssertEqual(choose([record()], previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3), "a branch that exists goes on")
         stopped = true
         XCTAssertEqual(choose([record()]), .main(note: "separate branches are turned off"), "what the person did goes first")
+    }
+
+    /// The card of an intake that shares main because of the worktrees. After a restart nobody knows of them yet, and
+    /// the settings may have been approved long before.
+    func testTheReasonOfTheWorktreesStaysUntilThePersonChoosesBranches() {
+        var chose = false
+        let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(LaneSettings(gate: "true")) }, setup: rig.setup.setup,
+                                laneStarted: { _ in }, hasOwnWorktrees: { _ in false }, choseBranches: { _ in chose })
+        XCTAssertFalse(keeper.isSetUp(rig.project, since: LaneKeeper.ownWorktrees))
+        chose = true
+        XCTAssertTrue(keeper.isSetUp(rig.project, since: LaneKeeper.ownWorktrees))
+    }
+
+    /// An approval for the branches that exist makes no new one.
+    func testANewBranchNeedsAnApprovalForNewOnes() {
+        let settings = LaneSettings(gate: "true")
+        let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(settings) }, setup: rig.setup.setup,
+                                laneStarted: { _ in }, newSettings: { _ in .needsApproval(settings) })
+        XCTAssertEqual(keeper.choose(project: rig.project, intake: intake, title: "t", others: [record()], previous: nil),
+                       .main(note: "the commands for separate branches wait for your approval"))
+        XCTAssertFalse(keeper.isSetUp(rig.project, since: "separate branches are not set up"))
     }
 
     /// It was getting its branch when the person stopped, or that had failed: its Resume still makes it.

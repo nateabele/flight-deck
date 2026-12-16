@@ -164,6 +164,25 @@ final class OwnWorktreesWatchTests: XCTestCase {
         XCTAssertTrue(there)
     }
 
+    /// A window that changes its state cancels what its views ask. Nobody has waited in vain then.
+    func testALookThatWasCancelledIsNotAnAnswer() async throws {
+        let git = Git(), clock = SwarmRig()
+        git.says(true)
+        git.hold(true)
+        let watch = OwnWorktreesWatch(look: { _ in await git.ask() }, now: { clock.now })
+        let view = Task { await watch.look("/p") }
+        while git.asked == 0 { try await Task.sleep(nanoseconds: 2_000_000) }
+        view.cancel()
+        _ = await view.value
+        XCTAssertNil(watch.isDetected("/p"))
+        let launch = Task { await watch.look("/p") }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        git.hold(false)
+        let found = await launch.value
+        XCTAssertTrue(found, "it waited for the same git")
+        XCTAssertEqual(git.asked, 1)
+    }
+
     // MARK: B2 to B4, the intakes
 
     private let note = "this project's agents already use their own worktrees"
@@ -264,6 +283,14 @@ final class OwnWorktreesWatchTests: XCTestCase {
         let watch = try XCTUnwrap(r.service.ownWorktrees), folder = try XCTUnwrap(CheckoutPath.real(r.project)) + "/.worktrees/" // as git spells it
         let one = await watch.folders(of: "fd-1", in: r.project)
         XCTAssertEqual(one, [folder + "fd-1", folder + "review-fd-1"])
+        try await r.git("worktree", "add", "-q", "--detach", folder + "try-fd-1", in: r.project)
+        let late = try await SystemCommandRunner().run(
+            executable: "git", arguments: ["commit", "-q", "--allow-empty", "-m", "later"], cwd: URL(fileURLWithPath: folder + "try-fd-1"),
+            environment: ["PATH": "/usr/bin:/bin", "HOME": r.root.path + "/home", "GIT_CONFIG_NOSYSTEM": "1",
+                          "GIT_COMMITTER_DATE": "\(Int(Date().timeIntervalSince1970) + 60) +0000"], processGroup: false, onSpawn: nil)
+        XCTAssertEqual(late.exitCode, 0, late.stderr)
+        let newest = await watch.folders(of: "fd-1", in: r.project)
+        XCTAssertEqual(newest, [folder + "fd-1", folder + "try-fd-1", folder + "review-fd-1"])
         let two = await watch.folders(of: "fd-2", in: r.project)
         XCTAssertEqual(two, [folder + "fd-2"], "not that of its part")
         let none = await watch.folders(of: "fd-3", in: r.project)

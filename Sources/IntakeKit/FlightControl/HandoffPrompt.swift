@@ -26,12 +26,19 @@ public enum HandoffPrompt {
         if let stack { lines.append(TaskPrompt.rule(ofStack: stack)) }
         // Only a branch's checkout is named: the agent starts in either one, but it may look for the
         // work in the main checkout, which its tab is filed under.
-        let place = r.task.lane.map { " in \(LockText.shown($0.worktree))" } ?? ""
+        let place = r.task.lane.map { " in \(LockText.shownFolder($0.worktree))" } ?? ""
         if let ownWorktrees, r.task.lane == nil {
             // The main checkout, which the agent starts in, may show nothing of it.
-            let folders = ownWorktrees.prefix(maxWorktrees).map(LockText.shown).joined(separator: ", ")
-            lines.append("\(r.oldAgent)'s work may be in a worktree of its own" + (folders.isEmpty ? ", and `git worktree list` shows where" : ": \(folders)")
-                + ". Run `git status` and `git diff` there and in the main checkout before changing anything. The work may be half done.")
+            let more = ownWorktrees.count - maxWorktrees
+            let folders = ownWorktrees.prefix(maxWorktrees).map(LockText.shownFolder).joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+            let place = switch ownWorktrees.count {
+            case 0: "a worktree of its own, and `git worktree list` shows where. Check that it"
+            case 1: "a worktree of its own: \(folders). Check that it"
+            default: "one of these worktrees: \(folders). Check which one"
+            }
+            // Only its name says whose a worktree is.
+            lines.append("\(r.oldAgent)'s work may be in \(place) is for this task, then run `git status` and `git diff` there and in the main checkout "
+                + "before changing anything. The work may be half done.")
         } else {
             lines.append("Run `git status` and `git diff`\(place) before changing anything. The work may be half done.")
         }

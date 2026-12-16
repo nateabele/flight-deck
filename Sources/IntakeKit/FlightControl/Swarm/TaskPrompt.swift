@@ -36,7 +36,7 @@ public enum TaskPrompt {
 
     /// What an agent in a lane must know of its checkout. Also in a hand-off's prompt.
     static func rule(of lane: LaneRef) -> String {
-        "You are working on the branch \(LockText.shown(lane.branch)) in \(LockText.shown(lane.worktree)). Commit there; "
+        "You are working on the branch \(LockText.shown(lane.branch)) in \(LockText.shownFolder(lane.worktree)). Commit there; "
             + "never switch branches, and never edit files in another checkout of this project."
     }
 

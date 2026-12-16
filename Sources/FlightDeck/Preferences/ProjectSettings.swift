@@ -40,8 +40,9 @@ struct ProjectSettings: Codable, Equatable {
     /// The `commandDigest` of the lane `setup` and `gate` the user approved. Kept here, not in
     /// the repo's `lanes.json`, so a pulled change to those commands cannot approve itself.
     var laneCommandsApproved: String?
-    /// The approval that Stop Using Branches withdrew. Only the intakes that had a branch then, or were getting
-    /// one, still use it, so that their work can land; a new one needs an approval of its own.
+    /// An approval that only the intakes that have a branch, or are getting one, still use, so that their work can
+    /// land; a new one needs `laneCommandsApproved`. It is what Stop Using Branches withdrew, or what the person
+    /// approved for those intakes in a project whose agents use worktrees of their own.
     var laneCommandsFinishing: String?
     /// The person set up separate branches although the project's agents use worktrees of their own
     /// (`OwnWorktreesWatch`). Nil: they were never asked to choose.

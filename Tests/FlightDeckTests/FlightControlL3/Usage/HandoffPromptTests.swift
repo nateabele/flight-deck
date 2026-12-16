@@ -103,14 +103,19 @@ final class HandoffPromptTests: XCTestCase {
             return HandoffPrompt.render(r, ownWorktrees: folders)
         }
         func line(_ folders: [String]) -> String { text(folders).components(separatedBy: "\n")[2] }
-        let rest = " Run `git status` and `git diff` there and in the main checkout before changing anything. The work may be half done."
-        XCTAssertEqual(line(["/w/app/.worktrees/fd-3x9"]), "BlueLake's work may be in a worktree of its own: /w/app/.worktrees/fd-3x9." + rest)
-        XCTAssertEqual(line(["/w/a", "/w/b\u{1B}", "/w/c", "/w/d"]), "BlueLake's work may be in a worktree of its own: /w/a, /w/b?, /w/c." + rest, "no prompt that is too long to type")
-        XCTAssertEqual(line([]), "BlueLake's work may be in a worktree of its own, and `git worktree list` shows where." + rest)
+        let rest = " is for this task, then run `git status` and `git diff` there and in the main checkout before changing anything. The work may be half done."
+        XCTAssertEqual(line(["/w/app/.worktrees/fd-3x9"]), "BlueLake's work may be in a worktree of its own: /w/app/.worktrees/fd-3x9. Check that it" + rest)
+        XCTAssertEqual(line(["/w/a b", "/w/b\u{1B}"]), "BlueLake's work may be in one of these worktrees: \"/w/a b\", /w/b?. Check which one" + rest)
+        XCTAssertEqual(line(["/w/a", "/w/b", "/w/c", "/w/d", "/w/e"]), "BlueLake's work may be in one of these worktrees: /w/a, /w/b, /w/c and 2 more. Check which one" + rest,
+                       "no prompt that is too long to type")
+        XCTAssertEqual(line([]), "BlueLake's work may be in a worktree of its own, and `git worktree list` shows where. Check that it" + rest)
         // Everywhere else not one byte changes: the first test in this class pins the whole text.
         XCTAssertEqual(text(nil), HandoffPrompt.render(request(transcript: nil, files: [])))
         let lane = LaneRef(branch: "fc/a-1", worktree: "/p/proj.fc/a-1", index: 1)
         XCTAssertEqual(text(["/w/a"], lane: lane), text(nil, lane: lane), "a lane's work is on its branch")
+        XCTAssertTrue(text(nil, lane: lane).contains("Run `git status` and `git diff` in /p/proj.fc/a-1 before"))
+        let spaced = LaneRef(branch: "fc/a-1", worktree: "/p/my proj.fc/a-1", index: 1)
+        XCTAssertTrue(text(nil, lane: spaced).contains("Run `git status` and `git diff` in \"/p/my proj.fc/a-1\" before"), text(nil, lane: spaced))
     }
 
     private func snapshot(lease: AccountLease?, task: TaskRef? = TaskRef(id: "fd-3x9", project: URL(fileURLWithPath: "/p/proj"))) -> SwarmAgentSnapshot {

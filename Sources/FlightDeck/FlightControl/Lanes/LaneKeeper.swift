@@ -33,6 +33,10 @@ final class LaneKeeper {
     /// The project's agents use worktrees of their own, and the person did not choose branches all the same.
     /// From memory: `choose` waits for nothing.
     private let hasOwnWorktrees: (String) -> Bool
+    /// The person set up branches beside the agents' own worktrees.
+    private let choseBranches: (String) -> Bool
+    /// As `settings`, for an intake that has no branch yet: an approval for the branches that exist is none.
+    private let newSettings: (String) -> LaneReadiness
     /// The project gets a branch lane. Before its branch is cut (`LaneVisibility.laneStarted`).
     private let laneStarted: (String) -> Void
 
@@ -49,10 +53,12 @@ final class LaneKeeper {
 
     init(worktrees: LaneWorktree, git: LandingGit, settings: @escaping (String) -> LaneReadiness, setup: Setup,
          laneStarted: @escaping (String) -> Void, isStopped: @escaping (String) -> Bool = { _ in false },
-         hasOwnWorktrees: @escaping (String) -> Bool = { _ in false }, limit: Duration = .seconds(600),
+         hasOwnWorktrees: @escaping (String) -> Bool = { _ in false }, choseBranches: @escaping (String) -> Bool = { _ in false },
+         newSettings: ((String) -> LaneReadiness)? = nil, limit: Duration = .seconds(600),
          exists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
         self.worktrees = worktrees; self.git = git; self.settings = settings; self.setup = setup
-        self.laneStarted = laneStarted; self.isStopped = isStopped; self.hasOwnWorktrees = hasOwnWorktrees; self.limit = limit; self.exists = exists
+        self.laneStarted = laneStarted; self.isStopped = isStopped; self.hasOwnWorktrees = hasOwnWorktrees
+        self.choseBranches = choseBranches; self.newSettings = newSettings ?? settings; self.limit = limit; self.exists = exists
     }
 
     // MARK: Choosing
@@ -85,7 +91,7 @@ final class LaneKeeper {
         }
         guard !isStopped(project) else { return .main(note: Self.stopped) }
         guard !hasOwnWorktrees(project) else { return .main(note: Self.ownWorktrees) }
-        switch settings(project) {
+        switch newSettings(project) {
         case .ready:
             return .branch(name: LaneNames.branch(title: title, intake: intake),
                            worktree: LaneNames.worktree(checkout: project, title: title, intake: intake), index: free)
@@ -101,9 +107,15 @@ final class LaneKeeper {
 
     static let ownWorktrees = "this project's agents already use their own worktrees"
 
-    /// Whether a new intake could get a branch here. Reads the project's settings file.
-    func isSetUp(_ project: String) -> Bool {
-        if !isStopped(project), !hasOwnWorktrees(project), case .ready = settings(project) { return true }
+    /// Whether the project got its branches after a swarm started in main because of `note`. Reads the project's
+    /// settings file.
+    ///
+    /// Those may have been approved long before a swarm that shares main because of the agents' worktrees. Its
+    /// reason is saved, and stands until the person sets up branches all the same. The worktrees are not asked:
+    /// right after a start nobody has looked for them yet.
+    func isSetUp(_ project: String, since note: String?) -> Bool {
+        guard let note, !isStopped(project), note != Self.ownWorktrees || choseBranches(project) else { return false }
+        if case .ready = newSettings(project) { return true }
         return false
     }
 

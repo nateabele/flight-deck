@@ -93,6 +93,8 @@ final class TaskPromptTests: XCTestCase {
         let inLane = "Your task is fd-1: T.\n\nYou are working on the branch fc/a-1 in /w/app.fc/a-1. Commit there; never switch branches, "
             + "and never edit files in another checkout of this project.\n\n" + Self.locked
         XCTAssertEqual(TaskPrompt.text(for: task, lane: lane), inLane)
+        let spaced = LaneRef(branch: "fc/a-1", worktree: "/w/my app.fc/a-1", index: 1)
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: spaced), inLane.replacingOccurrences(of: "/w/app.fc/a-1", with: "\"/w/my app.fc/a-1\""))
         XCTAssertEqual(TaskPrompt.text(for: task, lane: lane, ownWorktrees: true), inLane, "a lane's files are locked, and it lands by itself")
         XCTAssertEqual(TaskPrompt.text(for: task, ownWorktrees: true), """
             Your task is fd-1: T.
