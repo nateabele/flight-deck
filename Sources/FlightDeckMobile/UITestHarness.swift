@@ -42,6 +42,9 @@ enum UITestHarness {
     /// The real `SessionTimelineScreen` over one message per kind of block — prose, a fence, a
     /// list, a quote, a table, a tool card, a command — for `TimelineSelectionUITests`.
     static let selectableTimeline = "selectableTimeline"
+    /// The real `SessionTimelineScreen` over a 2,000-message transcript paged from a stub Mac,
+    /// for `ScrollbackUITests`.
+    static let scrollback = "scrollback"
 
     /// The harness the current launch asks for, if any. `UserDefaults` surfaces a
     /// `-Key Value` launch argument pair as a string default, which is how XCUITest hands
@@ -76,6 +79,8 @@ enum UITestHarness {
             IntakeGroupsHarness()
         case selectableTimeline:
             SelectableTimelineHarness()
+        case scrollback:
+            ScrollbackHarness()
         default:
             // An unknown harness name is a test bug, not a state to render silently.
             Text("Unknown UITestHarness: \(name)")

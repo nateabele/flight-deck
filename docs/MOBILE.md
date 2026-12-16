@@ -197,11 +197,15 @@ run by anything on this machine.
     earlier" and there must not be one: history is read a page before the reader reaches it, in
     runs of `SessionTimelineModel.prefetchPages`, so rows are already in place when they arrive.
     Watch two things while scrolling. First, that pages landing above the reader do not move
-    what they are reading. Second, that the spinner at the top appears rarely or never — it is
-    the miss case, not the normal one, and a reader who sees it on every page is watching the
-    runway fail to keep up. Keep going to the top of the transcript: the spinner goes away for
-    good rather than re-fetching the first page forever, and nothing is left above the oldest
-    row.
+    what they are reading: a `List` does not see to that itself, `ScrollbackAnchor` does, at the
+    top of the list, mid-fling and part-way down (`ScrollbackPagingTests`). Second, that the
+    spinner at the top appears rarely or never — it is the miss case, not the normal one, and a
+    reader who sees it on every page is watching the runway fail to keep up. A fling that does
+    hit the top gets a few pages above it, the last after a short pause, and stops there. **Holding a finger down at the top
+    is the exception, on purpose**: pages stream in under it for as long as it is held, and stop
+    when it lifts (`ScrollbackUITests`). Keep going to the top of the transcript: the spinner
+    goes away for good rather than re-fetching the first page forever, and nothing is left above
+    the oldest row.
 19. **Open a session, go back, and open it again.** The conversation is still there, and no
     fetch runs for what the phone already holds — the model is cached per session, so this is
     where a rebuilt-on-every-update model would show up as a screen that empties itself.
