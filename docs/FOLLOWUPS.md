@@ -5,6 +5,22 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Index guard names `flightdeck index`, not qartez (2026-12-15)
+
+The guard's denials and opt-out (`FLIGHTDECK_INDEX_GUARD_DISABLE`) no longer say qartez (1dbdcec98),
+installed at `~/.local/bin/fdindex`. Left:
+- **The skill an agent reads is still `qartez`.** `~/.claude*/skills/qartez` and its draft in
+  `docs/superpowers/specs/2026-11-01-qartez-skill-draft/` keep the name and the `qartez_*` MCP tool
+  names (the MCP server is still registered as `qartez`). Renaming the server changes every tool
+  name agents call; it needs its own switchover step.
+- **The app bundle's embedded `fdindex` is older** until the next Release swap. The hooks run
+  `~/.local/bin/fdindex`, so only `flightdeck index` from a tab uses the bundled copy.
+- **`Packages/FlightIndex/scripts/guard-parity.sh` compares nothing now.** `qartez-guard` allows
+  every case since the switchover. Retire the script, or keep it only as a record.
+- **The first guard call after a commit timed out once** (2.5 s, "daemon connection lost") while the
+  view re-indexed. It allowed the edit, as designed; worth watching if agents report edits slipping
+  past the gate.
+
 ## Flight Control locks shipped: the Agent Mail cutover (2026-12-15)
 
 Phase 2 (`feat/fc-locks`) was installed at 00:53. The cutover moved all six Flight Control
