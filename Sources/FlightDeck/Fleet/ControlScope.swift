@@ -235,7 +235,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .slashCommands, .imageUpload, .guideConfirmBrief:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage:
             // `.lock` included: a planning runner holds no locks.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -320,6 +320,12 @@ enum ControlScope {
             // Puts a window in front of the person and leads to a write, so `.readOnly` refuses it. It
             // names a project, not a tab: that `.ownSession` reaches only the caller's own project is
             // checked where projects are known (`SessionStore.briefProject`).
+            if level == .full || caller == .human { return true }
+            guard case .session = caller else { return false }
+            return level == .ownSession
+        case .guideStage:
+            // Puts words on keys the person presses, so `.readOnly` refuses it. The app takes the tab from
+            // the token, and a caller without one has no stage to change.
             if level == .full || caller == .human { return true }
             guard case .session = caller else { return false }
             return level == .ownSession

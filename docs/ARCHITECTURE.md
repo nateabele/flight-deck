@@ -724,6 +724,9 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `GuideProject`, `GuideContext` | the nearest `.guide/` from a folder up to the tab's project and no higher; whether a tab is guided, explains more, or is a worker, from its environment (only the exact values count) |
 | `GuideOffMarker` | whether guided mode was switched off since the tab was launched |
 | `Brief` | the brief's state from two files, below |
+| `Plan` | the brief read for the stage: its name, the five sections, and whatever else it holds. It loses no line, since the person approves the file |
+| `StageRules` | what an agent may put on the stage, refused with one sentence; the standard keys |
+| `VisibleText` | which characters draw nothing, spelled out on the card and the stage and refused in a key |
 | `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
 | `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so |
 | `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
@@ -733,7 +736,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `FDGuideArguments` | the `fd-guide` command line |
 
 **`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
-GuideKit. Each command prints one JSON object, with three exceptions: `brief show` prints the file, `brief
+GuideKit. Each command prints one JSON object, with four exceptions: the stage's three print nothing but a refusal, `brief show` prints the file, `brief
 request-confirm` prints the sentence `flightdeck guide confirm-brief` answers with, and a hook prints its
 decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
 `hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
@@ -743,6 +746,7 @@ decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no projec
 | `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
 | `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
 | `brief request-confirm` | raises the confirm card (below), for an agent with no plan approval |
+| `keys JSON\|--clear` · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
 | `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
@@ -752,7 +756,8 @@ folder (`FD_GUIDE_ROOT`) and never above it: without that end, a brief in the ho
 project below. The home folder's own is never read. A git worktree outside the project uses its own `.guide/`, or the project's if it has none;
 any other folder outside is ignored, and the project's answers. `GuideGate` looks the same way, from the
 tab's transcript directory. The files are `direction.md` (the brief, committed), `direction.confirmed.json` and `decisions.md`. A confirmation
-holds the SHA-256 of the brief's exact bytes, whole-second time and `via`, so the brief is `confirmed`
+holds the SHA-256 of the brief's exact bytes, whole-second time, `via`, and the approved text itself (used only if
+it still has that digest), so the brief is `confirmed`
 only while its bytes are the ones confirmed: any edit makes it `stale` until reconfirmed (an amendment),
 and a brief never confirmed, or with an unreadable confirmation file, is `draft`. Both leave the gates
 open: a gate acts only on `confirmed`. A decision is `## <ISO time> — <what>` then `Why`, `Instead of`
@@ -810,6 +815,44 @@ prompts, moves and `GuideGate` go by it. Both are in `BriefCardNotice.swift`. A 
 | 2 | refused: not open or not guided, outside the tab's scope, a brief over 32 KB or not text, or a usage error |
 | 3 | no brief |
 | 69 | nobody answered: the app is absent or quit, `flightdeck` is missing or was killed |
+
+**The stage** (`GuideStage`, `GuideStages`, `StoreGuideStages.swift`; [the contract](superpowers/specs/2026-12-15-new-project-stage.md))
+is the model of the panel beside the terminal: the plan as it is written, up to four keys with the next things
+to say, the approval, and the product. A tab has one only when the person said they do not write code, the project
+is guided and the tab is no worker's (`GuideLaunch.hasStage`); `GuideStages.isShown` is the person's own choice to
+hide it, remembered. For a coder the dictionary is empty, and every hook below is a look at an empty dictionary.
+
+It is told two things, that something was sent (`submitPrompt`) and what the agent changed. The rest it looks at on
+`maintenanceTick` and at each status commit: the tab's status, the prompt, and two `stat`s for the brief and its
+confirmation, which catch a file created, replaced, written in place or deleted alike. It starts no timer of its own.
+
+- *Keys belong to one reply.* Those the skill sent in a turn appear when it ends, and go when anything is sent. With
+  none sent, the last reply is read and a standard set follows: one after a question, another otherwise.
+- *A key types its sentence* through `submitPrompt`, like a message from the phone, so `GuideGate` counts it as the
+  person speaking. `press` reads the screen again first, and with text in the prompt it only dims the keys. New keys
+  take no press for half a second, whatever the view draws. A message whose turn is never seen gives the keys back.
+- *A dialog's choices become the keys* when all of them can be shown (one question, one answer, four options at most,
+  or a permission's allow and deny). Otherwise there are none and the view says to look at the terminal. A dialog
+  `GuideGate` has in hand is not the person's and is not shown.
+- *Approval is the brief card in another place.* `BriefCardState` holds the same rules (up for a second, read to its
+  end), and `BriefConfirmQueue` the same requests: a brief on the stage of a tab that asked gets no card
+  (`isOnStage`), and gets one when the panel is closed. The button is there as soon as all five sections are
+  filled, or when the agent asks. "Keep the old plan" writes the approved text back; a waiting `request-confirm`
+  then exits 1, and the tab is told why (`BriefAnswer.keptOld`), because the exit code cannot.
+
+`fd-guide keys|show|building` runs `flightdeck guide stage CHANGE`, which sends `guide.stage {change}`. The request
+names no tab: the app takes the caller's from its token (or codex thread), so a tab can change only its own stage, and
+a phone is refused. `change` is text because FleetKit is compiled for the phone and GuideKit is not; `StageRules`
+checks it in the tool and again in the app. An OpenCode server's commands carry no tab, so its stage gets the
+standard keys.
+
+*The opening.* A new conversation in a project with no brief starts by itself, so the person never faces an empty
+prompt (`SessionStore.opensNewProject`): claude is launched with `-- '/fd:new-project'` behind every flag
+(`ClaudeSession.opening`; `--add-dir` would otherwise take it for a folder), and waits with it behind its own setup
+screens. Any other agent has the request in words at the head of its prompt queue. Only `newSession` and
+`createSession` do this, so a resumed, restored, reopened or forked conversation is never asked twice. A claude tab
+with a stage also gets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`: a guess written into the empty prompt looks on the
+screen like words the person typed, and dimmed every key.
 
 **The tab's environment** (`GuideLaunch.environment`; empty outside a guided project, so a developer
 tab is byte-identical to before):

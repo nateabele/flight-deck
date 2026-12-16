@@ -162,6 +162,8 @@ final class StoreGuideGateSeams: GuideGateSeams {
         if text == "Keep going" || text.hasPrefix("Keep going. Flight Deck just moved ") { return false }
         // What Flight Deck types into a tab with no inbox of its own, and a quiet swarm agent's nudge.
         if text.hasPrefix(DeliveryPlanner.noticePrefix) || text.hasPrefix(LeaseKeeper.nudgePrefix) { return false }
+        // The first message of a project's first conversation, for an agent with no command for it.
+        if text == GuideLaunch.openingWords { return false }
         // And its notices about messages between agents, which say so themselves.
         if text.hasPrefix(PeerMessageEnvelope.transportNoticeHeader) { return false }
         // What a harness writes in the person's name is tagged. A person's message that opens with a tag
@@ -226,5 +228,32 @@ final class StoreGuideGateSeams: GuideGateSeams {
         guard let token = followUps[id], store?.withdrawUntypedPrompt(token, from: id) == true else { return false }
         followUps[id] = nil
         return true
+    }
+}
+
+// MARK: - The stage
+
+/// The same view of the app for a tab's stage. What it adds is asked on every beat, so it wakes no
+/// sleeping tab, and reads a transcript only when a turn has ended or a new dialog is up.
+extension StoreGuideGateSeams: GuideStageSeams {
+    func status(of tab: UUID) -> SessionStatus? { store?.status(for: tab) }
+    func draft(of tab: UUID, fresh: Bool) -> String? { store?.composerDraft(of: tab, fresh: fresh) }
+    func showsSetupScreen(_ tab: UUID) -> Bool { store?.screenPrompt(for: tab) != nil }
+    func gateHasDialog(_ tab: UUID) -> Bool { store?.guideGate?.isHandlingDialog(tab) ?? false }
+
+    func dialogCall(of tab: UUID) -> String? { store?.openPromptCalls[tab] }
+
+    /// A dialog read off the screen comes with its words; every other is in the transcript.
+    func dialog(of tab: UUID) -> OpenPrompt? { store?.openPromptOffers[tab] ?? openPrompt(of: tab) }
+
+    func say(_ text: String, to tab: UUID) -> Bool {
+        guard let sent = store?.submitPrompt(text, token: UUID(), to: tab) else { return false }
+        return sent.errorCode == nil
+    }
+
+    func isAsked(_ project: URL) -> Bool { store?.briefConfirms.isAsked(project) ?? false }
+    func approve(_ project: URL, digest: String, on tab: UUID) throws { try store?.briefConfirms.approve(project, digest: digest, on: tab) }
+    func keepOldPlan(_ project: URL, over digest: String, on tab: UUID) throws {
+        try store?.briefConfirms.keepOldPlan(project, over: digest, on: tab)
     }
 }
