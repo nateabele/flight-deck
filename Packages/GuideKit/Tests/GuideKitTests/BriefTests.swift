@@ -55,4 +55,43 @@ final class BriefTests: XCTestCase {
         try write("x"); try Data("not json".utf8).write(to: GuideProject(root: root).confirmationURL)
         XCTAssertEqual(Brief.state(in: GuideProject(root: root)).label, "draft")
     }
+
+    // MARK: The approved text
+
+    /// "Keep the old plan" and "what changed" both need the words that were approved, and the brief no longer has them.
+    func testTheApprovedTextIsKept() throws {
+        let project = GuideProject(root: root)
+        try write("old")
+        XCTAssertEqual(try Brief.confirm(in: project, via: "stage", now: Date()).text, "old")
+        try write("new")
+        guard case .stale(let confirmation, let current) = Brief.state(in: project) else { return XCTFail() }
+        XCTAssertEqual(confirmation.approvedText, "old")
+        try Brief.keepConfirmed(in: project, over: current)
+        XCTAssertTrue(Brief.state(in: project).isConfirmed)
+        XCTAssertEqual(try String(contentsOf: project.briefURL, encoding: .utf8), "old")
+    }
+
+    /// The person chose against the text they saw, not against one written since.
+    func testKeepingTheOldTextOverAnotherThanTheOneShownWritesNothing() throws {
+        let project = GuideProject(root: root)
+        try write("old"); try Brief.confirm(in: project, via: "stage", now: Date())
+        try write("shown"); let shown = Brief.digest(of: Data("shown".utf8))
+        try write("edited since")
+        XCTAssertThrowsError(try Brief.keepConfirmed(in: project, over: shown)) { XCTAssertEqual($0 as? BriefError, .changed) }
+        XCTAssertEqual(try String(contentsOf: project.briefURL, encoding: .utf8), "edited since")
+    }
+
+    /// A confirmation from before the text was kept, and one whose text somebody edited: putting that back would
+    /// approve words the person never saw.
+    func testOnlyTheVeryTextThatWasApprovedIsPutBack() throws {
+        let project = GuideProject(root: root), digest = Brief.digest(of: Data("old".utf8))
+        for text in ["", #","text":"forged""#] {
+            try Data(#"{"digest":"\#(digest)","confirmedAt":"2026-12-15T10:00:00Z","via":"card"\#(text)}"#.utf8).write(to: project.confirmationURL)
+            try write("new")
+            guard case .stale(let confirmation, let current) = Brief.state(in: project) else { return XCTFail(text) }
+            XCTAssertNil(confirmation.approvedText)
+            XCTAssertThrowsError(try Brief.keepConfirmed(in: project, over: current)) { XCTAssertEqual($0 as? BriefError, .noApprovedText) }
+            XCTAssertEqual(try String(contentsOf: project.briefURL, encoding: .utf8), "new")
+        }
+    }
 }

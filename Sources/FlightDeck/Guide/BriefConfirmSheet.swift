@@ -52,6 +52,9 @@ enum BriefUnshowable: Error, CaseIterable {
 
 /// The briefs waiting for the person, one card at a time.
 ///
+/// A brief that is on the stage of a tab that asked gets no card: the stage's button answers it
+/// (`GuideStage`). It waits here all the same, so the command, the tab and the notice hear of it alike.
+///
 /// A card outlives the command that asked for it. An agent's shell tool ends a command after a time
 /// the agent chose, and the person may read for longer than that.
 @MainActor
@@ -74,11 +77,13 @@ final class BriefConfirmQueue: ObservableObject {
         var misses = 0
     }
 
-    /// The card that is up: always the first entry's.
+    /// The card that is up: the first entry's that is on no stage.
     @Published private(set) var pending: BriefRequest?
     private var entries: [Entry] = []
     private let isIdle: (_ tab: UUID) -> Bool
     private let tell: (_ message: String, _ tab: UUID) -> Void
+    /// Whether a tab that asked shows this project's brief on a stage the person can see.
+    var isOnStage: (_ project: URL, _ askers: Set<UUID>) -> Bool = { _, _ in false }
     private var watch: Task<Void, Never>?
     /// Called when a change to `waiting` has settled, by whatever changed it: a request, an answer, a
     /// withdrawal, or `check`. Not in between, when one card has gone and the next is not up yet.
@@ -130,8 +135,8 @@ final class BriefConfirmQueue: ObservableObject {
         }
         if let open { entries[open].asks.append(ask) } else { entries.append(Entry(project: project, asks: [ask])) }
         // Asked again after an edit: the old text is not worth an answer.
-        if open == 0, let shown = pending, let brief = try? BriefRequest.read(project), brief.digest != shown.digest {
-            show(entries[0], notice: Self.changed)
+        if let open, let shown = pending, shown.id == entries[open].id, let brief = try? BriefRequest.read(project), brief.digest != shown.digest {
+            show(entries[open], notice: Self.changed)
         }
         showNext()
     }
@@ -191,7 +196,7 @@ final class BriefConfirmQueue: ObservableObject {
     /// taken its place: the second click of a double click, or a sheet still closing, would otherwise
     /// answer one they never read.
     func resolve(_ shown: BriefRequest, confirmed: Bool) {
-        guard pending?.id == shown.id, let entry = entries.first else { return }
+        guard pending?.id == shown.id, let entry = entries.first(where: { $0.id == shown.id }) else { return }
         defer { onChange() }
         guard confirmed else { return finish(entry.id, .success(false)) }
         do {
@@ -206,6 +211,51 @@ final class BriefConfirmQueue: ObservableObject {
             pending?.notice = "Couldn’t save the confirmation: \(error.localizedDescription)"
         }
     }
+
+    // MARK: On a stage
+
+    /// Whether anybody waits for this project's brief.
+    func isAsked(_ project: URL) -> Bool { entry(for: project) != nil }
+
+    /// The person closed the stage, or opened it: its brief gets a card now, or needs none any more.
+    func stagesChanged() {
+        defer { onChange() }
+        if let shown = pending, let entry = entries.first(where: { $0.id == shown.id }), hasStage(entry) { pending = nil }
+        showNext()
+    }
+
+    /// "Looks right" on `tab`'s stage. Throws what `Brief.confirm` throws, and then nobody is told anything.
+    func approve(_ project: URL, digest: String, on tab: UUID) throws {
+        try Brief.confirm(in: GuideProject(root: project), via: "stage", now: Date(), expecting: digest)
+        settle(project, .success(true), saying: nil, on: tab)
+    }
+
+    /// "Keep the old plan" on `tab`'s stage. A command that waits hears that the change was not approved,
+    /// and its exit code cannot say more, so the tab is told the rest whoever waits.
+    func keepOldPlan(_ project: URL, over digest: String, on tab: UUID) throws {
+        try Brief.keepConfirmed(in: GuideProject(root: project), over: digest)
+        settle(project, .success(false), saying: BriefAnswer.keptOld, on: tab)
+    }
+
+    /// Answers whoever asked, or tells `tab` when nobody did: the plan can be answered as soon as it is whole.
+    private func settle(_ project: URL, _ result: Result<Bool, Error>, saying message: String?, on tab: UUID) {
+        defer { onChange() }
+        let entry = entry(for: project)
+        if let entry { finish(entry.id, result, saying: message) }
+        if entry?.asks.contains(where: { $0.tab != nil || $0.waiter != nil }) != true { tell(message ?? BriefAnswer.message(for: result), tab) }
+    }
+
+    private func entry(for project: URL) -> Entry? {
+        // Links resolved on both sides: the one that asked named the folder its own way.
+        let path = project.resolvingSymlinksInPath().path
+        return entries.first { $0.project.root.resolvingSymlinksInPath().path == path }
+    }
+
+    private func hasStage(_ entry: Entry) -> Bool {
+        isOnStage(entry.project.root, entry.asks.reduce(into: []) { $0.formUnion($1.tab.map { [$0] } ?? $1.askers) })
+    }
+
+    // MARK: Ending
 
     /// Takes back every request whose project root and askers match, and the card of a brief nobody
     /// asks about any more.
@@ -224,7 +274,9 @@ final class BriefConfirmQueue: ObservableObject {
         showNext()
     }
 
-    private func finish(_ id: UUID, _ result: Result<Bool, Error>) {
+    /// `message` is what the tabs are told in place of `result`'s own, and then each is told, for a command
+    /// that waits brings only yes or no.
+    private func finish(_ id: UUID, _ result: Result<Bool, Error>, saying message: String? = nil) {
         guard let at = entries.firstIndex(where: { $0.id == id }) else { return }
         let asks = entries.remove(at: at).asks
         if pending?.id == id { pending = nil }
@@ -233,15 +285,15 @@ final class BriefConfirmQueue: ObservableObject {
         // whose turn is over has stopped reading that command, connected or not: codex hands a slow
         // command back to the agent and keeps it running.
         let heard = Set(asks.filter { $0.waiter != nil }.compactMap(\.tab))
-        for tab in Set(asks.compactMap(\.tab)) where isIdle(tab) || !heard.contains(tab) {
-            tell(BriefAnswer.message(for: result), tab)
+        for tab in Set(asks.compactMap(\.tab)) where message != nil || isIdle(tab) || !heard.contains(tab) {
+            tell(message ?? BriefAnswer.message(for: result), tab)
         }
         showNext()
     }
 
     private func showNext() {
         keepWatch()
-        guard pending == nil, let entry = entries.first else { return }
+        guard pending == nil, let entry = entries.first(where: { !hasStage($0) }) else { return }
         // Approved another way while it waited its turn.
         if Brief.state(in: entry.project).isConfirmed { return finish(entry.id, .success(true)) }
         show(entry, notice: nil)
@@ -261,6 +313,10 @@ enum BriefAnswer {
     static let confirmed = GuideGate.followUpPrefix + "the person confirmed the direction. Continue with the work."
     static let keepEditing = GuideGate.followUpPrefix + "the person wants to change the direction. Ask them what to change."
 
+    /// After "Keep the old plan" on the stage. The brief is confirmed again by then, as it was.
+    static let keptOld = GuideGate.followUpPrefix + "the person kept the old plan, and Flight Deck has put its text back in "
+        + ".guide/direction.md. Do not build the change. Read the plan again and go on with it."
+
     static let gone = GuideGate.followUpPrefix + "the direction brief is gone, so the person could not confirm it. Write it again, then ask again."
 
     static func message(for result: Result<Bool, Error>) -> String {
@@ -272,7 +328,7 @@ enum BriefAnswer {
     }
 
     static func isTold(_ text: String) -> Bool {
-        ([confirmed, keepEditing, gone] + BriefUnshowable.allCases.map(message(for:)))
+        ([confirmed, keepEditing, keptOld, gone] + BriefUnshowable.allCases.map(message(for:)))
             .contains(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
@@ -415,7 +471,7 @@ enum BriefText {
     }
 
     /// `-`, `*`, `+`, `1.` or `1)`, with a space after it. Empty when the line is no list item.
-    private static func listMarker(_ line: Substring) -> String {
+    static func listMarker(_ line: Substring) -> String {
         let number = line.prefix { $0.isASCII && $0.isNumber }
         let marker = line.prefix(number.count + 1)
         guard let last = marker.last, (number.isEmpty ? "-*+" : ".)").contains(last),
@@ -423,35 +479,7 @@ enum BriefText {
         return String(marker)
     }
 
-    /// `line` with each character that draws nothing, or that reorders its neighbours, spelled out.
-    private static func visible(_ line: Substring) -> String {
-        var out = String.UnicodeScalarView()
-        let scalars = Array(line.unicodeScalars)
-        for (at, scalar) in scalars.enumerated() {
-            if isInvisible(scalar), !picksAnEmojisLook(at, in: scalars) {
-                out.append(contentsOf: "‹U+\(String(format: "%04X", scalar.value))›".unicodeScalars)
-            } else { out.append(scalar) }
-        }
-        return String(out)
-    }
-
-    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
-        // A tab is a space. A braille cell with no dots and the mark for an attached object are drawn
-        // as nothing, though Unicode files both with the symbols.
-        if scalar == "\t" { return false }
-        if scalar == "\u{2800}" || scalar == "\u{FFFC}" { return true }
-        switch scalar.properties.generalCategory {
-        case .control, .format, .privateUse, .unassigned: return true
-        default: return scalar.properties.isDefaultIgnorableCodePoint
-        }
-    }
-
-    /// The two variation selectors only pick how the emoji before them is drawn, and hide nothing there.
-    /// A digit counts only in a keycap: alone it is an emoji to Unicode and plain text to a reader.
-    private static func picksAnEmojisLook(_ at: Int, in scalars: [Unicode.Scalar]) -> Bool {
-        guard ["\u{FE0E}", "\u{FE0F}"].contains(scalars[at]), at > 0, scalars[at - 1].properties.isEmoji else { return false }
-        return !scalars[at - 1].isASCII || (at + 1 < scalars.count && scalars[at + 1] == "\u{20E3}")
-    }
+    static func visible(_ line: Substring) -> String { VisibleText.spelledOut(line) }
 }
 
 // MARK: - Sheet

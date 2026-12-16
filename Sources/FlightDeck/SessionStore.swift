@@ -461,9 +461,17 @@ final class SessionStore: ObservableObject {
         let queue = BriefConfirmQueue(
             isIdle: { [weak self] in self?.status(for: $0)?.activity == .idle },
             tell: { [weak self] in self?.tellBriefAnswer($0, to: $1) })
-        queue.onChange = { [weak self] in self?.noteBriefCards() }
+        queue.isOnStage = { [weak self] in self?.isOnStage($0, askers: $1) ?? false }
+        queue.onChange = { [weak self] in
+            self?.noteBriefCards()
+            // A plan that is not whole is offered for approval because an agent asks.
+            self?.guideStages.refresh()
+        }
         return queue
     }()
+
+    /// The stages beside the terminals of guided tabs (`GuideStage`). Empty for a person who writes code.
+    let guideStages = GuideStages()
 
     /// The tabs whose agent waits for a brief card, and the card. Written by `noteBriefCards` alone.
     @Published var briefCards: [UUID: UUID] = [:]
@@ -2438,7 +2446,7 @@ final class SessionStore: ObservableObject {
             }, guideNote: { [weak self] session in
                 guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false,
                       !session.isSwarmWorker else { return nil }
-                return self.guidePack().map(GuideLaunch.skillFiles)
+                return self.guidePack().map(GuideLaunch.skillFolder)
             })
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
@@ -3991,6 +3999,7 @@ final class SessionStore: ObservableObject {
         if session.agent == .claude {
             let renderer = GuideLaunch.claudeRenderer(for: preferences?.guideMode ?? .developer)
             for (key, value) in renderer { environment[key] = value }
+            if hasGuideStage(session) { for (key, value) in GuideLaunch.withoutSuggestions { environment[key] = value } }
         }
         // After the Shell pane, so the shim directory goes in front of whatever `PATH` the
         // user configured there rather than being replaced by it. This also (re)builds the
@@ -4349,8 +4358,9 @@ final class SessionStore: ObservableObject {
             // render, after the change has landed) recomputes.
             self?.accountMismatchCache = nil
             self?.objectWillChange.send()
-            // Guided mode may have been switched off under a brief card. After the change has landed.
-            if self?.briefConfirms.pending != nil {
+            // Guided mode may have been switched off under a brief that waits, on a card or on a stage. After
+            // the change has landed.
+            if self?.briefConfirms.waiting.isEmpty == false {
                 Task { @MainActor [weak self] in self?.withdrawOrphanedBriefs() }
             }
         }
@@ -4648,13 +4658,11 @@ final class SessionStore: ObservableObject {
         // caller that passed overrides directly.
         let options = (try? launchOptions(for: session.agent, project: url.path, overrides: overrides).get())
             ?? options(for: session.agent, project: url.path)
-        let filed = addSession(
-            session,
-            in: url,
-            initialInput: adapter.launchCommand(adapter.binding(for: session), session, options),
-            at: index,
-            selecting: selecting
-        )
+        let opens = opensNewProject(session)
+        var command = adapter.launchCommand(adapter.binding(for: session), session, options)
+        if opens, agent == .claude { command = ClaudeSession.opening(command, with: GuideLaunch.openingCommand) }
+        let filed = addSession(session, in: url, initialInput: command, at: index, selecting: selecting)
+        if opens, agent != .claude { queueOpening(for: filed.id) }
         fileLease(resolution, for: filed)
         return filed
     }
@@ -4857,6 +4865,7 @@ final class SessionStore: ObservableObject {
             at: index,
             selecting: selecting
         )
+        if opensNewProject(session) { queueOpening(for: session.id) }
         leaseHandedOff = true
         fileLease(resolution, for: session)
         return .success(session.id)
@@ -5280,6 +5289,7 @@ final class SessionStore: ObservableObject {
         }
         select(session.id, selecting: selecting)
         persist()
+        syncGuideStages()
         return session
     }
 
@@ -7077,6 +7087,7 @@ final class SessionStore: ObservableObject {
         // `flushPromptQueue()` prunes both once the tab is gone and its queue is empty.
         // The guide's own follow-up is the exception: it answers a turn the reopened agent is not in.
         guideGate?.tabClosed(id)
+        guideStages.close(id)
         heldNotifications.remove(id)
         promptTypingLogged.removeValue(forKey: id)
         voiceHoldLogged.removeValue(forKey: id)
@@ -9314,6 +9325,7 @@ final class SessionStore: ObservableObject {
 
         // Before this one joins the queue: a guide follow-up still waiting ahead of it would be typed first.
         guideGate?.promptAccepted(for: id)
+        guideStages.somethingWasSent(to: id)
         remember(token, for: id)
         // `text.value`, never `raw`: `PromptText` normalises before it measures, so the
         // stripped string is the one the length and control-character guarantees actually
@@ -9336,6 +9348,24 @@ final class SessionStore: ObservableObject {
         // substituted `injectionSettle`, one turn later in production — so by the time this
         // line runs the entry is either gone or genuinely waiting.
         return promptQueue[id]?.contains { $0.token == token } == true ? .queued : .sent
+    }
+
+    /// The first message of an agent that takes none on its command line. Not through `submitPrompt`, which
+    /// refuses a tab whose agent has not started, and not `pendingPrompts`, which a sign-in or trust screen
+    /// empties: this has to wait behind them.
+    private func queueOpening(for id: UUID) {
+        promptQueue[id, default: []].append(QueuedPrompt(
+            text: GuideLaunch.openingWords, token: UUID(), deadline: now().addingTimeInterval(Self.phonePromptWindow),
+            voice: false, enqueuedAt: now()))
+    }
+
+    /// What is typed in the tab's prompt: "" for an empty one, nil when no prompt can be read. Asked on
+    /// every beat, so it never goes through `injector(for:)`, which wakes a sleeping tab. A `fresh` read is
+    /// not the one the screen's cache has kept for up to half a second.
+    func composerDraft(of id: UUID, fresh: Bool = false) -> String? {
+        guard let channel = session(for: id)?.agent.textChannel, moving[id] == nil, let screen = injectorOverride ?? surfaces[id] else { return nil }
+        if fresh { surfaces[id]?.cachedVisibleContents.invalidate() }
+        return channel.draft(screen)
     }
 
     /// Whether a prompt accepted as `.queued` is still waiting to be typed. The swarm's first
@@ -12280,6 +12310,7 @@ final class SessionStore: ObservableObject {
         // After every queue above, so a user's own text always reaches an idle composer
         // first; `inject` refuses a tab already mid-drive, and this retries next tick.
         flushPluginReloads()
+        refreshGuideStages()
         // Throttled inside: a tab's pool lease follows its agent process (see the method).
         reconcileTabLeasesIfDue()
         // A fleet with no claude tab has no registry beat, and `applyRegistry` is the only
@@ -13035,6 +13066,9 @@ final class SessionStore: ObservableObject {
         pluginReload.settle(transitions, now: stamp)
         // Ahead of the notifications, which wait for a dialog it takes in hand.
         guideGate?.observe(turns)
+        // After the gate, which may take a dialog in hand. The beat alone would leave keys up for half a
+        // second into a turn.
+        guideStages.refresh()
         deliverNotifications(transitions)
         // A `/login` typed in a tab is caught within the turn it was typed in: the turn ending
         // is the earliest moment after it that anything is idle enough to look.
@@ -13323,7 +13357,7 @@ final class SessionStore: ObservableObject {
     /// no screen to read, so it is no card, which is "Waiting for you" as before. The read is
     /// served from `TextInjecting.readViewport()`'s 500 ms cache, so a 2 Hz tick is at most one
     /// real read a tick, and only while a tab is blocked on something it cannot name.
-    private func screenPrompt(for id: UUID) -> OpenPrompt? {
+    func screenPrompt(for id: UUID) -> OpenPrompt? {
         guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude,
               moving[id] == nil,
               let viewport = (injectorOverride ?? surfaces[id])?.readViewport()

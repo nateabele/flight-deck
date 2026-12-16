@@ -685,6 +685,23 @@ answer (about a second; at once under Reduce Motion). The picture is hidden from
 key carries its meaning in words. No answer is preselected, so Return does nothing until an arrow key
 has picked one.
 
+*The stage.* Beside the terminal of a guided tab, for a person who does not write code: the plan as the
+conversation writes it, keys with the next things to say, and later the product, running. Contract:
+[the spec](superpowers/specs/2026-12-15-new-project-stage.md). `GuideStage` is the model, one for each such
+tab, in `SessionStore.guideStages`. What is drawn:
+
+| File | What |
+|---|---|
+| `StageFace` | every decision with no view in it: what the stage says and offers for a state (`StageFace`), plan or product (`StageSurface`), beside or folded (`StageArrangement`), how the keys stand (`StageKeyGrid`), where the keyboard goes (`StageCursor`) |
+| `StageHost` | the place in `RootView`. `StageSplit`, a `Layout`, gives the terminal its 80 columns and folds the stage into a strip under it where the panel would not fit; `StageMenuController` is View > Hide Plan and Use Plan with Keyboard (⌥⌘Return), in the menu only while some tab has a stage |
+| `StagePanel`, `StageConsole`, `StagePaper`, `StageScene` | the panel, its keys, the paper, the airfield (`Airfield`, shared with the welcome screen, as `ConsoleKeyCap` is) |
+| `StageProduct` | a `WKWebView` with a data store that keeps nothing and no script bridge. `StageWebRules` lets its pages load `http` on this Mac and nothing else; another site opens in the browser after a click, or after the person says so when a script tried |
+
+The terminal's size follows the window and whether there is a stage, never what the stage shows: the folded
+strip has one height and an opened plan lies over the terminal. Each size the terminal is given reflows its
+grid. The panel never takes the keyboard by itself, and gives it back after a key is pressed. Its words
+follow the terminal's text size (View > Bigger), because macOS tells an app no text size of its own.
+
 *The renderer.* In every claude tab of a person who answered No or A little, `GuideLaunch.claudeRenderer`
 sets `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`: claude's classic renderer, and no startup question about the
 fullscreen one. It follows the person's answer (`guideMode`), not the project, so a coder with one guided
@@ -725,6 +742,9 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `GuideProject`, `GuideContext` | the nearest `.guide/` from a folder up to the tab's project and no higher; whether a tab is guided, explains more, or is a worker, from its environment (only the exact values count) |
 | `GuideOffMarker` | whether guided mode was switched off since the tab was launched |
 | `Brief` | the brief's state from two files, below |
+| `Plan` | the brief read for the stage: its name, the five sections, and whatever else it holds. It loses no line, since the person approves the file |
+| `StageRules` | what an agent may put on the stage, refused with one sentence; the standard keys |
+| `VisibleText` | which characters draw nothing, spelled out on the card and the stage and refused in a key |
 | `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
 | `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so. What it says of a bug report that waits in Flight Deck is left out of the first three ("Bug reports"): sending one is the person's alone, and a redirect would tell the agent to do it |
 | `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
@@ -734,7 +754,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `FDGuideArguments` | the `fd-guide` command line |
 
 **`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
-GuideKit. Each command prints one JSON object, with three exceptions: `brief show` prints the file, `brief
+GuideKit. Each command prints one JSON object, with four exceptions: the stage's three print nothing but a refusal, `brief show` prints the file, `brief
 request-confirm` prints the sentence `flightdeck guide confirm-brief` answers with, and a hook prints its
 decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
 `hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
@@ -743,7 +763,8 @@ decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no projec
 |---|---|
 | `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
 | `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
-| `brief request-confirm` | raises the confirm card (below), for an agent with no plan approval |
+| `brief request-confirm` | raises the confirm card (below) |
+| `keys JSON\|--clear` · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
 | `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
@@ -753,17 +774,19 @@ folder (`FD_GUIDE_ROOT`) and never above it: without that end, a brief in the ho
 project below. The home folder's own is never read. A git worktree outside the project uses its own `.guide/`, or the project's if it has none;
 any other folder outside is ignored, and the project's answers. `GuideGate` looks the same way, from the
 tab's transcript directory. The files are `direction.md` (the brief, committed), `direction.confirmed.json` and `decisions.md`. A confirmation
-holds the SHA-256 of the brief's exact bytes, whole-second time and `via`, so the brief is `confirmed`
+holds the SHA-256 of the brief's exact bytes, whole-second time, `via`, and the approved text itself (used only if
+it still has that digest), so the brief is `confirmed`
 only while its bytes are the ones confirmed: any edit makes it `stale` until reconfirmed (an amendment),
 and a brief never confirmed, or with an unreadable confirmation file, is `draft`. Both leave the gates
 open: a gate acts only on `confirmed`. A decision is `## <ISO time> — <what>` then `Why`, `Instead of`
 and `To change` lines; newlines in a field fold to spaces, so no field can forge a heading, and a log
 that cannot be read makes the append throw rather than be overwritten.
 
-**The brief confirm card.** claude confirms through its own plan approval, and `guide-start` then runs
+**The brief confirm card.** `new-project` and `guide-start` ask every agent for the approval the same way,
+with `fd-guide brief request-confirm`, in the background so that the person can still talk. Only when that exits
+69, which says no app was there to ask, does claude go to its own plan mode. The skill then runs
 `fd-guide brief confirm --via plan-approval`, the only `--via` the command line takes: `card` is the app's to
-write, or an agent could confirm its own brief and say the person had. An agent with no plan approval runs
-`fd-guide brief request-confirm`, which runs `flightdeck guide confirm-brief --project P --wait`. It finds
+write, or an agent could confirm its own brief and say the person had. `request-confirm` runs `flightdeck guide confirm-brief --project P --wait`. It finds
 that CLI through `FLIGHTDECK_CLI`, then beside its own executable, then on `PATH` (`FlightDeckCLI.locate`),
 because the commands of a shared codex or OpenCode server have no such variable.
 
@@ -817,6 +840,44 @@ prompts, moves and `GuideGate` go by it. Both are in `BriefCardNotice.swift`. A 
 | 3 | no brief |
 | 69 | nobody answered: the app is absent or quit, `flightdeck` is missing or was killed |
 
+**The stage** (`GuideStage`, `GuideStages`, `StoreGuideStages.swift`; [the contract](superpowers/specs/2026-12-15-new-project-stage.md))
+is the model of the panel beside the terminal: the plan as it is written, up to four keys with the next things
+to say, the approval, and the product. A tab has one only when the person said they do not write code, the project
+is guided and the tab is no worker's (`GuideLaunch.hasStage`); `GuideStages.isShown` is the person's own choice to
+hide it, remembered. For a coder the dictionary is empty, and every hook below is a look at an empty dictionary.
+
+It is told two things, that something was sent (`submitPrompt`) and what the agent changed. The rest it looks at on
+`maintenanceTick` and at each status commit: the tab's status, the prompt, and two `stat`s for the brief and its
+confirmation, which catch a file created, replaced, written in place or deleted alike. It starts no timer of its own.
+
+- *Keys belong to one reply.* Those the skill sent in a turn appear when it ends, and go when anything is sent. With
+  none sent, the last reply is read and a standard set follows: one after a question, another otherwise.
+- *A key types its sentence* through `submitPrompt`, like a message from the phone, so `GuideGate` counts it as the
+  person speaking. `press` reads the screen again first, and with text in the prompt it only dims the keys. New keys
+  take no press for half a second, whatever the view draws. A message whose turn is never seen gives the keys back.
+- *A dialog's choices become the keys* when all of them can be shown (one question, one answer, four options at most,
+  or a permission's allow and deny). Otherwise there are none and the view says to look at the terminal. A dialog
+  `GuideGate` has in hand is not the person's and is not shown.
+- *Approval is the brief card in another place.* `BriefCardState` holds the same rules (up for a second, read to its
+  end), and `BriefConfirmQueue` the same requests: a brief on the stage of a tab that asked gets no card
+  (`isOnStage`), and gets one when the panel is closed. The button is there as soon as all five sections are
+  filled, or when the agent asks. "Keep the old plan" writes the approved text back; a waiting `request-confirm`
+  then exits 1, and the tab is told why (`BriefAnswer.keptOld`), because the exit code cannot.
+
+`fd-guide keys|show|building` runs `flightdeck guide stage CHANGE`, which sends `guide.stage {change}`. The request
+names no tab: the app takes the caller's from its token (or codex thread), so a tab can change only its own stage, and
+a phone is refused. `change` is text because FleetKit is compiled for the phone and GuideKit is not; `StageRules`
+checks it in the tool and again in the app. An OpenCode server's commands carry no tab, so its stage gets the
+standard keys.
+
+*The opening.* A new conversation in a project with no brief starts by itself, so the person never faces an empty
+prompt (`SessionStore.opensNewProject`): claude is launched with `-- '/fd:new-project'` behind every flag
+(`ClaudeSession.opening`; `--add-dir` would otherwise take it for a folder), and waits with it behind its own setup
+screens. Any other agent has the request in words at the head of its prompt queue. Only `newSession` and
+`createSession` do this, so a resumed, restored, reopened or forked conversation is never asked twice. A claude tab
+with a stage also gets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`: a guess written into the empty prompt looks on the
+screen like words the person typed, and dimmed every key.
+
 **The tab's environment** (`GuideLaunch.environment`; empty outside a guided project, so a developer
 tab is byte-identical to before):
 
@@ -846,8 +907,9 @@ stuck. The mark is set at birth: a worker a person takes over stays one, and a w
 resumed from search opens as a person's tab.
 
 **The guide pack** (`Resources/GuidePlugin/`) is shaped like a claude plugin named `fd`:
-`skills/guide-start` (the intake conversation, the brief, and amendments) and `skills/guide-explain`
-(read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
+`skills/new-project` (the conversation from "What would you like to make?" to an approved brief, which it writes
+as a draft after each answer, with keys for the stage), `skills/guide-start` (amendments, and a folder for each
+later product) and `skills/guide-explain` (read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
 `guided-worker.md` (a swarm worker's: decide, log, `BLOCKED:`, interview nobody),
 `hooks/hooks.json`, `hooks.manifest.json` and `bin/fd-guide-hook`. Every skill's first step is
 `fd-guide brief status`, and it stops unless that says the project is guided, because grok, agy and codex
@@ -860,7 +922,8 @@ signature. An app update refreshes the copy at startup (`refreshAtStartup`), and
 running from before reloads its plugins when it is next activated (`PluginReload`).
 
 How each agent receives the pack. After the orientation, every agent but claude, and no worker, is also told
-where each skill's file is, for a home whose copy the person deleted (`GuideLaunch.skillFiles`). Tabs of grok and agy are their own processes and see the tab's
+where each skill's file is, for a home whose copy the person deleted (`GuideLaunch.skillFiles`; for grok
+`skillFolder`, which names the folder once because the tty cuts its launch line at 1023 bytes). Tabs of grok and agy are their own processes and see the tab's
 variables. Codex and OpenCode run a session's commands in a shared server, so they are sent theirs:
 
 | Agent | Skills | Orientation | Variables |
@@ -875,7 +938,7 @@ Codex: the skills are copied once per account per run, not with `launchSet`, so 
 runs a guided tab never lists them; a restore installs once per account and names every guided folder in
 one `skills/list`. The variables were probed on codex-cli 0.177.4 with `thread/shellCommand`: the table
 merges with the user's own `set`, ours winning on a name, but a user's `include_only` that does not list
-them drops them. `PATH` is not sent, so the orientation and `guide-start` say to run
+them drops them. `PATH` is not sent, so the orientation and each skill say to run
 `"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found. A thread older than its project's guided switch
 gets no orientation, the rule the normal orientation has. Whether an account's home holds the skills, for
 `FD_GUIDED=0` above, is looked up off the main actor at a tab's create, move or restore, and only a yes is

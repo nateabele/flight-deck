@@ -58,7 +58,7 @@ final class CLIArgumentsTests: XCTestCase {
                      "infra extend", "account list", "account switch", "run", "exec", "up", "down", "restart",
                      "sync", "ps", "logs", "stop", "diff", "apply", "recipe ls", "recipe check", "recipe add",
                      "bug-report open", "bug-report status", "bug-report",
-                     "plan", "host", "infra", "account", "recipe", "intake", "canvas", "guide confirm-brief", "guide"]
+                     "plan", "host", "infra", "account", "recipe", "intake", "canvas", "guide confirm-brief", "guide stage", "guide"]
         for verb in verbs {
             XCTAssertEqual(CLIHelp.topic(for: verb.components(separatedBy: " ")), verb)
             let text = CLIHelp.text(for: verb)

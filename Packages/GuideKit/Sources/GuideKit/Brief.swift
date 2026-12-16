@@ -4,13 +4,21 @@ import Foundation
 public struct BriefConfirmation: Codable, Equatable, Sendable {
     public let digest: String
     public let confirmedAt: Date
-    public let via: String  // "plan-approval" | "card"
+    public let via: String  // "plan-approval" | "card" | "stage"
+    /// The brief as it was approved, for showing what changed since and for putting it back. Nil in a
+    /// confirmation from before it was kept. Read it through `approvedText`.
+    public let text: String?
 
-    public init(digest: String, confirmedAt: Date, via: String) {
+    public init(digest: String, confirmedAt: Date, via: String, text: String? = nil) {
         self.digest = digest
         self.confirmedAt = confirmedAt
         self.via = via
+        self.text = text
     }
+
+    /// `text`, if it is what the digest was taken of. An agent can write this file, and any other text
+    /// put back as the old plan would be confirmed without the person having seen it.
+    public var approvedText: String? { text.flatMap { Brief.digest(of: Data($0.utf8)) == digest ? $0 : nil } }
 }
 
 public enum BriefState: Equatable, Sendable {
@@ -39,6 +47,8 @@ public enum BriefError: Error, Equatable {
     case noBrief
     /// The brief is no longer the text the person was shown.
     case changed
+    /// The approved text was not kept, or is not the one that was approved.
+    case noApprovedText
 }
 
 public enum Brief {
@@ -71,9 +81,19 @@ public enum Brief {
         // The file stores whole seconds (ISO-8601), so truncate here: otherwise the value returned
         // differs from the one `state` reads back for any real Date().
         let whole = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
-        let confirmation = BriefConfirmation(digest: digest(of: data), confirmedAt: whole, via: via)
+        let confirmation = BriefConfirmation(digest: digest(of: data), confirmedAt: whole, via: via,
+                                             text: String(data: data, encoding: .utf8))
         try encoder.encode(confirmation).write(to: project.confirmationURL, options: .atomic)
         return confirmation
+    }
+
+    /// Puts the approved text back over `shown`, the digest of the change the person turned down. The
+    /// brief is then confirmed again, for its bytes are the approved ones. Writes nothing over any other text.
+    public static func keepConfirmed(in project: GuideProject, over shown: String) throws {
+        guard case .stale(let confirmation, let current) = state(in: project) else { throw BriefError.changed }
+        guard let text = confirmation.approvedText else { throw BriefError.noApprovedText }
+        guard current == shown else { throw BriefError.changed }
+        try Data(text.utf8).write(to: project.briefURL, options: .atomic)
     }
 
     private static var encoder: JSONEncoder {

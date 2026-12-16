@@ -2,9 +2,9 @@ import Foundation
 import GuideKit
 
 // Thin shell over GuideKit: parse, do one thing, print one JSON object, exit with the contract's
-// code (2 usage, 3 no project or brief, 1 anything else). `brief show` prints the file, and `brief
-// request-confirm` the sentence `flightdeck` answers with, under codes of its own
-// (`FlightDeckCLI.exitCode`). All rules live in the package.
+// code (2 usage, 3 no project or brief, 1 anything else). `brief show` prints the file. `brief
+// request-confirm` and the stage's `keys`, `show` and `building` print only the sentence `flightdeck`
+// answers with, under codes of their own (`FlightDeckCLI.exitCode`). All rules live in the package.
 
 func emit(_ object: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
@@ -23,6 +23,8 @@ let environment = ProcessInfo.processInfo.environment
 let invocation: FDGuideInvocation
 do {
     invocation = try FDGuideArguments.parse(argv)
+} catch let refusal as StageRefusal {
+    fail("fd-guide: \(refusal.message)", code: 2)
 } catch let error as FDGuideUsageError {
     // A hook that exits 2 BLOCKS in claude, so a malformed hook line must fail open like every
     // other hook error instead of wedging the tab.
@@ -38,6 +40,22 @@ func requireProject() -> GuideProject {
         fail("fd-guide: no project here: no .guide/ folder, or only the home folder's, which is never one", code: 3)
     }
     return project
+}
+
+/// Runs the app's CLI with `arguments` and returns its answer.
+func relay(_ arguments: [String]) -> Int32 {
+    guard let cli = FlightDeckCLI.locate(environment: environment, guideExecutable: Bundle.main.executableURL) else {
+        fail("fd-guide: cannot find flightdeck; run this from a Flight Deck tab", code: FlightDeckCLI.unreachable)
+    }
+    let process = Process()
+    (process.executableURL, process.arguments) = (cli, arguments)
+    do {
+        try process.run()
+    } catch {
+        fail("fd-guide: cannot run \(cli.path): \(error.localizedDescription)", code: FlightDeckCLI.unreachable)
+    }
+    process.waitUntilExit()
+    return FlightDeckCLI.exitCode(reason: process.terminationReason, status: process.terminationStatus)
 }
 
 switch invocation.command {
@@ -68,20 +86,12 @@ case .briefConfirm(let via):
     }
 
 case .briefRequestConfirm:
-    let project = requireProject()
-    guard let cli = FlightDeckCLI.locate(environment: environment, guideExecutable: Bundle.main.executableURL) else {
-        fail("fd-guide: cannot find flightdeck; run this from a Flight Deck tab", code: FlightDeckCLI.unreachable)
-    }
-    let process = Process()
-    process.executableURL = cli
-    process.arguments = ["guide", "confirm-brief", "--project", project.root.path, "--wait"]
-    do {
-        try process.run()
-    } catch {
-        fail("fd-guide: cannot run \(cli.path): \(error.localizedDescription)", code: FlightDeckCLI.unreachable)
-    }
-    process.waitUntilExit()
-    exit(FlightDeckCLI.exitCode(reason: process.terminationReason, status: process.terminationStatus))
+    exit(relay(["guide", "confirm-brief", "--project", requireProject().root.path, "--wait"]))
+
+case .stage(let change):
+    // Refused here already if it is refused at all; the app only checks again. 1 and 3 mean nothing of the stage's.
+    let code = relay(["guide", "stage", StageRules.text(change)])
+    exit(code == 0 || code == 2 ? code : FlightDeckCLI.unreachable)
 
 case .decide(let what, let why, let instead, let undo):
     do {

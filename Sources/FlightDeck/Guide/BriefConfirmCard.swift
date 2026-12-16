@@ -50,6 +50,13 @@ final class BriefCardState: ObservableObject {
         startHold()
     }
 
+    /// It has gone from the screen, as with another tab in front. A card never does; the stage's text can.
+    func disappeared() {
+        holding?.cancel()
+        holding = nil
+        isHeld = true
+    }
+
     /// New text starts over: held, unread, and without the keyboard.
     func show(_ request: BriefRequest) {
         guard request != shown else { return }
@@ -210,10 +217,10 @@ private struct CardButton: NSViewRepresentable {
     func updateNSView(_ button: Button, context: Context) { button.isEnabled = context.environment.isEnabled }
 }
 
-private enum CardKey {
-    static let returnKey: UInt16 = 36, tab: UInt16 = 48, space: UInt16 = 49
+enum CardKey {
+    static let returnKey: UInt16 = 36, tab: UInt16 = 48, space: UInt16 = 49, escape: UInt16 = 53
     static let home: UInt16 = 115, pageUp: UInt16 = 116, end: UInt16 = 119, pageDown: UInt16 = 121
-    static let down: UInt16 = 125, up: UInt16 = 126
+    static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 }
 
 // MARK: - Text

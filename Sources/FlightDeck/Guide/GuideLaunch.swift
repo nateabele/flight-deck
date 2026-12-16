@@ -52,6 +52,19 @@ enum GuideLaunch {
         mode == .developer ? [:] : ["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1"]
     }
 
+    /// Whether a tab has the stage beside it: one the person talks in, in a guided project, when they said
+    /// they do not write code. A coder sees no change anywhere, in a guided project of theirs either.
+    static func hasStage(mode: GuideMode, guided: Bool, worker: Bool) -> Bool { mode != .developer && guided && !worker }
+
+    /// For a claude tab with a stage: no guess at the person's next message in the empty prompt. On the
+    /// screen it cannot be told from words they typed, so every key would dim and say to send it.
+    static let withoutSuggestions = ["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"]
+
+    /// What a conversation that starts a project begins with, so the person never faces an empty prompt:
+    /// the guide pack's skill for claude, and the same request in words for an agent with no such command.
+    static let openingCommand = "/fd:new-project"
+    static let openingWords = "I want to start a new project. Use the new-project skill, and begin by asking me what I would like to make."
+
     /// The commands to link into the tab's shim directory (`RouteShims.install`). The skills run a
     /// bare `fd-guide`, and nothing else puts `Contents/MacOS` on a tab's `PATH`.
     static func tools(guided: Bool, guideBinary: URL?) -> [String: URL] {
@@ -133,6 +146,14 @@ enum GuideLaunch {
         let files = names.map { "`\(GuidePluginLocation.skillFile($0, in: guidePack).path)`" }
         return "If \(names.map { "`\($0)`" }.joined(separator: " or ")) is not in your skill list, read its file and "
             + "follow it: \(files.joined(separator: " or "))."
+    }
+
+    /// `skillFiles` with the folder named once, for grok, whose launch line the tty cuts at 1023 bytes
+    /// (`GrokAdapter.typed`). With a path for every skill, a third skill took a long folder past it.
+    static func skillFolder(guidePack: URL) -> String {
+        let names = CodexBundledSkill.guideSet.map { "`\($0.name)`" }.joined(separator: ", ")
+        return "If one of the skills \(names) is not in your skill list, read its file and follow it: "
+            + "`\(GuidePluginLocation.skillFile("NAME", in: guidePack).path)`, where NAME is the skill."
     }
 
     /// `orientationText`, and `skillFiles` after it for everyone but a worker.

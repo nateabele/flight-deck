@@ -396,7 +396,7 @@ final class GrokAdapterTests: XCTestCase {
         var adapter = GrokAdapter(home: { self.home }, orientation: "normal",
                                   orientationFile: support.appendingPathComponent("claude-plugin-release/context/session-start.md"))
         adapter.guideFile = { _ in support.appendingPathComponent("guide-plugin-release/context/guided-start.md") }
-        let note = GuideLaunch.skillFiles(guidePack: support.appendingPathComponent("guide-plugin-release"))
+        let note = GuideLaunch.skillFolder(guidePack: support.appendingPathComponent("guide-plugin-release"))
         adapter.guideNote = { _ in note }
         let tab = session(), binding = adapter.binding(for: tab)
         for (command, flags) in [(adapter.launchCommand, 0), (adapter.resumeCommand, 0), (adapter.resumeCommand, 400)] {

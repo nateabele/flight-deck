@@ -332,6 +332,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// command's `ack` cannot carry it. Only the local CLI asks; a Mac from before it answers
     /// `unsupported`.
     case guideConfirmBrief(project: String, wait: Bool)
+    /// Changes the stage beside the calling tab's terminal (`fd-guide keys|show|building`). `change` is
+    /// GuideKit's `StageChange` as `StageRules.text` writes it, and is text here because this module is
+    /// compiled for the phone and GuideKit is not. It names no tab: the app takes the caller's own, so
+    /// no tab can put words on another's keys. Local only. Answered with `.ack`, or with
+    /// `stage_refused` and a sentence, or `no_stage`.
+    case guideStage(change: String)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -341,7 +347,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case threadID, since, fresh
         case visualID, revision, part
         case data, format
-        case task, lock, wait
+        case task, lock, wait, change
         case id, report
     }
 
@@ -380,6 +386,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case slashCommands = "session.commands"
         case imageUpload = "session.image"
         case guideConfirmBrief = "guide.confirmBrief"
+        case guideStage = "guide.stage"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -507,6 +514,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.guideConfirmBrief, forKey: .op)
             try c.encode(project, forKey: .project)
             try c.encode(wait, forKey: .wait)
+        case .guideStage(let change):
+            try c.encode(Op.guideStage, forKey: .op)
+            try c.encode(change, forKey: .change)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -636,6 +646,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .guideConfirmBrief:
             self = .guideConfirmBrief(project: try c.decode(String.self, forKey: .project),
                                       wait: try c.decodeIfPresent(Bool.self, forKey: .wait) ?? false)
+        case .guideStage:
+            self = .guideStage(change: try c.decode(String.self, forKey: .change))
         }
     }
 }

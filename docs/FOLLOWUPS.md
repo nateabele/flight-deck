@@ -1063,7 +1063,7 @@ Known limits, not fixed here:
   the codex trust entry when the app is uninstalled. The hook script ignores a prompt outside a
   Flight Deck tab, so a leftover is inert; a user who wants it gone deletes the two grok files and
   the `hooks.state` table. Guided mode leaves more, on each account that has run a guided tab: the skill
-  folders `flightdeck-guide-start` and `flightdeck-guide-explain` with their digest sidecars (in the codex and
+  folders `flightdeck-new-project`, `flightdeck-guide-start` and `flightdeck-guide-explain` with their digest sidecars (in the codex and
   grok homes' `skills/` and in `~/.gemini/config/skills/`), grok's `hooks/flightdeck-guide.json` with its digest
   `hooks/.flightdeck-guide.managed`, and codex's two trust entries for `ask-gate` and `stop-gate`. Those hooks
   do nothing without `FD_GUIDED=1`, or once the app is gone, but the skills stay listed in every project on

@@ -57,12 +57,13 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// per tab by `PeerMessagingService`, once the tab can actually be reached.
     static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .bugReport, .switchAccount]
 
+    static let newProject = CodexBundledSkill(name: "new-project", root: .guidePack)
     static let guideStart = CodexBundledSkill(name: "guide-start", root: .guidePack)
     static let guideExplain = CodexBundledSkill(name: "guide-explain", root: .guidePack)
     /// Installed only when a guided project's tab starts (`SessionStore.settleGuideSkills` for codex,
     /// `copyGuideSkills` for grok and agy), never with `launchSet`: an agent's home is per account, so a
     /// developer who does not use guided mode would otherwise see guide skills listed in every tab.
-    static let guideSet: [CodexBundledSkill] = [.guideStart, .guideExplain]
+    static let guideSet: [CodexBundledSkill] = [.newProject, .guideStart, .guideExplain]
 
     /// What one `install` did. Each case names a branch a test pins, because the wrong branch
     /// either clobbers a user's edit or resurrects a file they deleted.

@@ -15,7 +15,7 @@ final class GuidePluginTests: XCTestCase {
     func testSkillFrontmatterNamesItsFolder() throws {
         let skills = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle)).appendingPathComponent("skills")
         let folders = try FileManager.default.contentsOfDirectory(atPath: skills.path)
-        XCTAssertEqual(Set(folders), ["guide-start", "guide-explain"])
+        XCTAssertEqual(Set(folders), ["new-project", "guide-start", "guide-explain"])
         for folder in folders {
             let text = try String(contentsOf: skills.appendingPathComponent("\(folder)/SKILL.md"), encoding: .utf8)
             XCTAssertTrue(text.hasPrefix("---\nname: \(folder)\ndescription: "), folder)
@@ -27,20 +27,72 @@ final class GuidePluginTests: XCTestCase {
         let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
         for skill in CodexBundledSkill.guideSet {
             let text = try String(contentsOf: GuidePluginLocation.skillFile(skill.name, in: pack), encoding: .utf8)
-            XCTAssertLessThan(text.components(separatedBy: "\n").count, 80, skill.name)
+            XCTAssertLessThan(text.components(separatedBy: "\n").count, skill == .newProject ? 120 : 80, skill.name)
         }
     }
 
-    /// Both texts that send an agent to `guide-start` name every state it is for. An amendment left
-    /// out would stay unconfirmed, and the gate open, for good.
-    func testEveryUnconfirmedStateLeadsToGuideStart() throws {
+    private func skill(_ name: String) throws -> String {
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        return try String(contentsOf: GuidePluginLocation.skillFile(name, in: pack), encoding: .utf8)
+    }
+
+    /// The orientation and each skill's own description name the states it is for, and no other's. An
+    /// amendment left out would stay unconfirmed, and the gate open, for good; a first brief sent to
+    /// `guide-start` would be one with no conversation behind it.
+    func testEveryUnconfirmedStateLeadsToItsSkill() throws {
         let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
         let orientation = try String(contentsOf: pack.appendingPathComponent("context/guided-start.md"), encoding: .utf8)
-        let skill = try String(contentsOf: GuidePluginLocation.skillFile("guide-start", in: pack), encoding: .utf8)
-        let description = try XCTUnwrap(skill.components(separatedBy: "\n").first { $0.hasPrefix("description: ") })
-        for text in [orientation, description] {
-            for state in ["absent", "draft", "stale"] { XCTAssertTrue(text.contains("`\(state)`"), "\(state): \(text)") }
+        for (name, states) in [("new-project", ["absent", "draft"]), ("guide-start", ["stale"])] {
+            let sends = try XCTUnwrap(orientation.components(separatedBy: ". ").first { $0.contains("the `\(name)` skill") }, name)
+            let description = try XCTUnwrap(skill(name).components(separatedBy: "\n").first { $0.hasPrefix("description: ") })
+            for state in ["absent", "draft", "stale"] {
+                XCTAssertEqual(sends.contains("`\(state)`"), states.contains(state), "\(name) \(state): \(sends)")
+                XCTAssertEqual(description.contains("`\(state)`"), states.contains(state), "\(name) \(state): \(description)")
+            }
         }
+        // Reached by its description all the same, `guide-start` passes a first brief on.
+        XCTAssertTrue(try skill("guide-start").contains("`absent` or `draft`: stop using this skill. Use the `new-project` skill"))
+    }
+
+    /// The stage finds the parts of the plan by these headings, and shows any other text apart from them.
+    func testNewProjectWritesTheHeadingsTheStageReads() throws {
+        let lines = try skill("new-project").components(separatedBy: "\n")
+        let headings = ["## What it is", "## Who it’s for", "## In the first version", "## Not yet", "## What it costs"]
+        XCTAssertEqual(lines.filter(headings.contains), headings, "each once, in the order the stage shows them")
+        XCTAssertTrue(try skill("guide-start").contains("Keep the headings the brief already has."))
+    }
+
+    /// The contract's limits, word for word, and its commands. A set of keys the app refuses is one the
+    /// person never sees. The example is held to the same limits, because agents copy it.
+    func testNewProjectSendsKeysTheStageTakes() throws {
+        let text = try skill("new-project")
+        for part in ["1 to 4 keys", "at most 24 characters", "at most 300", "at most 40", "never starts with `/` or `!`",
+                     "`fd-guide building \"", "`fd-guide show http://localhost:"] { XCTAssertTrue(text.contains(part), part) }
+        let line = try XCTUnwrap(text.components(separatedBy: "\n").first { $0.hasPrefix("fd-guide keys '") })
+        let json = try XCTUnwrap(line.components(separatedBy: "'").dropFirst().first)
+        let keys = try JSONDecoder().decode([[String: String]].self, from: Data(json.utf8))
+        XCTAssertTrue((1...4).contains(keys.count))
+        XCTAssertEqual(line.components(separatedBy: "'").count, 3, "a straight apostrophe would end the argument")
+        for key in keys {
+            XCTAssertTrue(Set(key.keys).isSubset(of: ["label", "says", "note"]))
+            XCTAssertLessThanOrEqual(try XCTUnwrap(key["label"]).count, 24)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(key["says"]).count, 300)
+            XCTAssertLessThanOrEqual(key["note"]?.count ?? 0, 40)
+        }
+    }
+
+    /// Approval is the person's. Both skills ask Flight Deck first, and go to plan mode only on the one
+    /// exit code that says nobody could be asked: with a stage open, claude's own plan dialog would cover it.
+    func testBothSkillsAskFlightDeckForTheApprovalFirst() throws {
+        for name in ["new-project", "guide-start"] {
+            let text = try skill(name)
+            let asks = try XCTUnwrap(text.range(of: "`fd-guide brief request-confirm`"), name)
+            let plans = try XCTUnwrap(text.range(of: "EnterPlanMode"), name)
+            XCTAssertLessThan(asks.lowerBound, plans.lowerBound, name)
+            XCTAssertTrue(text.contains("Use plan mode only after 69"), name)
+            XCTAssertTrue(text.contains("`fd-guide brief confirm --via plan-approval`. Never run it without an approval."), name)
+        }
+        XCTAssertTrue(try skill("new-project").contains("Never send a key that approves the plan"))
     }
 
     /// "Never ask the person anything an agent can do" reads as "never bring up a report", so the text says
@@ -151,8 +203,7 @@ extension GuidePluginTests {
         for part in ["Before your first reply", "whatever the person's first message says", "leave out folder paths"] {
             XCTAssertTrue(start.contains(part), part)
         }
-        let skill = try String(contentsOf: pack.appendingPathComponent("skills/guide-start/SKILL.md"), encoding: .utf8)
-        XCTAssertTrue(skill.contains("What would you like to make?"))
+        XCTAssertTrue(try skill("new-project").contains("What would you like to make?"))
     }
 
     /// claude reads the orientation again at every `/clear` and compaction. In a tab whose project was
@@ -170,11 +221,11 @@ extension GuidePluginTests {
 }
 
 /// The orientation a swarm worker is given: decide, log, and `BLOCKED:`. A worker sent to
-/// `guide-start` would put its questions to a chat nobody reads.
+/// `new-project` or `guide-start` would put its questions to a chat nobody reads.
 func assertIsForAWorker(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertTrue(text.contains("`BLOCKED:`"), text, file: file, line: line)
     XCTAssertTrue(text.contains("`fd-guide decide"), text, file: file, line: line)
-    XCTAssertTrue(text.contains("Never run the `guide-start` skill"), text, file: file, line: line)
+    XCTAssertTrue(text.contains("Never run the `new-project` or the `guide-start` skill"), text, file: file, line: line)
     XCTAssertFalse(text.contains("`absent`"), text, file: file, line: line)
     XCTAssertFalse(text.contains("SKILL.md"), text, file: file, line: line)
 }

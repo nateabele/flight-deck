@@ -284,7 +284,11 @@ final class FleetService: ObservableObject {
         }
         // The same two services again: the gate judges the reply a phone would show, and answers a
         // dialog through the checks a phone's tap goes through.
-        store.guideGate = GuideGate(seams: StoreGuideGateSeams(store: store, prompts: prompts, timeline: timeline))
+        let guideSeams = StoreGuideGateSeams(store: store, prompts: prompts, timeline: timeline)
+        store.guideGate = GuideGate(seams: guideSeams)
+        store.guideStages.seams = guideSeams
+        store.guideStages.onChange = { [weak store] in store?.briefConfirms.stagesChanged() }
+        store.syncGuideStages()
         wireHandlers()
         // After the replicator is installed and `onEvents` wired, so the first refresh's
         // events (a project with Flight Control on) reach the sockets and the replay ring.
@@ -1340,6 +1344,10 @@ final class FleetService: ObservableObject {
             // Local only, for `accountPick`'s reason.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             confirmBrief(at: path, wait: wait, caller: controlCaller(client), cid: cid, cancellation: cancellation, reply)
+        case .guideStage(let change):
+            // Local only: the keys are words in the Mac user's mouth, and a paired phone has no tab.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            reply(store.changeGuideStage(change, caller: controlCaller(client), cid: cid))
         case .swarmOptions(let project, let intake):
             guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
             guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
