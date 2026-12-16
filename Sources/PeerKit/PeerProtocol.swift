@@ -4,6 +4,7 @@ enum PeerFailure: Error, CustomStringConvertible {
     case invalid(String)
     /// The message may have arrived, and may still arrive. Never report this as sent or as failed.
     case unknown(String)
+    var isUnknown: Bool { if case .unknown = self { return true } else { return false } }
     var description: String {
         switch self {
         case .invalid(let text): return text

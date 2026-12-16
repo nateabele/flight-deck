@@ -75,7 +75,7 @@ enum PeerToolEntry {
                 finish(.failure(CLIUsageError("the control socket path is \(bytes) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")))
             } else if cid != nil, ["send", "ask"].contains(request.operation) {
                 // Flight Deck had the request, so it may have acted on it.
-                let outcome = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "Flight Deck closed the connection", for: request)
+                let outcome = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "outcome unknown: Flight Deck closed the connection", for: request)
                 finish(.failure(PeerError(message: outcome.message, exitCode: outcome.exitCode)))
             } else {
                 finish(.failure(error ?? CLIUsageError("cannot reach Flight Deck at \(path)")))

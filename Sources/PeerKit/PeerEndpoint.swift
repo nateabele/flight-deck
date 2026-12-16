@@ -203,12 +203,13 @@ final class PeerEndpoint {
                 guard let to = params["to"] as? String, let frames = params["frames"] as? [[String: Any]] else {
                     throw PeerFailure.invalid("invalid post")
                 }
-                outbox.post(to: to, frames: frames) { completion($0.map { ["sent": true] }.mapError { $0 }) }
+                outbox.post(to: to, frames: frames) { completion($0.map { ["sent": true, "confirmed": $0] }.mapError { $0 }) }
             default: completion(.success(try answer(method, params)))
             }
         } catch { completion(.failure(error)) }
     }
     /// "sent" is said only for a message that the receiver has; see `PeerOutbox` for how it is known.
+    /// Claude's inbox is the exception, and the answer to the caller says so.
     /// `msg_id` and `subscription_id` come from a caller that may send the same thing again: the
     /// receiver takes an id once.
     private func send(_ params: [String: Any], completion: @escaping (Result<Any, Error>) -> Void) throws {
@@ -234,7 +235,10 @@ final class PeerEndpoint {
         }
         outbox.post(to: to, frames: frames) { [weak self] outcome in
             switch outcome {
-            case .success: completion(.success(result))
+            case .success(let confirmed):
+                result["confirmed"] = confirmed
+                if !confirmed { result["note"] = Self.unconfirmed }
+                completion(.success(result))
             case .failure(let error):
                 // After "unknown" it can still arrive, and its receipts must still find it.
                 if case .invalid = error {
@@ -246,6 +250,7 @@ final class PeerEndpoint {
             }
         }
     }
+    static let unconfirmed = "Written to the other program's inbox. That inbox does not confirm what it takes, as a Claude tab's own does not."
     private func answer(_ method: String, _ params: [String: Any]) throws -> Any {
         switch method {
         case "pending":

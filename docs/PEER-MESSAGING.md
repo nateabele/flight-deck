@@ -52,8 +52,8 @@ CLI without reloading MCP configuration.
 
 ## Delivery and permissions
 
-`sent` means that the receiving helper has the whole message in its journal, not that a
-model read the message, completed a task, or started a turn. The receiver says so on the
+`sent` with `"confirmed":true` means that the receiving helper has the whole message in its
+journal, not that a model read the message, completed a task, or started a turn. The receiver says so on the
 connection the message came on (`peer_taken`), and the sender keeps that connection open
 until then. Three things can happen instead:
 
@@ -64,7 +64,7 @@ until then. Three things can happen instead:
   was only late still gets the message.
 - **Claude's own inbox** confirms nothing: it reads the message and closes the same way whether
   it took the message or dropped it (observed with Claude Code 2.1.348). So a send to it ends
-  when the message is written, and `sent` means only that. The helper tells the two apart by the
+  when the message is written, and the answer says `"confirmed":false` with a note. The helper tells the two apart by the
   process that listens, and never writes a confirmation to a program that is not a helper.
 
 An identical send within 2 minutes of one that was `sent` is not delivered again and comes back
@@ -74,8 +74,11 @@ the receiver takes an id once, so the message arrives once whether or not the fi
 
 A helper from before 2026-12-15 confirms nothing, so a send to one arrives but ends as "outcome
 unknown". One that sends still closes at once; if the receiver is too late to identify it, the
-message is lost. Helpers stop with the app that started them, so the two meet only around an
-install. Every connection that is dropped gives one line in the app's log (category `peer`) with
+message is lost. An install does not leave one behind: a helper is a child of the app and not of
+the tab, it ends when the app does, and the swap script also kills it before it starts the new
+app, which then starts new helpers for the tabs that are still open. The two can meet only if two
+copies of the app from different builds run at the same time. A `flightdeck` command that was
+already running in a tab keeps its old code, but it talks only to the app's control socket. Every connection that is dropped gives one line in the app's log (category `peer`) with
 the reason, never with what was in it.
 
 Inbox events have durable cursors. Native

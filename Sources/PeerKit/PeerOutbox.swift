@@ -11,7 +11,8 @@ import Foundation
 /// word may have taken the message or not, so that is `.unknown`, as is no answer in time.
 ///
 /// Claude's inbox never confirms, and closes the same way whether it took the message or dropped
-/// it, so for it, as for any other program, a send ends when everything is written.
+/// it, so for it, as for any other program, a send ends when everything is written. The result says
+/// which of the two it was: `true` is confirmed, `false` is only written.
 ///
 /// One message at a time for each receiver, so that messages arrive in the order they were sent.
 final class PeerOutbox {
@@ -22,16 +23,16 @@ final class PeerOutbox {
     static let afterlife: TimeInterval = 30
 
     private final class Delivery {
-        let address: String, frames: [[String: Any]], completion: (Result<Void, PeerFailure>) -> Void
+        let address: String, frames: [[String: Any]], completion: (Result<Bool, PeerFailure>) -> Void
         var fd: Int32 = -1
         var bytes = Data(), written = 0
         var confirms = false, told = false
         var reading: DispatchSourceRead?, writing: DispatchSourceWrite?, timer: DispatchWorkItem?
         var answer = PeerFrameDecoder()
-        init(_ address: String, _ frames: [[String: Any]], _ completion: @escaping (Result<Void, PeerFailure>) -> Void) {
+        init(_ address: String, _ frames: [[String: Any]], _ completion: @escaping (Result<Bool, PeerFailure>) -> Void) {
             self.address = address; self.frames = frames; self.completion = completion
         }
-        func tell(_ result: Result<Void, PeerFailure>) {
+        func tell(_ result: Result<Bool, PeerFailure>) {
             guard !told else { return }
             told = true; completion(result)
         }
@@ -47,7 +48,7 @@ final class PeerOutbox {
         self.configs = configs; self.limit = limit; self.confirms = confirms
     }
 
-    func post(to address: String, frames: [[String: Any]], completion: @escaping (Result<Void, PeerFailure>) -> Void) {
+    func post(to address: String, frames: [[String: Any]], completion: @escaping (Result<Bool, PeerFailure>) -> Void) {
         let delivery = Delivery(address, frames, completion)
         let timer = DispatchWorkItem { [weak self] in self?.timeUp(delivery) }
         delivery.timer = timer
@@ -118,7 +119,7 @@ final class PeerOutbox {
         guard delivery.fd >= 0 else { return }
         delivery.writing?.cancel(); delivery.writing = nil
         shutdown(delivery.fd, SHUT_WR)
-        if !delivery.confirms { end(delivery, .success(())) }
+        if !delivery.confirms { end(delivery, .success(false)) }
     }
     private func readAnswer(_ delivery: Delivery, gone: Bool = false) {
         var bytes = [UInt8](repeating: 0, count: 4096)
@@ -131,7 +132,7 @@ final class PeerOutbox {
                 case PeerSocket.taken:
                     let ids = Set(frame["msg_ids"] as? [String] ?? [])
                     let all = delivery.frames.allSatisfy { ($0["msg_id"] as? String).map(ids.contains) ?? false }
-                    return end(delivery, all ? .success(()) : .failure(.invalid("not delivered: the receiver could not use the message")))
+                    return end(delivery, all ? .success(true) : .failure(.invalid("not delivered: the receiver could not use the message")))
                 case PeerSocket.refused:
                     return end(delivery, .failure(.invalid("not delivered: \(frame["reason"] as? String ?? "the receiver refused it")")))
                 default: break
@@ -152,7 +153,7 @@ final class PeerOutbox {
         }
         next(after: delivery)
     }
-    private func end(_ delivery: Delivery, _ result: Result<Void, PeerFailure>) {
+    private func end(_ delivery: Delivery, _ result: Result<Bool, PeerFailure>) {
         delivery.timer?.cancel(); delivery.timer = nil
         // A source must be gone before its descriptor is: the number can be in use again at once.
         let fd = delivery.fd

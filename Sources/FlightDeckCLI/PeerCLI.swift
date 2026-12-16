@@ -29,9 +29,10 @@ enum PeerCLI {
 
     D is seconds or a duration: 90, 90s, 2m, 1h, 1m30s.
 
-    send delivers one message and returns. "sent" means that the other tab's inbox
-    has the whole message, not that the other model read it. (A Claude tab's own
-    inbox confirms nothing: there it means that the message was written to it.)
+    send delivers one message and returns. "sent" with "confirmed":true means that
+    the other tab's inbox has the whole message, not that the other model read it.
+    "confirmed":false means only that the message was written: a Claude tab's own
+    inbox does not say whether it took it.
     A reply to a send wakes this tab on its own: do not poll receive for it.
 
     Exit codes: 0 ok, 1 failed (an ask with no reply included), 2 usage error,

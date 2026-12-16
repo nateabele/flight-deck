@@ -126,6 +126,15 @@ final class PeerSendConfirmationTests: XCTestCase {
         try await fourToOne(rounds: 100)
     }
 
+    /// A caller can tell a message that an inbox confirmed from one that was only written.
+    func testTheAnswerSaysThatTheInboxConfirmed() async throws {
+        let a = try await helper("a"), b = try await helper("b")
+        let result = try await a.process.call("send", ["to": b.address, "message": "hello"]) as? [String: Any]
+        XCTAssertEqual(result?["status"] as? String, "sent")
+        XCTAssertEqual(result?["confirmed"] as? Bool, true)
+        XCTAssertNil(result?["note"])
+    }
+
     func testALongMessageArrivesWhole() async throws {
         let a = try await helper("a"), b = try await helper("b")
         let text = String(repeating: "0123456789abcdef", count: 4096)

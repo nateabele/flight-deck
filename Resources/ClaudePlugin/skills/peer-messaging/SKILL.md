@@ -40,9 +40,10 @@ before it. Do not poll afterwards.
 flightdeck peer send "The Plan" 'U14 is done. The report is in reports/u14.md.'
 ```
 
-`send` returns in a moment. `sent` means that the other tab's inbox has the whole message. It
-does not mean that the other model read it. (The inbox of a Claude tab confirms nothing. There,
-`sent` means that the message was written to it.) If the other tab replies, the reply wakes this tab by itself.
+`send` returns in a moment. `sent` with `"confirmed":true` means that the other tab's inbox has
+the whole message. It does not mean that the other model read it. `"confirmed":false` means only
+that the message was written: the target is a Claude tab, and its inbox does not say whether it
+took the message. To be sure, use `ask`, or look with `flightdeck timeline TARGET`. If the other tab replies, the reply wakes this tab by itself.
 Do not write a loop with `peer receive` and `sleep` to wait for it. End your turn or
 continue your work.
 

@@ -32,7 +32,7 @@ final class PeerDeadlineTests: XCTestCase {
     /// The app says "unknown" itself when the other tab's inbox confirmed nothing in time.
     func testTheAppsUnknownOutcomeExitsThreeAndItsRefusalExitsOne() {
         let request = WirePeerRequest(operation: "send", target: "The Plan", message: "m")
-        let unknown = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "no confirmation", for: request)
+        let unknown = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "outcome unknown: no confirmation", for: request)
         XCTAssertEqual(unknown.exitCode, 3)
         XCTAssertTrue(unknown.message.hasPrefix("peer send outcome unknown: no confirmation. The message may still arrive."))
         let failed = PeerDeadline.refusal(code: "peer_failed", message: "not delivered: no room", for: request)
