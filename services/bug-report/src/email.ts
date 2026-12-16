@@ -1,4 +1,4 @@
-import type { ReportMeta } from "./meta.ts";
+import { type ReportMeta, graphemes } from "./meta.ts";
 
 /** Control characters, line separators, and every invisible character but the two joiners and the
  *  emoji selector that emoji and some scripts need. Those include the right-to-left overrides that
@@ -11,8 +11,6 @@ const MAX_SUBJECT = 150;
 const EMAIL_TIMEOUT = 10_000;
 
 const line = (text: string): string => text.replace(UNSAFE, " ").trim();
-
-const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
 
 /** Cut between characters as a person sees them, so no emoji is left in halves. */
 function cut(text: string, limit: number): string {

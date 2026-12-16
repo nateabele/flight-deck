@@ -28,7 +28,7 @@ const MACOS = /^(?:macOS |Version )?\d{1,3}(?:\.\d{1,3}){0,2}(?: \((?:Build )?[0
 
 const bad = (field: string, wanted: string): Refusal => new Refusal(400, `meta.${field} must be ${wanted}`);
 
-const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+export const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
 
 /** Swift's `count` is graphemes and JavaScript's `length` is UTF-16 units, so a title of emoji that
  *  the app allowed would be refused here if this compared lengths. The 64 KB limit bounds the work. */

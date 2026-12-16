@@ -23,8 +23,8 @@ export async function start(vars: Vars = {}, secrets: Record<string, string> = {
       { config: { name: "mail", main: "test/mail.ts", compatibility_date: "2026-12-01" } },
       {
         config: {
-          name: "hangup",
-          main: "test/hangup.ts",
+          name: "doomed",
+          main: "test/doomed.ts",
           compatibility_date: "2026-12-01",
           services: [{ binding: "REPORTS", service: "bucket" }, { binding: "EMAIL", service: "mail" }],
           durable_objects: { bindings: [{ name: "LEDGER", class_name: "Ledger" }] },

@@ -171,8 +171,8 @@ Each sends one made-up report and checks the 201, the 200 for a retry, that the 
 objects in R2 through `fetch-report`, and that Cloudflare accepted the email. Then it deletes what it
 stored and ends with `LIVE TEST PASS`. If anything could not be deleted, it fails and names the object.
 
-`--large` sends 1.9 MB, close to the most allowed. Run it too: it says how much CPU Cloudflare measured, and fails
-if any request took more than the Free plan's 10 ms.
+Both print the CPU time that Cloudflare measured for each request and each ledger call, and fail if a request took
+more than the Free plan's 10 ms. Ledger calls have 30 s. `--large` sends 1.9 MB, close to the most allowed.
 
 "Accepted" means that Cloudflare took the email, not that it arrived. **Look for two emails titled
 `SYNTHETIC LIVE TEST`**, in spam as well. Each test also leaves one line in the ledger, with no report text,
@@ -181,7 +181,8 @@ which counts towards that day's limits and is gone after 90 days.
 ## Later
 
 - New version: `../../scripts/test-bug-report.sh`, then `npx wrangler deploy`, then step 8.
-- Reports nobody was emailed about: `npm run fetch-report -- --unsent`.
+- Reports nobody was emailed about: `npm run fetch-report -- --unsent`. Look now and then: an email that fails
+  cannot announce itself.
 - Logs: the dashboard, under the Worker's Logs, or `npx wrangler tail`.
 - Limits: if every Worker in the account stops at once and Cloudflare shows error 1027, the day's 100,000 requests
   are used up. They come back at midnight UTC. Workers & Pages shows which Worker took them. If it was this one,

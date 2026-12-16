@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { BUCKET, REFERENCE, pointerKey } from "../src/keys.ts";
 import { metaFor, multipart, zip } from "../test/samples.ts";
 import { fetchReport } from "./fetch-report.ts";
+import { runsIn } from "./tail.ts";
 import { startWrangler, wrangler } from "./wrangler.ts";
 
 const { values } = parseArgs({ options: { local: { type: "boolean", default: false }, large: { type: "boolean", default: false } } });
@@ -102,9 +103,15 @@ try {
   check(outcome[1] === "email-accepted", `Cloudflare accepted the email (${outcome[0].replace(/\s+/g, " ")})`);
   if (!values.local) {
     // Only Cloudflare can say this: local workerd has no CPU limit and does not report its use.
-    const cpu = [...logged.matchAll(/"cpuTime":\s*([\d.]+)/g)].map((match) => Number(match[1]));
-    if (cpu.length === 0) console.log("  --  the logs did not say how much CPU the requests took; see the Worker's Metrics");
-    else check(Math.max(...cpu) <= 10, `no request took more than the Free plan's 10 ms of CPU (the most was ${Math.max(...cpu)})`);
+    await pause(3000); // The last events arrive a moment after the email.
+    console.log("\n  CPU ms  wall ms  in the order they ran");
+    const runs = runsIn(logged);
+    for (const { what, outcome, cpuMs, wallMs } of runs)
+      console.log(`  ${String(cpuMs).padStart(6)}  ${String(wallMs).padStart(7)}  ${what}${outcome === "ok" ? "" : ` (${outcome})`}`);
+    console.log("");
+    const handled = runs.filter(({ what }) => !what.startsWith("ledger.")).map(({ cpuMs }) => cpuMs);
+    check(handled.length > 0, "Cloudflare said how much CPU each request took");
+    check(Math.max(...handled) <= 10, `no request took more than the Free plan's 10 ms of CPU (the most was ${Math.max(...handled)})`);
   }
 } catch (error) {
   console.error((error as Error).message);
