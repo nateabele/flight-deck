@@ -27,9 +27,10 @@ final class BugReportSenderTests: XCTestCase {
         BugReportSender(endpoint: stub.url)
     }
     private var draft: BugReportDraft {
-        BugReportDraft(kind: .struggle, area: .phone, title: "the draft's own, never sent", description: "at /Users/quillon/x.md", contact: "me@example.com")
+        BugReportDraft(id: id, kind: .struggle, area: .phone, title: "the draft's own, never sent", description: "at /Users/quillon/x.md", contact: "me@example.com")
     }
-    private let stored = #"{"id":"x","reference":"FD-ABC123","expires":"2027-03-15"}"#
+    private let id = UUID()
+    private var stored: String { #"{"id":"\#(id.uuidString.lowercased())","reference":"FD-ABC123","expires":"2027-03-15"}"# }
     private func error(_ bundle: BugReportBundle, _ draft: BugReportDraft? = nil) async -> BugReportError? {
         do { _ = try await sender().send(bundle, for: draft ?? self.draft); return nil } catch { return error as? BugReportError }
     }
@@ -46,6 +47,9 @@ final class BugReportSenderTests: XCTestCase {
         XCTAssertTrue(request.head.hasPrefix("POST /bug-report "))
         XCTAssertTrue(request.head.lowercased().contains("content-type: multipart/form-data; boundary="))
         XCTAssertEqual(request.part("bundle"), zip)
+        // Without its length the Worker spends several times the time it has on reading it.
+        XCTAssertTrue(request.head.lowercased().contains("\r\ncontent-length: \(request.body.count)\r\n"), request.head)
+        XCTAssertFalse(request.head.lowercased().contains("transfer-encoding"), request.head)
         XCTAssertTrue(request.partHead("bundle")?.contains("Content-Type: application/zip") == true)
         let meta = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(request.part("meta"))) as? [String: Any])
         XCTAssertEqual(meta["v"] as? Int, 1)
@@ -142,16 +146,51 @@ final class BugReportSenderTests: XCTestCase {
     func testAServerThatKeepsFailingSaysSoAndOneThatIsGoneIsOffline() async throws {
         stub.answers = Array(repeating: (500, "<html>oops</html>", [:]), count: 3)
         let failing = await error(try bundle())
-        XCTAssertEqual(failing, .refused("The report server answered with an error (500). Try again later."))
+        XCTAssertEqual(failing, .uncertain)
         stub.stop()
         let gone = await error(try bundle())
         XCTAssertEqual(gone, .offline)
     }
 
+    /// With the day's allowance used up, the website behind the Worker's route answers in its place, and
+    /// says 200 to everything. Only the contract's own JSON, about this report, means that it is stored, and
+    /// any other answer leaves it open: the same report may have got there a moment before.
+    func testAnAnswerThatIsNotTheContractsIsNotAReceipt() async throws {
+        let id = id.uuidString.lowercased()
+        for body in ["<!doctype html><title>Flight Deck</title>", "", "{}", "[]", #"{"ok":true}"#, #"{"error":"no"}"#, #"{"reference":"FD-ABCD2345"}"#,
+                     #"{"id":"\#(id)","reference":""}"#, #"{"id":"\#(id)","reference":"<b>"}"#, #"{"id":"\#(UUID().uuidString)","reference":"FD-ABCD2345"}"#] {
+            for status in [200, 201] {
+                stub.reset([(status, body, [:])])
+                let kept = try bundle(), error = await error(kept)
+                XCTAssertEqual(error, .uncertain, "\(status) \(body)")
+                XCTAssertEqual(stub.requests.count, 1, "the person decides about another")
+                XCTAssertTrue(FileManager.default.fileExists(atPath: kept.zip.path), "kept for Try again: \(body)")
+            }
+        }
+        for status in [400, 404, 409, 413, 429] as [Int] {
+            stub.reset([(status, "<html>no</html>", [:])])
+            let error = await error(try bundle())
+            XCTAssertEqual(error, .uncertain, "\(status)")
+        }
+    }
+
+    /// A 5xx does not say whether the report got there, whatever its words, and nor does what comes after it.
+    func testAServerErrorLeavesItOpen() async throws {
+        let later: StubReportServer.Answer = (503, #"{"error":"try again later"}"#, ["Retry-After": "5"])
+        for answers in [[later, later, later], [later, nil, nil], [later, (200, "<html>", [:])]] as [[StubReportServer.Answer?]] {
+            stub.reset(answers)
+            let kept = try bundle(), error = await error(kept)
+            XCTAssertEqual(error, .uncertain)
+            XCTAssertEqual(stub.requests.count, answers.count)
+            XCTAssertEqual(Set(stub.requests.map(\.body.count)).count, 1)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: kept.zip.path))
+        }
+    }
+
     func testARedirectIsNotFollowed() async throws {
         stub.answers = [(307, "{}", ["Location": stub.url.absoluteString + "/elsewhere"])]
         let error = await error(try bundle())
-        XCTAssertEqual(error, .refused("The report server answered with an error (307). Try again later."))
+        XCTAssertEqual(error, .uncertain)
         XCTAssertEqual(stub.requests.count, 1)
     }
 
@@ -160,7 +199,8 @@ final class BugReportSenderTests: XCTestCase {
         try Data("other".utf8).write(to: changed.zip)
         let error = await error(changed)
         XCTAssertEqual(error, .refused("The report's files changed after they were collected. Collect them again."))
-        let large = await self.error(try bundle(Data(count: 25_000_001)))
+        XCTAssertEqual(BugReportSender.maxRequestBytes, 2_000_000, "all the server takes, in all")
+        let large = await self.error(try bundle(Data(count: 2_000_000)))
         guard case .tooLarge = large else { return XCTFail("\(String(describing: large))") }
         XCTAssertEqual(stub.requests.count, 0)
     }
@@ -248,6 +288,8 @@ final class StubReportServer: @unchecked Sendable {
         func partHead(_ name: String) -> String? { piece(name)?.head }
     }
     typealias Answer = (status: Int, body: String, headers: [String: String])
+    /// The most one request may hold, in all (`services/bug-report/README.md`).
+    static let most = 2_000_000
     /// Takes the request and says nothing.
     static let silence: Answer = (0, "", [:])
     private let listener: NWListener
@@ -292,7 +334,9 @@ final class StubReportServer: @unchecked Sendable {
     private func answer(_ connection: NWConnection, _ request: Request) {
         let respond = respond
         let listed: Answer? = lock.withLock { _requests.append(request); return respond != nil || _answers.isEmpty ? nil : _answers.removeFirst() }
-        guard let answer = respond.map({ $0(request) }) ?? listed else { return connection.cancel() }
+        // Cloudflare's own limit for the plan, ahead of whatever the Worker would say.
+        let refused: Answer? = request.body.count > Self.most ? (413, #"{"error":"the report is over 2 MB"}"#, [:]) : nil
+        guard let answer = refused ?? respond.map({ $0(request) }) ?? listed else { return connection.cancel() }
         guard answer.status != 0 else { return lock.withLock { silent.append(connection) } }
         var text = "HTTP/1.1 \(answer.status) X\r\nContent-Length: \(answer.body.utf8.count)\r\nConnection: close\r\n"
         for (key, value) in answer.headers { text += "\(key): \(value)\r\n" }

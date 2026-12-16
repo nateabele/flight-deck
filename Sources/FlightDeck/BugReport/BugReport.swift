@@ -45,6 +45,22 @@ struct BugReportBundle: Equatable, Sendable {
     var files: [BugReportFile]
     var zip: URL
     var sha256: String
+    /// The file that has to go before the rest fits in one request (`BugReportSize`), however much of
+    /// the logs was cut. Such a bundle is made to be looked at, and is never sent.
+    var oversized: String?
+}
+
+/// What one request may hold, and what that leaves for the archive beside `meta` and the lines between the
+/// parts. The archive is cut to fit as it is collected, so nobody presses Send on a report that the server
+/// has to refuse.
+enum BugReportSize {
+    /// The server's limit (`services/bug-report/README.md`).
+    static let request = 2_000_000, meta = 64 * 1024, bundle = request - other
+    /// What a request should have. The server may spend 10 ms on one, and a larger one takes more; it
+    /// goes through only as long as such reports are rare. So the logs are cut to this, and what is never
+    /// cut may take it up to `bundle`.
+    static let target = 750_000 - other
+    private static let other = meta + 1024
 }
 
 struct BugReportReceipt: Equatable, Sendable {
@@ -58,6 +74,9 @@ enum BugReportError: Error, Equatable {
     case offline
     /// The server's own sentence, shown as it is.
     case refused(String)
+    /// An error of the server's, or an answer that is not the contract's: the report may be there or not.
+    /// The same bundle under the same id is safe to send again.
+    case uncertain
     /// The server will never take this id with these files. A report has its id inside its files, so
     /// another id is another bundle, which the person has to see first.
     case idUnusable

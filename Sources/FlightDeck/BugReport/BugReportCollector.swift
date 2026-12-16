@@ -20,7 +20,8 @@ final class BugReportCollector: BugReportCollecting {
     private let places: Places
     private let log: any BugReportLogReading
     private let identity: BugReportRedactor.Identity
-    private let sizeLimit: Int
+    /// What the archive is cut to, and the most it may take when what is never cut needs more.
+    private let target, sizeLimit: Int
     private let now: @Sendable () -> Date
     private let snapshot: (BugReportDraft) -> BugReportSnapshot
 
@@ -34,9 +35,9 @@ final class BugReportCollector: BugReportCollecting {
     private var changes: [String: Change] = [:]
     private enum Change: Sendable { case removed, edited(Data) }
 
-    init(places: Places, log: any BugReportLogReading, identity: BugReportRedactor.Identity, sizeLimit: Int = 20_000_000,
+    init(places: Places, log: any BugReportLogReading, identity: BugReportRedactor.Identity, target: Int = BugReportSize.target, sizeLimit: Int = BugReportSize.bundle,
          now: @escaping @Sendable () -> Date = { Date() }, snapshot: @escaping (BugReportDraft) -> BugReportSnapshot) {
-        self.places = places; self.log = log; self.identity = identity; self.sizeLimit = sizeLimit; self.now = now; self.snapshot = snapshot
+        self.places = places; self.log = log; self.identity = identity; self.target = target; self.sizeLimit = sizeLimit; self.now = now; self.snapshot = snapshot
     }
 
     /// The app's own. `fleet` is asked for at each report, as it is built after the store.
@@ -95,9 +96,9 @@ final class BugReportCollector: BugReportCollecting {
             changes["transcript.jsonl"] = nil
         }
         try Task.checkCancellation()
-        let reports = places.reports, sizeLimit = sizeLimit, changes = changes
+        let reports = places.reports, target = min(target, sizeLimit), sizeLimit = sizeLimit, changes = changes
         let task = Task.detached(priority: .userInitiated) { [contents] in
-            try await Work.assemble(draft, gathered, contents, changes: changes, sizeLimit: sizeLimit, reports: reports)
+            try await Work.assemble(draft, gathered, contents, changes: changes, target: target, sizeLimit: sizeLimit, reports: reports)
         }
         let (bundle, files): (BugReportBundle, [String: Data])
         do {
@@ -140,9 +141,11 @@ final class BugReportCollector: BugReportCollecting {
             let name = items[index].name
             if items[index].isLog {
                 items[index].data = Self.newest(items[index].data, limit)
+                if !items[index].why.hasSuffix(Self.newestOnly) { items[index].why += Self.newestOnly }
                 trimmed.append("\(name): the oldest \((before - items[index].data.count) / 1000) KB were cut.")
             } else if name.hasSuffix(".md") {
                 items[index].data = Data(String(decoding: items[index].data.prefix(limit), as: UTF8.self).utf8)
+                items[index].why += Self.firstOnly
                 trimmed.append("\(name): the last \((before - limit) / 1000) KB were cut.")
             } else {
                 // Half a JSON file is no file.
@@ -151,15 +154,66 @@ final class BugReportCollector: BugReportCollecting {
             }
         }
 
-        /// Takes the total under `budget`, from the logs and the largest first.
-        mutating func fit(_ budget: Int) throws {
-            for index in items.indices.filter({ items[$0].isLog }).sorted(by: { items[$0].data.count > items[$1].data.count }) {
-                let total = items.reduce(0) { $0 + $1.data.count }
-                if total > budget { cut(index, to: max(0, items[index].data.count - (total - budget))) }
-            }
+        /// What is cut first when the report does not fit: the longest and the least telling. The other
+        /// logs come after these, but not the planning request's own: the report is about those.
+        private static let cutFirst = ["transcript.jsonl", "app-log.jsonl", "crashes.json"]
+        /// A log keeps this much of its newest end whatever happens: what went wrong is there.
+        private static let least = 100_000
+
+        /// Cuts from the oldest end until the archive fits in `budget`, and says whether it does. It may
+        /// not: a plan is never cut for this, since half of one would mislead.
+        mutating func fit(_ budget: Int) -> Bool {
             items.removeAll { $0.data.isEmpty }
-            let total = items.reduce(0) { $0 + $1.data.count }
-            if total > budget { throw BugReportError.tooLarge(bytes: total) }
+            // Compressing takes time, and no file grows much by it.
+            guard items.reduce(0, { $0 + $1.data.count + Self.entry($1) }) > budget else { return true }
+            var sizes = items.map(Self.zipped), total = sizes.reduce(0, +)
+            let first = Self.cutFirst.compactMap { name in items.firstIndex { $0.name == name } }
+            let others = items.indices.filter { items[$0].isLog && !first.contains($0) && !items[$0].name.hasPrefix("intake") }.sorted { sizes[$0] > sizes[$1] }
+            for index in first + others {
+                let before = items[index].data.count
+                var reports = 0
+                while total > budget {
+                    if items[index].isLog {
+                        let share = Double(max(0, sizes[index] - (total - budget))) / Double(sizes[index])
+                        let keep = max(Self.least, Int(Double(items[index].data.count) * share * 0.98))
+                        let newest = Self.newest(items[index].data, keep)
+                        guard newest.count < items[index].data.count, !newest.isEmpty else { break }
+                        items[index].data = newest
+                    } else {
+                        guard let fewer = Self.withoutTheOldestReport(items[index].data) else { break }
+                        items[index].data = fewer
+                        reports += 1
+                    }
+                    let size = Self.zipped(items[index])
+                    total += size - sizes[index]
+                    sizes[index] = size
+                }
+                guard items[index].data.count < before else { continue }
+                items[index].why += Self.newestOnly
+                trimmed.append(reports > 0 ? "\(items[index].name): the oldest \(reports) reports were left out."
+                                           : "\(items[index].name): the oldest \((before - items[index].data.count) / 1000) KB were cut.")
+            }
+            return total <= budget
+        }
+
+        /// The file that takes the most of the archive.
+        var largest: String? { items.max { Self.zipped($0) < Self.zipped($1) }?.name }
+
+        /// Said in the list of files, where the person decides.
+        static let newestOnly = " Newest part only.", firstOnly = " First part only."
+
+        /// About what `item` takes in the archive: `ditto` compresses each file by itself, the same way.
+        private static func zipped(_ item: BugReportSources.Item) -> Int {
+            ((try? (item.data as NSData).compressed(using: .zlib).length) ?? item.data.count) + entry(item)
+        }
+        /// What names a file in the archive, twice, with its dates and sizes.
+        private static func entry(_ item: BugReportSources.Item) -> Int { 2 * item.name.utf8.count + 250 }
+
+        /// `crashes.json` has its newest report first.
+        private static func withoutTheOldestReport(_ data: Data) -> Data? {
+            guard var crashes = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let reports = crashes["reports"] as? [Any], reports.count > 1 else { return nil }
+            crashes["reports"] = Array(reports.dropLast())
+            return BugReportRedactor.encode(crashes, pretty: true)
         }
 
         /// Redaction is the last thing done to a file. After it, lines are only removed. The files go
@@ -173,7 +227,10 @@ final class BugReportCollector: BugReportCollecting {
             for index in items.indices {
                 // A file with no result is one nothing looked at, so it does not go.
                 items[index].data = done.files[index]?.data ?? Data()
-                trimmed += [done.files[index]?.note].compactMap { $0 }
+                if let note = done.files[index]?.note {
+                    trimmed.append(note)
+                    if !items[index].data.isEmpty { items[index].why += items[index].isLog ? Self.newestOnly : Self.firstOnly }
+                }
                 cut(index, to: items[index].limit)
             }
             items.removeAll { $0.data.isEmpty }
@@ -248,7 +305,8 @@ final class BugReportCollector: BugReportCollecting {
             let (lines, notes) = await logged
             try Task.checkCancellation()
             contents.trimmed += notes
-            if let (item, note) = BugReportSources.log(lines) {
+            if var (item, note) = BugReportSources.log(lines) {
+                if note != nil { item.why += Contents.newestOnly }
                 contents.items.append(item)
                 contents.trimmed += [note].compactMap { $0 }
             } else { contents.leftOut.append("app-log.jsonl: the system log has no lines from Flight Deck.") }
@@ -275,7 +333,7 @@ final class BugReportCollector: BugReportCollecting {
 
         // MARK: The bundle
 
-        static func assemble(_ draft: BugReportDraft, _ gathered: Gathered, _ contents: Contents, changes: [String: Change], sizeLimit: Int,
+        static func assemble(_ draft: BugReportDraft, _ gathered: Gathered, _ contents: Contents, changes: [String: Change], target: Int, sizeLimit: Int,
                              reports: URL) async throws -> (BugReportBundle, [String: Data]) {
             var contents = contents
             for (name, change) in changes.sorted(by: { $0.key < $1.key }) {
@@ -290,21 +348,37 @@ final class BugReportCollector: BugReportCollecting {
                     contents.trimmed.append("\(name): the person edited it.")
                 }
             }
-            try contents.fit(sizeLimit - min(200_000, sizeLimit / 4)) // kept for report.json
             let title = gathered.redactor.text(draft.title), description = gathered.redactor.text(draft.description)
-            if case .removed? = changes["report.json"] {} else {
-                let cut = gathered.redactor.file(BugReportRedactor.encode(report(draft, contents, at: gathered.at), pretty: true), named: "report.json")
-                var object = (try? JSONSerialization.jsonObject(with: cut)) as? [String: Any] ?? [:]
-                // After the redaction: the words are the very ones shown, and the id, made here for
-                // this bundle, is the one the server has it under.
-                object["draft"] = (object["draft"] as? [String: Any] ?? [:]).merging(["id": draft.id.uuidString.lowercased(), "title": title, "description": description]) { $1 }
-                let report = BugReportRedactor.encode(object, pretty: true)
-                contents.items.insert(Item(name: "report.json", why: "Your words, the versions of Flight Deck and macOS, this Mac's model, processors and memory, and a list of what this report holds and what was left out.", data: report), at: 0)
+            let hasReport = if case .removed? = changes["report.json"] { false } else { true }
+            let whole = contents
+            var budget = target - min(20_000, target / 4) // kept for report.json
+            for attempt in 0... {
+                contents = whole
+                let fits = contents.fit(budget), largest = contents.largest
+                if hasReport { contents.items.insert(reportItem(draft, contents, gathered, title: title, description: description), at: 0) }
+                guard !contents.items.isEmpty else { throw BugReportCollector.nothingLeft }
+                var bundle = try await write(contents.items, in: reports)
+                let size = BugReportSources.size(bundle.zip) ?? 0
+                // The sizes above are near and not exact, so the archive itself has the last word.
+                if size > target, fits, attempt < 3 {
+                    BugReportFolder.remove(bundle)
+                    budget -= size - target + 2_000
+                    continue
+                }
+                if size > sizeLimit { bundle.oversized = largest }
+                bundle.title = title; bundle.description = description
+                return (bundle, Dictionary(uniqueKeysWithValues: contents.items.map { ($0.name, $0.data) }))
             }
-            guard !contents.items.isEmpty else { throw BugReportCollector.nothingLeft }
-            var bundle = try await write(contents.items, in: reports)
-            bundle.title = title; bundle.description = description
-            return (bundle, Dictionary(uniqueKeysWithValues: contents.items.map { ($0.name, $0.data) }))
+            throw BugReportCollector.nothingLeft
+        }
+
+        private static func reportItem(_ draft: BugReportDraft, _ contents: Contents, _ gathered: Gathered, title: String, description: String) -> Item {
+            let cut = gathered.redactor.file(BugReportRedactor.encode(report(draft, contents, at: gathered.at), pretty: true), named: "report.json")
+            var object = (try? JSONSerialization.jsonObject(with: cut)) as? [String: Any] ?? [:]
+            // After the redaction: the words are the very ones shown, and the id, made here for
+            // this bundle, is the one the server has it under.
+            object["draft"] = (object["draft"] as? [String: Any] ?? [:]).merging(["id": draft.id.uuidString.lowercased(), "title": title, "description": description]) { $1 }
+            return Item(name: "report.json", why: "Your words, the versions of Flight Deck and macOS, this Mac's model, processors and memory, and a list of what this report holds and what was left out.", data: BugReportRedactor.encode(object, pretty: true))
         }
 
         private static func report(_ draft: BugReportDraft, _ contents: Contents, at: Date) -> [String: Any] {

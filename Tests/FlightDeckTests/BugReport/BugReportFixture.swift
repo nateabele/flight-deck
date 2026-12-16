@@ -163,6 +163,28 @@ struct BugReportFixture {
         }
     }
 
+    /// Words nobody can compress much, and no rule takes for a key or a name.
+    static func noise(_ bytes: Int, seed: UInt64) -> String {
+        var state = seed, out = ""
+        out.reserveCapacity(bytes + 16)
+        while out.utf8.count < bytes {
+            for _ in 0..<6 {
+                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                out.unicodeScalars.append(Unicode.Scalar(UInt8(97 + (state >> 33) % 26)))
+            }
+            out += out.utf8.count % 91 < 7 ? "\n" : " "
+        }
+        return out
+    }
+
+    /// A conversation of `count` records, each with its number in it.
+    func talk(_ count: Int, bytes: Int = 2_000) throws {
+        try lines("transcript.jsonl", (0..<count).map { ["type": "user", "message": ["content": "record \($0) " + Self.noise(bytes, seed: UInt64($0 + 1))]] })
+    }
+    func plan(bytes: Int) throws {
+        try raw("state/intakes/\(Self.intake.uuidString)/work/plan.md", "# Plan\n" + Self.noise(bytes, seed: 99))
+    }
+
     struct Log: BugReportLogReading {
         var count = 3
         var reads = Counter()
@@ -185,14 +207,14 @@ struct BugReportFixture {
         }
     }
 
-    @MainActor func collector(log: any BugReportLogReading = Log(), sizeLimit: Int = 20_000_000, transcript: URL? = nil) -> BugReportCollector {
+    @MainActor func collector(log: any BugReportLogReading = Log(), target: Int? = nil, sizeLimit: Int? = nil, transcript: URL? = nil) -> BugReportCollector {
         var identity = BugReportRedactorTests.identity
         identity.hosts = [:]; identity.projects = [] // the collector finds these itself
         let live = try! JSONSerialization.data(withJSONObject: ["tabs": [["id": Self.tab.uuidString, "project": Self.other, "account": Self.accountID.uuidString]],
                                                                              "accounts": [["id": Self.accountID.uuidString, "agent": "claude"]]])
         let transcript = transcript ?? self.transcript
         return BugReportCollector(
-            places: .init(state: state, reports: reports, crashes: [crashes]), log: log, identity: identity, sizeLimit: sizeLimit,
+            places: .init(state: state, reports: reports, crashes: [crashes]), log: log, identity: identity, target: target ?? BugReportSize.target, sizeLimit: sizeLimit ?? BugReportSize.bundle,
             now: { Self.now }, snapshot: { draft in
                 BugReportSnapshot(live: live, projects: [Self.other, Self.subject], subjectProject: Self.subject,
                                   transcript: draft.session == nil ? nil : transcript, hostNames: ["bigbox"],

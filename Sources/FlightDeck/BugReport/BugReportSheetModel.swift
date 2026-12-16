@@ -291,7 +291,7 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
                 self.files = bundle.files
                 self.outgoing = (BugReportWords.pieces(written: asked.title, sent: bundle.title),
                                  BugReportWords.pieces(written: asked.description, sent: bundle.description))
-                self.phase = .ready
+                self.phase = bundle.oversized.map { .failed(Self.tooBig($0)) } ?? .ready
             } catch {
                 guard self.isCurrent(mine) else { return }
                 self.files = []
@@ -330,6 +330,8 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
             note = "You changed the files, so this list is new. Look at it, then press Send."
             return collect(after: .zero)
         }
+        // "Try again" with the file still there. It is listed so that it can be found, and not to be sent.
+        guard report.bundle.oversized == nil else { return collect(after: .zero) }
         phase = .sending
         note = nil
         sending = Task {
@@ -346,6 +348,8 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
                 if !isCurrent, !isPutAway { collect(after: .zero) }
             } catch {
                 phase = .failed(Self.sentence(error, includesTranscript: report.draft.includesTranscript))
+                // Kept for after an edit, which makes another report of it.
+                if error as? BugReportError == .uncertain { arrival = "The report may already have arrived. Sent again unchanged, it still counts as one report." }
                 // Its files can never be sent under its id, so Try again makes others to look at.
                 if error as? BugReportError == .idUnusable { discardBundle() }
             }
@@ -354,6 +358,10 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
     }
 
     private static func isCancellation(_ error: any Error) -> Bool { error is CancellationError || (error as? URLError)?.code == .cancelled }
+
+    static func tooBig(_ file: String) -> String {
+        "This report is too big to send, even with its logs cut short. Press Show files, move \(file) to the Trash, then press Try again."
+    }
 
     static func sentence(_ error: any Error, includesTranscript: Bool) -> String {
         switch error as? BugReportError {
@@ -367,6 +375,8 @@ final class BugReportSheetModel: ObservableObject, Identifiable {
             return "Flight Deck could not reach the report server. Check your internet connection."
         case .refused(let sentence):
             return sentence
+        case .uncertain:
+            return "The report server did not confirm the report. It may have arrived all the same, and trying again cannot send it twice."
         case .idUnusable:
             return "The report server could not take this report. Try again makes a new one for you to look at and send."
         case nil:

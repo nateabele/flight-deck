@@ -134,15 +134,74 @@ final class BugReportCollectorTests: XCTestCase {
         XCTAssertTrue((report["leftOut"] as? [String])?.contains { $0.contains("planning request") } == true)
     }
 
-    func testTheLogIsTrimmedOldestFirstAndTheReportSaysSo() async throws {
-        let log = BugReportFixture.Log(count: 2000)
-        let bundle = try await fixture.collector(log: log, sizeLimit: 400_000).collect(BugReportFixture.draft())
-        XCTAssertLessThanOrEqual(bundle.files.reduce(0) { $0 + $1.bytes }, 400_000)
-        let files = try unzipped(bundle)
-        XCTAssertTrue(files["app-log.jsonl"]?.contains("bound to port 1999") == true)
-        XCTAssertFalse(files["app-log.jsonl"]?.contains("bound to port 0 ") == true)
-        let trimmed = try XCTUnwrap(try object(files["report.json"])["trimmed"] as? [String])
-        XCTAssertTrue(trimmed.contains { $0.contains("app-log.jsonl") }, "\(trimmed)")
+    private func size(_ url: URL) -> Int { (try? Data(contentsOf: url).count) ?? 0 }
+
+    /// The conversation first, then the app's log, then the crash reports, each from its oldest end and
+    /// never to nothing. What is measured is the archive, since that is what travels.
+    func testTheOldestOfTheLeastUsefulIsCutUntilTheReportFits() async throws {
+        try fixture.talk(250)
+        let log = BugReportFixture.Log(count: 3_000)
+        var cut: [Set<String>] = []
+        for limit in [20_000_000, 250_000, 85_000, 40_000] {
+            let collector = fixture.collector(log: log, target: limit)
+            let bundle = try await collector.collect(BugReportFixture.draft(transcript: true))
+            XCTAssertNil(bundle.oversized, "over the target is not too big")
+            if limit > 80_000 { XCTAssertLessThanOrEqual(size(bundle.zip), limit) }
+            let files = try unzipped(bundle), report = try object(files["report.json"])
+            let trimmed = report["trimmed"] as? [String] ?? []
+            // For its size, that is: in a Debug build the time for redaction can run out on an old line as well.
+            cut.append(Set(trimmed.filter { $0.hasSuffix("KB were cut.") || $0.hasSuffix("reports were left out.") }.compactMap { $0.components(separatedBy: ":").first }))
+            for file in bundle.files {
+                XCTAssertEqual(files[file.name]?.utf8.count, file.bytes, "\(file.name): the size shown is the size sent")
+                XCTAssertEqual(file.why.contains("Newest part only"), trimmed.contains { $0.hasPrefix(file.name + ":") && $0.contains("oldest") }, "\(file.name) at \(limit)")
+                // The same words in the list inside the archive, with none of them masked.
+                XCTAssertEqual((report["files"] as? [[String: Any]])?.first { $0["name"] as? String == file.name }?["why"] as? String, file.name == "report.json" ? nil : file.why)
+            }
+            XCTAssertTrue(files["transcript.jsonl"]?.contains("record 249 ") == true, "the newest stays, at \(limit)")
+            XCTAssertTrue(files["app-log.jsonl"]?.contains("bound to port 2999") == true, "at \(limit)")
+            XCTAssertTrue(files["crashes.json"]?.contains("reports") == true, "at \(limit)")
+            XCTAssertEqual(files["transcript.jsonl"]?.contains("record 0 "), !isIn("transcript.jsonl", cut), "at \(limit)")
+            collector.discard(bundle)
+        }
+        XCTAssertEqual(cut[0], [])
+        XCTAssertEqual(cut[1], ["transcript.jsonl"])
+        XCTAssertTrue(cut[2].isSuperset(of: ["transcript.jsonl", "app-log.jsonl"]), "\(cut)")
+        XCTAssertTrue(cut[3].isSuperset(of: ["transcript.jsonl", "app-log.jsonl", "crashes.json"]), "\(cut)")
+    }
+    private func isIn(_ name: String, _ cut: [Set<String>]) -> Bool { cut.last?.contains(name) == true }
+
+    /// A plan is not a log: half of it would mislead. So the person hears which file it is, can look at
+    /// it, and takes it out in the Finder as any other.
+    /// Between the two limits: the logs give way down to their newest part, and the plan goes whole.
+    func testAPlanMayTakeMoreThanTheTargetAndLessThanTheLimit() async throws {
+        try fixture.plan(bytes: 900_000)
+        try fixture.talk(250)
+        let bundle = try await fixture.collector(target: 300_000).collect(BugReportFixture.draft(transcript: true))
+        XCTAssertNil(bundle.oversized)
+        XCTAssertGreaterThan(size(bundle.zip), 300_000)
+        XCTAssertLessThanOrEqual(size(bundle.zip), BugReportSize.bundle)
+        XCTAssertGreaterThan(size(bundle.directory.appendingPathComponent("intake-plan.md")), 800_000)
+        let talk = bundle.directory.appendingPathComponent("transcript.jsonl")
+        XCTAssertTrue((50_000...100_000).contains(size(talk)), "\(size(talk)): its newest part")
+        // The planning request's own files are what the report is about, and are left alone.
+        for name in ["intake.json", "intake-rounds.json", "intake-estimates.jsonl"] {
+            XCTAssertFalse(bundle.files.first { $0.name == name }?.why.contains("part only") ?? true, name)
+        }
+    }
+
+    func testWhatCannotBeCutIsNamedAndTheRestFitsWithoutIt() async throws {
+        try fixture.plan(bytes: 900_000)
+        let collector = fixture.collector(target: 200_000, sizeLimit: 300_000), draft = BugReportFixture.draft()
+        let big = try await collector.collect(draft)
+        XCTAssertEqual(big.oversized, "intake-plan.md")
+        let plan = big.directory.appendingPathComponent("intake-plan.md")
+        XCTAssertGreaterThan(size(plan), 800_000, "whole, to be looked at")
+        try FileManager.default.removeItem(at: plan)
+        XCTAssertTrue(collector.wasChanged(big))
+        let small = try await collector.collect(draft)
+        XCTAssertNil(small.oversized)
+        XCTAssertFalse(small.files.contains { $0.name == "intake-plan.md" })
+        XCTAssertLessThanOrEqual(size(small.zip), 300_000)
     }
 
     func testWhatItReadsIsUntouchedAndWhatItWritesIsPrivateAndGoesOnDiscard() async throws {
