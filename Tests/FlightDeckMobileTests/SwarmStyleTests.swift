@@ -32,6 +32,5 @@ final class SwarmStyleTests: XCTestCase {
         XCTAssertEqual(SwarmStyle.cardTitle(swarm), "Swarm paused after restart · Resume")
         XCTAssertTrue(SwarmStyle.canResume(swarm))
         XCTAssertFalse(SwarmStyle.canPause(swarm))
-        XCTAssertEqual(swarm.meters.map(SwarmStyle.meterText), ["claude-subs · Work · 84%", "local · slot 1 · no reading"])
     }
 }

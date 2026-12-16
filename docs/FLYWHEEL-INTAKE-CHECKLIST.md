@@ -164,13 +164,9 @@ answers*/*review* without resolving it) so at least one intake is in a state
 `IntakeState.needsAttention` covers (`needsAnswers`, `awaitingChoice`, `review`,
 `partiallyReleased`, `failed`, `interrupted`).
 
-- **Collapse** that project's header. Confirm the trailing icon is the orange
-  `questionmark.circle.fill` and its tooltip (hover) reads "Waiting for you — N intake(s)
-  need you" — the same icon a session's own permission-prompt wait uses, folded in by
-  `SessionStore.collapsedStatus`.
-- **Expand** it. Confirm the same orange icon still shows in the header (drawn directly by
-  `ProjectHeaderRow` this time, since there is no per-project status row to fold it into once
-  every session row is visible on its own), with tooltip "N intake(s) need you".
+- **Collapse** that project's header. Confirm the orange needs-you badge counts the intake (a
+  clipboard, or a question mark when a tab waits too) and that hovering it names the plan.
+- **Expand** it. Confirm the orange clipboard still shows in the header, with the same words on hover.
 - Resolve the intake (release it, or Discard it — every state but *releasing* has a Discard
   button in the detail pane). Confirm the icon disappears from the header in both collapse
   states once no intake in that project needs attention, **without** clicking anything else in

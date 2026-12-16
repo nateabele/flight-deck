@@ -311,7 +311,8 @@ phone wire, wave re-estimates). Left:
   and the phone should take the coordinator's live read while it has one.
 - **The swarm wire's ETA fields are unused on the phone.** `WireSwarm` carries `etaMinutes`,
   `etaAt`, `currentWave`, `waveCount`, `reestimatedAfterWave` and `reestimating`, but the phone's
-  swarm card does not show them yet (the released review's card does). Show them on the swarm card.
+  swarm card does not show them (the released review's card and the intake's row do). The card is now
+  only for a swarm with no intake row.
 - **The launch sheet has no ETA after a relaunch.** With no swarm running there is no coordinator
   snapshot, and `phoneLastLive` is empty after a relaunch, so `launchETA` knows no live set for an
   intake a swarm already ran and shows none. The sheet should read the live graph once itself.

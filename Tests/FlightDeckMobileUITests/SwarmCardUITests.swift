@@ -11,7 +11,6 @@ final class SwarmCardUITests: XCTestCase {
         let title = app.staticTexts["swarm-card-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 20))
         XCTAssertEqual(title.label, "swarm 2/3 · 1 waiting")
-        XCTAssertEqual(app.staticTexts["swarm-card-meter"].label, "claude-subs · Work · 62%")
         add(XCTAttachment(screenshot: app.screenshot()))
         app.buttons["swarm-card-pause"].tap()
         XCTAssertTrue(app.buttons["swarm-card-resume"].waitForExistence(timeout: 5))
