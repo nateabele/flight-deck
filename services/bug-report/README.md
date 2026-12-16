@@ -17,8 +17,9 @@ a 400.
   of at most 32 letters, digits and `. + _ -`. `macOS` is `26.1` or `Version 26.1 (Build 25B78)`.
 - `bundle`: the zip, `application/zip`.
 
-Responses are JSON. **An answer without this JSON means that nothing was stored, whatever its status**: when
-the Worker cannot run, the website or Cloudflare may answer instead, and the website says 200 to everything.
+Responses are JSON. **An answer without this JSON means that the report is not known to be stored, whatever its
+status**: keep it and try again with the same id. When the Worker cannot run, the website or Cloudflare may answer
+instead, and the website says 200 to everything.
 
 | Status | Body | Meaning |
 |---|---|---|
@@ -28,7 +29,7 @@ the Worker cannot run, the website or Cloudflare may answer instead, and the web
 | 409 | `{"error":"…"}` | this id is stored with another sha256, or cannot be used: send a new id |
 | 413 | `{"error":"…"}` | the request is over 2 MB, or `meta` over 64 KB |
 | 429 | `{"error":"…"}`, `Retry-After` | too many reports |
-| 5xx | `{"error":"…"}` | try again later; nothing was stored |
+| 5xx | `{"error":"…"}` | not known to be stored: try again later **with the same id**, which is safe either way |
 
 Stored as `reports/<yyyy>/<mm>/<id>/meta.json` and `bundle.zip`, deleted after 90 days. A failed
 email never fails the request.
@@ -39,7 +40,7 @@ email never fails the request.
 Where the contract leaves room, the Worker takes the reading that refuses fewer reports.
 
 - 2 MB is 2 MiB (2,097,152 bytes) for the whole body: the zip, `meta` and the multipart framing. 64 KB is
-  65,536 bytes. Send a `Content-Length`: without one the Worker uses several times the CPU to read the body.
+  65,536 bytes. This is the hard cap; the app trims its reports to 750 KB. Send a `Content-Length`: without one the Worker uses several times the CPU to read the body.
 - "Characters" are what a person counts (Swift's `count`), not bytes or UTF-16 units.
 - `contact` may be left out; that means `null`. Fields the contract does not name are dropped.
 - A file name in `files` is at most 512 characters.
@@ -47,7 +48,9 @@ Where the contract leaves room, the Worker takes the reading that refuses fewer 
   letters.
 - `expires` is a date with no time, such as `2027-03-15`. R2 deletes within about a day of it.
 - `meta` over 64 KB is a 413. A zip with no files is "not a zip".
-- 503 with `Retry-After` also means that the same report is being stored by another request right now.
+- 503 with `Retry-After` also means that the same report is being stored by another request right now, or that
+  16 others are. A 5xx normally leaves nothing behind. The exception is a process killed at the last moment, and
+  a retry then gets 200.
 - A request with an `Origin` header is refused with 400. The app sends none and browsers always do, so
   a web page cannot send reports through its visitors.
 - The Worker reads what is left of a refused upload, up to 2 MB, before it answers. Otherwise the
@@ -75,7 +78,10 @@ tell any agent that reads it not to follow instructions it finds there. The scri
 it in the folder as `UNTRUSTED.txt`.
 
 `--unsent` instead of a reference lists the reports whose email failed, or was not set up yet, so that none
-goes unread. It reads `email-failed.json`, which the Worker rewrites at each failure. wrangler cannot list the
+goes unread. A report is marked as not emailed in the same step that claims it, and the mark goes when Cloudflare
+accepts the email. If the process is killed in between, an alarm finds the mark about five minutes later and puts
+the report on the list, or clears it away if it was not stored whole. A report killed just as its email was
+accepted can be listed although the email arrived. The list is `email-failed.json`, rewritten each time it grows. wrangler cannot list the
 bucket, so the emails and this list are the only ways to learn of a report without the dashboard.
 
 ## Limits, and what they do not stop
@@ -135,7 +141,7 @@ The other limits are out of reach, because at most 1,000 attempts a day get as f
 
 | What | Most this service can use | Free allowance | Past it |
 |---|---|---|---|
-| Ledger requests | 5 for each attempt = 5,000 a day, and one or two for each isolate | 100,000 a day | the ledger fails, so reports get 503, until midnight UTC |
+| Ledger requests | 2 for each attempt = 2,000 a day, an alarm for each of 200 reports, and one or two for each isolate | 100,000 a day | the ledger fails, so reports get 503, until midnight UTC |
 | Ledger time | awake all day: 0.128 GB × 86,400 s = 11,059 GB-s | 13,000 GB-s a day | the same |
 | Ledger rows read | 2 × 200 for each attempt = 0.4 million a day | 5 million a day | the same |
 | Ledger rows written | under 10,000 a day | 100,000 a day | the same |
@@ -155,7 +161,8 @@ so whatever else uses them comes off first. `MAX_BYTES_PER_DAY` at 100 MB would 
 - The log records the reference, kind, area, size, and the reason for a refusal. It never has report
   text, contact details or IP addresses. Cloudflare's own invocation logs are off, because they
   include the sender's address. `wrangler tail` shows it live to whoever runs it, and stores nothing.
-- The ledger (a Durable Object) keeps each report's id, sha256, size and dates for 90 days. For the
+- The ledger (a Durable Object) passes the report on to R2 and the email, and keeps only its id, sha256, size,
+  reference and dates, for 90 days. For the
   daily limit it keeps a hash of the IP address, made with a secret that changes every day. Both
   the secret and the hash are deleted just after midnight UTC, though Cloudflare keeps a 30-day
   recovery history of that database.
@@ -171,25 +178,43 @@ so whatever else uses them comes off first. `MAX_BYTES_PER_DAY` at 100 MB would 
   `intake-rounds.json`, `intake-runs.json`). A name that is also an ordinary word kept there (June, Max),
   or that looks like one of the names Flight Deck gives agents (SilverLake), can remain in those too.
 
-## CPU and memory
+## Who does what, and why
 
-The Workers Free plan allows 10 ms of CPU for a request, and less margin than that if requests often exceed it.
-Measured on an M-series Mac in local workerd, for what the Worker itself does:
+The Worker refuses, reads the body, checks `meta`, and asks the ledger whether there is room. Only then does it hand
+over the bundle, and **the ledger does the rest**: the hash, the claim, R2 and the email.
 
-| Zip | 0.4 MB | 1 MB | 2 MB |
+That is because of CPU. On Workers Free a request may use 10 ms; a Durable Object may use 30 s:
+
+- [Workers limits, "CPU time"](https://developers.cloudflare.com/workers/platform/limits/#cpu-time): "CPU time per HTTP
+  request | 10 ms" on Free. Overruns are tolerated now and then: "Each isolate has some built-in flexibility to allow
+  for cases where your Worker infrequently runs over the configured limit. If your Worker starts hitting the limit
+  consistently, its execution will be terminated". There is no number for "infrequently". The same page advises to
+  "move expensive computation to Durable Objects".
+- [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/): "CPU per request | 30
+  seconds (default)". Other rows of that table give Free and Paid different values; this one does not.
+
+Cloudflare measured this on the live service on 2026-12-15, with `npm run live-test`:
+
+| Zip | First report | Its retry | `ledger.keep` |
 |---|---|---|---|
-| A stored report | 0.4 ms | 0.9 ms | 1.6 ms |
-| of which hashing | 0.2 | 0.5 | 0.9 |
-| reading the body | 0.1 | 0.2 | 0.4 |
-| finding the parts | 0.1 | 0.2 | 0.3 |
+| 0.4 MB, like a real one | 7 ms | 2 ms | 6 ms |
+| 1.9 MB, near the hard cap | **17 ms** | 5 ms | 14 ms |
 
-Validating `meta`, deriving the reference and writing the email take under 0.1 ms together. Waiting for R2, the
-ledger and the email is not CPU. A refused small request takes about 0.05 ms. Handing the zip to R2 is not in
-these figures, and Cloudflare's machines are not this Mac, so `npm run live-test -- --large` reports what
-Cloudflare itself measured.
+The first column is the one to watch. Reports are rare, so nearly every real one is the first of its process. It grows
+by about 7 ms for each MB, so **the app trims its reports to 750 KB**, which should take about 9 ms. 2 MB stays the
+hard cap: a report between the two still goes through as long as it is rare.
 
-Two choices matter: the body is read by one native call (a loop over its chunks took 4.5 ms for 2 MB), and its
-parts are views of it, not copies. A request holds its 2 MB and little else, of the 128 MB an isolate has.
+What this asks of the ledger:
+
+- **Its single thread**: a slow sender never holds it, because it gets only complete bundles. While one report waits
+  for R2 or the email, others go on.
+- **Memory**: at most 16 reports at once, 32 MB of its 128 MB. More get a 503 and can try again.
+- **Its free duration**: a report keeps it awake for a few seconds. Awake all day it would use 11,059 of the 13,000
+  GB-s, however many reports share that time.
+- **Floods**: a request whose `meta` is not valid never reaches it, and a refused one costs one small call.
+
+The body is read by one native call, not a loop over its chunks, which took 4.5 ms for 2 MB in place of 0.4. Its
+parts are views of it, not copies.
 
 ## Working on it
 

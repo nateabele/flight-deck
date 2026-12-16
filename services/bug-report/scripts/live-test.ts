@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Sends one made-up report to the deployed Worker and follows it all the way: stored, retried,
 // emailed, fetched, then deleted. `--local` rehearses the same steps on `wrangler dev`, where
-// wrangler writes the email to a file instead of sending it. `--large` sends 1.9 MB, which is what shows
-// whether the account's plan allows enough CPU to hash a full-size report.
+// wrangler writes the email to a file instead of sending it. The report is 400 KB, like a real one, and
+// must stay within the Free plan's CPU time. `--large` sends 1.9 MB, near the hard cap, and only warns:
+// the app keeps its reports under 750 KB, and Cloudflare tolerates rare overruns.
 
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -13,6 +14,7 @@ import { parseArgs } from "node:util";
 import { BUCKET, REFERENCE, pointerKey } from "../src/keys.ts";
 import { metaFor, multipart, zip } from "../test/samples.ts";
 import { fetchReport } from "./fetch-report.ts";
+import { runsIn } from "./tail.ts";
 import { startWrangler, wrangler } from "./wrangler.ts";
 
 const { values } = parseArgs({ options: { local: { type: "boolean", default: false }, large: { type: "boolean", default: false } } });
@@ -43,7 +45,7 @@ async function until(what: string, condition: () => boolean | Promise<boolean>):
 
 const contents = [
   { name: "synthetic.txt", data: Buffer.from("Made up by scripts/live-test.ts. Not a real report.\n") },
-  ...(values.large ? [{ name: "synthetic-noise.bin", data: randomBytes(1_900_000) }] : []),
+  { name: "synthetic-noise.bin", data: randomBytes(values.large ? 1_900_000 : 400_000) },
 ];
 const bundle = zip(contents);
 const meta = metaFor(bundle, {
@@ -102,9 +104,17 @@ try {
   check(outcome[1] === "email-accepted", `Cloudflare accepted the email (${outcome[0].replace(/\s+/g, " ")})`);
   if (!values.local) {
     // Only Cloudflare can say this: local workerd has no CPU limit and does not report its use.
-    const cpu = [...logged.matchAll(/"cpuTime":\s*([\d.]+)/g)].map((match) => Number(match[1]));
-    if (cpu.length === 0) console.log("  --  the logs did not say how much CPU the requests took; see the Worker's Metrics");
-    else check(Math.max(...cpu) <= 10, `no request took more than the Free plan's 10 ms of CPU (the most was ${Math.max(...cpu)})`);
+    await pause(3000); // The last events arrive a moment after the email.
+    console.log("\n  CPU ms  wall ms  in the order they ran");
+    const runs = runsIn(logged);
+    for (const { what, outcome, cpuMs, wallMs } of runs)
+      console.log(`  ${String(cpuMs).padStart(6)}  ${String(wallMs).padStart(7)}  ${what}${outcome === "ok" ? "" : ` (${outcome})`}`);
+    console.log("");
+    const handled = runs.filter(({ what }) => !what.startsWith("ledger.")).map(({ cpuMs }) => cpuMs);
+    check(handled.length > 0, "Cloudflare said how much CPU each request took");
+    const most = Math.max(...handled);
+    if (values.large && most > 10) console.log(`  --  warning: a request took ${most} ms of CPU; the Free plan allows 10, and more now and then`);
+    else check(most <= 10, `no request took more than the Free plan's 10 ms of CPU (the most was ${most})`);
   }
 } catch (error) {
   console.error((error as Error).message);

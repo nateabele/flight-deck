@@ -36,8 +36,8 @@
     "MAX_ATTEMPTS_PER_NETWORK_PER_DAY": 100
   },
 
-  // No "limits": the Workers Free plan refuses a deploy that sets cpu_ms (100328), and stops a request
-  // at 10 ms by itself.
+  // No "limits": the Workers Free plan refuses a deploy that sets cpu_ms (100328). It allows a request
+  // 10 ms, which is why the ledger does the work: src/ledger.ts.
 
   // Invocation logs record request headers, and cf-connecting-ip is one of them.
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }

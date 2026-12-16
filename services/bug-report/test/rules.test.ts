@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
 import { bucketTrouble, dnsTrouble } from "../scripts/expected.ts";
+import { runsIn } from "../scripts/tail.ts";
 import * as zips from "../scripts/unzip.ts";
 import { BUCKET, REFERENCE, RETENTION_DAYS, folderFor, referenceFor } from "../src/keys.ts";
 import { LedgerBook } from "../src/ledger-book.ts";
@@ -23,8 +24,7 @@ const DAY = 24 * 60 * MINUTE;
 const NOON = Date.parse("2026-12-15T12:00:00Z");
 const LIMITS = { reports: 2, bytes: 1000, perNetwork: 2, attempts: 5, attemptsPerNetwork: 3 };
 
-function book(): { book: LedgerBook; db: DatabaseSync } {
-  const db = new DatabaseSync(":memory:");
+function book(db = new DatabaseSync(":memory:")): { book: LedgerBook; db: DatabaseSync } {
   const exec = (query: string, ...bindings: (string | number | null)[]) => {
     const rows = db.prepare(query).all(...bindings);
     return { toArray: () => rows };
@@ -36,29 +36,29 @@ const claim = (id: string, bytes = 10, sha256 = "a") => ({ id, sha256, bytes });
 describe("the ledger", () => {
   test("a new day has its own limits", () => {
     const { book: ledger } = book();
-    ledger.claim(claim("1"), "n", LIMITS, NOON, NOON);
-    ledger.claim(claim("2"), "n", LIMITS, NOON, NOON);
-    assert.equal(ledger.claim(claim("3"), "m", LIMITS, NOON, NOON).kind, "full");
-    assert.equal(ledger.claim(claim("3"), "m", LIMITS, NOON + DAY, NOON + DAY).kind, "new");
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON, NOON);
+    ledger.claim(claim("2"), "FD-X", "n", LIMITS, NOON, NOON);
+    assert.equal(ledger.claim(claim("3"), "FD-X", "m", LIMITS, NOON, NOON).kind, "full");
+    assert.equal(ledger.claim(claim("3"), "FD-X", "m", LIMITS, NOON + DAY, NOON + DAY).kind, "new");
   });
 
   test("the byte limit counts the report that asks", () => {
     const { book: ledger } = book();
-    assert.equal(ledger.claim(claim("1", 1001), "n", LIMITS, NOON, NOON).kind, "full");
-    assert.equal(ledger.claim(claim("1", 1000), "n", LIMITS, NOON, NOON).kind, "new");
+    assert.equal(ledger.claim(claim("1", 1001), "FD-X", "n", LIMITS, NOON, NOON).kind, "full");
+    assert.equal(ledger.claim(claim("1", 1000), "FD-X", "n", LIMITS, NOON, NOON).kind, "new");
     assert.equal(ledger.begin(claim("2", 1), "n", LIMITS, NOON).kind, "full");
   });
 
   test("a claim holds while it is being stored, however slow the upload was, then lapses", () => {
     const { book: ledger } = book();
-    ledger.claim(claim("1"), "n", LIMITS, NOON - 30 * MINUTE, NOON);
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON - 30 * MINUTE, NOON);
     assert.equal(ledger.begin(claim("1"), "n", LIMITS, NOON + MINUTE).kind, "storing");
-    assert.equal(ledger.claim(claim("1"), "n", LIMITS, NOON, NOON + 6 * MINUTE).kind, "new");
+    assert.equal(ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON, NOON + 6 * MINUTE).kind, "new");
   });
 
   test("a stored report answers with the date its upload began, and a released one is forgotten", () => {
     const { book: ledger } = book();
-    ledger.claim(claim("1"), "n", LIMITS, NOON - 30 * MINUTE, NOON);
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON - 30 * MINUTE, NOON);
     ledger.confirm("1");
     assert.deepEqual(ledger.begin(claim("1"), "n", LIMITS, NOON + 40 * DAY), { kind: "stored", receivedAt: NOON - 30 * MINUTE });
     assert.equal(ledger.begin(claim("1", 10, "b"), "n", LIMITS, NOON).kind, "conflict");
@@ -82,21 +82,51 @@ describe("the ledger", () => {
     assert.equal(db.prepare("SELECT * FROM networks").all().length, 1, "yesterday's are gone");
   });
 
-  test("lists the reports whose email failed, latest first", () => {
+  test("a report is marked as not emailed from the moment it is claimed until it is", () => {
     const { book: ledger } = book();
-    for (const [at, id] of ["1", "2", "3"].entries()) ledger.claim(claim(id), id, { ...LIMITS, reports: 9 }, NOON + at, NOON + at);
-    ledger.emailFailed("1", "FD-1");
-    assert.deepEqual(ledger.emailFailed("3", "FD-3"), [
-      { reference: "FD-3", receivedAt: NOON + 2 },
-      { reference: "FD-1", receivedAt: NOON },
-    ]);
+    const limits = { ...LIMITS, reports: 9 };
+    for (const [at, id] of ["1", "2", "3"].entries()) ledger.claim(claim(id), `FD-${id}`, id, limits, NOON + at, NOON + at);
+    assert.deepEqual(ledger.lapsed(NOON + MINUTE), [], "they may still be on their way");
+    ledger.emailed("2");
+    const late = NOON + 6 * MINUTE;
+    assert.deepEqual(ledger.lapsed(late).map(({ id }) => id), ["1", "3"]);
+    assert.deepEqual(ledger.unsentWith("3"), [{ reference: "FD-3", receivedAt: NOON + 2 }]);
+    ledger.listed("3");
+    assert.deepEqual(ledger.unsentWith("1"), [{ reference: "FD-3", receivedAt: NOON + 2 }, { reference: "FD-1", receivedAt: NOON }]);
+    ledger.listed("1");
+    assert.deepEqual(ledger.lapsed(late), [], "listed once is enough");
+    ledger.release("1");
+    assert.deepEqual(ledger.unsentWith("x"), [{ reference: "FD-3", receivedAt: NOON + 2 }]);
+  });
+
+  test("wakes up in time for a report that may be stuck, and otherwise just after midnight", () => {
+    const { book: ledger } = book();
+    const midnight = Date.parse("2026-12-16T00:01:00Z");
+    assert.equal(ledger.nextAlarm(NOON), midnight);
+    ledger.claim(claim("1"), "FD-1", "n", LIMITS, NOON, NOON);
+    assert.equal(ledger.nextAlarm(NOON), NOON + 5 * MINUTE);
+    assert.equal(ledger.nextAlarm(NOON + 9 * MINUTE), NOON + 10 * MINUTE, "never in the past, or it would spin");
+    ledger.emailed("1");
+    assert.equal(ledger.nextAlarm(NOON), midnight);
+  });
+
+  test("opens the ledger that version 64be0cf6 left behind", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE reports (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, network TEXT,
+        received_at INTEGER NOT NULL, claimed_at INTEGER NOT NULL, stored INTEGER NOT NULL DEFAULT 0, unsent TEXT);
+      CREATE INDEX reports_unsent ON reports (received_at) WHERE unsent IS NOT NULL;
+      INSERT INTO reports VALUES ('old', 'a', 10, NULL, ${NOON}, ${NOON}, 1, NULL);`);
+    const { book: ledger } = book(db);
+    assert.equal(ledger.begin(claim("old"), "n", LIMITS, NOON).kind, "stored");
+    assert.equal(ledger.claim(claim("new"), "FD-N", "n", LIMITS, NOON, NOON).kind, "new");
+    assert.deepEqual(ledger.unsentWith("new"), [{ reference: "FD-N", receivedAt: NOON }]);
   });
 
   test("forgets the sender after a day and the report after 90", () => {
     const { book: ledger, db } = book();
     const salt = ledger.saltFor(NOON);
     assert.equal(ledger.saltFor(NOON), salt);
-    ledger.claim(claim("1"), "n", LIMITS, NOON, NOON);
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON, NOON);
     ledger.confirm("1");
     const row = () => ({ ...db.prepare("SELECT network FROM reports").get() });
     assert.equal(ledger.tidy(NOON + MINUTE), true);
@@ -139,6 +169,16 @@ test("a reference is stable and readable, and only the ledger's key can work it 
 test("the folder is the month the report came in, and the config names the same bucket", () => {
   assert.equal(folderFor("x", Date.parse("2027-01-31T23:59:59Z")), "reports/2027/01/x");
   assert.ok(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8").includes(`"bucket_name": "${BUCKET}"`));
+});
+
+test("reads a tail's events without the sender's address", () => {
+  const event = (changes: object) => JSON.stringify({ outcome: "ok", cpuTime: 3, wallTime: 9, logs: [{ message: ["}\n{"] }], ...changes }, null, 2);
+  const request = { method: "POST", url: "https://flightdeckapp.dev/bug-report?x", headers: { "cf-connecting-ip": "203.0.113.7" } };
+  const printed = `Connected\n${event({ eventTimestamp: 2, event: { rpcMethod: "begin" } })}\n${event({ eventTimestamp: 1, event: { request, response: { status: 201 } } })}\n{ cut short`;
+  assert.deepEqual(runsIn(printed), [
+    { what: "POST /bug-report 201", outcome: "ok", cpuMs: 3, wallMs: 9 },
+    { what: "ledger.begin", outcome: "ok", cpuMs: 3, wallMs: 9 },
+  ]);
 });
 
 test("the config asks for nothing that the Workers Free plan refuses", () => {
