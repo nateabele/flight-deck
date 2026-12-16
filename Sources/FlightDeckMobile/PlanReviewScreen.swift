@@ -28,7 +28,7 @@ struct PlanReviewScreen: View {
     /// `verdictFooter`, for why a global comment needs an entry point at all.
     @State private var showingGlobalComment = false
     /// Which row is under a finger right now, so its container can highlight — set and cleared
-    /// by the drag-recognising half of `tapTarget(_:)`, never by the tap itself, which only
+    /// by the long-press half of `TapTarget`, never by the tap itself, which only
     /// fires on release.
     @State private var pressedBlock: Int?
     /// The verdict this screen itself sent, captured in the button action at the moment it is
@@ -249,10 +249,14 @@ struct PlanReviewScreen: View {
 }
 
 /// A target block gets a tap; a non-target draws identically and takes none — never hidden,
-/// never given a gesture that goes nowhere. The press-highlight is a `DragGesture` with no
-/// minimum distance rather than the tap itself, because a plain `onTapGesture` reports only
-/// the release: without a separate touch-down signal there is nothing to highlight while a
-/// finger is still down.
+/// never given a gesture that goes nowhere.
+///
+/// The highlight is the touch-down half of a long press that never completes, because a plain
+/// `onTapGesture` reports only the release: without a separate signal there is nothing to
+/// highlight while a finger is still down. **Not a `DragGesture` with no minimum distance**,
+/// which is what it was: that claims the touch before the `ScrollView` can, `simultaneousGesture`
+/// or not, and since nearly every block is a target the whole plan stopped scrolling
+/// (`PlanReviewScrollUITests`). A long press gives the touch up as soon as it starts to move.
 private struct TapTarget: ViewModifier {
     let isTarget: Bool
     let index: Int
@@ -264,11 +268,13 @@ private struct TapTarget: ViewModifier {
             content
                 .contentShape(Rectangle())
                 .onTapGesture(perform: action)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in pressed = index }
-                        .onEnded { _ in if pressed == index { pressed = nil } }
-                )
+                .onLongPressGesture(minimumDuration: .infinity, perform: {}) { isDown in
+                    if isDown {
+                        pressed = index
+                    } else if pressed == index {
+                        pressed = nil
+                    }
+                }
         } else {
             content
         }
