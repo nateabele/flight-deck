@@ -44,6 +44,14 @@ enum GuideLaunch {
         return environment
     }
 
+    /// For a claude tab of a person who said they do not write code: the classic renderer, always, and
+    /// no "Try the new fullscreen renderer?" at startup, a question they cannot judge. One variable
+    /// does both and writes nothing to their claude settings. Probed on claude 2.1.348 in a profile
+    /// that showed the question by itself: shown without it, gone with it.
+    static func claudeRenderer(for mode: GuideMode) -> [String: String] {
+        mode == .developer ? [:] : ["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1"]
+    }
+
     /// The commands to link into the tab's shim directory (`RouteShims.install`). The skills run a
     /// bare `fd-guide`, and nothing else puts `Contents/MacOS` on a tab's `PATH`.
     static func tools(guided: Bool, guideBinary: URL?) -> [String: URL] {
