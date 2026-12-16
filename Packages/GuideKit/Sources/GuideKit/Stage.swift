@@ -75,7 +75,7 @@ public enum StageRules {
     /// How every message Flight Deck itself sends a guided agent starts.
     public static let ownPrefix = "Flight Deck guide:"
 
-    private static func line(_ text: String, _ what: String, max: Int) throws -> String {
+    static func line(_ text: String, _ what: String, max: Int) throws -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.contains(where: { $0.isNewline || $0 == "\t" }) else { throw StageRefusal("\(what) must be one line.") }
         guard VisibleText.isVisible(text) else { throw StageRefusal("\(what) holds a character that cannot be seen.") }
@@ -102,6 +102,15 @@ public enum StageRules {
             : [GuideKey(label: "What’s next?", says: "What’s next?"),
                GuideKey(label: "Explain what you did", says: "Explain what you did.")]
     }
+
+    /// The keys for "What would you like to make?", the one question that is the same for everybody. Flight
+    /// Deck's own, so that claude can ask it with no command before its first words.
+    public static let openingKeys = [
+        GuideKey(label: "A small business", says: "It’s for my small business."),
+        GuideKey(label: "My team", says: "It’s for my team at work."),
+        GuideKey(label: "An event", says: "It’s for an event I’m planning."),
+        GuideKey(label: "I’m not sure yet", says: "I’m not sure yet. Help me find an idea."),
+    ]
 
     /// Whether a reply ends by asking the person something.
     public static func asks(_ reply: String) -> Bool { TurnJudge.endsOnQuestion(reply) }

@@ -672,7 +672,7 @@ final class GuideCodexTests: XCTestCase {
             let description = try XCTUnwrap(lines.first { $0.hasPrefix("description: ") })
             XCTAssertTrue(description.contains("guided Flight Deck project"), skill.name)
             let first = try XCTUnwrap(lines.first { $0.hasPrefix("1. ") }), second = try XCTUnwrap(lines.first { $0.hasPrefix("2. ") })
-            XCTAssertTrue(first.hasPrefix("1. Run `fd-guide brief status`."), skill.name)
+            XCTAssertTrue(first.hasPrefix("1. Run `fd-guide brief status`"), skill.name)
             XCTAssertTrue(first.contains(Self.fallback), skill.name)
             XCTAssertTrue(second.hasPrefix("2. Continue only if it returns `guided: true`."), skill.name)
             XCTAssertTrue(second.contains("neither command runs"), skill.name)

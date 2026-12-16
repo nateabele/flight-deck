@@ -240,6 +240,8 @@ extension StoreGuideGateSeams: GuideStageSeams {
     func draft(of tab: UUID, fresh: Bool) -> String? { store?.composerDraft(of: tab, fresh: fresh) }
     func showsSetupScreen(_ tab: UUID) -> Bool { store?.showsSetupScreen(for: tab) ?? false }
     func trouble(of tab: UUID) -> GuideStage.Trouble? { store?.apiErrors[tab].map { $0.isLoginExpired ? .signedOut : .failed } }
+    func asksToTrustNewFolder(_ tab: UUID) -> Bool { store?.asksToTrustNewFolder(tab) ?? false }
+    func planIsNamed(_ name: String, in tab: UUID) { store?.planIsNamed(name, in: tab) }
     func gateHasDialog(_ tab: UUID) -> Bool { store?.guideGate?.isHandlingDialog(tab) ?? false }
 
     func dialogCall(of tab: UUID) -> String? { store?.openPromptCalls[tab] }

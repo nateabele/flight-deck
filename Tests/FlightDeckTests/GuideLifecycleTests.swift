@@ -115,6 +115,29 @@ final class GuideLifecycleTests: XCTestCase {
         XCTAssertFalse(exists(project("home/.guide")))
     }
 
+    // MARK: What is known of the folder
+
+    private func trustScreen(_ folder: URL) -> String {
+        "────\n Accessing workspace:\n\n \(folder.path)\n\n Quick safety check\n\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel\n"
+    }
+
+    /// Only the folder Flight Deck made itself, in this run, and only while nothing is in it.
+    func testOnlyAFolderJustMadeAndStillEmptyIsKnownToBeSafe() throws {
+        let (store, tab) = try replacement(), spy = SpyInjector(), folder = URL(fileURLWithPath: tab.workingDirectory)
+        store.injectorOverride = spy
+        XCTAssertFalse(store.asksToTrustNewFolder(tab.id), "nothing is asked")
+        spy.viewportOverride = trustScreen(folder)
+        XCTAssertTrue(store.asksToTrustNewFolder(tab.id))
+        spy.viewportOverride = trustScreen(project("other"))
+        XCTAssertFalse(store.asksToTrustNewFolder(tab.id), "the question is about another folder")
+        spy.viewportOverride = trustScreen(folder)
+        try Data().write(to: folder.appendingPathComponent("from-somebody.txt"))
+        XCTAssertFalse(store.asksToTrustNewFolder(tab.id))
+        let other = store.newSession(in: project("other"))
+        spy.viewportOverride = trustScreen(project("other"))
+        XCTAssertFalse(store.asksToTrustNewFolder(other.id), "empty, and not made by Flight Deck")
+    }
+
     func testWithNowhereToPutAProductTheGuidedTabStaysInTheHomeFolder() throws {
         try Data().write(to: products)
         let (store, tab) = try replacement()

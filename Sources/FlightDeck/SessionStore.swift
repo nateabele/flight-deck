@@ -4659,6 +4659,7 @@ final class SessionStore: ObservableObject {
         let options = (try? launchOptions(for: session.agent, project: url.path, overrides: overrides).get())
             ?? options(for: session.agent, project: url.path)
         let opens = opensNewProject(session)
+        if opens { nameOpening(&session) }
         var command = adapter.launchCommand(adapter.binding(for: session), session, options)
         if opens, agent == .claude { command = ClaudeSession.opening(command, with: GuideLaunch.openingCommand) }
         let filed = addSession(session, in: url, initialInput: command, at: index, selecting: selecting)
@@ -4850,6 +4851,7 @@ final class SessionStore: ObservableObject {
         )
         session.launchOverrides = Self.kept(overrides)
         session.swarmAgent = swarmAgent
+        if opensNewProject(session) { nameOpening(&session) }
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
@@ -5298,6 +5300,24 @@ final class SessionStore: ObservableObject {
     private func nextSessionTitle() -> String {
         sessionCounter += 1
         return "session \(sessionCounter)"
+    }
+
+    /// A tab that starts a project is called that, and not by a number, until its plan has a name.
+    private func nameOpening(_ session: inout Session) {
+        session.title = Self.newProjectTitle
+        session.ownTitle = Self.newProjectTitle
+    }
+
+    /// Folders Flight Deck made for a product since it was started (`guideFirstTab`).
+    var madeFolders: Set<String> = []
+
+    /// A title of Flight Deck's own, which is why the agent is not told.
+    func setOwnTitle(_ title: String, of id: UUID) {
+        guard let at = locate(id), repos[at.repo].sessions[at.session].title != title else { return }
+        repos[at.repo].sessions[at.session].title = title
+        repos[at.repo].sessions[at.session].ownTitle = title
+        emit(.renamed(id: id, title: title, origin: .agent))
+        persist()
     }
 
     /// The adapter to create a session with, with whatever has to be running behind it
@@ -6035,6 +6055,7 @@ final class SessionStore: ObservableObject {
             session.launchOverrides = entry.launchOverrides
             session.swarmAgent = entry.swarmAgent ?? false
             session.intake = entry.intake
+            session.ownTitle = entry.ownTitle
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6786,7 +6807,8 @@ final class SessionStore: ObservableObject {
                     cloudSessionID: $0.cloudSessionID?.rawValue,
                     launchOverrides: $0.launchOverrides,
                     swarmAgent: $0.swarmAgent ? true : nil,
-                    intake: $0.intake
+                    intake: $0.intake,
+                    ownTitle: $0.ownTitle
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -11838,6 +11860,10 @@ final class SessionStore: ObservableObject {
               let name = repos[at.repo].sessions[at.session].agent.sanitizedTitle(title),
               repos[at.repo].sessions[at.session].title != name
         else { return }
+        // The agent does not know the plan's name (`planIsNamed`), and says the one it was started with again
+        // at every chance, with a word after it when another agent has the same.
+        let session = repos[at.repo].sessions[at.session]
+        if session.ownTitle == session.title, name == Self.newProjectTitle || name.hasPrefix(Self.newProjectTitle + "-") { return }
 
         repos[at.repo].sessions[at.session].title = name
         emit(.renamed(id: id, title: name, origin: .agent))

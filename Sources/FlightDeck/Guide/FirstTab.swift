@@ -29,7 +29,10 @@ extension SessionStore {
             if let product { rmdir(product.path) }
             return
         }
-        if let product { knownProjects?.record(product.path) }
+        if let product {
+            knownProjects?.record(product.path)
+            madeFolders.insert(product.resolvingSymlinksInPath().path)
+        }
         guard !used else { return }
         // Not offered to a reopen: the person never used it, and would get the unguided tab back.
         if product != nil, project.sessions.count == 1 {

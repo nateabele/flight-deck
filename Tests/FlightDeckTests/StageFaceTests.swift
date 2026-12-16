@@ -52,6 +52,15 @@ final class StageFaceTests: XCTestCase {
         XCTAssertEqual(unreadable.lamp, .asking)
     }
 
+    /// The folded keys have no room for a note, so the line above them says it.
+    func testWhatIsKnownOfTheFolderIsSaidWhereverTheStageStands() {
+        let yes = GuideKey(label: "Yes, I trust this folder", says: "Yes", note: GuideStage.newFolderNote), no = GuideKey(label: "No, exit", says: "No")
+        XCTAssertEqual(face(.dialog, keys: [yes, no], folded: true).detail, "Flight Deck just made this empty folder for you.")
+        XCTAssertEqual(face(.dialog, keys: [yes, no]).detail, "Press one, or answer in the terminal.")
+        XCTAssertEqual(StageKeyGrid.fit([yes, no], width: 386).rows, [[0], [1]], "a line of its own for the sentence")
+        XCTAssertEqual(StageKeyGrid.fit([key, no], width: 386).rows, [[0, 1]])
+    }
+
     func testAnAgentThatCannotAnswerSaysSo() {
         func face(_ turn: GuideStage.Turn, _ trouble: GuideStage.Trouble) -> StageFace {
             StageFace(turn: turn, keys: [], approval: .ready(digest: "d"), trouble: trouble, agent: "Claude")

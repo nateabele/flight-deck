@@ -333,6 +333,73 @@ final class GuideStageWiringTests: XCTestCase {
         XCTAssertEqual(nobody.1.split(separator: "\n").count, 1, nobody.1)
     }
 
+    /// A turn's one command: the plan on disk, the keys on the stage, and not a word in the terminal. With
+    /// `--ready` it goes on to wait, and ends as `brief request-confirm` does.
+    func testTheBuiltToolTakesThePlanAndTheKeysAtOnce() async throws {
+        let app = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        let binary = app.appendingPathComponent("MacOS/fd-guide")
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("the test bundle is not inside a built app") }
+        let store = makeStore(), shop = GuideProject(root: temp.appendingPathComponent("shop", isDirectory: true))
+        try FileManager.default.createDirectory(at: shop.root, withIntermediateDirectories: true)
+        let tab = store.newSession(in: shop.root).id, stage = try XCTUnwrap(store.guideStages.byTab[tab])
+        let (path, harness) = try await serve(store)
+        be(.idle, tab, in: store)
+        func start(_ arguments: [String], given text: String, caller: UUID? = nil) throws -> Task<(Int32, String), Never> {
+            let process = Process(), input = Pipe(), output = Pipe()
+            (process.executableURL, process.arguments, process.currentDirectoryURL) = (binary, arguments, shop.root)
+            process.environment = ["PATH": "/usr/bin:/bin", "FLIGHT_DECK_CONTROL_SOCKET": path, "FD_GUIDED": "1", "FD_GUIDE_ROOT": shop.root.path,
+                                   "FLIGHT_DECK_CALLER": ControlEnvironment.token(for: caller ?? tab, secret: harness.service.controlSecret)]
+            (process.standardInput, process.standardError, process.standardOutput) = (input, output, output)
+            try process.run()
+            input.fileHandleForWriting.write(Data(text.utf8))
+            try input.fileHandleForWriting.close()
+            return Task.detached {
+                let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                return (process.terminationStatus, text)
+            }
+        }
+        let key = "---\nMy regulars | My regulars. They already know us.\n"
+        let first = try await start(["plan", "Saturday Bread"], given: "## What it is\nA page.\n" + key).value
+        XCTAssertEqual(first.0, 0)
+        XCTAssertEqual(first.1, "", "it says nothing")
+        XCTAssertEqual(stage.keys, [regulars])
+        XCTAssertEqual(try String(contentsOf: shop.briefURL, encoding: .utf8), "# Saturday Bread\n\n## What it is\nA page.\n")
+        stage.refresh()
+        XCTAssertEqual(store.session(for: tab)?.title, "Saturday Bread", "the tab has the plan's name")
+
+        let wrong = try await start(["plan", "Sunday Bread"], given: "## What it is\nAnother.\n---\nNo words\n").value
+        XCTAssertEqual(wrong.0, 2)
+        XCTAssertEqual(wrong.1.split(separator: "\n").count, 1, wrong.1)
+        XCTAssertTrue(try String(contentsOf: shop.briefURL, encoding: .utf8).contains("A page."), "a refusal changes nothing")
+
+        let elsewhere = try await start(["plan", "Saturday Bread"], given: "## What it is\nA page.\n" + key, caller: UUID()).value
+        XCTAssertEqual(elsewhere.0, 0, "the plan is written, with or without a stage")
+        XCTAssertEqual(elsewhere.1, "")
+
+        let only = try await start(["keys"], given: "Anyone | Anyone nearby.\n").value
+        XCTAssertEqual(only.0, 0, only.1)
+        XCTAssertEqual(stage.keys.map(\.label), ["Anyone"])
+        let none = try await start(["keys"], given: "").value
+        XCTAssertEqual(none.0, 2, none.1)
+
+        for approves in [false, true] {
+            let ready = try start(["plan", "Saturday Bread", "--ready"], given: "## What it is\nA page, \(approves).\n" + key)
+            await until("the person is asked") { stage.refresh(); return store.briefCards[tab] != nil && stage.plan[0].text == "A page, \(approves)." }
+            if approves {
+                try await read(stage)
+                stage.approve(digest: try XCTUnwrap(stage.reading?.shown.digest))
+            } else {
+                store.guideStages.isShown = false
+                store.briefConfirms.resolve(try XCTUnwrap(store.briefConfirms.pending), confirmed: false)
+                store.guideStages.isShown = true
+            }
+            let answer = await ready.value
+            XCTAssertEqual(answer.0, approves ? 0 : 1, answer.1)
+        }
+        XCTAssertTrue(Brief.state(in: shop).isConfirmed)
+    }
+
     // MARK: The stage's button in the card's place
 
     private static let brief = "# Direction\n\nBread.\n"

@@ -28,18 +28,23 @@ WHO = "Regulars who already know the bakery."
 FIRST = "- Loaves with their prices\n- An order form with a name and a pickup time\n- A page where you see every order"
 
 
-def plan_file(what="", who="", first="", later="", cost=""):
-    parts = [("What it is", what), ("Who it’s for", who), ("In the first version", first), ("Not yet", later), ("What it costs", cost)]
-    text = "# Saturday Bread\n" + "".join("\n## %s\n%s\n" % part for part in parts)
-    return ("Write", {"file_path": FOLDER + "/.guide/direction.md", "content": text})
-
-
 def bash(command, **more):
     return ("Bash", dict({"command": command, "description": "One step"}, **more))
 
 
+def lines(*pairs):
+    return "".join("%s | %s\n" % pair for pair in pairs)
+
+
 def keys(*pairs):
-    return bash("fd-guide keys '%s'" % json.dumps([{"label": a, "says": b} for a, b in pairs], ensure_ascii=False))
+    return bash("fd-guide keys <<'EOF'\n%sEOF" % lines(*pairs))
+
+
+def plan(parts, *pairs, ready=False):
+    """The turn's one command, as the skill has it."""
+    text = "".join("## %s\n%s\n" % part for part in parts)
+    command = "fd-guide plan \"Saturday Bread\"%s <<'EOF'\n%s---\n%sEOF" % (" --ready" if ready else "", text, lines(*pairs))
+    return bash(command, run_in_background=True, description="Ask you to approve the plan") if ready else bash(command)
 
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>Saturday Bread</title>
@@ -50,31 +55,25 @@ button{background:#b4552d;color:#fff;border:0}</style><main><h1>Saturday Bread</
 <label>Sourdough, $8 <input type=number value=1 min=0></label><label>Rye, $7 <input type=number value=0 min=0></label>
 <label>Your name <input required></label><button>Order</button></form></main>"""
 
-WHO_KEYS = keys(("My regulars", "My regulars. They already know us."), ("Anyone nearby", "Anyone nearby. I’d like new customers too."),
-                ("You decide", "You decide. Pick what’s simplest."))
+WHO_KEYS = (("My regulars", "My regulars. They already know us."), ("Anyone nearby", "Anyone nearby. I'd like new customers too."),
+            ("You decide", "You decide. Pick what’s simplest."))
+PAY_KEYS = (("Just the order", "They just order. They pay when they pick up."), ("Pay right away", "They should pay when they order."),
+            ("You decide", "You decide. Pick what’s simplest."))
+PLAN = [("What it is", WHAT), ("Who it’s for", WHO), ("In the first version", FIRST), ("Not yet", "Paying online. Delivery."),
+        ("What it costs", "Free while you build. At most $10 a month once it’s online. Nothing else to buy.")]
 
 # Each turn: the tools it uses, one after the other, then what it says.
 TURNS = {
-    "open": ([bash("fd-guide brief status"),
-              keys(("A small business", "It’s for my small business."), ("My team", "It’s for my team at work."),
-                   ("An event", "It’s for an event I’m planning."), ("I’m not sure yet", "I’m not sure yet. Help me find an idea."))],
-             "Good to meet you. What would you like to make?"),
-    "idea": ([plan_file(WHAT), WHO_KEYS], "Fresh bread on a Saturday, lovely. Who will order from you?"),
-    "who": ([plan_file(WHAT, WHO),
-             keys(("Just the order", "They just order. They pay when they pick up."), ("Pay right away", "They should pay when they order."),
-                  ("You decide", "You decide. Pick what’s simplest."))],
-            "Good, people who know your bread. What should they be able to do first: just order, or pay as well?"),
-    "cost": ([keys(("Just the order", "They just order. They pay when they pick up."), ("Pay right away", "They should pay when they order."),
-                   ("You decide", "You decide. Pick what’s simplest."))],
+    "open": ([], "Good to meet you. What would you like to make?"),
+    "idea": ([plan(PLAN[:1], *WHO_KEYS)], "Fresh bread on a Saturday, lovely. Who will order from you?"),
+    "who": ([plan(PLAN[:2], *PAY_KEYS)], "Good, people who know your bread. What should they be able to do first: just order, or pay as well?"),
+    "cost": ([keys(*PAY_KEYS)],
              "It’s free while we build it, and about $10 a month at most once it’s online. So, should they just order, or pay as well?"),
-    "whole": ([plan_file(WHAT, WHO, FIRST, "Paying online. Delivery.", "Free while you build. At most $10 a month once it’s online. Nothing else to buy."),
-               keys(("Add reviews", "Add a place for customers to leave reviews."), ("Leave out times", "Leave out the pickup time."),
-                    ("Explain the plan", "Explain the plan to me.")),
-               bash("fd-guide brief request-confirm", run_in_background=True)],
+    "whole": ([plan(PLAN, ("Add reviews", "Add a place for customers to leave reviews."), ("Leave out times", "Leave out the pickup time."),
+                    ("Explain the plan", "Explain the plan to me."), ready=True)],
               "Here is the plan. Your regulars pick their loaves and a time, and you see every order. I assumed they pay when they "
               "collect, and delivery waits. Approve the plan if it looks right, or tell me what to change."),
-    "build": ([bash("fd-guide brief status"),
-               bash('fd-guide decide --what "One plain web page" --why "It opens on every phone" --undo "say: make it an app"'),
+    "build": ([bash('fd-guide decide --what "One plain web page" --why "It opens on every phone" --undo "say: make it an app"'),
                bash('fd-guide building "Making the order page"'),
                ("Write", {"file_path": FOLDER + "/index.html", "content": PAGE}),
                bash("python3 -m http.server %d --bind 127.0.0.1" % SITE, run_in_background=True),
@@ -83,7 +82,7 @@ TURNS = {
                keys(("Add my prices", "I want to add my own prices."), ("Change the colors", "Change the colors to blue."),
                     ("Show the orders", "Show me where I see the orders."))],
               "Your bread page is ready. Choose a loaf, put in a name and press Order."),
-    "other": ([WHO_KEYS], "Noted. Who will order from you?"),
+    "other": ([keys(*WHO_KEYS)], "Noted. Who will order from you?"),
 }
 
 

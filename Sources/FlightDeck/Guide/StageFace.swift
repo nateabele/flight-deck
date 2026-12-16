@@ -46,6 +46,8 @@ struct StageFace: Equatable {
             line = keys.isEmpty ? "\(agent) is asking you something in the terminal." : "\(agent) needs an answer."
             // Somebody who has never used a terminal cannot see that its lists are not for the mouse.
             detail = keys.isEmpty ? "Choose with the arrow keys, then press Return." : "Press one, or answer in the terminal."
+            // Folded, a key has no room for its note, and this one is why the answer is an easy one.
+            if isFolded, keys.first?.note == GuideStage.newFolderNote { detail = GuideStage.newFolderNote }
             return
         case .working:
             lamp = .working
@@ -252,6 +254,13 @@ struct StageKeyGrid: Equatable {
     private static let largest = 16.0, smallest = 10.0
     /// Below this, keys beside each other are harder to read than keys on top of each other.
     private static let comfortable = 13.0
+
+    /// The keys of a reply. A note longer than an agent's is a sentence of Flight Deck's own, and gets a line.
+    static func fit(_ keys: [GuideKey], width: CGFloat, scale: CGFloat = 1, height: Height = .free) -> StageKeyGrid {
+        let labels = keys.map(\.label), grid = fit(labels, width: width, scale: scale, height: height)
+        guard height == .free, keys.contains(where: { ($0.note?.count ?? 0) > StageRules.maxNote }) else { return grid }
+        return StageKeyGrid(rows: labels.indices.map { [$0] }, size: grid.size)
+    }
 
     static func fit(_ labels: [String], width: CGFloat, scale: CGFloat = 1, height: Height = .free) -> StageKeyGrid {
         guard !labels.isEmpty else { return StageKeyGrid(rows: [], size: largest * scale) }

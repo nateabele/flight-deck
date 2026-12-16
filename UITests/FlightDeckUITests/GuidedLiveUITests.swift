@@ -68,7 +68,7 @@ final class GuidedLiveUITests: XCTestCase {
 
     /// Claude's own setup screens come first. Each is answered the way a person would, and named.
     private func claudeSpeaksFirst() throws {
-        var answered: [String] = []
+        var answered: [String] = [], refused = false
         let spoke = until(180) { look in
             if look.isTheirs, !look.keys.isEmpty || Self.signedOut.contains(where: look.terminal.contains) { return true }
             // Not before the stage is there: the first tab, behind the question, shows the same screens.
@@ -79,6 +79,11 @@ final class GuidedLiveUITests: XCTestCase {
                 guard let now = SetupScreen.read(again.terminal), now.name == screen.name else { return false }
                 self.note("claude's own screen: \(now.name); stage says \(again.line ?? "nothing")")
                 self.shoot("setup-\(now.name)")
+                // Only ever the scripted model's own. Any other key on that Mac is somebody's, and theirs to use.
+                guard now.name != "api-key" || again.terminal.contains("...scripted") else {
+                    refused = true
+                    return true
+                }
                 answered.append(now.name)
                 self.lastSetup = again.terminal
                 if let yes = again.keys.firstIndex(where: { $0.hasPrefix("Yes") || $0.hasPrefix("Allow") }) {
@@ -93,6 +98,7 @@ final class GuidedLiveUITests: XCTestCase {
         }
         note("setup screens met: \(answered.isEmpty ? "none" : answered.joined(separator: ", "))")
         shoot("claude-speaks")
+        guard !refused else { throw Stopped(description: "claude asks to use an API key that is not the scripted model's") }
         guard spoke else { throw Stopped(description: "claude did not speak first in three minutes") }
         let look = look()
         if Self.signedOut.contains(where: look.terminal.contains) {
@@ -104,6 +110,8 @@ final class GuidedLiveUITests: XCTestCase {
         XCTAssertTrue(look.filled.isEmpty, "an empty plan; has \(look.filled)")
         XCTAssertFalse(look.keys.isEmpty)
         XCTAssertNil(look.approve, "nothing to approve yet")
+        XCTAssertEqual(tabTitle, "New project")
+        XCTAssertEqual(commandLines(in: look.terminal), 0, "claude ran something before it spoke")
     }
     private var lastSetup = ""
 
@@ -158,6 +166,7 @@ final class GuidedLiveUITests: XCTestCase {
             shoot("round-\(rounds)")
         }
         note("the plan is whole after \(rounds) more")
+        XCTAssertEqual(tabTitle, "Saturday Bread", "the tab does not have the plan's name")
         for part in look().sections { note("plan \(part.id): \(part.text)") }
     }
 
@@ -230,12 +239,34 @@ final class GuidedLiveUITests: XCTestCase {
             return look.isTheirs && (!look.keys.isEmpty || look.approve != nil)
         }
         note(String(format: "answered %@ in %.0f s", what, Date().timeIntervalSince(sent)))
+        let shown = commandLines(in: look().terminal)
+        note("terminal lines of this turn besides what claude says: \(shown)")
+        XCTAssertLessThanOrEqual(shown, 4, "too much machinery for somebody who has never seen a terminal")
         // The plan may be read a beat after the turn ends.
         wait(1.5)
         guard answered else { throw Stopped(description: "no answer to \(what)") }
     }
 
     // MARK: Seeing what a person sees
+
+    private var tabTitle: String {
+        let title = app.staticTexts.matching(identifier: "session-row-title").firstMatch
+        return (title.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? title.label
+    }
+
+    /// The lines of commands and of what they print since the last message. A block starts with the tool's
+    /// name, as in "Bash(", and ends at an empty line.
+    private func commandLines(in terminal: String) -> Int {
+        let lines = terminal.components(separatedBy: "\n")
+        let prompts = lines.indices.filter { lines[$0].hasPrefix("❯ ") && lines[$0].trimmingCharacters(in: .whitespaces).count > 2 }
+        var count = 0, isInside = false
+        for line in lines[((prompts.last ?? -1) + 1)...] {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { isInside = false }
+            if line.range(of: #"^\S (Bash|Write|Edit|Update|Read)\("#, options: .regularExpression) != nil { isInside = true }
+            if isInside { count += 1 }
+        }
+        return count
+    }
 
     private struct Look: Equatable {
         enum Lamp { case theirs, working, asking }

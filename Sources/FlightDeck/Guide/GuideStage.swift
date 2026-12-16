@@ -144,6 +144,7 @@ final class GuideStage: ObservableObject {
     private var keysCameUp = Date.distantPast
     private var settlingEnds: Task<Void, Never>?
     private var readingReply: Task<Void, Never>?
+    private var hasSeenReply = false
 
     /// What the tab's status said at the last look.
     private enum Seen { case nothing, busy, dialog, idle }
@@ -197,7 +198,10 @@ final class GuideStage: ObservableObject {
 
     /// The keys for the reply that has just ended: the skill's, or the standard set for such a reply.
     private func offerKeys() {
-        guard sent.isEmpty else { return put(sent) }
+        guard sent.isEmpty else {
+            hasSeenReply = true
+            return put(sent)
+        }
         switch trouble {
         case .signedOut: return put([])
         case .failed: return put([Self.tryAgain])
@@ -208,9 +212,16 @@ final class GuideStage: ObservableObject {
             await pause()
             let reply = Task.isCancelled ? nil : await seams?.lastReply(of: tab)
             guard let self, !Task.isCancelled else { return }
-            self.put(StageRules.standardKeys(afterQuestion: reply.map(StageRules.asks) ?? false))
+            let asks = reply.map(StageRules.asks) ?? false, isFirst = !self.hasSeenReply
+            if reply != nil { self.hasSeenReply = true }
+            // "What would you like to make?", which claude asks with no command before it.
+            let isOpening = asks && isFirst && self.stamp?.hasBrief != true
+            self.put(isOpening ? StageRules.openingKeys : StageRules.standardKeys(afterQuestion: asks))
         }
     }
+
+    /// Under "Yes" for a folder that is empty because Flight Deck has just made it.
+    static let newFolderNote = "Flight Deck just made this empty folder for you."
 
     private static let tryAgain = GuideKey(label: "Try again", says: "Please try again.")
 
@@ -297,6 +308,11 @@ final class GuideStage: ObservableObject {
         if call == nil || call != dialog?.callID {
             dialog = call.flatMap { call in seams.dialog(of: tab).flatMap { $0.callID == call ? $0 : nil } }
             choices = dialog.map(Self.choices) ?? []
+            // "No, exit" stood first, in the colour of the expected answer. The row it presses stays its own.
+            if let yes = choices.firstIndex(where: { $0.key.label == ScreenPromptReader.trustFolderLabel }), seams.asksToTrustNewFolder(tab) {
+                let choice = choices.remove(at: yes)
+                choices.insert(Choice(key: GuideKey(label: choice.key.label, says: choice.key.says, note: Self.newFolderNote), answer: choice.answer), at: 0)
+            }
             // Keys that look the same for the next question are new keys all the same.
             put([])
             put(choices.map(\.key))
@@ -397,7 +413,10 @@ final class GuideStage: ObservableObject {
             GuideKit.PlanSection(kind: section.kind, title: visible(section.title), text: visible(section.text), id: section.id)
         }
         let name = plan.name.map { visible($0) }, sections = plan.sections.map { visible($0) }
-        if name != self.name { self.name = name }
+        if name != self.name {
+            self.name = name
+            if let name { seams?.planIsNamed(name, in: tab) }
+        }
         if sections != self.plan { self.plan = sections }
         let changes = old?.approvedText.map {
             Plan.changes(from: Plan(markdown: $0), to: plan).map { Change(before: visible($0.before), after: visible($0.after)) }
@@ -464,6 +483,11 @@ protocol GuideStageSeams: AnyObject {
     func dialogCall(of tab: UUID) -> String?
     /// That dialog in words. May read the disk.
     func dialog(of tab: UUID) -> OpenPrompt?
+    /// Whether the dialog that is up asks about trusting a folder Flight Deck made in this run, with
+    /// nothing in it. Reads the disk.
+    func asksToTrustNewFolder(_ tab: UUID) -> Bool
+    /// The plan has a name, or another one.
+    func planIsNamed(_ name: String, in tab: UUID)
     /// Whether `GuideGate` has the dialog in hand, and the person is not needed.
     func gateHasDialog(_ tab: UUID) -> Bool
     func answer(_ open: OpenPrompt, _ answer: PromptAnswer, in tab: UUID) -> Bool

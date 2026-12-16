@@ -174,7 +174,7 @@ private struct StageKeys: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let grid = StageKeyGrid.fit(face.keys.map(\.label), width: width, scale: scale, height: room)
+        let grid = StageKeyGrid.fit(face.keys, width: width, scale: scale, height: room)
         if !grid.rows.isEmpty {
             Grid(horizontalSpacing: StageKeyGrid.spacing, verticalSpacing: grid.isLow ? 6 : 9) {
                 ForEach(grid.rows, id: \.self) { row in

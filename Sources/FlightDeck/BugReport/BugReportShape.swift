@@ -193,7 +193,7 @@ extension BugReportShape {
         "projects": .list(all(each(.place, "path"), each(.number, "isCollapsed"))),
         "sessions": .list(all(
             each(.id, "id", "intake", "pinnedConversationID"), each(.account, "accountID"), each(.code, "agent", "activity"), each(.number, "swarmAgent", "unread", "hasBackgroundWork"),
-            each(.place, "workingDirectory", "transcriptDirectory"), each(.agentName, "flywheelAgentName"), each(.length, "title"),
+            each(.place, "workingDirectory", "transcriptDirectory"), each(.agentName, "flywheelAgentName"), each(.length, "title", "ownTitle"),
             ["apiError": apiError, "launchOverrides": all(each(.code, "model"), ["knobs": .map(.code, .text)])])),
     ])
 

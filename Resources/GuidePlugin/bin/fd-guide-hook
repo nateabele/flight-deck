@@ -11,16 +11,6 @@
 # what keeps a developer's tab as it was.
 [[ $FD_GUIDED == 1 ]] || exit 0
 
-if [[ $1 == orientation ]]; then
-  # Switched off since the tab was launched (GuideOffMarker). `fd-guide` checks this itself for the gates.
-  [[ $(cat "$FD_GUIDE_OFF" 2>/dev/null) == off ]] && exit 0
-  # A swarm worker has nobody to interview, so it is sent to neither new-project nor guide-start.
-  text=guided-start
-  [[ $FD_GUIDE_ROLE == worker ]] && text=guided-worker
-  cat "${0:A:h}/../context/$text.md" 2>/dev/null
-  exit 0
-fi
-
 bin=
 if [[ -n $FLIGHTDECK_GUIDE_BIN && -x $FLIGHTDECK_GUIDE_BIN ]]; then
   bin=$FLIGHTDECK_GUIDE_BIN
@@ -29,5 +19,20 @@ elif [[ -n $FLIGHTDECK_CLI && -x ${FLIGHTDECK_CLI:h}/fd-guide ]]; then
 else
   bin=$(command -v fd-guide 2>/dev/null)
 fi
+
+if [[ $1 == orientation ]]; then
+  # Switched off since the tab was launched (GuideOffMarker). `fd-guide` checks this itself for the gates.
+  [[ $(cat "$FD_GUIDE_OFF" 2>/dev/null) == off ]] && exit 0
+  # A swarm worker has nobody to interview, so it is sent to neither new-project nor guide-start.
+  text=guided-start
+  [[ $FD_GUIDE_ROLE == worker ]] && text=guided-worker
+  cat "${0:A:h}/../context/$text.md" 2>/dev/null
+  # With the answer claude would otherwise run a command for, in front of the person, before its first word.
+  if [[ $text == guided-start && -n $bin ]]; then
+    brief=$("$bin" brief status 2>/dev/null) && [[ -n $brief ]] && print -r -- $'\n'"Guide status: $brief"
+  fi
+  exit 0
+fi
+
 [[ -n $bin ]] || exit 0
 exec "$bin" hook "$1" --agent "$2"

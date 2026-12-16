@@ -31,6 +31,25 @@ extension SessionStore {
         return project.map(Brief.state) ?? .absent == .absent
     }
 
+    /// What a tab that starts a project is called until its plan has a name.
+    static let newProjectTitle = "New project"
+
+    /// The plan's name becomes the tab's, unless somebody else has named it. Only here and on the phone:
+    /// `rename` would type `/rename` into the terminal, over what the person is writing.
+    func planIsNamed(_ name: String, in id: UUID) {
+        guard let session = session(for: id), session.ownTitle == session.title, let name = session.agent.sanitizedTitle(name) else { return }
+        setOwnTitle(name, of: id)
+    }
+
+    /// Whether claude asks in `id` about trusting a folder that Flight Deck made in this run and that is
+    /// still empty. Any other folder may hold what somebody else put there.
+    func asksToTrustNewFolder(_ id: UUID) -> Bool {
+        guard let asked = trustScreen(for: id)?.folder else { return false }
+        let folder = URL(fileURLWithPath: asked, isDirectory: true).resolvingSymlinksInPath()
+        guard madeFolders.contains(folder.path), let inside = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }
+        return inside.allSatisfy { $0 == ".DS_Store" }
+    }
+
     /// Whether `project`'s brief is on a stage the person can see, beside one of `askers`' terminals.
     func isOnStage(_ project: URL, askers: Set<UUID>) -> Bool {
         askers.contains { tab in

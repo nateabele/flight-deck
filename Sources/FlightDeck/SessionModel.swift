@@ -72,6 +72,10 @@ struct Session: Identifiable, Equatable {
     /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
     /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
     var intake: UUID?
+    /// The title Flight Deck gave a tab that starts a project: "New project", then its plan's name. While
+    /// it is `title` nobody else has named the tab, and it goes on following the plan. Nil for every
+    /// other tab. Persisted via `SessionSnapshot.Entry.ownTitle`.
+    var ownTitle: String?
     /// Whether a swarm's agent works in this tab, so no person is there to answer it. The one test
     /// for guided mode: the tab's `FD_GUIDE_ROLE` and the app's own gate must agree on it.
     ///

@@ -62,23 +62,32 @@ final class GuidePluginTests: XCTestCase {
         XCTAssertTrue(try skill("guide-start").contains("Keep the headings the brief already has."))
     }
 
-    /// The contract's limits, word for word, and its commands. A set of keys the app refuses is one the
-    /// person never sees. The example is held to the same limits, because agents copy it.
+    /// The text between `command` and its `EOF` in a skill, which is what the command is given on stdin.
+    private func given(to command: String, in skill: String) throws -> String {
+        let after = try XCTUnwrap(skill.components(separatedBy: command + " <<'EOF'\n").dropFirst().first, command)
+        return try XCTUnwrap(after.components(separatedBy: "\nEOF\n").first)
+    }
+
+    /// The contract's limits, word for word, and its commands. The examples go through the very reader the
+    /// command has, because agents copy them, and keys the app refuses are keys the person never sees.
     func testNewProjectSendsKeysTheStageTakes() throws {
         let text = try skill("new-project")
         for part in ["1 to 4 keys", "at most 24 characters", "at most 300", "at most 40", "never starts with `/` or `!`",
                      "`fd-guide building \"", "`fd-guide show http://localhost:"] { XCTAssertTrue(text.contains(part), part) }
-        let line = try XCTUnwrap(text.components(separatedBy: "\n").first { $0.hasPrefix("fd-guide keys '") })
-        let json = try XCTUnwrap(line.components(separatedBy: "'").dropFirst().first)
-        let keys = try JSONDecoder().decode([[String: String]].self, from: Data(json.utf8))
-        XCTAssertTrue((1...4).contains(keys.count))
-        XCTAssertEqual(line.components(separatedBy: "'").count, 3, "a straight apostrophe would end the argument")
-        for key in keys {
-            XCTAssertTrue(Set(key.keys).isSubset(of: ["label", "says", "note"]))
-            XCTAssertLessThanOrEqual(try XCTUnwrap(key["label"]).count, 24)
-            XCTAssertLessThanOrEqual(try XCTUnwrap(key["says"]).count, 300)
-            XCTAssertLessThanOrEqual(key["note"]?.count ?? 0, 40)
-        }
+        let example = try PlanInput(name: "Saturday Bread", text: given(to: #"fd-guide plan "Saturday Bread""#, in: text))
+        XCTAssertTrue(Plan(markdown: example.markdown).isComplete)
+        XCTAssertEqual(Plan(markdown: example.markdown).sections.map(\.kind), [.what, .who, .first, .later, .cost], "nothing of it stands apart")
+        XCTAssertFalse(example.keys.isEmpty)
+        XCTAssertFalse(try PlanInput.keys(in: given(to: "fd-guide keys", in: text)).isEmpty)
+    }
+
+    /// The person watches every command go by: a file's diff and a piece of JSON each turn were most of what
+    /// they saw. One command a turn, and none before claude's first words.
+    func testNewProjectRunsOneShortCommandATurn() throws {
+        let text = try skill("new-project")
+        XCTAssertTrue(text.contains("Run one command"))
+        XCTAssertTrue(text.contains("run no command at all"), "the first reply")
+        for noisy in ["fd-guide keys '", "[{", "fd-guide brief request-confirm"] { XCTAssertFalse(text.contains(noisy), noisy) }
     }
 
     /// Approval is the person's. Both skills ask Flight Deck first, and go to plan mode only on the one
@@ -86,7 +95,7 @@ final class GuidePluginTests: XCTestCase {
     func testBothSkillsAskFlightDeckForTheApprovalFirst() throws {
         for name in ["new-project", "guide-start"] {
             let text = try skill(name)
-            let asks = try XCTUnwrap(text.range(of: "`fd-guide brief request-confirm`"), name)
+            let asks = try XCTUnwrap(text.range(of: "--ready"), name)
             let plans = try XCTUnwrap(text.range(of: "EnterPlanMode"), name)
             XCTAssertLessThan(asks.lowerBound, plans.lowerBound, name)
             XCTAssertTrue(text.contains("Use plan mode only after 69"), name)
@@ -189,6 +198,11 @@ extension GuidePluginTests {
         let guided = try runWrapper(["orientation", "claude"], env: ["FD_GUIDED": "1", "PATH": "/usr/bin:/bin"])
         XCTAssertEqual(guided.status, 0)
         XCTAssertEqual(guided.out, text)
+        // With the brief's status, so that claude needs no command to find out before it speaks.
+        let told = try runWrapper(["orientation", "claude"], env: ["FD_GUIDED": "1", "FLIGHTDECK_GUIDE_BIN": "/bin/echo", "PATH": "/usr/bin:/bin"])
+        XCTAssertEqual(told.out, text + "\nGuide status: brief status\n")
+        XCTAssertTrue(text.contains("`Guide status:`"))
+        for name in ["new-project", "guide-start"] { XCTAssertTrue(try skill(name).contains("`Guide status:`"), name) }
         let plain = try runWrapper(["orientation", "claude"], env: ["PATH": "/usr/bin:/bin"])
         XCTAssertEqual(plain.status, 0)
         XCTAssertEqual(plain.out, "")
