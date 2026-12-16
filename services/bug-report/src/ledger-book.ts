@@ -33,9 +33,12 @@ export class LedgerBook {
       id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, network TEXT,
       received_at INTEGER NOT NULL, claimed_at INTEGER NOT NULL, stored INTEGER NOT NULL DEFAULT 0,
       unsent TEXT)`);
+    // The Free plan allows 5 million rows read and 100,000 written a day, so nothing may scan 90 days
+    // of reports for each request, or rewrite them all each night.
     sql.exec("CREATE INDEX IF NOT EXISTS reports_claimed_at ON reports (claimed_at)");
+    sql.exec("CREATE INDEX IF NOT EXISTS reports_unsent ON reports (received_at) WHERE unsent IS NOT NULL");
     sql.exec(`CREATE TABLE IF NOT EXISTS days (
-      day TEXT PRIMARY KEY, salt TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, large INTEGER NOT NULL DEFAULT 0)`);
+      day TEXT PRIMARY KEY, salt TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS networks (
       day TEXT NOT NULL, network TEXT NOT NULL, attempts INTEGER NOT NULL, PRIMARY KEY (day, network)) WITHOUT ROWID`);
     sql.exec("CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -57,15 +60,6 @@ export class LedgerBook {
       day, network,
     );
     return this.#judge(claim, network, limits, now);
-  }
-
-  /** Whether one more bundle may be sent to R2 before its hash is known. Counted when it starts,
-   *  since that is when it starts to cost. Opens the day itself: the upload may have begun before
-   *  midnight and be the first thing to happen after it. */
-  startLarge(limit: number, now: number): boolean {
-    this.saltFor(now);
-    const query = "UPDATE days SET large = large + 1 WHERE day = ? AND large < ? RETURNING large";
-    return this.#sql.exec(query, dayOf(now), limit).toArray().length > 0;
   }
 
   /** Judges again, now that the size is known, and takes the place if there is one. Deciding and
@@ -121,7 +115,7 @@ export class LedgerBook {
   tidy(now: number): boolean {
     this.#sql.exec("DELETE FROM days WHERE day < ?", dayOf(now));
     this.#sql.exec("DELETE FROM networks WHERE day < ?", dayOf(now));
-    this.#sql.exec("UPDATE reports SET network = NULL WHERE claimed_at < ?", startOfDay(now));
+    this.#sql.exec("UPDATE reports SET network = NULL WHERE claimed_at < ? AND network IS NOT NULL", startOfDay(now));
     this.#sql.exec("DELETE FROM reports WHERE received_at <= ?", now - expiryOf(0));
     return this.#sql.exec("SELECT 1 FROM reports UNION ALL SELECT 1 FROM days LIMIT 1").toArray().length > 0;
   }

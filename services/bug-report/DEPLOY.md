@@ -1,9 +1,9 @@
 # Putting the bug-report Worker live
 
 Run the steps in order, from this folder. Steps 1 and 2 need the person who owns the Cloudflare account,
-once. Everything after them runs without questions.
+once, and so does one setting at the end of step 6. Every command runs without questions.
 
-Costs are for a few reports a day, at Cloudflare's prices on 2026-12-15.
+The service runs on **Workers Free**. Costs are for a few reports a day, at Cloudflare's prices on 2026-12-15.
 
 ```bash
 cd services/bug-report
@@ -15,24 +15,30 @@ export FD_REPORT_FROM='<any name>@flightdeckapp.dev'   # needs no mailbox
 
 ## What the account looked like on 2026-12-15
 
-Checked without changing anything, with `npm run preflight`, `dig` and wrangler's list commands:
+Checked without changing anything, with `npm run preflight`, after steps 1 to 5:
 
-- **R2 is not turned on**, and there is no verified email address. Those are steps 1 and 2.
-- `flightdeckapp.dev` is active in the account. It has no Worker routes, and the names of the bucket and
-  the Worker are free.
-- **The DNS records in step 5 clash with nothing.** The domain has no MX, SPF, DKIM or DMARC record, and
-  nothing at `cf-bounce`.
-- The zone is on the Free plan, which allows one rate-limiting rule. Whether it already has one could not be
-  read with this login.
+- The bucket is there, private, with exactly the rule of step 4. The email records are there and are exactly those
+  of step 5. They clashed with nothing: the domain had no mail records before.
+- The Worker's name is free and the zone has no Worker routes, so go on from step 6.
+- Three other Workers in the account share its 100,000 requests a day.
 - The site answers every path with its front page, `/bug-report` included, so no page is hidden.
-- Whether the account is on Workers Paid could not be read with this login.
+- The zone is on the Free plan, which allows one rate-limiting rule. Whether it has one could not be read with this
+  login, so **check that the rule of step 1 is there**.
 
-## 1. Turn on R2, check the plan, add the rate-limiting rule (a person, in the dashboard)
+What the Worker uses, against Cloudflare's docs for the Free plan:
+
+| Part | On Free |
+|---|---|
+| Durable Object with SQLite storage | allowed; it is the only kind that is |
+| Rate-limit binding | the docs name no plan for it, and no price; the deploy will tell |
+| `send_email` | allowed, to verified addresses only |
+| Route on an existing site | allowed |
+| `limits.cpu_ms` | **refused** (100328), and removed |
+
+## 1. Turn on R2, add the rate-limiting rule (a person, in the dashboard)
 
 - **R2:** dash.cloudflare.com → R2 object storage → turn it on. It asks for a payment method.
   Free up to 10 GB stored.
-- **Plan:** Workers & Pages → Plans → **Workers Paid**, $5 a month for the whole account if it is not
-  on already. Hashing a large report takes about ten times the CPU the Free plan allows.
 - **Rate-limiting rule:** flightdeckapp.dev → Security → Security rules → Create rule → Rate limiting rules.
   wrangler has no command for this, and Cloudflare refuses this login's token for it, so a person has to do it.
   Free.
@@ -45,9 +51,12 @@ Checked without changing anything, with `npm run preflight`, `dig` and wrangler'
   | When rate exceeds | 10 requests per 10 seconds |
   | Then take action | Block, for 10 seconds |
 
-  It stops a flood from one address before the Worker runs, so before it is billed. The app sends one
-  request for each report, so a whole office behind one address stays far below it. If the zone's one
-  rule is already in use, leave that rule alone: the Worker's own limits hold without this one.
+  **This is the main defence, so do not go live without it.** The Free plan gives the whole account 100,000 Worker
+  requests a day, and past that every Worker in it stops until midnight UTC. Nothing inside the Worker can prevent
+  that, because a request it refuses has already been counted. This rule runs first, and what it blocks is not
+  counted. Without it one address sending twice a second is enough; with it, that takes three addresses. The app
+  sends one request for each report, so a whole office behind one address stays far below it. If the zone's one
+  rule is already in use, widen that rule to cover this path too.
 
   Check, after step 6: `for i in $(seq 15); do curl -s -o /dev/null -w '%{http_code} ' https://flightdeckapp.dev/bug-report; done`
   ends in 429s. Cloudflare's counts lag a little, so run it twice before deciding that it does not work.
@@ -60,9 +69,8 @@ Undo: cancel or delete each in the same place.
 npx wrangler email routing addresses create "$FD_REPORT_TO"
 ```
 
-Cloudflare emails that address a link, and **someone has to click it**. Cloudflare insists on this only on
-the Free plan. It is a step here on both because email to a verified address is free and outside every
-sending quota. Cost: none.
+Cloudflare emails that address a link, and **someone has to click it**. On the Free plan, email can go only to
+verified addresses. It is free and outside every sending quota. Cost: none.
 
 - Check: `npx wrangler email routing addresses list` shows it as verified.
 - Undo: `npx wrangler email routing addresses delete <id from that list> --force`
@@ -73,9 +81,10 @@ sending quota. Cost: none.
 npm run preflight
 ```
 
-Only reads. It lists everything the next steps create and ends with `PREFLIGHT PASS`, or with `STOP`, the
-reasons, and exit code 1 if a bucket, Worker, route or DNS record is already there. **Do not go on after
-a STOP.** After step 4 it stops by design, because the bucket then exists.
+Only reads. It lists everything the next steps create and ends with `PREFLIGHT PASS` and the step to go on from, or
+with `STOP`, the reasons, and exit code 1. **Do not go on after a STOP.** The bucket and the email records may be
+there already if they are exactly what steps 4 and 5 make; anything different is a STOP. So is a Worker or a
+route of ours, which means that step 6 is done: go to step 7.
 
 ## 4. The bucket and its 90 days
 
@@ -85,7 +94,7 @@ npx wrangler r2 bucket lifecycle set flight-deck-bug-reports --file lifecycle.js
 ```
 
 Creates a private bucket and one rule: delete everything after 90 days, and unfinished uploads after 1.
-Cost: none up to 10 GB, then $0.0185 per GB a month. The daily limits allow 90 GB at worst, about $1.50.
+Cost: none up to 10 GB, then $0.0185 per GB a month. The daily limits allow 37.7 GB at worst, about $0.51.
 
 - Check: `npx wrangler r2 bucket lifecycle list flight-deck-bug-reports` shows `delete-reports`, and
   `npx wrangler r2 bucket dev-url get flight-deck-bug-reports` says public access is off.
@@ -124,8 +133,15 @@ npx wrangler deploy
 
 Creates the Worker `flight-deck-bug-report`, its ledger (a Durable Object), its rate limit, and the route
 `flightdeckapp.dev/bug-report*`. **This is the moment the address becomes public.** The rest of the site is
-untouched: the Worker hands back any other path the wildcard catches, such as `/bug-reports`. Cost: none
-beyond the plan.
+untouched: the Worker hands back any other path the wildcard catches, such as `/bug-reports`. Cost: none.
+
+If Cloudflare refuses the deploy with 100328, something has set `limits.cpu_ms` again; the Free plan does not
+allow it.
+
+Then, **once, a person** sets what this route does when the account's 100,000 requests are used up: Workers & Pages →
+`flight-deck-bug-report` → Settings → Domains & Routes → the route → **Fail closed**. wrangler has no setting for it,
+and the docs do not say what a new route gets. With *fail open* the website would answer reports with its front
+page and 200.
 
 - Check: `curl https://flightdeckapp.dev/bug-report` says what the address is for, and
   `curl -s https://flightdeckapp.dev/ | head -5` is still the site.
@@ -155,7 +171,8 @@ Each sends one made-up report and checks the 201, the 200 for a retry, that the 
 objects in R2 through `fetch-report`, and that Cloudflare accepted the email. Then it deletes what it
 stored and ends with `LIVE TEST PASS`. If anything could not be deleted, it fails and names the object.
 
-`--large` sends 20 MB. Run it too: the small one can pass on a plan whose CPU limit breaks real reports.
+`--large` sends 1.9 MB, close to the most allowed. Run it too: it says how much CPU Cloudflare measured, and fails
+if any request took more than the Free plan's 10 ms.
 
 "Accepted" means that Cloudflare took the email, not that it arrived. **Look for two emails titled
 `SYNTHETIC LIVE TEST`**, in spam as well. Each test also leaves one line in the ledger, with no report text,
@@ -166,8 +183,6 @@ which counts towards that day's limits and is gone after 90 days.
 - New version: `../../scripts/test-bug-report.sh`, then `npx wrangler deploy`, then step 8.
 - Reports nobody was emailed about: `npm run fetch-report -- --unsent`.
 - Logs: the dashboard, under the Worker's Logs, or `npx wrangler tail`.
-- Spending: the Worker's own limits bound everything but Worker requests and CPU. At 100 hostile requests a
-  second, day and night, those two come to 249.2 M × $0.30 + 410.6 M ms × $0.02 = about $83 a month, and
-  the whole bill to about $85 plus the plan (the sums are in README.md). To cap that, set a Workers spending
-  limit: Billing → Spend Management. It covers exactly requests and CPU, and takes a while to act. At the
-  limit it stops **every** Worker in the account, not just this one.
+- Limits: if every Worker in the account stops at once and Cloudflare shows error 1027, the day's 100,000 requests
+  are used up. They come back at midnight UTC. Workers & Pages shows which Worker took them. If it was this one,
+  undo step 6 until the flood is over. README.md has the sums.
