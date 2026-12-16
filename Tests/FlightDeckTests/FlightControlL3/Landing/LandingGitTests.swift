@@ -1337,4 +1337,76 @@ final class LandingGitTests: XCTestCase {
         XCTAssertEqual(touching, [lane])
         XCTAssertEqual(none, [])
     }
+
+    /// A green test says something only about the files it ran on. Some files differ from their commit however
+    /// they are checked out, and those are no change.
+    func testWhatChangedUnderATestIsFound() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        // CRLF in a file that git takes for text.
+        try r.write("a\r\nb\r\n", to: "odd.txt")
+        _ = try r.commit("odd")
+        try r.write("odd.txt text\n", to: ".gitattributes")
+        let main = try r.commit("as text")
+        let why = await git.checkOut(main, in: r.landing.path)
+        XCTAssertNil(why)
+        func strayed() async -> LandingGit.Strayed? { await git.strayed(from: main, in: r.landing.path) }
+        let clean = await strayed()
+        XCTAssertEqual(clean?.isNothing, true, "\(String(describing: clean))")
+        try r.write("new", to: "built.o", in: r.landing)
+        let untracked = await strayed()
+        XCTAssertEqual(untracked?.isNothing, true, "tests may leave new files")
+        try r.write("edited", to: "shared.swift", in: r.landing)
+        let edited = await strayed()
+        XCTAssertEqual(edited, .init(isElsewhere: false, files: ["shared.swift"]))
+        // What a commit there would hold.
+        _ = try r.git("add", "shared.swift", in: r.landing)
+        let staged = await strayed()
+        XCTAssertEqual(staged?.files, ["shared.swift"])
+        _ = try r.git("commit", "-q", "-m", "x", in: r.landing)
+        let committed = await strayed()
+        XCTAssertEqual(committed, .init(isElsewhere: true, files: ["shared.swift"]))
+        let again = await git.checkOut(main, in: r.landing.path)
+        XCTAssertNil(again)
+        try r.write("a\r\nchanged\r\n", to: "odd.txt", in: r.landing)
+        let odd = await strayed()
+        XCTAssertEqual(odd?.files, ["odd.txt"])
+    }
+
+    func testTheCommitsOfAStretch() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.write("1", to: "one.swift", in: r.lane)
+        let one = try r.commit("one", in: r.lane)
+        try r.write("2", to: "two.swift", in: r.lane)
+        let two = try r.commit("two", in: r.lane)
+        let all = await git.commits(from: "main", to: two, in: r.main.path), none = await git.commits(from: two, to: one, in: r.main.path)
+        XCTAssertEqual(all, [one, two])
+        XCTAssertEqual(none, [])
+        let unknown = await git.commits(from: "nothing", to: two, in: r.main.path)
+        XCTAssertNil(unknown)
+    }
+
+    /// Which of the files that git left are still its copies, and which somebody changed.
+    func testACopyIsToldFromAnEdit() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.write("lane\n", to: "shared.swift", in: r.lane)
+        try r.write("new\n", to: "a b/new.swift", in: r.lane)
+        try r.write("other\n", to: "other.swift", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        try r.write("lane\n", to: "shared.swift")
+        try r.write("new\n", to: "a b/new.swift")
+        try r.write("edited\n", to: "other.swift")
+        let files = ["shared.swift", "a b/new.swift", "other.swift", "missing.swift"]
+        let copies = await git.copies(files, of: commit, in: r.main.path)
+        XCTAssertEqual(copies, ["shared.swift", "a b/new.swift", "missing.swift"])
+        try r.delete("other.swift")
+        let deleted = await git.copies(["other.swift"], of: commit, in: r.main.path), unknown = await git.copies(files, of: "nothing", in: r.main.path)
+        XCTAssertEqual(deleted, [], "the branch has it")
+        XCTAssertNil(unknown)
+    }
 }

@@ -129,9 +129,12 @@ final class FakeSwarmBackend: SwarmBackend {
         estimates.append((id, minutes)); return true
     }
     func openNeeds(project: URL) async -> [OpenNeed] { openNeedsCalls += 1; return needs }
-    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+    private(set) var needKeys: [String: String] = [:]
+    func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String? {
         await onCreateNeed?()
         if createNeedFails { return nil }
+        if let known = key.flatMap({ needKeys[$0] }) { return known }
+        if let key { needKeys[key] = "need-\(createdNeeds.count + 1)" }
         let id = "need-\(createdNeeds.count + 1)"
         createdNeeds.append(CreatedNeed(id: id, title: title, description: description, need: need)); log.add("create-need \(id)")
         return id
@@ -156,6 +159,7 @@ final class FakeSwarmBackend: SwarmBackend {
     private(set) var createdTasks: [CreatedTask] = []
     var reopenFails: Set<String> = []
     var createTaskFails = false
+    private(set) var createTaskCalls = 0
     var blocks: [String: ExecutionBlock] = [:]
     /// Runs after a task was reopened or made, so a rig can keep its graph in step.
     var onOpened: ((String) -> Void)?
@@ -168,6 +172,7 @@ final class FakeSwarmBackend: SwarmBackend {
         return true
     }
     func createTask(title: String, description: String, block: ExecutionBlock, intake: UUID, key: String, project: URL) async -> String? {
+        createTaskCalls += 1
         if createTaskFails { return nil }
         if let known = createdTasks.first(where: { $0.intake == intake && $0.key == key }) { return known.id }
         let id = "made-\(createdTasks.count + 1)"

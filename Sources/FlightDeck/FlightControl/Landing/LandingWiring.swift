@@ -19,20 +19,24 @@ struct LiveLandings {
             inputs: .init(
                 settings: { [weak store] in store?.laneReadiness($0) ?? .notSetUp },
                 graph: { [weak store] in store?.intakeService.projectGraph($0) },
-                closedWaves: { [weak store] id, also in
-                    guard let intakes = store?.intakeService, let intake = intakes.intake(id),
-                          let graph = intakes.projectGraph(intake.projectPath) else { return nil }
+                closedWaves: { [weak store] id, project, also in
+                    guard let intakes = store?.intakeService, let graph = intakes.projectGraph(project) else { return nil }
+                    // In the Trash, with its plan. Its branch lands once it can do nothing more.
+                    guard intakes.intake(id) != nil else { return [:] }
                     if plannedOver[id] == nil { plannedOver[id] = intakes.triageGraph(id) }
                     // With no plan there are no waves. It lands when it can do nothing more.
                     var live = graph.beads
                     for task in also { live[task]?.status = "closed" }
-                    guard let set = intakes.releasedTaskSet(id, graph: plannedOver[id], live: live) else { return [] }
-                    return Set(WaveProgress.of(set).completed.map { $0 + 1 })
+                    guard let set = intakes.releasedTaskSet(id, graph: plannedOver[id], live: live) else { return [:] }
+                    return WaveProgress.finished(set)
                 },
-                owner: { [weak store] task, project in
-                    guard let intakes = store?.intakeService, let graph = intakes.projectGraph(project) else { return nil }
-                    let key = SwarmService.key(project)
-                    return SwarmMembership.owners(intakes.reconcileIntakes().filter { SwarmService.key($0.project) == key }, graph: graph)[task]
+                owners: { [weak store] project in
+                    guard let intakes = store?.intakeService, let graph = intakes.projectGraph(project) else { return [:] }
+                    return SwarmMembership.everyOwner(intakes.releasedIntakes(inProject: project), graph: graph)
+                },
+                reach: { [weak store] id in
+                    guard let intakes = store?.intakeService, intakes.intake(id) != nil else { return .trashed }
+                    return intakes.isArchived(id) ? .archived : .planned
                 },
                 closed: { visibility.closed(project: $0) },
                 message: { [weak swarm] in await swarm?.host?.tellAgent($0, $1) ?? false },
@@ -42,10 +46,7 @@ struct LiveLandings {
                 environment: { [weak store] in
                     GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: store?.controlSocket?.path ?? "", shims: nil)
                 },
-                mayManage: { [weak store] caller, project in
-                    guard case .session(let tab) = caller, ControlScope.flightControlLevel() == .ownProject else { return true }
-                    return store.flatMap { store in store.projectID(ofSession: tab).flatMap(store.projectPath) }.map(SwarmService.key) == SwarmService.key(project)
-                },
+                mayManage: { [weak store] in Self.mayManage($0, $1, in: store, level: ControlScope.flightControlLevel()) },
                 path: { [weak store] in store?.projectPath($0) },
                 home: { [weak store] id in store.flatMap { store in store.projectID(ofSession: id).flatMap(store.projectPath) } },
                 lastBlock: { [weak swarm] tab in
@@ -65,6 +66,14 @@ struct LiveLandings {
             exists: { [weak store] in store?.isInLandingFolder($0) ?? false },
             ended: { [weak store] in store?.agentProcessEnded($0) ?? false },
             status: { [weak store] in store?.status(for: $0) },
+            tell: { [weak swarm] in await swarm?.host?.tellAgent($0, $1) ?? false },
+            tabs: { [weak store] folder in
+                let folder = SessionStore.comparablePath(folder)
+                return (store?.repos.flatMap(\.sessions) ?? []).filter {
+                    SessionStore.isInLandingFolder($0) && SessionStore.comparablePath(LaneNames.landing(checkout: $0.workingDirectory)) == folder
+                }.map(\.id)
+            },
+            name: { [weak store] in store?.session(for: $0)?.title },
             close: { [weak store] in store?.closeSession($0) },
             route: { [weak routing] project in routing.flatMap { Self.route($0, project: project) } },
             codexHasFullAccess: { [weak preferences] project in
@@ -76,7 +85,7 @@ struct LiveLandings {
             sides: { [weak store, weak swarm] run, files in
                 guard let store, let swarm else { return (.init(), .init()) }
                 return await LandingSides(git: git, closed: visibility.closed(project: run.project), backend: swarm.backend)
-                    .sides(of: run, files: files, plan: { await store.plan(of: $0) }, owner: { service.inputs.owner($0, run.project) })
+                    .sides(of: run, files: files, plan: { await store.plan(of: $0) }, owners: service.inputs.owners(run.project))
             },
             tasks: { [weak swarm] run in
                 guard let swarm else { return [] }
@@ -85,6 +94,13 @@ struct LiveLandings {
         service.helper = integrator
         self.service = service
         self.integrator = integrator
+    }
+
+    /// Settings, "Agents in tabs may manage Flight Control": whether this caller may change the landings of a
+    /// project. Read-only was refused at the socket.
+    static func mayManage(_ caller: ControlCaller, _ project: String, in store: SessionStore?, level: FlightControlScopeLevel) -> Bool {
+        guard case .session(let tab) = caller, level == .ownProject else { return true }
+        return store.flatMap { store in store.projectID(ofSession: tab).flatMap(store.projectPath) }.map(SwarmService.key) == SwarmService.key(project)
     }
 
     /// What the project's rules say for the kind `integrate`, if it has that kind and a rule for it. A model
@@ -108,20 +124,21 @@ struct LandingSides {
 
     /// The tasks on each side whose work touched these files, and the plans they come from.
     @MainActor
-    func sides(of run: LandingRun, files: [String], plan: (UUID) async -> String?, owner: (String) -> UUID?) async -> (main: LandingPrompt.Side, branch: LandingPrompt.Side) {
+    func sides(of run: LandingRun, files: [String], plan: (UUID) async -> String?, owners: [String: UUID]) async -> (main: LandingPrompt.Side, branch: LandingPrompt.Side) {
         guard let source = run.source, let main = run.mainTip else { return (.init(), .init()) }
         func side(_ from: String, _ to: String, _ closed: [LaneVisibility.Closed]) async -> LandingPrompt.Side {
-            let commits = await git.commits(from: from, to: to, touching: files, most: Self.mostCommits, in: run.project) ?? []
+            var left = await git.commits(from: from, to: to, touching: files, most: Self.mostCommits, in: run.project) ?? []
+            // Git is asked only about the closes of this stretch, and once for each: they are kept for weeks.
+            let here = left.isEmpty ? [] : await git.commits(from: from, to: to, in: run.project) ?? []
             var tasks: [String] = []
-            for commit in commits {
-                // A task's commits end with the one it was closed at, so the first close that has this one.
-                for close in closed where await git.contains(commit, in: close.commit, checkout: run.project) == true {
-                    if !tasks.contains(close.task) { tasks.append(close.task) }
-                    break
-                }
+            for close in closed where !left.isEmpty && here.contains(close.commit) {
+                // A task's commits end with the one it was closed at, so the first close that has one of these.
+                let its = await git.commits(from: from, to: close.commit, in: run.project) ?? []
+                if left.contains(where: its.contains), !tasks.contains(close.task) { tasks.append(close.task) }
+                left.removeAll(where: its.contains)
             }
             var path: String?
-            if let intake = tasks.lazy.compactMap(owner).first { path = await plan(intake) }
+            if let intake = tasks.lazy.compactMap({ owners[$0] }).first { path = await plan(intake) }
             return .init(tasks: await details(tasks, run), plan: path)
         }
         return (await side(source, main, closed.filter { $0.lane != run.branch }), await side(main, source, closed.filter { $0.lane == run.branch }))
@@ -131,8 +148,8 @@ struct LandingSides {
     @MainActor
     func tasks(of run: LandingRun) async -> [TaskDetail] {
         var tasks: [String] = []
-        for close in closed.reversed() where close.lane == run.branch && tasks.count < Self.mostTasks {
-            guard let main = run.mainTip, await git.contains(close.commit, in: main, checkout: run.project) == false else { continue }
+        guard let main = run.mainTip, let source = run.source, let here = await git.commits(from: main, to: source, in: run.project) else { return [] }
+        for close in closed.reversed() where close.lane == run.branch && here.contains(close.commit) && tasks.count < Self.mostTasks {
             tasks.append(close.task)
         }
         return await details(tasks.reversed(), run)

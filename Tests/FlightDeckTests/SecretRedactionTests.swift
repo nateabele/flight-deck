@@ -30,4 +30,30 @@ final class SecretRedactionTests: XCTestCase {
         XCTAssertEqual(SecretRedaction.redact("AWS_SECRET_ACCESS_KEY=\(aws)"), "AWS_SECRET_ACCESS_KEY=[redacted]")
         XCTAssertEqual(SecretRedaction.redact("no secrets in this sentence"), "no secrets in this sentence")
     }
+
+    /// A test's log can print any of these, and its end goes into a task.
+    func testTheTokensOfOtherServicesAreRedacted() {
+        func run(_ n: Int) -> String { String(repeating: "aB3", count: n) }
+        for token in ["github_pat_11ABCDEFG0_" + run(10), "ASIAABCDEFGHIJKLMNOP", "glpat-" + run(8), "xoxb-123456789012-" + run(6), "xapp-1-A1-" + run(6),
+                      "npm_" + run(12), "pypi-" + run(20), "hf_" + run(12), "dop_v1_" + String(repeating: "0af1", count: 16), "SG." + run(8) + "." + run(14),
+                      "sk_live_" + run(8), "rk_test_" + run(8), "whsec_" + run(10), "AIza" + String(repeating: "x", count: 35), "ya29." + run(10), "GOCSPX-" + run(9)] {
+            XCTAssertEqual(SecretRedaction.redact("with \(token) in it"), "with [redacted] in it", token)
+        }
+        XCTAssertEqual(SecretRedaction.redact("git clone https://me:hunter2@example.com/a/b"), "git clone https://me:[redacted]@example.com/a/b")
+        XCTAssertEqual(SecretRedaction.redact("POST https://hooks.slack.com/services/T0/B0/abc"), "POST https://hooks.slack.com/services/[redacted]")
+        XCTAssertEqual(SecretRedaction.redact("Authorization: Basic dXNlcjpwdw=="), "Authorization: Basic [redacted]")
+        XCTAssertEqual(SecretRedaction.redact("private_key=abc credentials: def"), "private_key=[redacted] credentials: [redacted]")
+        let key = "-----BEGIN RSA PRIVATE KEY-----\n\(run(20))\n\(run(20))\n-----END RSA PRIVATE KEY-----"
+        XCTAssertEqual(SecretRedaction.redact("a\n\(key)\nb"), "a\n[redacted]\nb")
+        // The end of a log can begin or stop in the middle of one.
+        XCTAssertEqual(SecretRedaction.redact(String(key.dropLast(40))), "[redacted]")
+        XCTAssertEqual(SecretRedaction.redact(String(key.dropFirst(32))), "[redacted]")
+    }
+
+    func testOrdinaryNamesStay() {
+        for text in ["global-variables-are-not-allowed-here", "npm_config_registry is not set at all", "hf_model_name_is_long_enough", "https://example.com:8080/a@b/c",
+                     "testKeychainTokenIsStored passed", "GlyphTests.swift:12 failed"] {
+            XCTAssertEqual(SecretRedaction.redact(text), text)
+        }
+    }
 }

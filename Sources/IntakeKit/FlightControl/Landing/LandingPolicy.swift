@@ -13,6 +13,8 @@ public enum LandingEvent: Equatable, Sendable {
     case nothingToLand(from: String, main: String)
     case resolved(String, from: String, main: String)
     case tested(GateVerdict, of: String)
+    /// Its tests say nothing any more: the project has another test command now.
+    case retest(of: String)
     case fixAssigned([String], of: String)
     case fixesClosed
     case notOurs(of: String)
@@ -80,7 +82,7 @@ public enum LandingPolicy {
         case .built(_, let source, let main), .conflicted(_, let source, let main), .nothingToLand(let source, let main),
              .resolved(_, let source, let main):
             if source != run.source || main != run.mainTip { return run }
-        case .tested(_, let merge), .fixAssigned(_, let merge), .notOurs(let merge), .landed(let merge):
+        case .tested(_, let merge), .retest(let merge), .fixAssigned(_, let merge), .notOurs(let merge), .landed(let merge):
             if merge != run.merge { return run }
         default:
             break
@@ -118,6 +120,9 @@ public enum LandingPolicy {
         // Tested even in a rebuild: what an agent wrote here, no test has seen.
         case (.conflict, .resolved(let merge, _, _)):
             r.source = merge
+            test(merge)
+
+        case (.testing, .retest(let merge)), (.retesting, .retest(let merge)), (.testingMain, .retest(let merge)), (.waitingForMain, .retest(let merge)):
             test(merge)
 
         // `again` in `retesting` is a third run and changes nothing here. In `testingMain` it comes

@@ -95,4 +95,112 @@ final class LandingWiringTests: XCTestCase {
         let tab = await ask("resolved", as: ControlEnvironment.token(for: UUID(), secret: harness.service.controlSecret))
         XCTAssertNotEqual(tab, "out_of_scope")
     }
+
+    // MARK: Who says what
+
+    private var projectKey: String { SwarmService.key(rig.projectURL.path) }
+
+    /// The Integrator of the project, as the file names it, with a question open.
+    private func integrator(_ tab: UUID) throws {
+        let folder = rig.store.resolvedSwarmsRoot.appendingPathComponent("landings")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let question: [String: Any] = ["run": UUID().uuidString, "about": "x", "askedAt": 0]
+        try JSONSerialization.data(withJSONObject: ["v": 1, "projects": [projectKey: ["session": tab.uuidString, "question": question]]])
+            .write(to: folder.appendingPathComponent("agents.json"))
+        let integrator = try XCTUnwrap(rig.store.flightControlGraph?.landings?.integrator)
+        integrator.load()
+        XCTAssertTrue(integrator.isIntegrator(tab, project: projectKey), "precondition")
+    }
+
+    /// A tab with no Flight Control name is the Integrator's too, and the rest of that event is not for it.
+    func testTheIntegratorIsHeardWithNoIdentity() throws {
+        let tab = rig.store.newSession(in: rig.projectURL)
+        XCTAssertNil(tab.flywheelIdentity, "precondition")
+        try integrator(tab.id)
+        rig.store.apply(.outputSignals([.blocked("they cannot both hold")]), to: tab.id)
+        let saved = try String(contentsOf: rig.store.resolvedSwarmsRoot.appendingPathComponent("landings/agents.json"), encoding: .utf8)
+        XCTAssertTrue(saved.contains("they cannot both hold"), saved)
+    }
+
+    private final class Codex: CodexTransport {
+        nonisolated static let thread = "01a01269-baa6-7493-8d15-8fa21bcb602b"
+        var onLine: ((String) -> Void)?
+        func send(_ line: String) {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = object["id"] as? Int else { return }
+            onLine?(object["method"] as? String == "thread/start"
+                ? #"{"id":\#(id),"result":{"thread":{"id":"\#(Self.thread)","cwd":"/tmp","path":"/r/x.jsonl"}}}"# : #"{"id":\#(id),"result":{}}"#)
+        }
+    }
+
+    /// codex runs all its tabs' commands in one process, under the token of whichever tab started it. The thread
+    /// says whose command it is: here the Integrator's, under another tab's token.
+    func testAnAnswerCountsAsTheTabsWhoseThreadItIs() async throws {
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: Codex()), rolloutExists: { _ in true })
+        adapter.sharedSocketPath = "/tmp/codex.sock"
+        let account = try XCTUnwrap(rig.preferences.account(for: .codex, project: rig.projectURL.path)?.id)
+        for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
+        let codex = try await rig.store.createSession(agent: .codex, in: rig.projectURL.path, selecting: false).get()
+        try integrator(codex)
+        var book = LandingBook()
+        book.behind = ["fc/x"]
+        LandingStore(root: rig.store.resolvedSwarmsRoot).save(book, project: projectKey)
+        for _ in 0..<200 where !rig.store.lockService.isReady { try await Task.sleep(nanoseconds: 10_000_000) }
+        let harness = FleetTestHarness(store: rig.store)
+        harness.service.scopeLevel = { .full }
+        let socket = "/tmp/fdlt-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: socket))
+        defer { harness.service.stop() }
+        func ask(_ caller: String) async -> String {
+            let client = FleetClient(localCaller: caller)
+            defer { client.disconnect() }
+            let ready = expectation(description: "snapshot"), answered = expectation(description: "reply")
+            var said = ""
+            client.onFrame = { frame in
+                switch frame {
+                case .snapshot: ready.fulfill()
+                case .landing(_, let reply): said = reply.text ?? reply.status; answered.fulfill()
+                case .err(_, let code, _): said = code; answered.fulfill()
+                default: break
+                }
+            }
+            client.connect(toLocal: socket, lastSeq: 0)
+            await fulfillment(of: [ready], timeout: 10)
+            _ = client.send(FleetRequest.landing(WireLandingRequest(op: "resolved", about: "x")))
+            await fulfillment(of: [answered], timeout: 10)
+            return said
+        }
+        let starter = ControlEnvironment.token(for: UUID(), secret: harness.service.controlSecret)
+        let alone = await ask(starter), pinned = await ask(starter + "#codex-thread=" + Codex.thread)
+        XCTAssertEqual(alone, LandingText.notYours)
+        XCTAssertEqual(pinned, LandingText.questionIsOver, "it is the Integrator, and nothing is asked")
+    }
+
+    func testATabMayManageTheLandingsOfItsOwnProjectOnly() {
+        let mine = rig.store.newSession(in: rig.projectURL).id, other = rig.store.newSession(in: rig.secondProjectURL).id
+        func may(_ caller: ControlCaller, _ level: FlightControlScopeLevel) -> Bool { LiveLandings.mayManage(caller, rig.projectURL.path, in: rig.store, level: level) }
+        XCTAssertTrue(may(.session(mine), .ownProject))
+        XCTAssertFalse(may(.session(other), .ownProject))
+        XCTAssertFalse(may(.session(UUID()), .ownProject), "a tab that is gone")
+        XCTAssertTrue(may(.session(other), .followsLevel))
+        XCTAssertTrue(may(.human, .ownProject))
+    }
+
+    /// A landing has no tab to go to.
+    func testAClickOnALandingsNotificationOpensItsProject() throws {
+        let service = try XCTUnwrap(rig.store.flightControlGraph?.landings?.service)
+        let other = rig.store.newSession(in: rig.secondProjectURL), tab = rig.store.newSession(in: rig.projectURL)
+        rig.store.selectSession(other.id)
+        XCTAssertNil(service.intake(ofAlert: UUID()))
+        let run = LandingRun(project: projectKey, intake: UUID(), swarm: UUID(), title: "t", branch: "fc/x", worktree: "/w", waves: [1], stage: .halted,
+                             since: Date(), startedAt: Date(), reason: "r")
+        var book = LandingBook()
+        book.runs = [run]
+        LandingStore(root: rig.store.resolvedSwarmsRoot).save(book, project: projectKey)
+        service.clockTick()
+        XCTAssertEqual(service.intake(ofAlert: run.id)?.intake, run.intake)
+        rig.store.openAlert(run.id)
+        XCTAssertEqual(rig.store.selectedProjectID, rig.store.projectID(ofSession: tab.id))
+        rig.store.openAlert(other.id)
+        XCTAssertEqual(rig.store.selectedSessionID, other.id)
+    }
 }

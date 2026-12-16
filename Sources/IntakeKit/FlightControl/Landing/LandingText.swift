@@ -13,6 +13,8 @@ public struct LandingWait: Codable, Equatable, Sendable {
         case folder
         /// A test run that was ended still has that folder.
         case lastRun
+        /// The Integrator's agent still works there. The name of its tab.
+        case integrator(String)
         /// Agents use the stack that all branches share.
         case stack(String, [String])
         /// Agents of main have these files.
@@ -37,17 +39,17 @@ public struct LandingWait: Codable, Equatable, Sendable {
     public static let long: TimeInterval = 30 * 60
 
     /// Whether the person should hear of it after `long`. Not for an agent with a task, whose lease has its
-    /// own alarm, nor for another landing.
+    /// own alarm, nor for another landing. The Integrator's tab rings earlier, and also when nothing waits.
     public var hasAlarm: Bool {
         switch what {
-        case .agents, .turn, .files: false
+        case .agents, .turn, .files, .integrator: false
         case .tabs, .folder, .lastRun, .stack, .retrying: true
         }
     }
     /// Whether `other` is the same wait: who is waited for may change.
     public func isSame(as other: What) -> Bool {
         switch (what, other) {
-        case (.agents, .agents), (.tabs, .tabs), (.turn, .turn), (.folder, .folder), (.lastRun, .lastRun), (.stack, .stack), (.files, .files): true
+        case (.agents, .agents), (.tabs, .tabs), (.turn, .turn), (.folder, .folder), (.lastRun, .lastRun), (.integrator, .integrator), (.stack, .stack), (.files, .files): true
         case (.retrying(let a), .retrying(let b)): a == b
         default: false
         }
@@ -60,7 +62,12 @@ public enum LandingText {
     // MARK: Where it stands
 
     /// What every screen shows.
-    public static func line(_ run: LandingRun, waiting: LandingWait.What? = nil) -> String {
+    /// `left`: files of the branch's folder that nobody committed, which stay there.
+    public static func line(_ run: LandingRun, waiting: LandingWait.What? = nil, left: [String] = []) -> String {
+        stands(run, waiting) + (left.isEmpty ? "" : ". Not in this landing: \(names(left)), uncommitted on the branch")
+    }
+
+    private static func stands(_ run: LandingRun, _ waiting: LandingWait.What?) -> String {
         let head = name(run)
         if run.stage == .halted { return "Landing stopped: " + (run.reason ?? "nobody knows why") }
         if run.stage == .waitingForMain, let reason = run.reason { return "Landing waits for you: " + reason }
@@ -69,6 +76,7 @@ public enum LandingText {
         case .turn(let title)?: return "\(head) · after \(title)"
         case .folder?: return "\(head) · preparing a folder for its tests"
         case .lastRun?: return "\(head) · an earlier test run is ending"
+        case .integrator(let tab)?: return "\(head) · waiting until the tab \(LockText.shownName(tab)) stops working in the landing folder"
         case .stack(let name, let agents)?: return "\(head) · waiting for \(list(agents)) to free the stack \(name)"
         case .files(let holders)?:
             let files = holders.flatMap(\.files)
@@ -119,8 +127,15 @@ public enum LandingText {
         for (path, name) in places.sorted(by: { $0.key.count > $1.key.count }) where path.count > 1 {
             text = text.replacingOccurrences(of: path + "/", with: "").replacingOccurrences(of: path, with: name)
         }
-        text = text.replacingOccurrences(of: "(?<![\\p{L}\\p{N}_.~:/-])/(?:[^\\s/'\"():,]+/)+([^\\s/'\"():,]*)", with: "$1", options: .regularExpression)
-        return one(text, 300)
+        return one(withoutPaths(text), 300)
+    }
+
+    /// Every absolute path by its last part alone. Not a web address, nor a path inside the project. A path can
+    /// follow a colon, a "=" or a compiler's flag.
+    static func withoutPaths(_ text: String) -> String {
+        text.replacingOccurrences(of: "file://(?=/)", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "(?:(?<![\\p{L}\\p{N}_.~/-])|(?<=(?:^|\\s)-[A-Za-z]))/(?!/)(?:[^\\s/'\"`<>():,;]+/)+([^\\s/'\"`<>():,;]*)", with: "$1",
+                                  options: .regularExpression)
     }
 
     public static let notSetUp = "separate branches are no longer set up for this project"
@@ -130,10 +145,31 @@ public enum LandingText {
     public static func elsewhere(_ head: String?, branch: String) -> String {
         "its folder is on \(head.map(LockText.shown) ?? "no branch"), not on \(LockText.shown(branch))"
     }
+    public static func branchIsGone(_ branch: String) -> String { "the branch \(LockText.shown(branch)) is gone" }
     public static let cutOff = "the tests were cut off twice"
     public static let timedOut = "the tests took longer than 3 hours"
-    public static func partly(_ files: [String]) -> String {
-        "git stopped halfway. The main checkout has a part of this branch in \(names(files)), and it is not committed"
+    /// `why` is the runner's own: the login shell ended first, or the folder could not be opened.
+    public static func nothingRan(_ why: String) -> String { "the tests did not run" + (why.isEmpty ? "" : ": " + plain(why)) }
+    /// Twice in a row. `files` is empty when only another commit was made there.
+    public static func changedUnderTest(_ files: [String]) -> String {
+        files.isEmpty ? "something was committed in the landing folder while the tests ran, twice, so they say nothing about this branch"
+            : "\(names(files)) changed in the landing folder while the tests ran, twice, so they say nothing about this branch. The tests must leave the project's own files as they are"
+    }
+    /// What git left in main's checkout is nobody's work: it is on the branch. So nobody is told to commit it,
+    /// which would put untested code on main. `edited`: those that somebody changed since, whose work that is.
+    public static func partly(_ files: [String], edited: [String] = [], branch: String) -> String {
+        if !edited.isEmpty {
+            return "git stopped halfway, and left files of the branch in the main checkout. Nothing lands until they are gone. \(names(edited)) \(edited.count == 1 ? "was" : "were") changed there since, so keep that work first"
+        }
+        return files.count == 1
+            ? "git stopped halfway, and left a copy of the branch's \(names(files)) in the main checkout. Nothing lands until it is gone: move it to the Trash, or put it back as it is on main. The work is safe on \(LockText.shown(branch))"
+            : "git stopped halfway, and left copies of the branch's \(names(files)) in the main checkout. Nothing lands until they are gone: move them to the Trash, or put them back as they are on main. The work is safe on \(LockText.shown(branch))"
+    }
+    public static func archived(_ intake: String, _ tasks: [String]) -> String {
+        "\(one(intake, 60)) is archived, so nobody can fix \(list(tasks)). Restore it, then retry"
+    }
+    public static func inTrash(_ intake: String, _ tasks: [String]) -> String {
+        "the intake \(one(intake, 60)) is in the Trash, so nobody can fix \(list(tasks)). Put it back, then retry"
     }
     /// Changes in the main checkout that belong to no agent, so only the person can say what they are.
     public static func unheld(_ files: [String]) -> String {
@@ -147,8 +183,9 @@ public enum LandingText {
     public static func wrongBranch(_ other: String?, main: String) -> String {
         "the main checkout is on \(other.map(LockText.shown) ?? "no branch"), not on \(LockText.shown(main))"
     }
+    /// The 30 minutes are the landing's. Who has the files can have changed in that time.
     public static func late(_ holders: [LandingWait.Holder]) -> String {
-        "\(list(holders.map(\.agent))) \(holders.count == 1 ? "has" : "have") had \(short(holders.flatMap(\.files))) open for 30 minutes"
+        "it has waited 30 minutes for \(short(holders.flatMap(\.files))), which \(list(holders.map(\.agent))) \(holders.count == 1 ? "has" : "have") open"
     }
 
     /// The files that git names in "would be overwritten by merge", each on a line of its own after a tab.
@@ -162,6 +199,16 @@ public enum LandingText {
     public static func waitsForYou(_ banner: String) -> String { "Landing waits for you: " + plain(banner) }
     public static let waitsForRetry = "Landing waits for you: its agents were stopped. Retry lands what they finished"
     public static let gitIsSilent = "Landing · git does not answer in the main checkout"
+    public static let tasksUnknown = "Landing · the tasks of this intake cannot be read"
+    public static let notBegun = "Landing has not begun yet"
+    public static func stands(stopped why: String) -> String { "Landing stopped: " + why }
+    public static func gone(_ branch: String) -> String {
+        "Landing waits for you: the branch \(LockText.shown(branch)) is gone, so nothing of it lands until it is there again"
+    }
+    /// Closed tasks whose closing commit is neither on the branch nor on main.
+    public static func notThere(_ tasks: [String], branch: String) -> String {
+        "Landing waits for you: \(list(tasks)) \(tasks.count == 1 ? "was" : "were") closed with work that is not on \(LockText.shown(branch)). Bring it there, or press Retry if nothing is missing"
+    }
 
     // MARK: What a branch does that is not landing
 
@@ -180,7 +227,11 @@ public enum LandingText {
     public static let allOnMain = "Everything on this branch is on main."
     public static let openTasks = "This intake still has open tasks. Run it again: what it finishes lands by itself."
     public static let unread = "Flight Deck could not read the branch. Try again in a minute."
-    public static func busy(_ line: String) -> String { "It is under way. \(line)." }
+    public static func busy(_ line: String, needsYou: Bool) -> String {
+        needsYou ? "\(line). It goes on by itself after that." : "It is under way. \(line)."
+    }
+    public static let noTasksYet = "Flight Deck does not know the tasks of this intake yet. Try again in a minute."
+    public static let noSuchIntake = "That does not name an intake."
     public static let noLog = "No tests have run for this branch yet."
 
     // MARK: Answers to the Integrator
@@ -201,7 +252,11 @@ public enum LandingText {
         "\(list(tasks)) \(tasks.count == 1 ? "is not a task" : "are not tasks") of this branch. Name one of its tasks, or use file."
     }
     public static func notReopened(_ tasks: [String]) -> String { "\(list(tasks)) could not be reopened. Run the command again." }
-    public static func reopened(_ tasks: [String]) -> String { "\(list(tasks)) went back to an agent. You are finished." }
+    /// `failed`: named too, and still closed.
+    public static func reopened(_ tasks: [String], failed: [String] = []) -> String {
+        "\(list(tasks)) went back to an agent. "
+            + (failed.isEmpty ? "" : "\(list(failed)) could not be reopened, so the landing does not wait for \(failed.count == 1 ? "it" : "them"). ") + "You are finished."
+    }
     public static let notFiled = "The task could not be made. Run the command again."
     public static func filed(_ task: String) -> String { "\(task) is open on the branch. You are finished." }
     public static let goesOn = "The branch lands as it is. You are finished."
@@ -223,13 +278,13 @@ public enum LandingText {
     // MARK: In a task
 
     /// `text` without this Mac's folders: a project may publish its tasks. `places` are cut out, longest
-    /// first, and the home folder becomes "~".
+    /// first, the home folder becomes "~", and any other absolute path its last part.
     public static func withoutPlaces(_ text: String, places: [String], home: String = NSHomeDirectory()) -> String {
         var text = text
         for place in places.sorted(by: { $0.count > $1.count }) where place.count > 1 {
             text = text.replacingOccurrences(of: place + "/", with: "").replacingOccurrences(of: place, with: ".")
         }
-        return home.count > 1 ? text.replacingOccurrences(of: home, with: "~") : text
+        return withoutPaths(home.count > 1 ? text.replacingOccurrences(of: home, with: "~") : text)
     }
 
     /// The comment on a task that goes back to an agent, and the body of one that is made for a failure.
@@ -245,6 +300,18 @@ public enum LandingText {
             : failures.prefix(40).map { "- " + one($0, 200) }.joined(separator: "\n") + (failures.count > 40 ? "\n- and \(failures.count - 40) more" : "")
         return ("Main fails its own tests",
                 "Flight Deck ran the project's tests on main at \(commit.prefix(12)), without any branch, and these failed:\n\(named)\n\nNo branch caused it. Branches go on landing while they add no failure of their own." + log(tail, intake))
+    }
+
+    /// Why nobody repairs main. `intake` is the one that works on main, if any does.
+    public static func redMainUnfiled(_ failures: [String], intake: String?, hasNeed: Bool) -> String {
+        let what = failures.isEmpty ? "see the log" : list(failures)
+        guard let intake else { return "No intake works on main, so nobody repairs it: \(what)." + (hasNeed ? "" : " The task for it could not be made.") }
+        return "The task for it could not be made in \(one(intake, 60)), so nobody repairs it: \(what)."
+    }
+
+    /// The Integrator's question is over, and its agent goes on.
+    public static func integratorGoesOn(_ tab: String) -> (title: String, body: String) {
+        ("The Integrator is still at work", "Its question is over, but the tab \(LockText.shownName(tab)) still works in the landing folder after 10 minutes. No branch lands until it stops.")
     }
 
     private static func log(_ tail: String, _ intake: UUID) -> String {

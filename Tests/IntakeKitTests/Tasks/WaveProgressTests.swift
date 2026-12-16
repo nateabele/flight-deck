@@ -84,4 +84,11 @@ final class WaveProgressTests: XCTestCase {
         XCTAssertEqual(progress.newlyCompleted(since: []), [0])
         XCTAssertEqual(progress.newlyCompleted(since: [0]), [])
     }
+
+    /// What a landing brings: from 1, and with the ids that the project knows the tasks by.
+    func testTheFinishedWavesWithTheirTasks() {
+        let set = released([create("a"), create("b"), create("c"), create("d"), blocks("c", on: .new("a")), blocks("d", on: .new("c"))],
+                           ["a": "closed", "b": "closed", "c": "open", "d": "closed"])
+        XCTAssertEqual(WaveProgress.finished(set), [1: ["fd-a", "fd-b"], 3: ["fd-d"]])
+    }
 }

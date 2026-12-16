@@ -29,6 +29,11 @@ final class LandingAgentTests: XCTestCase {
         var takesPrompts = true
         var main = LandingPrompt.Side(), branch = LandingPrompt.Side()
         var tasks: [TaskDetail] = []
+        var told: [(session: UUID, text: String)] = []
+        var hearsApp = true
+        /// Tabs in the landing folder that the agent did not open.
+        var others: [UUID] = []
+        var names: [UUID: String] = [:]
     }
 
     private var desk: Desk!
@@ -43,7 +48,7 @@ final class LandingAgentTests: XCTestCase {
 
     private func agent() -> LandingAgent {
         let desk = desk!
-        return LandingAgent(root: root, inputs: .init(
+        let agent = LandingAgent(root: root, inputs: .init(
             open: { project, launch, folder in
                 await Task.yield()
                 guard !desk.refusesToOpen else { return nil }
@@ -64,9 +69,17 @@ final class LandingAgentTests: XCTestCase {
                 return true
             },
             exists: { desk.tabs.contains($0) }, ended: { desk.ended.contains($0) }, status: { desk.status[$0] },
+            tell: { id, text in
+                guard desk.hearsApp else { return false }
+                desk.told.append((id, text))
+                return true
+            },
+            tabs: { _ in desk.others }, name: { desk.names[$0] },
             close: { desk.closed.append($0); desk.tabs.remove($0); desk.status[$0] = nil },
             route: { _ in desk.route }, codexHasFullAccess: { _ in desk.codexHasFullAccess }, readable: { _ in ["/state/gates"] }, run: { desk.runs[$0] },
             sides: { _, _ in (desk.main, desk.branch) }, tasks: { _ in desk.tasks }), now: { desk.now })
+        agent.load()
+        return agent
     }
 
     private func conflict(_ source: String = "5d41402abc4b2a76", in project: String = "/p/A") -> LandingRun {
@@ -687,5 +700,95 @@ final class LandingAgentTests: XCTestCase {
         XCTAssertEqual(agent.pass(), [])
         XCTAssertTrue(desk.closed.isEmpty)
         XCTAssertEqual(desk.opened.count, 1)
+    }
+
+    // MARK: After a question
+
+    /// The landing was stopped, halted or turned off while the agent worked on its answer.
+    func testAQuestionThatEndsWithNoAnswerIsToldOnce() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        desk.status[session] = SessionStatus(activity: .busy)
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.told.count, 0)
+        desk.hearsApp = true
+        // Also over a restart.
+        let next = self.agent()
+        for _ in 0..<3 { _ = next.pass(); await settle() }
+        XCTAssertEqual(desk.told.map(\.session), [session])
+        XCTAssertEqual(desk.told.first?.text, LandingPrompt.over(run))
+    }
+
+    func testOneThatGaveUpIsToldToo() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        desk.status[session] = SessionStatus(activity: .busy)
+        wait(minutes: 121)
+        XCTAssertEqual(agent.pass().count, 1)
+        await settle()
+        XCTAssertEqual(desk.told.count, 1)
+    }
+
+    func testOneThatAnsweredIsNotTold() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        agent.answered(project: project)
+        desk.runs[run.id]?.stage = .testing
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.told.count, 0)
+    }
+
+    func testTheNextQuestionSaysItInstead() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        _ = agent.pass(); await settle()
+        await askAboutAConflict(agent, conflict("b026324c6904b2a9"))
+        desk.hearsApp = true
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.told.count, 0)
+    }
+
+    func testWhoIsAtWorkInTheFolder() async {
+        let agent = agent()
+        XCTAssertNil(agent.atWork(project: project))
+        await askAboutAConflict(agent, conflict())
+        let tab = session
+        desk.names[tab] = "Integrator 2"
+        XCTAssertNil(agent.atWork(project: project), "idle")
+        for status in [SessionStatus(activity: .busy), SessionStatus(activity: .waiting, waitingFor: "permission")] {
+            desk.status[tab] = status
+            XCTAssertEqual(agent.atWork(project: project), .init(session: tab, name: "Integrator 2"))
+        }
+        desk.status[tab] = SessionStatus(activity: .waiting, waitingFor: "folder trust")
+        XCTAssertNil(agent.atWork(project: project), "it has not begun")
+        // Right after a start of the app nobody knows yet.
+        desk.status[tab] = nil
+        let next = self.agent()
+        XCTAssertNotNil(next.atWork(project: project))
+        wait(minutes: 3)
+        XCTAssertNil(next.atWork(project: project))
+        desk.ended = [tab]
+        desk.status[tab] = SessionStatus(activity: .busy)
+        XCTAssertNil(next.atWork(project: project))
+        // One that no file names any more.
+        let lost = UUID()
+        desk.others = [lost]; desk.tabs.insert(lost); desk.status[lost] = SessionStatus(activity: .busy)
+        XCTAssertEqual(next.atWork(project: project)?.session, lost)
+    }
+
+    /// The app that this one takes over from can still ask, until it is gone.
+    func testTheFileIsReadOnlyOnceLoaded() async {
+        let old = agent()
+        let inputs = LandingAgent(root: root, inputs: .init(
+            open: { _, _, _ in nil }, deliver: { _, _ in false }, exists: { _ in true }, ended: { _ in false }, status: { _ in nil }, close: { _ in },
+            route: { _ in nil }, codexHasFullAccess: { _ in false }, readable: { _ in [] }, run: { _ in nil }, sides: { _, _ in (.init(), .init()) }, tasks: { _ in [] }))
+        await askAboutAConflict(old, conflict())
+        XCTAssertFalse(inputs.isIntegrator(session, project: project))
+        inputs.load()
+        XCTAssertTrue(inputs.isIntegrator(session, project: project), "opened after the new app began")
     }
 }

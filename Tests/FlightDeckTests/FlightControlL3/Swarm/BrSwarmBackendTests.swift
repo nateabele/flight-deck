@@ -202,4 +202,18 @@ final class BrSwarmBackendTests: XCTestCase {
         XCTAssertEqual(known, block)
         XCTAssertNil(none)
     }
+
+    /// The need of a red main is tried until br gives an id, and the answer to one that was made can be lost.
+    func testANeedWithAKeyIsMadeOnce() async {
+        let fake = MultiRunner(), need = Need(kind: .signoff, source: .inferred, evidence: "x")
+        fake.responses["br create --title"] = (#"{"id":"p-n1","title":"t"}"#, 0)
+        let id = await BrSwarmBackend(runner: fake).createNeed(title: "t", description: "", need: need, key: "landing-main-1", project: project)
+        XCTAssertEqual(id, "p-n1")
+        let at = fake.argv.last?.firstIndex(of: "--external-ref")
+        XCTAssertEqual(at.map { fake.argv.last![$0 + 1] }, "flightdeck:landing-main-1")
+        XCTAssertNil(IntakeStamp.parse("flightdeck:landing-main-1"), "no intake's task")
+        fake.responses["br create --title"] = (#"{"error":{"message":"Configuration error: External reference 'flightdeck:landing-main-1' already exists on issue p-n1"}}"#, 1)
+        let again = await BrSwarmBackend(runner: fake).createNeed(title: "t", description: "", need: need, key: "landing-main-1", project: project)
+        XCTAssertEqual(again, "p-n1")
+    }
 }

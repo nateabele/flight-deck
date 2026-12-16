@@ -16,11 +16,13 @@ final class LandingService: LandingSurface {
         var settings: (_ project: String) -> LaneReadiness
         /// The last full read of the project's tasks; nil until there is one.
         var graph: (_ project: String) -> GraphSnapshot?
-        /// The waves of an intake in which every task is closed, as a person counts them. `also`: tasks that
-        /// are closed although the last read does not say so yet. Nil when not known.
-        var closedWaves: (_ intake: UUID, _ also: Set<String>) -> Set<Int>?
-        /// The intake that a task belongs to.
-        var owner: (_ task: String, _ project: String) -> UUID?
+        /// The waves of an intake in which every task is closed, as a person counts them, each with its tasks.
+        /// `also`: tasks that are closed although the last read does not say so yet. Nil when not known.
+        var closedWaves: (_ intake: UUID, _ project: String, _ also: Set<String>) -> [Int: Set<String>]?
+        /// Task → its intake, whatever became of that. Made from all the project's tasks, so asked once a pass.
+        var owners: (_ project: String) -> [String: UUID]
+        /// Whether a task of the intake that is opened now gets an agent.
+        var reach: (_ intake: UUID) -> Reach
         /// Which commit closed which task, oldest first.
         var closed: (_ project: String) -> [LaneVisibility.Closed]
         /// Tells a tab's agent something. Whether it has it.
@@ -38,7 +40,10 @@ final class LandingService: LandingSurface {
         var home: (_ session: UUID) -> String?
         /// What a tab's agent said last, if that was `BLOCKED:`.
         var lastBlock: (_ session: UUID) async -> String?
+        /// Whether a git of an app that quit still works in a folder.
+        var isInUse: (_ folder: String) -> Bool = OrphanedGit.isIn
     }
+    enum Reach { case planned, archived, trashed }
 
     let inputs: Inputs
     let git: LandingGit
@@ -55,11 +60,14 @@ final class LandingService: LandingSurface {
     private var projects: [String: ProjectLandings] = [:]
     private var isLoaded = false
     private var lastPass: Date?
+    let startedAt: Date
+    /// The most that one step between two passes counts for a wait. A test that jumps hours sets more.
+    var longestStep: TimeInterval = 60
 
     init(swarms: SwarmService, inputs: Inputs, git: LandingGit, gates: GateRunner, locks: LockService, checkout: CheckoutGit,
          worktrees: LaneWorktree, store: LandingStore, clock: WatchClock?, now: @escaping () -> Date = Date.init) {
         self.swarms = swarms; self.inputs = inputs; self.git = git; self.gates = gates; self.locks = locks; self.checkout = checkout
-        self.worktrees = worktrees; self.store = store; self.now = now
+        self.worktrees = worktrees; self.store = store; self.now = now; startedAt = now()
         swarms.landings = self
         swarms.hasUnlandedWork = { [weak self] in await self?.hasUnlandedWork($0) ?? true }
         swarms.onTaskClosed = { [weak self] in self?.closed($0, by: $1) }
@@ -112,6 +120,7 @@ final class LandingService: LandingSurface {
         if isLoaded { return true }
         guard store.isThere || swarms?.allRecords.contains(where: \.keepsLane) == true, locks.isReady else { return false }
         isLoaded = true
+        helper?.load()
         for (key, book) in store.load() where !book.isEmpty { projects[key] = ProjectLandings(project: key, book: book, service: self) }
         // A hold on files that no landing has any more would stop agents for ever.
         for key in locks.landingProjects() ?? [] { _ = project(key) }
@@ -134,6 +143,18 @@ final class LandingService: LandingSurface {
     }
 
     func save(_ book: LandingBook, project: String) { store.save(book, project: project) }
+
+    /// Old test runs. All projects share the runner's folder, so what each of them still needs is kept.
+    func sweep() { gates.sweep(keeping: projects.values.reduce(into: []) { $0.formUnion($1.book.keptRuns) }) }
+
+    /// The intake, and its project, that a notification was about. Nil for any other.
+    func intake(ofAlert id: UUID) -> (intake: UUID, project: String)? {
+        if let run = run(id) { return (run.intake, run.project) }
+        if let record = swarms?.record(id: id), let intake = record.intake, record.keepsLane { return (intake, record.project) }
+        return projects.values.lazy.compactMap { project in
+            project.book.redMain.flatMap { $0.run == id || $0.intake == id ? ($0.intake, project.project) : nil }
+        }.first
+    }
 
     /// Waits for everything that is under way, tests excepted.
     func settle() async {
@@ -293,6 +314,7 @@ final class LandingService: LandingSurface {
         case .human:
             let intake = request.intake.flatMap(UUID.init(uuidString:))
             let asking = projects.values.filter { project in project.open(intake) != nil }
+            guard request.intake == nil || intake != nil else { return Self.refused(LandingText.noSuchIntake) }
             guard asking.count < 2 else { return Self.refused("More than one project has an open question. Name the intake with --intake.") }
             guard let project = asking.first else { return Self.refused(LandingText.questionIsOver) }
             return await project.answer(request, fromPerson: true)

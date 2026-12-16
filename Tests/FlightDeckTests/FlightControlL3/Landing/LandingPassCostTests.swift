@@ -1,0 +1,39 @@
+import IntakeKit
+import XCTest
+@testable import FlightDeck
+
+/// What a pass costs the main actor in a big project. The task graph is the app's whole one, and most of it
+/// is closed.
+@MainActor
+final class LandingPassCostTests: XCTestCase {
+    func testAPassOverTwoThousandTasksAndThreeBranches() async throws {
+        let r = try LandingServiceRig()
+        try await r.start()
+        let (a, b) = try await r.two(b: ["b1"])
+        let c = r.lane.release(["c1"], title: "Export"), d = r.lane.release(["d1"], title: "Import")
+        await r.pass(); await r.pass()
+        XCTAssertEqual(r.lane.service.allRecords.filter(\.keepsLane).count, 3)
+        for n in 0..<2_000 {
+            let owner = [a, b, c, d][n % 4]
+            r.lane.graph.beads["big-\(n)"] = BeadSnapshot(
+                id: "big-\(n)", title: "Task \(n)", status: n % 20 < 3 ? "open" : "closed", updatedAt: "2026-12-15T10:00:00Z",
+                externalRef: IntakeStamp(intake: owner.id, tempId: "n\(n)").externalRef)
+        }
+        func cpu() -> Double {
+            var time = timespec()
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+            return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+        }
+        var spent: [Double] = []
+        let asked = r.ownersAsked
+        for _ in 0..<6 {
+            let before = cpu()
+            await r.landing.pass()
+            spent.append((cpu() - before) * 1_000)
+            await r.settle()
+        }
+        print("PASS COST ms of the main thread, each: \(spent.map { String(format: "%.1f", $0) })")
+        XCTAssertLessThanOrEqual(r.ownersAsked - asked, 6, "the owners are made from all tasks, so once a pass")
+        await r.remove()
+    }
+}

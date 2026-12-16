@@ -813,4 +813,25 @@ final class GateRunnerTests: XCTestCase {
         _ = try await end(of: live, on: other)
         XCTAssertEqual(other.unfinished(in: temp.path), [])
     }
+
+    /// The runner's own file says whether the command began. Its code and its log say what they like.
+    func testWhetherTheCommandBeganIsKnown() async throws {
+        let runner = runner()
+        let ran = try start("echo 'Flight Deck: the tests did not run'; exit 125", on: runner)
+        _ = try await end(of: ran, on: runner)
+        XCTAssertNil(runner.whyNothingRan(ran))
+        for code in [0, 1, 3, 125] {
+            try Data("exit \(code)\n".utf8).write(to: temp.appendingPathComponent(".profile"))
+            let id = try start("true", on: runner)
+            _ = try await end(of: id, on: runner)
+            XCTAssertNotNil(runner.whyNothingRan(id), "\(code)")
+            if code != 125 { XCTAssertEqual(runner.whyNothingRan(id), "the login shell ended before it ran the tests") }
+        }
+        try Data("trap '' TERM\n".utf8).write(to: temp.appendingPathComponent(".profile"))
+        let ignored = try start("true", on: runner)
+        _ = try await end(of: ignored, on: runner)
+        XCTAssertEqual(runner.whyNothingRan(ignored)?.hasPrefix("because SIGTERM is ignored"), true, runner.tail(ignored, lines: 3))
+        XCTAssertEqual(runner.command(ran), "echo 'Flight Deck: the tests did not run'; exit 125")
+        XCTAssertNil(runner.command(UUID()))
+    }
 }

@@ -10,10 +10,19 @@ extension ProjectLandings {
 
     func step() async {
         guard swarms != nil else { return }
+        ownersNow = nil
+        let time = countTime()
         if isFirst { await afterLaunch(); isFirst = false }
         // First: Turn Off stops the swarms too, and that must not read as a person's stop.
-        guard service.isOn(project) else { return turnOff() }
+        guard service.isOn(project) else { turnOff(); watchIntegrator(time); return }
         follow()
+        await lookAtPartly()
+        guard book.partly == nil else {
+            await lookAtResting()
+            outside()
+            commit()
+            return
+        }
         await goOn()
         await startDue()
         for run in oldestFirst where run.stage == .fixing { await lookAtFixes(run) }
@@ -30,9 +39,68 @@ extension ProjectLandings {
         await lookAtResting()
         _ = isFolderFree()
         outside()
+        watchIntegrator(time)
         alarms()
+        prune()
         commit()
         retireIntegrator()
+    }
+
+    // MARK: Half a landing in main's checkout
+
+    /// What git left there is nobody's work, so nothing may take it for that: while one of the files is still
+    /// changed, each landing of the project stands, and the person is told once. Flight Deck never removes them.
+    private func lookAtPartly() async {
+        await lookAtMoving()
+        guard var partly = book.partly else { return }
+        if let dirty = await service.checkout.dirty(partly.files, in: project) {
+            partly.files = dirty.sorted()
+            // What somebody changed since is theirs, and the card must not send it to the Trash.
+            if let copies = await git.copies(partly.files, of: partly.merge, in: project) { partly.edited = partly.files.filter { !copies.contains($0) } }
+            book.partly = dirty.isEmpty ? nil : partly
+        }
+        holdForPartly()
+    }
+
+    /// The app quit while git wrote main's files. They were clean before, so what is changed there and equals
+    /// the merge is git's half. With main at the merge, or the files as they were, there is none.
+    private func lookAtMoving() async {
+        guard var moving = book.moving else { return }
+        guard let dirty = await service.checkout.dirty(moving.files, in: project),
+              let copies = await git.copies(dirty.sorted(), of: moving.merge, in: project) else { return }
+        book.moving = nil
+        guard !copies.isEmpty else { return }
+        moving.files = copies.sorted()
+        book.partly = moving
+    }
+
+    var partlyText: String? {
+        book.partly.map { LandingText.partly($0.files, edited: $0.edited, branch: $0.branch) }
+    }
+
+    func holdForPartly() {
+        guard let why = partlyText else { return }
+        // The first of them tells the person, if none has.
+        for run in book.runs where run.stage != .halted {
+            fail(run, why, until: .partly, quietly: book.runs.contains { book[notes: $0.id].goesOnWith == .partly })
+        }
+        for i in book.runs.indices where book[notes: book.runs[i].id].goesOnWith == .partly {
+            book.runs[i].reason = LandingText.plain(why, places: places(book.runs[i]))
+        }
+    }
+
+    /// The log of an intake that has no branch any more is kept as long as a person may look for it.
+    private static let logsKeptFor: TimeInterval = 30 * 86_400
+
+    private func prune() {
+        var kept = Set((swarms?.records(forProject: project) ?? []).filter(\.isLaneMade).compactMap { $0.intake?.uuidString })
+        kept.formUnion(book.runs.map(\.intake.uuidString) + [book.redMain?.intake.uuidString].compactMap { $0 })
+        book.landed = book.landed.filter { kept.contains($0.key) }
+        book.logs = book.logs.filter { intake, test in
+            kept.contains(intake) || gates.startedAt(test).map { now.timeIntervalSince($0) < Self.logsKeptFor } ?? false
+        }
+        let branches = Set((swarms?.liveRecords(forProject: project) ?? []).compactMap { $0.laneRef?.branch })
+        book.restingTold = book.restingTold.filter { branches.contains($0.key) }
     }
 
     /// Flight Control is off: nothing may go on, and the branches stay. A landing that had stopped still says why.
@@ -84,7 +152,12 @@ extension ProjectLandings {
         for run in book.runs where run.stage == .halted {
             let isOver: Bool
             switch book[notes: run.id].goesOnWith {
-            case .settings?: if case .ready = inputs.settings(project) { isOver = true } else { isOver = false }
+            case .settings?:
+                let why = whyNot(readiness(of: run.branch))
+                isOver = why == nil
+                // It can be another reason by now, and the person acts on what the card says.
+                if let why, let i = book.runs.firstIndex(where: { $0.id == run.id }) { book.runs[i].reason = LandingText.plain(why, places: places(run)) }
+            case .partly?: isOver = book.partly == nil
             case .swarm?: isOver = swarms?.record(id: run.swarm).map { $0.state == .running || $0.state == .idle } ?? false
             case nil: isOver = false
             }
@@ -95,17 +168,18 @@ extension ProjectLandings {
 
     // MARK: Beginning
 
-    struct Progress: Equatable { var closed: Set<Int>, canWork: Bool }
+    /// `open`: the closed waves that are not noted as landed, each with its tasks.
+    struct Progress: Equatable { var open: [Int: Set<String>], canWork: Bool }
 
     /// Nil while it is not known.
     private func progress(_ record: SwarmRecord) -> Progress? {
-        guard let swarms, let intake = record.intake, let graph = graph(), let closed = inputs.closedWaves(intake, Set(justClosed.keys)) else { return nil }
+        guard let swarms, let intake = record.intake, let graph = graph(), let open = unlanded(intake) else { return nil }
         let hidden = swarms.code[project]?.hidden[record.id] ?? [:]
         let canWork = !isQuiet(record) || (record.filter.intakeTasks ?? []).contains { task in
             graph.beads[task]?.status == "in_progress"
                 || (ReconcilePlanner.isReady(task, in: graph, hidden: hidden) && !record.held.contains(task))
         }
-        return Progress(closed: closed, canWork: canWork)
+        return Progress(open: open, canWork: canWork)
     }
 
     private func startDue() async {
@@ -115,83 +189,170 @@ extension ProjectLandings {
     /// Also called between two passes, and beside one: `begin` looks again.
     func beginIfDue(_ record: SwarmRecord) async {
         let halted = run(for: record)
-        guard record.hasWorktree, record.state == .running || record.state == .idle, let intake = record.intake,
+        guard book.partly == nil, record.hasWorktree, record.state == .running || record.state == .idle, let intake = record.intake,
               halted == nil || halted?.stage == .halted, let progress = progress(record) else { return }
-        let open = progress.closed.subtracting(book.landed(intake))
         // Asked before git is: most passes end here.
-        guard !open.isEmpty || !progress.canWork else { return }
-        func isDue(_ tip: String) -> Bool {
-            LandingPolicy.due(ahead: true, closedWaves: progress.closed, landedWaves: book.landed(intake), canWork: progress.canWork, tip: tip, halted: halted)
+        guard !progress.open.isEmpty || !progress.canWork else { return }
+        func isDue(_ tip: String, _ open: Set<Int>) -> Bool {
+            LandingPolicy.due(ahead: true, closedWaves: open, landedWaves: [], canWork: progress.canWork, tip: tip, halted: halted)
         }
         switch await standing(record) {
-        case nil: return
+        // Nothing of a branch that is gone can land, and nothing of it did (`lookAtResting` says so).
+        case nil, .gone?: return
         case .noMain(let why)?:
-            guard isDue("") else { return }
+            let open = Set(progress.open.keys)
+            guard isDue("", open) else { return }
             var isReady = false
-            if case .ready = inputs.settings(project) { isReady = true }
+            if case .ready = readiness(of: record.laneRef?.branch ?? "") { isReady = true }
             begin(record, open, after: halted).map { fail($0, why, until: isReady ? nil : .settings) }
-        case .landed?:
-            // Somebody merged it by hand, or the wave changed no file.
+        case .landed(let main)?:
+            // Somebody merged it by hand, or the wave changed no file. Or its work is somewhere else.
             if let halted, run(halted.id)?.stage == .halted { drop(halted) }
-            if !open.isEmpty { book.landed[intake.uuidString, default: []].formUnion(open) }
-        case .ahead(let tip)?:
-            if isDue(tip) { _ = begin(record, open, after: halted) }
+            guard !progress.open.isEmpty, await isSettled(record), let found = await look(for: progress.open, in: [main]), !found.there.isEmpty,
+                  run(for: record) == nil else { return }
+            book.landed[intake.uuidString, default: []].formUnion(found.there)
+        case .ahead(let tip, let main)?:
+            guard let found = await look(for: progress.open, in: [tip, main]) else { return }
+            if isDue(tip, found.there) { _ = begin(record, found.there, after: halted) }
         }
     }
 
-    /// A lane whose tasks are all closed while main lacks its work, and no landing is open: the person sees
-    /// "Landing" there, and has to see for what. Found in the pass, because the screens ask at each redraw.
+    /// Quiet, with its folder on its branch, so that what it has is what there is.
+    private func isSettled(_ record: SwarmRecord) async -> Bool {
+        func isCalm(_ record: SwarmRecord) -> Bool { isQuiet(record) && swarms?.isAtWork(record) == false }
+        guard let lane = record.laneRef, isCalm(record) else { return false }
+        if swarms?.laneKeeper?.hasWorktree(lane.worktree) == true {
+            switch await swarms?.laneKeeper?.place(record) {
+            case nil, .elsewhere?: return false
+            case .clean?, .changed?: break
+            }
+        }
+        return swarms?.record(id: record.id).map(isCalm) ?? false
+    }
+
+    /// Which of these waves have each closing commit that is known in one of `tips`, and the tasks whose commit
+    /// is in none. A close that was not recorded, or whose commit git does not know, proves nothing and counts
+    /// for neither. Nil when git could not say.
+    func look(for waves: [Int: Set<String>], in tips: [String]) async -> (there: Set<Int>, missing: [String])? {
+        guard !waves.isEmpty else { return ([], []) }
+        let commits = Dictionary(inputs.closed(project).map { ($0.task, $0.commit) }) { $1 }
+        var there = Set(waves.keys), missing: [String] = []
+        for (wave, tasks) in waves {
+            for task in tasks.sorted() {
+                guard let commit = commits[task] else { continue }
+                var isThere = false
+                for tip in tips where !isThere {
+                    guard let has = await contains(commit, tip) else { return nil }
+                    isThere = has
+                }
+                if !isThere { there.remove(wave); missing.append(task) }
+            }
+        }
+        return (there, missing.sorted())
+    }
+
+    private func contains(_ commit: String, _ tip: String) async -> Bool? {
+        let pair = commit + " " + tip
+        if let known = contained[pair] { return known }
+        guard let has = await git.contains(commit, in: tip, checkout: project) else { return nil }
+        if contained.count > 500 { contained = [:] }
+        contained[pair] = has
+        return has
+    }
+
+    /// A lane with finished work that main lacks, and no landing open: the person sees "Landing" there, and has
+    /// to see for what. Found in the pass, because the screens ask at each redraw.
     private func lookAtResting() async {
         var found: [String: WireLanding] = [:]
         for record in swarms?.records(forProject: project) ?? [] where record.keepsLane && run(for: record) == nil {
-            guard let lane = record.laneRef, inputs.graph(project) != nil, openTasks(record).isEmpty else { continue }
+            guard let lane = record.laneRef else { continue }
             let standing = await standing(record)
+            let waves = record.intake.flatMap(unlanded), tips = standing?.tips ?? []
+            // Only what is known to be missing is said to be.
+            let missing = tips.isEmpty ? [] : await look(for: waves ?? [:], in: tips)?.missing ?? []
             // It moved on while git was asked.
-            guard run(for: record) == nil, let now = swarms?.record(id: record.id), now.keepsLane else { continue }
-            // With nothing new on its branch it is done, unless it stopped itself: the work can be on another
-            // branch of its folder.
-            let stoppedItself = now.state == .paused && now.banner != nil
-            guard standing != .landed || stoppedItself else { continue }
-            let line: String
-            var needsYou = true
-            switch now.state {
-            case .stopped: line = LandingText.waitsForRetry
-            case .paused:
-                // The pause that every start of the app begins with ends by itself.
-                if now.banner == SwarmStore.restartBanner { continue }
-                line = now.banner.map(LandingText.waitsForYou) ?? LandingText.waitsForResume
-            case .running, .idle, .draining:
-                guard standing == nil else { continue }
-                line = LandingText.gitIsSilent
-                needsYou = false
-            }
+            guard run(for: record) == nil, let now = swarms?.record(id: record.id), now.keepsLane,
+                  let (line, needsYou, told) = rests(now, standing, missing, hasWaves: waves?.isEmpty == false) else { continue }
             let since = resting[lane.branch].flatMap { $0.line == line ? $0.since : nil } ?? self.now
             let isLong = self.now.timeIntervalSince(since) >= LandingWait.long
             found[lane.branch] = WireLanding(stage: LandingStage.queued.rawValue, line: line, since: since, needsYou: needsYou || isLong)
+            // Only for what nothing else tells the person, and once.
+            guard let told, book.restingTold[lane.branch] != told else { continue }
+            book.restingTold[lane.branch] = told
+            let title = record.intake.flatMap { swarms?.intakeTitle($0) } ?? lane.branch
+            inputs.alert(record.id, project, "A landing waits for you", LandingText.plain(title) + ": " + line)
         }
         resting = found
     }
 
-    enum Standing: Equatable { case ahead(tip: String), landed, noMain(String) }
+    /// What the card of a lane with no landing says, if its work waits for one. `told`: names what the person
+    /// must be told of besides.
+    private func rests(_ record: SwarmRecord, _ standing: Standing?, _ missing: [String], hasWaves: Bool) -> (line: String, needsYou: Bool, told: String?)? {
+        guard let branch = record.laneRef?.branch else { return nil }
+        let open = openTasks(record), isDone = open?.isEmpty == true, isLanded = standing?.isLanded == true
+        if record.state != .stopped {
+            if let why = partlyText, hasWaves || (isDone && !isLanded) { return (LandingText.stands(stopped: LandingText.plain(why)), true, nil) }
+            if standing == .gone { return (LandingText.gone(branch), true, "gone") }
+            // A swarm that paused itself says where the work is.
+            if !missing.isEmpty, record.state != .paused || record.banner == nil {
+                return (LandingText.notThere(missing, branch: branch), true, "missing " + missing.joined(separator: " "))
+            }
+        }
+        if standing == .gone { return nil }
+        guard open != nil else {
+            // The first read takes a moment after the app started.
+            let isLate = now.timeIntervalSince(service.startedAt) > SwarmService.tabsKnownAfter
+            return isLate && !isLanded && (record.state == .running || record.state == .idle) && isQuiet(record) ? (LandingText.tasksUnknown, false, nil) : nil
+        }
+        guard isDone else { return nil }
+        // With nothing new on its branch it is done, unless it stopped itself: the work can be on another branch
+        // of its folder.
+        let stoppedItself = record.state == .paused && record.banner != nil
+        guard !isLanded || stoppedItself else { return nil }
+        switch record.state {
+        case .stopped: return (LandingText.waitsForRetry, true, nil)
+        case .paused:
+            // The pause that every start of the app begins with ends by itself.
+            if record.banner == SwarmStore.restartBanner { return nil }
+            return (record.banner.map(LandingText.waitsForYou) ?? LandingText.waitsForResume, true, nil)
+        case .running, .idle, .draining:
+            guard isQuiet(record) else { return nil }
+            return (standing == nil ? LandingText.gitIsSilent : LandingText.notBegun, false, nil)
+        }
+    }
+
+    /// `main` is main's tip then.
+    enum Standing: Equatable {
+        case ahead(tip: String, main: String), landed(main: String), gone, noMain(String)
+
+        var tips: [String] {
+            switch self {
+            case .ahead(let tip, let main): [tip, main]
+            case .landed(let main): [main]
+            case .gone, .noMain: []
+            }
+        }
+        var isLanded: Bool { if case .landed = self { true } else { false } }
+    }
 
     /// How a lane's branch stands to main. Nil when git could not say.
     func standing(_ record: SwarmRecord) async -> Standing? {
         guard let lane = record.laneRef, let keeper = swarms?.laneKeeper else { return nil }
         switch await keeper.mainBranch(of: project) {
         case .unknown:
-            if case .invalid(let why) = inputs.settings(project) { return .noMain(LandingText.invalidSettings(why)) }
+            if case .invalid(let why) = readiness(of: lane.branch) { return .noMain(LandingText.invalidSettings(why)) }
             return nil
         case .missing(let why): return .noMain(why)
         case .branch(let main):
             guard let branches = await git.branches(in: project), let mainTip = branches.tips[main] else { return nil }
-            guard let tip = branches.tips[lane.branch] else { return .landed }
+            guard let tip = branches.tips[lane.branch] else { return .gone }
             let pair = tip + " " + mainTip
             if aheadOf[pair] == nil {
                 guard let isOnMain = await git.contains(tip, in: mainTip, checkout: project) else { return nil }
                 if aheadOf.count > 50 { aheadOf = [:] }
                 aheadOf[pair] = !isOnMain
             }
-            return aheadOf[pair] == true ? .ahead(tip: tip) : .landed
+            return aheadOf[pair] == true ? .ahead(tip: tip, main: mainTip) : .landed(main: mainTip)
         }
     }
 
@@ -239,11 +400,18 @@ extension ProjectLandings {
         // Files that nobody committed stay where they are. The tests say whether the rest works without them.
         case .clean?, .changed?: break
         }
-        guard let tip = await git.tip("refs/heads/" + lane.branch, in: project) else {
-            return waits(run, for: .retrying("git does not find its branch"))
+        guard let branches = await git.branches(in: project) else { return waits(run, for: .retrying("git does not answer in the main checkout")) }
+        guard let tip = branches.tips[lane.branch] else { return fail(run, LandingText.branchIsGone(lane.branch)) }
+        var tips = [tip]
+        if case .branch(let main)? = await swarms.laneKeeper?.mainBranch(of: project), let mainTip = branches.tips[main] { tips.append(mainTip) }
+        guard let found = await look(for: unlanded(run.intake) ?? [:], in: tips) else {
+            return waits(run, for: .retrying("git does not say what its branch has"))
         }
         guard current(run) != nil else { return }
-        apply(.laneQuiet(tip: tip, waves: unlanded(run.intake) ?? run.waves), to: run.id)
+        var left: [String] = []
+        if case .changed(let files)? = place { left = files }
+        apply(.laneQuiet(tip: tip, waves: found.there), to: run.id)
+        if self.run(run.id)?.stage == .queued { book[notes: run.id].left = left }
     }
 
     // MARK: The turn
@@ -255,7 +423,8 @@ extension ProjectLandings {
         let next = owner ?? oldestFirst.first { ($0.stage == .queued || $0.needsFolder) && !$0.needsYou }
         if book.turn != next?.id { book.turn = next?.id }
         guard let next else { return nil }
-        for run in book.runs where run.stage == .queued && run.id != next.id { waits(run, for: .turn(next.title)) }
+        // One that waits for main is here when the person did what it asked, and another has the turn.
+        for run in book.runs where (run.stage == .queued || run.needsFolder) && !run.needsYou && run.id != next.id { waits(run, for: .turn(next.title)) }
         return next
     }
 
@@ -280,15 +449,19 @@ extension ProjectLandings {
 
     /// The settings, only if the person approved them as they are now. Else the landing stops and says so.
     func settings(for run: LandingRun) -> LaneSettings? {
-        let why: String
-        switch inputs.settings(project) {
-        case .ready(let settings): return settings
-        case .notSetUp: why = LandingText.notSetUp
-        case .needsApproval: why = LandingText.needsApproval
-        case .invalid(let reason): why = LandingText.invalidSettings(reason)
-        }
-        fail(run, why, until: .settings)
+        let readiness = readiness(of: run.branch)
+        if case .ready(let settings) = readiness { return settings }
+        whyNot(readiness).map { fail(run, $0, until: .settings) }
         return nil
+    }
+
+    private func whyNot(_ readiness: LaneReadiness) -> String? {
+        switch readiness {
+        case .ready: nil
+        case .notSetUp: LandingText.notSetUp
+        case .needsApproval: LandingText.needsApproval
+        case .invalid(let reason): LandingText.invalidSettings(reason)
+        }
     }
 
     /// The main branch, for a run that needs it now. It stops when there is none, and waits when git does not say.
@@ -316,8 +489,8 @@ extension ProjectLandings {
 
     private func merge(_ run: LandingRun) async -> Bool {
         guard let source = run.source, let main = run.mainTip, let settings = settings(for: run) else { return false }
-        guard isFolderFree() else { waits(run, for: .lastRun); return false }
-        switch await prepareFolder(settings) {
+        if let user = folderUser() { waits(run, for: user); return false }
+        switch await prepareFolder(settings, for: run) {
         case .ready: break
         case .underWay: waits(run, for: .folder); return false
         case .failed(let why): fail(run, why); return false
@@ -341,7 +514,7 @@ extension ProjectLandings {
 
     /// The landing worktree, with what a lane gets: the copies, and the setup command. Both again once the
     /// project asks for others. Only for one who saw `isFolderFree`.
-    private func prepareFolder(_ settings: LaneSettings) async -> FolderState {
+    private func prepareFolder(_ settings: LaneSettings, for run: LandingRun) async -> FolderState {
         let wanted = (settings.copy.sorted() + [settings.setup ?? ""]).joined(separator: "\u{0}")
         if !FileManager.default.fileExists(atPath: landing + "/.git") { book.folder = nil }
         if let folder = book.folder, folder.made == wanted {
@@ -349,7 +522,9 @@ extension ProjectLandings {
             switch gates.state(setup) {
             case .running: return .underWay
             case .finished(0): book.folder?.setup = nil; return .ready
-            case .finished(let code): return again("the setup command of its folder failed with exit code \(code)")
+            case .finished(let code):
+                if let why = gates.whyNothingRan(setup) { return again("the setup command of its folder did not run" + (why.isEmpty ? "" : ": " + why)) }
+                return again("the setup command of its folder failed with exit code \(code)")
             case .timedOut: return again("the setup command of its folder took longer than 3 hours")
             case .interrupted: return again("the setup command of its folder was cut off")
             }
@@ -361,11 +536,11 @@ extension ProjectLandings {
         }
         let environment = await testEnvironment()
         // What was approved a moment ago may have been changed by a pull.
-        guard inputs.settings(project) == .ready(settings) else { return .underWay }
+        guard readiness(of: run.branch) == .ready(settings) else { return .underWay }
         do {
-            let run = try gates.start(command, in: landing, environment: environment)
-            book.tests.insert(run)
-            book.folder = .init(made: wanted, setup: run)
+            let test = try gates.start(command, in: landing, environment: environment)
+            book.tests.insert(test)
+            book.folder = .init(made: wanted, setup: test)
             commit()
             return .underWay
         } catch { return .failed("the setup command of its folder could not start: \(error)") }
@@ -397,5 +572,16 @@ extension ProjectLandings {
     func isFolderFree() -> Bool {
         book.tests = book.tests.filter { gates.state($0) == .running }
         return book.tests.isEmpty
+    }
+
+    /// Who still uses the landing folder, or nil. Two at once would put files of one branch into the merge of
+    /// another, or change them under a test.
+    func folderUser() -> LandingWait.What? {
+        guard isFolderFree() else { return .lastRun }
+        if !hasNoOrphan {
+            guard !service.inputs.isInUse(landing) else { return .lastRun }
+            hasNoOrphan = true
+        }
+        return service.helper?.atWork(project: project).map { .integrator($0.name) }
     }
 }

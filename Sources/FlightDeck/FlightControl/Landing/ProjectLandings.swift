@@ -44,6 +44,18 @@ final class ProjectLandings {
     var isFirst = true
     /// Tasks that an agent closed, and when. The read of all tasks that the waves come from can be older.
     var justClosed: [String: Date] = [:]
+    /// Task → its intake, read once in each pass: it is made from all the project's tasks.
+    var ownersNow: [String: UUID]?
+    var owners: [String: UUID] {
+        if let ownersNow { return ownersNow }
+        let owners = inputs.owners(project)
+        ownersNow = owners
+        return owners
+    }
+    /// "<commit> <tip>" → whether that tip has it.
+    var contained: [String: Bool] = [:]
+    /// No git of an app that quit works in the landing folder any more.
+    var hasNoOrphan = false
     /// How long that is believed against the read: somebody may have opened the task again.
     private static let believedFor: TimeInterval = 120
 
@@ -57,11 +69,15 @@ final class ProjectLandings {
         return graph
     }
 
-    /// The closed waves of an intake that are not on main yet.
-    func unlanded(_ intake: UUID) -> Set<Int>? {
+    /// The closed waves of an intake that are not on main yet, each with its tasks. Nil when not known.
+    func unlanded(_ intake: UUID) -> [Int: Set<String>]? {
         _ = graph()
-        return inputs.closedWaves(intake, Set(justClosed.keys))?.subtracting(book.landed(intake))
+        let landed = book.landed(intake)
+        return inputs.closedWaves(intake, project, Set(justClosed.keys))?.filter { !landed.contains($0.key) }
     }
+
+    /// Which settings the landing of a branch goes by: the one place that says so.
+    func readiness(of branch: String) -> LaneReadiness { inputs.settings(project) }
 
     init(project: String, book: LandingBook, service: LandingService) {
         self.project = project; self.book = book; self.service = service
@@ -150,8 +166,12 @@ final class ProjectLandings {
         var notes = book[notes: id]
         if after.stage != before.stage || after.merge != before.merge { (notes.wait, notes.failures) = (nil, 0) }
         if after.gates.isEmpty { (notes.judged, notes.cutOff) = (0, 0) }
-        if after.waitingSince == nil { (notes.told, notes.letGo) = ([], false) }
+        if after.waitingSince == nil {
+            (notes.told, notes.letGo, notes.waited) = ([], false, 0)
+            clocks[id]?.main = 0
+        }
         if after.stage != .halted { notes.goesOnWith = nil }
+        if after.stage == .draining { notes.left = [] }
         book[notes: id] = notes
         if after.question != before.question { asked[id] = nil }
         if after.stage == .landed { return finish(after) }
@@ -163,7 +183,7 @@ final class ProjectLandings {
 
     func fail(_ run: LandingRun, _ reason: String, until cause: LandingNotes.Cause? = nil, quietly: Bool = false) {
         // Before the event: what the person asked for needs no notification.
-        if quietly { book[notes: run.id].alerted = .halted }
+        if quietly { book[notes: run.id].alerted.insert(LandingStage.halted.rawValue) }
         apply(.failed(LandingText.plain(reason, places: places(run))), to: run.id)
         guard self.run(run.id)?.stage == .halted else { return }
         book[notes: run.id].goesOnWith = cause
@@ -182,18 +202,21 @@ final class ProjectLandings {
         guard self.run(run.id) != nil else { return }
         var notes = book[notes: run.id]
         if let what {
-            if notes.wait?.isSame(as: what) == true { notes.wait?.what = what } else { notes.wait = LandingWait(what, since: now) }
+            if notes.wait?.isSame(as: what) == true { notes.wait?.what = what } else {
+                notes.wait = LandingWait(what, since: now)
+                clocks[run.id]?.wait = 0
+            }
         } else {
             notes.wait = nil
         }
         book[notes: run.id] = notes
     }
 
-    /// The branch is on main.
+    /// The branch is on main. Its hold stays until main is in it, if it is quiet (`updateLanes`).
     func finish(_ run: LandingRun) {
         book.landed[run.intake.uuidString, default: []].formUnion(run.waves)
         book.behind.insert(run.branch)
-        if run.stage == .landed || run.holdsClaims { updating.insert(run.branch) }
+        updating.insert(run.branch)
         book.runs.removeAll { $0.id == run.id }
         book.notes[run.id.uuidString] = nil
         asked[run.id] = nil
@@ -236,6 +259,35 @@ final class ProjectLandings {
     var needsStack: Bool { !book.tests.isEmpty || book.runs.contains { Self.testStages.contains($0.stage) } }
     private var mayHaveStack = true
 
+    // MARK: Time
+
+    private var lastCount: Date?
+    /// Run → how long it has waited for main, and how long its present wait goes on. In memory: saving each
+    /// step would write the file at every pass.
+    private var clocks: [UUID: (main: TimeInterval, wait: TimeInterval)] = [:]
+    private static let savedEvery: TimeInterval = 5 * 60
+
+    /// Since the last pass, but never more than a step: a Mac that slept, or an app that was closed, gave
+    /// nobody the chance to do anything.
+    func countTime() -> TimeInterval {
+        let step = lastCount.map { min(service.longestStep, max(0, now.timeIntervalSince($0))) } ?? 0
+        lastCount = now
+        for run in book.runs {
+            var clock = clocks[run.id] ?? (book[notes: run.id].waited, 0)
+            // One that waits for the turn holds no files and asks nobody.
+            if run.waitingSince != nil, run.needsYou || run.id == book.turn {
+                clock.main += step
+                if clock.main - book[notes: run.id].waited >= Self.savedEvery { book[notes: run.id].waited = clock.main }
+            }
+            if book[notes: run.id].wait != nil { clock.wait += step }
+            clocks[run.id] = clock
+        }
+        clocks = clocks.filter { run($0.key) != nil }
+        return step
+    }
+
+    func waited(_ id: UUID) -> TimeInterval { clocks[id]?.main ?? book[notes: id].waited }
+
     /// Makes the holds, the locks and the tests fit the runs, whatever was there: it is also what puts right
     /// what a crash, a Turn Off or a stopped swarm left.
     func outside() {
@@ -249,10 +301,21 @@ final class ProjectLandings {
                 swarms.setHold(nil, swarm: record.id)
             }
         }
+        // Main's test is of use once it was seen to end, and only to a landing that still waits for it.
+        let awaited = Set(book.runs.compactMap(awaited))
+        let tests = book.mainTests.filter { $0.isChecked == true || awaited.contains($0.run) }
+        if tests != book.mainTests { book.mainTests = tests }
         for hold in locks.holds(project: project) ?? [] where !holdsFiles(hold.run) { locks.endHold(run: hold.run, project: project) }
 
-        var needed = Set(book.runs.compactMap(awaited))
-        if let setup = book.folder?.setup { needed.insert(setup) }
+        var needed = awaited
+        if let setup = book.folder?.setup {
+            if service.isOn(project), book.runs.contains(where: { $0.stage == .merging }) {
+                needed.insert(setup)
+            } else if gates.state(setup) == .running {
+                // Nobody waits for it, and it can take hours. The next landing makes the folder again.
+                book.folder = nil
+            }
+        }
         for test in book.tests where !needed.contains(test) { gates.cancel(test) }
         if needsStack {
             mayHaveStack = true
@@ -262,14 +325,18 @@ final class ProjectLandings {
         }
     }
 
-    private func holdsFiles(_ id: UUID) -> Bool { run(id)?.waitingSince != nil && !book[notes: id].letGo }
+    /// Not while another landing has the turn: nothing would end that hold but the other's tests.
+    private func holdsFiles(_ id: UUID) -> Bool {
+        guard let run = run(id), run.waitingSince != nil, !book[notes: id].letGo else { return false }
+        return run.needsYou || book.turn == id
+    }
 
-    /// Tells the person once that a landing needs them.
-    private func tellPerson(_ id: UUID) {
+    /// Tells the person that a landing needs them: once for each thing, until it needs nobody again.
+    func tellPerson(_ id: UUID) {
         guard let run = run(id) else { return }
-        guard run.needsYou else { book[notes: id].alerted = nil; return }
-        guard book[notes: id].alerted != run.stage else { return }
-        book[notes: id].alerted = run.stage
+        guard run.needsYou else { (book[notes: id].alerted, book[notes: id].asks) = ([], nil); return }
+        let what = run.stage == .halted ? run.stage.rawValue : book[notes: id].asks?.rawValue ?? run.stage.rawValue
+        guard book[notes: id].alerted.insert(what).inserted else { return }
         let text = LandingText.alert(run)
         inputs.alert(id, project, text.title, text.body)
     }
@@ -277,18 +344,39 @@ final class ProjectLandings {
     /// And of a wait that nothing else would ever end.
     func alarms() {
         for run in book.runs {
-            guard let wait = book[notes: run.id].wait, wait.hasAlarm, !wait.told, now.timeIntervalSince(wait.since) >= LandingWait.long else { continue }
+            guard let wait = book[notes: run.id].wait, wait.hasAlarm, !wait.told, (clocks[run.id]?.wait ?? 0) >= LandingWait.long else { continue }
             book[notes: run.id].wait?.told = true
             let text = LandingText.alert(run, waiting: wait.what)
             inputs.alert(run.id, project, text.title, text.body)
         }
     }
 
+    /// How long the Integrator's agent may go on in the landing folder with no question open.
+    static let integratorMayGoOn: TimeInterval = 10 * 60
+    private var lingering: TimeInterval = 0
+    private var isLingerTold = false
+
+    /// Nothing lands while it does, and only the tab ends it. Also where nothing waits for the folder yet.
+    func watchIntegrator(_ step: TimeInterval) {
+        guard let worker = service.helper?.atWork(project: project), !book.runs.contains(where: { $0.question != nil }) else {
+            (lingering, isLingerTold) = (0, false)
+            return
+        }
+        lingering += step
+        guard lingering >= Self.integratorMayGoOn else { return }
+        for run in book.runs where book[notes: run.id].wait?.isSame(as: .integrator("")) == true { book[notes: run.id].wait?.told = true }
+        guard !isLingerTold else { return }
+        isLingerTold = true
+        let text = LandingText.integratorGoesOn(worker.name)
+        // By the tab's own id, so that a click opens it.
+        inputs.alert(worker.session, project, text.title, text.body)
+    }
+
     // MARK: What the screens show
 
     func wire(_ run: LandingRun) -> WireLanding {
         let wait = book[notes: run.id].wait
-        return WireLanding(stage: run.stage.rawValue, line: LandingText.line(run, waiting: wait?.what), wave: run.wave,
+        return WireLanding(stage: run.stage.rawValue, line: LandingText.line(run, waiting: wait?.what, left: book[notes: run.id].left), wave: run.wave,
                            since: wait?.since ?? run.since, needsYou: run.needsYou || wait?.told == true)
     }
 

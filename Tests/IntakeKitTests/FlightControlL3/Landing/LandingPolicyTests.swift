@@ -33,7 +33,7 @@ final class LandingPolicyTests: XCTestCase {
         .nothingToLand(from: "lane", main: "main"), .resolved("M1", from: "lane", main: "main"), .tested(.pass, of: "M0"), .tested(.again, of: "M0"), .tested(.testMain, of: "M0"),
         .tested(.ours(["t"]), of: "M0"), .tested(.mainIsRed(["t"]), of: "M0"), .tested(.undecided, of: "M0"),
         .fixAssigned(["A-1"], of: "M0"), .fixesClosed, .notOurs(of: "M0"), .landed("M0"), .mainMoved(to: "m2", touchesOurs: false),
-        .mainMoved(to: "m2", touchesOurs: true), .inTheWay("README.md"), .retry(open: []), .failed("git is gone")
+        .mainMoved(to: "m2", touchesOurs: true), .inTheWay("README.md"), .retry(open: []), .failed("git is gone"), .retest(of: "M0")
     ]
 
     // MARK: The way through
@@ -465,8 +465,8 @@ final class LandingPolicyTests: XCTestCase {
         // The places in `everyEvent` that fit each stage.
         let fits: [LandingStage: Set<Int>] = [
             .draining: [0, 20], .queued: [1, 20], .merging: [2, 3, 4, 20], .conflict: [5, 20],
-            .testing: [6, 7, 20], .retesting: [6, 8, 9, 10, 11, 20], .testingMain: [6, 7, 9, 10, 11, 20],
-            .triage: [12, 14, 20], .fixing: [13, 19, 20], .waitingForMain: [15, 16, 17, 18, 20],
+            .testing: [6, 7, 20, 21], .retesting: [6, 8, 9, 10, 11, 20, 21], .testingMain: [6, 7, 9, 10, 11, 20, 21],
+            .triage: [12, 14, 20], .fixing: [13, 19, 20], .waitingForMain: [15, 16, 17, 18, 20, 21],
             .landed: [], .halted: [19]
         ]
         for stage in LandingStage.allCases {
@@ -720,5 +720,25 @@ final class LandingPolicyTests: XCTestCase {
         XCTAssertEqual(reached, Set(LandingStage.allCases))
         XCTAssertGreaterThan(rebuiltUntested, 100)
         XCTAssertGreaterThan(longest, 30)
+    }
+
+    /// The project has another test command now, so a merge that passed the old one starts its tests again.
+    func testAnotherCommandTestsTheSameMergeAgain() {
+        for stage in [LandingStage.testing, .retesting, .testingMain, .waitingForMain] {
+            let before = run(stage) { $0.merge = "M"; $0.passed = true; $0.gates = [UUID()]; $0.waitingSince = t0; $0.reason = "x"; $0.attempts = 1 }
+            let after = next(before, .retest(of: "M"))
+            XCTAssertEqual(after.stage, .testing, "\(stage)")
+            XCTAssertEqual(after.merge, "M")
+            XCTAssertFalse(after.passed)
+            XCTAssertEqual(after.gates, [])
+            XCTAssertNil(after.waitingSince)
+            XCTAssertNil(after.reason)
+            XCTAssertEqual(after.attempts, 1)
+            XCTAssertEqual(next(before, .retest(of: "older")), before)
+        }
+        for stage in [LandingStage.draining, .queued, .merging, .conflict, .triage, .fixing, .halted] {
+            let before = run(stage) { $0.merge = "M"; $0.fixes = ["a"] }
+            XCTAssertEqual(next(before, .retest(of: "M")), before, "\(stage)")
+        }
     }
 }

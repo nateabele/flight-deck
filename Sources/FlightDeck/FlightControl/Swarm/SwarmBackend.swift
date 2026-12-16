@@ -19,8 +19,9 @@ protocol SwarmBackend: AnyObject {
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool
     /// Unmet need beads a blocked agent's task may be linked to instead of filing a duplicate.
     func openNeeds(project: URL) async -> [OpenNeed]
-    /// A deferred need bead with `description` then the need's `fd-need` block; its id, or nil.
-    func createNeed(title: String, description: String, need: Need, project: URL) async -> String?
+    /// A deferred need bead with `description` then the need's `fd-need` block; its id, or nil. Asked again
+    /// with the same `key`, it answers the one it made then.
+    func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String?
     /// `dependent` waits on `dependency` (a `blocks` edge). An edge that already exists is success.
     func addDependency(_ dependent: String, on dependency: String, project: URL) async -> Bool
     func comment(_ id: String, _ text: String, project: URL) async -> Bool
@@ -34,6 +35,12 @@ protocol SwarmBackend: AnyObject {
     func createTask(title: String, description: String, block: ExecutionBlock, intake: UUID, key: String, project: URL) async -> String?
     /// How the task is to be run, as its own record says. Nil when that names nothing, or cannot be read.
     func block(of id: String, project: URL) async -> ExecutionBlock?
+}
+
+extension SwarmBackend {
+    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+        await createNeed(title: title, description: description, need: need, key: nil, project: project)
+    }
 }
 
 /// `br` through the same `FlywheelProcessRunner` seam Observe and release use. Every call runs with
@@ -124,11 +131,15 @@ final class BrSwarmBackend: SwarmBackend {
         return SwarmTaskDecoding.openNeeds(Data(out.stdout.utf8)) ?? []
     }
 
-    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+    func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String? {
+        // Not an intake's stamp: a need is no part of one.
+        let reference = key.map { "flightdeck:" + $0 }
         let args = ["create", "--title", title, "-t", "task", "--status", "deferred",
                     "-l", need.labels.joined(separator: ","),
-                    "--description", NeedBlock.appending(need, to: description), "--actor", actor, "--json"]
-        guard let out = await run(brPath, args, project), out.exitCode == 0 else { return nil }
+                    "--description", NeedBlock.appending(need, to: description)]
+            + (reference.map { ["--external-ref", $0] } ?? []) + ["--actor", actor, "--json"]
+        guard let out = await run(brPath, args, project) else { return nil }
+        guard out.exitCode == 0 else { return reference.flatMap { BeadWriter.duplicateStampOwner(out.stdout, ref: $0) } }
         return SwarmTaskDecoding.detail(Data(out.stdout.utf8))?.id
     }
 

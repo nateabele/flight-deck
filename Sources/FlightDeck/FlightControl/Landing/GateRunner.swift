@@ -276,6 +276,19 @@ final class GateRunner {
         }
     }
 
+    /// Why the command of an ended run never began, or nil when it did. `start` leaves a file right before it
+    /// runs the command, and that alone decides: a project's own command may end with any code and say anything.
+    /// The words are the runner's own last line.
+    func whyNothingRan(_ id: UUID) -> String? {
+        guard !FileManager.default.fileExists(atPath: folder(id).appendingPathComponent("started").path) else { return nil }
+        let last = tail(id, lines: 1), start = last.range(of: "Flight Deck: ").map { String(last[$0.upperBound...]) } ?? ""
+        return start.replacingOccurrences(of: "the tests did not run, ", with: "").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+    }
+
+    /// The command of a run; nil when it is not known any more.
+    func command(_ id: UUID) -> String? { load(id)?.command }
+    func startedAt(_ id: UUID) -> Date? { load(id)?.at }
+
     func log(_ id: UUID) -> URL { folder(id).appendingPathComponent("log") }
 
     /// The last `lines` lines of the log, without the final line break.

@@ -12,7 +12,13 @@ extension ProjectLandings {
     /// False when there is nothing more to do now. Also for a run that waits for the person, at each pass: it
     /// goes on by itself once nothing is in the way.
     func land(_ run: LandingRun) async -> Bool {
-        guard let merge = run.merge, let mainTip = run.mainTip, let main = await main(for: run) else { return false }
+        // It can have waited for hours. What was approved then says nothing now.
+        guard let merge = run.merge, let mainTip = run.mainTip, let settings = settings(for: run) else { return false }
+        guard !run.gates.isEmpty, isTested(run, with: settings.gate) else {
+            apply(.retest(of: merge), to: run.id)
+            return true
+        }
+        guard let main = await main(for: run) else { return false }
         func retry(_ what: String) -> Bool { waits(run, for: .retrying(what)); return false }
         guard let tip = await git.tip("refs/heads/" + main, in: project) else { return retry("git does not answer in the main checkout") }
         if tip != mainTip {
@@ -30,7 +36,7 @@ extension ProjectLandings {
         guard let waiting = current(run) else { return true }
 
         // New edits stop first. After that the files can only get cleaner, but for a shell.
-        let since = waiting.waitingSince ?? now, isLate = now.timeIntervalSince(since) >= Self.holdFor
+        let since = waiting.waitingSince ?? now, isLate = waited(run.id) >= Self.holdFor
         if isLate { book[notes: run.id].letGo = true }
         locks.hold(LandingHold(run: run.id, branch: run.branch, paths: paths, since: since), project: project)
         defer { if self.run(run.id) == nil || book[notes: run.id].letGo { locks.endHold(run: run.id, project: project) } }
@@ -48,32 +54,42 @@ extension ProjectLandings {
             .map { entries in (session: entries[0].holder.session, agent: entries[0].holder.agentName, files: files.filter { file in entries.contains { holds($0, file) } }) }
             .filter { !$0.files.isEmpty }.sorted { $0.agent < $1.agent }
         let named = holders.map { LandingWait.Holder(agent: $0.agent, files: $0.files) }
-        guard unheld.isEmpty else { return isInTheWay(run, LandingText.unheld(unheld)) }
+        guard unheld.isEmpty else { return isInTheWay(run, .unheld, LandingText.unheld(unheld)) }
         guard holders.isEmpty else {
             waits(run, for: .files(named))
-            if isLate { return isInTheWay(run, LandingText.late(named)) }
+            if isLate { return isInTheWay(run, .late, LandingText.late(named)) }
             apply(.inTheWay(""), to: run.id)
-            if now.timeIntervalSince(since) >= Self.askAfter { holders.forEach { askToCommit($0.session, $0.files, run) } }
+            if waited(run.id) >= Self.askAfter { holders.forEach { askToCommit($0.session, $0.files, run) } }
             return false
         }
 
+        guard readiness(of: run.branch) == .ready(settings) else { return true }
         // Nothing may come between the look and this. Git itself refuses what changed in that moment.
-        switch await git.land(merge, branch: main, checkout: project) {
+        book.moving = .init(files: files, branch: run.branch, merge: merge)
+        commit()
+        let answer = await git.land(merge, branch: main, checkout: project)
+        book.moving = nil
+        switch answer {
         case .landed:
             landed(run, merge)
             return true
         case .mainMoved: return current(run) != nil
         case .busy: return retry("another git command is running in the main checkout")
-        case .inTheWay(let words): return isInTheWay(run, LandingText.inTheWay(LandingText.files(inWords: words), words: words))
-        case .wrongBranch(let other): return isInTheWay(run, LandingText.wrongBranch(other, main: main))
+        case .inTheWay(let words): return isInTheWay(run, .inTheWay, LandingText.inTheWay(LandingText.files(inWords: words), words: words))
+        case .wrongBranch(let other): return isInTheWay(run, .wrongBranch, LandingText.wrongBranch(other, main: main))
         // Nothing tells these files from an agent's any more, so no agent is asked about them.
-        case .partly(let files): fail(run, LandingText.partly(files)); return false
+        case .partly(let files):
+            book.partly = .init(files: files, branch: run.branch, merge: merge)
+            holdForPartly()
+            return false
         case .failed(let why): return current(run) == nil ? true : stumble(run, why)
         }
     }
 
     /// Always false: the next pass looks again.
-    private func isInTheWay(_ run: LandingRun, _ what: String) -> Bool {
+    private func isInTheWay(_ run: LandingRun, _ asks: LandingNotes.Asks, _ what: String) -> Bool {
+        waits(run, for: nil)
+        book[notes: run.id].asks = asks
         apply(.inTheWay(LandingText.plain(what, places: places(run))), to: run.id)
         return false
     }
@@ -93,7 +109,13 @@ extension ProjectLandings {
             func fold(_ paths: Set<String>) -> Set<String> { ignoresCase ? Set(paths.map { $0.lowercased() }) : paths }
             touches = !fold(theirs).isDisjoint(with: fold(ours))
         }
-        guard current(run) != nil, takeTurnBack(run) else { return false }
+        guard current(run) != nil else { return false }
+        guard takeTurnBack(run) else {
+            // What it asked the person for is done, or of an older main. It goes on with the turn (`nextTurn`).
+            apply(.inTheWay(""), to: run.id)
+            if let turn = book.turn.flatMap(self.run) { waits(run, for: .turn(turn.title)) }
+            return false
+        }
         apply(.mainMoved(to: new, touchesOurs: touches), to: run.id)
         return true
     }

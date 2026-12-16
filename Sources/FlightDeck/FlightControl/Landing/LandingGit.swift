@@ -27,7 +27,7 @@ struct LandingGit: Sendable {
     private static let tasks = ".beads"
     private static let landingName = "_landing"
     /// Notes in a checkout's git directory, where no status shows them and an app restart does not lose them.
-    private static let asCheckedOut = "flight-deck-landing", partlyWritten = "flight-deck-partly"
+    private static let asCheckedOut = "flight-deck-landing", partlyWritten = "flight-deck-partly", asTested = "flight-deck-tested"
     private static let noAnswer = "git did not answer"
     /// How many paths one command is given, well inside the argument limit.
     private static let batch = 200
@@ -180,6 +180,13 @@ struct LandingGit: Sendable {
         return Self.line(out).split(separator: "\n").map(String.init)
     }
 
+    /// Every commit of `to` that `from` lacks.
+    func commits(from: String, to: String, in checkout: String) async -> Set<String>? {
+        guard let from = await tip(from, in: checkout), let to = await tip(to, in: checkout),
+              let out = await git(["rev-list", to, "^" + from], in: checkout), out.exitCode == 0 else { return nil }
+        return Set(Self.line(out).split(separator: "\n").map(String.init))
+    }
+
     /// What is open in the landing worktree: the commit it is on, and the two that this commit merged, if it
     /// is a merge.
     func merged(in landing: String) async -> (head: String, parents: [String])? {
@@ -234,7 +241,26 @@ struct LandingGit: Sendable {
         if let why = await notALandingWorktree(landing) { return why }
         guard let commit = await tip(commit, in: landing) else { return "There is no commit \(commit)." }
         if let why = await failure([["checkout", "-q", "-f", "--detach", commit], ["clean", "-ffdq"]], in: landing) { return why }
-        return await moveSubmodules(in: landing, force: true)
+        if let why = await moveSubmodules(in: landing, force: true) { return why }
+        // Some files differ from their commit however they are checked out (see `build`).
+        guard let odd = await differing(in: landing), await note(odd, as: Self.asTested, in: landing) else { return Self.noAnswer }
+        return nil
+    }
+
+    /// What is not as `checkOut` left it: another commit, and tracked files, staged or not, that changed since.
+    struct Strayed: Equatable {
+        var isElsewhere: Bool
+        var files: [String]
+        var isNothing: Bool { !isElsewhere && files.isEmpty }
+    }
+
+    /// Whether a test that ran after `checkOut(commit)` ran on that commit. Nil when git could not say.
+    func strayed(from commit: String, in landing: String) async -> Strayed? {
+        guard let commit = await tip(commit, in: landing), let head = await tip("HEAD", in: landing), let now = await differing(in: landing),
+              let staged = await git(["diff", "--cached", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", commit], in: landing),
+              staged.exitCode == 0 else { return nil }
+        let before = await noted(Self.asTested, in: landing)
+        return Strayed(isElsewhere: head != commit, files: Set(Self.records(staged)).union(now.filter { before[$0.key] != $0.value }.keys).sorted())
     }
 
     /// Commits the merge once its conflicts are resolved. It is the merge that is open in `landing`, which
@@ -538,6 +564,32 @@ struct LandingGit: Sendable {
         if out.stderr.contains(lock) { return .busy }
         if out.exitCode == 1 { return .inTheWay(Self.words(out)) }
         return await isMidMerge(top) ? .inTheWay(Self.words(out)) : .failed(Self.words(out))
+    }
+
+    /// Which of `files` hold now what `commit` has, or are gone as they are there. The others were changed since.
+    /// Nil when git could not say.
+    func copies(_ files: [String], of commit: String, in checkout: String) async -> Set<String>? {
+        var ids: [String: (mode: String, id: String)] = [:]
+        for some in Self.batches(files) {
+            guard let out = await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + some, in: checkout), out.exitCode == 0 else { return nil }
+            for record in Self.records(out) {
+                guard let tab = record.firstIndex(of: "\t") else { continue }
+                let fields = record[..<tab].split(separator: " ")
+                if fields.count == 3 { ids[String(record[record.index(after: tab)...])] = (String(fields[0]), String(fields[2])) }
+            }
+        }
+        var copies: Set<String> = [], written: [String] = []
+        for file in files {
+            switch Self.kind(checkout + "/" + file) {
+            case nil: if ids[file] == nil { copies.insert(file) }
+            case S_IFREG where ids[file]?.mode.hasPrefix("100") == true: written.append(file)
+            default: break
+            }
+        }
+        for some in Self.batches(written) {
+            for (file, id) in zip(some, await contentIDs(some, filtered: true, in: checkout)) where id == ids[file]?.id { copies.insert(file) }
+        }
+        return copies
     }
 
     /// Nil when `branch` is checked out there.

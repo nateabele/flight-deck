@@ -32,6 +32,7 @@ final class LandingTextTests: XCTestCase {
             (.queued, .turn("Export"), "Landing wave 2 · after Export"),
             (.merging, .folder, "Landing wave 2 · preparing a folder for its tests"),
             (.merging, .lastRun, "Landing wave 2 · an earlier test run is ending"),
+            (.merging, .integrator("Integrator 2"), "Landing wave 2 · waiting until the tab Integrator 2 stops working in the landing folder"),
             (.testing, .stack("web", ["CopperDuck"]), "Landing wave 2 · waiting for CopperDuck to free the stack web"),
             (.waitingForMain, .files([holder]), "Landing waits for CopperDuck to commit Router.swift"),
             (.queued, .retrying("git does not say which branch is main"), "Landing wave 2 · git does not say which branch is main")]
@@ -70,7 +71,7 @@ final class LandingTextTests: XCTestCase {
     /// Only a wait that nothing else watches rings. An agent with a task has its lease for that.
     func testWhichWaitsHaveAnAlarm() {
         let all: [(LandingWait.What, Bool)] = [(.agents([]), false), (.turn(""), false), (.files([]), false), (.tabs([]), true), (.folder, true),
-                                               (.lastRun, true), (.stack("", []), true), (.retrying(""), true)]
+                                               (.lastRun, true), (.integrator(""), false), (.stack("", []), true), (.retrying(""), true)]
         for (what, rings) in all { XCTAssertEqual(LandingWait(what, since: at).hasAlarm, rings, "\(what)") }
         XCTAssertTrue(LandingWait(.agents(["A"]), since: at).isSame(as: .agents(["B"])))
         XCTAssertFalse(LandingWait(.retrying("a"), since: at).isSame(as: .retrying("b")))
@@ -78,7 +79,41 @@ final class LandingTextTests: XCTestCase {
 
     func testNoSentenceSaysLane() {
         let texts = LandingStage.allCases.map { LandingText.line(run($0)) } + [LandingText.kept, LandingText.working, LandingText.noBranch, LandingText.openTasks,
-            LandingText.allOnMain, LandingText.notSetUp, LandingText.partly(["a"]), LandingText.askToCommit(branch: "fc/x", files: ["a"]), LandingText.notYours]
+            LandingText.allOnMain, LandingText.notSetUp, LandingText.partly(["a"], branch: "fc/x"), LandingText.gone("fc/x"), LandingText.notThere(["a"], branch: "fc/x"),
+            LandingText.invalidSettings("lanes.json is not valid").replacingOccurrences(of: "lanes.json", with: ""), LandingText.askToCommit(branch: "fc/x", files: ["a"]), LandingText.notYours]
         for text in texts { XCTAssertNil(text.range(of: "\\blanes?\\b", options: [.regularExpression, .caseInsensitive]), text) }
+    }
+
+    func testEveryPathOfThisMacIsCutFromATask() {
+        func cut(_ text: String) -> String { LandingText.withoutPlaces(text, places: ["/Users/x/p/A"], home: "/Users/x") }
+        for (text, left) in [
+            ("/Users/x/p/A/T.swift:3: no", "T.swift:3: no"), ("in /Users/other/w/T.swift:3", "in T.swift:3"),
+            ("TMP=/private/var/folders/zz/T/a.db", "TMP=a.db"), ("error:/private/tmp/a/b.log", "error:b.log"),
+            ("clang -I/opt/x/include -c a.c", "clang -Iinclude -c a.c"), ("file:///private/tmp/a/b.html", "b.html"),
+            ("PATH=/opt/a/bin:/usr/local/bin", "PATH=bin:bin"), ("<testcase file=\"/Volumes/w/T.swift\">", "<testcase file=\"T.swift\">"),
+            ("https://example.com/a/b and src/a/b.swift and a // b and 1/2/3", "https://example.com/a/b and src/a/b.swift and a // b and 1/2/3"),
+            ("~/Library/x", "~/Library/x")] {
+            XCTAssertEqual(cut(text), left)
+        }
+    }
+
+    func testWhatGitLeftIsNobodysToCommit() {
+        let one = LandingText.partly(["b1.swift"], branch: "fc/x")
+        XCTAssertEqual(one, "git stopped halfway, and left a copy of the branch's b1.swift in the main checkout. Nothing lands until it is gone: move it to the Trash, or put it back as it is on main. The work is safe on fc/x")
+        for text in [one, LandingText.partly(["a", "b"], branch: "fc/x")] { XCTAssertNil(text.range(of: "commit", options: .caseInsensitive)) }
+        XCTAssertEqual(LandingText.plain(one), one, "it fits the card")
+        let edited = LandingText.partly(["a", "b"], edited: ["b"], branch: "fc/x")
+        XCTAssertEqual(edited, "git stopped halfway, and left files of the branch in the main checkout. Nothing lands until they are gone. b was changed there since, so keep that work first")
+    }
+
+    /// Who has the file now need not be who had it for all that time.
+    func testTheTimeIsTheLandings() {
+        XCTAssertEqual(LandingText.late([.init(agent: "CopperDuck", files: ["S/Router.swift"])]), "it has waited 30 minutes for Router.swift, which CopperDuck has open")
+        XCTAssertEqual(LandingText.late([.init(agent: "A", files: ["a"]), .init(agent: "B", files: ["b"])]), "it has waited 30 minutes for a and 1 more file, which A and B have open")
+    }
+
+    func testWhyNobodyRepairsMain() {
+        XCTAssertEqual(LandingText.redMainUnfiled(["t"], intake: nil, hasNeed: true), "No intake works on main, so nobody repairs it: t.")
+        XCTAssertEqual(LandingText.redMainUnfiled(["t"], intake: "Search", hasNeed: true), "The task for it could not be made in Search, so nobody repairs it: t.")
     }
 }

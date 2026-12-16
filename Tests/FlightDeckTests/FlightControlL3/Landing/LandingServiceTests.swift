@@ -153,7 +153,7 @@ final class LandingServiceTests: XCTestCase {
         try await r.finish("b1", in: b)
         try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
         let line = try XCTUnwrap(try r.line(b))
-        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway. The main checkout has a part of this branch in "), line)
+        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway, and left "), line)
         XCTAssertTrue(line.contains("b1.swift"), line)
         XCTAssertEqual(r.alerts.count, 1)
         XCTAssertEqual(r.messages.count, 0, "no agent is asked to commit it")
@@ -527,15 +527,6 @@ final class LandingServiceTests: XCTestCase {
         XCTAssertNil(r.read("b1.swift"))
     }
 
-    func testTestsThatDidNotRunStopTheLanding() async throws {
-        let (_, b) = try await r.two()
-        try r.gate("echo 'Flight Deck: the tests did not run, because of a test.'; exit 125")
-        try await r.finish("b1", in: b)
-        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
-        XCTAssertEqual(r.ran.count, 1)
-        XCTAssertTrue(try r.line(b)?.contains("the tests did not run") == true)
-        XCTAssertNil(r.read("b1.swift"))
-    }
 
     // MARK: The Integrator
 
@@ -635,7 +626,7 @@ final class LandingServiceTests: XCTestCase {
         let sides = LandingSides(git: LandingGit(runner: r.lane.runner, environment: { ProcessInfo.processInfo.environment }),
                                  closed: r.lane.visibility.closed(project: r.project), backend: r.lane.rig.backend)
         let found = await sides.sides(of: run, files: ["first.swift"], plan: { $0 == a.id ? "docs/plans/search/plan.md" : nil },
-                                      owner: { $0 == "a1" ? a.id : b.id })
+                                      owners: ["a1": a.id, "b1": b.id])
         XCTAssertEqual(found.main.tasks.map(\.id), ["a1"])
         XCTAssertEqual(found.main.plan, "docs/plans/search/plan.md")
         XCTAssertEqual(found.branch.tasks.map(\.id), ["b1"])
@@ -831,10 +822,10 @@ final class LandingServiceTests: XCTestCase {
         try assertWaits(b, "Landing waits until you resume this intake")
         XCTAssertEqual(r.ran, [])
 
-        r.lane.readiness = .invalid("lanes.json is not valid lane settings")
+        r.lane.readiness = .invalid("lanes.json is not valid")
         r.lane.service.resume(swarm: swarm)
         for _ in 0..<2 { await r.pass() }
-        try assertWaits(b, "Landing stopped: the settings for separate branches cannot be used: lanes.json is not valid lane settings")
+        try assertWaits(b, "Landing stopped: the settings for separate branches cannot be used: lanes.json is not valid")
 
         r.lane.readiness = .notSetUp
         _ = await r.request(Op.retry, b)

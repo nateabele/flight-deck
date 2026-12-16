@@ -15,6 +15,10 @@ final class FakeIntegrator: LandingIntegrator {
     var retired: [String] = []
     var heardTexts: [String] = []
     var waiting: [UUID] = []
+    /// The name of its tab while its agent works there, with a question open or not.
+    var working: String?
+    /// Integrators of other projects.
+    var others: [UUID: String] = [:]
     /// While set, a question stays on its way.
     var duringAsk: (() async -> Void)?
 
@@ -24,7 +28,14 @@ final class FakeIntegrator: LandingIntegrator {
         return takesQuestions
     }
     func retire(project: String) { retired.append(project) }
-    func isIntegrator(_ session: UUID, project: String) -> Bool { session == tab && project == self.project }
+    func isIntegrator(_ session: UUID, project: String) -> Bool { session == tab && project == self.project || others[session] == project }
+    func load() { loads += 1 }
+    private(set) var loads = 0
+    var answered: [String] = []
+    func answered(project: String) { answered.append(project) }
+    func atWork(project: String) -> LandingAgent.Worker? {
+        project == self.project ? working.map { .init(session: tab, name: $0) } : nil
+    }
     func refusal(project: String) -> String? { why }
     func pass() -> [LandingAgent.Stopped] { defer { stopped = [] }; return stopped }
     func heard(_ signals: [AgentOutputSignal], from session: UUID) {
@@ -55,6 +66,11 @@ final class LandingServiceRig {
     var project: String { lane.project }
     var folder: String { project + ".fc/_landing" }
     var gateLimit: TimeInterval = 10_800
+    var reach: [UUID: LandingService.Reach] = [:]
+    var hasNoGraph = false
+    private(set) var ownersAsked = 0
+    /// As if a git of the app before still worked in the landing folder.
+    var isInUse = false
     var stateRoot: URL { lane.rig.store.root }
 
     init() throws { lane = try LaneRig() }
@@ -105,19 +121,24 @@ final class LandingServiceRig {
             swarms: service,
             inputs: .init(
                 settings: { [unowned self] _ in lane.readiness },
-                graph: { [unowned self] key in key == SwarmService.key(project) ? lane.graph : nil },
-                closedWaves: { [unowned self] intake, also in
-                    Set((waves[intake] ?? [:]).filter { $0.value.allSatisfy { also.contains($0) || lane.graph.beads[$0]?.status == "closed" } }.keys)
+                graph: { [unowned self] key in key == SwarmService.key(project) && !hasNoGraph ? lane.graph : nil },
+                closedWaves: { [unowned self] intake, _, also in
+                    (waves[intake] ?? [:]).filter { $0.value.allSatisfy { also.contains($0) || lane.graph.beads[$0]?.status == "closed" } }
                 },
-                owner: { [unowned self] task, _ in SwarmMembership.owners(lane.intakes, graph: lane.graph)[task] },
+                owners: { [unowned self] _ in
+                    ownersAsked += 1
+                    return SwarmMembership.everyOwner(lane.intakes, graph: lane.graph)
+                },
+                reach: { [unowned self] in reach[$0] ?? .planned },
                 closed: { [unowned self] in lane.visibility.closed(project: $0) },
                 message: { [unowned self] in messages.append(($0, $1)); return takesMessages },
                 alert: { [unowned self] id, _, title, body in alerts.append((id, title, body)) },
                 environment: { base },
                 mayManage: { [unowned self] _, _ in mayManage }, path: { _ in nil }, home: { [unowned self] _ in project },
-                lastBlock: { [unowned self] _ in lastBlock }),
+                lastBlock: { [unowned self] _ in lastBlock }, isInUse: { [unowned self] _ in isInUse }),
             git: LandingGit(runner: runner, environment: { environment }), gates: gates, locks: locks, checkout: checkout,
             worktrees: LaneWorktree(runner: runner, loginPath: { nil }), store: LandingStore(root: rig.store.root), clock: nil, now: { rig.now })
+        landing.longestStep = .infinity
         landing.helper = integrator
     }
 
@@ -213,6 +234,17 @@ final class LandingServiceRig {
         let reply = await landing.handle(WireLandingRequest(op: op, intake: intake?.id.uuidString, tasks: tasks, title: title, text: text, about: about), caller: caller)
         await settle()
         return reply
+    }
+
+    /// `name` is on main as it was in `folder`, and the landing is over.
+    func landed(_ intake: ReleasedIntakeRef, _ name: String, line: UInt = #line) async throws {
+        try await passes(until: "\(name) is on main", line: line) { try read(name) != nil && view(intake)?.stage == nil }
+    }
+
+    func commitOnMain(_ path: String, _ text: String) async throws {
+        try write(text, to: path)
+        try await lane.git("add", path, in: project)
+        try await lane.git("commit", "-q", "-m", "main " + path, "--", path, in: project)
     }
 
     /// An agent of main edits a file, with its lock.

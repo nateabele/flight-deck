@@ -10,7 +10,9 @@ extension ProjectLandings {
             let landed = updating.contains(lane.branch)
             // While a landing holds it, its tip is taken. A merge of main on top would have to land as well.
             if let run = run(for: record), run.holdsClaims { continue }
-            if landed || (book.behind.contains(lane.branch) && isQuiet(record) && !swarms.isAtWork(record)) {
+            // Quiet also after its own landing: while that waited for the person, the lane went on, and main would
+            // change the code under its agents.
+            if book.behind.contains(lane.branch), isQuiet(record), !swarms.isAtWork(record) {
                 await bringMain(into: record, lane)
             } else if await waitsForMain(record) {
                 await bringMain(into: record, lane)

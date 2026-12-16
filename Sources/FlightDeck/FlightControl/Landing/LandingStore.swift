@@ -15,19 +15,30 @@ struct LandingNotes: Codable, Equatable {
     var told: Set<UUID> = []
     /// The files were held for their 30 minutes, and are free again.
     var letGo = false
+    /// How long it has waited for main, without the time that no app was there. Saved every few minutes.
+    var waited: TimeInterval = 0
+    /// What nobody committed in the branch's folder, so that it does not land.
+    var left: [String] = []
     /// It could not be told from the logs whose the failure is.
     var isUndecided = false
     /// What it halted over, where that can end without the person's Retry.
     var goesOnWith: Cause?
     var wait: LandingWait?
-    /// The stage at which the person was told that it needs them.
-    var alerted: LandingStage?
+    /// Why it waits for the person now.
+    var asks: Asks?
+    /// For what the person was told, since it last needed nobody: "halted", and each of `Asks`.
+    var alerted: Set<String> = []
 
+    enum Asks: String, Codable {
+        case unheld, inTheWay, wrongBranch, late
+    }
     enum Cause: String, Codable {
         /// The project's settings were not ready, or wait for approval.
         case settings
         /// Its swarm was stopped, and may be started again.
         case swarm
+        /// Git left a part of a landing in main's checkout (`LandingBook.partly`).
+        case partly
     }
 }
 
@@ -37,11 +48,13 @@ extension LandingNotes {
         self.init(judged: try c.decodeIfPresent(Int.self, forKey: .judged) ?? 0, cutOff: try c.decodeIfPresent(Int.self, forKey: .cutOff) ?? 0,
                   failures: try c.decodeIfPresent(Int.self, forKey: .failures) ?? 0, told: try c.decodeIfPresent(Set<UUID>.self, forKey: .told) ?? [],
                   letGo: try c.decodeIfPresent(Bool.self, forKey: .letGo) ?? false,
+                  waited: try c.decodeIfPresent(TimeInterval.self, forKey: .waited) ?? 0, left: try c.decodeIfPresent([String].self, forKey: .left) ?? [],
                   isUndecided: try c.decodeIfPresent(Bool.self, forKey: .isUndecided) ?? false,
                   goesOnWith: (try? c.decodeIfPresent(Cause.self, forKey: .goesOnWith)) ?? nil,
                   // A wait that only a newer build knows starts again.
                   wait: (try? c.decodeIfPresent(LandingWait.self, forKey: .wait)) ?? nil,
-                  alerted: (try? c.decodeIfPresent(LandingStage.self, forKey: .alerted)) ?? nil)
+                  asks: (try? c.decodeIfPresent(Asks.self, forKey: .asks)) ?? nil,
+                  alerted: (try? c.decodeIfPresent(Set<String>.self, forKey: .alerted)) ?? nil ?? [])
     }
 }
 
@@ -53,6 +66,17 @@ struct LandingBook: Codable, Equatable {
         /// The test command it ran. The result of another one says nothing.
         var command: String
         var run: UUID
+        /// It ended, and ran on that commit. Until then its result is nobody's.
+        var isChecked: Bool?
+    }
+    /// What git left in main's checkout of a landing that it did not finish. Nobody's work: it is on the branch.
+    struct Partly: Codable, Equatable {
+        var files: [String]
+        var branch: String
+        /// The merge that they are copies from.
+        var merge: String
+        /// Those that are no copies any more: somebody changed them since.
+        var edited: [String] = []
     }
     /// Main fails its own tests, and who was told.
     struct RedMain: Codable, Equatable {
@@ -87,6 +111,13 @@ struct LandingBook: Codable, Equatable {
     /// Newest last.
     var mainTests: [MainTest] = []
     var redMain: RedMain?
+    /// Until none of its files is changed there, nothing lands in this project.
+    var partly: Partly?
+    /// The files that git is bringing to main's checkout at this moment, all clean before. An app that quits now
+    /// finds here that what is left of them is not somebody's work.
+    var moving: Partly?
+    /// Branch → what the person was told of its finished work that cannot land.
+    var restingTold: [String: String] = [:]
     var folder: Folder?
     /// The branches that main must be brought into when they are quiet.
     var behind: Set<String> = []
@@ -117,7 +148,8 @@ extension LandingBook {
         self.init(runs: try c.decodeIfPresent(LandingRuns.self, forKey: .runs)?.runs ?? [],
                   notes: get(.notes, [String: LandingNotes].self) ?? [:], landed: get(.landed, [String: Set<Int>].self) ?? [:],
                   turn: get(.turn, UUID.self), tests: get(.tests, Set<UUID>.self) ?? [], logs: get(.logs, [String: UUID].self) ?? [:],
-                  mainTests: get(.mainTests, [MainTest].self) ?? [], redMain: get(.redMain, RedMain.self), folder: get(.folder, Folder.self),
+                  mainTests: get(.mainTests, [MainTest].self) ?? [], redMain: get(.redMain, RedMain.self), partly: get(.partly, Partly.self), moving: get(.moving, Partly.self),
+                  restingTold: get(.restingTold, [String: String].self) ?? [:], folder: get(.folder, Folder.self),
                   behind: get(.behind, Set<String>.self) ?? [], holder: get(.holder, UUID.self) ?? UUID())
     }
 }

@@ -38,7 +38,10 @@ extension ProjectLandings {
 
     func answer(_ request: WireLandingRequest, fromPerson: Bool) async -> WireLandingReply {
         // One at a time, so that a command that is run twice counts once.
+        ownersNow = nil
         let reply = await alone { await self.take(request, fromPerson) }
+        // A person's answer in its place ends its question too, but it does not know that (`LandingAgent.pass`).
+        if !fromPerson, reply.status == "ok" { service.helper?.answered(project: project) }
         kick()
         return reply
     }
@@ -46,6 +49,7 @@ extension ProjectLandings {
     private func take(_ request: WireLandingRequest, _ fromPerson: Bool) async -> WireLandingReply {
         typealias Op = WireLandingRequest.Op
         let intake = fromPerson ? request.intake.flatMap(UUID.init(uuidString:)) : nil
+        guard request.intake == nil || !fromPerson || intake != nil else { return LandingService.refused(LandingText.noSuchIntake) }
         guard let run = open(intake), let question = run.question else { return LandingService.refused(LandingText.questionIsOver) }
         guard run.accepts(about: request.about, fromPerson: fromPerson) else { return LandingService.refused(LandingText.otherQuestion(question)) }
         guard (run.stage == .conflict) == (request.op == Op.resolved) else { return LandingService.refused(LandingText.wrongAnswer(run.stage)) }
@@ -80,13 +84,15 @@ extension ProjectLandings {
 
     private func blame(_ run: LandingRun, _ merge: String, _ named: [String], _ reason: String) async -> WireLandingReply {
         let tasks = named.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        let strangers = tasks.filter { inputs.owner($0, project) != run.intake }
+        let strangers = tasks.filter { owners[$0] != run.intake }
         guard !tasks.isEmpty, strangers.isEmpty else { return LandingService.refused(LandingText.notTheBranchs(strangers.isEmpty ? ["Nothing"] : strangers)) }
         let comment = LandingText.failure(reason: publicText(reason, run), tail: tail(run.gates.last, run), intake: run.intake)
         var open: [String] = []
         for task in tasks where await swarms?.backend.reopen(task, comment: comment, project: url) == true { open.append(task) }
         guard !open.isEmpty else { return LandingService.refused(LandingText.notReopened(tasks)) }
-        return assigned(open, run, merge, LandingText.reopened(open))
+        let failed = tasks.filter { !open.contains($0) }
+        if !failed.isEmpty { log(.error, "\(LandingText.list(failed)) could not be reopened for its failed tests", run) }
+        return assigned(open, run, merge, LandingText.reopened(open, failed: failed))
     }
 
     private func file(_ run: LandingRun, _ merge: String, _ title: String, _ body: String) async -> WireLandingReply {
@@ -105,13 +111,30 @@ extension ProjectLandings {
         guard current(run) != nil else { return LandingService.refused(LandingText.questionIsOver) }
         for task in tasks { justClosed[task] = nil }
         apply(.fixAssigned(tasks, of: merge), to: run.id)
+        if let why = nobodyFixes(tasks, run) {
+            fail(run, why)
+            return ok(text + " " + why + ".")
+        }
         return ok(text)
+    }
+
+    /// Why no agent will ever take these fixes, or nil. An intake that is archived or in the Trash gets no agents
+    /// for a task that is opened now, and the landing would wait for ever.
+    private func nobodyFixes(_ tasks: [String], _ run: LandingRun) -> String? {
+        switch inputs.reach(run.intake) {
+        case .planned: nil
+        case .archived: LandingText.archived(run.title, tasks)
+        case .trashed: LandingText.inTrash(run.title, tasks)
+        }
     }
 
     // MARK: Fixes
 
     /// The graph can be older than the reopening, so only br's own word ends a fix.
     func lookAtFixes(_ run: LandingRun) async {
+        // Those that are closed need nobody.
+        if inputs.reach(run.intake) != .planned, let open = await openFixes(run), !open.isEmpty, current(run)?.fixes == run.fixes,
+           let why = nobodyFixes(open, run) { return fail(run, why) }
         if let graph = inputs.graph(project),
            run.fixes.contains(where: { graph.beads[$0].map { !IntakeDisplayStatus.isClosed($0.status) } ?? false }) { return waits(run, for: nil) }
         guard let open = await openFixes(run) else { return waits(run, for: .retrying("its tasks cannot be read")) }
@@ -135,7 +158,9 @@ extension ProjectLandings {
     /// Nil when the landing goes on; else why it does not, or what it waits for.
     func retry(_ record: SwarmRecord) async -> String? {
         guard service.isOn(project), let swarms else { return LandingText.off }
+        ownersNow = nil
         defer { kick() }
+        if let why = partlyText { return LandingText.stands(stopped: why) + "." }
         if let run = run(for: record) {
             switch run.stage {
             case .fixing: apply(.retry(open: run.fixes), to: run.id)
@@ -143,22 +168,34 @@ extension ProjectLandings {
                 // One that cannot be read any more must not stop the person: it counts as closed.
                 let open = await openFixes(run) ?? []
                 guard current(run) != nil else { return nil }
+                if !open.isEmpty, let why = nobodyFixes(open, run) { return LandingText.stands(stopped: why) + "." }
                 if record.state == .stopped {
-                    guard otherOpenTasks(record, than: open).isEmpty else { return LandingText.openTasks }
+                    guard let others = otherOpenTasks(record, than: open) else { return LandingText.noTasksYet }
+                    guard others.isEmpty else { return LandingText.openTasks }
                     guard let again = swarms.startAgain(record.id) else { return LandingText.unread }
                     if let i = book.runs.firstIndex(where: { $0.id == run.id }) { book.runs[i].swarm = again.id }
                 }
                 apply(.retry(open: open), to: run.id)
-            default: return LandingText.busy(wire(run).line)
+            default: return LandingText.busy(wire(run).line, needsYou: run.needsYou)
             }
             return nil
         }
-        guard record.state != .stopped || otherOpenTasks(record, than: []).isEmpty else { return LandingText.openTasks }
+        if record.state == .stopped {
+            guard let open = openTasks(record) else { return LandingText.noTasksYet }
+            guard open.isEmpty else { return LandingText.openTasks }
+        }
         let standing = await standing(record)
         guard let now = swarms.record(id: record.id), run(for: now) == nil else { return nil }
         switch standing {
         case nil: return LandingText.unread
-        case .landed?: return LandingText.allOnMain
+        case .landed?:
+            // The person's word that nothing is missing, where a closing commit is on no branch (`look`).
+            if let intake = now.intake, let open = unlanded(intake), !open.isEmpty {
+                book.landed[intake.uuidString, default: []].formUnion(open.keys)
+                commit()
+            }
+            return LandingText.allOnMain
+        case .gone?: return LandingText.gone(now.laneRef?.branch ?? "") + "."
         case .noMain(let why)?: return LandingText.plain(why) + "."
         case .ahead?: break
         }
@@ -167,17 +204,19 @@ extension ProjectLandings {
             guard let again = swarms.startAgain(now.id) else { return LandingText.unread }
             live = again
         }
-        _ = begin(live, live.intake.flatMap(unlanded) ?? [], after: nil)
+        _ = begin(live, Set((live.intake.flatMap(unlanded) ?? [:]).keys), after: nil)
         return nil
     }
 
     /// Those of its intake that are still open. With them, starting the swarm again would do more than land.
-    private func otherOpenTasks(_ record: SwarmRecord, than known: [String]) -> [String] { openTasks(record).filter { !known.contains($0) } }
+    private func otherOpenTasks(_ record: SwarmRecord, than known: [String]) -> [String]? { openTasks(record)?.filter { !known.contains($0) } }
 
-    func openTasks(_ record: SwarmRecord) -> [String] {
-        guard let intake = record.intake, let graph = graph() else { return [] }
+    /// Nil while they are not known, which is not "none".
+    func openTasks(_ record: SwarmRecord) -> [String]? {
+        guard let intake = record.intake, let graph = graph() else { return nil }
+        let owners = owners
         return graph.beads.values.filter {
-            !IntakeDisplayStatus.isClosed($0.status) && inputs.owner($0.id, project) == intake && !TaskGate.isGate($0)
+            !IntakeDisplayStatus.isClosed($0.status) && owners[$0.id] == intake && !TaskGate.isGate($0)
         }.map(\.id)
     }
 
@@ -186,29 +225,38 @@ extension ProjectLandings {
     /// One report at a time: while its task is open, later commits of main have the same trouble.
     func noteRedMain(_ commit: String, _ failures: [String], _ run: LandingRun) {
         if let known = book.redMain {
-            guard let task = known.task, let status = inputs.graph(project)?.beads[task]?.status, IntakeDisplayStatus.isClosed(status),
-                  known.commit != commit else { return }
+            guard known.commit != commit else { return }
+            if let task = known.task {
+                guard let status = inputs.graph(project)?.beads[task]?.status, IntakeDisplayStatus.isClosed(status) else { return }
+            } else if known.tries < Self.mostTries { return }
         }
         book.redMain = .init(commit: commit, failures: failures, run: book.mainTests.last { $0.commit == commit }?.run, task: nil, intake: run.intake)
     }
 
+    /// How often the task for a red main is tried. Then the person hears of it instead.
+    private static let mostTries = 3
+
     /// In the intake that works on main, or as a need where there is none. The landing does not wait for it.
     func fileRedMain() async {
-        guard let red = book.redMain, red.task == nil, let swarms else { return }
+        guard let red = book.redMain, red.task == nil, red.tries < Self.mostTries, let swarms else { return }
         let owner = swarms.liveRecords(forProject: project).first { $0.lane == .main && $0.intake != nil }
         let intake = owner?.intake ?? red.intake
-        let text = LandingText.redMain(commit: red.commit, failures: red.failures, tail: red.run.map { publicTail($0, places: [landing, project]) } ?? "", intake: intake)
+        let text = LandingText.redMain(commit: red.commit, failures: red.failures.map { forTask($0, places: [landing, project]) }, tail: red.run.map { publicTail($0, places: [landing, project]) } ?? "", intake: intake)
         var task: String?
+        let key = "landing-main-" + red.commit.prefix(12)
+        var isNeed = false
         if let owner, let block = await newestBlock(intake, swarm: owner.id) {
             task = await swarms.backend.createTask(title: text.title, description: text.body, block: block, intake: intake,
-                                                   key: "landing-main-" + red.commit.prefix(12), project: url)
+                                                   key: key, project: url)
         } else {
+            isNeed = true
             let need = Need(kind: .signoff, source: .inferred, evidence: "Main fails its own tests at \(red.commit.prefix(12)).")
-            task = await swarms.backend.createNeed(title: text.title, description: text.body, need: need, project: url)
-            if task != nil || red.tries == 2 {
-                inputs.alert(red.run ?? red.intake, project, text.title, "No intake works on main, so nobody repairs it: "
-                    + (red.failures.isEmpty ? "see the log." : LandingText.list(red.failures) + "."))
-            }
+            task = await swarms.backend.createNeed(title: text.title, description: text.body, need: need, key: key, project: url)
+        }
+        // A need waits for the person. A task has its agent.
+        if isNeed ? task != nil || red.tries + 1 == Self.mostTries : task == nil && red.tries + 1 == Self.mostTries {
+            let name = owner.map { $0.intake.flatMap { swarms.intakeTitle($0) } ?? "the intake on main" }
+            inputs.alert(red.run ?? red.intake, project, text.title, LandingText.redMainUnfiled(red.failures.map { LandingText.plain($0) }, intake: name, hasNeed: task != nil))
         }
         guard book.redMain?.commit == red.commit else { return }
         book.redMain?.task = task
@@ -223,7 +271,8 @@ extension ProjectLandings {
 
     /// How the newest closed task of an intake was run. A new one like it then finds an agent.
     private func newestBlock(_ intake: UUID, swarm: UUID) async -> ExecutionBlock? {
-        let closed = inputs.graph(project)?.beads.values.filter { $0.status == "closed" && inputs.owner($0.id, project) == intake }
+        let owners = owners
+        let closed = inputs.graph(project)?.beads.values.filter { $0.status == "closed" && owners[$0.id] == intake }
             .sorted { ($0.updatedAt ?? "", $0.id) > ($1.updatedAt ?? "", $1.id) } ?? []
         var block: ExecutionBlock?
         for task in closed.prefix(3) where block == nil { block = await swarms?.backend.block(of: task.id, project: url) }
@@ -235,12 +284,13 @@ extension ProjectLandings {
 
     private func tail(_ test: UUID?, _ run: LandingRun) -> String { test.map { publicTail($0, places: [landing, run.worktree, project]) } ?? "" }
 
-    private func publicTail(_ test: UUID, places: [String]) -> String {
-        LandingText.withoutPlaces(gates.tail(test, lines: 60), places: places + places.compactMap(CheckoutPath.real))
-    }
+    private func publicTail(_ test: UUID, places: [String]) -> String { forTask(gates.tail(test, lines: 60), places: places) }
 
-    private func publicText(_ text: String, _ run: LandingRun) -> String {
-        let places = [landing, run.worktree, project]
-        return LandingText.withoutPlaces(text, places: places + places.compactMap(CheckoutPath.real))
+    private func publicText(_ text: String, _ run: LandingRun) -> String { forTask(text, places: [landing, run.worktree, project]) }
+
+    /// The one way for any text into a task, which the project may publish: no place of this Mac, and no secret
+    /// that a test printed. Secrets first as well: one with a "/" in it would otherwise lose only a part.
+    private func forTask(_ text: String, places: [String]) -> String {
+        SecretRedaction.redact(LandingText.withoutPlaces(SecretRedaction.redact(text), places: places + places.compactMap(CheckoutPath.real)))
     }
 }

@@ -13375,8 +13375,17 @@ final class SessionStore: ObservableObject {
             guard let raw = note.userInfo?["sessionID"] else { return }
             let id = (raw as? UUID) ?? (raw as? String).flatMap(UUID.init(uuidString:))
             guard let id else { return }
-            MainActor.assumeIsolated { self?.selectSession(id) }
+            MainActor.assumeIsolated { self?.openAlert(id) }
         }
+    }
+
+    /// What a click on a notification opens: its tab, or, for a landing, which has none, its intake.
+    func openAlert(_ id: UUID) {
+        if session(for: id) == nil, let landing = flightControlGraph?.landings?.service.intake(ofAlert: id),
+           let repo = indexOfRepo(for: URL(fileURLWithPath: landing.project, isDirectory: true)) {
+            return openIntake(landing.intake, inProject: repos[repo].id)
+        }
+        selectSession(id)
     }
 
     /// Returning to the app marks the tab you return *to* as read.

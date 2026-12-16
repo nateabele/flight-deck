@@ -129,7 +129,7 @@ public struct LaneSettingsStore: Sendable {
             if n.intValue > 1 { return .invalid("written by a newer Flight Deck (v\(n.intValue))") }
         }
         guard let settings = try? JSONDecoder().decode(LaneSettings.self, from: data) else {
-            return .invalid("lanes.json is not valid lane settings")
+            return .invalid("lanes.json is not valid")
         }
         if let problem = settings.problem { return .invalid(problem) }
         return .loaded(settings)
