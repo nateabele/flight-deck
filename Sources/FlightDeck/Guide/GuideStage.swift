@@ -91,7 +91,7 @@ final class GuideStage: ObservableObject {
     func keepOldPlan(digest: String) {}
 
     /// A click on a section: asks the agent to talk about it next. Works when a key would.
-    func talkAbout(_ section: PlanSection) {}
+    func talkAbout(_ section: GuideKit.PlanSection) {}
 }
 
 /// What a stage asks of the app. `StoreGuideGateSeams` is the real one.
