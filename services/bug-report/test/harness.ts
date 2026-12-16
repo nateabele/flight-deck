@@ -4,7 +4,7 @@ import { type Part, multipart } from "./samples.ts";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const ADDRESS = "https://flightdeckapp.dev/bug-report";
-export const LIMIT = 25 * 1024 * 1024;
+export const LIMIT = 2 * 1024 * 1024;
 
 type Vars = Record<string, number>;
 
@@ -23,8 +23,8 @@ export async function start(vars: Vars = {}, secrets: Record<string, string> = {
       { config: { name: "mail", main: "test/mail.ts", compatibility_date: "2026-12-01" } },
       {
         config: {
-          name: "hangup",
-          main: "test/hangup.ts",
+          name: "doomed",
+          main: "test/doomed.ts",
           compatibility_date: "2026-12-01",
           services: [{ binding: "REPORTS", service: "bucket" }, { binding: "EMAIL", service: "mail" }],
           durable_objects: { bindings: [{ name: "LEDGER", class_name: "Ledger" }] },
@@ -38,7 +38,6 @@ export async function start(vars: Vars = {}, secrets: Record<string, string> = {
             MAX_REPORTS_PER_NETWORK_PER_DAY: 9,
             MAX_ATTEMPTS_PER_DAY: 9,
             MAX_ATTEMPTS_PER_NETWORK_PER_DAY: 9,
-            MAX_LARGE_UPLOADS_PER_DAY: 9,
           },
         },
       },

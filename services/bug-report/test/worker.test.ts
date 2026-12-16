@@ -186,7 +186,7 @@ describe("the report endpoint", () => {
   });
 
   test("stores a bundle that just fits, whole", async () => {
-    const big = zipOf(LIMIT - 64 * 1024);
+    const big = zipOf(LIMIT - 8 * 1024);
     const meta = metaFor(big);
     const answer = await send(server, meta, big);
     assert.equal(answer.status, 201, JSON.stringify(answer.json));
@@ -195,7 +195,7 @@ describe("the report endpoint", () => {
   });
 
   test("a retry of a large report is answered, not cut off", async () => {
-    const big = zipOf(20_000_000);
+    const big = zipOf(1_900_000);
     const meta = metaFor(big);
     assert.equal((await send(server, meta, big)).status, 201);
     assert.equal((await send(server, meta, big)).status, 200);
@@ -207,6 +207,7 @@ describe("the report endpoint", () => {
       const meta = metaFor(big);
       const answer = await send(server, meta, big, { chunked });
       assert.equal(answer.status, 413, JSON.stringify(answer.json));
+      assert.equal(answer.json.error, "the report is over 2 MB; leave some files out and send it again");
       assert.deepEqual(await keysFor(server, meta.id), []);
     });
   }
@@ -389,16 +390,27 @@ describe("what a hostile script can cost", () => {
       assert.equal(await writes(), 3);
     }));
 
-  test("only so many large uploads are started in a day", () =>
-    withCountedBucket({ MAX_LARGE_UPLOADS_PER_DAY: 1 }, async (server, writes, real) => {
-      const large = zipOf(6_000_000);
-      assert.equal((await send(server, wrong(large), large)).status, 400);
-      const spent = await writes();
-      assert.ok(spent <= 2, `the last part waits for the hash, so this is one start and one part: ${spent}`);
-      assert.equal((await send(server, metaFor(large), large)).status, 429);
-      assert.equal(await writes(), spent);
-      assert.equal((await send(server, metaFor(small), small)).status, 201, "small reports still go through");
-      assert.equal((await real.list()).objects.length, 3);
+  test("a report with bad meta never reaches the ledger", async () => {
+    const server = await start();
+    try {
+      assert.equal((await send(server, metaFor(small, { kind: "rant" }), small)).status, 400);
+      assert.equal((await sendParts(server, [{ name: "bundle", data: small }])).status, 400);
+      const ledger = await ledgerOf(server);
+      assert.equal(JSON.stringify(await ledger.exec("SELECT * FROM days")), "[]");
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("the ledger holds only so many bundles at once, and the rest can try again", () =>
+    withCountedBucket({}, async (server, bucket, real) => {
+      await bucket("?delay=700");
+      const answers = await Promise.all(Array.from({ length: 24 }, () => send(server, metaFor(small), small)));
+      const count = (status: number) => answers.filter((answer) => answer.status === status).length;
+      assert.equal(count(201), 16, String(answers.map((answer) => answer.status)));
+      assert.equal(count(503), 8);
+      assert.ok(answers.every((answer) => answer.status === 201 || answer.headers.get("Retry-After") === "5"));
+      assert.equal((await real.list()).objects.length, 48);
     }));
 
   test("attempts are counted, and past the day's number the ledger is not even asked", async () => {
@@ -474,28 +486,104 @@ test("a report cannot take over a reference that points at another one", () =>
 
 test("when storing fails halfway, nothing is left and the same report can be sent again", () =>
   withCountedBucket({}, async (server, bucket, real) => {
-    for (const bundle of [small, zipOf(6_000_000)]) {
-      const before = (await real.list()).objects.length;
-      const meta = metaFor(bundle);
-      await bucket("?fail=1");
-      assert.equal((await send(server, meta, bundle)).status, 503);
-      assert.equal((await real.list()).objects.length, before);
-      assert.equal((await send(server, meta, bundle)).status, 201);
-      assert.equal((await real.list()).objects.length, before + 3);
+    const meta = metaFor(small);
+    for (const query of ["?fail=1", "?fail=1&after=1", "?fail=1&after=2"]) {
+      await bucket(query);
+      assert.equal((await send(server, meta, small)).status, 503, query);
+      assert.deepEqual((await real.list()).objects, [], query);
     }
+    assert.equal((await send(server, meta, small)).status, 201);
+    assert.equal((await real.list()).objects.length, 3);
   }));
 
 test("a sender who hangs up while the report is being stored still has it stored whole", () =>
   withCountedBucket({}, async (server, bucket, real) => {
     await bucket("?delay=300");
     const { type, body } = multipart([{ name: "meta", data: JSON.stringify(metaFor(small)) }, { name: "bundle", data: small }]);
-    const hangup = server.getWorker("hangup");
-    await hangup.fetch(ADDRESS, { method: "POST", headers: { "Content-Type": type }, body: new Uint8Array(body) });
+    const doomed = server.getWorker("doomed");
+    await doomed.fetch(`${ADDRESS}?hangup`, { method: "POST", headers: { "Content-Type": type }, body: new Uint8Array(body) });
     assert.equal((await real.list()).objects.length, 3);
-    const ledger = await hangup.getDurableObjectStorage("LEDGER", { name: "ledger" });
+    const ledger = await doomed.getDurableObjectStorage("LEDGER", { name: "ledger" });
     assert.equal(JSON.stringify(await ledger.exec("SELECT stored FROM reports")), '[{"stored":1}]');
     assert.equal((await emails(server)).length, 1);
   }));
+
+describe("a process killed while it stores a report", () => {
+  type Doomed = { LEDGER: { idFromName(name: string): unknown; get(id: unknown): { die(): Promise<void>; alarmAt(): Promise<number>; ring(): Promise<void> } } };
+
+  /** Sends a report, kills the ledger once `stuck` says that it is where the test wants it, then lets
+   *  five minutes pass and the alarm go off. */
+  async function killedWhen(
+    prepare: (server: Server, bucket: (query?: string) => Promise<number>) => Promise<() => Promise<boolean>>,
+    check: (left: { keys: string[]; stored: string; unsent: string[]; reference: string; again: () => Promise<{ status: number }> }) => Promise<void> | void,
+  ): Promise<void> {
+    await withCountedBucket({}, async (server, bucket, real) => {
+      const doomed = server.getWorker("doomed");
+      const { LEDGER } = (await doomed.getEnv()) as Doomed;
+      const ledger = () => LEDGER.get(LEDGER.idFromName("ledger"));
+      const { type, body } = multipart([{ name: "meta", data: JSON.stringify(metaFor(small)) }, { name: "bundle", data: small }]);
+      const post = () => doomed.fetch(ADDRESS, { method: "POST", headers: { "Content-Type": type }, body: new Uint8Array(body) });
+      const stuck = await prepare(server, bucket);
+
+      const answer = post();
+      for (const deadline = Date.now() + 10_000; !(await stuck()); ) assert.ok(Date.now() < deadline, "it never got there");
+      await ledger().die().catch(() => {});
+      assert.equal((await answer).status, 503);
+
+      await bucket("?hang=0");
+      await server.getWorker("mail").fetch("https://mail/?hang=0");
+      const storage = await doomed.getDurableObjectStorage("LEDGER", { name: "ledger" });
+      const [mark] = (await storage.exec("SELECT reference FROM mail")) as { reference: string }[];
+      await storage.exec("UPDATE mail SET claimed_at = claimed_at - 301000");
+      await storage.exec("UPDATE reports SET claimed_at = claimed_at - 301000");
+      assert.ok((await ledger().alarmAt()) <= Date.now() + 300_000, "the alarm outlived the process");
+      await ledger().ring();
+
+      const list = await real.get("email-failed.json");
+      const unsent = list ? (JSON.parse(await list.text()) as { reference: string }[]).map((each) => each.reference) : [];
+      await check({
+        keys: (await real.list()).objects.map((object) => object.key).filter((key) => key !== "email-failed.json"),
+        stored: JSON.stringify(await storage.exec("SELECT stored FROM reports")),
+        unsent,
+        reference: mark!.reference,
+        again: post,
+      });
+    });
+  }
+  const afterWrite = (count: number) => async (_: Server, bucket: (query?: string) => Promise<number>) => {
+    const before = await bucket(`?hang=${count}`);
+    return async () => (await bucket()) >= before + count;
+  };
+
+  for (const [where, count] of [["the bundle", 1], ["meta.json", 2]] as const)
+    test(`after writing ${where}: what is there is cleared away, and the report can be sent again`, () =>
+      killedWhen(afterWrite(count), async ({ keys, stored, unsent, again }) => {
+        assert.deepEqual([keys, stored, unsent], [[], "[]", []]);
+        assert.equal((await again()).status, 201);
+      }));
+
+  test("after writing everything but before saying so: it counts as stored, and is listed as not emailed", () =>
+    killedWhen(afterWrite(3), async ({ keys, stored, unsent, reference, again }) => {
+      assert.equal(keys.length, 3);
+      assert.equal(stored, '[{"stored":1}]');
+      assert.deepEqual(unsent, [reference]);
+      assert.equal((await again()).status, 200);
+    }));
+
+  test("while it sends the email: the report is listed as not emailed", () =>
+    killedWhen(
+      async (server) => {
+        const mail = server.getWorker("mail");
+        await mail.fetch("https://mail/?hang=1");
+        return async () => ((await (await mail.fetch("https://mail/?asked")).json()) as number) > 0;
+      },
+      async ({ keys, unsent, reference, again }) => {
+        assert.equal(keys.length, 3);
+        assert.deepEqual(unsent, [reference]);
+        assert.equal((await again()).status, 200);
+      },
+    ));
+});
 
 describe("email trouble", () => {
   test("a sender is not kept waiting for an email that hangs", async () => {

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Says what DEPLOY.md's steps would create and stops on anything already in the way. It only reads:
-// every Cloudflare call here is a GET, and DNS is asked the way anybody would ask it.
+// Says what DEPLOY.md's steps would create and stops on anything in the way. The bucket and the email
+// records may be there already, if they are exactly what steps 4 and 5 make. It only reads: every Cloudflare call here is a GET, and DNS is asked the way anybody would ask it.
 
 import { Resolver } from "node:dns/promises";
 import { BUCKET, RETENTION_DAYS } from "../src/keys.ts";
+import { bucketTrouble, dnsTrouble } from "./expected.ts";
 import { wrangler } from "./wrangler.ts";
 
 const WORKER = "flight-deck-bug-report";
@@ -11,6 +12,7 @@ const ZONE = "flightdeckapp.dev";
 const ROUTE = `${ZONE}/bug-report*`;
 
 const problems: string[] = [];
+let bucketReady = false;
 const say = (mark: string, text: string) => console.log(`  ${mark.padEnd(5)} ${text}`);
 const clear = (text: string) => say("ok", text);
 const stop = (text: string) => {
@@ -55,7 +57,18 @@ else clear(`${ZONE} is active in this account`);
 if (zone) {
   console.log("Bucket");
   const bucket = await get(`/accounts/${zone.account.id}/r2/buckets/${BUCKET}`);
-  if (bucket.success) stop(`the bucket ${BUCKET} already exists`);
+  if (bucket.success) {
+    const path = `/accounts/${zone.account.id}/r2/buckets/${BUCKET}`;
+    const lifecycle = await read<{ rules: unknown[] }>("its lifecycle rules", `${path}/lifecycle`);
+    const managed = await read<{ enabled: boolean }>("its r2.dev address", `${path}/domains/managed`);
+    const custom = await read<{ domains: unknown[] }>("its custom domains", `${path}/domains/custom`);
+    if (lifecycle && managed && custom) {
+      const trouble = bucketTrouble({ rules: lifecycle.rules, publicUrl: managed.enabled, customDomains: custom.domains.length });
+      for (const each of trouble) stop(`the bucket ${BUCKET} exists, but ${each}`);
+      bucketReady = trouble.length === 0;
+      if (bucketReady) clear(`${BUCKET} exists, private and with the right lifecycle rule (step 4 is done)`);
+    }
+  }
   else if (bucket.errors.some((error) => error.code === 10042)) stop("R2 is not turned on for this account (DEPLOY.md, step 1)");
   else if (bucket.errors.some((error) => error.code === 10006)) clear(`${BUCKET} is free`);
   else stop(`could not read the bucket: ${JSON.stringify(bucket.errors)}`);
@@ -64,6 +77,7 @@ if (zone) {
   const workers = await read<{ id: string }[]>("the Workers", `/accounts/${zone.account.id}/workers/scripts`);
   if (workers?.some((worker) => worker.id === WORKER)) stop(`a Worker named ${WORKER} already exists`);
   else if (workers) clear(`${WORKER} is free`);
+  if (workers) clear(`${workers.length} Worker(s) in this account will share the plan's daily requests with it`);
 
   console.log("Routes");
   const routes = await read<{ pattern: string; script?: string }[]>("the routes", `/zones/${zone.id}/workers/routes`);
@@ -91,18 +105,25 @@ resolver.setServers(servers.flat()); // Cloudflare's own servers, so no cache an
 async function records(name: string, type: "MX" | "TXT" | "CNAME"): Promise<string[]> {
   try {
     const found = await resolver.resolve(name, type);
-    return (found as unknown[]).map((record) => (Array.isArray(record) ? record.join("") : typeof record === "string" ? record : JSON.stringify(record)));
+    return (found as unknown[]).map((record) => {
+      if (Array.isArray(record)) return record.join("");
+      return typeof record === "string" ? record : (record as { exchange: string }).exchange;
+    });
   } catch (error) {
     if (["ENODATA", "ENOTFOUND"].includes((error as NodeJS.ErrnoException).code ?? "")) return [];
     throw error;
   }
 }
-for (const name of [`cf-bounce.${ZONE}`, `cf-bounce._domainkey.${ZONE}`])
-  for (const type of ["MX", "TXT", "CNAME"] as const) {
-    const found = await records(name, type);
-    if (found.length > 0) stop(`${name} already has ${type} ${found.join(", ")}`);
-  }
-clear(`cf-bounce.${ZONE} and cf-bounce._domainkey.${ZONE} have been looked up`);
+const sending = `cf-bounce.${ZONE}`;
+const dkim = `cf-bounce._domainkey.${ZONE}`;
+const { ready: dnsReady, trouble } = dnsTrouble({
+  mx: await records(sending, "MX"),
+  spf: await records(sending, "TXT"),
+  dkim: await records(dkim, "TXT"),
+  cname: [...(await records(sending, "CNAME")), ...(await records(dkim, "CNAME"))],
+});
+for (const each of trouble) stop(`the email records at ${sending} are not what step 5 makes: ${each}`);
+if (trouble.length === 0) clear(dnsReady ? "the email records are there and right (step 5 is done)" : `nothing is at ${sending} or ${dkim}`);
 const dmarc = await records(`_dmarc.${ZONE}`, "TXT");
 clear(dmarc.length > 0 ? `_dmarc.${ZONE} stays as it is: ${dmarc.join(", ")}` : `_dmarc.${ZONE} is free`);
 const mail = [...(await records(ZONE, "MX")), ...(await records(ZONE, "TXT")).filter((text) => text.startsWith("v=spf1"))];
@@ -110,11 +131,12 @@ const mail = [...(await records(ZONE, "MX")), ...(await records(ZONE, "TXT")).fi
 if (mail.length > 0 && dmarc.length === 0) stop(`${ZONE} already has mail records (${mail.join(", ")}); settle its DMARC policy first`);
 else clear(`the new DMARC policy affects no other mail for ${ZONE}`);
 
+const done = (ready: boolean) => (ready ? " (already there)" : "");
 console.log(`
 DEPLOY.md's steps will create, and nothing else:
-  R2 bucket       ${BUCKET}, private
-  Lifecycle rule  delete-reports: objects after ${RETENTION_DAYS} days, unfinished uploads after 1
-  DNS             MX x3 and TXT (SPF) on cf-bounce.${ZONE}; TXT (DKIM) on cf-bounce._domainkey.${ZONE}${dmarc.length > 0 ? "" : `;
+  R2 bucket       ${BUCKET}, private${done(bucketReady)}
+  Lifecycle rule  delete-reports: objects after ${RETENTION_DAYS} days, unfinished uploads after 1${done(bucketReady)}
+  DNS             MX x3 and TXT (SPF) on cf-bounce.${ZONE}; TXT (DKIM) on cf-bounce._domainkey.${ZONE}${done(dnsReady)}${dmarc.length > 0 ? "" : `;
                   TXT on _dmarc.${ZONE}: "v=DMARC1; p=reject;"`}
   Worker          ${WORKER}, with one SQLite Durable Object and a rate limit
   Route           ${ROUTE}
@@ -124,4 +146,4 @@ if (problems.length > 0) {
   console.log(`STOP: ${problems.length} thing(s) to settle first:\n${problems.map((problem) => `  - ${problem}`).join("\n")}`);
   process.exit(1);
 }
-console.log("PREFLIGHT PASS");
+console.log(`PREFLIGHT PASS: go on from step ${!bucketReady ? 4 : !dnsReady ? 5 : 6}`);

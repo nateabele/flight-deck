@@ -14,6 +14,8 @@ final class FakeBugReportCollector: BugReportCollecting {
     /// The person deleted or edited a file of the last bundle; the next one is true to that.
     var isChangedByHand = false
     var error: BugReportError?
+    /// The next bundles are too big, for this file.
+    var oversized: String?
     var files: [BugReportFile] = [BugReportFile(name: "about.json", bytes: 812, why: "The app and macOS versions.")]
     var isGated = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -42,7 +44,7 @@ final class FakeBugReportCollector: BugReportCollecting {
         try Data("zip \(made.count)".utf8).write(to: zip)
         let conversation = draft.includesTranscript
             ? [BugReportFile(name: "conversation.jsonl", bytes: 48_000, why: "The conversation you chose to include.", quotes: "the conversation")] : []
-        let bundle = BugReportBundle(title: mask(draft.title), description: mask(draft.description), directory: directory, files: files + conversation, zip: zip, sha256: "sha-\(made.count)")
+        let bundle = BugReportBundle(title: mask(draft.title), description: mask(draft.description), directory: directory, files: files + conversation, zip: zip, sha256: "sha-\(made.count)", oversized: oversized)
         made.append(bundle)
         return bundle
     }

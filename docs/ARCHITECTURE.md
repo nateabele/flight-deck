@@ -4847,6 +4847,9 @@ file that may name the sender.
   from what was typed, the sheet shows the text that goes, with each replacement marked.
 - Every bundle has its own report id, kept only for retries of that bundle: the server refuses (409)
   an id it holds with other files, and an answer that was lost may have been a 201.
+- A 5xx, and any answer without the contract's JSON about this very report, leaves open whether it arrived
+  (`BugReportError.uncertain`): when the Worker cannot run, the website answers in its place and says 200 to
+  everything. The bundle and its id are kept, so Try again sends the same report, which the server knows again.
 - `BugReportDesk` (`SessionStore.bugReports`) holds the drafts and the limits on asking, which are
   the app's because a skill is only advice: one waiting draft per area whoever wrote it, three
   waiting in all (`too_many_waiting`), one a day from a tab for an area it has reported
@@ -4893,6 +4896,15 @@ The bundle holds `report.json` (version, draft, files, what was trimmed or left 
 `intake-rounds.json`, `intake-runs.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
 request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
 source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure.
+
+**A report fits before it is shown.** A request should have 750 KB and may have 2 MB (`BugReportSize`): the
+server's free plan gives each one 10 ms, and lets only rare ones take longer. `Contents.fit` cuts the logs to
+that target by compressed size and from the oldest end: the conversation, then the app's log, then the crash
+reports, then the other logs. Each keeps its newest part, its line in the sheet says "Newest part only.", and
+`report.json` says how much went. The archive itself is then measured, and cut again if the estimate was short.
+The plan and the planning request's other files are never cut for this, and may take the report up to 2 MB.
+When even that is too little, the bundle is made all the same but marked `oversized`: the sheet names the file
+to move to the Trash, "Try again" lists what is left, and no press sends it as it is.
 
 **A report is a closed world (ruling R32).** Patterns find the secrets someone thought of, and each
 review found more. So the question is what may go in, not what must come out:

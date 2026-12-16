@@ -14,7 +14,7 @@ final class BugReportEndToEndTests: XCTestCase {
     private var stub: StubReportServer!
     private var server: ContractServer!
     private let socket = "/tmp/fde2e-\(UUID().uuidString.prefix(8)).sock"
-    private var sizeLimit = 20_000_000
+    private var target: Int?, sizeLimit: Int?
 
     override func setUp() async throws {
         fixture = try BugReportFixture()
@@ -27,7 +27,7 @@ final class BugReportEndToEndTests: XCTestCase {
         sender.pause = { _ in }
         harness.store.bugReports.connect(
             ledger: BugReportLedger(url: fixture.root.appendingPathComponent("bug-reports.json")),
-            collector: self.fixture.collector(sizeLimit: self.sizeLimit), sender: sender)
+            collector: self.fixture.collector(target: self.target, sizeLimit: self.sizeLimit), sender: sender)
         try await harness.service.startLocal(at: URL(fileURLWithPath: socket))
     }
 
@@ -218,22 +218,81 @@ final class BugReportEndToEndTests: XCTestCase {
         XCTAssertNotEqual(stub.requests[0].part("meta"), stub.requests[1].part("meta"))
     }
 
+    /// Neither a 5xx nor the website's page says that the report got there, or that it did not. The sheet
+    /// says both halves of that, the draft still waits, and the next press sends the same report under the
+    /// same id, which the server knows again.
+    func testAfterAnAnswerThatLeavesItOpenTheSameReportIsSentAgain() async throws {
+        let stores: [@Sendable (ContractServer, StubReportServer.Request) -> StubReportServer.Answer] = [
+            { server, request in _ = server.answer(request); return (503, #"{"error":"try again later"}"#, [:]) },
+            { _, _ in (500, #"{"error":"something broke"}"#, [:]) },
+            { _, _ in (200, "<!doctype html><title>Flight Deck</title>", [:]) },
+        ]
+        for (round, area) in ["tabs", "tasks", "phone"].enumerated() {
+            let opened = try await open(area), id = try XCTUnwrap(opened.out.first), before = stub.requests.count
+            let sheet = try await review()
+            stub.respond = { [server] in stores[round](server!, $0) }
+            sheet.send()
+            let sentence = await failure(sheet)
+            XCTAssertEqual(sentence, "The report server did not confirm the report. It may have arrived all the same, and trying again cannot send it twice.")
+            let waiting = try await status(id)
+            XCTAssertEqual(waiting, ["drafted"])
+            stub.respond = { [server] in server!.answer($0) }
+            let canTry = await reached { sheet.canTryAgain }
+            XCTAssertTrue(canTry)
+            let sentSoFar = stub.requests.count
+            sheet.tryAgain()
+            let isSent = await reached(15) { if case .sent = sheet.phase { true } else { false } }
+            XCTAssertTrue(isSent, area)
+            XCTAssertEqual(stub.requests.count, sentSoFar + 1)
+            let these = stub.requests[before...]
+            XCTAssertEqual(Set(these.map { $0.part("meta") }).count, 1, "one id, and one list of files")
+            XCTAssertEqual(Set(these.map { $0.part("bundle") }).count, 1)
+            XCTAssertEqual(server.stored.count, round + 1, "never twice")
+            sheet.done()
+        }
+    }
+
     func testTooLarge() async throws {
         _ = try await open()
         let sheet = try await review()
-        stub.respond = { _ in (413, #"{"error":"the report is over 25 MB"}"#, [:]) }
+        stub.respond = { _ in (413, #"{"error":"the report is over 2 MB"}"#, [:]) }
         sheet.send()
         let sentence = await failure(sheet)
-        XCTAssertEqual(sentence, "the report is over 25 MB")
+        XCTAssertEqual(sentence, "the report is over 2 MB")
         desk.sheet = nil
 
-        // Too large here already: it never leaves.
+        // Too large here already: it never leaves, and the sheet says what to take out.
         sizeLimit = 4_000
         let small = try await review()
         let refusal = await failure(small)
-        XCTAssertTrue(refusal?.hasSuffix("which is more than a report can hold.") == true, refusal ?? "none")
+        XCTAssertTrue(refusal?.hasPrefix("This report is too big to send") == true, refusal ?? "none")
         XCTAssertFalse(small.canSend)
         XCTAssertEqual(stub.requests.count, 1)
+    }
+
+    /// A long conversation is cut to the 750 KB a request should have. With a huge plan as well, which is
+    /// never cut, the request may have up to 2 MB. Either way it fits before anyone sees it.
+    func testTheLargestReportsFitBeforeTheyAreShown() async throws {
+        for (round, area) in ["tabs", "tasks"].enumerated() {
+            try fixture.talk(1_100)
+            if round == 1 { try fixture.plan(bytes: 1_450_000) }
+            _ = try await open(area)
+            let sheet = try await review()
+            sheet.draft.includesTranscript = true
+            let isReady = await reached(60) { sheet.canSend && sheet.files.contains { $0.name == "transcript.jsonl" } }
+            XCTAssertTrue(isReady, "\(sheet.phase)")
+            XCTAssertTrue(sheet.files.first { $0.name == "transcript.jsonl" }?.why.contains("Newest part only") == true)
+            let shown = sheet.files
+            sheet.send()
+            let isSent = await reached(30) { if case .sent = sheet.phase { true } else { false } }
+            XCTAssertTrue(isSent, "\(sheet.phase)")
+            let bytes = try XCTUnwrap(stub.requests.last).body.count
+            if round == 0 { XCTAssertTrue((500_000...750_000).contains(bytes), "\(bytes): no more than the target, and cut no more than it has to be") }
+            else { XCTAssertTrue((750_001...2_000_000).contains(bytes), "\(bytes): the plan is whole") }
+            let listed = (server.stored.last?.meta["files"] as? [[String: Any]] ?? []).map { "\($0["name"] ?? "") \($0["bytes"] ?? "")" }
+            XCTAssertEqual(listed, shown.map { "\($0.name) \($0.bytes)" })
+            sheet.done()
+        }
     }
 
     /// One press is for one report: the next draft waits for its own.
@@ -276,7 +335,7 @@ final class ContractServer: @unchecked Sendable {
         func refuse(_ status: Int, _ why: String) -> StubReportServer.Answer { (status, #"{"error":"\#(why)"}"#, [:]) }
         guard request.head.hasPrefix("POST /bug-report ") else { return refuse(405, "send reports with POST") }
         guard !request.head.lowercased().contains("\r\norigin:") else { return refuse(400, "reports come from the app, not a web page") }
-        guard request.body.count <= 25 * 1024 * 1024 else { return refuse(413, "the report is over 25 MB") }
+        guard request.body.count <= StubReportServer.most else { return refuse(413, "the report is over 2 MB") }
         guard let metaAt = request.body.range(of: Data("name=\"meta\"".utf8)), let bundleAt = request.body.range(of: Data("name=\"bundle\"".utf8)),
               metaAt.lowerBound < bundleAt.lowerBound, let raw = request.part("meta"), let zip = request.part("bundle") else {
             return refuse(400, "two parts, meta first")

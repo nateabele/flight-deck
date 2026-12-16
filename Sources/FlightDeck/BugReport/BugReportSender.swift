@@ -7,7 +7,7 @@ import Foundation
 struct BugReportSender: BugReportSending {
     static let endpoint = URL(string: "https://flightdeckapp.dev/bug-report")!
     /// The contract's limits (`services/bug-report/README.md`).
-    static let maxRequestBytes = 25_000_000, maxMetaBytes = 64 * 1024
+    static let maxRequestBytes = BugReportSize.request, maxMetaBytes = BugReportSize.meta
     static let maxTitle = 200, maxDescription = 5000, maxContact = 200
     static let attempts = 3
     /// One press is over in this time whatever the network does, sleep included: a report that
@@ -57,8 +57,11 @@ struct BugReportSender: BugReportSending {
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
-        // A 5xx stored nothing, and after a lost connection the same id and sha256 answer 200, so
-        // both are safe to repeat. A 4xx is an answer: 429 asks for a wait longer than this call.
+        // The same id and sha256 answer 200 if the report is there already, so a 5xx and a lost
+        // connection are safe to repeat. A 4xx is an answer: 429 asks for a wait longer than this call.
+        //
+        // An answer without the contract's JSON, whatever its status, is not the Worker's: when that cannot
+        // run, the website behind its address answers, and says 200 to everything.
         var failure = BugReportError.offline
         for attempt in 0..<Self.attempts {
             if attempt > 0 { await pause(attempt == 1 ? 1 : 4) }
@@ -67,14 +70,17 @@ struct BugReportSender: BugReportSending {
                 let (data, response) = try await session.upload(for: request, from: body)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 200 || status == 201 {
-                    return try Self.receipt(data)
+                    guard let receipt = Self.receipt(data, for: draft.id) else { throw BugReportError.uncertain }
+                    return receipt
                 }
-                guard status != 409 else { throw BugReportError.idUnusable }
-                failure = .refused(Self.message(data) ?? "The report server answered with an error (\(status)). Try again later.")
-                guard (500...599).contains(status) else { throw failure }
+                failure = .uncertain
+                guard !(500...599).contains(status) else { continue }
+                guard let message = Self.message(data) else { throw failure }
+                throw status == 409 ? BugReportError.idUnusable : .refused(message)
             } catch let error as URLError {
                 if error.code == .cancelled || Task.isCancelled { throw CancellationError() }
-                failure = .offline
+                // Nor does a lost connection settle what the answer before it left open.
+                if failure != .uncertain { failure = .offline }
                 if error.code == .notConnectedToInternet { throw failure }
             }
         }
@@ -156,11 +162,11 @@ struct BugReportSender: BugReportSending {
 
     // MARK: The answer
 
-    private static func receipt(_ data: Data) throws -> BugReportReceipt {
-        struct Stored: Decodable { var reference: String; var expires: String? }
-        guard let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
-            throw BugReportError.refused("The report server's answer could not be read. The report may have arrived.")
-        }
+    /// Nil unless the answer is the contract's, and about this very report.
+    private static func receipt(_ data: Data, for id: UUID) -> BugReportReceipt? {
+        struct Stored: Decodable { var id, reference: String; var expires: String? }
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data), UUID(uuidString: stored.id) == id,
+              stored.reference.range(of: "^FD-[0-9A-Z]{4,32}$", options: .regularExpression) != nil else { return nil }
         return BugReportReceipt(reference: stored.reference, expires: stored.expires.flatMap(date))
     }
 

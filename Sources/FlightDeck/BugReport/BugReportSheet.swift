@@ -274,7 +274,8 @@ struct BugReportSheet: View {
     /// One line with room kept for it, so a change of state does not resize the sheet.
     private var status: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let arrival = model.arrival, !model.isLocked {
+            // Not beside the failure that says the same.
+            if let arrival = model.arrival, !model.isLocked, model.phase != .failed(BugReportSheetModel.sentence(BugReportError.uncertain, includesTranscript: false)) {
                 Text(arrival).accessibilityIdentifier("bug-report-arrival")
             }
             switch model.phase {

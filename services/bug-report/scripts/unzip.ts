@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
-/** A bundle is at most 25 MB, mostly logs and screenshots. */
+/** A bundle is at most 2 MB, but text shrinks a hundredfold. */
 export const MAX_UNPACKED_BYTES = 500_000_000;
 export const MAX_ENTRIES = 5000;
 

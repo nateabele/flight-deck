@@ -30,16 +30,14 @@
     "MAX_REPORTS_PER_DAY": 200,
     "MAX_BYTES_PER_DAY": 1000000000,
     "MAX_REPORTS_PER_NETWORK_PER_DAY": 20,
-    // An attempt is a request whose `meta` was valid, whatever became of it. Each can cost ledger
-    // calls and R2 writes even when it is refused, so these bound the bill. README.md has the sums.
+    // An attempt is a request whose `meta` was valid, whatever became of it. Each asks the ledger, and
+    // the Free plan's allowance for that is shared by the whole account. README.md has the sums.
     "MAX_ATTEMPTS_PER_DAY": 1000,
-    "MAX_ATTEMPTS_PER_NETWORK_PER_DAY": 100,
-    "MAX_LARGE_UPLOADS_PER_DAY": 200
+    "MAX_ATTEMPTS_PER_NETWORK_PER_DAY": 100
   },
 
-  // Hashing 25 MB takes far more than the Workers Free plan's 10 ms, so this service assumes Workers
-  // Paid. The cap bounds what one hostile request can cost; the plan's own default is 30 s.
-  "limits": { "cpu_ms": 5000 },
+  // No "limits": the Workers Free plan refuses a deploy that sets cpu_ms (100328). It allows a request
+  // 10 ms, which is why the ledger does the work: src/ledger.ts.
 
   // Invocation logs record request headers, and cf-connecting-ip is one of them.
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }

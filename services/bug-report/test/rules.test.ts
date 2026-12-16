@@ -7,12 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
+import { bucketTrouble, dnsTrouble } from "../scripts/expected.ts";
+import { runsIn } from "../scripts/tail.ts";
 import * as zips from "../scripts/unzip.ts";
 import { BUCKET, REFERENCE, RETENTION_DAYS, folderFor, referenceFor } from "../src/keys.ts";
 import { LedgerBook } from "../src/ledger-book.ts";
-import { boundaryOf, readMultipart } from "../src/multipart.ts";
+import { boundaryOf, splitParts } from "../src/multipart.ts";
 import { networkOf } from "../src/network.ts";
 import { isClosedTo, remember } from "../src/today.ts";
+import { unstable_readConfig } from "wrangler";
 import { ROOT } from "./harness.ts";
 import { multipart, zip } from "./samples.ts";
 
@@ -21,8 +24,7 @@ const DAY = 24 * 60 * MINUTE;
 const NOON = Date.parse("2026-12-15T12:00:00Z");
 const LIMITS = { reports: 2, bytes: 1000, perNetwork: 2, attempts: 5, attemptsPerNetwork: 3 };
 
-function book(): { book: LedgerBook; db: DatabaseSync } {
-  const db = new DatabaseSync(":memory:");
+function book(db = new DatabaseSync(":memory:")): { book: LedgerBook; db: DatabaseSync } {
   const exec = (query: string, ...bindings: (string | number | null)[]) => {
     const rows = db.prepare(query).all(...bindings);
     return { toArray: () => rows };
@@ -34,29 +36,29 @@ const claim = (id: string, bytes = 10, sha256 = "a") => ({ id, sha256, bytes });
 describe("the ledger", () => {
   test("a new day has its own limits", () => {
     const { book: ledger } = book();
-    ledger.claim(claim("1"), "n", LIMITS, NOON, NOON);
-    ledger.claim(claim("2"), "n", LIMITS, NOON, NOON);
-    assert.equal(ledger.claim(claim("3"), "m", LIMITS, NOON, NOON).kind, "full");
-    assert.equal(ledger.claim(claim("3"), "m", LIMITS, NOON + DAY, NOON + DAY).kind, "new");
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON, NOON);
+    ledger.claim(claim("2"), "FD-X", "n", LIMITS, NOON, NOON);
+    assert.equal(ledger.claim(claim("3"), "FD-X", "m", LIMITS, NOON, NOON).kind, "full");
+    assert.equal(ledger.claim(claim("3"), "FD-X", "m", LIMITS, NOON + DAY, NOON + DAY).kind, "new");
   });
 
   test("the byte limit counts the report that asks", () => {
     const { book: ledger } = book();
-    assert.equal(ledger.claim(claim("1", 1001), "n", LIMITS, NOON, NOON).kind, "full");
-    assert.equal(ledger.claim(claim("1", 1000), "n", LIMITS, NOON, NOON).kind, "new");
+    assert.equal(ledger.claim(claim("1", 1001), "FD-X", "n", LIMITS, NOON, NOON).kind, "full");
+    assert.equal(ledger.claim(claim("1", 1000), "FD-X", "n", LIMITS, NOON, NOON).kind, "new");
     assert.equal(ledger.begin(claim("2", 1), "n", LIMITS, NOON).kind, "full");
   });
 
   test("a claim holds while it is being stored, however slow the upload was, then lapses", () => {
     const { book: ledger } = book();
-    ledger.claim(claim("1"), "n", LIMITS, NOON - 30 * MINUTE, NOON);
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON - 30 * MINUTE, NOON);
     assert.equal(ledger.begin(claim("1"), "n", LIMITS, NOON + MINUTE).kind, "storing");
-    assert.equal(ledger.claim(claim("1"), "n", LIMITS, NOON, NOON + 6 * MINUTE).kind, "new");
+    assert.equal(ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON, NOON + 6 * MINUTE).kind, "new");
   });
 
   test("a stored report answers with the date its upload began, and a released one is forgotten", () => {
     const { book: ledger } = book();
-    ledger.claim(claim("1"), "n", LIMITS, NOON - 30 * MINUTE, NOON);
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON - 30 * MINUTE, NOON);
     ledger.confirm("1");
     assert.deepEqual(ledger.begin(claim("1"), "n", LIMITS, NOON + 40 * DAY), { kind: "stored", receivedAt: NOON - 30 * MINUTE });
     assert.equal(ledger.begin(claim("1", 10, "b"), "n", LIMITS, NOON).kind, "conflict");
@@ -74,37 +76,57 @@ describe("the ledger", () => {
     ledger.begin(claim("x"), "b", LIMITS, NOON);
     assert.deepEqual(ledger.begin(claim("x"), "c", LIMITS, NOON), { kind: "closed", to: "everyone", day: "2026-12-15" });
     assert.equal(attempts(), 5);
-    assert.equal(ledger.startLarge(1, NOON), true);
-    assert.equal(ledger.startLarge(1, NOON), false);
     ledger.saltFor(NOON + DAY);
     assert.equal(ledger.begin(claim("x"), "a", LIMITS, NOON + DAY).kind, "new");
     ledger.tidy(NOON + DAY);
     assert.equal(db.prepare("SELECT * FROM networks").all().length, 1, "yesterday's are gone");
   });
 
-  test("a large upload that passes 5 MB just after midnight opens the new day itself", () => {
+  test("a report is marked as not emailed from the moment it is claimed until it is", () => {
     const { book: ledger } = book();
-    ledger.saltFor(NOON);
-    ledger.begin(claim("1"), "n", LIMITS, NOON);
-    assert.equal(ledger.startLarge(1, NOON + DAY), true);
-    assert.equal(ledger.startLarge(1, NOON + DAY), false);
+    const limits = { ...LIMITS, reports: 9 };
+    for (const [at, id] of ["1", "2", "3"].entries()) ledger.claim(claim(id), `FD-${id}`, id, limits, NOON + at, NOON + at);
+    assert.deepEqual(ledger.lapsed(NOON + MINUTE), [], "they may still be on their way");
+    ledger.emailed("2");
+    const late = NOON + 6 * MINUTE;
+    assert.deepEqual(ledger.lapsed(late).map(({ id }) => id), ["1", "3"]);
+    assert.deepEqual(ledger.unsentWith("3"), [{ reference: "FD-3", receivedAt: NOON + 2 }]);
+    ledger.listed("3");
+    assert.deepEqual(ledger.unsentWith("1"), [{ reference: "FD-3", receivedAt: NOON + 2 }, { reference: "FD-1", receivedAt: NOON }]);
+    ledger.listed("1");
+    assert.deepEqual(ledger.lapsed(late), [], "listed once is enough");
+    ledger.release("1");
+    assert.deepEqual(ledger.unsentWith("x"), [{ reference: "FD-3", receivedAt: NOON + 2 }]);
   });
 
-  test("lists the reports whose email failed, latest first", () => {
+  test("wakes up in time for a report that may be stuck, and otherwise just after midnight", () => {
     const { book: ledger } = book();
-    for (const [at, id] of ["1", "2", "3"].entries()) ledger.claim(claim(id), id, { ...LIMITS, reports: 9 }, NOON + at, NOON + at);
-    ledger.emailFailed("1", "FD-1");
-    assert.deepEqual(ledger.emailFailed("3", "FD-3"), [
-      { reference: "FD-3", receivedAt: NOON + 2 },
-      { reference: "FD-1", receivedAt: NOON },
-    ]);
+    const midnight = Date.parse("2026-12-16T00:01:00Z");
+    assert.equal(ledger.nextAlarm(NOON), midnight);
+    ledger.claim(claim("1"), "FD-1", "n", LIMITS, NOON, NOON);
+    assert.equal(ledger.nextAlarm(NOON), NOON + 5 * MINUTE);
+    assert.equal(ledger.nextAlarm(NOON + 9 * MINUTE), NOON + 10 * MINUTE, "never in the past, or it would spin");
+    ledger.emailed("1");
+    assert.equal(ledger.nextAlarm(NOON), midnight);
+  });
+
+  test("opens the ledger that version 64be0cf6 left behind", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE reports (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, network TEXT,
+        received_at INTEGER NOT NULL, claimed_at INTEGER NOT NULL, stored INTEGER NOT NULL DEFAULT 0, unsent TEXT);
+      CREATE INDEX reports_unsent ON reports (received_at) WHERE unsent IS NOT NULL;
+      INSERT INTO reports VALUES ('old', 'a', 10, NULL, ${NOON}, ${NOON}, 1, NULL);`);
+    const { book: ledger } = book(db);
+    assert.equal(ledger.begin(claim("old"), "n", LIMITS, NOON).kind, "stored");
+    assert.equal(ledger.claim(claim("new"), "FD-N", "n", LIMITS, NOON, NOON).kind, "new");
+    assert.deepEqual(ledger.unsentWith("new"), [{ reference: "FD-N", receivedAt: NOON }]);
   });
 
   test("forgets the sender after a day and the report after 90", () => {
     const { book: ledger, db } = book();
     const salt = ledger.saltFor(NOON);
     assert.equal(ledger.saltFor(NOON), salt);
-    ledger.claim(claim("1"), "n", LIMITS, NOON, NOON);
+    ledger.claim(claim("1"), "FD-X", "n", LIMITS, NOON, NOON);
     ledger.confirm("1");
     const row = () => ({ ...db.prepare("SELECT network FROM reports").get() });
     assert.equal(ledger.tidy(NOON + MINUTE), true);
@@ -149,6 +171,53 @@ test("the folder is the month the report came in, and the config names the same 
   assert.ok(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8").includes(`"bucket_name": "${BUCKET}"`));
 });
 
+test("reads a tail's events without the sender's address", () => {
+  const event = (changes: object) => JSON.stringify({ outcome: "ok", cpuTime: 3, wallTime: 9, logs: [{ message: ["}\n{"] }], ...changes }, null, 2);
+  const request = { method: "POST", url: "https://flightdeckapp.dev/bug-report?x", headers: { "cf-connecting-ip": "203.0.113.7" } };
+  const printed = `Connected\n${event({ eventTimestamp: 2, event: { rpcMethod: "begin" } })}\n${event({ eventTimestamp: 1, event: { request, response: { status: 201 } } })}\n{ cut short`;
+  assert.deepEqual(runsIn(printed), [
+    { what: "POST /bug-report 201", outcome: "ok", cpuMs: 3, wallMs: 9 },
+    { what: "ledger.begin", outcome: "ok", cpuMs: 3, wallMs: 9 },
+  ]);
+});
+
+test("the config asks for nothing that the Workers Free plan refuses", () => {
+  const config = unstable_readConfig({ config: join(ROOT, "wrangler.jsonc") });
+  assert.equal(config.limits, undefined, "deploying with a CPU limit is refused with 100328");
+  assert.deepEqual(config.exports, { Ledger: { type: "durable-object", storage: "sqlite" } });
+});
+
+describe("what preflight accepts from an earlier run", () => {
+  const rules = JSON.parse(readFileSync(join(ROOT, "lifecycle.json"), "utf8")).rules;
+  const bucket = { rules, publicUrl: false, customDomains: 0 };
+
+  test("the bucket, when it is private and has exactly our rule", () => {
+    assert.deepEqual(bucketTrouble(bucket), []);
+    assert.equal(bucketTrouble({ ...bucket, rules: [] }).length, 1);
+    const sooner = structuredClone(rules);
+    sooner[0].deleteObjectsTransition.condition.maxAge = 86_400;
+    assert.equal(bucketTrouble({ ...bucket, rules: sooner }).length, 1);
+    assert.equal(bucketTrouble({ ...bucket, rules: [...rules, { id: "other", enabled: true }] }).length, 1);
+    assert.equal(bucketTrouble({ ...bucket, publicUrl: true, customDomains: 1 }).length, 2);
+  });
+
+  const dns = {
+    mx: ["route3.mx.cloudflare.net", "route1.mx.cloudflare.net", "route2.mx.cloudflare.net"],
+    spf: ["v=spf1 include:_spf.mx.cloudflare.net ~all"],
+    dkim: ["v=DKIM1; h=sha256; k=rsa; p=MIIB"],
+    cname: [],
+  };
+  const none = { mx: [], spf: [], dkim: [], cname: [] };
+
+  test("the email records, when they are all there or none is", () => {
+    assert.deepEqual(dnsTrouble(dns), { ready: true, trouble: [] });
+    assert.deepEqual(dnsTrouble(none), { ready: false, trouble: [] });
+    for (const changed of [{ mx: dns.mx.slice(1) }, { mx: [...dns.mx, "mail.example.com"] }, { spf: ["v=spf1 -all"] }, { dkim: [] }, { dkim: ["v=DKIM1; p="] }, { cname: ["x.example.com"] }])
+      assert.equal(dnsTrouble({ ...dns, ...changed }).trouble.length, 1, JSON.stringify(changed));
+    assert.ok(dnsTrouble({ ...none, cname: ["x.example.com"] }).trouble.length > 0);
+  });
+});
+
 test("R2 deletes reports on the day the sender was told", () => {
   const { rules } = JSON.parse(readFileSync(join(ROOT, "lifecycle.json"), "utf8"));
   assert.equal(rules[0].deleteObjectsTransition.condition.maxAge, RETENTION_DAYS * 86_400);
@@ -164,40 +233,33 @@ test("an IPv6 address counts as its /48", () => {
 });
 
 describe("the multipart reader", () => {
-  const parse = async (type: string, body: Buffer, step: number) => {
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (let at = 0; at < body.length; at += step) controller.enqueue(body.subarray(at, at + step));
-        controller.close();
-      },
-    });
-    const parts: [string, string][] = [];
-    for await (const { name, data } of readMultipart(stream as never, boundaryOf(type), 1e6)) {
-      const chunks: Buffer[] = [];
-      for await (const chunk of data) chunks.push(Buffer.from(chunk));
-      parts.push([name, Buffer.concat(chunks).toString("latin1")]);
-    }
-    return parts;
-  };
+  const parse = (type: string, body: Buffer, most = 9) =>
+    splitParts(body, boundaryOf(type), most).map(({ name, data }) => [name, Buffer.from(data).toString("latin1")]);
 
-  test("finds the same parts wherever the network splits the body", async () => {
+  test("is not fooled by data that almost is a delimiter", () => {
     const { type } = multipart([]);
     const boundary = boundaryOf(type);
-    // Data made of near misses: what comes right before, and almost is, a delimiter.
     const tricky = `\r\r\n\r\n--${boundary.slice(0, -1)}\r\n-\r\n--`;
     const body = Buffer.from(
-      `ignored\r\n--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${tricky}\r\n--${boundary}\r\n` +
+      `--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${tricky}\r\n--${boundary}\r\n` +
         `content-type: application/zip\r\ncontent-disposition: form-data; filename="a;b"; name=bundle\r\n\r\n\r\n--${boundary}--\r\nignored`,
     );
-    for (let step = 1; step <= body.length; step++)
-      assert.deepEqual(await parse(type, body, step), [["meta", tricky], ["bundle", ""]], `chunks of ${step}`);
+    const expected = [["meta", tricky], ["bundle", ""]];
+    assert.deepEqual(parse(type, body), expected);
+    assert.deepEqual(parse(type, Buffer.concat([Buffer.from("ignored\r\n"), body])), expected);
   });
 
-  test("refuses a body that stops early or has endless headers", async () => {
-    const { type, body } = multipart([{ name: "meta", data: "x" }]);
-    await assert.rejects(parse(type, body.subarray(0, -6), 7), { status: 400 });
-    const endless = Buffer.from(`--${boundaryOf(type)}\r\nX: ${"y".repeat(10_000)}`);
-    await assert.rejects(parse(type, endless, 100), { status: 400 });
+  test("refuses a body wherever it is cut short, and endless headers", () => {
+    const { type, body } = multipart([{ name: "meta", data: "x" }, { name: "bundle", data: "y" }]);
+    for (let length = 0; length < body.length - 2; length++)
+      assert.throws(() => parse(type, body.subarray(0, length)), { status: 400 }, `${length} bytes`);
+    const endless = Buffer.from(`--${boundaryOf(type)}\r\nX: ${"y".repeat(10_000)}\r\n\r\n`);
+    assert.throws(() => parse(type, endless), { status: 400 });
+  });
+
+  test("stops at one part too many, so a body of tiny parts costs nothing", () => {
+    const { type, body } = multipart(Array.from({ length: 5000 }, () => ({ name: "x", data: "" })));
+    assert.throws(() => parse(type, body, 2), { status: 400 });
   });
 
   test("reads the boundary whether or not it is quoted, and nothing else", () => {

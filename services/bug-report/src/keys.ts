@@ -8,6 +8,9 @@ const DAY = 86_400_000;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const REFERENCE = /^FD-[2-9A-HJKMNP-Z]{8}$/;
 
+export const toHex = (bytes: ArrayBuffer): string =>
+  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
 /** Read aloud or copied by hand, so no 0/O or 1/I/L. */
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 

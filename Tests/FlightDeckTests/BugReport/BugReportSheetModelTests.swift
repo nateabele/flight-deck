@@ -163,11 +163,62 @@ final class BugReportSheetModelTests: XCTestCase {
         XCTAssertEqual(sender.sent, [], "trying again after a failed collection only collects")
     }
 
+    /// It is shown, so that the file can be found and taken out, and no press sends it as it is.
+    func testAReportThatCannotFitSaysWhichFileToRemoveAndIsNeverSent() async throws {
+        collector.oversized = "intake-plan.md"
+        let model = model()
+        let canTry = await reached { model.canTryAgain }
+        XCTAssertTrue(canTry)
+        XCTAssertEqual(model.phase, .failed("This report is too big to send, even with its logs cut short. Press Show files, move intake-plan.md to the Trash, then press Try again."))
+        XCTAssertNotNil(model.directory)
+        XCTAssertFalse(model.files.isEmpty)
+        XCTAssertFalse(model.canSend)
+        model.send()
+        model.tryAgain()
+        let stillTooBig = await reached { self.collector.made.count == 2 && model.canTryAgain }
+        XCTAssertTrue(stillTooBig)
+        XCTAssertEqual(sender.sent, [])
+
+        collector.oversized = nil
+        collector.isChangedByHand = true
+        model.tryAgain()
+        try await ready(model)
+        XCTAssertEqual(sender.sent, [], "the new list is looked at first")
+        model.send()
+        let isSent = await reached { self.sender.sent.count == 1 }
+        XCTAssertTrue(isSent)
+    }
+
+    /// Edited after that, it is another report, so the sheet goes on saying that one may be there already.
+    func testAnUnconfirmedReportIsKeptForTheNextPressAndRemembered() async throws {
+        sender.errors = [.uncertain]
+        let model = model()
+        try await ready(model)
+        model.send()
+        let canTry = await reached { model.canTryAgain }
+        XCTAssertTrue(canTry)
+        model.tryAgain()
+        let isSent = await reached { if case .sent = model.phase { true } else { false } }
+        XCTAssertTrue(isSent)
+        XCTAssertEqual(collector.made.count, 1, "the same bundle")
+        XCTAssertEqual(sender.sent.map(\.draft.id), [sender.sent[0].draft.id, sender.sent[0].draft.id])
+
+        sender.errors = [.uncertain]
+        let edited = self.model()
+        try await ready(edited)
+        edited.send()
+        _ = await reached { edited.canTryAgain }
+        edited.draft.description += " Twice."
+        try await ready(edited)
+        XCTAssertTrue(edited.arrival?.hasPrefix("The report may already have arrived.") == true, edited.arrival ?? "none")
+    }
+
     func testEachErrorIsAPlainSentence() {
         func sentence(_ error: BugReportError, transcript: Bool = false) -> String {
             BugReportSheetModel.sentence(error, includesTranscript: transcript)
         }
         XCTAssertEqual(sentence(.offline), "Flight Deck could not reach the report server. Check your internet connection.")
+        XCTAssertEqual(sentence(.uncertain), "The report server did not confirm the report. It may have arrived all the same, and trying again cannot send it twice.")
         XCTAssertEqual(sentence(.nothingToCollect), "Flight Deck found nothing to put in the report.")
         XCTAssertTrue(sentence(.tooLarge(bytes: 1), transcript: true).hasSuffix("Try it without the conversation."))
     }

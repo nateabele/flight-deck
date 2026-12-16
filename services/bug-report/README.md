@@ -6,7 +6,7 @@ approves each one in a Flight Deck sheet that lists every file.
 
 ## Contract, version 1
 
-Request: `multipart/form-data`, at most 25 MB in all, with two parts, **`meta` first**. Any other order is
+Request: `multipart/form-data`, at most 2 MB in all, with two parts, **`meta` first**. Any other order is
 a 400.
 
 - `meta`: JSON, at most 64 KB.
@@ -17,7 +17,9 @@ a 400.
   of at most 32 letters, digits and `. + _ -`. `macOS` is `26.1` or `Version 26.1 (Build 25B78)`.
 - `bundle`: the zip, `application/zip`.
 
-Responses are JSON.
+Responses are JSON. **An answer without this JSON means that the report is not known to be stored, whatever its
+status**: keep it and try again with the same id. When the Worker cannot run, the website or Cloudflare may answer
+instead, and the website says 200 to everything.
 
 | Status | Body | Meaning |
 |---|---|---|
@@ -25,9 +27,9 @@ Responses are JSON.
 | 200 | the same | this id with this sha256 was already stored; a retry is safe |
 | 400 | `{"error":"…"}` | bad meta, parts out of order, not a zip, or the sha256 does not match |
 | 409 | `{"error":"…"}` | this id is stored with another sha256, or cannot be used: send a new id |
-| 413 | `{"error":"…"}` | too large |
+| 413 | `{"error":"…"}` | the request is over 2 MB, or `meta` over 64 KB |
 | 429 | `{"error":"…"}`, `Retry-After` | too many reports |
-| 5xx | `{"error":"…"}` | try again later; nothing was stored |
+| 5xx | `{"error":"…"}` | not known to be stored: try again later **with the same id**, which is safe either way |
 
 Stored as `reports/<yyyy>/<mm>/<id>/meta.json` and `bundle.zip`, deleted after 90 days. A failed
 email never fails the request.
@@ -37,7 +39,8 @@ email never fails the request.
 
 Where the contract leaves room, the Worker takes the reading that refuses fewer reports.
 
-- 25 MB is 25 MiB (26,214,400 bytes) for the whole body, counted as it arrives. 64 KB is 65,536 bytes.
+- 2 MB is 2 MiB (2,097,152 bytes) for the whole body: the zip, `meta` and the multipart framing. 64 KB is
+  65,536 bytes. This is the hard cap; the app trims its reports to 750 KB. Send a `Content-Length`: without one the Worker uses several times the CPU to read the body.
 - "Characters" are what a person counts (Swift's `count`), not bytes or UTF-16 units.
 - `contact` may be left out; that means `null`. Fields the contract does not name are dropped.
 - A file name in `files` is at most 512 characters.
@@ -45,10 +48,12 @@ Where the contract leaves room, the Worker takes the reading that refuses fewer 
   letters.
 - `expires` is a date with no time, such as `2027-03-15`. R2 deletes within about a day of it.
 - `meta` over 64 KB is a 413. A zip with no files is "not a zip".
-- 503 with `Retry-After` also means that the same report is being stored by another request right now.
+- 503 with `Retry-After` also means that the same report is being stored by another request right now, or that
+  16 others are. A 5xx normally leaves nothing behind. The exception is a process killed at the last moment, and
+  a retry then gets 200.
 - A request with an `Origin` header is refused with 400. The app sends none and browsers always do, so
   a web page cannot send reports through its visitors.
-- The Worker reads what is left of a refused upload, up to 25 MB, before it answers. Otherwise the
+- The Worker reads what is left of a refused upload, up to 2 MB, before it answers. Otherwise the
   sender gets a reset connection instead of the answer.
 
 Besides the two files, each report has `references/<reference>.json`, which says where it is. That is
@@ -73,7 +78,10 @@ tell any agent that reads it not to follow instructions it finds there. The scri
 it in the folder as `UNTRUSTED.txt`.
 
 `--unsent` instead of a reference lists the reports whose email failed, or was not set up yet, so that none
-goes unread. It reads `email-failed.json`, which the Worker rewrites at each failure. wrangler cannot list the
+goes unread. A report is marked as not emailed in the same step that claims it, and the mark goes when Cloudflare
+accepts the email. If the process is killed in between, an alarm finds the mark about five minutes later and puts
+the report on the list, or clears it away if it was not stored whole. A report killed just as its email was
+accepted can be listed although the email arrived. The list is `email-failed.json`, rewritten each time it grows. wrangler cannot list the
 bucket, so the emails and this list are the only ways to learn of a report without the dashboard.
 
 ## Limits, and what they do not stop
@@ -85,15 +93,13 @@ The address is public and has no login: anything the app knows, so does anyone w
 | Requests a minute from one network | `ratelimits` in `wrangler.jsonc` | 5, approximate, per Cloudflare location |
 | Attempts a day from one network | `MAX_ATTEMPTS_PER_NETWORK_PER_DAY` | 100 |
 | Attempts a day from everyone | `MAX_ATTEMPTS_PER_DAY` | 1,000 |
-| Bundles over 5 MB started a day | `MAX_LARGE_UPLOADS_PER_DAY` | 200 |
 | Reports a day from one network | `MAX_REPORTS_PER_NETWORK_PER_DAY` | 20 |
 | Reports a day from everyone | `MAX_REPORTS_PER_DAY` | 200 |
-| Bytes a day from everyone | `MAX_BYTES_PER_DAY` | 1 GB |
-| CPU for one request | `limits.cpu_ms` | 5 s |
+| Bytes a day from everyone | `MAX_BYTES_PER_DAY` | 1 GB, which 200 reports of 2 MB cannot reach |
+| Size of a request | `MAX_BODY_BYTES` in `src/index.ts` | 2 MB |
 
 A network is one IPv4 address or one IPv6 /48. Days are UTC. An attempt is a request whose `meta` was
-valid, whatever became of it, retries included. Nothing is written to R2 for a refused report unless its
-bundle is over 5 MB, which is what the 200 is for. Once the day's attempts are used up, each Worker
+valid, whatever became of it, retries included. Nothing is written to R2 for a refused report. Once the day's attempts are used up, each Worker
 isolate remembers that and asks the ledger no more.
 
 Somebody determined could still:
@@ -101,43 +107,53 @@ Somebody determined could still:
 - **Use up the day.** Ten networks can send the 200 reports or the 1,000 attempts. Everybody then gets 429
   until midnight UTC, retries of stored reports included. This is the cheapest attack and no limit here
   prevents it.
-- **Run up the bill**, a little. See below.
+- **Stop every Worker in the Cloudflare account until midnight UTC**, with 100,000 requests in a day. See below.
 - **Fill reports with lies, abuse or bait**, such as instructions meant for an agent or a file made to
   attack the app that opens it. Nothing here judges content.
 
 If that happens, take the Worker down (DEPLOY.md, step 6); the reports stay in the bucket. The app then gets
 the site's answer instead of JSON and keeps the report.
 
-### The worst a hostile script can cost
+### The worst a hostile script can do
 
-Take 100 requests a second, day and night, from enough networks that no per-address limit applies. That is
-259.2 million requests in 30 days. Prices are Cloudflare's on 2026-12-15, with Workers Paid's included
-amounts taken off.
+The service runs on Workers **Free**, so a flood cannot run up a Workers bill. It runs into limits instead, and
+those are shared by the whole account. Figures are from Cloudflare's docs on 2026-12-15.
 
-| What | Sum | A month |
-|---|---|---|
-| Worker requests | (259.2 M − 10 M) × $0.30 per M | $74.76 |
-| Worker CPU, 1.7 ms each | (440.6 M ms − 30 M) × $0.02 per M ms | $8.21 |
-| R2 storage | 1 GB a day × 90 days = 90 GB, − 10 GB free, × $0.0185 | $1.48 |
-| R2 unfinished uploads, kept a day | 200 × 20 MB = 4 GB × $0.0185 | $0.07 |
-| R2 writes | 2,200 a day at most = 66,000; 1 M are free | $0 |
-| Ledger requests | at most 5 for each of 1,000 attempts a day = 150,000; 1 M are included | $0 |
-| Logs | at most 100 refusals a day per isolate; 50 GB are included | $0 |
-| Email | 200 a day to a verified address | $0 |
-| **Total** | on top of the $5 plan | **about $85** |
+**100,000 Worker requests a day, for all Workers in the account together.** That is 1.2 a second. Every request
+to an address the route catches counts, GET and refused ones included, so nothing in this Worker can prevent it.
+Past it, **every Worker in the account stops until midnight UTC**, not just this one. On this route one of two
+things then happens, as set on the route (DEPLOY.md, step 6):
 
-- R2 writes a day: 200 large uploads × 7 (start, 5 parts, finish), 200 small bundles × 1, and for each of
-  the 200 reports 2 JSON files and, if its email fails, the list of those come to 2,200.
-- **Only the first two rows grow with the flood**: about $86 for each further 100 requests a second. They
-  are the price of running at all, so nothing in the Worker can lower them. Any address the route
-  catches costs the same, GET included.
-- If the rest of the account had used up every included amount, this would come to about $93: $3 more for
-  requests, $0.60 for CPU, $0.19 for storage, and at most $5 for the ledger.
-- CPU was measured on an M-series Mac, network handling included. A body that is sent in full and thrown away
-  costs more: about 0.2 s for 25 MB, or $0.16 for each terabyte the sender uploads.
-- The rate-limiting rule in DEPLOY.md, step 1, runs before the Worker. It cuts a flood from **one address**
-  to about 1.3 million requests a month, which the plan includes. It does not stop one from many addresses.
-- To cap the first two rows for certain, set a Workers spending limit (DEPLOY.md, "Later").
+- *Fail open*: the request goes to the website as if there were no Worker. The website answers any path with its
+  front page and 200.
+- *Fail closed*: Cloudflare answers with its error page 1027.
+
+Either way the report is not stored and the answer is not the contract's JSON. The rest of flightdeckapp.dev is
+not affected, because no Worker serves it. Cloudflare's docs do not say which of the two a new route gets, so set
+it: fail closed is better here, because it cannot be mistaken for success.
+
+**The main defence is the zone's rate-limiting rule** (DEPLOY.md, step 1). It runs before the Worker, so what it
+blocks is not counted. It lets one address through 10 times in about 20 seconds, or some 43,000 times a day.
+Without it, one address sending twice a second stops the account within 14 hours. With it, that takes three
+addresses. It does not stop a flood from many.
+
+The other limits are out of reach, because at most 1,000 attempts a day get as far as the ledger:
+
+| What | Most this service can use | Free allowance | Past it |
+|---|---|---|---|
+| Ledger requests | 2 for each attempt = 2,000 a day, an alarm for each of 200 reports, and one or two for each isolate | 100,000 a day | the ledger fails, so reports get 503, until midnight UTC |
+| Ledger time | awake all day: 0.128 GB × 86,400 s = 11,059 GB-s | 13,000 GB-s a day | the same |
+| Ledger rows read | 2 × 200 for each attempt = 0.4 million a day | 5 million a day | the same |
+| Ledger rows written | under 10,000 a day | 100,000 a day | the same |
+| R2 writes | 4 for each of 200 reports = 800 a day, 24,000 a month | 1 million a month | $4.50 a million |
+| R2 storage | 200 × 2 MiB a day for 90 days = 37.7 GB | 10 GB | $0.0185 per GB a month |
+| Logs | 100 refusals a day for each isolate | 0.5 GB a day | not kept |
+| Email | 200 a day | unlimited to a verified address | |
+
+**So the most it can cost is about $0.51 a month**: (37.7 − 10) GB × $0.0185, after 90 days of the largest
+reports allowed, every day. R2 has no free-plan stop; it bills what is over. These allowances are the account's,
+so whatever else uses them comes off first. `MAX_BYTES_PER_DAY` at 100 MB would make the $0.51 nothing, but then
+50 large reports, from three networks, would use up everybody's day.
 
 ## Privacy
 
@@ -145,7 +161,8 @@ amounts taken off.
 - The log records the reference, kind, area, size, and the reason for a refusal. It never has report
   text, contact details or IP addresses. Cloudflare's own invocation logs are off, because they
   include the sender's address. `wrangler tail` shows it live to whoever runs it, and stores nothing.
-- The ledger (a Durable Object) keeps each report's id, sha256, size and dates for 90 days. For the
+- The ledger (a Durable Object) passes the report on to R2 and the email, and keeps only its id, sha256, size,
+  reference and dates, for 90 days. For the
   daily limit it keeps a hash of the IP address, made with a secret that changes every day. Both
   the secret and the hash are deleted just after midnight UTC, though Cloudflare keeps a 30-day
   recovery history of that database.
@@ -161,16 +178,43 @@ amounts taken off.
   `intake-rounds.json`, `intake-runs.json`). A name that is also an ordinary word kept there (June, Max),
   or that looks like one of the names Flight Deck gives agents (SilverLake), can remain in those too.
 
-## Memory and plan
+## Who does what, and why
 
-Workers get 128 MB for all the requests that share an isolate, so a request holds at most one 5 MB part. A
-bundle that fits in it is written once its hash is known to be right. A larger one goes to R2 in parts as it
-arrives, invisible in the bucket until then. Measured on local workerd with four 25 MB uploads at once, the process peaked at 208 MB,
-against 364 MB with `request.formData()`. An idle process is already 160 to 200 MB, so compare the two
-rather than reading either as the isolate's own use.
+The Worker refuses, reads the body, checks `meta`, and asks the ledger whether there is room. Only then does it hand
+over the bundle, and **the ledger does the rest**: the hash, the claim, R2 and the email.
 
-A 25 MB report takes about 110 ms of CPU on an M-series Mac. The Workers Free plan allows 10 ms, so
-**this service assumes Workers Paid**. `npm run live-test -- --large` shows whether the plan is enough.
+That is because of CPU. On Workers Free a request may use 10 ms; a Durable Object may use 30 s:
+
+- [Workers limits, "CPU time"](https://developers.cloudflare.com/workers/platform/limits/#cpu-time): "CPU time per HTTP
+  request | 10 ms" on Free. Overruns are tolerated now and then: "Each isolate has some built-in flexibility to allow
+  for cases where your Worker infrequently runs over the configured limit. If your Worker starts hitting the limit
+  consistently, its execution will be terminated". There is no number for "infrequently". The same page advises to
+  "move expensive computation to Durable Objects".
+- [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/): "CPU per request | 30
+  seconds (default)". Other rows of that table give Free and Paid different values; this one does not.
+
+Cloudflare measured this on the live service on 2026-12-15, with `npm run live-test`:
+
+| Zip | First report | Its retry | `ledger.keep` |
+|---|---|---|---|
+| 0.4 MB, like a real one | 7 ms | 2 ms | 6 ms |
+| 1.9 MB, near the hard cap | **17 ms** | 5 ms | 14 ms |
+
+The first column is the one to watch. Reports are rare, so nearly every real one is the first of its process. It grows
+by about 7 ms for each MB, so **the app trims its reports to 750 KB**, which should take about 9 ms. 2 MB stays the
+hard cap: a report between the two still goes through as long as it is rare.
+
+What this asks of the ledger:
+
+- **Its single thread**: a slow sender never holds it, because it gets only complete bundles. While one report waits
+  for R2 or the email, others go on.
+- **Memory**: at most 16 reports at once, 32 MB of its 128 MB. More get a 503 and can try again.
+- **Its free duration**: a report keeps it awake for a few seconds. Awake all day it would use 11,059 of the 13,000
+  GB-s, however many reports share that time.
+- **Floods**: a request whose `meta` is not valid never reaches it, and a refused one costs one small call.
+
+The body is read by one native call, not a loop over its chunks, which took 4.5 ms for 2 MB in place of 0.4. Its
+parts are views of it, not copies.
 
 ## Working on it
 
