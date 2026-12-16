@@ -128,40 +128,33 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
         XCTAssertNil(try marker(session.id), "a minute-old spoken prompt is not a live conversation")
     }
 
-    /// A spoken prompt to a working tab waits for the turn to end. Typed mid-turn, claude
-    /// would queue it, and the running turn's `Stop` would delete its marker.
-    func testVoicePromptToBusyTabIsNotTypedUntilIdle() throws {
+    /// A spoken prompt is typed into a working tab at once, as a typed one is. Holding it
+    /// until idle lost it at `phonePromptWindow` behind a long turn.
+    func testVoicePromptToBusyTabIsTypedAtOnce() throws {
         let (store, spy, session) = makeStore(activity: .busy)
-        let token = UUID()
-        XCTAssertEqual(store.submitPrompt("ship it", token: token, to: session.id, voice: true), .queued)
-        XCTAssertEqual(spy.sent, [], "never typed into a running turn")
-        XCTAssertNil(try marker(session.id))
-
-        store.applyRegistry([1: entry(session.pinnedConversationID, .waiting)])
-        store.flushPromptQueueForTesting()
-        XCTAssertEqual(spy.sent, [], "a dialog is not idle either")
-        XCTAssertNil(try marker(session.id))
-
-        clock.date = clock.date.addingTimeInterval(20)
-        store.applyRegistry([1: entry(session.pinnedConversationID, .idle)])
-        store.flushPromptQueueForTesting()
-        XCTAssertEqual(spy.sent, ["ship it"], "typed once the turn ended")
-        let written = try XCTUnwrap(try marker(session.id))
-        XCTAssertEqual(written["event"] as? String, "UserPromptSubmit")
-        XCTAssertEqual(written["token"] as? String, token.uuidString)
+        XCTAssertEqual(store.submitPrompt("ship it", token: UUID(), to: session.id, voice: true), .sent)
+        XCTAssertEqual(spy.sent, ["ship it"])
     }
 
-    /// The freshness rule still applies, at typing time: a spoken prompt that waited out a
-    /// long turn is typed as an ordinary prompt.
-    func testVoicePromptHeldOverSixtySecondsIsTypedWithoutMarker() throws {
+    /// Entries behind a spoken prompt used to wait with it.
+    func testTypedPromptBehindAVoicePromptIsNotHeld() throws {
         let (store, spy, session) = makeStore(activity: .busy)
-        XCTAssertEqual(store.submitPrompt("ship it", token: UUID(), to: session.id, voice: true), .queued)
-
-        clock.date = clock.date.addingTimeInterval(61)
-        store.applyRegistry([1: entry(session.pinnedConversationID, .idle)])
+        store.submitPrompt("first", token: UUID(), to: session.id, voice: true)
+        store.submitPrompt("second", token: UUID(), to: session.id)
         store.flushPromptQueueForTesting()
-        XCTAssertEqual(spy.sent, ["ship it"])
-        XCTAssertNil(try marker(session.id))
+        XCTAssertEqual(spy.sent, ["first", "second"])
+    }
+
+    /// The dialog guard is `inject`'s, and it must treat both the same.
+    func testVoicePromptUnderADialogBehavesAsATypedOne() throws {
+        var results: [[String]] = []
+        for voice in [true, false] {
+            let (store, spy, session) = makeStore(activity: .waiting)
+            spy.showOptions(["Yes", "No"], selected: 0)
+            store.submitPrompt("ship it", token: UUID(), to: session.id, voice: voice)
+            results.append(spy.sent)
+        }
+        XCTAssertEqual(results, [[], []])
     }
 
     /// R-1: background subagents make the TAB busy while the main agent sits idle at its
@@ -177,19 +170,6 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
         XCTAssertEqual(spy.sent, ["ship it"])
         let written = try XCTUnwrap(try marker(session.id))
         XCTAssertEqual(written["token"] as? String, token.uuidString)
-    }
-
-    /// A held spoken prompt is logged once, however many ticks it waits.
-    func testHeldVoicePromptIsLoggedOnce() throws {
-        let (store, _, session) = makeStore(activity: .busy)
-        var stages: [String] = []
-        store.promptLifecycleSink = { record in
-            if case .typing(let stage, _, _, _, _) = record.event { stages.append(stage) }
-        }
-        store.submitPrompt("ship it", token: UUID(), to: session.id, voice: true)
-        store.flushPromptQueueForTesting()
-        store.flushPromptQueueForTesting()
-        XCTAssertEqual(stages.filter { $0.hasPrefix("voiceHeld") }.count, 1, "stages: \(stages)")
     }
 
     /// Typed prompts keep today's behaviour: typed mid-turn, for claude to queue.
