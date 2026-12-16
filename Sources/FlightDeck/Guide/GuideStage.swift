@@ -1,3 +1,4 @@
+import FleetKit
 import Foundation
 import GuideKit
 
@@ -39,7 +40,7 @@ final class GuideStage: ObservableObject {
     @Published private(set) var name: String?
     /// Always the five sections in order, empty ones included, then anything else the brief holds
     /// (`kind == .other`). **Draw every one of them**: an approval covers the whole file.
-    @Published private(set) var plan: [PlanSection] = Plan.empty.sections
+    @Published private(set) var plan: [GuideKit.PlanSection] = Plan.empty.sections
     @Published private(set) var keys: [GuideKey] = []
     @Published private(set) var turn: Turn = .working
     /// The sentence of the key just pressed, until the agent starts on it.
@@ -60,7 +61,24 @@ final class GuideStage: ObservableObject {
     /// on `canConfirm`. New text starts over by itself. `shown.notice` is a sentence to show.
     @Published private(set) var reading: BriefCardState?
 
-    init(tab: UUID) { self.tab = tab }
+    private let seams: GuideStageSeams?
+    private let hold: Duration
+    private let now: () -> Date
+    private let pause: () async -> Void
+
+    init(tab: UUID, seams: GuideStageSeams? = nil, hold: Duration = .seconds(1), now: @escaping () -> Date = Date.init,
+         pause: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(400)) }) {
+        self.tab = tab
+        self.seams = seams
+        self.hold = hold
+        self.now = now
+        self.pause = pause
+    }
+
+    func refresh() {}
+    func somethingWasSent() {}
+    func receive(_ change: StageChange) {}
+    func settle() async {}
 
     /// Types the key's sentence and sends it, or answers the dialog with it. Nothing while the keys
     /// settle, over the person's own text, or for a key that is not up any more.
@@ -76,6 +94,36 @@ final class GuideStage: ObservableObject {
     func talkAbout(_ section: PlanSection) {}
 }
 
+/// What a stage asks of the app. `StoreGuideGateSeams` is the real one.
+@MainActor
+protocol GuideStageSeams: AnyObject {
+    func status(of tab: UUID) -> SessionStatus?
+    /// What is in the tab's prompt: "" for an empty one, nil when no prompt can be read. Wakes no sleeping tab.
+    func draft(of tab: UUID) -> String?
+    /// Whether the agent, not far enough along to report a status, shows a question of its own on the screen.
+    func showsSetupScreen(_ tab: UUID) -> Bool
+    /// Whether a message for this tab is accepted and not typed yet.
+    func hasQueuedPrompt(_ tab: UUID) -> Bool
+    /// The reply the last turn ended on; nil when it ended on anything else.
+    func lastReply(of tab: UUID) async -> String?
+    /// The id of the dialog that is up, from memory. Nil when it cannot be named.
+    func dialogCall(of tab: UUID) -> String?
+    /// That dialog in words. May read the disk.
+    func dialog(of tab: UUID) -> OpenPrompt?
+    /// Whether `GuideGate` has the dialog in hand, and the person is not needed.
+    func gateHasDialog(_ tab: UUID) -> Bool
+    func answer(_ open: OpenPrompt, _ answer: PromptAnswer, in tab: UUID) -> Bool
+    /// Types `text` into the tab and sends it, as the person. False when it was not taken.
+    func say(_ text: String, to tab: UUID) -> Bool
+    /// The folder holding the `.guide/` this tab works under. Reads the disk.
+    func projectRoot(of tab: UUID) -> URL?
+    /// Whether an agent waits for this project's brief to be confirmed.
+    func isAsked(_ project: URL) -> Bool
+    /// Throws what `Brief.confirm` and `Brief.keepConfirmed` throw.
+    func approve(_ project: URL, digest: String, on tab: UUID) throws
+    func keepOldPlan(_ project: URL, over digest: String, on tab: UUID) throws
+}
+
 /// Every open tab's stage, and whether the person wants to see them.
 @MainActor
 final class GuideStages: ObservableObject {
@@ -84,6 +132,15 @@ final class GuideStages: ObservableObject {
     /// The person's choice, for every tab, from the View menu or the panel's own button. Remembered.
     /// While it is false the brief card comes back, and `fd-guide keys` answers that no stage is open.
     @Published var isShown = true
+    /// Set once by `FleetService.init`, which owns the services a stage reads. No tab has one before that.
+    var seams: GuideStageSeams?
+    var defaults: UserDefaults?
+    init(defaults: UserDefaults? = .standard) { self.defaults = defaults }
+
+    func sync(_ tabs: Set<UUID>) {}
+    func refresh() {}
+    func somethingWasSent(to tab: UUID) {}
+    func apply(_ change: StageChange, to tab: UUID) -> Bool { false }
 
     /// The stage to draw beside `tab`'s terminal, or nil.
     func visible(for tab: UUID?) -> GuideStage? { isShown ? tab.flatMap { byTab[$0] } : nil }
@@ -97,12 +154,12 @@ enum PreviewStage {
         case opening, question, typing, working, dialog, unreadableDialog, ready, approved, building, product, changed
     }
 
-    private static let filled: [PlanSection] = [
-        PlanSection(kind: .what, text: "A page where people order bread for Saturday."),
-        PlanSection(kind: .who, text: "Regulars who already know the bakery."),
-        PlanSection(kind: .first, text: "- Loaves and prices\n- An order form\n- A Friday baking list"),
-        PlanSection(kind: .later, text: "Paying online. Delivery."),
-        PlanSection(kind: .cost, text: "Free to build. Up to $20 a month once it’s online."),
+    private static let filled: [GuideKit.PlanSection] = [
+        GuideKit.PlanSection(kind: .what, text: "A page where people order bread for Saturday."),
+        GuideKit.PlanSection(kind: .who, text: "Regulars who already know the bakery."),
+        GuideKit.PlanSection(kind: .first, text: "- Loaves and prices\n- An order form\n- A Friday baking list"),
+        GuideKit.PlanSection(kind: .later, text: "Paying online. Delivery."),
+        GuideKit.PlanSection(kind: .cost, text: "Free to build. Up to $20 a month once it’s online."),
     ]
     private static let answers = [
         GuideKey(label: "My regulars", says: "My regulars. They already know us.", note: "They know the bakery"),
@@ -114,12 +171,12 @@ enum PreviewStage {
 }
 
 extension GuideStage {
-    fileprivate static func fixture(_ step: PreviewStage.Step, filled: [PlanSection], answers: [GuideKey]) -> GuideStage {
+    fileprivate static func fixture(_ step: PreviewStage.Step, filled: [GuideKit.PlanSection], answers: [GuideKey]) -> GuideStage {
         let stage = GuideStage(tab: UUID())
         let digest = "preview"
         func show(_ sections: Int) {
             stage.name = sections > 0 ? "Saturday Bread" : nil
-            stage.plan = filled.enumerated().map { $0 < sections ? $1 : PlanSection(kind: $1.kind) }
+            stage.plan = filled.enumerated().map { $0 < sections ? $1 : GuideKit.PlanSection(kind: $1.kind) }
         }
         func read() {
             let text = filled.map { "## \($0.title)\n\($0.text)" }.joined(separator: "\n\n")
@@ -166,7 +223,7 @@ extension GuideStage {
             stage.keys = [GuideKey(label: "What’s next?", says: "What’s next?"),
                           GuideKey(label: "Explain what you did", says: "Explain what you did.")]
         case .changed:
-            let now = PlanSection(kind: .later, text: "Delivery.")
+            let now = GuideKit.PlanSection(kind: .later, text: "Delivery.")
             stage.plan[3] = now
             stage.changes = [Change(before: filled[3], after: now)]
             stage.canKeepOldPlan = true

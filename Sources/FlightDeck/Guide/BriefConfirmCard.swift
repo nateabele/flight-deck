@@ -50,6 +50,9 @@ final class BriefCardState: ObservableObject {
         startHold()
     }
 
+    /// It has gone from the screen, as with another tab in front. A card never does; the stage's text can.
+    func disappeared() {}
+
     /// New text starts over: held, unread, and without the keyboard.
     func show(_ request: BriefRequest) {
         guard request != shown else { return }
