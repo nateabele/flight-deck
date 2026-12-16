@@ -14,6 +14,8 @@ struct RootView: View {
 
     @StateObject private var overlayModel = ToolOverlayModel()
     @StateObject private var overlayMonitor = ToolOverlayInputMonitorBox()
+    /// The products on the stages of guided tabs.
+    @StateObject private var stageBrowsers = StageBrowsers()
     @State private var shortcutGroups: [ShortcutGroup]?
     /// Cleared by the answer, which also sets `firstRunAnswered`; the sheet has no other way out.
     @State private var firstRunOpen = true
@@ -39,38 +41,44 @@ struct RootView: View {
                 ProjectView(store: store, repo: repo)
                     .id(repo.id)
             } else if let surface = store.selectedSessionID.flatMap({ store.surface(for: $0) }) {
-                VStack(spacing: 0) {
-                    TerminalPane(store: store)
-                        .frame(minWidth: 400, minHeight: 300)
-                        // Both float rather than shrinking the terminal: the grid would otherwise
-                        // reflow every time either one appeared. Stacked so the find bar and the
-                        // tool cluster never contend for the same corner.
-                        .overlay(alignment: .topTrailing) {
-                            VStack(alignment: .trailing, spacing: 0) {
-                                SearchOverlay(surface: surface)
-                                if let preferences {
-                                    ToolOverlay(
-                                        store: store,
-                                        preferences: preferences,
-                                        model: overlayModel,
-                                        monitor: overlayMonitor.monitor,
-                                        launcher: ShellToolLauncher.configured(preferences)
-                                    )
+                // Beside the terminal of a guided tab, what its conversation has produced. Nothing for any other.
+                StageHost(stages: store.guideStages, tab: store.selectedSessionID,
+                          agent: store.selectedSessionID.flatMap(store.session(for:))?.agent.displayName ?? "Claude",
+                          fontSize: { preferences?.preferences.terminalFontSize }, usualFontSize: store.defaultFontSize, surface: surface,
+                          browsers: stageBrowsers) {
+                    VStack(spacing: 0) {
+                        TerminalPane(store: store)
+                            .frame(minWidth: 400, minHeight: 300)
+                            // Both float rather than shrinking the terminal: the grid would otherwise
+                            // reflow every time either one appeared. Stacked so the find bar and the
+                            // tool cluster never contend for the same corner.
+                            .overlay(alignment: .topTrailing) {
+                                VStack(alignment: .trailing, spacing: 0) {
+                                    SearchOverlay(surface: surface)
+                                    if let preferences {
+                                        ToolOverlay(
+                                            store: store,
+                                            preferences: preferences,
+                                            model: overlayModel,
+                                            monitor: overlayMonitor.monitor,
+                                            launcher: ShellToolLauncher.configured(preferences)
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    if store.focusedFlywheelIdentity != nil {
-                        ObserveRedraw(service: store.observeService) {
-                            if let agent = store.focusedObserveAgent() {
-                                ObserveDrawer(agent: agent,
-                                              collapsed: store.observeDrawerCollapsed,
-                                              onToggleCollapse: { store.toggleObserveDrawer() },
-                                              onJumpToRootCause: { store.jumpToObserveRootCause() },
-                                              onOpenDAG: { store.presentObserveDAG() },
-                                              assignment: store.focusedSwarmAssignment(),
-                                              session: store.selectedSessionID,
-                                              swarmRevision: store.swarmServiceIfBuilt?.revision ?? 0,
-                                              onJumpToSession: { store.selectedSessionID = $0 })
+                        if store.focusedFlywheelIdentity != nil {
+                            ObserveRedraw(service: store.observeService) {
+                                if let agent = store.focusedObserveAgent() {
+                                    ObserveDrawer(agent: agent,
+                                                  collapsed: store.observeDrawerCollapsed,
+                                                  onToggleCollapse: { store.toggleObserveDrawer() },
+                                                  onJumpToRootCause: { store.jumpToObserveRootCause() },
+                                                  onOpenDAG: { store.presentObserveDAG() },
+                                                  assignment: store.focusedSwarmAssignment(),
+                                                  session: store.selectedSessionID,
+                                                  swarmRevision: store.swarmServiceIfBuilt?.revision ?? 0,
+                                                  onJumpToSession: { store.selectedSessionID = $0 })
+                                }
                             }
                         }
                     }

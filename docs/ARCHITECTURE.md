@@ -684,6 +684,23 @@ answer (about a second; at once under Reduce Motion). The picture is hidden from
 key carries its meaning in words. No answer is preselected, so Return does nothing until an arrow key
 has picked one.
 
+*The stage.* Beside the terminal of a guided tab, for a person who does not write code: the plan as the
+conversation writes it, keys with the next things to say, and later the product, running. Contract:
+[the spec](superpowers/specs/2026-12-15-new-project-stage.md). `GuideStage` is the model, one for each such
+tab, in `SessionStore.guideStages`. What is drawn:
+
+| File | What |
+|---|---|
+| `StageFace` | every decision with no view in it: what the stage says and offers for a state (`StageFace`), plan or product (`StageSurface`), beside or folded (`StageArrangement`), how the keys stand (`StageKeyGrid`), where the keyboard goes (`StageCursor`) |
+| `StageHost` | the place in `RootView`. `StageSplit`, a `Layout`, gives the terminal its 80 columns and folds the stage into a strip under it where the panel would not fit; `StageMenuController` is View > Hide Plan and Use Plan with Keyboard (⌥⌘Return), in the menu only while some tab has a stage |
+| `StagePanel`, `StageConsole`, `StagePaper`, `StageScene` | the panel, its keys, the paper, the airfield (`Airfield`, shared with the welcome screen, as `ConsoleKeyCap` is) |
+| `StageProduct` | a `WKWebView` with a data store that keeps nothing and no script bridge. `StageWebRules` lets its pages load `http` on this Mac and nothing else; another site opens in the browser after a click, or after the person says so when a script tried |
+
+The terminal's size follows the window and whether there is a stage, never what the stage shows: the folded
+strip has one height and an opened plan lies over the terminal. Each size the terminal is given reflows its
+grid. The panel never takes the keyboard by itself, and gives it back after a key is pressed. Its words
+follow the terminal's text size (View > Bigger), because macOS tells an app no text size of its own.
+
 *The renderer.* In every claude tab of a person who answered No or A little, `GuideLaunch.claudeRenderer`
 sets `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`: claude's classic renderer, and no startup question about the
 fullscreen one. It follows the person's answer (`guideMode`), not the project, so a coder with one guided

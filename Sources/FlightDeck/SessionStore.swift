@@ -460,6 +460,9 @@ final class SessionStore: ObservableObject {
         return queue
     }()
 
+    /// The stages beside the terminals of guided tabs (`GuideStage`). Empty for a person who writes code.
+    let guideStages = GuideStages()
+
     /// The tabs whose agent waits for a brief card, and the card. Written by `noteBriefCards` alone.
     @Published var briefCards: [UUID: UUID] = [:]
 

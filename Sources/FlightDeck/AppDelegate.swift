@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File ▸ New … Session; built once the store exists (`installToolsMenu`).
     @MainActor
     private var newSessionMenu: NewSessionMenuController?
+    /// View ▸ Hide Plan; built with it.
+    @MainActor
+    private var stageMenu: StageMenuController?
 
     /// Watches `PreferencesStore.tools` so the menu stays in sync with edits made in the
     /// Settings window. Torn down implicitly on dealloc, same as any other `AnyCancellable`.
@@ -230,6 +233,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if newSessionMenu == nil { newSessionMenu = NewSessionMenuController(store: store, preferences: preferences) }
+        if stageMenu == nil {
+            stageMenu = StageMenuController(stages: store.guideStages) { [weak store] in
+                store?.selectedProjectID == nil ? store?.selectedSessionID : nil
+            }
+        }
         installStoreMenus()
     }
 
@@ -243,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let mainMenu = NSApp.mainMenu {
             toolsMenu.install(in: mainMenu)
             newSessionMenu?.install(in: mainMenu)
+            stageMenu?.install(in: mainMenu)
         } else if attempt < 50 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 MainActor.assumeIsolated { self?.installStoreMenus(attempt: attempt + 1) }
