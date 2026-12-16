@@ -33,10 +33,12 @@ views. Rows from other views carry `[view: repo @ /abs/worktree]`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `QARTEZ_GUARD_DISABLE` | unset | `1`/`true` turns the guard off (`0`, `false` and empty do not) |
-| `QARTEZ_GUARD_PAGERANK_MIN` | `0.05` | load-bearing PageRank threshold |
-| `QARTEZ_GUARD_BLAST_MIN` | `10` | load-bearing blast-radius threshold |
-| `QARTEZ_GUARD_ACK_TTL_SECS` | `600` | how long an acknowledgement lets an edit through (`QARTEZ_ACK_TTL_SECS` also works) |
+| `FLIGHTDECK_INDEX_GUARD_DISABLE` | unset | `1`/`true` turns the guard off (`0`, `false` and empty do not) |
+| `FLIGHTDECK_INDEX_GUARD_PAGERANK_MIN` | `0.05` | load-bearing PageRank threshold |
+| `FLIGHTDECK_INDEX_GUARD_BLAST_MIN` | `10` | load-bearing blast-radius threshold |
+| `FLIGHTDECK_INDEX_GUARD_ACK_TTL_SECS` | `600` | how long an acknowledgement lets an edit through |
+
+The old `QARTEZ_GUARD_*` names (and `QARTEZ_ACK_TTL_SECS`) are still read when the new one is unset.
 | `FLIGHTDECK_INDEX_DIR` | the platform default | the daemon's store directory |
 | `FLIGHTDECK_INDEX_SOCKET` | `<store>/fdindex.sock` | the daemon's socket |
 | `FLIGHTDECK_INDEX_NO_START` | unset | the MCP shim does not start a daemon; calls answer `UNAVAILABLE` |
