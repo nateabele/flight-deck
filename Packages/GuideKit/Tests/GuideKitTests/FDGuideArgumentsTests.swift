@@ -52,7 +52,7 @@ final class FDGuideArgumentsTests: XCTestCase {
 
     /// Refused here too, with the app not running. The sentence is all the agent is told, so it is no usage text.
     func testARefusedStageCommandSaysWhyInOneSentence() {
-        for argv in [["keys"], ["keys", "[]"], ["keys", "nonsense"], ["keys", #"[{"label":"a"}]"#], ["keys", #"[{"label":"a","says":"/clear"}]"#],
+        for argv in [["keys", "[]"], ["keys", "nonsense"], ["keys", #"[{"label":"a"}]"#], ["keys", #"[{"label":"a","says":"/clear"}]"#],
                      ["keys", "[]", "--clear"], ["show"], ["show", "https://example.com"], ["show", ""], ["show", "http://localhost:1", "x"],
                      ["building"], ["building", "x", "--clear"], ["keys", "--via", "x"]] {
             XCTAssertThrowsError(try FDGuideArguments.parse(argv), "\(argv)") { error in

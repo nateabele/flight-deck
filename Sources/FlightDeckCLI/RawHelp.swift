@@ -100,6 +100,8 @@ enum RawHelp {
         Entry(op: "swarm.options", fields: "project [intake]", verb: "swarm options"),
         Entry(op: "swarm.why", fields: "project task", verb: "swarm why"),
         Entry(op: "lock.request", fields: "lock", verb: "lock"),
+        Entry(op: "bugReport.open", fields: "report", verb: "bug-report open"),
+        Entry(op: "bugReport.status", fields: "id", verb: "bug-report status"),
         Entry(op: "intake.visual.fetch", fields: "intake visualID revision part offset limit"),
         Entry(op: "peer.request", fields: "peer"),
         Entry(op: "canvas.request", fields: "canvas", verb: "canvas"),

@@ -114,9 +114,19 @@ struct FlightDeckApp: App {
     /// nothing is noted until the person answers.
     ///
     /// **The answer itself is saved.** `-FlightDeckStateDir` moves the sessions and not the
-    /// preferences, which every build on this Mac shares, so answering sets the real guided mode.
+    /// preferences, which every build on this Mac shares, so answering sets the real guided mode
+    /// unless `-FlightDeckPreferencesSuite` moves those too.
     static func offersFirstRun(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: "FlightDeckOfferFirstRun")
+    }
+
+    /// `-FlightDeckPreferencesSuite <name>`. Keeps `preferences.v1` in a defaults domain of that name,
+    /// for a launch that has to answer the first-run question, or sign in to an account of its own,
+    /// on a Mac where the installed app has real preferences. Only `preferences.v1`: small window
+    /// settings stay in the shared domain.
+    static func preferencesDefaults(_ defaults: UserDefaults = .standard) -> UserDefaults {
+        guard let name = defaults.string(forKey: "FlightDeckPreferencesSuite"), !name.isEmpty else { return .standard }
+        return UserDefaults(suiteName: name) ?? .standard
     }
 
     /// The session store for this launch, honouring `-FlightDeckStateDir`.
@@ -164,7 +174,7 @@ struct FlightDeckApp: App {
         // starts from `Preferences()` and never writes back, so the test neither reads nor
         // clobbers the real `preferences.v1`.
         let preferences = PreferencesStore(
-            persistence: Self.isResettingState ? nil : UserDefaultsPreferencesPersistence()
+            persistence: Self.isResettingState ? nil : UserDefaultsPreferencesPersistence(defaults: Self.preferencesDefaults())
         )
         // Point fixture sessions at the fixture's own executable instead of the login shell.
         //
@@ -519,6 +529,17 @@ struct FlightDeckApp: App {
         if !resetState {
             store.accountVault = .system()
             store.reconcileAccountIdentities()
+        }
+
+        // Never under a reset, like the vault above: a UI test must not read the person's drafts
+        // or send a report.
+        if !resetState {
+            store.bugReports.connect(
+                ledger: BugReportLedger(url: (Self.stateDirectory() ?? FileSessionPersistence.defaultDirectory())
+                    .appendingPathComponent("bug-reports.json")),
+                collector: BugReportWiring.collector(for: store), sender: BugReportWiring.sender(),
+                names: .init(tab: { [weak store] in store?.title(of: $0) },
+                             intake: { [weak store] id in store?.intakeService.intakes.first { $0.id == id }.map { IntakeTitle(intake: $0).title } }))
         }
 
         // After `restore()` (inside the initializer above), which is what records the claude

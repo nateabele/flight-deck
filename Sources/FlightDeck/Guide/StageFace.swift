@@ -37,14 +37,17 @@ struct StageFace: Equatable {
     /// plan is not on screen, where it can be read but not approved.
     init(turn: GuideStage.Turn, keys: [GuideKey], saying: String? = nil, building: String? = nil,
          approval: GuideStage.Approval = .notReady, canKeepOldPlan: Bool = false, hasProduct: Bool = false, isFolded: Bool = false,
-         agent: String = "Claude") {
+         trouble: GuideStage.Trouble? = nil, agent: String = "Claude") {
         switch turn {
         case .dialog:
             // Nothing else is offered: whatever it asks in the terminal comes first.
             lamp = .asking
             self.keys = keys
             line = keys.isEmpty ? "\(agent) is asking you something in the terminal." : "\(agent) needs an answer."
-            detail = keys.isEmpty ? nil : "Press one, or answer in the terminal."
+            // Somebody who has never used a terminal cannot see that its lists are not for the mouse.
+            detail = keys.isEmpty ? "Choose with the arrow keys, then press Return." : "Press one, or answer in the terminal."
+            // Folded, a key has no room for its note, and this one is why the answer is an easy one.
+            if isFolded, keys.first?.note == GuideStage.newFolderNote { detail = GuideStage.newFolderNote }
             return
         case .working:
             lamp = .working
@@ -78,12 +81,22 @@ struct StageFace: Equatable {
             if turn == .theirs { (line, detail) = ("The plan changed", "Nothing new is built until you say.") }
         case .notReady, .approved: break
         }
+        // Over everything else that may be theirs to do: none of it gets an answer until this is put right.
+        guard turn == .theirs, let trouble else { return }
+        canTalk = false
+        switch trouble {
+        case .signedOut:
+            lamp = .asking
+            (line, detail) = ("\(agent) is not signed in", "Type /login in the terminal, then press Return.")
+        case .failed: (line, detail) = ("\(agent) could not answer", "Try again. The terminal says what went wrong.")
+        }
     }
 
     @MainActor
     init(_ stage: GuideStage, isFolded: Bool = false, agent: String) {
         self.init(turn: stage.turn, keys: stage.keys, saying: stage.saying, building: stage.building, approval: stage.approval,
-                  canKeepOldPlan: stage.canKeepOldPlan, hasProduct: stage.product != nil, isFolded: isFolded, agent: agent)
+                  canKeepOldPlan: stage.canKeepOldPlan, hasProduct: stage.product != nil, isFolded: isFolded,
+                  trouble: stage.trouble, agent: agent)
     }
 }
 
@@ -187,6 +200,22 @@ enum StageArrangement: Equatable {
         return .beside(panel: min(max(width * 0.4, narrowest * scale), room, widest * scale).rounded(.down))
     }
 
+    /// What a window needs for the sidebar, 80 columns and a plan that reads well.
+    static let roomy = CGSize(width: 1360, height: 860)
+
+    /// `window` grown until the plan stands beside the terminal, as far as `screen` has room, and never
+    /// made smaller. The app's first window is 1000 points wide, where the plan folds: a person who had
+    /// just said that they do not write code never saw it.
+    static func roomy(_ window: CGRect, in screen: CGRect) -> CGRect {
+        let width = max(window.width, min(roomy.width, screen.width)), height = max(window.height, min(roomy.height, screen.height))
+        func place(_ middle: CGFloat, _ length: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat {
+            length >= to - from ? from : min(max(middle - length / 2, from), to - length)
+        }
+        guard width > window.width || height > window.height else { return window }
+        return CGRect(x: place(window.midX, width, screen.minX, screen.maxX).rounded(), y: place(window.midY, height, screen.minY, screen.maxY).rounded(),
+                      width: width, height: height)
+    }
+
     /// One height whatever is on it. The terminal sits on top of it, and would reflow with every turn
     /// if the strip grew and shrank with its keys.
     static func foldedHeight(_ scale: CGFloat) -> CGFloat { (174 * scale).rounded() }
@@ -226,6 +255,13 @@ struct StageKeyGrid: Equatable {
     private static let largest = 16.0, smallest = 10.0
     /// Below this, keys beside each other are harder to read than keys on top of each other.
     private static let comfortable = 13.0
+
+    /// The keys of a reply. A note longer than an agent's is a sentence of Flight Deck's own, and gets a line.
+    static func fit(_ keys: [GuideKey], width: CGFloat, scale: CGFloat = 1, height: Height = .free) -> StageKeyGrid {
+        let labels = keys.map(\.label), grid = fit(labels, width: width, scale: scale, height: height)
+        guard height == .free, keys.contains(where: { ($0.note?.count ?? 0) > StageRules.maxNote }) else { return grid }
+        return StageKeyGrid(rows: labels.indices.map { [$0] }, size: grid.size)
+    }
 
     static func fit(_ labels: [String], width: CGFloat, scale: CGFloat = 1, height: Height = .free) -> StageKeyGrid {
         guard !labels.isEmpty else { return StageKeyGrid(rows: [], size: largest * scale) }

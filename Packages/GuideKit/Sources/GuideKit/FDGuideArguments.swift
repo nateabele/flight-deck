@@ -10,6 +10,8 @@ public enum FDGuideCommand: Equatable, Sendable {
     case gateJudge(raisedNeed: Bool)               // final text on stdin
     case hook(HookName, agent: HookAgent)          // payload on stdin
     case stage(StageChange)                        // the stage beside the terminal
+    case plan(name: String, ready: Bool)           // the plan and the reply's keys on stdin (PlanInput)
+    case keysFromInput                             // the reply's keys on stdin
     case help
 }
 
@@ -32,7 +34,10 @@ public enum FDGuideArguments {
           brief status | show | request-confirm
           brief confirm --via plan-approval
           decide --what W --why Y --undo U [--instead I]
-          keys '[{"label":L,"says":S,"note":N}]' | keys --clear      (what the person could say next)
+          plan "NAME" [--ready]              (stdin: the plan, a line ---, then one key a line as LABEL | SAYS | NOTE;
+                                             --ready then waits for the person's approval, as brief request-confirm does)
+          keys                              (stdin: one key a line; what the person could say next)
+          keys '[{"label":L,"says":S,"note":N}]' | keys --clear
           show http://localhost:PORT
           building "TEXT" | building --clear
           gate judge [--raised-need]        (final text on stdin)
@@ -84,7 +89,19 @@ public enum FDGuideArguments {
         }
     }
 
+    private static func parsePlan(_ argv: [String]) throws -> FDGuideCommand {
+        let names = argv.filter { $0 != "--ready" }
+        guard names.count == 1, let name = names.first, !name.hasPrefix("--") else {
+            throw StageRefusal("Run `fd-guide plan` with the product’s name in quotes, and --ready when it waits for approval.")
+        }
+        return .plan(name: name, ready: names.count < argv.count)
+    }
+
     private static func parseVerb(_ argv: [String]) throws -> FDGuideInvocation {
+        if argv.first == "plan", !argv.contains("--help"), !argv.contains("-h") {
+            return FDGuideInvocation(command: try parsePlan(Array(argv.dropFirst())), project: nil)
+        }
+        if argv == ["keys"] { return FDGuideInvocation(command: .keysFromInput, project: nil) }
         if let verb = argv.first, stageVerbs.contains(verb), !argv.contains("--help"), !argv.contains("-h") {
             return FDGuideInvocation(command: .stage(try parseStage(argv)), project: nil)
         }

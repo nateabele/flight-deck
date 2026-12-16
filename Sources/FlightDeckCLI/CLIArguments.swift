@@ -96,6 +96,8 @@ public enum CLICommand: Equatable {
     case lifecycle(LifecycleCommand)
     /// `lock list|why|add|release|wait|cutover`, and the two that hooks run (`LockCommand.swift`).
     case lock(LockCommand)
+    /// `bug-report open|status` (`BugReportCommand.swift`).
+    case bugReport(BugReportCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -448,6 +450,8 @@ public enum CLIArguments {
             return try SwarmStartArguments.parse(&c)
         case "lock":
             return try LockArguments.parse(&c)
+        case "bug-report":
+            return try BugReportArguments.parse(&c, input: input)
         case "project":
             return try LifecycleArguments.parseProject(&c)
         case "index":
@@ -672,6 +676,8 @@ public enum CLIArguments {
         // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
+        // Bug reports (BugReportArguments); --kind, --intake and --session are above.
+        "--area", "--title", "--description-file",
     ]
     private static let valueFlags = Set(valueFlagList)
 

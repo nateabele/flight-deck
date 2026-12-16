@@ -100,6 +100,8 @@ struct FirstRunSheet: View {
             console
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        // Nobody has answered then, and the next launch asks again (`PreferencesStore.firstRunPending`).
+        .quittable()
         .focusable()
         .focusEffectDisabled()
         .focused($focused)

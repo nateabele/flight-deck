@@ -142,8 +142,11 @@ enum ClaudeSession {
     /// because a list flag takes every word up to the next flag: after `--add-dir /a` the message was one
     /// more folder, and claude opened with nothing to do (probed on 2.1.348). Never for `resumeCommand`,
     /// which would say it again.
+    ///
+    /// `clear` first: this is the first screen of somebody who may never have seen a terminal, and five
+    /// lines of our own command stood above claude's first words.
     static func opening(_ command: String, with prompt: String) -> String {
-        "\(command.trimmingCharacters(in: .newlines)) -- \(shellQuoted(prompt))\n"
+        "clear; \(command.trimmingCharacters(in: .newlines)) -- \(shellQuoted(prompt))\n"
     }
 
     /// The command for a session restored from a previous app launch. Reattaches to the

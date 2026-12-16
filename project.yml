@@ -197,6 +197,16 @@ targets:
       - name: Build Canvas production assets
         script: '"${SRCROOT}/scripts/build-canvas-production.sh"'
         basedOnDependencyAnalysis: false
+    # The words a bug report may hold (`BugReportVocabulary`), read out of these sources and written
+    # straight into the bundle, before it is signed. Not a checked-in file: every new sentence in the
+    # app would make it stale. Always runs, like fdindex: it finds nothing newer in a twentieth of a
+    # second.
+    postCompileScripts:
+      - name: Build bug report vocabulary
+        script: '/usr/bin/python3 "${SRCROOT}/scripts/bug-report-vocabulary.py" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/bug-report-vocabulary.txt"'
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bug-report-vocabulary.txt
+        basedOnDependencyAnalysis: false
     dependencies:
       - framework: vendor/ghostty-artifacts/GhosttyKit.xcframework
         embed: false

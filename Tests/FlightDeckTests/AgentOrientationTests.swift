@@ -137,6 +137,39 @@ final class AgentOrientationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: debug.path), "a Debug build writes nothing")
     }
 
+    /// Whoever is guided is the one least able to work around a fault in Flight Deck, so a guided tab has
+    /// the skill that drafts a report about it, beside the guide's own, on every agent.
+    func testAGuidedTabHasTheBugReportSkillOnEveryAgent() async throws {
+        let bundle = Bundle(for: Self.self), plugin = try plugin()
+        let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: bundle))
+        func has(_ names: [String], in folders: [URL], prefix: String = "", _ agent: AgentID) {
+            for name in names {
+                XCTAssertTrue(folders.contains { FileManager.default.fileExists(atPath: $0.appendingPathComponent("\(prefix)\(name)/SKILL.md").path) }, "\(agent) \(name)")
+            }
+        }
+        let wanted = ["bug-report"] + CodexBundledSkill.guideSet.map(\.name)
+
+        let ordinary = ClaudePluginLocation.injecting(into: FlagSet(values: [:]), pluginDirectory: plugin)
+        guard case .claude(let flags) = GuideLaunch.claudeOptions(.claude(ordinary), guided: true, guidePack: pack),
+              case .list(let plugins)? = flags.values["--plugin-dir"] else { return XCTFail("no plugins") }
+        has(wanted, in: plugins.map { URL(fileURLWithPath: $0).appendingPathComponent("skills") }, .claude)
+
+        let config = try decode(AgentOrientation.openCodeConfigContent(existing: nil, root: plugin, guidePack: pack))
+        let paths = try XCTUnwrap((config["skills"] as? [String: Any])?["paths"] as? [String])
+        has(wanted, in: paths.map { URL(fileURLWithPath: $0) }, .opencode)
+
+        for (agent, skills) in [(AgentID.grok, "skills"), (.gemini, "config/skills")] {
+            let home = root.appendingPathComponent("guided \(agent.rawValue)", isDirectory: true)
+            await AgentOrientation.installForLaunch(agent: agent, home: home, bundle: bundle, debugBuild: false, materialized: plugin)
+            await AgentOrientation.installGuideSkills(agent: agent, home: home, bundle: bundle, debugBuild: false)
+            has(wanted, in: [home.appendingPathComponent(skills)], prefix: "flightdeck-", agent)
+        }
+        let codex = root.appendingPathComponent("guided codex", isDirectory: true)
+        await CodexBundledSkill.installOffMainActor(
+            skills: CodexBundledSkill.launchSet + CodexBundledSkill.guideSet, codexHome: codex, bundle: bundle, debugBuild: false)
+        has(wanted, in: [codex.appendingPathComponent("skills")], prefix: "flightdeck-", .codex)
+    }
+
     /// `SessionStore` remembers a copy only when it worked, so each way of not working has to say so.
     func testTheGuideInstallReportsWhetherItWorked() async throws {
         let bundle = Bundle(for: Self.self), file = root.appendingPathComponent("a file")

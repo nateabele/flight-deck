@@ -245,8 +245,9 @@ private struct StageRowView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.title)
-        .accessibilityValue(row.spoken)
+        // In the label and not as a value: macOS gives the value of such an element to nobody, and VoiceOver
+        // read five titles and none of the plan.
+        .accessibilityLabel("\(row.title). \(row.spoken)")
         .accessibilityIdentifier("guide-stage-section-\(row.id)")
     }
 

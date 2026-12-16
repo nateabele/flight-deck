@@ -445,6 +445,11 @@ final class SessionStore: ObservableObject {
     /// like `swarmLaunchRequest`: a picker left open across a relaunch has no tab to move.
     @Published var accountPickRequest: AccountPickRequest?
 
+    /// The bug reports agents drafted, and the sheet a person sends one from. A `let` beside the
+    /// requests above, not `@Published`: its own views observe it. Connected to a file and a
+    /// server by the app only (`FlightDeckApp.makeStore`).
+    let bugReports = BugReportDesk()
+
     /// The sheet that says an account's folder is signed in as someone else and offers the
     /// fixes (`AccountGuardRequest`). Set when a launch or a resume is refused for that reason,
     /// cleared by the sheet. Transient, like the two above.
@@ -4654,6 +4659,7 @@ final class SessionStore: ObservableObject {
         let options = (try? launchOptions(for: session.agent, project: url.path, overrides: overrides).get())
             ?? options(for: session.agent, project: url.path)
         let opens = opensNewProject(session)
+        if opens { nameOpening(&session) }
         var command = adapter.launchCommand(adapter.binding(for: session), session, options)
         if opens, agent == .claude { command = ClaudeSession.opening(command, with: GuideLaunch.openingCommand) }
         let filed = addSession(session, in: url, initialInput: command, at: index, selecting: selecting)
@@ -4845,6 +4851,7 @@ final class SessionStore: ObservableObject {
         )
         session.launchOverrides = Self.kept(overrides)
         session.swarmAgent = swarmAgent
+        if opensNewProject(session) { nameOpening(&session) }
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
@@ -5293,6 +5300,24 @@ final class SessionStore: ObservableObject {
     private func nextSessionTitle() -> String {
         sessionCounter += 1
         return "session \(sessionCounter)"
+    }
+
+    /// A tab that starts a project is called that, and not by a number, until its plan has a name.
+    private func nameOpening(_ session: inout Session) {
+        session.title = Self.newProjectTitle
+        session.ownTitle = Self.newProjectTitle
+    }
+
+    /// Folders Flight Deck made for a product since it was started (`guideFirstTab`).
+    var madeFolders: Set<String> = []
+
+    /// A title of Flight Deck's own, which is why the agent is not told.
+    func setOwnTitle(_ title: String, of id: UUID) {
+        guard let at = locate(id), repos[at.repo].sessions[at.session].title != title else { return }
+        repos[at.repo].sessions[at.session].title = title
+        repos[at.repo].sessions[at.session].ownTitle = title
+        emit(.renamed(id: id, title: title, origin: .agent))
+        persist()
     }
 
     /// The adapter to create a session with, with whatever has to be running behind it
@@ -6030,6 +6055,7 @@ final class SessionStore: ObservableObject {
             session.launchOverrides = entry.launchOverrides
             session.swarmAgent = entry.swarmAgent ?? false
             session.intake = entry.intake
+            session.ownTitle = entry.ownTitle
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6781,7 +6807,8 @@ final class SessionStore: ObservableObject {
                     cloudSessionID: $0.cloudSessionID?.rawValue,
                     launchOverrides: $0.launchOverrides,
                     swarmAgent: $0.swarmAgent ? true : nil,
-                    intake: $0.intake
+                    intake: $0.intake,
+                    ownTitle: $0.ownTitle
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -11833,6 +11860,10 @@ final class SessionStore: ObservableObject {
               let name = repos[at.repo].sessions[at.session].agent.sanitizedTitle(title),
               repos[at.repo].sessions[at.session].title != name
         else { return }
+        // The agent does not know the plan's name (`planIsNamed`), and says the one it was started with again
+        // at every chance, with a word after it when another agent has the same.
+        let session = repos[at.repo].sessions[at.session]
+        if session.ownTitle == session.title, name == Self.newProjectTitle || name.hasPrefix(Self.newProjectTitle + "-") { return }
 
         repos[at.repo].sessions[at.session].title = name
         emit(.renamed(id: id, title: name, origin: .agent))
@@ -13360,6 +13391,14 @@ final class SessionStore: ObservableObject {
         return ScreenPromptReader.read(inViewport: viewport)
     }
 
+    /// Whether a claude tab shows one of claude's own setup questions (`ScreenPromptReader.showsSetup`). For
+    /// a tab with no status yet. Same rules as `screenPrompt(for:)`.
+    func showsSetupScreen(for id: UUID) -> Bool {
+        guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude, moving[id] == nil,
+              let viewport = (injectorOverride ?? surfaces[id])?.readViewport() else { return false }
+        return ScreenPromptReader.showsSetup(inViewport: viewport)
+    }
+
     /// A folder-trust screen, when that is what a tab is showing — read with its own agent's
     /// grammar (`AgentAdapter.trustScreen`; claude's and grok's). Same rules as
     /// `screenPrompt(for:)`: never a sleeping or rolling-over tab, and served from the viewport
@@ -14397,4 +14436,31 @@ extension SessionStore: SessionCommandSink {}
 /// that refused does not return its reason.
 struct NewTabRefusal: Error {
     let error: AgentLaunchError?
+}
+
+/// What a bug report (`BugReportSnapshot`) can learn only from this file's private state. Reads,
+/// and builds nothing: no lazy service, no surface, no re-attach.
+extension SessionStore {
+    struct ReportFacts {
+        var hasSurface: Bool
+        /// The status registry of this tab's account is being read. Without it the tab shows no status.
+        var watchesStatus: Bool
+        var composer: ComposerReadiness
+        var anchor: ConversationPin.Anchor?
+        var renamePending: Bool
+        var retryAttempt: Int?
+    }
+
+    func reportFacts(_ session: Session) -> ReportFacts {
+        let account = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) ?? session.accountID
+        return ReportFacts(
+            hasSurface: surfaces[session.id] != nil, watchesStatus: statusWatchers[account] != nil || statusWatchers[session.accountID] != nil,
+            composer: composerReadinessByTab[session.id] ?? .unknown, anchor: anchors[session.id],
+            renamePending: pendingRenames[session.id] != nil, retryAttempt: retryEpisodes[session.id]?.attempt)
+    }
+
+    /// Every account's rows as last scanned, before they are merged by pid.
+    var reportRegistryRows: [(account: UUID?, row: ClaudeStatusFile.Entry)] {
+        registryRows.flatMap { account, rows in rows.values.sorted { $0.pid < $1.pid }.map { (account, $0) } }
+    }
 }

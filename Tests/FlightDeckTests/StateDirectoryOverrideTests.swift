@@ -23,6 +23,23 @@ final class StateDirectoryOverrideTests: XCTestCase {
         XCTAssertNil(FlightDeckApp.stateDirectory(makeDefaults()))
     }
 
+    /// `-FlightDeckPreferencesSuite`: the live first-run test answers "No" on a Mac whose installed app
+    /// has real preferences, and must not switch that one to guided mode.
+    @MainActor
+    func testPreferencesSuiteKeepsPreferencesOutOfTheSharedDomain() {
+        let defaults = makeDefaults(), name = "FlightDeckStateDirTests.preferences"
+        XCTAssertEqual(FlightDeckApp.preferencesDefaults(defaults), .standard)
+        defaults.set("", forKey: "FlightDeckPreferencesSuite")
+        XCTAssertEqual(FlightDeckApp.preferencesDefaults(defaults), .standard)
+
+        defaults.set(name, forKey: "FlightDeckPreferencesSuite")
+        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let before = UserDefaults.standard.data(forKey: "preferences.v1")
+        UserDefaultsPreferencesPersistence(defaults: FlightDeckApp.preferencesDefaults(defaults)).save(Preferences())
+        XCTAssertNotNil(UserDefaults(suiteName: name)?.data(forKey: "preferences.v1"))
+        XCTAssertEqual(UserDefaults.standard.data(forKey: "preferences.v1"), before)
+    }
+
     /// An empty string is what `-FlightDeckStateDir ""` produces. Treating it as "no override"
     /// rather than as the current directory keeps a malformed launch on the real path instead
     /// of silently writing sessions.json somewhere arbitrary.

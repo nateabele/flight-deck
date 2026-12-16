@@ -484,7 +484,7 @@ final class SwarmController {
             guard let id = await deps.backend.createNeed(title: signal.what,
                                                          description: "Filed by swarm agent \(agent.agentName) on task \(task).",
                                                          need: need, project: project) else {
-                log(.error, task: task, session: session, detail: "could not file the need \"\(signal.what)\"; \(agent.agentName) keeps \(task)")
+                log(.error, task: task, session: session, detail: "could not file a need of \(signal.what.count) characters; \(agent.agentName) keeps \(task)")
                 return false
             }
             needID = id

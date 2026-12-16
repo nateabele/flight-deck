@@ -70,6 +70,14 @@ public enum Brief {
             : .stale(confirmation, currentDigest: current)
     }
 
+    /// Writes the plan, whole or not at all. The same text again is left alone.
+    public static func write(_ markdown: String, in project: GuideProject) throws {
+        let data = Data(markdown.utf8)
+        guard (try? Data(contentsOf: project.briefURL)) != data else { return }
+        try FileManager.default.createDirectory(at: project.guideDirectory, withIntermediateDirectories: true)
+        try data.write(to: project.briefURL, options: .atomic)
+    }
+
     /// `shown`, when given, is the digest of the text the person agreed to; any other brief is refused
     /// and nothing is written. Compared here, against the one read that is then confirmed, because a
     /// check made by the caller could pass just before the file changes.

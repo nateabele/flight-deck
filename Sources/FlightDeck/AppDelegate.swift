@@ -124,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Stream H: the turn disks, container folders and proxy sockets of agent VMs whose
         // owner died with a crash.
         AgentMicroVM.sweepAtStartup()
+        // A collected bug report nobody sent or discarded is deleted after a week.
+        BugReportFolder.keepPruned(BugReportCollector.livePlaces().reports)
         installToolsMenu()
         installPaneMenus()
         // Same order-independent retry `installToolsMenu` gets, and for the same reason: the

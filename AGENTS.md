@@ -63,6 +63,7 @@ or revert blind — check `git status` and leave changes that aren't yours alone
 ./scripts/smoke.sh              # GUI UITest on the UI-test Mac, ends "SMOKE PASS" (see rule 4);
                                 # result bundle + log copied back to DerivedData/smoke-remote/
 ./scripts/test-ui-flight-control.sh  # SwarmUITests on a stub br/am/agent fixture, run on the UI-test Mac via smoke-remote.sh — never loop it
+FD_GUIDED_LIVE=1 FD_GUIDED_LIVE_SCRIPTED=1 ./scripts/test-ui-guided-live.sh  # the first run of a person who does not code, from "No" to a product: real app, real claude, scripted model, on the UI-test Mac (no cost). Without _SCRIPTED it spends real model turns: NEVER unasked, never looped
 ./scripts/test-menu-bar.sh      # the menu-bar gate: a SwiftUI app around the real Commands + AppKit menus + RootView, fails on any main-menu removal; no focus taken, safe here; also a lane of every full test-unit.sh
 
 # Flake hunting — loops one suspect sequence 20x in a single launch (rule 4).
@@ -135,6 +136,7 @@ Releases go through `scripts/swap-release.sh`, run detached — see
 | `Sources/FlightDeck/` | The app. `SessionStore` is the single source of truth (`@MainActor`). |
 | `Sources/FlightDeck/Agents/` | The `AgentAdapter` protocol and its conformers — `ClaudeAdapter`, `CodexAdapter`, `GrokAdapter`, `GeminiAdapter` and `OpenCodeAdapter` (each under `Agents/<Name>/` except claude's) — identity, the text/dialog/rename channels, `AgentSearchCorpus`, `promptResponder`, and `AgentForwardCompatibility` (keeps `sessions.json`/`preferences.v1` readable by older builds). |
 | `Sources/FlightDeck/GhosttyEmbed/` | **Adapt-copied Ghostty** (MIT, provenance-marked). Vendored-ish — prefer re-pulling upstream to hand-editing. |
+| `Sources/FlightDeck/BugReport/` | Reports about Flight Deck itself. `BugReportDesk` (agents' drafts, limits on asking), `BugReportSheetModel` (**the only type that sends, and only on a press of Send**), the sheet and the sidebar notice; `BugReportCollector` (what is gathered), the field allow-lists (`BugReportShape`), the redactor and the sender, chosen in `BugReportWiring`. See ARCHITECTURE.md, "Bug reports"; the wire contract is `services/bug-report/README.md`. |
 | `Sources/FlightDeck/Preferences/` | Pure flag catalog/parser/serializer/merge + SwiftUI shell. |
 | `Sources/FleetKit/` | Wire types, event fold, pairing payload, and both socket halves — plus both platforms' pairing stores. Swift 6, `Foundation`, `Network`, and `Security` only — compiled for iOS too, which is what enforces that. |
 | `Sources/FlightDeck/Fleet/` | The desktop side: projection, replicator, arming window, and the service that binds the store to the socket. |

@@ -22,6 +22,7 @@ struct FlightDeckCommands: Commands {
         ToolsMenuShell()
         RunMenuShell()
         ShortcutOverlayCommands()
+        BugReportCommands(store: store)
     }
 }
 

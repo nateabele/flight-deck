@@ -19,6 +19,8 @@ struct RootView: View {
     @State private var shortcutGroups: [ShortcutGroup]?
     /// Cleared by the answer, which also sets `firstRunAnswered`; the sheet has no other way out.
     @State private var firstRunOpen = true
+    /// `@State` and not observed: the sheets follow it themselves, and a turn passing redraws nothing here.
+    @State private var sheets = RootSheets()
 
     /// Which node `DependencyDAGOverlay.onSelectNode` last picked, independent of the
     /// focused tab's own bead — the overlay lets you browse the graph without jumping
@@ -102,7 +104,7 @@ struct RootView: View {
         // The drawer's "open DAG" button (`presentObserveDAG()`) flips this; `onClose`
         // below clears it. Sourced from `focusedObserveProjection()` rather than a single
         // agent, since the overlay draws the whole project's graph.
-        .sheet(isPresented: $store.observeDAGPresented, onDismiss: { observeDAGSelectedBeadID = nil }) {
+        .sheet(.dependencies, in: sheets, isPresented: $store.observeDAGPresented, onDismiss: { observeDAGSelectedBeadID = nil }) {
             if let projection = store.focusedObserveProjection() {
                 DependencyDAGOverlay(
                     projection: projection,
@@ -114,7 +116,7 @@ struct RootView: View {
                 .frame(minWidth: 640, minHeight: 440)
             }
         }
-        .sheet(item: $store.swarmLaunchRequest) { request in
+        .sheet(.swarmLaunch, in: sheets, item: $store.swarmLaunchRequest) { request in
             let plan = launchPlan(for: request)
             LaunchSheet(model: LaunchSheetModel(request: request, backend: store.swarmService.backend,
                                                 service: store.swarmService, registry: store.routingCapabilities,
@@ -128,22 +130,27 @@ struct RootView: View {
         }
         // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the
         // hook that asked has already answered, and the tab behind it is selected.
-        .sheet(item: $store.accountPickRequest, onDismiss: refocusTerminal) { request in
+        .sheet(.accountPick, in: sheets, item: $store.accountPickRequest, onDismiss: refocusTerminal) { request in
             AccountPickerSheet(store: store, request: request,
                                onClose: { store.accountPickRequest = nil })
         }
         // A tab refused because its account's folder is signed in as someone else: the fixes,
         // in place of the alert every other refusal gets (`SessionStore.reportLaunchFailure`).
-        .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
+        .sheet(.accountGuard, in: sheets, item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
             AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
         }
+        // Help → Report a Problem…, and the sidebar notice's "Review…".
+        .modifier(BugReportPresenter(sheets: sheets, desk: store.bugReports, onDismiss: refocusTerminal))
         // The direction brief of a guided project whose agent has no plan approval (`guide.confirmBrief`).
-        .modifier(BriefConfirmPresenter(queue: store.briefConfirms, onDismiss: refocusTerminal))
+        .modifier(BriefConfirmPresenter(sheets: sheets, queue: store.briefConfirms, onDismiss: refocusTerminal))
         // Asked once, on a true first launch. Answering is the only exit
         // (`interactiveDismissDisabled`), and the answer sets `firstRunAnswered`.
-        .sheet(isPresented: firstRunPresented, onDismiss: refocusTerminal) {
+        .sheet(.firstRun, in: sheets, isPresented: firstRunPresented, onDismiss: refocusTerminal) {
             FirstRunSheet { mode in
                 if let preferences { FirstRun.answer(mode, in: preferences, for: store) }
+                if mode != .developer, let window = SessionWindow.main, let screen = window.screen {
+                    window.setFrame(StageArrangement.roomy(window.frame, in: screen.visibleFrame), display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                }
                 firstRunOpen = false
             }
             .onAppear { if let preferences { FirstRun.offered(in: preferences, forced: FlightDeckApp.offersFirstRun()) } }

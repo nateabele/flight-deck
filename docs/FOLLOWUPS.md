@@ -5,6 +5,26 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Bug reports, the closed world: what is left (2026-12-15)
+
+A report's free text keeps only words Flight Deck knows (ARCHITECTURE.md, "Bug reports"). Left:
+
+- **A sentence the app never wrote is masked.** A tool's message that is not in `KNOWN_ERRORS`
+  (`scripts/bug-report-vocabulary.py`) arrives as `<word> <word> failed: <word>`. Add the ones that
+  turn out to matter there.
+- **A value the app fills in as one ordinary word is masked**, unless it stands after `=`: "released
+  merge:main" arrives as "released <word>:<word>". Log values as `name=value`.
+- **Prose has only the pattern rules.** In the plan, the round notes and a conversation that was
+  turned on, the name of a person or a company the app does not know is left as written.
+- **Rare terminal codes in prose still get through**, and can hide what stands against them: `ESC#8`,
+  `ESC%G`, `^[[A` written out, a code cut across two lines, and bold made with backspaces.
+- **An agent's known error keeps some words it was filled in with.** A value inside one, such as a file
+  name, loses all but its small words and its error words. Mask everything there but numbers and labels.
+- **A common project name costs readability.** With a project called `app` or `minutes`, the word is
+  its label in every sentence. That is the ruling (R32), not an oversight.
+- **A system function's name can be masked in a crash.** The offset and the image's uuid are beside
+  it, which is enough to look it up.
+
 ## Guided mode foundation (2026-12-15)
 
 What Plan 1 ([plan](superpowers/plans/2026-12-14-guided-mode-foundation.md),
@@ -98,11 +118,19 @@ below it belong to it: the hooks that could not be installed, and what is left f
   Deck's gate still covers it. The off marker is looked up the same way, and for a git worktree also under
   the checkout it was made from, so a worktree that is guided by its own setting loses its native gate when
   that checkout is switched off.
-- **The first guided tab's small seams.** The tab that replaces the untouched first one is called "session 2".
-  Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
+- **The first guided tab's small seams.** Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
   A shell still running its startup files when the question is answered counts as in use, and the person
   gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
-  argument moves the sessions, not the preferences.
+  argument moves the sessions, not the preferences (`-FlightDeckPreferencesSuite` moves those).
+- **The first run has not been seen with a real model.** 2026-12-15: the UI-test Mac's claude was signed out and its
+  API key refused, so `test-ui-guided-live.sh` went through only with its scripted model. Auto mode, how long a real
+  turn takes, and whether a model keeps to the skill are unseen. Sign claude in there, then run it once.
+- **A guided terminal still shows some machinery.** Three lines a turn while the plan is made. While claude builds it
+  shows each file it writes and each command, as in any tab.
+- **Claude's own prompt goes on saying "New project"** once the tab has the plan's name (`planIsNamed`). Telling claude
+  means typing `/rename` into its terminal, over what the person is writing.
+- **The UI-test Mac's throttle is taken for a busy lock.** `acquire_lock` counts a refusal for the 120 s cap as a
+  minute's wait, so a run started a little early gives up after 20 tries in a few seconds with "still busy after 20 min".
 - **One reload after the first update that has it.** The guide pack's fingerprint is first recorded by the
   release that brings `refreshAtStartup`, so guided claude tabs adopted by it may reload once for nothing.
 - **A guided project below the top of its repository commits nothing.** `guide-start` commits `.guide/` only
@@ -216,6 +244,16 @@ which spends one model turn.
   Closing this needs OpenCode's session id in the command's environment.
 - **Not tried with a real model:** whether OpenCode writes the full command when a skill says `fd-guide`.
   Threads begun in the OpenCode TUI are in the list above.
+
+## UI tests that fail on the UI-test Mac for reasons of their own (2026-12-15)
+
+Not caused by guided mode or bug reports.
+
+- **Three `NotesToolbarUITests` have a stale query.** `testCommentAfterSwitchingTabsAndBack`,
+  `testCommentOnTheLatestVersion` and `testCommentRightAfterTheRestore` fail on master `9ae3851e0` too,
+  with the messages they had on November 3. The project header is in the sidebar now, and the tests look
+  for it where it was.
+- **The codex reattach UI tests need codex on the UI-test Mac**, which does not have it.
 
 ## Flight Control locks shipped: the Agent Mail cutover (2026-12-15)
 

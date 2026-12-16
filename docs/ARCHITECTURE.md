@@ -620,8 +620,9 @@ orientation. Both texts live once, in the Claude plugin folder:
 
 - `Resources/ClaudePlugin/skills/<name>/SKILL.md`: `delegate`, `peer-messaging`, `visual-provider`,
   `orchestrate` (open, drive, unblock and close other tabs), `session-history` (search past and
-  parallel sessions) and `code-index` (the machine-wide index through `flightdeck index`).
-- `Resources/ClaudePlugin/context/session-start.md`: five lines saying the tab is Flight Deck's,
+  parallel sessions), `code-index` (the machine-wide index through `flightdeck index`) and
+  `bug-report` (draft a report about Flight Deck itself; see "Bug reports").
+- `Resources/ClaudePlugin/context/session-start.md`: a few lines saying the tab is Flight Deck's,
   which skills exist, and to wait with `flightdeck wait`.
 
 `CodexBundledSkillTests` fails when a skill folder is added and not given to the other agents.
@@ -711,12 +712,20 @@ project keeps claude's own choice. It also means `/tui fullscreen` has no effect
 Once on screen the question is noted as pending, and a launch after a crash asks it again, since by then
 the first tab is in `sessions.json`. It is never offered under XCTest or with `-FlightDeckStateDir`, where a
 modal sheet would cover the terminal a test drives; `-FlightDeckOfferFirstRun YES` asks it there all the
-same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares.
+same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares,
+unless `-FlightDeckPreferencesSuite` names others.
 The first tab is already open behind the sheet, in the home folder and launched as a developer's. "No" and
 "A little" make `~/Products/First product` (or `First product 2`, the next free name; a plain folder, no
 git), open a guided tab there as its own project and select it. The first tab, and the home folder's row with
 it, goes without a trace in Recently Closed if nothing was done in it, and stays if something was
 (`SessionStore.guideFirstTab`). When the folder cannot be made, the guided tab opens in the home folder.
+The window then grows until the plan fits beside the terminal, as far as the screen allows
+(`StageArrangement.roomy`): at its first size, 1000 by 700, the stage would only ever be seen folded.
+
+*The whole of it, live.* `scripts/test-ui-guided-live.sh` takes the first run from "No" to a product in the real
+app with the real claude, on the UI-test Mac (`GuidedLiveUITests`). With `FD_GUIDED_LIVE_SCRIPTED=1` a local
+server answers for the model (`scripts/guidedprobe/scripted_model.py`): no cost, no sign-in, and no word on how a
+model follows the skill. Without it, it spends real turns and needs that Mac's claude to be signed in.
 
 *One folder, one product.* The home folder is never a project (`GuideProject.locate`): a brief there would
 govern, and be overwritten by, every product. `fd-guide brief status` answers `"project": null` in a tab
@@ -745,7 +754,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `StageRules` | what an agent may put on the stage, refused with one sentence; the standard keys |
 | `VisibleText` | which characters draw nothing, spelled out on the card and the stage and refused in a key |
 | `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
-| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so |
+| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so. What it says of a bug report that waits in Flight Deck is left out of the first three ("Bug reports"): sending one is the person's alone, and a redirect would tell the agent to do it |
 | `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
 | `AutoApproval`, `ProjectBounds` | what may be approved with nobody asked: files inside the project and public pages, never a command; see "The approval policy" |
 | `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out. It checks the environment first (a developer's tab costs no disk read), then the off marker, then the brief |
@@ -753,7 +762,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `FDGuideArguments` | the `fd-guide` command line |
 
 **`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
-GuideKit. Each command prints one JSON object, with four exceptions: the stage's three print nothing but a refusal, `brief show` prints the file, `brief
+GuideKit. Each command prints one JSON object, with five exceptions: `plan` and the stage's three print nothing but a refusal, `brief show` prints the file, `brief
 request-confirm` prints the sentence `flightdeck guide confirm-brief` answers with, and a hook prints its
 decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
 `hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
@@ -763,7 +772,8 @@ decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no projec
 | `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
 | `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
 | `brief request-confirm` | raises the confirm card (below) |
-| `keys JSON\|--clear` · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
+| `plan NAME [--ready]` | a turn's one command (`PlanInput`): the plan, `---` and the keys on stdin, checked whole, then written and sent. 0 also without a stage, 2 refused and nothing changed, 74 could not be written; with `--ready` it goes on as `brief request-confirm` |
+| `keys [JSON\|--clear]` (or keys on stdin) · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
 | `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
@@ -815,6 +825,11 @@ While a card is up the queue looks at the waiting briefs once a second. One conf
 as confirmed; one that was deleted, or can no longer be shown, withdraws it, and the command or the tab hears
 why. A card also comes down when every tab that may have asked is closed, when the project is no longer guided,
 or when the app quits.
+
+*One sheet at a time.* Every sheet of the main window takes its turn through `RootSheets`
+(`.sheet(.brief, in: sheets, …)` in `RootView`): the one that is up stays until it is answered, and the others
+follow in the order they were asked for. Left to itself SwiftUI shows the one whose modifier is innermost and
+pushes out the one that is up, so a bug report took the place of a brief being read.
 
 The card is a sheet over Flight Deck's window, so a person in another app is told with a notification for the
 tab that asked ("Your direction is ready to confirm."), as for a ready plan: once for each card, none while
@@ -902,7 +917,7 @@ resumed from search opens as a person's tab.
 
 **The guide pack** (`Resources/GuidePlugin/`) is shaped like a claude plugin named `fd`:
 `skills/new-project` (the conversation from "What would you like to make?" to an approved brief, which it writes
-as a draft after each answer, with keys for the stage), `skills/guide-start` (amendments, and a folder for each
+as a draft after each answer, with keys for the stage, in one `fd-guide plan` a turn), `skills/guide-start` (amendments, and a folder for each
 later product) and `skills/guide-explain` (read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
 `guided-worker.md` (a swarm worker's: decide, log, `BLOCKED:`, interview nobody),
 `hooks/hooks.json`, `hooks.manifest.json` and `bin/fd-guide-hook`. Every skill's first step is
@@ -4874,6 +4889,147 @@ providers:
 folder. See HANDOFF §5.5. `CodexBundledSkill(name:)` copies a skill folder and keeps a
 `.flightdeck-managed` digest sidecar.
 
+
+## Bug reports (`Sources/FlightDeck/BugReport/`, `services/bug-report/`)
+
+A person sends a report about Flight Deck itself from a sheet that lists every file in it: enough
+local state to diagnose a fault, with secrets and private data taken out. Two ways lead there: Help →
+Report a Problem…, and an agent's draft (the `bug-report` skill, `flightdeck bug-report open`). The
+wire to the server is `services/bug-report/README.md`.
+
+**The rule: it always asks before it submits a report.** One press of Send (or of Try again after a
+failure) is one submission, of exactly what the sheet shows at that moment. No consent is remembered,
+no key sends, and nothing is sent on closing, after a time, on quitting, on a relaunch or by a
+queued retry. Neither the CLI, the control socket nor a phone can submit, confirm or press Send:
+the only ops are `bugReport.open` and `bugReport.status`, both refused to a phone. A change that
+adds another way to submit breaks the rule. `BugReportConsentTests` holds it, with a list of every
+file that may name the sender.
+
+- `BugReportSheetModel` is the sheet's logic and the one type that calls `BugReportSending`. Before
+  it does, it checks that the bundle was made from what the boxes say now, and that the folder still
+  holds the files listed. If not, it makes the bundle again and waits for another press. A file the
+  person deleted in the Finder stays out (a line in `report.json` says so), and one they edited goes
+  as they left it. While sending, the text cannot be edited and Cancel stops the upload; closing the
+  sheet stops it too. For a second after anything on the sheet changes, Send and Try again do nothing,
+  so a double press cannot send what nobody has read; nor is Escape a "no" in the second after Cancel.
+  That second starts again when the sheet comes up, since a report may be gathered while another sheet is
+  in front of it.
+- The title and description go beside the zip, and on by email, so `BugReportBundle` carries them as
+  the collector redacted them and `BugReportSender` sends those, never the draft's. When they differ
+  from what was typed, the sheet shows the text that goes, with each replacement marked.
+- Every bundle has its own report id, kept only for retries of that bundle: the server refuses (409)
+  an id it holds with other files, and an answer that was lost may have been a 201.
+- A 5xx, and any answer without the contract's JSON about this very report, leaves open whether it arrived
+  (`BugReportError.uncertain`): when the Worker cannot run, the website answers in its place and says 200 to
+  everything. The bundle and its id are kept, so Try again sends the same report, which the server knows again.
+- `BugReportDesk` (`SessionStore.bugReports`) holds the drafts and the limits on asking, which are
+  the app's because a skill is only advice: one waiting draft per area whoever wrote it, three
+  waiting in all (`too_many_waiting`), one a day from a tab for an area it has reported
+  (`already_reported`), and after a "no", which answers all that tab has waiting, none from it again
+  (`declined`). A caller with no tab counts as one asker whose "no" lasts a day. `bug-reports.json`,
+  0600 beside `sessions.json`, carries this over a relaunch, since a tab's agent outlives the app; an
+  answered report keeps no text, and a state this build does not know reads as a "no".
+- An agent's text is cleaned on the way in (`BugReportWords.visible`): what a reader cannot see does
+  not go. The notice and the sheet say whose it is, attributed as carefully as a lock request
+  (`FleetService.lockCaller`).
+- `BugReportNoticeSlot` is the quiet notice above the sidebar's New Session button. It takes no
+  focus and opens no window; its "Review…" opens the sheet. A click in the first second after it
+  changes counts for nothing. The `FlightDeckAgentBugReports` setting (Settings → Devices, and the
+  notice's menu) only stops agents from writing drafts (`reports_off`).
+- In a guided project the orientation says a report is not a question for the person, because Flight Deck
+  asks it; every agent has the `bug-report` skill beside the guide's; and neither the stop hooks nor
+  `GuideGate` send back a turn that says a report waits. `live-state.json` says of each project whether it
+  is guided and how its brief stands (`absent`, `draft`, `confirmed`, `stale`), and nothing the brief says.
+- A sent report's reference reaches the agent only through `bug-report status`, which tells a tab
+  about its own drafts. Nothing is typed into a tab.
+
+`BugReportCollector` prepares files and makes no network call. One is made for each sheet. Its first
+`collect` gathers and redacts everything slow and keeps it in memory; each later one (a change of
+words, the conversation toggle) writes `report.json`, the files and the zip again. The log is read for
+at most 15 s; if that was not enough, `report.json` says which hours are incomplete.
+
+| File | What |
+|---|---|
+| `BugReportLiveState.swift` | `BugReportSnapshot.take`, the one step on the main actor: what only memory knows. `completed` adds the facts that cost a system call per tab, off it. |
+| `BugReportSources.swift` | What is read from disk, one function per file in the bundle. No folder is walked for whatever it holds, and no database is opened. |
+| `BugReportShape.swift` | The allow-list: the fields of each file in the bundle and what kind of thing each holds (a number, an id, a fixed word, a path, the app's text). A field the app starts writing later stays out until it is listed here. |
+| `BugReportIdentity.swift` | Every name this Mac has: projects, machines (destroyed ones too, from the cost ledger), accounts, pools, worktrees, people. Each gets a label. |
+| `BugReportVocabulary.swift` | The sentences Flight Deck can write itself, and the filter that lets nothing else through but numbers, ids, labels and the few words errors are made of. |
+| `BugReportLog.swift` | The unified log through `log show`, in slices read side by side, because `OSLogStore` gives an app only its present process. `BugReportProcess.swift` runs it, and `ditto`, under a time limit. |
+| `BugReportRedactor.swift` | The one gate. `redacted` cuts every file to its shape as the last step before it is written, and drops a file it does not know. |
+| `BugReportNames.swift` | Those names as they are looked for: in any case, in parts (an organization without its `Inc.`, both halves of an address), and inside longer words. |
+| `BugReportRules.swift` | The patterns for secrets and places, for prose and for what comes before the vocabulary. They start from `SecretRedaction`. |
+| `BugReportFolder.swift` | `Bug Reports/<id>/{files,bundle.zip}`, mode 0700, deleted on discard, after a successful send and after 7 days (checked at launch and every 6 hours). |
+| `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect, and all of it within 3 minutes of the press. It checks the zip's sha256 before it uploads. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
+
+The bundle holds `report.json` (version, draft, files, what was trimmed or left out),
+`live-state.json`, `swarms.json`, `task-leases.json`, `saved-tabs.json`, `lost-messages.jsonl`,
+`hosts.json`, `crashes.json` and `app-log.jsonl`; with a planning request, `intake.json`,
+`intake-rounds.json`, `intake-runs.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
+request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
+source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure.
+
+**A report fits before it is shown.** A request should have 750 KB and may have 2 MB (`BugReportSize`): the
+server's free plan gives each one 10 ms, and lets only rare ones take longer. `Contents.fit` cuts the logs to
+that target by compressed size and from the oldest end: the conversation, then the app's log, then the crash
+reports, then the other logs. Each keeps its newest part, its line in the sheet says "Newest part only.", and
+`report.json` says how much went. The archive itself is then measured, and cut again if the estimate was short.
+The plan and the planning request's other files are never cut for this, and may take the report up to 2 MB.
+When even that is too little, the bundle is made all the same but marked `oversized`: the sheet names the file
+to move to the Trash, "Try again" lists what is left, and no press sends it as it is.
+
+**A report is a closed world (ruling R32).** Patterns find the secrets someone thought of, and each
+review found more. So the question is what may go in, not what must come out:
+
+- *What the app or a tool wrote* (log lines, errors, reasons) keeps Flight Deck's own **sentences**:
+  every string literal of the sources is one, cut at the values filled into it, and is looked for in
+  the line letter by letter. The values are judged each on its own. A number, a time, an id, a label, a
+  system path, the value of a field (`activity=idle`), a name from the sources (`boxEmpty`) and the few
+  hundred words that errors and tools are named with stay; the rest is `<word>`. Single words were the
+  list at first, 15,000 of them, and a client's sentence of ordinary words passed. An id the app did
+  not give is `id-3f9a2c`, the same for every mention in one report. The list is built into the app by
+  a build phase (`scripts/bug-report-vocabulary.py`); `BugReportVocabularyTests` fails when it is not
+  the one the sources make. A build without it masks every word.
+- *A title the app quotes* in a warning is its length (`BugReportShape.quoting`), and a reason names the
+  task it waits on by id only (`BugReportSnapshot.reason`). A new sentence built around a title, a note
+  or a request needs the same. An assignee stays when it is one of the app's names for agents.
+- *What an agent or its program printed* (its output, its error output, the detail of a diagnosis) is
+  the project's. `BugReportShape.error` keeps the errors that are known beforehand, the exit code and
+  the length.
+- *What people and models wrote* is left out, and its length is there instead. The exceptions are the
+  plan and the round notes of the request the report is about, the conversation when the person
+  turned it on, and the report's own title and description. Only the pattern rules stand over those,
+  so the sheet names the ones a report holds and says that names in them may remain.
+- *A name on this Mac* is its label everywhere (`project-2`, `account-1`, `pool-1`, `host-1`,
+  `worktree-1`), however ordinary a word it is: a project called `minutes` makes "30 minutes" read
+  "30 project-4". Only the product's and the agents' names are exempt. Fields with fixed words skip
+  names, so a person called Max does not change `"effort":"max"`.
+- *A path* is its project, its depth and its ending: `project-2/…/….ts`.
+
+A terminal's codes go before any rule looks: `[32mghp_…`, with only the escape character removed, hid
+the key behind it. Every pattern is bounded, a line of prose over 20,000 characters is only counted,
+and the deadline below is asked for between two rules, so no one line can hold a report up.
+
+Files in a planning folder are read only if the open file really is in that folder, under one name:
+agents write there, and a link could lead to a key. Redaction has 10 seconds for all files together;
+what is not done by then is dropped, oldest log lines first, and `report.json` says so.
+
+To decide what a report must hold, ask which fact settled a past bug:
+
+| Bug | Deciding fact | Where the report has it |
+|---|---|---|
+| A live agent shown as absent (`2898117a0`) | a status file naming a pid that started later | `live-state.json`: `statusFiles[].startedAt` beside `pidStartedAt` |
+| A phone message never typed (`d896ab134`) | no client attached to the tab's daemon | `live-state.json`: `tabs[].terminalAttached`, `queued` |
+| A task held 6.5 hours by a stopped agent (`444898e75`) | a standing API error with automatic retry off | `live-state.json`: `tabs[].apiError`, `settings.retryAPIErrors`; `task-leases.json`: `failing` |
+| A swarm frozen by a hung `br` (`512a9b5f5`) | a child process minutes old | `live-state.json`: `commandsRunning` |
+| A guided agent that keeps asking, or never asks | whether its gates are on, which needs a confirmed brief | `live-state.json`: `projects[].guided`, `brief` |
+| A tab stuck on "working" after its agent stopped | the agent's last record, and when | `live-state.json`: `tabs[].lastRecords` (kind and time of the last 20, for every agent) |
+| A swarm that never recovers from a lost prompt (`adf450aaa`) | an agent that never began its turn | `swarms.json`: `turnSeen`, `launchRetry`; `swarm-log.jsonl` |
+
+`BugReportCollectorTests` plants a canary of every private kind in every source and greps the
+unzipped bundle. `BugReportClosedWorldTests` puts a random word in every string, log line and file
+name, and none may come out. **Add a source, and add it to both, and its fields to
+`BugReportShape.files`.**
 
 ## Not yet built (design, not code)
 

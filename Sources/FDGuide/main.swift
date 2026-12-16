@@ -4,7 +4,8 @@ import GuideKit
 // Thin shell over GuideKit: parse, do one thing, print one JSON object, exit with the contract's
 // code (2 usage, 3 no project or brief, 1 anything else). `brief show` prints the file. `brief
 // request-confirm` and the stage's `keys`, `show` and `building` print only the sentence `flightdeck`
-// answers with, under codes of their own (`FlightDeckCLI.exitCode`). All rules live in the package.
+// answers with, under codes of their own (`FlightDeckCLI.exitCode`). `plan` prints nothing: a person who has
+// never seen a terminal watches it run. All rules live in the package.
 
 func emit(_ object: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
@@ -42,13 +43,14 @@ func requireProject() -> GuideProject {
     return project
 }
 
-/// Runs the app's CLI with `arguments` and returns its answer.
-func relay(_ arguments: [String]) -> Int32 {
+/// Runs the app's CLI with `arguments` and returns its answer. `quietly` without a word of its own.
+func relay(_ arguments: [String], quietly: Bool = false) -> Int32 {
     guard let cli = FlightDeckCLI.locate(environment: environment, guideExecutable: Bundle.main.executableURL) else {
         fail("fd-guide: cannot find flightdeck; run this from a Flight Deck tab", code: FlightDeckCLI.unreachable)
     }
     let process = Process()
     (process.executableURL, process.arguments) = (cli, arguments)
+    if quietly { (process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice) }
     do {
         try process.run()
     } catch {
@@ -57,6 +59,23 @@ func relay(_ arguments: [String]) -> Int32 {
     process.waitUntilExit()
     return FlightDeckCLI.exitCode(reason: process.terminationReason, status: process.terminationStatus)
 }
+
+func requestConfirm(_ project: GuideProject) -> Never {
+    exit(relay(["guide", "confirm-brief", "--project", project.root.path, "--wait"]))
+}
+
+func changeStage(_ change: StageChange) -> Never {
+    // Refused here already if it is refused at all; the app only checks again. 1 and 3 mean nothing of the stage's.
+    let code = relay(["guide", "stage", StageRules.text(change)])
+    exit(code == 0 || code == 2 ? code : FlightDeckCLI.unreachable)
+}
+
+func refuse(_ error: Error) -> Never {
+    fail("fd-guide: \((error as? StageRefusal)?.message ?? error.localizedDescription)", code: 2)
+}
+
+/// What the command was given on stdin.
+func input() -> String { String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
 
 switch invocation.command {
 case .help:
@@ -86,12 +105,23 @@ case .briefConfirm(let via):
     }
 
 case .briefRequestConfirm:
-    exit(relay(["guide", "confirm-brief", "--project", requireProject().root.path, "--wait"]))
+    requestConfirm(requireProject())
 
-case .stage(let change):
-    // Refused here already if it is refused at all; the app only checks again. 1 and 3 mean nothing of the stage's.
-    let code = relay(["guide", "stage", StageRules.text(change)])
-    exit(code == 0 || code == 2 ? code : FlightDeckCLI.unreachable)
+case .stage(let change): changeStage(change)
+
+case .keysFromInput:
+    do { changeStage(.keys(try PlanInput.keys(in: input()))) } catch { refuse(error) }
+
+case .plan(let name, let ready):
+    let project = requireProject(), plan: PlanInput
+    do { plan = try PlanInput(name: name, text: input()) } catch { refuse(error) }
+    do { try Brief.write(plan.markdown, in: project) } catch {
+        // Not 1, which would say that the person wants a change.
+        fail("fd-guide: cannot write the plan: \(error.localizedDescription)", code: EX_IOERR)
+    }
+    // Nothing is said of a tab without a stage: the plan is written, and the reply makes sense by itself.
+    if !plan.keys.isEmpty { _ = relay(["guide", "stage", StageRules.text(.keys(plan.keys))], quietly: true) }
+    if ready { requestConfirm(project) }
 
 case .decide(let what, let why, let instead, let undo):
     do {

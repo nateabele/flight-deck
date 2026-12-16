@@ -147,6 +147,34 @@ final class GuideGateTests: XCTestCase {
         XCTAssertEqual(seams.followUps, [Self.offer])
     }
 
+    /// The sentence the skill gives agents, and one more that is true of a report alone.
+    func testATurnThatSaysABugReportWaitsIsNotRedirected() async throws {
+        let plugin = try XCTUnwrap(ClaudePluginLocation.directory(bundle: Bundle(for: Self.self)))
+        let skill = try String(contentsOf: plugin.appendingPathComponent("skills/bug-report/SKILL.md"), encoding: .utf8)
+        let line = try XCTUnwrap(skill.components(separatedBy: "\n").first { $0.hasPrefix("> ") }).dropFirst(2)
+        XCTAssertTrue(line.contains("asking in the sidebar"), String(line))
+        for ending in [String(line), "The tab is back. \(line)", "\(line) That's your call."] {
+            seams.reply = ending
+            await observeAndSettle(edge(.busy, .idle))
+            XCTAssertEqual(seams.followUps, [], ending)
+        }
+    }
+
+    /// On grok, agy and OpenCode the policy answers shell dialogs it refuses. Opening a draft is not one:
+    /// the dialog stays the person's, and the agent is not told it did something wrong.
+    func testOpeningADraftReportIsNotRefused() {
+        let command = """
+        flightdeck bug-report open --kind bug --area tabs \\
+          --title "A closed tab came back after a relaunch" --description-file - <<'EOF'
+        The user closed the tab "api" and quit Flight Deck. After the relaunch the tab was open again.
+        Expected: it stays closed.
+        EOF
+        """
+        for agent in GuideGate.policyAnswered {
+            XCTAssertNil(GuideGate.decide([Self.shell(agent, command)], in: Self.place), "\(agent)")
+        }
+    }
+
     func testTheTurnAfterAFollowUpIsNeverGated() async {
         seams.reply = "Built it. Want me to deploy?"
         await observeAndSettle(edge(.busy, .idle))

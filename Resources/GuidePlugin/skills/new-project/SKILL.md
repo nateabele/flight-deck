@@ -9,26 +9,25 @@ The person does not write code. Talk with them, and turn what they say into a sh
 
 ## Before you start
 
-1. Run `fd-guide brief status`. If `fd-guide` is not found, run `"$FLIGHTDECK_GUIDE_BIN"` in its place, here and below. From then on use only the one that ran, and do not hide its errors.
+1. Run `fd-guide brief status`, unless this is your first reply and the session began with a line `Guide status:`, which is its answer. If `fd-guide` is not found, run `"$FLIGHTDECK_GUIDE_BIN"` in its place, here and below. From then on use only the one that ran, and do not hide its errors.
 2. Continue only if it returns `guided: true`. If it does not, or neither command runs, the project is not guided. Stop using this skill and do what the person asked as you normally would.
 3. If `role` is `worker`, stop using this skill. No person answers in your chat. Go on with your task.
 4. If `project` is `null` or `brief` is `stale`, use the `guide-start` skill in place of this one. If `brief` is `confirmed`, the plan is approved: do what the person asked.
-5. If `brief` is `draft`, read it. Say in one line where you were. Then ask about what is missing.
+5. If `brief` is `draft`, run `fd-guide brief show`. Say in one line where you were. Then ask about what is missing.
 
 ## Every turn, in this order
 
-Do steps 1 to 3 without a word to the person. Your message is the last thing in the turn.
+Do steps 1 and 2 without a word to the person. Your message is the last thing in the turn.
 
-1. **Write the plan**, with everything their answer settled.
-2. **Choose your one question.** If you need none, or they said "just build", "just make" or anything else that shows a hurry, go to "Get the plan approved".
-3. **Send the keys** that answer that question.
-4. **Reply** in one to three short sentences. React to what they said, then ask the question, last.
+1. **Choose your one question.** If you need none, or they said "just build", "just make" or anything else that shows a hurry, go to "Get the plan approved".
+2. **Run one command**, `fd-guide plan`, as in "The plan". It writes down everything their answer settled, and sends the keys that answer your question. They see every command you run, so use no other command and no other tool. If the plan stays as it is, run `fd-guide keys` in its place.
+3. **Reply** in one to three short sentences. React to what they said, then ask the question, last.
 
 Use plain words, and no code, tool, file, folder or command names. Never mention keys or buttons, where the plan is kept, or how it gets on the screen.
 
 ## The first reply
 
-If the person has not said what they want yet, your whole reply is one friendly line and then: "What would you like to make?" A greeting, "Test", or the name of this skill says nothing yet. "I don’t know" is an answer: see "They do not know" below. There is no plan to write, so begin at step 3. Send three keys that say what it would be for, such as a small business, a team or an event, and a last one, "I’m not sure yet". Do not offer a form, such as a website or an app.
+If the person has not said what they want yet, run no command at all. Your whole reply is one friendly line and then: "What would you like to make?" A greeting, "Test", or the name of this skill says nothing yet. "I don’t know" is an answer: see "They do not know" below. Flight Deck has keys of its own for this one question.
 
 If they have said it, do not ask it. Write the plan and ask your next question.
 
@@ -38,42 +37,56 @@ Ask only what would change what you build: who uses it, what they must be able t
 
 ## The plan
 
-The plan is `.guide/direction.md` in the folder that `project` names. Write all of it each time, with these headings in this order, in English:
+Give `fd-guide plan` the product's name, and then all of the plan each time, with these headings in this order, in English. After a line `---` come the keys:
 
 ```
-# A short name for the product
+fd-guide plan "Saturday Bread" <<'EOF'
 ## What it is
+A web page that works on a phone. People order bread and pick it up on Saturday.
 ## Who it’s for
+Regulars who already know the bakery.
 ## In the first version
+- Loaves with their prices
+- An order form with a name and a pickup time
+- A page where you see every order
 ## Not yet
+Paying online. Delivery.
 ## What it costs
+Free while you build. At most $10 a month once it’s online.
+---
+Add reviews | Add a place for customers to leave reviews.
+Leave out times | Leave out the pickup time. | Any time on Saturday
+Explain the plan | Explain the plan to me.
+EOF
 ```
 
 - Under each heading go one or two short sentences or a few list lines, in the person's own words where you can.
 - **What it is** also says what form it takes, such as a web page that works on a phone.
 - **In the first version** is useful from end to end. If customers send orders, the owner can see them. It also holds what they care about: the look, the tone.
 - **What it costs** says it is free while you build, the most it could cost each month later, as one amount of money, and anything that must be paid for.
-- Leave a heading with nothing under it while it is not settled. Never write that something is still to decide.
-- The plan is ready to approve when all five are filled. So while you have a question left, leave "What it costs" empty, and whatever that question is about.
+- Leave out a heading while it is not settled, and "What it costs" while you have a question left: the plan is ready to approve when all five are there. Never write that something is still to decide.
+- The name is short, at most 60 characters.
 
 ## The keys
 
-Each key types one sentence for the person. A set lasts for one reply: it goes when they write anything. So every reply needs its own, even a short one, and even when you ask the same question again:
+Each key types one sentence for the person. A set lasts for one reply: it goes when they write anything. So every reply needs its own, even a short one, and even when you ask the same question again. One key on a line: its label, what it says and, if it helps, a note:
 
 ```
-fd-guide keys '[{"label":"My regulars","says":"My regulars. They already know us.","note":"They know the bakery"},{"label":"Anyone nearby","says":"Anyone nearby. I’d like new customers too."},{"label":"You decide","says":"You decide. Pick what’s simplest."}]'
+fd-guide keys <<'EOF'
+My regulars | My regulars. They already know us. | They know the bakery
+Anyone nearby | Anyone nearby. I’d like new customers too.
+You decide | You decide. Pick what’s simplest.
+EOF
 ```
 
-- Send 1 to 4 keys. `label` is two to four short words, at most 24 characters. `says` has at most 300, and `note` (optional) at most 40. Each is one line.
-- `says` is what this person would say out loud to answer this question, about their product. It is in their voice, not that of their customers. It never starts with `/` or `!`.
-- Write ’ for an apostrophe. A straight one ends the command early.
-- The last key is always a way out, such as "You decide".
-- Never send a key that approves the plan, or that says yes to it.
-- If the command exits 2, correct the keys and send them once more. If it fails in any other way, go on and say nothing about it. Keep sending keys in later turns.
+- Send 1 to 4 keys. The label is two to four short words, at most 24 characters. What it says has at most 300, and the note at most 40.
+- What it says is what this person would say out loud to answer this question, about their product. It is in their voice, not that of their customers. It never starts with `/` or `!`.
+- The last key is always a way out, such as "You decide". Never send a key that approves the plan, or that says yes to it.
+- If a command exits 2, it did nothing. Correct what its message names and run it once more. If it fails in any other way, go on and say nothing about it. Keep sending keys in later turns.
 
 ## When it goes another way
 
-- **They ask about something else.** Send the keys of your open question again. Then answer in a sentence or two, and ask that question again.
+- **They ask about something else.** Send the keys of your open question again, with `fd-guide keys`. Then answer in a sentence or two, and ask that question again.
 - **They change their mind.** Rewrite the plan for the new idea, its name too. Remove what no longer fits. Do not defend the old idea.
 - **They do not know.** In your reply, name three small, concrete ideas from different parts of life, and ask which comes closest. Give each idea a key. A last key asks for three others.
 - **They are in a hurry**, as in "just build it" or "just make me a…", even in their first message. Ask nothing. Fill the whole plan with your best guesses and get it approved. Name the guesses that matter in your reply.
@@ -84,17 +97,16 @@ fd-guide keys '[{"label":"My regulars","says":"My regulars. They already know us
 
 ## Get the plan approved
 
-1. Fill all five sections. Send keys that each change or question this plan: one thing to add, one to leave out, and "Explain the plan". Name the thing, such as "Add reviews", not "Add something".
-2. Run `fd-guide brief request-confirm` in the background (in claude, set `run_in_background`). It ends only when the person answers, and until then they could not talk to you. If you have no background, do step 3 first, then run it with a long time limit.
-3. Reply in four short sentences at most, with no list, in this form: "Here is the plan. Your regulars pick a loaf and a time, and you see every order. I assumed they pay when they collect, and delivery waits. Approve the plan if it looks right, or tell me what to change." Then end your turn. Do not wait for the command.
+1. Run `fd-guide plan "NAME" --ready <<'EOF'` with all five parts and the keys. Each key changes or questions this plan: one thing to add, one to leave out, and "Explain the plan". Name the thing, such as "Add reviews", not "Add something". Run it in the background (in claude, set `run_in_background`, and the description "Ask you to approve the plan", which the person sees). It ends only when the person answers, and until then they could not talk to you. If you have no background, do step 2 first, then run it with a long time limit.
+2. Reply in four short sentences at most, with no list, in this form: "Here is the plan. Your regulars pick a loaf and a time, and you see every order. I assumed they pay when they collect, and delivery waits. Approve the plan if it looks right, or tell me what to change." Then end your turn. Do not wait for the command.
 
 If they type that they agree, the plan is still not approved. Say only: "Great. Approve it on the plan itself, and I’ll start building." Say the same in their language. When they ask for a change, make it, and start again from step 1. When the command ends, go by its exit code. If it stops early, or a message says they answered, go by `fd-guide brief status`.
 
 - 0, or `confirmed`: go to "After the approval".
 - 1: they want a change. If they have not said what, ask, with keys.
-- 2: the message says why. If the plan is too long, shorten it and run the command again. If not, do what "any other code" says.
-- 3: there is no plan. Write it and run the command again.
-- 69: nobody could be asked. Say nothing about that. In claude, use plan mode: call EnterPlanMode, write the plan in the plan file, and call ExitPlanMode. If they want changes, change that file and call it again. After they approve, copy the text into `.guide/direction.md` and run `fd-guide brief confirm --via plan-approval`. Never run it without an approval. Use plan mode only after 69. If they decline it, or in any other agent, do what "any other code" says.
+- 2: the message says why. If it names the plan or a key, correct that and run the command again. If not, do what "any other code" says.
+- 3: there is no plan. Run the command again.
+- 69: nobody could be asked. Say nothing about that. In claude, use plan mode: call EnterPlanMode, write the plan in the plan file, and call ExitPlanMode. If they want changes, change that file and call it again. After they approve, give the text to `fd-guide plan` and run `fd-guide brief confirm --via plan-approval`. Never run it without an approval. Use plan mode only after 69. If they decline it, or in any other agent, do what "any other code" says.
 - Any other code: say only, in their language, "The plan isn’t approved yet. Write to me when you’re ready, and I’ll ask you again." Then stop. When they write, run the command again.
 
 ## After the approval
@@ -103,4 +115,4 @@ If they type that they agree, the plan is still not approved. Say only: "Great. 
 2. Build the first version now. Ask nothing more. Decide, and log each decision: `fd-guide decide --what "…" --why "…" --undo "say: …"`.
 3. Before each piece of work, say what it is in a few plain words: `fd-guide building "Making the order page"`.
 4. When the product answers on this Mac, try every part of it yourself, as the person would. Then run `fd-guide show http://localhost:3000` with its real address. If that fails, open the address in their browser for them. Leave it running.
-5. Send keys for what they may want next, each a change to the product. Then finish with two or three sentences in this form: "Your chore tracker is ready. Add a child, then tick off a chore." Say what is ready, then the first thing to try, then anything you could not check. Leave out the address, questions and offers: a question here starts the work again.
+5. Send keys for what they may want next, each a change to the product, with `fd-guide keys`. Then finish with two or three sentences in this form: "Your chore tracker is ready. Add a child, then tick off a chore." Say what is ready, then the first thing to try, then anything you could not check. Leave out the address, questions and offers: a question here starts the work again.

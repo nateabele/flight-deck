@@ -78,6 +78,7 @@ final class GuideOpeningTests: XCTestCase {
         let words = try ClaudeFlagQuoting.tokenize(typed).map(\.text)
         XCTAssertEqual(Array(words.suffix(2)), ["--", GuideLaunch.openingCommand], "a list flag takes every word up to the next flag: \(typed)")
         XCTAssertTrue(words.contains("/one dir"))
+        XCTAssertTrue(typed.hasPrefix("clear; claude "), "the command itself is nothing for this person to read")
         XCTAssertTrue(typed.hasSuffix("\n") && !typed.dropLast().contains("\n"), "one command, and it is run")
     }
 
@@ -106,6 +107,64 @@ final class GuideOpeningTests: XCTestCase {
         FirstRun.answer(.guidedExplain, in: preferences, for: store)
         XCTAssertEqual(provider.configs.count, 2)
         XCTAssertEqual(openings(typed), 1)
+    }
+
+    // MARK: What its tab is called
+
+    private func title(_ store: SessionStore, _ id: UUID) -> String? { store.session(for: id)?.title }
+
+    func testTheTabIsCalledNewProjectAndThenThePlansName() throws {
+        let store = makeStore(), tab = store.newSession(in: shop).id
+        XCTAssertEqual(title(store, tab), "New project")
+        XCTAssertTrue(typed.contains("--name 'New project'"), typed)
+        store.planIsNamed("Saturday Bread", in: tab)
+        XCTAssertEqual(title(store, tab), "Saturday Bread")
+        // claude writes the name it was started with into its transcript again and again, with a word after
+        // it when another claude has that name.
+        for old in ["New project", "New project-valiant-quilt"] {
+            store.applyExternalTitle(tab, old)
+            XCTAssertEqual(title(store, tab), "Saturday Bread", old)
+        }
+        store.planIsNamed("Sunday Bread", in: tab)
+        XCTAssertEqual(title(store, tab), "Sunday Bread")
+    }
+
+    func testANameThePersonGaveStays() throws {
+        let store = makeStore()
+        for rename in [{ store.applyExternalTitle($0, "Mum's shop") }, { _ = store.rename($0, to: "Mum's shop") }] as [(UUID) -> Void] {
+            let tab = store.newSession(in: shop).id
+            store.planIsNamed("Saturday Bread", in: tab)
+            rename(tab)
+            store.planIsNamed("Sunday Bread", in: tab)
+            XCTAssertEqual(title(store, tab), "Mum's shop")
+        }
+    }
+
+    /// The name is still Flight Deck's own after a restart, so it goes on following the plan.
+    func testARestoredTabStillFollowsThePlan() throws {
+        let tab = makeStore().newSession(in: shop).id
+        XCTAssertEqual(saved.stored?.sessions.first?.ownTitle, "New project")
+        let store = makeStore()
+        XCTAssertTrue(store.restore())
+        store.applyExternalTitle(tab, "New project")
+        store.planIsNamed("Saturday Bread", in: tab)
+        XCTAssertEqual(title(store, tab), "Saturday Bread")
+    }
+
+    func testNoOtherTabIsNamedOrRenamed() throws {
+        let store = makeStore()
+        try writeBrief()
+        let begun = store.newSession(in: shop).id
+        preferences.guideMode = .developer
+        let coder = store.newSession(in: temp.appendingPathComponent("home")).id
+        for tab in [begun, coder] {
+            let before = try XCTUnwrap(title(store, tab))
+            XCTAssertTrue(before.hasPrefix("session "), before)
+            store.planIsNamed("Saturday Bread", in: tab)
+            XCTAssertEqual(title(store, tab), before)
+            store.applyExternalTitle(tab, "New project")
+            XCTAssertEqual(title(store, tab), "New project", "a name like any other")
+        }
     }
 
     // MARK: Where it is not

@@ -34,6 +34,24 @@ final class StageLayoutTests: XCTestCase {
         XCTAssertEqual(StageArrangement.fit(width: 80 * 8 + 8 + 339, cell: cell, scale: 1), .folded(console: StageArrangement.foldedHeight(1)))
     }
 
+    /// The window the app first opens, on the smallest MacBook's screen and on a big one.
+    func testAFirstWindowGrowsUntilThePlanStandsBesideTheTerminal() {
+        let first = CGRect(x: 256, y: 141, width: 1000, height: 700), sidebar: CGFloat = 240
+        func fits(_ window: CGRect) -> Bool {
+            if case .beside = StageArrangement.fit(width: window.width - sidebar, cell: cell, scale: 1) { true } else { false }
+        }
+        XCTAssertFalse(fits(first))
+        for screen in [CGRect(x: 0, y: 60, width: 1440, height: 815), CGRect(x: -2560, y: 0, width: 2560, height: 1415)] {
+            let start = first.offsetBy(dx: screen.minX, dy: 0), grown = StageArrangement.roomy(start, in: screen)
+            XCTAssertTrue(fits(grown))
+            XCTAssertTrue(screen.contains(grown), "\(grown) on \(screen)")
+        }
+        let wide = CGRect(x: 0, y: 0, width: 1800, height: 1000)
+        XCTAssertEqual(StageArrangement.roomy(wide, in: CGRect(x: 0, y: 0, width: 2560, height: 1415)), wide, "a window they made big stays as it is")
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 700)
+        XCTAssertEqual(StageArrangement.roomy(CGRect(x: 10, y: 10, width: 900, height: 600), in: small), small)
+    }
+
     /// A reflow of the whole grid each time, and the person reading it.
     func testOpeningTheFoldedPlanDoesNotResizeTheTerminal() {
         XCTAssertEqual(terminal(760), terminal(760, isOpen: true))

@@ -389,6 +389,8 @@ final class CLIRunner {
         case .accountPick(let token):
             guard let id = sessionID(token) else { return }
             request(.accountPick(session: id))
+        case .bugReport(let command):
+            bugReport(command)
         case .raw:
             raw()
         case .delegate(let command):
@@ -866,6 +868,45 @@ final class CLIRunner {
         }
     }
 
+    /// `bug-report open` prints the id alone, so `$(…)` captures it, and says the rest on stderr.
+    private func bugReport(_ command: BugReportCommand) {
+        let wire: FleetRequest
+        switch command {
+        case .status(let id): wire = .bugReportStatus(id: id)
+        case .open(let kind, let area, let title, let description, let intake, let session):
+            var tab: UUID?, intakeRow: UUID?
+            // A full id is taken as it is: what has gone missing from the fleet is worth a report.
+            if let session {
+                guard let id = UUID(uuidString: session) ?? sessionID(session) else { return }
+                tab = id
+            }
+            if let intake {
+                guard let id = UUID(uuidString: intake) ?? intakeID(intake) else { return }
+                intakeRow = id
+            }
+            wire = .bugReportOpen(WireBugReportDraft(kind: kind, area: area, title: title, description: description,
+                                                     session: tab, intake: intakeRow?.uuidString))
+        }
+        let cid = transport.send(wire)
+        replies[cid] = { frame in
+            switch frame {
+            // The sentence is for a person; the skill and `help` say what to do by the code.
+            case .err(_, let code, let message): return self.fail(code, message.map { "\($0) (\(code))" })
+            case .bugReport(_, let report):
+                if self.askedForJSON {
+                    self.out(CLIOutput.json(report))
+                } else if case .status = command {
+                    self.out(BugReportOutput.state(report))
+                } else {
+                    self.out(report.id.uuidString)
+                    self.err("flightdeck: \(BugReportOutput.note)")
+                }
+                self.finish(0)
+            default: self.fail("unexpected_reply", "Flight Deck answered with something other than a report.")
+            }
+        }
+    }
+
     private func request(_ request: FleetRequest) {
         let cid = transport.send(request)
         replies[cid] = { frame in
@@ -884,6 +925,7 @@ final class CLIRunner {
             case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
             case .lock(_, let reply): self.out(CLIOutput.json(reply))
+            case .bugReport(_, let report): self.out(CLIOutput.json(report))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
             // `confirmBrief` reads its own reply, for the exit status; here only to be complete.

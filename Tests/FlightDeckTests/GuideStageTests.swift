@@ -20,7 +20,12 @@ final class GuideStageTests: XCTestCase {
         func status(of tab: UUID) -> SessionStatus? { status }
         func draft(of tab: UUID, fresh: Bool) -> String? { draft }
         func showsSetupScreen(_ tab: UUID) -> Bool { setup }
+        var trouble: GuideStage.Trouble?
+        func trouble(of tab: UUID) -> GuideStage.Trouble? { trouble }
         func hasQueuedPrompt(_ tab: UUID) -> Bool { queued }
+        var newFolder = false, names: [String] = []
+        func asksToTrustNewFolder(_ tab: UUID) -> Bool { newFolder }
+        func planIsNamed(_ name: String, in tab: UUID) { names.append(name) }
         func lastReply(of tab: UUID) async -> String? { reply }
         func dialogCall(of tab: UUID) -> String? { open?.callID }
         func dialog(of tab: UUID) -> OpenPrompt? { open }
@@ -116,7 +121,8 @@ final class GuideStageTests: XCTestCase {
         XCTAssertEqual(labels, Self.telling, "they were the last reply's")
     }
 
-    func testAReplyWithoutKeysGetsTheStandardOnes() async {
+    func testAReplyWithoutKeysGetsTheStandardOnes() async throws {
+        try write("# Bread\n")   // past the opening question, which has its own
         seams.reply = "Who will be ordering?"
         await turn()
         XCTAssertEqual(labels, Self.asking)
@@ -247,6 +253,88 @@ final class GuideStageTests: XCTestCase {
     }
 
     // MARK: Whose turn
+
+    // MARK: The first question, the folder, the name
+
+    /// Claude asks "What would you like to make?" with no command before it, so the stage has the keys.
+    func testTheOpeningQuestionHasKeysOfItsOwn() async throws {
+        seams.reply = "Good to meet you. What would you like to make?"
+        await turn()
+        XCTAssertEqual(stage.keys, StageRules.openingKeys)
+        await turn()
+        XCTAssertEqual(labels, Self.asking, "only the first time")
+    }
+
+    func testAnOpeningIsNotOneWhenThereIsAPlanOrNoQuestionOrKeysOfItsOwn() async throws {
+        seams.reply = "Welcome."
+        await turn()
+        XCTAssertEqual(labels, Self.telling)
+        stage = GuideStage(tab: UUID(), seams: seams, hold: .milliseconds(1), now: { [unowned self] in clock }, pause: {})
+        seams.reply = "What would you like to make?"
+        await turn(sending: [regulars])
+        XCTAssertEqual(stage.keys, [regulars])
+        stage = GuideStage(tab: UUID(), seams: seams, hold: .milliseconds(1), now: { [unowned self] in clock }, pause: {})
+        try write("# Bread\n\n## What it is\nA page.\n")
+        await turn()
+        XCTAssertEqual(labels, Self.asking)
+    }
+
+    private static let trust = OpenPrompt.question(callID: "trust", [PromptQuestion(
+        question: "Trust /Users/me/Products/First product?",
+        options: [PromptQuestion.Option(label: "No, exit"), PromptQuestion.Option(label: "Yes, I trust this folder")])])
+
+    /// "No, exit" came first, in the colour of the answer the agent expects, for a folder Flight Deck had
+    /// made a second before. The answer stays the person's.
+    func testAFolderFlightDeckHasJustMadeOffersYesFirst() async {
+        seams.open = Self.trust
+        seams.newFolder = true
+        await be(.waiting)
+        XCTAssertEqual(labels, ["Yes, I trust this folder", "No, exit"])
+        XCTAssertEqual(stage.keys.map(\.note), ["Flight Deck just made this empty folder for you.", nil])
+        XCTAssertEqual(seams.answers, [], "nobody has answered")
+        clock += 1
+        press(0)
+        XCTAssertEqual(seams.answers, [.option(index: 1, label: "Yes, I trust this folder")], "the row it has on the screen")
+    }
+
+    func testEveryOtherFolderKeepsClaudesOrder() async {
+        seams.open = Self.trust
+        await be(.waiting)
+        XCTAssertEqual(labels, ["No, exit", "Yes, I trust this folder"])
+        XCTAssertEqual(stage.keys.compactMap(\.note), [])
+    }
+
+    func testThePlansNameIsPassedOnWhenItChanges() throws {
+        try write("## What it is\nA page.\n")
+        XCTAssertEqual(seams.names, [])
+        try write(Self.whole)
+        try write(Self.whole + "\nMore.\n")
+        XCTAssertEqual(seams.names, ["Saturday Bread"])
+        try write(Self.whole.replacingOccurrences(of: "Saturday", with: "Sunday"))
+        XCTAssertEqual(seams.names, ["Saturday Bread", "Sunday Bread"])
+    }
+
+    /// Seen live: signed out, claude failed every turn in a second, and "What's next?" was offered after each.
+    func testATurnThatFailedOffersNothingThatFailsAgain() async {
+        await be(.busy)
+        await be(.idle)
+        XCTAssertFalse(stage.keys.isEmpty)
+        seams.trouble = .signedOut   // read from the transcript a moment after the turn ended
+        await be(.idle)
+        XCTAssertEqual(stage.trouble, .signedOut)
+        XCTAssertEqual(stage.keys, [])
+        stage.somethingWasSent()
+        XCTAssertNil(stage.trouble)
+        await be(.busy)
+        seams.trouble = .failed
+        await be(.idle)
+        XCTAssertEqual(stage.keys.map(\.label), ["Try again"])
+        seams.trouble = nil
+        await be(.busy)
+        await be(.idle)
+        XCTAssertNil(stage.trouble)
+        XCTAssertNotEqual(stage.keys.map(\.label), ["Try again"])
+    }
 
     func testTurns() async {
         await be(nil)

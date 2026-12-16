@@ -41,6 +41,34 @@ final class TurnJudgeTests: XCTestCase {
     func testAStepFarFromTheEndIsNotCaught() {
         XCTAssertNil(v("Go to Settings and click Sign out. " + String(repeating: "That path has a test now. ", count: 20)))
     }
+    /// A bug report about Flight Deck waits for the person's answer, and no agent may press Send. Sent
+    /// back to "run it yourself" or "decide", the agent would be told to do the one thing it must not.
+    func testSayingThatABugReportWaitsIsNeverRedirected() {
+        for text in [
+            "I drafted a report about this, and Flight Deck is asking in the sidebar whether to send it.",
+            "The tab is back. I drafted a bug report about it, and Flight Deck is asking in the sidebar whether to send it. That's your call.",
+            "Flight Deck is asking in the sidebar whether to send the report I drafted. Open the notice and press Send, or don't.",
+            "A report about this is waiting in Flight Deck's sidebar.\n\nPlease click Review in the notice when you have a minute.",
+            "Fixed the menu.\n\nI drafted a report, and Flight Deck is asking in the sidebar whether to send it, whenever you're ready.",
+        ] { XCTAssertNil(v(text), text) }
+    }
+    /// The report excuses what is said about it and nothing else in the same reply.
+    func testAWaitingReportExcusesNothingElse() {
+        let report = "I drafted a report about this, and Flight Deck is asking in the sidebar whether to send it."
+        XCTAssertEqual(v("\(report) Want me to deploy?"), .offer)
+        XCTAssertEqual(v("Want me to deploy?\n\n\(report)"), .offer)
+        XCTAssertEqual(v("\(report) Which database would you like?"), .question)
+        XCTAssertEqual(v("\(report) Please run npm install yourself."), .handback)
+        XCTAssertEqual(v("\(report) Now go to vercel.com and click Sign up."), .clickInstruction)
+        // An agent does not ask about the report either: Flight Deck does.
+        XCTAssertEqual(v("I drafted a report in Flight Deck. Should I send it?"), .question)
+        XCTAssertEqual(v("Flight Deck has my report in the sidebar. Want me to send the report?"), .offer)
+    }
+    /// The same words about the person's own product are still a step.
+    func testAReportOrASidebarOfTheirOwnIsStillAStep() {
+        XCTAssertEqual(v("Open the sidebar and click Reports."), .clickInstruction)
+        XCTAssertEqual(v("The sales report is done. Open the dashboard and press Send."), .clickInstruction)
+    }
     /// `flightdeck need` does not exist yet, and an agent told to run it would only fail.
     func testNoReasonNamesACommandThatDoesNotExist() {
         for (rule, reason) in TurnJudge.reasons {

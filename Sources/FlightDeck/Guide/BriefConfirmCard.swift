@@ -137,6 +137,8 @@ struct BriefConfirmCard: View {
         .padding(16)
         .frame(width: 520, alignment: .leading)
         .interactiveDismissDisabled()
+        // It comes up by itself and may stay for hours; quitting only withdraws the request.
+        .quittable()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("brief-confirm-sheet")
         .onChange(of: request) { card.show(request) }
@@ -361,11 +363,7 @@ final class BriefScrollView: NSScrollView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window else { return }
-        // Lets ⌘Q work while the card is up. AppKit refuses to quit under a sheet, and this one comes
-        // up by itself and may stay for hours; quitting only withdraws the request.
-        window.preventsApplicationTerminationWhenModal = false
-        card?.appeared()
+        if window != nil { card?.appeared() }
     }
 
     override func layout() {
