@@ -740,6 +740,38 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.claimed, ["a1", "b1", "b1"])
     }
 
+    /// The first wave ends while a tick waits for `br ready`, whose answer has the next wave in it already. The
+    /// landing is asked before any of that is claimed. `isHandled`: whether the swarm got to Observe's report
+    /// by then, or only the report is there.
+    func testAWaveThatEndsWhileBrListsTheNextIsLookedAtBeforeAClaim() async throws {
+        for isHandled in [true, false] {
+            let (_, b) = try await r.two(["a1"], ["b1"])
+            let swarm = try r.swarm(b), controller = try XCTUnwrap(r.service.controller(id: swarm.id))
+            r.open("b2", after: ["b1"])
+            r.intakes[1].idMap["2"] = "b2"
+            await r.pass()
+            try await r.commit("b1", in: swarm.checkout)
+            var order: [String] = []
+            r.service.beforeClaims = { if $0 == swarm.id { order.append("look") } }
+            r.rig.backend.onClaim = { order.append("claim \($0)") }
+            r.close("b1")
+            r.brReady("b2")
+            r.rig.backend.duringReady = { [unowned self] in
+                r.rig.backend.duringReady = nil
+                await r.reconciler.pass()
+                if isHandled { await controller.taskSetChanged(inProgress: ["a1"]) } else { controller.deps.inProgress.take(["a1"]) }
+            }
+            await controller.tick()
+            await r.settle()
+            for _ in 0..<2 { await r.tick() }
+            XCTAssertEqual(order, ["look", "claim b2"], "isHandled: \(isHandled)")
+            await r.settle()
+            r.remove()
+            r = try LaneRig()
+            try await r.start()
+        }
+    }
+
     func testALandingHoldsClaimsAndLetsThemGo() async throws {
         let (_, b) = try await r.two(["a1"], ["b1"])
         let id = try r.swarm(b).id

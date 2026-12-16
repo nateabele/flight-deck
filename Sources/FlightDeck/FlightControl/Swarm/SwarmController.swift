@@ -101,6 +101,8 @@ final class SwarmController {
     private var unreturned: [String: String] = [:]
     /// The agent whose task br last gave no answer about.
     private var unanswered: UUID?
+    /// The last report whose ended tasks were looked for.
+    private var handledReport = 0
     /// Tasks going on hold, which we may still write to ourselves.
     private var goingOnHold: Set<String> = []
     /// Config → the tasks whose agents never took their prompts. Whether that was the config's fault or
@@ -181,6 +183,8 @@ final class SwarmController {
     /// the tick waits for it. The next pass begins with the agent after that one, so that a task br can
     /// never read keeps no other agent.
     private func freeEndedTasks() async -> Bool {
+        let handled = deps.inProgress.number
+        defer { handledReport = max(handledReport, handled) }
         var freed = false
         var agents = record.agents.filter { $0.state == .working }
         if let last = agents.firstIndex(where: { $0.session == unanswered }) {
@@ -966,8 +970,18 @@ final class SwarmController {
     /// is woken and reset between the claim and the prompt.
     private func claimAndPrompt(_ task: ReadyTask, session: UUID, resetting: Bool = false) async {
         guard let agent = record.agent(session), agent.state != .done else { return }
+        // A wave can end while br lists the next one's tasks, or while the agent starts. Its landing is asked
+        // before any of those is claimed (`look`), so nothing may be waited for between this and the claim.
+        if record.laneRef != nil {
+            while handledReport != deps.inProgress.number { _ = await freeEndedTasks() }
+            guard isLive(session) else { return }
+        }
         // The swarm may have been paused, drained or stopped while the spawn or reset ran (R4).
         switch record.state {
+        case .running where record.hold == nil && record.laneRef != nil && looksFirst:
+            becomeIdle(session)
+            await tick()
+            return
         case .running where record.hold == nil: break
         case .running: becomeIdle(session); return
         case .stopped: retire(agent); return
