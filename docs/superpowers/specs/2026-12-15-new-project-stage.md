@@ -30,7 +30,11 @@ public enum StageRules { public static func check(_ change: StageChange) throws 
 
 Agent to stage, through `fd-guide` (exit 0 done, 2 refused with one sentence, 69 no stage open; the skill goes on in every case):
 
-- `fd-guide keys '[{"label":"My regulars","says":"My regulars. They already know us.","note":"They know the bakery"}]'`, `fd-guide keys --clear`
+- `fd-guide plan "Saturday Bread" [--ready]`, with the plan on stdin, a line `---`, and the reply's keys, one a line as
+  `Label | What it says | note`. One command a turn: it writes the plan whole, sends the keys and prints nothing, because the
+  person watches. `--ready` then waits for the approval, with the exit codes of `fd-guide brief request-confirm`.
+- `fd-guide keys`, with keys on stdin in the same way, when the plan stays as it is; `fd-guide keys --clear`
+- `fd-guide keys '[{"label":"My regulars","says":"My regulars. They already know us."}]'`, the first form, still works
 - `fd-guide show http://localhost:3000`
 - `fd-guide building "Adding your prices"`
 
@@ -40,7 +44,7 @@ Rules (`StageRules`): 1 to 4 keys; label at most 24 characters, says 300, note 4
 characters only; `says` never starts with `/` or `!`. `show` takes only `http` on `localhost`, `127.0.0.1` or `[::1]`.
 
 The plan itself has no command. The stage watches `.guide/direction.md` and shows its five sections. The skill writes
-that file as a draft after each answer.
+that file as a draft after each answer, through `fd-guide plan`.
 
 Stage model, in the app (`@MainActor final class GuideStage: ObservableObject`, one per guided tab):
 `plan: [PlanSection]`, `keys: [GuideKey]`, `turn: .theirs | .working | .typing | .dialog`, `product: URL?`, `building: String?`,
@@ -49,6 +53,7 @@ Stage model, in the app (`@MainActor final class GuideStage: ObservableObject`, 
 ## Rules that must hold
 
 1. **Keys belong to one reply.** They appear when the turn ends and go at the moment anything is sent, typed or pressed.
+   "What would you like to make?" has keys of Flight Deck's own, so claude asks it with no command before its first words.
    Then come the keys the skill sent in that turn. If it sent none: "You decide", "Give me an example", "Why do you ask?"
    after a question, and "What's next?", "Explain what you did" otherwise.
 2. **A key only types a sentence.** Never over a half-typed prompt: with text in the prompt the keys dim and say "Press
@@ -58,6 +63,8 @@ Stage model, in the app (`@MainActor final class GuideStage: ObservableObject`, 
    changed, with "Approve the change" and "Keep the old plan".
 4. **The stage never hides a question.** If the terminal shows a dialog, the keys become its choices when Flight Deck can read it.
    Otherwise they go, and one line says "Claude is asking you something in the terminal.", with how to answer under it.
+   Asked whether to trust the empty folder Flight Deck has just made, the stage puts "Yes, I trust this folder" first and says
+   who made it. The person answers it, here as for every other folder, where claude's own order stays.
    Claude's own setup screens count, though claude reports no status until they are done.
    A turn that failed offers nothing that would fail again: "Claude is not signed in" says to type /login, and
    "Claude could not answer" has one key, "Try again". *(Both added after the first live runs.)*

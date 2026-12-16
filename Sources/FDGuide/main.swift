@@ -4,7 +4,8 @@ import GuideKit
 // Thin shell over GuideKit: parse, do one thing, print one JSON object, exit with the contract's
 // code (2 usage, 3 no project or brief, 1 anything else). `brief show` prints the file. `brief
 // request-confirm` and the stage's `keys`, `show` and `building` print only the sentence `flightdeck`
-// answers with, under codes of their own (`FlightDeckCLI.exitCode`). All rules live in the package.
+// answers with, under codes of their own (`FlightDeckCLI.exitCode`). `plan` prints nothing: a person who has
+// never seen a terminal watches it run. All rules live in the package.
 
 func emit(_ object: [String: Any]) {
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)

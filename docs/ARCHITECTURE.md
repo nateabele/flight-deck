@@ -762,7 +762,7 @@ and the package tests without the app (`scripts/test-guidekit.sh`, run first by 
 | `FDGuideArguments` | the `fd-guide` command line |
 
 **`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
-GuideKit. Each command prints one JSON object, with four exceptions: the stage's three print nothing but a refusal, `brief show` prints the file, `brief
+GuideKit. Each command prints one JSON object, with five exceptions: `plan` and the stage's three print nothing but a refusal, `brief show` prints the file, `brief
 request-confirm` prints the sentence `flightdeck guide confirm-brief` answers with, and a hook prints its
 decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
 `hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
@@ -772,7 +772,8 @@ decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no projec
 | `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
 | `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
 | `brief request-confirm` | raises the confirm card (below) |
-| `keys JSON\|--clear` · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
+| `plan NAME [--ready]` | a turn's one command (`PlanInput`): the plan, `---` and the keys on stdin, checked whole, then written and sent. 0 also without a stage, 2 refused and nothing changed, 74 could not be written; with `--ready` it goes on as `brief request-confirm` |
+| `keys [JSON\|--clear]` (or keys on stdin) · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
 | `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
 | `gate judge [--raised-need]` | `TurnJudge` over stdin |
 | `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
@@ -916,7 +917,7 @@ resumed from search opens as a person's tab.
 
 **The guide pack** (`Resources/GuidePlugin/`) is shaped like a claude plugin named `fd`:
 `skills/new-project` (the conversation from "What would you like to make?" to an approved brief, which it writes
-as a draft after each answer, with keys for the stage), `skills/guide-start` (amendments, and a folder for each
+as a draft after each answer, with keys for the stage, in one `fd-guide plan` a turn), `skills/guide-start` (amendments, and a folder for each
 later product) and `skills/guide-explain` (read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
 `guided-worker.md` (a swarm worker's: decide, log, `BLOCKED:`, interview nobody),
 `hooks/hooks.json`, `hooks.manifest.json` and `bin/fd-guide-hook`. Every skill's first step is

@@ -118,18 +118,17 @@ below it belong to it: the hooks that could not be installed, and what is left f
   Deck's gate still covers it. The off marker is looked up the same way, and for a git worktree also under
   the checkout it was made from, so a worktree that is guided by its own setting loses its native gate when
   that checkout is switched off.
-- **The first guided tab's small seams.** The tab that replaces the untouched first one is called "session 2".
-  Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
+- **The first guided tab's small seams.** Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
   A shell still running its startup files when the question is answered counts as in use, and the person
   gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
   argument moves the sessions, not the preferences (`-FlightDeckPreferencesSuite` moves those).
 - **The first run has not been seen with a real model.** 2026-12-15: the UI-test Mac's claude was signed out and its
   API key refused, so `test-ui-guided-live.sh` went through only with its scripted model. Auto mode, how long a real
   turn takes, and whether a model keeps to the skill are unseen. Sign claude in there, then run it once.
-- **A guided terminal still shows the machinery.** Each turn prints `Bash(fd-guide keys '[{"label"…` and the plan's
-  file as a diff, above the one sentence the person has to read. Claude has no setting seen to hide it per tool.
-- **On the folder-trust screen "No, exit" is the first key**, in the colour the stage gives the expected answer,
-  because the keys keep claude's order. Pressing it ends claude in a folder Flight Deck has just made.
+- **A guided terminal still shows some machinery.** Three lines a turn while the plan is made. While claude builds it
+  shows each file it writes and each command, as in any tab.
+- **Claude's own prompt goes on saying "New project"** once the tab has the plan's name (`planIsNamed`). Telling claude
+  means typing `/rename` into its terminal, over what the person is writing.
 - **The UI-test Mac's throttle is taken for a busy lock.** `acquire_lock` counts a refusal for the 120 s cap as a
   minute's wait, so a run started a little early gives up after 20 tries in a few seconds with "still busy after 20 min".
 - **One reload after the first update that has it.** The guide pack's fingerprint is first recorded by the
