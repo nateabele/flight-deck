@@ -155,6 +155,36 @@ final class SwarmHeaderTests: XCTestCase {
         XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n1": ["fx-1"]])
     }
 
+    /// A read of the needs that ends after the one for a newer report leaves what that one showed: the read
+    /// for an older report, and the one a launch makes before there is any report.
+    func testAnOlderReadOfTheNeedsThatEndsLastChangesNothing() async throws {
+        let starts: [(String, (SwarmService) -> Void)] = [
+            ("an older report", { [unowned self] in $0.projectionsChanged([self.key: self.projection([("fx-1", "fx-n1")])]) }),
+            ("a launch", { _ = $0.launch(project: SwarmFixtures.project, cap: 1, poolCaps: [:], filter: .allReady) }),
+        ]
+        for (name, start) in starts {
+            let rig = SwarmRig()
+            rig.backend.statuses["fx-1"] = TaskStatusReading(status: "open", assignee: nil)
+            let s = service(rig)
+            var held: CheckedContinuation<Void, Never>?, calls = 0
+            rig.backend.onOpenNeeds = {
+                calls += 1
+                if calls == 1 { await withCheckedContinuation { held = $0 } }
+            }
+            start(s)
+            for _ in 0..<100_000 where held == nil { await Task.yield() }
+            XCTAssertNotNil(held, name)
+            rig.backend.needs = needs("fx-n2")
+            await s.applyProjections([key: projection([("fx-1", "fx-n2")])])
+            XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n2": ["fx-1"]], name)
+            rig.backend.needs = needs("fx-n1")       // what the older read finds
+            held?.resume()
+            await s.settle()
+            XCTAssertEqual(s.needBlockers(forProject: SwarmFixtures.project), ["fx-n2": ["fx-1"]], name)
+            XCTAssertEqual(s.needItems(forProject: SwarmFixtures.project).map(\.title), ["fx-n2"], name)
+        }
+    }
+
     /// Final review F6: the header's Needs popover lists the open needs with their titles and
     /// dependents, from the same refresh the count comes from; a need settled from it leaves the
     /// list and the count at once.

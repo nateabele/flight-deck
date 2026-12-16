@@ -152,6 +152,8 @@ final class SwarmService: ObservableObject {
     private var cachedNeedBlockers: [String: [String: Set<String>]] = [:]
     /// Project key → its open need beads, from the same read: the header's Needs popover lists them.
     private var cachedOpenNeeds: [String: [OpenNeed]] = [:]
+    /// Project key → the number of the report both of them are from.
+    private var needsReport: [String: Int] = [:]
     private var controllers: [UUID: SwarmController] = [:]
     /// Project key → the watcher's last report of its in-progress tasks. Here, not in each controller, so
     /// that one made later has it too.
@@ -285,7 +287,7 @@ final class SwarmService: ObservableObject {
                 for previous in replaced { _ = await current.adopt(from: previous) }
                 adoptedOn = current
             }
-            if self?.cachedNeedBlockers[key] == nil { await self?.refreshNeedBlockers(project: key, edges: nil, inProgress: []) }
+            if self?.cachedNeedBlockers[key] == nil { await self?.refreshNeedBlockers(project: key, edges: nil, inProgress: [], report: 0) }
             await self?.controllers[record.id]?.tick()
         }
         return record
@@ -353,7 +355,9 @@ final class SwarmService: ObservableObject {
     /// waits on), or nil when that lane is unavailable. A dependent counts as open unless br says
     /// closed; those in `inProgress` are known open. At most two br reads: the open needs, then one
     /// status list, and only when some open need has a dependent not known open.
-    func refreshNeedBlockers(project key: String, edges: [FlywheelProjection.DepEdge]?, inProgress: Set<String>) async {
+    /// `report` is the number of the report it is for, 0 for none: one that ends after a newer one did
+    /// changes nothing.
+    private func refreshNeedBlockers(project key: String, edges: [FlywheelProjection.DepEdge]?, inProgress: Set<String>, report: Int) async {
         let url = URL(fileURLWithPath: key, isDirectory: true)
         let needs = await backend.openNeeds(project: url)
         var blockers: [String: Set<String>] = [:]
@@ -371,6 +375,8 @@ final class SwarmService: ObservableObject {
         } else {
             blockers = Dictionary(uniqueKeysWithValues: needs.map { ($0.id, [$0.id]) })
         }
+        guard report >= needsReport[key] ?? 0 else { return }
+        needsReport[key] = report
         guard cachedNeedBlockers[key] != blockers || cachedOpenNeeds[key] != needs else { return }
         cachedNeedBlockers[key] = blockers
         cachedOpenNeeds[key] = needs
@@ -428,19 +434,20 @@ final class SwarmService: ObservableObject {
     /// The Observe watcher's projections. Only in-progress ids matter: a claimed task leaving
     /// that set is what `SwarmController.taskSetChanged` investigates.
     func projectionsChanged(_ projections: [String: FlywheelProjection]) {
-        note(projections)
-        track { await self.handle(projections) }
+        let reports = note(projections)
+        track { await self.handle(projections, reports) }
     }
 
     /// The same, and waits until it is handled.
     func applyProjections(_ projections: [String: FlywheelProjection]) async {
-        note(projections)
-        await handle(projections)
+        await handle(projections, note(projections))
     }
 
     /// Before anything is waited for: handling an older report can end after a newer one is handled.
-    private func note(_ projections: [String: FlywheelProjection]) {
+    /// Returns each project's report number.
+    private func note(_ projections: [String: FlywheelProjection]) -> [String: Int] {
         for (key, projection) in projections { inProgressReport(key).take(Self.inProgress(projection)) }
+        return projections.keys.reduce(into: [:]) { $0[$1] = inProgressReport($1).number }
     }
 
     private func inProgressReport(_ key: String) -> InProgressReport {
@@ -454,11 +461,11 @@ final class SwarmService: ObservableObject {
         Set(projection.beadsByID.values.filter { $0.status == "in_progress" }.map(\.id))
     }
 
-    private func handle(_ projections: [String: FlywheelProjection]) async {
+    private func handle(_ projections: [String: FlywheelProjection], _ reports: [String: Int]) async {
         for (key, projection) in projections {
             // Every projected project, swarm or not: an intake row counts its needs before any swarm launches.
             await refreshNeedBlockers(project: key, edges: projection.lanesUnavailable.contains("depEdges") ? nil : projection.depEdges,
-                                      inProgress: Self.inProgress(projection))
+                                      inProgress: Self.inProgress(projection), report: reports[key] ?? 0)
             for controller in controllers.values where Self.key(controller.record.project) == key {
                 await controller.taskSetChanged()
             }
