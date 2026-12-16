@@ -80,7 +80,7 @@ struct StagePanel: View {
         GeometryReader { room in
             VStack(spacing: 0) {
                 if surface == .product, let product = stage.product {
-                    StageProduct(browser: browser, url: product, name: stage.name, agent: agent, cursor: cursor, act: act)
+                    StageProduct(browser: browser, url: product, showing: stage.showings, name: stage.name, agent: agent, cursor: cursor, act: act)
                 } else {
                     StageAirfield(stage: stage, rows: rows, canTalk: face.canTalk, hasProduct: stage.product != nil,
                                   sky: StageAirfield.sky(stage, isDark: colorScheme == .dark),

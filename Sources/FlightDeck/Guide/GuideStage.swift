@@ -57,6 +57,8 @@ final class GuideStage: ObservableObject {
     /// Keys have just appeared and take no press yet. Only for how they look: `press` checks by itself.
     @Published private(set) var isSettling = false
     @Published private(set) var product: URL?
+    /// How often the agent has said to show it. The same address once more is a changed page.
+    @Published private(set) var showings = 0
     /// What is being built now. A turn that ends, or a product to look at, ends it.
     @Published private(set) var building: String?
     @Published private(set) var approval: Approval = .notReady
@@ -177,6 +179,7 @@ final class GuideStage: ObservableObject {
             if seen == .idle, sentAt == nil { offerKeys() }
         case .show(let url):
             product = url
+            showings += 1
             building = nil
         case .building(let text): building = text
         }

@@ -81,6 +81,11 @@ final class GuidePluginTests: XCTestCase {
         XCTAssertFalse(try PlanInput.keys(in: given(to: "fd-guide keys", in: text)).isEmpty)
     }
 
+    /// The person sees a change only when the page is shown again.
+    func testNewProjectShowsEachChange() throws {
+        XCTAssertTrue(try skill("new-project").contains("After each change the person can see, run the same `fd-guide show` again"))
+    }
+
     /// The person watches every command go by: a file's diff and a piece of JSON each turn were most of what
     /// they saw. One command a turn, and none before claude's first words.
     func testNewProjectRunsOneShortCommandATurn() throws {

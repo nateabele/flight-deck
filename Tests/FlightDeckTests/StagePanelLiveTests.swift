@@ -228,6 +228,72 @@ final class StagePanelLiveTests: XCTestCase {
         return listener
     }
 
+    /// The agent says "show" again after a change. Before, the person saw nothing of it until they pressed Reload.
+    func testShowingTheSameAddressAgainBringsTheChangeAndKeepsThePlace() throws {
+        func page(_ text: String) -> String { "<body style='height:5000px;margin:0'><h1 id=t>\(text)</h1>" }
+        var server = try serve(page("First"))
+        let port = server.port!, url = URL(string: "http://localhost:\(port.rawValue)/")!
+        defer { server.cancel() }
+        let stage = PreviewStage.make(.approved), browser = StageBrowser(retryEvery: .milliseconds(100))
+        show(StagePanel(stage: stage, browser: browser))
+        func ask(_ script: String) -> Any? {
+            var answer: Any?, isDone = false
+            browser.view.evaluateJavaScript(script) { result, _ in (answer, isDone) = (result, true) }
+            wait(3) { isDone }
+            return answer
+        }
+        func shows(_ text: String) -> Bool {
+            let end = Date().addingTimeInterval(8)
+            while Date() < end { if ask("document.getElementById('t')?.innerText") as? String == text { return true }; wait(0.05) }
+            return false
+        }
+        func change(to text: String) throws {
+            server.cancel()
+            wait(0.3)
+            server = try serve(page(text), on: port)
+        }
+        stage.receive(.show(url))
+        XCTAssertTrue(shows("First"))
+        _ = ask("window.scrollTo(0, 1200)")
+        wait(0.5)
+        try change(to: "Second")
+        wait(0.5)
+        XCTAssertFalse(ask("document.getElementById('t').innerText") as? String == "Second", "nobody has shown it yet")
+        stage.receive(.show(url))
+        XCTAssertTrue(shows("Second"))
+        wait(1)
+        XCTAssertEqual((ask("window.scrollY") as? Double) ?? 0, 1200, accuracy: 2)
+
+        // Behind the plan or another tab the page is not on the screen, and has the change when it comes back.
+        try change(to: "Third")
+        self.window.contentView = NSHostingView(rootView: Color.clear)
+        stage.receive(.show(url))
+        wait(0.3)
+        self.window.contentView = NSHostingView(rootView: StagePanel(stage: stage, browser: browser).frame(width: 430, height: 800))
+        XCTAssertTrue(shows("Third"))
+    }
+
+    /// Coming back from another tab is no news: the half-filled form is still there.
+    func testComingBackToAPageDoesNotLoadItAgain() throws {
+        let server = try serve("<input id=t>")
+        defer { server.cancel() }
+        let stage = PreviewStage.make(.approved), browser = StageBrowser()
+        stage.receive(.show(URL(string: "http://localhost:\(server.port!.rawValue)/")!))
+        show(StagePanel(stage: stage, browser: browser))
+        wait(8) { browser.state == .shown }
+        var isDone = false
+        browser.view.evaluateJavaScript("t.value = 'half'") { _, _ in isDone = true }
+        wait(3) { isDone }
+        self.window.contentView = NSHostingView(rootView: Color.clear)
+        wait(0.3)
+        self.window.contentView = NSHostingView(rootView: StagePanel(stage: stage, browser: browser).frame(width: 430, height: 800))
+        wait(1)
+        var value: String?
+        browser.view.evaluateJavaScript("t.value") { result, _ in value = result as? String ?? "" }
+        wait(3) { value != nil }
+        XCTAssertEqual(value, "half")
+    }
+
     func testAPageThatWalksOffIsKeptAndThePersonIsAsked() throws {
         let server = try serve("<script>location.href = 'https://example.com/'</script>hello")
         defer { server.cancel() }

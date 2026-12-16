@@ -35,7 +35,7 @@ Agent to stage, through `fd-guide` (exit 0 done, 2 refused with one sentence, 69
   person watches. `--ready` then waits for the approval, with the exit codes of `fd-guide brief request-confirm`.
 - `fd-guide keys`, with keys on stdin in the same way, when the plan stays as it is; `fd-guide keys --clear`
 - `fd-guide keys '[{"label":"My regulars","says":"My regulars. They already know us."}]'`, the first form, still works
-- `fd-guide show http://localhost:3000`
+- `fd-guide show http://localhost:3000`; with the address already on show it loads the page again, at the place the person is
 - `fd-guide building "Adding your prices"`
 
 They reach the app as the local-only control op `guide.stage`, for the calling tab. A phone or another tab cannot send it.

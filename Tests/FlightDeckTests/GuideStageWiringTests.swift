@@ -151,6 +151,23 @@ final class GuideStageWiringTests: XCTestCase {
         XCTAssertEqual(stage.keys, [])
     }
 
+    /// A new tab where a plan was begun in another: claude opens with nothing to say, so the plan is there
+    /// and the keys are the way on. An empty stage would leave the person at an empty prompt.
+    func testANewTabOnADraftOffersAWayOn() async throws {
+        let store = makeStore(), shop = try project("shop", brief: "# Saturday Bread\n\n## What it is\nA page.\n")
+        let tab = store.newSession(in: shop.root).id, stage = try XCTUnwrap(store.guideStages.byTab[tab])
+        be(.idle, tab, in: store)
+        await until("the keys") { !stage.keys.isEmpty }
+        XCTAssertEqual(stage.keys, StageRules.standardKeys(afterQuestion: false))
+        XCTAssertEqual(stage.turn, .theirs)
+        XCTAssertEqual(stage.name, "Saturday Bread")
+        XCTAssertEqual(stage.plan[0].text, "A page.")
+        XCTAssertEqual(stage.approval, .notReady)
+        await until("settled") { !stage.isSettling }
+        stage.press(try XCTUnwrap(stage.keys.first))
+        XCTAssertEqual(spy.sent, ["What’s next?"])
+    }
+
     /// Claude's setup, shown before it reports any status at all.
     func testClaudesSetupScreenIsItsTurnToAsk() throws {
         let store = makeStore(), tab = store.newSession(in: try project("shop").root).id

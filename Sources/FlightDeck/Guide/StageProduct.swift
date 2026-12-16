@@ -43,6 +43,7 @@ final class StageBrowser: NSObject, ObservableObject {
     @Published var leaving: URL?
 
     private(set) var home: URL?
+    private var showing = 0
     private var retry: Task<Void, Never>?
     private let retryEvery: Duration
     private let openExternally: (URL) -> Void
@@ -73,10 +74,17 @@ final class StageBrowser: NSObject, ObservableObject {
 
     deinit { retry?.cancel() }
 
-    func show(_ url: URL) {
-        guard url != home, StageWebRules.isProduct(url) else { return }
-        home = url
-        load(url)
+    /// `showing` counts the agent's calls. The address on show once more loads the page again, where the
+    /// person is in it: they would not see a change otherwise. The same count is a view that came back.
+    func show(_ url: URL, showing: Int = 0) {
+        guard StageWebRules.isProduct(url) else { return }
+        let isNews = showing != self.showing
+        self.showing = showing
+        guard url == home else {
+            home = url
+            return load(url)
+        }
+        if isNews { reload() }
     }
 
     func reload() {
@@ -201,6 +209,8 @@ extension StageBrowser: WKUIDelegate {
 struct StageProduct: View {
     @ObservedObject var browser: StageBrowser
     let url: URL
+    /// `GuideStage.showings`.
+    let showing: Int
     /// The product's, from the plan.
     let name: String?
     let agent: String
@@ -234,8 +244,9 @@ struct StageProduct: View {
                 if browser.state != .shown { waiting }
             }
         }
-        .onAppear { browser.show(url) }
-        .onChange(of: url) { browser.show(url) }
+        .onAppear { browser.show(url, showing: showing) }
+        .onChange(of: showing) { browser.show(url, showing: showing) }
+        .onChange(of: url) { browser.show(url, showing: showing) }
     }
 
     private func notice(_ url: URL) -> some View {
