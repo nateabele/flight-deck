@@ -95,7 +95,10 @@ final class GuidedLiveUITests: XCTestCase {
         shoot("claude-speaks")
         guard spoke else { throw Stopped(description: "claude did not speak first in three minutes") }
         let look = look()
-        guard !Self.signedOut.contains(where: look.terminal.contains) else { throw Stopped(description: "claude is not signed in on this Mac") }
+        if Self.signedOut.contains(where: look.terminal.contains) {
+            XCTAssertTrue(until(8) { $0.line?.contains("is not signed in") == true && $0.keys.isEmpty }, "the stage does not say that claude is signed out")
+            throw Stopped(description: "claude is not signed in on this Mac")
+        }
         XCTAssertTrue(look.terminal.contains("What would you like to make?"), "claude's first words were not the question")
         XCTAssertEqual(look.sections.count, 5, "five lines")
         XCTAssertTrue(look.filled.isEmpty, "an empty plan; has \(look.filled)")
