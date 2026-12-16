@@ -26,6 +26,8 @@ struct BugReportSheet: View {
         .frame(width: 460, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bug-report-sheet")
+        // Not while it is on its way: whether it arrived would never be known.
+        .quittable(model.phase != .sending)
         .onChange(of: model.phase) { saveError = nil }
         .onAppear(perform: model.cameUp)
         .alert("Discard what you wrote?", isPresented: $model.asksToDiscard) {

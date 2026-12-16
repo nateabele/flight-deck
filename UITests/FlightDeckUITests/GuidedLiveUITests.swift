@@ -53,6 +53,20 @@ final class GuidedLiveUITests: XCTestCase {
         }
     }
 
+    /// ⌘Q did nothing while the question was up, and neither did quitting from the Dock or at a log-out.
+    func testTheAppQuitsAtTheWelcomeQuestion() throws {
+        guard let root = Self.given["GUIDED_LIVE_ROOT"], let suite = Self.given["GUIDED_LIVE_SUITE"] else {
+            throw XCTSkip("run scripts/test-ui-guided-live.sh")
+        }
+        dismissFlightDeckCrashReports()
+        // A folder of its own: the other case needs a first launch too.
+        launch(root: root + "/quit", suite: suite)
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["first-run-no"].waitForExistence(timeout: 20))
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "the app refuses to quit while it asks")
+    }
+
     private func welcome() throws {
         let no = app.buttons["first-run-no"]
         guard no.waitForExistence(timeout: 20) else { throw Stopped(description: "the first-run question did not come up") }
