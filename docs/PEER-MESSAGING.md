@@ -52,8 +52,33 @@ CLI without reloading MCP configuration.
 
 ## Delivery and permissions
 
-`sent` means the native socket write completed, not that a model read the message,
-completed a task, or started a turn. Inbox events have durable cursors. Native
+`sent` means that the receiving helper has the whole message in its journal, not that a
+model read the message, completed a task, or started a turn. The receiver says so on the
+connection the message came on (`peer_taken`), and the sender keeps that connection open
+until then. Three things can happen instead:
+
+- **The receiver refuses it** (`peer_refused`: 32 connections open, a wrong token, a message
+  for another session, a journal it cannot write). The send fails with the reason, exit 1.
+- **Nothing confirms it** within 6 s, or the receiver closes without a word. The send ends as
+  "outcome unknown", exit 3. The connection stays open for another 30 s, so a receiver that
+  was only late still gets the message.
+- **Claude's own inbox** confirms nothing: it reads the message and closes the same way whether
+  it took the message or dropped it (observed with Claude Code 2.1.348). So a send to it ends
+  when the message is written, and `sent` means only that. The helper tells the two apart by the
+  process that listens, and never writes a confirmation to a program that is not a helper.
+
+An identical send within 2 minutes of one that was `sent` is not delivered again and comes back
+with `"duplicate":true`. After "outcome unknown" it is sent again under the same message id, and
+the receiver takes an id once, so the message arrives once whether or not the first did.
+`ask` has no such guard.
+
+A helper from before 2026-12-15 confirms nothing, so a send to one arrives but ends as "outcome
+unknown". One that sends still closes at once; if the receiver is too late to identify it, the
+message is lost. Helpers stop with the app that started them, so the two meet only around an
+install. Every connection that is dropped gives one line in the app's log (category `peer`) with
+the reason, never with what was in it.
+
+Inbox events have durable cursors. Native
 held/denied/expired/released receipts and idle subscriptions retain their meanings.
 An idle notice is not a successful task result.
 
@@ -102,6 +127,10 @@ served by the built-in helper.
 - Remote `PeerMessagingTests`, `PeerCLIArgumentsTests`, and
   `PeerMessagingLoopbackTests` exercise framing, scope, real app/helper/socket
   routing, draft preservation, permission-dialog protection, and tab cleanup.
+- `PeerSendConfirmationTests` and `PeerOutboxTests` hold what "sent" promises: a busy, full,
+  stopped or killed receiver. `PEER_LOSS_LONG=1` adds the long runs.
+- `node Tests/peer-send-loss.mjs pair|fan|cross|latency SENDER_HELPER [RECEIVER_HELPER]` counts
+  what is reported as sent against what arrives, for any two builds of the helper.
 - `node Tests/peer-native.mjs PATH_TO_HELPER` uses temporary registries for native
   authentication, holds, receipts, idle controls, restart recovery, duplicate
   suppression, sender-PID checks, and cleanup.

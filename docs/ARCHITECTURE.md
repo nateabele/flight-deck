@@ -6,6 +6,8 @@
 verified Unix-socket sender identities, permission holds, durable inbox cursors,
 and native receipt/idle controls. It is compiled into both the app and the small
 `PeerHelper` executable (`Sources/PeerTool`, bundled as `flightdeck-peer`).
+`PeerOutbox` sends without blocking the helper's one queue, and reports a message as sent only
+when the receiving helper (`PeerSocket`) confirms on the same connection that it has it.
 
 `Sources/FlightDeck/Peers` owns per-tab helpers, event-driven status updates,
 operator approval sheets, discovery, and delivery through `SessionStore`'s existing

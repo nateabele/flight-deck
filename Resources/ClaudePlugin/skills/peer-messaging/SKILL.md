@@ -40,14 +40,19 @@ before it. Do not poll afterwards.
 flightdeck peer send "The Plan" 'U14 is done. The report is in reports/u14.md.'
 ```
 
-`send` returns immediately. `sent` means that the socket write completed. It does not mean
-that the other model read it. If the other tab replies, the reply wakes this tab by itself.
+`send` returns in a moment. `sent` means that the other tab's inbox has the whole message. It
+does not mean that the other model read it. (The inbox of a Claude tab confirms nothing. There,
+`sent` means that the message was written to it.) If the other tab replies, the reply wakes this tab by itself.
 Do not write a loop with `peer receive` and `sleep` to wait for it. End your turn or
 continue your work.
 
-Exit 3 from `send` or `ask` means "outcome unknown": Flight Deck did not answer in time and
-may still deliver the message. Do not resend it. An identical resend within 2 minutes is
-suppressed anyway and comes back with `"duplicate":true`.
+Exit 3 from `send` or `ask` means "outcome unknown": nothing confirmed the message in time, and
+it may still arrive. Look with `flightdeck timeline TARGET`. To repeat a `send`, run exactly the
+same command within 2 minutes: the message then arrives only once. Do not repeat an `ask`; it
+can arrive twice. Exit 1 means that the message was not delivered, and the error says why.
+
+`"duplicate":true` means that the same message was already sent less than 2 minutes ago, and
+was not sent again.
 
 ## Answer a message you received
 
