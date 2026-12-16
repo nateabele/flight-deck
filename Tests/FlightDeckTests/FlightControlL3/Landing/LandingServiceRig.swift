@@ -152,7 +152,8 @@ final class LandingServiceRig {
         landing.helper = integrator
     }
 
-    /// A pass that a swarm asked for at the last moment goes on after the test, and still asks its rig.
+    /// A pass that a swarm asked for at the last moment goes on after the test, and still asks its rig, which
+    /// the inputs above have unowned.
     private static var removed: [LandingServiceRig] = []
 
     func remove() async {

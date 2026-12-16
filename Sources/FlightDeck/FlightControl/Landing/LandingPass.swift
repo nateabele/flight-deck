@@ -131,7 +131,12 @@ extension ProjectLandings {
     /// Puts right what the app before left, once. The first pass waits for it, and so does a landing that begins
     /// before that pass: the claims of its swarm wait meanwhile, or the next wave would begin first.
     func launched() async {
-        if launching == nil { launching = Task { await afterLaunch() } }
+        if launching == nil {
+            launching = Task { [weak self, service] in
+                await self?.afterLaunch()
+                withExtendedLifetime(service) {}
+            }
+        }
         await launching?.value
     }
 

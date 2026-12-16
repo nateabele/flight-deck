@@ -696,6 +696,9 @@ final class LandingSafetyTests: XCTestCase {
         XCTAssertEqual(r.gates.state(left), .running, "precondition")
         // No pass of the landings yet: only the swarm, which asks whether one is due before it claims.
         await r.lane.pass(); await r.lane.tick()
+        // Ended, which takes a moment.
+        let end = Date() + 20
+        while r.gates.state(left) == .running, Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertNotEqual(r.gates.state(left), .running)
         try await r.finish("b2", in: b)
         try await r.landed(b, "b2.swift")

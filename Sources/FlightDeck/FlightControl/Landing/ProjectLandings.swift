@@ -109,7 +109,9 @@ final class ProjectLandings {
     /// Starts a pass, or has the one under way look again at its end.
     func kick() {
         if passing != nil { again = true; return }
-        passing = Task { [weak self] in
+        // With the service, which this only has unowned: the app can be quitting.
+        passing = Task { [weak self, service] in
+            defer { withExtendedLifetime(service) {} }
             while let self {
                 again = false
                 await alone { await self.step() }
@@ -130,7 +132,8 @@ final class ProjectLandings {
     /// For what can take minutes and must hold up nothing here.
     func aside(_ work: @escaping @MainActor () async -> Void) {
         let id = UUID()
-        side[id] = Task { [weak self] in
+        side[id] = Task { [weak self, service] in
+            defer { withExtendedLifetime(service) {} }
             await work()
             self?.side[id] = nil
         }
