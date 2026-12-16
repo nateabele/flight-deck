@@ -131,24 +131,22 @@ final class StageFaceTests: XCTestCase {
         XCTAssertEqual(rows[0].mark, .changed)
     }
 
-    /// The skill writes the plan, GuideKit reads it and the stage shows it. This is the skill's own template,
+    /// The skill writes the plan, GuideKit reads it and the stage shows it. This is the skill's own example,
     /// as it ships, through the other two: the five parts, under the very headings it writes, and nothing beside them.
     func testTheSkillsPlanIsTheOneTheStageShows() throws {
         let pack = try XCTUnwrap(GuidePluginLocation.directory(bundle: Bundle(for: Self.self)))
         let skill = try String(contentsOf: GuidePluginLocation.skillFile("new-project", in: pack), encoding: .utf8)
-        let template = try XCTUnwrap(skill.components(separatedBy: "\n```\n").first { $0.hasPrefix("# A short name") })
-        let headings = template.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
+        let command = "fd-guide plan \"Saturday Bread\" <<'EOF'\n"
+        let given = try XCTUnwrap(skill.components(separatedBy: command).dropFirst().first?.components(separatedBy: "\nEOF\n").first)
+        let headings = given.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
 
-        let empty = Plan(markdown: template)
-        XCTAssertEqual(empty.name, "A short name for the product")
-        XCTAssertTrue(StageRow.rows(plan: empty.sections, changes: []).allSatisfy { $0.section.isEmpty })
-
-        let written = Plan(markdown: headings.reduce("# Saturday Bread\n") { $0 + "## \($1)\nAbout \($1)\n\n" })
-        let rows = StageRow.rows(plan: written.sections, changes: [])
+        let plan = Plan(markdown: try PlanInput(name: "Saturday Bread", text: given).markdown)
+        XCTAssertEqual(plan.name, "Saturday Bread")
+        XCTAssertEqual(plan.sections.map(\.kind), [.what, .who, .first, .later, .cost])
+        let rows = StageRow.rows(plan: plan.sections, changes: [])
         XCTAssertEqual(rows.map(\.title), headings)
-        XCTAssertEqual(rows.map(\.section.text), headings.map { "About \($0)" })
-        XCTAssertEqual(written.sections.map(\.kind), [.what, .who, .first, .later, .cost])
-        XCTAssertTrue(written.isComplete)
+        XCTAssertTrue(rows.allSatisfy { !$0.section.isEmpty && given.contains($0.section.text) }, "in the words it was given")
+        XCTAssertTrue(plan.isComplete)
     }
 
     func testOnlyTheNextEmptyLineSaysWhatItIsFor() {
