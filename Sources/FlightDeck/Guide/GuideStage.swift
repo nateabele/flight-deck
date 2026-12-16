@@ -29,13 +29,9 @@ final class GuideStage: ObservableObject {
         case changed(digest: String)
     }
 
-    /// One part of the plan that is not what was approved.
-    struct Change: Identifiable, Equatable {
-        /// The approved words; `isEmpty` for a part that was not there.
-        let before: PlanSection
-        let after: PlanSection
-        var id: String { after.id }
-    }
+    /// One part of the plan that is not what was approved: `before` holds the approved words. Either
+    /// `isEmpty` where that side does not have the part. The product's name is one, with the id "name".
+    typealias Change = Plan.Change
 
     let tab: UUID
 

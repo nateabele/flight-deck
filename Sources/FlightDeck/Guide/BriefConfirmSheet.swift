@@ -415,7 +415,7 @@ enum BriefText {
     }
 
     /// `-`, `*`, `+`, `1.` or `1)`, with a space after it. Empty when the line is no list item.
-    private static func listMarker(_ line: Substring) -> String {
+    static func listMarker(_ line: Substring) -> String {
         let number = line.prefix { $0.isASCII && $0.isNumber }
         let marker = line.prefix(number.count + 1)
         guard let last = marker.last, (number.isEmpty ? "-*+" : ".)").contains(last),
@@ -423,35 +423,7 @@ enum BriefText {
         return String(marker)
     }
 
-    /// `line` with each character that draws nothing, or that reorders its neighbours, spelled out.
-    private static func visible(_ line: Substring) -> String {
-        var out = String.UnicodeScalarView()
-        let scalars = Array(line.unicodeScalars)
-        for (at, scalar) in scalars.enumerated() {
-            if isInvisible(scalar), !picksAnEmojisLook(at, in: scalars) {
-                out.append(contentsOf: "‹U+\(String(format: "%04X", scalar.value))›".unicodeScalars)
-            } else { out.append(scalar) }
-        }
-        return String(out)
-    }
-
-    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
-        // A tab is a space. A braille cell with no dots and the mark for an attached object are drawn
-        // as nothing, though Unicode files both with the symbols.
-        if scalar == "\t" { return false }
-        if scalar == "\u{2800}" || scalar == "\u{FFFC}" { return true }
-        switch scalar.properties.generalCategory {
-        case .control, .format, .privateUse, .unassigned: return true
-        default: return scalar.properties.isDefaultIgnorableCodePoint
-        }
-    }
-
-    /// The two variation selectors only pick how the emoji before them is drawn, and hide nothing there.
-    /// A digit counts only in a keycap: alone it is an emoji to Unicode and plain text to a reader.
-    private static func picksAnEmojisLook(_ at: Int, in scalars: [Unicode.Scalar]) -> Bool {
-        guard ["\u{FE0E}", "\u{FE0F}"].contains(scalars[at]), at > 0, scalars[at - 1].properties.isEmoji else { return false }
-        return !scalars[at - 1].isASCII || (at + 1 < scalars.count && scalars[at + 1] == "\u{20E3}")
-    }
+    static func visible(_ line: Substring) -> String { VisibleText.spelledOut(line) }
 }
 
 // MARK: - Sheet

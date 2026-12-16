@@ -9,6 +9,7 @@ public enum FDGuideCommand: Equatable, Sendable {
     case decide(what: String, why: String, instead: String?, undo: String)
     case gateJudge(raisedNeed: Bool)               // final text on stdin
     case hook(HookName, agent: HookAgent)          // payload on stdin
+    case stage(StageChange)                        // the stage beside the terminal
     case help
 }
 
@@ -31,6 +32,9 @@ public enum FDGuideArguments {
           brief status | show | request-confirm
           brief confirm --via plan-approval
           decide --what W --why Y --undo U [--instead I]
+          keys '[{"label":L,"says":S,"note":N}]' | keys --clear      (what the person could say next)
+          show http://localhost:PORT
+          building "TEXT" | building --clear
           gate judge [--raised-need]        (final text on stdin)
           hook ask-gate|stop-gate --agent claude|codex|grok|gemini|opencode   (payload on stdin)
         """
@@ -58,7 +62,32 @@ public enum FDGuideArguments {
         return nil
     }
 
+    /// The stage's commands, whose every mistake is a `StageRefusal`: one sentence to the agent, and no usage text.
+    private static let stageVerbs: Set<String> = ["keys", "show", "building"]
+
+    private static func parseStage(_ argv: [String]) throws -> StageChange {
+        let verb = argv[0], rest = Array(argv.dropFirst())
+        if verb != "show", rest == ["--clear"] { return verb == "keys" ? .keys([]) : .building(nil) }
+        guard rest.count == 1, let value = rest.first, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw StageRefusal(verb == "show" ? "Run `fd-guide show` with one address." : "Run `fd-guide \(verb)` with one quoted argument, or with --clear.")
+        }
+        switch verb {
+        case "keys":
+            guard let keys = try? JSONDecoder().decode([GuideKey].self, from: Data(value.utf8)), !keys.isEmpty else {
+                throw StageRefusal(#"The keys must be JSON like [{"label":"My regulars","says":"My regulars."}]."#)
+            }
+            return try StageRules.check(.keys(keys))
+        case "show":
+            guard let url = URL(string: value) else { throw StageRefusal("That is no web address.") }
+            return try StageRules.check(.show(url))
+        default: return try StageRules.check(.building(value))
+        }
+    }
+
     private static func parseVerb(_ argv: [String]) throws -> FDGuideInvocation {
+        if let verb = argv.first, stageVerbs.contains(verb), !argv.contains("--help"), !argv.contains("-h") {
+            return FDGuideInvocation(command: .stage(try parseStage(argv)), project: nil)
+        }
         var words: [String] = []
         var options: [String: String] = [:]
         var flags: Set<String> = []

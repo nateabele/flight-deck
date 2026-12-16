@@ -101,7 +101,7 @@ public enum TurnJudge {
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }
     }
 
-    private static func endsOnQuestion(_ text: String) -> Bool {
+    static func endsOnQuestion(_ text: String) -> Bool {
         guard let last = prose(text).last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return false }
         let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "*_`)")))
         return trimmed.hasSuffix("?")

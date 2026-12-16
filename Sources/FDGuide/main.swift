@@ -83,6 +83,8 @@ case .briefRequestConfirm:
     process.waitUntilExit()
     exit(FlightDeckCLI.exitCode(reason: process.terminationReason, status: process.terminationStatus))
 
+case .stage: fail("fd-guide: not built", code: 1)
+
 case .decide(let what, let why, let instead, let undo):
     do {
         try DecisionLog.append(Decision(date: Date(), what: what, why: why, instead: instead, undo: undo), to: requireProject())
