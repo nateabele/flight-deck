@@ -5,11 +5,15 @@
 # NEVER run it unasked, never loop it: it spends real model turns and holds the UI-test Mac for up to
 # half an hour. Refuses without FD_GUIDED_LIVE=1.
 #
-# That Mac has somebody's own claude, preferences and projects. Nothing of them is used but claude's
-# API key, which comes from the login shell:
-#   - the app's state and claude's profile are new folders, so claude asks here what it asks a person
-#     on their first day. Its settings leave out ~/.claude/CLAUDE.md, which claude otherwise finds from
-#     every folder below the home folder, whatever its profile is.
+# That Mac has somebody's own claude, preferences and projects:
+#   - the app's state is a new folder.
+#   - claude is theirs, with the sign-in it has, and leaves its usual traces there: a transcript, and that
+#     ~/Products/First product is trusted. Their settings, plugins, servers and memory are left out, as a
+#     new person has none.
+#     FD_GUIDED_LIVE_NEW_PROFILE=1 gives it a new profile instead, where it asks what it asks a person on
+#     their first day. That one can only talk when ANTHROPIC_API_KEY in that Mac's login shell is good.
+#     FD_GUIDED_LIVE_SCRIPTED=1 also answers for the model, on that Mac itself (guidedprobe/scripted_model.py):
+#     no sign-in, no cost, and no word on what a model does with the skill or on auto mode. Run it first.
 #   - the preferences are a defaults domain of their own (-FlightDeckPreferencesSuite): answering "No"
 #     in the shared one would switch the installed app to guided mode.
 #   - the product goes to ~/Products, where the app makes it. If that is already there, this refuses,
@@ -51,7 +55,8 @@ clean_up() {
   set +e
   [ "$MADE" -eq 1 ] || exit "$rc"
   # Claude's own record of the conversation, and what it made, without what npm brought.
-  rsync -a -e "ssh ${SSH_OPTS[*]}" "$HOST:$ROOT/claude/projects/" "$OUT/transcripts/" >/dev/null 2>&1
+  rsync -a -e "ssh ${SSH_OPTS[*]}" "$HOST:$TRANSCRIPTS/" "$OUT/transcripts/" >/dev/null 2>&1
+  rsync -a -e "ssh ${SSH_OPTS[*]}" "$HOST:$ROOT/model.log" "$OUT/" >/dev/null 2>&1
   rsync -a -e "ssh ${SSH_OPTS[*]}" --exclude node_modules --exclude .git "$HOST:Products/" "$OUT/products/" >/dev/null 2>&1
   remote "$ROOT" "$SUITE" <<'REMOTE'
 root=$1 suite=$2
@@ -61,9 +66,11 @@ servers() { lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null | awk -v p="n$HOME/Pro
 for pid in $(servers); do kill -TERM "$pid" 2>/dev/null; done
 sleep 1
 for pid in $(servers); do kill -KILL "$pid" 2>/dev/null; done
+[ -f "$root/model.pid" ] && kill "$(cat "$root/model.pid")" 2>/dev/null
 rm -rf "$root" "$HOME/Products/First product"
 rmdir "$HOME/Products" 2>/dev/null
 defaults delete "$suite" >/dev/null 2>&1
+rm -f "$HOME/Library/Preferences/$suite.plist"
 [ -e "$HOME/Products" ] && echo "[guided-live] left in ~/Products: $(ls -A "$HOME/Products")"
 exit 0
 REMOTE
@@ -71,16 +78,41 @@ REMOTE
 }
 trap clean_up EXIT
 
-if ! REMOTE_HOME=$(remote "$ROOT" "$SUITE" <<'REMOTE'
+SCRIPTED=${FD_GUIDED_LIVE_SCRIPTED:-0}
+NEW_PROFILE=${FD_GUIDED_LIVE_NEW_PROFILE:-$SCRIPTED}
+[ "$SCRIPTED" != 1 ] || rsync -a -e "ssh ${SSH_OPTS[*]}" scripts/guidedprobe/scripted_model.py "$HOST:$ROOT.py"
+if ! REMOTE_HOME=$(remote "$ROOT" "$SUITE" "$NEW_PROFILE" "$SCRIPTED" <<'REMOTE'
 set -e
-root=$1 suite=$2
+root=$1 suite=$2 new_profile=$3 scripted=$4
 [ ! -e "$HOME/Products" ] || { echo "~/Products is already there" >&2; exit 1; }
 umask 077
-mkdir "$root" "$root/claude"
-printf '{"claudeMdExcludes": ["%s/.claude/**"]}\n' "$HOME" > "$root/claude/settings.json"
-id=F11D0000-0000-4000-8000-000000000002
-account=$(printf '{"agent":"claude","displayName":"First run","home":"file://%s/claude/","id":"%s"}' "$root" "$id")
-json=$(printf '{"globalFlags":{"passthrough":[],"values":{}},"projectFlags":{},"shell":{"clearChildSessionMarker":true,"environment":{}},"storedAccountList":{"entries":[{"account":%s}]},"storedAccounts":[%s],"storedAgentAccountDefaults":{"accounts":{"claude":"%s"}}}' "$account" "$account" "$id")
+mkdir "$root"
+if [ "$new_profile" = 1 ]; then
+  mkdir "$root/claude"
+  # claude finds ~/.claude/CLAUDE.md from every folder below the home folder, whatever its profile is.
+  printf '{"claudeMdExcludes": ["%s/.claude/**"]}\n' "$HOME" > "$root/claude/settings.json"
+  id=F11D0000-0000-4000-8000-000000000002
+  account=$(printf '{"agent":"claude","displayName":"First run","home":"file://%s/claude/","id":"%s"}' "$root" "$id")
+  accounts=$(printf ',"storedAccountList":{"entries":[{"account":%s}]},"storedAccounts":[%s],"storedAgentAccountDefaults":{"accounts":{"claude":"%s"}}' "$account" "$account" "$id")
+  flags='{}'
+else
+  accounts=
+  flags='{"--setting-sources":{"value":{"_0":"project,local"}},"--strict-mcp-config":{"on":{}}}'
+fi
+# xcodebuild has macOS copy its log to every program the app starts: ten lines under each `fd-guide`, which
+# nobody who opens the app ever sees.
+printf '#!/bin/sh\nunset OS_ACTIVITY_DT_MODE\nexec %s "$@"\n' "$SHELL" > "$root/shell"
+chmod 700 "$root/shell"
+environment='"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"'
+if [ "$scripted" = 1 ]; then
+  mv "$root.py" "$root/model.py"
+  nohup python3 "$root/model.py" "$HOME/Products/First product" "$root/model.port" "$root/model.log" >/dev/null 2>&1 &
+  echo $! > "$root/model.pid"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/model.port" ] && break; sleep 0.5; done
+  environment="$environment$(printf ',"ANTHROPIC_BASE_URL":"http://127.0.0.1:%s","ANTHROPIC_API_KEY":"scripted","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"' "$(cat "$root/model.port")")"
+  flags='{"--permission-mode":{"value":{"_0":"acceptEdits"}},"--allowedTools":{"list":{"_0":["Bash(fd-guide *)","Bash(python3 -m http.server *)","Bash(curl *)"]}}}'
+fi
+json=$(printf '{"globalFlags":{"passthrough":[],"values":%s},"projectFlags":{},"shell":{"shellOverride":"%s/shell","clearChildSessionMarker":true,"environment":{%s}}%s}' "$flags" "$root" "$environment" "$accounts")
 defaults write "$suite" preferences.v1 -data "$(printf %s "$json" | xxd -p | tr -d '\n')"
 echo "$HOME"
 REMOTE
@@ -89,6 +121,9 @@ REMOTE
   exit 2
 fi
 MADE=1
+# claude names a project's folder after its path, with a dash for everything that is not a letter or a digit.
+TRANSCRIPTS="$REMOTE_HOME/.claude/projects/$(printf %s "$REMOTE_HOME/Products/First product" | tr -c 'A-Za-z0-9' '-')"
+[ "$NEW_PROFILE" != 1 ] || TRANSCRIPTS="$ROOT/claude/projects"
 
 set +e
 FD_UITEST_ONLY="FlightDeckUITests/GuidedLiveUITests" \

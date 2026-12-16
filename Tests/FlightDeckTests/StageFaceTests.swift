@@ -52,6 +52,19 @@ final class StageFaceTests: XCTestCase {
         XCTAssertEqual(unreadable.lamp, .asking)
     }
 
+    func testAnAgentThatCannotAnswerSaysSo() {
+        func face(_ turn: GuideStage.Turn, _ trouble: GuideStage.Trouble) -> StageFace {
+            StageFace(turn: turn, keys: [], approval: .ready(digest: "d"), trouble: trouble, agent: "Claude")
+        }
+        let signedOut = face(.theirs, .signedOut)
+        XCTAssertEqual(signedOut.line, "Claude is not signed in")
+        XCTAssertEqual(signedOut.detail, "Type /login in the terminal, then press Return.")
+        XCTAssertEqual(signedOut.lamp, .asking)
+        XCTAssertFalse(signedOut.canTalk)
+        XCTAssertEqual(face(.theirs, .failed).line, "Claude could not answer")
+        XCTAssertEqual(face(.typing, .signedOut).line, "Press Return to send yours.", "they are writing the command")
+    }
+
     func testApprovalNamesTheTextItIsFor() {
         XCTAssertEqual(face(.theirs, approval: .ready(digest: "d")).approve, .plan(digest: "d"))
         XCTAssertEqual(face(.theirs, approval: .changed(digest: "e"), canKeep: true).approve, .change(digest: "e", canKeepOld: true))

@@ -33,6 +33,9 @@ final class GuideStage: ObservableObject {
         case changed(digest: String)
     }
 
+    /// Why the last turn has no answer in it.
+    enum Trouble: Equatable { case signedOut, failed }
+
     /// One part of the plan that is not what was approved: `before` holds the approved words. Either
     /// `isEmpty` where that side does not have the part. The product's name is one, with the id "name".
     typealias Change = Plan.Change
@@ -48,6 +51,9 @@ final class GuideStage: ObservableObject {
     @Published private(set) var turn: Turn = .working
     /// The sentence of the key just pressed, until the agent starts on it.
     @Published private(set) var saying: String?
+    /// Set while it is the person's turn only because the agent could not take its own. "What's next?" was
+    /// offered then, and every press failed again in a second.
+    @Published private(set) var trouble: Trouble?
     /// Keys have just appeared and take no press yet. Only for how they look: `press` checks by itself.
     @Published private(set) var isSettling = false
     @Published private(set) var product: URL?
@@ -150,6 +156,7 @@ final class GuideStage: ObservableObject {
     func somethingWasSent() {
         sentAt = now()
         sent = []
+        if trouble != nil { trouble = nil }
         put([])
         turn = .working
     }
@@ -191,6 +198,11 @@ final class GuideStage: ObservableObject {
     /// The keys for the reply that has just ended: the skill's, or the standard set for such a reply.
     private func offerKeys() {
         guard sent.isEmpty else { return put(sent) }
+        switch trouble {
+        case .signedOut: return put([])
+        case .failed: return put([Self.tryAgain])
+        case nil: break
+        }
         readingReply?.cancel()
         readingReply = Task { [weak self, pause, seams, tab] in
             await pause()
@@ -199,6 +211,8 @@ final class GuideStage: ObservableObject {
             self.put(StageRules.standardKeys(afterQuestion: reply.map(StageRules.asks) ?? false))
         }
     }
+
+    private static let tryAgain = GuideKey(label: "Try again", says: "Please try again.")
 
     /// Waits for what `refresh` started. For tests.
     func settle() async { await readingReply?.value }
@@ -234,16 +248,23 @@ final class GuideStage: ObservableObject {
             if before == .idle, sentAt == nil { sent = [] }
             forgetMessage()
             put([])
+            if trouble != nil { trouble = nil }
             if turn != .working { turn = .working }
         case .dialog: lookAtDialog(seams)
         case .idle:
             if building != nil, status?.activity == .idle { building = nil }
+            // Read from the transcript, so it can come a moment after the turn has ended.
+            let trouble = seams.trouble(of: tab), isNews = trouble != self.trouble
             if let at = sentAt {
                 // Still to be typed, or typed and not seen to start. A turn too quick to be seen ends here too.
                 guard !seams.hasQueuedPrompt(tab), now().timeIntervalSince(at) > Self.patience else { return }
                 forgetMessage()
+                if isNews { self.trouble = trouble }
                 offerKeys()
-            } else if before != .idle { offerKeys() }
+            } else {
+                if isNews { self.trouble = trouble }
+                if before != .idle || isNews { offerKeys() }
+            }
             let isEmpty = (seams.draft(of: tab, fresh: false) ?? "").isEmpty
             // An empty prompt may be one that was just sent, so it is believed on the second look.
             let next: Turn = isEmpty && (promptWasEmpty || turn != .typing) ? .theirs : .typing
@@ -435,6 +456,8 @@ protocol GuideStageSeams: AnyObject {
     func showsSetupScreen(_ tab: UUID) -> Bool
     /// Whether a message for this tab is accepted and not typed yet.
     func hasQueuedPrompt(_ tab: UUID) -> Bool
+    /// Whether the last turn ended without an answer, as the tab's own error icon says it.
+    func trouble(of tab: UUID) -> GuideStage.Trouble?
     /// The reply the last turn ended on; nil when it ended on anything else.
     func lastReply(of tab: UUID) async -> String?
     /// The id of the dialog that is up, from memory. Nil when it cannot be named.

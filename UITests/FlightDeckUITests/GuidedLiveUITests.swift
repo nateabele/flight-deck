@@ -63,12 +63,16 @@ final class GuidedLiveUITests: XCTestCase {
         note("pressed No")
     }
 
+    /// What claude says in place of an answer when it cannot reach a model as anybody.
+    private static let signedOut = ["Please run /login", "Invalid API key"]
+
     /// Claude's own setup screens come first. Each is answered the way a person would, and named.
     private func claudeSpeaksFirst() throws {
         var answered: [String] = []
         let spoke = until(180) { look in
             if look.isTheirs, !look.keys.isEmpty { return true }
-            if let screen = SetupScreen.read(look.terminal), answered.last != screen.name || look.terminal != self.lastSetup {
+            // Not before the stage is there: the first tab, behind the question, shows the same screens.
+            if look.line != nil, let screen = SetupScreen.read(look.terminal), answered.last != screen.name || look.terminal != self.lastSetup {
                 // Read twice: a screen half drawn is answered wrong.
                 self.wait(1)
                 let again = self.look()
@@ -91,6 +95,7 @@ final class GuidedLiveUITests: XCTestCase {
         shoot("claude-speaks")
         guard spoke else { throw Stopped(description: "claude did not speak first in three minutes") }
         let look = look()
+        guard !Self.signedOut.contains(where: look.terminal.contains) else { throw Stopped(description: "claude is not signed in on this Mac") }
         XCTAssertTrue(look.terminal.contains("What would you like to make?"), "claude's first words were not the question")
         XCTAssertEqual(look.sections.count, 5, "five lines")
         XCTAssertTrue(look.filled.isEmpty, "an empty plan; has \(look.filled)")
@@ -101,6 +106,9 @@ final class GuidedLiveUITests: XCTestCase {
 
     /// Typed, and with no click into the terminal first: a person who was just asked a question types.
     private func firstAnswer() throws {
+        guard look().sections.count == 5, look().terminal.contains("What would you like to make?") else {
+            throw Stopped(description: "there is no conversation to go on with")
+        }
         let before = look()
         app.typeText(Self.sentence)
         if !until(5, { $0.squeezed.contains(Self.squeeze("order bread for Saturday")) }) {
@@ -115,6 +123,7 @@ final class GuidedLiveUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         try nextTurn(after: before, what: "the first answer")
         let after = look()
+        XCTAssertTrue(after.sections.contains { $0.text.lowercased().contains("bread") }, "the plan does not say what they asked for: \(after.sections)")
         XCTAssertFalse(after.filled.isEmpty, "the plan gained nothing from the first answer")
         XCTAssertNotEqual(after.keys, before.keys, "the keys are those of the question before")
         shoot("first-answer")
@@ -274,7 +283,7 @@ final class GuidedLiveUITests: XCTestCase {
                 look.keys.append(node.label)
             } else if id.hasPrefix("guide-stage-section-") {
                 let part = String(id.dropFirst("guide-stage-section-".count))
-                let text = node.elementType == .button ? "Nothing yet" : (node.value as? String ?? node.label)
+                let text = node.label.split(separator: ".", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
                 if !look.sections.contains(where: { $0.id == part }) { look.sections.append(.init(id: part, text: text)) }
             } else if id == "guide-stage-approve" {
                 look.approve = node.isEnabled
@@ -301,7 +310,8 @@ final class GuidedLiveUITests: XCTestCase {
     private func until(_ seconds: TimeInterval, _ condition: (Look) -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         repeat {
-            if condition(look()) { return true }
+            let look = look()
+            if condition(look) { return true }
             wait(0.15)
         } while Date() < deadline
         return false

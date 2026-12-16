@@ -20,6 +20,8 @@ final class GuideStageTests: XCTestCase {
         func status(of tab: UUID) -> SessionStatus? { status }
         func draft(of tab: UUID, fresh: Bool) -> String? { draft }
         func showsSetupScreen(_ tab: UUID) -> Bool { setup }
+        var trouble: GuideStage.Trouble?
+        func trouble(of tab: UUID) -> GuideStage.Trouble? { trouble }
         func hasQueuedPrompt(_ tab: UUID) -> Bool { queued }
         func lastReply(of tab: UUID) async -> String? { reply }
         func dialogCall(of tab: UUID) -> String? { open?.callID }
@@ -247,6 +249,28 @@ final class GuideStageTests: XCTestCase {
     }
 
     // MARK: Whose turn
+
+    /// Seen live: signed out, claude failed every turn in a second, and "What's next?" was offered after each.
+    func testATurnThatFailedOffersNothingThatFailsAgain() async {
+        await be(.busy)
+        await be(.idle)
+        XCTAssertFalse(stage.keys.isEmpty)
+        seams.trouble = .signedOut   // read from the transcript a moment after the turn ended
+        await be(.idle)
+        XCTAssertEqual(stage.trouble, .signedOut)
+        XCTAssertEqual(stage.keys, [])
+        stage.somethingWasSent()
+        XCTAssertNil(stage.trouble)
+        await be(.busy)
+        seams.trouble = .failed
+        await be(.idle)
+        XCTAssertEqual(stage.keys.map(\.label), ["Try again"])
+        seams.trouble = nil
+        await be(.busy)
+        await be(.idle)
+        XCTAssertNil(stage.trouble)
+        XCTAssertNotEqual(stage.keys.map(\.label), ["Try again"])
+    }
 
     func testTurns() async {
         await be(nil)

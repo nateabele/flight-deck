@@ -37,7 +37,7 @@ struct StageFace: Equatable {
     /// plan is not on screen, where it can be read but not approved.
     init(turn: GuideStage.Turn, keys: [GuideKey], saying: String? = nil, building: String? = nil,
          approval: GuideStage.Approval = .notReady, canKeepOldPlan: Bool = false, hasProduct: Bool = false, isFolded: Bool = false,
-         agent: String = "Claude") {
+         trouble: GuideStage.Trouble? = nil, agent: String = "Claude") {
         switch turn {
         case .dialog:
             // Nothing else is offered: whatever it asks in the terminal comes first.
@@ -79,12 +79,22 @@ struct StageFace: Equatable {
             if turn == .theirs { (line, detail) = ("The plan changed", "Nothing new is built until you say.") }
         case .notReady, .approved: break
         }
+        // Over everything else that may be theirs to do: none of it gets an answer until this is put right.
+        guard turn == .theirs, let trouble else { return }
+        canTalk = false
+        switch trouble {
+        case .signedOut:
+            lamp = .asking
+            (line, detail) = ("\(agent) is not signed in", "Type /login in the terminal, then press Return.")
+        case .failed: (line, detail) = ("\(agent) could not answer", "Try again. The terminal says what went wrong.")
+        }
     }
 
     @MainActor
     init(_ stage: GuideStage, isFolded: Bool = false, agent: String) {
         self.init(turn: stage.turn, keys: stage.keys, saying: stage.saying, building: stage.building, approval: stage.approval,
-                  canKeepOldPlan: stage.canKeepOldPlan, hasProduct: stage.product != nil, isFolded: isFolded, agent: agent)
+                  canKeepOldPlan: stage.canKeepOldPlan, hasProduct: stage.product != nil, isFolded: isFolded,
+                  trouble: stage.trouble, agent: agent)
     }
 }
 

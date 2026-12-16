@@ -52,6 +52,7 @@ final class ComposerDraftTests: XCTestCase {
         XCTAssertEqual(ClaudeTextChannel().draft(screen), "")
         XCTAssertEqual(ClaudeTextChannel().draft(Screen(claudeBox(["❯"]))), "")
         XCTAssertEqual(ClaudeTextChannel().draft(Screen(claudeBox(["❯ Press up to edit queued messages"]))), "")
+        XCTAssertEqual(ClaudeTextChannel().draft(Screen(claudeBox(["❯ Once fixed, resend your message"]))), "")
     }
 
     func testClaudeJoinsAWrappedDraftWithASpace() {

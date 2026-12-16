@@ -45,6 +45,11 @@ struct ClaudeTextChannel: AgentTextChannel {
     /// `hasComposerBox` and `submit()` kills-and-compares regardless.
     static let queuedMessagesHint = "Press up to edit queued messages"
 
+    /// The same, after a turn that claude could not run at all, for a bad key or sign-in (2.1.348). Read as
+    /// a draft, it told somebody who had typed nothing to "Press Return to send yours."
+    static let resendHint = "Once fixed, resend your message"
+    private static let fixedHints: Set<String> = [queuedMessagesHint, resendHint]
+
     /// How many settle hops Return waits for the paste to show before it goes out anyway:
     /// 16 × `SessionStore.injectionSettle`'s 120ms, about two seconds. A claude still busy
     /// that long after the paste is rare, and a screen this build cannot read must not hold
@@ -115,7 +120,7 @@ struct ClaudeTextChannel: AgentTextChannel {
               bar.rows.count == 1
         else { return false }
         let content = bar.content.trimmingCharacters(in: .whitespaces)
-        return content.isEmpty || content == Self.queuedMessagesHint
+        return content.isEmpty || Self.fixedHints.contains(content)
     }
 
     /// **The empirical fact everything here rests on: claude's composer is the FULL box.** A
@@ -195,9 +200,9 @@ struct ClaudeTextChannel: AgentTextChannel {
         return Self.isPlaceholder(text) ? "" : text
     }
 
-    /// The empty box's two looks: the rotating `Try "…"` hint, and the queued-messages hint.
+    /// The empty box's looks: the rotating `Try "…"` hint, and the fixed ones.
     static func isPlaceholder(_ text: String) -> Bool {
-        text.isEmpty || text == queuedMessagesHint
+        text.isEmpty || fixedHints.contains(text)
             || (text.hasPrefix("Try \"") && text.hasSuffix("\"") && text.count > 6)
     }
 
