@@ -5507,3 +5507,19 @@ A to E are the five projects that had Flight Control on. Left:
 - **Desktop swap not done by this closeout.** The only desktop change since the 06:49 swap is b94547811 (fc
   re-estimate), committed 22:20 by another live session; FC Stalls / FC Task Flow / Keyboard Shortcuts were busy
   and the checkout held their uncommitted desktop edits, so a swap from here risked clobbering theirs.
+
+## Sidebar projects and intake groups slide (2026-12-15)
+- **The slide has not been watched in the installed app.** `9ae3851e0` is installed (swap at 13:47). The evidence is
+  `SidebarDisclosureAnimationTests` on macOS 26 and, after that commit's message was written, on macOS 15.7.2 too,
+  plus a standalone rig. Look at a real toggle with many sessions open.
+- **Some changes still jump.** Only a toggle made in the sidebar slides. One from the phone, a tab opened in a
+  collapsed project, and an intake with sessions in two projects (both its groups change at once) do not.
+- **The phone build is due.** FleetKit's `FleetClient` fix (a second dial on one client was ended by the first one's
+  receive) is on master and not on the phone. The Release build succeeded, but Mobile3 was locked and refused the
+  install twice. Unlock it and run `./scripts/deploy-phone.sh --release`.
+- **hostd was not rebuilt.** FleetKit changed, but none of the files that the Linux host compiles did
+  (`Packages/HostDaemonLinux/Sources/PairingCore`).
+- **The installed app has uncommitted index code in it.** The swap was built with another session's edits to
+  `Packages/FlightIndex/src/guard.rs` in the checkout.
+- **Full gate on the UI-test Mac:** 3031 logic tests passed; of 9846 app tests, only the two
+  `IntakeThreadServiceTests` recorded above on master failed (the runner is started twice). They are still open.
