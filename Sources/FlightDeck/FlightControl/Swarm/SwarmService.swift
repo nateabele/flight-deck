@@ -90,6 +90,11 @@ final class SwarmService: ObservableObject {
     var turnEvidence: (UUID, Date) -> TurnEvidence = { _, _ in .unknown }
     /// Brings a tab forward (a blocked card's Open Tab). Wired by `SessionStore.useSwarmService`.
     var openSession: (UUID) -> Void = { _ in }
+    /// Opens the settings where a project gets its separate branches, or says why it cannot. Wired by
+    /// `SessionStore.useSwarmService`.
+    var openLaneSettings: (_ project: String) -> String? = { _ in nil }
+    /// What a person asked of the intakes' cards, and the answers.
+    let laneDesk = LaneDesk()
     /// Sessions whose transcript has been read for a block, or is being read.
     private var seeded: Set<UUID> = []
     /// Bumped whenever a session's block is set or cleared, so a transcript read that finishes
@@ -112,7 +117,13 @@ final class SwarmService: ObservableObject {
     /// The landing service, once it is attached; the screens ask it what lands.
     weak var landings: (any LandingSurface)?
     /// A landing began, moved on or ended: what shows swarms draws again.
-    func landingChanged() { publish() }
+    func landingChanged() {
+        laneDesk.landingsMoved { id in
+            // A branch whose swarm was stopped has no landing, and waits for the person all the same.
+            landings?.view(id)?.needsYou ?? (records[id]?.state == .stopped)
+        }
+        publish()
+    }
     /// Whether a lane has work that is not on main. The landing service sets it. Until then git is asked
     /// whether main has the lane's commits.
     var hasUnlandedWork: ((UUID) async -> Bool)?
@@ -633,9 +644,17 @@ final class SwarmService: ObservableObject {
     func laneRemoved(_ id: UUID) {
         guard records[id] != nil else { return }
         records[id]?.laneMade = false
+        records[id]?.keptBecause = nil
         records[id]?.setupRun = nil
         // It has nothing more to do, and has the record as it was.
         controllers[id] = nil
+        persist(); publish()
+    }
+
+    /// The lane has landed and something in it may still be wanted.
+    func laneKept(_ id: UUID, because why: String) {
+        guard records[id] != nil, records[id]?.keptBecause != why else { return }
+        records[id]?.keptBecause = why
         persist(); publish()
     }
 

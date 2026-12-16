@@ -468,6 +468,32 @@ final class FleetModelTests: XCTestCase {
         XCTAssertEqual(tally.count("recentlyClosed"), 1, "a new project must not re-ask for the reopen stack")
     }
 
+    /// The Mac sends an intake and its swarm as two events, in either order, and only the swarm
+    /// carries why a landing stopped. The banner the first one raised must end up with that reason.
+    func testAStoppedLandingsBannerGetsItsReasonWhicheverEventComesFirst() async throws {
+        let line = "Landing stopped: main changed the same files 3 times"
+        for swarmFirst in [false, true] {
+            let model = try await connectedModel(tally: RequestTally())
+            let project = try XCTUnwrap(model.fleet.projects.first?.id)
+            let intake = UUID()
+            func summary(_ needsYou: Bool) -> WireIntakeSummary {
+                WireIntakeSummary(id: intake, title: "History", state: "released", needsAttention: needsYou,
+                                  createdAt: Date(timeIntervalSince1970: 0), execution: "landing", landingNeedsYou: needsYou)
+            }
+            let swarm = WireSwarm(state: "running", summary: "", banner: nil, agents: [], meters: [], waiting: 0, id: UUID(), intake: intake,
+                                  landing: WireLanding(stage: "halted", line: line, since: Date(timeIntervalSince1970: 0), needsYou: true))
+            server.broadcast(.event(seq: 1, .projectIntakes(project: project, intakes: [summary(false)])))
+            let stopped = FleetEvent.projectIntakes(project: project, intakes: [summary(true)])
+            let swarms = FleetEvent.projectSwarms(project: project, swarms: [swarm])
+            server.broadcast(.event(seq: 2, swarmFirst ? swarms : stopped))
+            server.broadcast(.event(seq: 3, swarmFirst ? stopped : swarms))
+
+            try await waitUntil(timeout: 10) { model.flightControl.banners.first?.title == line }
+            XCTAssertEqual(model.flightControl.banners.map(\.title), [line], "swarm first: \(swarmFirst)")
+            server.stop()
+        }
+    }
+
     /// One project, two sessions — enough for `newSessionOptions`' one-request-per-project
     /// count to be meaningful without needing a per-project tally of its own.
     private static let fleet = FleetSnapshot(projects: [

@@ -60,7 +60,7 @@ public struct LaneSettings: Codable, Equatable, Sendable {
     /// either name (`*`, `**`, `.*`, `.b*`) is refused, with the project's own `Glob`, without
     /// case: APFS is case-insensitive. This is a guard on what is saved, not on what is
     /// copied: the copier must still skip both names at any depth.
-    static func copyProblem(_ entry: String) -> String? {
+    public static func copyProblem(_ entry: String) -> String? {
         if entry.hasPrefix("/") { return "copy entry \(entry) is absolute" }
         if entry.contains("..") { return "copy entry \(entry) leaves the checkout" }
         let parts = entry.split(separator: "/").filter { $0 != "." }.map(String.init)
@@ -75,14 +75,14 @@ public struct LaneSettings: Codable, Equatable, Sendable {
     }
 
     /// 1 to 32 of `[a-z0-9-]`: it goes into an agent's prompt and a lock token.
-    static func validStackName(_ name: String) -> Bool {
+    public static func validStackName(_ name: String) -> Bool {
         (1...32).contains(name.count)
             && name.unicodeScalars.allSatisfy { ($0.value >= 0x61 && $0.value <= 0x7A) || ($0.value >= 0x30 && $0.value <= 0x39) || $0 == "-" }
     }
 
     /// git's own rules for a branch name (`git check-ref-format --branch`): it goes into git's arguments, and
     /// anybody who can change the repository can change it.
-    static func validBranch(_ name: String) -> Bool {
+    public static func validBranch(_ name: String) -> Bool {
         guard !name.isEmpty, name != "@", name != "HEAD", !name.hasPrefix("-"), !name.hasSuffix("."), !name.contains(".."), !name.contains("@{"),
               !name.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F || "~^:?*[\\".unicodeScalars.contains($0) }) else { return false }
         return name.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
@@ -138,6 +138,11 @@ public struct LaneSettingsStore: Sendable {
     /// Refuses while the current file is invalid: it is the user's to fix, and a save from
     /// Settings' view would destroy it. Also refuses settings `load` would reject.
     public func save(_ s: LaneSettings, project: URL) throws {
+        // Not made again: a project that somebody deleted or moved would come back as an empty folder.
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: project.path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw LaneSettingsUnwritable(why: "the project's folder is gone")
+        }
         if case .invalid(let why) = load(project: project) { throw LaneSettingsUnwritable(why: why) }
         if let problem = s.problem { throw LaneSettingsUnwritable(why: problem) }
         let url = Self.fileURL(project: project)

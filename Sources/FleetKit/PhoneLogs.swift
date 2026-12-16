@@ -208,7 +208,7 @@ public enum FleetCapability {
 
     /// This peer knows the intake `execution` value `landing`. Its own claim, because shipped phones
     /// already send `executionStates`. A peer without it is sent `executing`, or `blocked` when
-    /// `landingNeedsYou` is true (`FleetService.adapted`). Not in `supported` until the phone draws it.
+    /// `landingNeedsYou` is true (`FleetService.adapted`).
     public static let landingState = "landingState"
 
     /// This peer decodes `ServerFrame.caughtUp`, the frame that ends a resume's replay. A
@@ -238,5 +238,5 @@ public enum FleetCapability {
     /// what is actually being advertised: a phone whose app forgot to install a log provider
     /// still answers, with `unhandled`, which is a refusal the Mac can print rather than a
     /// request that never comes back.
-    public static let supported = [logs, flightControl, swarm, swarms, caughtUp, cloud, hosts, namedPaths, moving, executionStates]
+    public static let supported = [logs, flightControl, swarm, swarms, caughtUp, cloud, hosts, namedPaths, moving, executionStates, landingState]
 }

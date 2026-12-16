@@ -251,7 +251,7 @@ struct IntakeDetailView: View {
                 ReviewBar(service: service, intake: intake, review: review, loadFailed: reviewFailed,
                           expanded: reviewExpanded,
                           onDiscard: DetailLayout.closeAction(for: intake.state) != nil ? { confirmingDiscard = true } : nil,
-                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 }, eta: reviewETA, tasks: taskFocus)
+                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 }, eta: reviewETA, tasks: taskFocus, swarm: swarm)
             }
             if sections.contains(.releasedBar) {
                 Divider()
@@ -399,7 +399,7 @@ struct IntakeDetailView: View {
                          setRequestShown: { requestExpanded = $0 }, setClarificationsShown: { clarificationsShown = $0 })
                 .equatable()
             if intake.state == .released || intake.state == .partiallyReleased {
-                IntakeSwarmSlot(swarm: swarm, project: intake.projectPath, intake: intake.id,
+                IntakeSwarmSlot(swarm: swarm, project: intake.projectPath, intake: intake.id, status: service.displayStatus(intake),
                                 tasks: intake.release?.idMap.values.sorted() ?? [], onRunTasks: onRunTasks)
             }
         }
@@ -1715,7 +1715,7 @@ private struct DetailHeader: View, Equatable {
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(Capsule().fill(.quaternary))
                     .accessibilityLabel("State: \(IntakeStatePill.stateName(status))")
-                    .help(status.waitingOn.isEmpty ? "" : "Waiting on " + status.waitingOn.joined(separator: ", "))
+                    .help(status.waitingLine ?? "")
                     .accessibilityIdentifier("intake-state-eyebrow")
             }
             if !namedPaths.isEmpty {

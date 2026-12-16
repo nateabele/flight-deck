@@ -1166,6 +1166,8 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                 case .projectIntakes(let project, let intakes):
                     guard let self else { return }
                     self.flightControl.intakesChanged(project: project, intakes: intakes, fleet: self.fleet)
+                case .projectSwarms(_, let swarms):
+                    self?.flightControl.swarmsChanged(swarms)
                 default:
                     break
                 }

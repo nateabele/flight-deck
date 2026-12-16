@@ -216,6 +216,47 @@ final class ReleasedNowModelTests: XCTestCase {
         }
     }
 
+    func testALandingIsItsOwnPillNeutralUntilItNeedsYou() {
+        // Its last wave: every task is closed, and the intake is still not done.
+        let review = F.review([F.task("a", "done")])
+        func landing(_ needsYou: Bool?) -> ReleasedNowModel {
+            ReleasedNowModel(review: review, execution: "landing", landingNeedsYou: needsYou, now: now)
+        }
+        XCTAssertEqual(landing(false).pill, .landing(needsYou: false))
+        XCTAssertEqual(landing(nil).pill, .landing(needsYou: false))
+        XCTAssertEqual(landing(true).pill, .landing(needsYou: true))
+        XCTAssertEqual(landing(true).pill.word, "Landing")
+        XCTAssertEqual(landing(false).pill.tint, .secondary)
+        XCTAssertEqual(landing(true).pill.tint, .orange)
+        XCTAssertNil(landing(false).eta, "no task is left to estimate")
+        XCTAssertNil(landing(false).nothingRunning)
+        XCTAssertEqual(ReleasedNowModel(review: F.review([F.task("a", "inProgress")]), execution: "landing", now: now).eta, "ETA —")
+    }
+
+    /// The review's own value stands in when the summary has none, and its flag comes with it.
+    func testTheReviewsLandingStandsInForTheSummarys() {
+        var review = F.review([F.task("a", "inProgress")], execution: "landing")
+        review.landingNeedsYou = true
+        XCTAssertEqual(model(review).pill, .landing(needsYou: true))
+        XCTAssertEqual(ReleasedNowModel(review: review, execution: "landing", landingNeedsYou: nil, now: now).pill,
+                       .landing(needsYou: false), "the summary is the newer read")
+    }
+
+    func testAnExecutionThisBuildDoesNotKnowIsNeverDone() {
+        XCTAssertEqual(model(F.review([F.task("a", "done")]), execution: "from a newer Mac").pill, .running)
+        XCTAssertEqual(model(F.review([F.task("a", "done")])).pill, .done, "no word from the Mac: the tasks say")
+    }
+
+    func testTheLCDNamesALandingAndWhoseMoveItIs() {
+        func word(_ needsYou: Bool?, state: String = "released") -> String? {
+            ReleasedNowModel.lcdWord(state: state, execution: "landing", waitingOn: nil, landingNeedsYou: needsYou)
+        }
+        XCTAssertEqual(word(nil), "LANDING")
+        XCTAssertEqual(word(false), "LANDING")
+        XCTAssertEqual(word(true), "LANDING · YOUR TURN")
+        XCTAssertEqual(word(true, state: "partiallyReleased"), "LANDING · YOUR TURN")
+    }
+
     func testTheLCDReadsNaturallyForTheNewExecutionStates() {
         for (execution, word) in [("starting", "STARTING"), ("unstaffed", "UNSTAFFED"), ("stalled", "STALLED"),
                                   ("waitingOnYou", "WAITING ON YOU")] {
@@ -236,15 +277,18 @@ final class ReleasedNowModelTests: XCTestCase {
     }
 
     func testTheStripReadsExecutionOnceReleasedAndReviewWhileInReview() {
-        func nowText(state: String, execution: String?) -> String {
+        func nowText(state: String, execution: String?, landingNeedsYou: Bool? = nil) -> String {
             let summary = WireIntakeSummary(id: UUID(), title: "T", state: state, needsAttention: false, now: "Review",
-                                            createdAt: Date(timeIntervalSince1970: 0), execution: execution)
+                                            createdAt: Date(timeIntervalSince1970: 0), execution: execution,
+                                            landingNeedsYou: landingNeedsYou)
             let detail = WireIntakeDetail(etag: "e", project: UUID(), summary: summary, intent: "i", servedAt: Date(timeIntervalSince1970: 0))
             return BoardStripModel(detail: detail).nowText
         }
         XCTAssertEqual(nowText(state: "released", execution: "waiting"), "WAITING ON GATE")
         XCTAssertEqual(nowText(state: "released", execution: "executing"), "EXECUTING")
         XCTAssertEqual(nowText(state: "review", execution: nil), "REVIEW · READY FOR YOU")
+        XCTAssertEqual(nowText(state: "released", execution: "landing"), "LANDING")
+        XCTAssertEqual(nowText(state: "released", execution: "landing", landingNeedsYou: true), "LANDING · YOUR TURN")
     }
 
     func testTheBlockedLineNamesTheAgentAndTheTask() {

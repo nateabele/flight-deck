@@ -33,7 +33,12 @@ extension WireIntakeSummary {
             case "paused": IntakeGlyph(symbol: "pause.fill", tone: .attention)
             // Not an error and nothing for you to do: it waits on something else closing.
             case "waiting": IntakeGlyph(symbol: "hourglass", tone: .quiet)
-            default: IntakeGlyph(symbol: "checkmark", tone: .quiet)
+            // Goes on by itself, so it is neutral until it has stopped and waits on you.
+            case "landing": IntakeGlyph(symbol: "airplane.arrival", tone: landingNeedsYou == true ? .attention : .quiet)
+            // nil: no tasks to follow, or an older Mac.
+            case "completed", nil: IntakeGlyph(symbol: "checkmark", tone: .quiet)
+            // From a newer Mac. A checkmark would say finished, and only `completed` is.
+            default: IntakeGlyph(symbol: "bolt.fill", tone: .live)
             }
         default:
             if needsAttention { IntakeGlyph(symbol: "pause.fill", tone: .attention) }

@@ -58,11 +58,11 @@ public struct SwarmHold: Codable, Equatable, Sendable {
         }
     }
     public var kind: Kind
-    /// As a person reads it: "making its worktree", "landing wave 2".
+    /// As a person reads it: "making its branch", "landing wave 2".
     public var reason: String
     public init(kind: Kind, reason: String) { self.kind = kind; self.reason = reason }
 
-    public static let preparing = SwarmHold(kind: .preparing, reason: "making its worktree")
+    public static let preparing = SwarmHold(kind: .preparing, reason: "making its branch")
     /// Set by the swarm itself when only landing is left. It lifts this one itself too, when there is
     /// work again or nothing left to land; any other landing hold is the landing's own.
     public static let lastWave = SwarmHold(kind: .landing, reason: "landing its last wave")
@@ -330,6 +330,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// have worked on its branch, so it is kept, also when somebody deletes its folder. Read it through
     /// `isLaneMade`: an older build keeps `lane` and drops this, and a lane it saved must not read as removed.
     public var laneMade: Bool? = nil
+    /// Why the lane was not removed after its work landed.
+    public var keptBecause: String? = nil
     /// The run of the lane's setup command (`GateRunner`), which goes on while the app restarts.
     public var setupRun: UUID? = nil
     public var hold: SwarmHold? = nil
@@ -395,6 +397,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         laneIndex = try c.decodeIfPresent(Int.self, forKey: .laneIndex)
         laneNote = try c.decodeIfPresent(String.self, forKey: .laneNote)
         laneMade = try c.decodeIfPresent(Bool.self, forKey: .laneMade)
+        keptBecause = try c.decodeIfPresent(String.self, forKey: .keptBecause)
         setupRun = try c.decodeIfPresent(UUID.self, forKey: .setupRun)
         hold = try c.decodeIfPresent(SwarmHold.self, forKey: .hold)
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []

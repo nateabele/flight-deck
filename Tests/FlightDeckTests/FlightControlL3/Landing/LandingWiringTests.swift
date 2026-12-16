@@ -134,9 +134,15 @@ final class LandingWiringTests: XCTestCase {
 
     /// codex runs all its tabs' commands in one process, under the token of whichever tab started it. The thread
     /// says whose command it is: here the Integrator's, under another tab's token.
-    func testAnAnswerCountsAsTheTabsWhoseThreadItIs() async throws {
+    func testAnAnswerCountsAsTheTabsWhoseThreadItIs() async throws { try await answerAsAThread(socket: "/tmp/codex.sock") }
+
+    /// Just launched, or reconnecting to codex. Only here do `lockCaller` and `controlCaller` differ for a tab's
+    /// own thread: the second falls back to the tab whose token it is.
+    func testAnAnswerCountsAsTheTabsWithNoConnectionToCodex() async throws { try await answerAsAThread(socket: nil) }
+
+    private func answerAsAThread(socket path: String?) async throws {
         var adapter = CodexAdapter(rpc: CodexRPC(transport: Codex()), rolloutExists: { _ in true })
-        adapter.sharedSocketPath = "/tmp/codex.sock"
+        adapter.sharedSocketPath = path
         let account = try XCTUnwrap(rig.preferences.account(for: .codex, project: rig.projectURL.path)?.id)
         for key in [account, nil] { rig.store.overrideAdapter(adapter, for: .codex, account: key) }
         let codex = try await rig.store.createSession(agent: .codex, in: rig.projectURL.path, selecting: false).get()

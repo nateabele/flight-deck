@@ -25,6 +25,8 @@ struct ReviewBar: View {
     var eta: ETAResult?
     /// Whose inspector field has the keyboard, when one does: ⌘↩ commits that field instead.
     @ObservedObject var tasks: TaskFocusModel
+    /// The project's swarms, which decide where the released tasks will run. Nil says nothing about it.
+    var swarm: SwarmService?
 
     @State private var releasing = false
     @State private var showsETA = false
@@ -32,7 +34,7 @@ struct ReviewBar: View {
 
     init(service: IntakeService, intake: Intake, review: ReleaseReview?, loadFailed: Bool = false,
          expanded: Bool = false, onDiscard: (() -> Void)? = nil, onNextDrifted: @escaping () -> Void = {},
-         onRetry: @escaping () -> Void = {}, eta: ETAResult? = nil, tasks: TaskFocusModel = TaskFocusModel()) {
+         onRetry: @escaping () -> Void = {}, eta: ETAResult? = nil, tasks: TaskFocusModel = TaskFocusModel(), swarm: SwarmService? = nil) {
         self.service = service
         self.intake = intake
         self.review = review
@@ -42,6 +44,7 @@ struct ReviewBar: View {
         self.onRetry = onRetry
         self.eta = eta
         self.tasks = tasks
+        self.swarm = swarm
         _expanded = State(initialValue: expanded)
     }
 
@@ -79,6 +82,7 @@ struct ReviewBar: View {
                     .padding(.top, 10)
                     .accessibilityIdentifier("review-bar-failure")
             }
+            if let swarm, !busy { ReleaseLaneLine(swarm: swarm, project: intake.projectPath, intake: intake.id) }
             HStack(spacing: 8) {
                 if let onDiscard {
                     Button("Discard", role: .destructive, action: onDiscard)
@@ -325,5 +329,38 @@ struct ReviewBar: View {
     private func driftReason(_ review: ReleaseReview, _ i: Int) -> String? {
         guard case .drifted(let reason, _)? = review.drift[i] else { return nil }
         return reason
+    }
+}
+
+/// Where the released tasks will run, when another intake is at work in the project: on a branch of their own,
+/// or in main beside it, and why.
+private struct ReleaseLaneLine: View {
+    @ObservedObject var swarm: SwarmService
+    let project: String
+    let intake: UUID
+    @Environment(\.controlActiveState) private var window
+    @State private var line: LaneCard.Line?
+    /// Why Set Up… opened nothing.
+    @State private var refusal: String?
+
+    private struct Asked: Equatable { var live: [UUID], isActive: Bool }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if let line {
+                VStack(alignment: .trailing, spacing: 4) {
+                    LaneLine(line: line) { _ in refusal = swarm.openLaneSettings(project) }
+                    if let refusal { LaneAnswer(text: refusal) }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, line == nil ? 0 : 10)
+        // It reads the project's settings file, so not in `body`: again when a swarm starts or ends, and when
+        // the person comes back, perhaps from Settings.
+        .task(id: Asked(live: swarm.liveRecords(forProject: project).map(\.id), isActive: window != .inactive)) {
+            line = LaneCard.start(swarm.laneChoice(project: project, intake: intake))
+        }
     }
 }

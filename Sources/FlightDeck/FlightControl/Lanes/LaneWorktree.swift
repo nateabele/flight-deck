@@ -159,6 +159,19 @@ struct LaneWorktree: Sendable {
         }
     }
 
+    /// How much each of these entries of a copy list would bring, as `clone` reads them; one that matches nothing
+    /// is left out.
+    func sizes(of entries: [String], in checkout: String) async -> [String: Int64] {
+        guard !entries.isEmpty, let roots = try? await ignoredPaths(in: checkout) else { return [:] }
+        let files = CheckoutFiles(root: checkout)
+        return entries.reduce(into: [:]) { sizes, entry in
+            let wanted = CopyEntry(entry)
+            for root in roots {
+                files.visit(root, wanted: wanted.reach, found: { sizes[entry, default: 0] += $0.bytes }, unreadable: { _, _ in })
+            }
+        }
+    }
+
     /// An empty `.beads`, where the project keeps its own out of git. With it `br` uses the main checkout's
     /// store; without it, the first one in a folder above, such as the home folder's. git does not show an
     /// empty folder. Never anything in it: that would be a second store.

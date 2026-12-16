@@ -28,6 +28,18 @@ enum PreferencesOpener {
         }
     }
 
+    /// Settings → Flight Control, with the project's parallel intakes open.
+    static func openLaneSettings(_ preferences: PreferencesStore?, project: String) {
+        selectLaneSettings(preferences, project: project)
+        open(preferences, tab: .flightControl)
+    }
+
+    /// Without opening anything, as `select`.
+    static func selectLaneSettings(_ preferences: PreferencesStore?, project: String) {
+        preferences?.laneSettingsProject = URL(fileURLWithPath: project).standardizedFileURL.path
+        select(preferences, tab: .flightControl)
+    }
+
     static func open(_ preferences: PreferencesStore?, tab: PreferencesTab, project: String? = nil) {
         // Choose the pane BEFORE the window opens: on a first open the view is built from
         // this value, and on a later one the published change moves the live selection.

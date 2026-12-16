@@ -88,6 +88,15 @@ final class FlightControlSidebarStatusTests: XCTestCase {
         }
     }
 
+    func testAStoppedLandingAndAWaitForCodeSayWhatTheyAre() {
+        let landing = row("P", .released, attention: true, execution: .landing)
+        XCTAssertEqual(FlightControlSidebarStatus.derive([landing]).help, "P: its landing stopped")
+        XCTAssertEqual(FlightControlSidebarStatus.derive([row("P", .released, execution: .landing)]), .idle, "one that goes on needs nobody")
+        var code = row("P", .released, attention: true, execution: .waiting)
+        code.waitingOn = "Router"
+        XCTAssertEqual(FlightControlSidebarStatus.derive([code]).help, "P: waiting on Router for a day")
+    }
+
     func testSeveralPlansNeedingYouAreCountedAndTheirReasonsListedOnce() {
         let rows = [row("A", .needsAnswers, attention: true), row("B", .awaitingChoice, attention: true),
                     row("C", .needsAnswers, attention: true)]
