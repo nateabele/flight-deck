@@ -208,6 +208,7 @@ private final class HandOffHost: HandoffHost {
     func catalogs() async -> AdapterCatalogs { await real.catalogs() }
     func reservedFiles(of session: SessionRef) -> [String]? { real.reservedFiles(of: session) }
     func sharedStack(for task: TaskRef) -> String? { nil }
+    func ownWorktrees(for task: TaskRef) async -> [String]? { nil }
     func reassign(task: TaskRef, to agentName: String) async -> String? { await real.reassign(task: task, to: agentName) }
     func carryLocks(from old: SessionRef, to new: SessionRef, task: TaskRef) { real.carryLocks(from: old, to: new, task: task) }
     func markHandedOff(_ handoff: CompletedHandoff) { real.markHandedOff(handoff) }

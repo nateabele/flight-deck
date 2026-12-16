@@ -48,6 +48,12 @@ final class OwnWorktreesTests: XCTestCase {
         XCTAssertFalse(OwnWorktrees.isDetected([entry("/w/a"), entry("/w/b")], tasks: [""]), "an empty id is in every name")
     }
 
+    func testTheFoldersOfATask() {
+        let entries = [entry("/w/fd-3x9"), entry("/w/x", "task/fd-3x9"), entry("/w/lt-3x9"), entry("/w/fd-3x9.2"), entry("/w/fd-7ab")]
+        XCTAssertEqual(OwnWorktrees.folders(of: "fd-3x9", in: entries), ["/w/fd-3x9", "/w/x"])
+        XCTAssertEqual(OwnWorktrees.folders(of: "", in: entries), [])
+    }
+
     func testTheTasksAreReadFromTheStoresFile() {
         let file = """
             {"id":"fd-3x9","title":"A \\"id\\":\\"x\\"","status":"closed"}

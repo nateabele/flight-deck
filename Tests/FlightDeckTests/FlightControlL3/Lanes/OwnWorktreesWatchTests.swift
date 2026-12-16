@@ -255,4 +255,71 @@ final class OwnWorktreesWatchTests: XCTestCase {
         _ = try await r.two()
         XCTAssertEqual(r.rig.launcher.delivered.map { $0.prompt.contains(everyFile) }, [true, true])
     }
+
+    // MARK: A hand-off
+
+    func testAHandOffFindsTheOldAgentsWorktree() async throws {
+        try await r.giveWorktrees(["fd-1", "fd-2", "fd-2.1"])
+        try await r.git("worktree", "add", "-q", "--detach", r.project + "/.worktrees/review-fd-1", in: r.project)
+        let watch = try XCTUnwrap(r.service.ownWorktrees), folder = try XCTUnwrap(CheckoutPath.real(r.project)) + "/.worktrees/" // as git spells it
+        let one = await watch.folders(of: "fd-1", in: r.project)
+        XCTAssertEqual(one, [folder + "fd-1", folder + "review-fd-1"])
+        let two = await watch.folders(of: "fd-2", in: r.project)
+        XCTAssertEqual(two, [folder + "fd-2"], "not that of its part")
+        let none = await watch.folders(of: "fd-3", in: r.project)
+        XCTAssertEqual(none, [])
+        // Made since the answer about the project, which is ten minutes old at most.
+        try await r.git("worktree", "add", "-q", folder + "fd-3", "-b", "task/fd-3", in: r.project)
+        let new = await watch.folders(of: "fd-3", in: r.project)
+        XCTAssertEqual(new, [folder + "fd-3"])
+    }
+
+    func testAHandOffElsewhereAsksForNoWorktree() async throws {
+        try await r.git("worktree", "add", "-q", r.project + "/.worktrees/fd-1", "-b", "task/fd-1", in: r.project)
+        let watch = try XCTUnwrap(r.service.ownWorktrees)
+        let found = await watch.folders(of: "fd-1", in: r.project)
+        XCTAssertNil(found, "one worktree is no habit")
+    }
+
+    // MARK: The app's own way to a launch
+
+    /// Every launch goes through the sheet's model, also the reconciler's and the phone's.
+    func testALaunchLooksFirstAndOnlyBesideAnotherSwarm() async throws {
+        let git = Git(), rig = SwarmRig()
+        git.says(true)
+        let service = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil, host: rig.host,
+                                   registry: RoutingCapabilityRegistry([]), clock: nil, now: { rig.now })
+        service.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds, allocator: rig.allocator, capacity: rig.capacity)
+        let watch = OwnWorktreesWatch(look: { _ in await git.ask() }, now: { rig.now })
+        service.ownWorktrees = watch
+        service.laneKeeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(LaneSettings(gate: "true")) },
+                                        setup: FakeLaneSetup().setup, laneStarted: { _ in }, hasOwnWorktrees: { watch.holdsBack($0, nil) })
+        rig.backend.statuses["t"] = TaskStatusReading(status: "open", assignee: nil)
+        func launch(_ tasks: [String]) async throws -> SwarmRecord {
+            let model = LaunchSheetModel(request: SwarmLaunchRequest(project: SwarmFixtures.project, filter: .intake(id: UUID(), tasks: tasks), title: "p"),
+                                         backend: rig.backend, service: service, registry: RoutingCapabilityRegistry([]), now: { rig.now })
+            let record = await model.launch()
+            return try XCTUnwrap(record)
+        }
+        let first = try await launch(["t"])
+        XCTAssertNil(first.laneNote)
+        XCTAssertEqual(git.asked, 0)
+        let second = try await launch(["t"])
+        XCTAssertEqual(second.laneNote, note)
+        XCTAssertEqual(git.asked, 1)
+        await service.settle()
+        XCTAssertNotEqual(service.record(id: first.id)?.state, .stopped, "it was there to share main with")
+
+        // The others end while git is asked: then this one has main to itself, and there is nothing to explain.
+        rig.now += OwnWorktreesWatch.keeps
+        git.hold(true)
+        async let third = launch(["t"])
+        while git.asked < 2 { try await Task.sleep(nanoseconds: 2_000_000) }
+        for swarm in [first, second] { service.stop(swarm: swarm.id) }
+        git.hold(false)
+        let alone = try await third
+        XCTAssertEqual(alone.lane, .main)
+        XCTAssertNil(alone.laneNote)
+        await service.settle()
+    }
 }

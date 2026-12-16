@@ -9,9 +9,7 @@ struct OwnWorktreesLook: Sendable {
 
     /// Nil when git could not say.
     func run(_ project: String, now: Date = Date()) async -> Bool? {
-        guard mayHaveWorktrees(project) else { return false }
-        guard let list = await git(["worktree", "list", "--porcelain", "-z"], in: project) else { return nil }
-        let entries = OwnWorktrees.entries(list)
+        guard let entries = await worktrees(project) else { return nil }
         guard entries.count >= OwnWorktrees.needed else { return false }
         guard let times = await git(["rev-list", "--no-walk", "--timestamp", "--ignore-missing"] + Set(entries.map(\.commit)).sorted(),
                                     in: project) else { return nil }
@@ -21,6 +19,12 @@ struct OwnWorktreesLook: Sendable {
               let store = try? Data(contentsOf: URL(fileURLWithPath: project, isDirectory: true).appendingPathComponent(".beads/issues.jsonl"))
         else { return false }
         return OwnWorktrees.isDetected(used, tasks: OwnWorktrees.tasks(store))
+    }
+
+    /// Nil when git could not say.
+    func worktrees(_ project: String) async -> [OwnWorktrees.Entry]? {
+        guard mayHaveWorktrees(project) else { return [] }
+        return await git(["worktree", "list", "--porcelain", "-z"], in: project).map(OwnWorktrees.entries)
     }
 
     /// Most projects never had a worktree, and need no git to say so.
@@ -52,15 +56,17 @@ final class OwnWorktreesWatch {
     private struct Answer { var isDetected: Bool?, at: Date }
 
     private let ask: @Sendable (String) async -> Bool?
+    private let list: @Sendable (String) async -> [OwnWorktrees.Entry]?
     /// How long somebody waits for git. A launch and an agent's prompt wait with them.
     private let patience: Duration
     private let now: () -> Date
     private var answers: [String: Answer] = [:]
     private var looking: [String: Task<Void, Never>] = [:]
 
-    init(look: @escaping @Sendable (String) async -> Bool? = { await OwnWorktreesLook().run($0) }, patience: Duration = .seconds(5),
-         now: @escaping () -> Date = Date.init) {
-        ask = look; self.patience = patience; self.now = now
+    init(look: @escaping @Sendable (String) async -> Bool? = { await OwnWorktreesLook().run($0) },
+         list: @escaping @Sendable (String) async -> [OwnWorktrees.Entry]? = { await OwnWorktreesLook().worktrees($0) },
+         patience: Duration = .seconds(5), now: @escaping () -> Date = Date.init) {
+        ask = look; self.list = list; self.patience = patience; self.now = now
     }
 
     /// What is known already; nil before the first answer.
@@ -88,6 +94,17 @@ final class OwnWorktreesWatch {
         }
         looking[key] = task
         return task
+    }
+
+    /// The worktrees that name a task, for an agent that takes it over; nil where the agents have none of their own.
+    /// Asked anew, as the worktree may be younger than the answer about the project. Empty when none names the
+    /// task, or git does not say in time.
+    func folders(of task: String, in project: String) async -> [String]? {
+        guard await look(project) else { return nil }
+        var entries: [OwnWorktrees.Entry] = []
+        let listing = Task { [list] in entries = await list(project) ?? [] }
+        await LaneCode.wait(for: listing, until: .now + patience)
+        return OwnWorktrees.folders(of: task, in: entries)
     }
 
     /// Whether the project's new intakes share main because of it. The person's own choice goes first.

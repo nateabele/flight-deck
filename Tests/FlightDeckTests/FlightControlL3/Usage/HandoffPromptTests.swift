@@ -95,6 +95,24 @@ final class HandoffPromptTests: XCTestCase {
         XCTAssertTrue(text.contains("a??b.swift."), text)
     }
 
+    /// There the main checkout may show nothing of the old agent's work.
+    func testBesideOwnWorktreesTheNewAgentLooksThereToo() {
+        func text(_ folders: [String]?, lane: LaneRef? = nil) -> String {
+            var r = request(transcript: nil, files: [])
+            r.task.lane = lane
+            return HandoffPrompt.render(r, ownWorktrees: folders)
+        }
+        func line(_ folders: [String]) -> String { text(folders).components(separatedBy: "\n")[2] }
+        let rest = " Run `git status` and `git diff` there and in the main checkout before changing anything. The work may be half done."
+        XCTAssertEqual(line(["/w/app/.worktrees/fd-3x9"]), "BlueLake's work may be in a worktree of its own: /w/app/.worktrees/fd-3x9." + rest)
+        XCTAssertEqual(line(["/w/a", "/w/b\u{1B}", "/w/c", "/w/d"]), "BlueLake's work may be in a worktree of its own: /w/a, /w/b?, /w/c." + rest, "no prompt that is too long to type")
+        XCTAssertEqual(line([]), "BlueLake's work may be in a worktree of its own, and `git worktree list` shows where." + rest)
+        // Everywhere else not one byte changes: the first test in this class pins the whole text.
+        XCTAssertEqual(text(nil), HandoffPrompt.render(request(transcript: nil, files: [])))
+        let lane = LaneRef(branch: "fc/a-1", worktree: "/p/proj.fc/a-1", index: 1)
+        XCTAssertEqual(text(["/w/a"], lane: lane), text(nil, lane: lane), "a lane's work is on its branch")
+    }
+
     private func snapshot(lease: AccountLease?, task: TaskRef? = TaskRef(id: "fd-3x9", project: URL(fileURLWithPath: "/p/proj"))) -> SwarmAgentSnapshot {
         SwarmAgentSnapshot(session: SessionRef(id: UUID(), agentName: "BlueLake"), agentName: "BlueLake", block: block, lease: lease, task: task)
     }

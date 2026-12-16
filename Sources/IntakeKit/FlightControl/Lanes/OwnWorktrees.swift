@@ -57,21 +57,37 @@ public enum OwnWorktrees {
     }
 
     public static func isDetected(_ used: [Entry], tasks: Set<String>) -> Bool {
-        // The longest first: the name of a task's part has the task's own id in it.
+        // The longest first: one id can be the beginning of another.
         let ids = tasks.lazy.filter { !$0.isEmpty }.map { $0.lowercased() }.sorted { $0.utf8.count > $1.utf8.count }
         let named = Set(used.compactMap { entry -> String? in
-            let names = [(entry.folder as NSString).lastPathComponent, entry.branch ?? ""].map { $0.lowercased() }
+            let names = names(entry)
             return ids.first { id in names.contains { has(id, in: $0) } }
         })
         return named.count >= needed
     }
 
-    /// Whether `id` is in `name` and not part of a longer word.
+    /// The worktrees that name one task, whenever they were used.
+    public static func folders(of task: String, in entries: [Entry]) -> [String] {
+        guard !task.isEmpty else { return [] }
+        return entries.filter { names($0).contains { has(task.lowercased(), in: $0) } }.map(\.folder)
+    }
+
+    private static func names(_ entry: Entry) -> [String] {
+        [(entry.folder as NSString).lastPathComponent, entry.branch ?? ""].map { $0.lowercased() }
+    }
+
+    /// Whether `id` is in `name`, whole, and not part of a longer word or of the id of the task's part ("fd-3x9.2").
+    ///
+    /// Only the end of an id ("app-lt-3x9") does not count, although some agents name their worktrees so: it is
+    /// three or four letters or digits, as many ordinary words are, and a worktree somebody named for another
+    /// reason would count as one for a task. A project that only does that is offered separate branches, which
+    /// a person still has to approve.
     private static func has(_ id: String, in name: String) -> Bool {
         var start = name.startIndex
         while let range = name.range(of: id, range: start..<name.endIndex) {
-            let before = name[..<range.lowerBound].last, after = name[range.upperBound...].first
-            if [before, after].allSatisfy({ $0.map { !$0.isLetter && !$0.isNumber } ?? true }) { return true }
+            let before = name[..<range.lowerBound].last, rest = name[range.upperBound...], after = rest.first
+            let isPart = after == "." && rest.dropFirst().first?.isNumber == true
+            if !isPart, [before, after].allSatisfy({ $0.map { !$0.isLetter && !$0.isNumber } ?? true }) { return true }
             start = name.index(after: range.lowerBound)
         }
         return false

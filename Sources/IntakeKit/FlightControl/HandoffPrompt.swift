@@ -4,10 +4,11 @@ import Foundation
 /// learns what happened only from this text, the transcript it points at, and the repo — so
 /// every line is an instruction it can act on.
 public enum HandoffPrompt {
-    private static let maxFiles = 20
+    private static let maxFiles = 20, maxWorktrees = 3
 
-    /// `stack` as in `TaskPrompt.text`.
-    public static func render(_ r: HandoffRequest, stack: String? = nil) -> String {
+    /// `stack` as in `TaskPrompt.text`. `ownWorktrees`: the folders that name the task, in a project whose agents
+    /// work in worktrees of their own (`OwnWorktrees`); nil in every other project.
+    public static func render(_ r: HandoffRequest, stack: String? = nil, ownWorktrees: [String]? = nil) -> String {
         var lines = ["You are continuing task \(r.task.id), started by \(r.oldAgent), which stopped because its account reached its usage limit."]
         if let t = r.transcript {
             switch t.locator {
@@ -26,7 +27,14 @@ public enum HandoffPrompt {
         // Only a branch's checkout is named: the agent starts in either one, but it may look for the
         // work in the main checkout, which its tab is filed under.
         let place = r.task.lane.map { " in \(LockText.shown($0.worktree))" } ?? ""
-        lines.append("Run `git status` and `git diff`\(place) before changing anything. The work may be half done.")
+        if let ownWorktrees, r.task.lane == nil {
+            // The main checkout, which the agent starts in, may show nothing of it.
+            let folders = ownWorktrees.prefix(maxWorktrees).map(LockText.shown).joined(separator: ", ")
+            lines.append("\(r.oldAgent)'s work may be in a worktree of its own" + (folders.isEmpty ? ", and `git worktree list` shows where" : ": \(folders)")
+                + ". Run `git status` and `git diff` there and in the main checkout before changing anything. The work may be half done.")
+        } else {
+            lines.append("Run `git status` and `git diff`\(place) before changing anything. The work may be half done.")
+        }
         if !r.reservedFiles.isEmpty {
             // Every file it edited is here, and a prompt that is too long would never be typed.
             let more = r.reservedFiles.count - maxFiles
