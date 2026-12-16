@@ -2,8 +2,8 @@ import Dispatch
 import FleetKit
 import Foundation
 
-/// The client deadline passed; carries the exit code `PeerDeadline` chose.
-private struct PeerTimeout: Error, CustomStringConvertible {
+/// No answer in time, or an error the app answered with; carries the exit code `PeerDeadline` chose.
+private struct PeerError: Error, CustomStringConvertible {
     let message: String
     let exitCode: Int32
     var description: String { message }
@@ -22,7 +22,7 @@ enum PeerToolEntry {
                     exit(request.operation == "ask" && json.contains("\"status\":\"no_reply\"") ? 1 : 0)
                 case .failure(let error):
                     FileHandle.standardError.write(Data("flightdeck: \(error)\n".utf8))
-                    exit((error as? PeerTimeout)?.exitCode ?? 1)
+                    exit((error as? PeerError)?.exitCode ?? 1)
                 }
             }
             dispatchMain()
@@ -66,19 +66,24 @@ enum PeerToolEntry {
             guard frame.correlationID == cid else { return }
             if case .peer(_, let json) = frame { finish(.success(json)) }
             else if case .err(_, let code, let message) = frame {
-                finish(.failure(CLIUsageError(message ?? code)))
+                let outcome = PeerDeadline.refusal(code: code, message: message, for: request)
+                finish(.failure(PeerError(message: outcome.message, exitCode: outcome.exitCode)))
             }
         }
         client.onDisconnect = { error in
             if case .pathTooLong(let bytes)? = error as? FleetSocketError {
                 finish(.failure(CLIUsageError("the control socket path is \(bytes) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")))
+            } else if cid != nil, ["send", "ask"].contains(request.operation) {
+                // Flight Deck had the request, so it may have acted on it.
+                let outcome = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "Flight Deck closed the connection", for: request)
+                finish(.failure(PeerError(message: outcome.message, exitCode: outcome.exitCode)))
             } else {
                 finish(.failure(error ?? CLIUsageError("cannot reach Flight Deck at \(path)")))
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(PeerDeadline.seconds(for: request))) {
             let outcome = PeerDeadline.timeoutOutcome(for: request)
-            finish(.failure(PeerTimeout(message: outcome.message, exitCode: outcome.exitCode)))
+            finish(.failure(PeerError(message: outcome.message, exitCode: outcome.exitCode)))
         }
         client.connect(toLocal: path, lastSeq: 0)
     }

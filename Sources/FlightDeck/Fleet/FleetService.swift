@@ -1026,6 +1026,8 @@ final class FleetService: ObservableObject {
                 do {
                     let json = try await service.request(request, caller: caller)
                     reply(.peer(cid: cid, json: json))
+                } catch PeerFailure.unknown(let why) {
+                    reply(.err(cid: cid, code: WirePeerRequest.unknownOutcome, message: why))
                 } catch { reply(.err(cid: cid, code: "peer_failed", message: String(describing: error))) }
             }
         case .timeline(let session, let anchor, let limit, let agent):

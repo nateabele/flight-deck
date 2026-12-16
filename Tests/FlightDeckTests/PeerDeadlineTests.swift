@@ -15,8 +15,9 @@ final class PeerDeadlineTests: XCTestCase {
     func testSendTimeoutSaysOutcomeUnknownAndExitsThree() {
         let outcome = PeerDeadline.timeoutOutcome(for: WirePeerRequest(operation: "send", target: "The Plan", message: "m"))
         XCTAssertEqual(outcome.exitCode, 3)
-        XCTAssertEqual(outcome.message, "peer send outcome unknown: Flight Deck did not answer within 45 s and may still deliver the message. "
-            + "Do not resend it; an identical resend within 2 minutes is suppressed. Check with: flightdeck timeline The Plan")
+        XCTAssertEqual(outcome.message, "peer send outcome unknown: Flight Deck did not answer within 45 s. The message may still arrive. "
+            + "Check with: flightdeck timeline The Plan. To send it again, use exactly the same command within 2 minutes: "
+            + "the message then arrives only once.")
         XCTAssertFalse(outcome.message.contains("timed out"))
     }
 
@@ -25,6 +26,18 @@ final class PeerDeadlineTests: XCTestCase {
         XCTAssertEqual(outcome.exitCode, 3)
         XCTAssertTrue(outcome.message.hasPrefix("peer ask outcome unknown: Flight Deck did not answer within 105 s"))
         XCTAssertTrue(outcome.message.hasSuffix("flightdeck timeline t"))
+        XCTAssertTrue(outcome.message.contains("asking again can ask it twice"), "nothing suppresses a second ask")
+    }
+
+    /// The app says "unknown" itself when the other tab's inbox confirmed nothing in time.
+    func testTheAppsUnknownOutcomeExitsThreeAndItsRefusalExitsOne() {
+        let request = WirePeerRequest(operation: "send", target: "The Plan", message: "m")
+        let unknown = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "no confirmation", for: request)
+        XCTAssertEqual(unknown.exitCode, 3)
+        XCTAssertTrue(unknown.message.hasPrefix("peer send outcome unknown: no confirmation. The message may still arrive."))
+        let failed = PeerDeadline.refusal(code: "peer_failed", message: "not delivered: no room", for: request)
+        XCTAssertEqual(failed.exitCode, 1)
+        XCTAssertEqual(failed.message, "not delivered: no room")
     }
 
     func testReadOnlyVerbsKeepAPlainTimeoutAndExitOne() {

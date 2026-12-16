@@ -3,6 +3,8 @@ import Foundation
 /// Local peer commands share the control socket's caller attribution and sandbox grant.
 /// The sender is taken from its authenticated caller token, never a model-supplied name.
 public struct WirePeerRequest: Codable, Equatable, Sendable {
+    /// The error code of a send or ask that may have arrived: neither sent nor failed.
+    public static let unknownOutcome = "peer_unknown"
     public var operation: String
     public var target: String?
     public var message: String?

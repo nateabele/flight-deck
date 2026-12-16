@@ -108,6 +108,41 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(spy.sent.filter { $0.contains("LOOPBACK_RESEND_ONCE") }.count, 1)
     }
+    /// The tab's helper takes nothing while it is stopped. Three things then: the sender hears
+    /// "outcome unknown", the app's main thread goes on, and the same message sent again is neither
+    /// called a duplicate nor delivered twice.
+    func testASendToAStuckTabIsUnknownAndTheSameMessageCanBeSentAgain() async throws {
+        let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
+        let pid = try XCTUnwrap(Int32(((try PeerJSON.path(address) as NSString).lastPathComponent as NSString).deletingPathExtension))
+        let request = WirePeerRequest(operation: "send", target: address, message: "LOOPBACK_STUCK_TAB")
+        kill(pid, SIGSTOP)
+        defer { kill(pid, SIGCONT) }
+        var longest: TimeInterval = 0, last = Date()
+        let pulse = Task { @MainActor in
+            while !Task.isCancelled {
+                longest = max(longest, Date().timeIntervalSince(last)); last = Date()
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        let started = Date()
+        do {
+            _ = try await peers.request(request, caller: .session(first.id))
+            XCTFail("a stopped helper has nothing")
+        } catch { XCTAssertTrue(String(describing: error).contains("outcome unknown"), "\(error)") }
+        pulse.cancel()
+        let waited = Date().timeIntervalSince(started)
+        print("PEER MAIN THREAD: the send waited \(waited) s; the longest main-thread gap was \(longest) s")
+        XCTAssertGreaterThan(waited, 3, "precondition: the send had to wait")
+        XCTAssertLessThan(longest, waited / 2, "the main thread waited for the send")
+
+        kill(pid, SIGCONT)
+        let again = try await peers.request(request, caller: .session(first.id))
+        XCTAssertTrue(again.contains("\"status\":\"sent\""), again)
+        XCTAssertFalse(again.contains("duplicate"), again)
+        try await waitFor { self.spy.sent.contains(where: { $0.contains("LOOPBACK_STUCK_TAB") }) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(spy.sent.filter { $0.contains("LOOPBACK_STUCK_TAB") }.count, 1)
+    }
     func testAQueuedMessageDoesNotTypeIntoAPermissionDialog() async throws {
         let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
         spy.showOptions(["Allow", "Deny"])
@@ -180,6 +215,28 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         }
         client.connect(toLocal: path.path, lastSeq: 0)
         await fulfillment(of: [replied], timeout: 5)
+    }
+
+    /// What `flightdeck peer ask` is answered when the other tab's helper takes nothing.
+    func testAnUnconfirmedQuestionReachesTheCallerAsUnknown() async throws {
+        let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
+        let pid = try XCTUnwrap(Int32(((try PeerJSON.path(address) as NSString).lastPathComponent as NSString).deletingPathExtension))
+        kill(pid, SIGSTOP)
+        defer { kill(pid, SIGCONT) }
+        let path = root.appendingPathComponent("control.sock")
+        try await harness.service.startLocal(at: path)
+        let client = FleetClient(localCaller: ControlEnvironment.token(for: first.id, secret: harness.service.controlSecret))
+        defer { client.disconnect() }
+        let replied = expectation(description: "the request is answered")
+        var code: String?
+        client.onReady = { _ = client.send(.peer(.init(operation: "ask", target: address, message: "are you there", timeout: 60))) }
+        client.onFrame = { frame in
+            if case .err(_, let said, _) = frame { code = said; replied.fulfill() }
+            if case .peer(_, let json) = frame { XCTFail(json); replied.fulfill() }
+        }
+        client.connect(toLocal: path.path, lastSeq: 0)
+        await fulfillment(of: [replied], timeout: 60)
+        XCTAssertEqual(code, WirePeerRequest.unknownOutcome)
     }
 
     // MARK: - App notices to a Claude tab

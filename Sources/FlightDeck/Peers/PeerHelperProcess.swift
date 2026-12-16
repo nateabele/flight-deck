@@ -4,10 +4,20 @@ import Foundation
 /// no second control socket to grant to every agent sandbox, and no polling subprocess.
 @MainActor
 final class PeerHelperProcess {
+    /// How long a helper may take to answer. `PeerDeadline` in the CLI is built on it.
+    static let callLimit: TimeInterval = 8
     let process = Process()
     private let input = Pipe(), output = Pipe()
     private var next = 0
-    private var pending: [Int: CheckedContinuation<Any, Error>] = [:]
+    private struct Call {
+        let continuation: CheckedContinuation<Any, Error>
+        /// A send that was handed over may arrive, whatever becomes of the helper's answer.
+        let sends: Bool
+        func fail(_ why: String) {
+            continuation.resume(throwing: sends ? PeerFailure.unknown(why) : PeerFailure.invalid(why))
+        }
+    }
+    private var pending: [Int: Call] = [:]
     private var readyContinuation: CheckedContinuation<Void, Error>?
     private var reader: PeerPipeReader?
     private var stopping = false
@@ -53,11 +63,11 @@ final class PeerHelperProcess {
         guard process.isRunning, address != nil else { throw PeerFailure.invalid("peer helper is not running") }
         next += 1; let id = next
         return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = continuation
+            pending[id] = Call(continuation: continuation, sends: method == "send")
             do { try input.fileHandleForWriting.write(contentsOf: PeerJSON.line(["id": id, "method": method, "params": params])) }
-            catch { pending.removeValue(forKey: id)?.resume(throwing: error) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-                self?.pending.removeValue(forKey: id)?.resume(throwing: PeerFailure.invalid("peer helper request timed out"))
+            catch { pending.removeValue(forKey: id)?.continuation.resume(throwing: error) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.callLimit) { [weak self] in
+                self?.pending.removeValue(forKey: id)?.fail("peer helper request timed out")
             }
         }
     }
@@ -65,9 +75,10 @@ final class PeerHelperProcess {
         if object["type"] as? String == "ready", let path = object["socket"] as? String {
             address = "uds:" + path
             readyContinuation?.resume(); readyContinuation = nil
-        } else if let id = object["id"] as? Int, let continuation = pending.removeValue(forKey: id) {
-            if let error = object["error"] as? String { continuation.resume(throwing: PeerFailure.invalid(error)) }
-            else { continuation.resume(returning: object["result"] ?? [:]) }
+        } else if let id = object["id"] as? Int, let call = pending.removeValue(forKey: id) {
+            if let why = object["unknown"] as? String { call.continuation.resume(throwing: PeerFailure.unknown(why)) }
+            else if let error = object["error"] as? String { call.continuation.resume(throwing: PeerFailure.invalid(error)) }
+            else { call.continuation.resume(returning: object["result"] ?? [:]) }
         } else { onEvent?(object) }
     }
     private func failed(_ error: Error) {
@@ -76,7 +87,7 @@ final class PeerHelperProcess {
         reader = nil
         readyContinuation?.resume(throwing: error); readyContinuation = nil
         let waiting = pending; pending.removeAll()
-        for continuation in waiting.values { continuation.resume(throwing: error) }
+        for call in waiting.values { call.fail(String(describing: error)) }
     }
     func stop() {
         stopping = true

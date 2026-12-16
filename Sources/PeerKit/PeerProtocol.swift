@@ -2,7 +2,14 @@ import Foundation
 
 enum PeerFailure: Error, CustomStringConvertible {
     case invalid(String)
-    var description: String { if case .invalid(let text) = self { return text }; return "peer failure" }
+    /// The message may have arrived, and may still arrive. Never report this as sent or as failed.
+    case unknown(String)
+    var description: String {
+        switch self {
+        case .invalid(let text): return text
+        case .unknown(let why): return "outcome unknown: \(why)"
+        }
+    }
 }
 
 enum PeerJSON {

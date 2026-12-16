@@ -8,21 +8,28 @@ import Foundation
 /// An identical send (same sender, resolved target, text and idle flag) inside `window` of the
 /// first one is not delivered again: while the first is in flight the repeat waits for it, and
 /// after it succeeded the repeat gets its result back. A first send that failed leaves nothing
-/// behind, so a retry after a failure is delivered normally. The delivery runs in its own task,
-/// so a caller that disconnects mid-send does not cancel it.
+/// behind, so a retry after a failure is delivered normally. A first send whose outcome is unknown
+/// is sent again under the same ids: the receiver takes an id once, so the message arrives once
+/// whether or not the first did, and the repeat is never called a duplicate of one that was lost.
+/// The delivery runs in its own task, so a caller that disconnects mid-send does not cancel it.
 @MainActor
 final class PeerSendDeduper {
     struct Key: Hashable {
         let source: UUID, target: String, message: String, notifyWhenIdle: Bool
     }
+    /// The ids the message and its idle subscription go out under.
+    struct IDs: Equatable {
+        let message = UUID().uuidString.lowercased(), subscription = UUID().uuidString.lowercased()
+    }
+    private enum Outcome { case sent(Any), unknown }
     private struct Entry {
-        let id: UUID
+        let id: UUID, ids: IDs
         let started: Date
         let task: Task<Any, Error>
-        var sent: (at: Date, result: Any)?
+        var ended: (at: Date, outcome: Outcome)?
     }
 
-    /// The CLI's timeout message promises identical resends are suppressed for this long.
+    /// The CLI's "outcome unknown" text promises that an identical resend arrives once for this long.
     static let window: TimeInterval = 120
     /// A flood of distinct sends inside one window must not grow the table without bound.
     private static let capacity = 512
@@ -32,41 +39,47 @@ final class PeerSendDeduper {
 
     init(now: @escaping () -> Date = Date.init) { self.now = now }
 
-    func send(_ key: Key, deliver: @escaping () async throws -> Any) async throws -> Any {
+    func send(_ key: Key, deliver: @escaping (IDs) async throws -> Any) async throws -> Any {
         prune()
+        var ids = IDs()
         if let entry = entries[key] {
-            if let sent = entry.sent { return Self.duplicate(sent.result, secondsAgo: now().timeIntervalSince(sent.at)) }
-            let result = try await entry.task.value
-            return Self.duplicate(result, secondsAgo: now().timeIntervalSince(entry.started))
+            switch entry.ended?.outcome {
+            case .sent(let result):
+                return Self.duplicate(result, secondsAgo: now().timeIntervalSince(entry.ended?.at ?? now()))
+            case nil:
+                let result = try await entry.task.value
+                return Self.duplicate(result, secondsAgo: now().timeIntervalSince(entry.started))
+            case .unknown: ids = entry.ids
+            }
         }
         let id = UUID()
-        let task = Task { @MainActor [weak self] () throws -> Any in
+        let task = Task { @MainActor [weak self, ids] () throws -> Any in
             do {
-                let result = try await deliver()
-                self?.finish(key, id, result: result)
+                let result = try await deliver(ids)
+                self?.finish(key, id, .sent(result))
                 return result
             } catch {
-                self?.finish(key, id, result: nil)
+                if case PeerFailure.unknown = error { self?.finish(key, id, .unknown) } else { self?.finish(key, id, nil) }
                 throw error
             }
         }
-        entries[key] = Entry(id: id, started: now(), task: task)
+        entries[key] = Entry(id: id, ids: ids, started: now(), task: task)
         return try await task.value
     }
 
-    /// Records a success, or forgets a failure so the retry is delivered. `id` keeps a task that
-    /// outlived its entry (pruned, or replaced) from touching a newer one.
-    private func finish(_ key: Key, _ id: UUID, result: Any?) {
+    /// Records how a send ended, or forgets a failure so the retry is delivered. `id` keeps a task
+    /// that outlived its entry (pruned, or replaced) from touching a newer one.
+    private func finish(_ key: Key, _ id: UUID, _ outcome: Outcome?) {
         guard entries[key]?.id == id else { return }
-        if let result { entries[key]?.sent = (now(), result) } else { entries[key] = nil }
+        if let outcome { entries[key]?.ended = (now(), outcome) } else { entries[key] = nil }
     }
 
     private func prune() {
         let cutoff = now().addingTimeInterval(-Self.window)
-        entries = entries.filter { ($0.value.sent?.at ?? .distantFuture) > cutoff }
+        entries = entries.filter { ($0.value.ended?.at ?? .distantFuture) > cutoff }
         guard entries.count > Self.capacity else { return }
         // Oldest first; an in-flight send is never evicted, since a repeat of it must still wait.
-        let finished = entries.filter { $0.value.sent != nil }.sorted { $0.value.sent!.at < $1.value.sent!.at }
+        let finished = entries.filter { $0.value.ended != nil }.sorted { $0.value.ended!.at < $1.value.ended!.at }
         for (key, _) in finished.prefix(entries.count - Self.capacity) { entries[key] = nil }
     }
 

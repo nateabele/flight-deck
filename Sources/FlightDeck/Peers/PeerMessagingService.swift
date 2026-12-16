@@ -377,9 +377,7 @@ final class PeerMessagingService {
     /// Nothing is sent to a frozen tab, or to an agent that waits for a person's answer
     /// (`SessionStore.isClosedToNotices`). Decided here, where every notice passes.
     ///
-    /// One at a time for each tab. A helper that is busy when a message arrives can lose it while
-    /// the sender is told "sent" (`PeerSocket.post` closes at once, and `accept` then cannot read
-    /// the sender's pid), so two notices at once could cost a message or the receipt for one.
+    /// One at a time for each tab, so that notices are read in the order they were given.
     func notify(tab: UUID, text: String) async -> Bool {
         let previous = lastNotice[tab]
         let task = Task { @MainActor in
@@ -538,7 +536,10 @@ final class PeerMessagingService {
                         params["message"] = message
                         let sendParams = params
                         result = try await sends.send(.init(source: tab.id, target: peer["tabId"] as? String ?? address, message: message,
-                                                            notifyWhenIdle: request.notifyWhenIdle)) { try await source.call("send", sendParams) }
+                                                            notifyWhenIdle: request.notifyWhenIdle)) { ids in
+                            try await source.call("send", sendParams.merging(
+                                ["msg_id": ids.message, "subscription_id": ids.subscription]) { $1 })
+                        }
                     }
                 }
             }
