@@ -290,10 +290,15 @@ final class LaneEndToEndRig {
 
     func beats(_ seconds: TimeInterval, line: UInt = #line) async { for _ in 0..<Int(seconds / 5) { await beat(line: line) } }
 
-    /// Beats until it is so. The limit is of real time, for a Mac with much else to do.
-    func until(_ what: String, line: UInt = #line, _ done: () async throws -> Bool) async throws {
+    /// Beats until it is so. The limit is of real time, for a Mac with much else to do. `wrong` says what has
+    /// happened that must not, so that a test fails on that and not on the limit.
+    func until(_ what: String, line: UInt = #line, unless wrong: () async throws -> String? = { nil }, _ done: () async throws -> Bool) async throws {
         let end = Date() + 420
         while try await !done() {
+            if let wrong = try await wrong() {
+                XCTFail("\(wrong), while the test waited for \(what). \(situation)", line: line)
+                throw Late()
+            }
             guard Date() < end else {
                 XCTFail("never: \(what). \(situation)", line: line)
                 throw Late()
@@ -464,7 +469,8 @@ final class LaneEndToEndRig {
         func asked() -> (tab: UUID, text: String)? {
             store.repos.flatMap(\.sessions).lazy.filter { SessionStore.isInLandingFolder($0) }.compactMap { [prompts] tab in prompts[tab.id].map { (tab.id, $0) } }.first
         }
-        try await until("a question to the Integrator", line: line) { asked() != nil }
+        let before = try await merges().count
+        try await until("a question to the Integrator", line: line, unless: { try await merges().count > before ? "it landed and nobody was asked" : nil }) { asked() != nil }
         return try XCTUnwrap(asked(), line: line)
     }
 

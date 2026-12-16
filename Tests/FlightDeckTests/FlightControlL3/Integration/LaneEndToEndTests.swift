@@ -31,7 +31,14 @@ final class LaneEndToEndTests: XCTestCase {
 
     /// `file` is on main as `text`, by one merge of History, and no landing of it is open.
     private func untilOnMain(_ file: String, _ text: String, line: UInt = #line) async throws {
-        try await rig.until("\(file) on main", line: line) { try await rig.onMain(file) == text && rig.stage("History") == nil }
+        try await rig.until("\(file) on main", line: line, unless: {
+            // Each of these waits for somebody, and here there is nobody it may wait for.
+            switch try rig.stage("History") {
+            case .conflict, .triage: "the Integrator was asked"
+            case .halted: "the landing stopped"
+            default: nil
+            }
+        }) { try await rig.onMain(file) == text && rig.stage("History") == nil }
     }
 
     /// What is true at the end of every landing.
@@ -74,6 +81,10 @@ final class LaneEndToEndTests: XCTestCase {
         let start = try await rig.main(), lane = try rig.lane("History")
         XCTAssertEqual(try rig.card("History").lines, ["On branch \(lane.branch)"])
         try await rig.finish("b1", ["b1.txt": "the first wave\n"])
+        // A wave lands before the next one starts, however soon it ends: else it waits for that one's agents.
+        try await rig.until("the first wave on main", unless: { rig.br.status("b2") == "open" ? nil : "the next wave began first" }) {
+            try await rig.onMain("b1.txt") != nil
+        }
         try await untilOnMain("b1.txt", "the first wave\n")
         var merges = try await rig.merges()
         XCTAssertEqual(merges.map(\.subject), ["Merge \(lane.branch): History, wave 1"])
@@ -352,7 +363,9 @@ final class LaneEndToEndTests: XCTestCase {
         settings.gate = "sh '\(other)'"
         try rig.setup.save(settings)
         rig.release()
-        try await rig.until("a landing that stopped") { try rig.stage("History") == .halted }
+        try await rig.until("a landing that stopped", unless: { try await rig.onMain("b1.txt") == nil ? nil : "it landed with commands that nobody approved" }) {
+            try rig.stage("History") == .halted
+        }
         await rig.beats(120)
         XCTAssertEqual(try rig.card("History").lines.first, "Landing stopped: the setup and test commands changed and wait for your approval")
         XCTAssertTrue(try rig.card("History").needsYou)
@@ -363,6 +376,7 @@ final class LaneEndToEndTests: XCTestCase {
         XCTAssertNil(file)
 
         rig.setup.approve(settings.commandDigest)
+        try await rig.until("the landing goes on") { try rig.stage("History") != .halted }
         try await untilOnMain("b1.txt", "good\n")
         let merges = try await rig.merges()
         XCTAssertEqual(merges.count, 1)
