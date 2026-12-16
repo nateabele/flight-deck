@@ -1853,6 +1853,18 @@ dialog, unreadable composer, gemini (single account), confirm on — or no other
 headroom thaws in place on the spent account with a notice; a swarm agent's account is left to the
 hand-off driver.
 
+**A moved claude conversation is launched with claude's account dialog off.** Every claude
+transcript carries a `session-owner` record naming the login that started it, and from 2.1.339
+claude stops a terminal resume under another login on "This session belongs to another account".
+Its only way on is a copy: a new conversation id, named "<name> (Branch)".
+`SessionStore.launchEnvironment` reads that record at every claude launch (`ClaudeSessionOwner`)
+and, when the owner is another claude login registered in Flight Deck, sets claude's own switch,
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, for that tab. The conversation then resumes under its own
+id and name. It is decided from the transcript, not passed along by the move, because claude never
+rewrites the owner: a relaunch, wake or reopen would meet the dialog again. An owner that is none
+of the user's logins leaves the dialog on. Flight Deck never edits the record. If claude makes
+such a copy anyway, `repin` follows the new id and keeps the tab's name.
+
 **`/switch-account` is the same move on demand.** `rollOver` takes an origin: `.thaw` retires a
 frozen agent (`sleepController.forget`), `.requested` retires a LIVE one (surface torn down,
 `daemonControl.terminate`) and words its notification as "you asked", not "over its limit". The

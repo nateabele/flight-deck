@@ -4863,6 +4863,22 @@ What remains:
   reads Ghostty's viewport. If Ghostty joins a soft-wrapped URL into one line the rejoin is a no-op,
   and if it pads or indents differently `ChoiceDialog.menu` fails to no card, not a wrong press.
 
+## Claude's "This session belongs to another account" dialog (2026-12-16)
+
+Fixed by `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` for moved tabs (ARCHITECTURE.md). Probed on claude
+2.1.349 with a synthetic transcript: the dialog appears, `--fork-session` does not skip it, and the
+switch does, keeping the conversation id, through a real turn. Open:
+
+- **The switch is in claude's changelog (2.1.339) but not its env-vars page.** If claude drops it,
+  the dialog returns and `testAMovedConversationResumesWithClaudesAccountDialogOff` still passes.
+- **A tab whose shell is already running keeps the environment it was launched with.** It gets the
+  switch at its next launch.
+- **A conversation some organizations pin ("Claude Code resumes the conversation only under that
+  organization") is a separate refusal** that the switch is not expected to lift. Not probed.
+- **A fresh worktree cannot build without the main checkout's `Package.resolved`.** It lives in the
+  git-ignored `.xcodeproj`, so a new checkout resolves swift-asn1 1.8.0, which fails with
+  "Conflicting options '-Werror' and '-suppress-warnings'"; 1.7.4 builds.
+
 ## `/switch-account`: move a live conversation to another account (2026-10-12)
 
 `flightdeck account list|switch`, the `account.list`/`account.switch` control requests, the live

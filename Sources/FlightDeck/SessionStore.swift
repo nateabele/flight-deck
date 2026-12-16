@@ -3866,6 +3866,12 @@ final class SessionStore: ObservableObject {
         if session.agent == .claude {
             environment[ClaudeStatusLine.userCommandVariable] = claudeUserStatusLine(
                 project: session.workingDirectory, account: orphaned ? nil : account(for: session))?.command
+            // Decided from the transcript at every launch rather than passed along by the move:
+            // claude never rewrites the owner, so a moved conversation meets the dialog again at
+            // each later resume — a relaunch, a wake, a reopened tab.
+            if !orphaned, claudeConversationWasMoved(session) {
+                environment[ClaudeSessionOwner.dialogSwitch] = "1"
+            }
         }
         // Set or removed, for the same reason: where it is set, a commit waits for Flight Deck.
         environment["FLIGHT_DECK_SWARM"] = session.swarmAgent ? "1" : nil
@@ -3886,6 +3892,17 @@ final class SessionStore: ObservableObject {
                 projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))
         }
         return environment
+    }
+
+    /// Whether `session`'s conversation was started under another of the user's claude logins.
+    /// See `ClaudeSessionOwner`.
+    private func claudeConversationWasMoved(_ session: Session) -> Bool {
+        guard let preferences, let account = account(for: session),
+              let transcript = adapter(for: instance(for: session)).binding(for: session).transcriptURL
+        else { return false }
+        return ClaudeSessionOwner.isMoved(
+            ClaudeSessionOwner.ofTranscript(transcript), into: account.home,
+            among: preferences.preferences.accounts(for: .claude).map(\.home))
     }
 
     /// Replaces an inert terminal with a working one.
@@ -13399,6 +13416,8 @@ final class SessionStore: ObservableObject {
         _ tabID: UUID, to conversationID: UUID, transcriptDirectory: String
     ) {
         guard let at = locate(tabID) else { return }
+        let left = repos[at.repo].sessions[at.session]
+        let leftTranscript = adapter(for: instance(for: left)).binding(for: left).transcriptURL
 
         // Refers to a prompt in a conversation this tab has left.
         notifier?.withdraw(sessionID: tabID)
@@ -13455,7 +13474,20 @@ final class SessionStore: ObservableObject {
             guard let self, self.pinnedConversationID(of: tabID) == conversationID else {
                 return
             }
-            if let title { self.applyExternalTitle(tabID, title) }
+            // "Copy to … and continue" in claude's account dialog (`ClaudeSessionOwner`) names the
+            // copy "<name> (Branch)". It is the same conversation moved, not a branch the user
+            // asked for, so the tab keeps its name — and claude is told it, because claude
+            // repeats its own name in the transcript and the watcher would take it up later. By
+            // the suffix, not "<name> (Branch)" whole: claude shortens a long name before it.
+            if updated.agent == .claude, let leftTranscript,
+               let from = ClaudeSessionOwner.ofTranscript(leftTranscript),
+               let to = ClaudeSessionOwner.ofTranscript(url), from != to,
+               let name = self.session(for: tabID)?.title,
+               title?.range(of: #" \(Branch( \d+)?\)$"#, options: .regularExpression) != nil {
+                self.injectPendingRename(tabID, name)
+            } else if let title {
+                self.applyExternalTitle(tabID, title)
+            }
             // Only when nothing has re-watched this tab in the meantime. `repin` cleared the
             // entry, so a watcher being present means a `retarget` landed during the read
             // and already pointed one at the tab's *newer* directory; `url` was built from
