@@ -223,6 +223,10 @@ struct Preferences: Codable, Equatable {
     /// `confirmations` is — see that property's comment. `nil` means "never answered": developer.
     var guide: GuidePreferences?
 
+    /// Settings → Bookmarks. Optional for exactly the reason `confirmations` is. `nil` means
+    /// "never configured", so a better default pattern reaches everyone who never edited theirs.
+    var bookmarks: BookmarkPreferences?
+
     init(
         globalFlags: FlagSet = FlagSet(),
         projectFlags: [String: FlagSet] = [:],
@@ -241,6 +245,7 @@ struct Preferences: Codable, Equatable {
         flightControlRouting: RoutingPreferences? = nil,
         capacity: CapacityPreferences? = nil,
         cloud: CloudPreferences? = nil,
+        bookmarks: BookmarkPreferences? = nil,
         storedAgentAccountDefaults: AgentAccountDefaults? = nil,
         guide: GuidePreferences? = nil
     ) {
@@ -261,6 +266,7 @@ struct Preferences: Codable, Equatable {
         self.flightControlRouting = flightControlRouting
         self.capacity = capacity
         self.cloud = cloud
+        self.bookmarks = bookmarks
         self.storedAgentAccountDefaults = storedAgentAccountDefaults
         self.guide = guide
     }

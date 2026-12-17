@@ -51,7 +51,7 @@ struct ProjectHeaderRow: View {
     /// Not when the project's view has an intake selected that has its own row: that row draws
     /// the selection instead (`SessionStore.selectedIntakeRow(in:)`).
     private var isSelected: Bool {
-        Self.isSelected(repoID: repo.id, selectedProjectID: store.selectedProjectID)
+        Self.isSelected(repoID: repo.id, selectedProjectID: store.selectedBookmarkID == nil ? store.selectedProjectID : nil)
             && store.selectedIntakeRow(in: repo) == nil
     }
 

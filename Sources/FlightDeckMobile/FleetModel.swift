@@ -443,6 +443,38 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     func viewing(_ session: UUID?) { connector?.send(.viewing(session: session)) }
 
     /// Rename a tab. The title is sanitised on the Mac, per agent — see the command.
+    func bookmark(_ id: UUID) -> WireBookmark? { fleet.bookmarks?.first { $0.id == id } }
+
+    /// The bookmark removed a moment ago, while the list offers Undo.
+    private(set) var removedBookmark: UUID?
+
+    /// Only reachable from a row, and a row exists only when the Mac's snapshot carried
+    /// `bookmarks`: an older Mac drops the socket on the op.
+    func actOnBookmark(_ id: UUID, _ action: BookmarkAction) {
+        guard fleet.bookmarks != nil else { return }
+        connector?.send(.bookmark(id: id, action: action))
+    }
+
+    func removeBookmark(_ id: UUID) {
+        actOnBookmark(id, .remove)
+        removedBookmark = id
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            if self?.removedBookmark == id { self?.removedBookmark = nil }
+        }
+    }
+
+    func restoreBookmark(_ id: UUID) {
+        removedBookmark = nil
+        actOnBookmark(id, .restore)
+    }
+
+    func readBookmark(_ id: UUID, path: String?, offset: Int64, limit: Int, maxPixel: Int?,
+                      then completion: @escaping (Result<WireFileChunk, FleetRequestError>) -> Void) {
+        guard let connector, fleet.bookmarks != nil else { return completion(.failure(.disconnected)) }
+        connector.requestBookmark(id: id, path: path, offset: offset, limit: limit, maxPixel: maxPixel, then: completion)
+    }
+
     func renameSession(_ id: UUID, to title: String) {
         connector?.send(.renameSession(id: id, title: title))
     }

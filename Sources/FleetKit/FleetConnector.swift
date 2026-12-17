@@ -404,6 +404,18 @@ public final class FleetConnector: @unchecked Sendable {
         pendingFile[cid] = completion
     }
 
+    /// `requestFile` for a bookmark (`bookmark.read`). Only for a Mac whose snapshot has bookmarks.
+    public func requestBookmark(
+        id: UUID, path: String?, offset: Int64, limit: Int, maxPixel: Int?,
+        then completion: @escaping (Result<WireFileChunk, FleetRequestError>) -> Void
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let winner else { return completion(.failure(.disconnected)) }
+        let cid = winner.send(FleetRequest.bookmarkRead(id: id, path: path, offset: offset, limit: limit, maxPixel: maxPixel))
+        guard cid != 0 else { return completion(.failure(.disconnected)) }
+        pendingFile[cid] = completion
+    }
+
     /// Ask for a byte range of one visual revision (`intake.visual.fetch`). The reply is a
     /// `WireFileChunk` on the same table `requestFile` uses, so the err routing and the
     /// disconnect drain are already right. Only for a Mac whose detail says `visuals == true`;

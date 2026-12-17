@@ -17,12 +17,16 @@ struct FlightDeckCommands: Commands {
         FontSizeCommands(store: store, preferences: preferences)
         TabNavigationCommands(store: store)
         SearchCommands()
+        BookmarkCommands()
         InspectorMenuShell()
         // Tools before Run: the order the bar has always had (View, Tools, Run, Window).
         ToolsMenuShell()
         RunMenuShell()
-        ShortcutOverlayCommands()
-        BugReportCommands(store: store)
+        // One, because a builder takes ten.
+        Group {
+            ShortcutOverlayCommands()
+            BugReportCommands(store: store)
+        }
     }
 }
 

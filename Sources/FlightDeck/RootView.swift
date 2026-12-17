@@ -36,7 +36,13 @@ struct RootView: View {
                            phoneActiveSessions: phoneActiveSessions)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
-            if let projectID = store.selectedProjectID,
+            if let bookmark = store.selectedBookmarkID, let bookmarks = store.bookmarks {
+                BookmarkReader(store: store, service: bookmarks, id: bookmark, close: {
+                    store.showBookmark(nil)
+                    refocusTerminal()
+                })
+                .id(bookmark)
+            } else if let projectID = store.selectedProjectID,
                let repo = store.repos.first(where: { $0.id == projectID }) {
                 // Keyed on the project, so its `@State` (seeded from the service: the draft,
                 // the composer's size) is never carried from one project into the next.

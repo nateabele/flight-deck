@@ -186,6 +186,12 @@ struct FleetListScreen: View {
                     // One session's screen, from its timeline or its row: voice is focused there.
                     .holdsVoiceFocus(route.session)
             }
+            .navigationDestination(for: BookmarkRoute.self) { route in
+                switch route {
+                case .list: BookmarksScreen(model: model)
+                case .document(let id): BookmarkScreen(id: id, model: model)
+                }
+            }
             .navigationDestination(for: IntakeRoute.self) { route in
                 switch route {
                 case .intake(let id):
@@ -236,6 +242,12 @@ struct FleetListScreen: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                }
+                // Absent for a Mac that keeps no bookmarks, rather than a button to an empty screen.
+                if let bookmarks = model.fleet.bookmarks {
+                    ToolbarItem(placement: .topBarLeading) {
+                        BookmarksButton(new: bookmarks.count(where: \.isNew)) { model.path.append(BookmarkRoute.list) }
                     }
                 }
                 // Behind a menu rather than sitting in the toolbar as a bare destructive

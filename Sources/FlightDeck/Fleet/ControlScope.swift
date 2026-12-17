@@ -141,7 +141,7 @@ enum ControlScope {
         case .handoffConfirm(let session), .handoffDecline(let session):
             return .session(session)
         case .markRead, .markUnread, .closeSession, .renameSession, .prompt, .answerPrompt, .annotatePlan, .resolvePlan,
-             .abortPrompt, .interruptSession, .viewing, .reportLostMessage, .newSession, .reopenClosed, .setProjectCollapsed:
+             .abortPrompt, .interruptSession, .viewing, .reportLostMessage, .newSession, .reopenClosed, .setProjectCollapsed, .bookmark:
             return nil
         }
     }
@@ -220,7 +220,7 @@ enum ControlScope {
         case .swarmPause, .swarmResume, .swarmStart, .swarmStop, .handoffConfirm, .handoffDecline:
             // A swarm and its hand-offs are a project's, not the asking session's.
             return false
-        case .newSession, .reopenClosed, .setProjectCollapsed:
+        case .newSession, .reopenClosed, .setProjectCollapsed, .bookmark:
             // Fleet-wide effects with no single session to scope to: opening or reopening a
             // tab, or collapsing a project's list, reach beyond whatever tab is asking.
             return false
@@ -234,7 +234,7 @@ enum ControlScope {
         switch request {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .bookmarkRead, .hostList, .hostInfo, .delegate,
              .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage:
             // `.lock` included: a planning runner holds no locks.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
@@ -274,7 +274,7 @@ enum ControlScope {
             // `.intakeTasks` reads; with `fresh` it may start the intake's watcher, which costs a
             // `br` read and changes nothing. `.intakeArchived` lists the archive markers.
             return true
-        case .fileRead:
+        case .fileRead, .bookmarkRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.
             return true
         case .swarmOptions, .swarmWhy:

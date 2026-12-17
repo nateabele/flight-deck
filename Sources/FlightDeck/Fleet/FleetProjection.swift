@@ -45,7 +45,8 @@ enum FleetProjection {
                 clouds: store.sessionClouds,
                 moving: store.moving
             )
-        })
+        // The cache, never the service, for `intakeSummaries`' reason.
+        }, bookmarks: store.bookmarkRows)
     }
 
     @MainActor
