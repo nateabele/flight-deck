@@ -293,6 +293,8 @@ private struct StageApproval: View {
 struct StageStrip: View {
     @ObservedObject var stage: GuideStage
     let face: StageFace
+    /// Nil where files cannot go.
+    let belt: StageBeltFace?
     let surface: StageSurface
     let scale: CGFloat
     let cursor: StageItem?
@@ -305,11 +307,22 @@ struct StageStrip: View {
                 .accessibilityLabel(surface == .product ? "Your product is running. Open it." : "Open the plan. \(written) of \(five.count) parts written.")
                 .accessibilityIdentifier("guide-stage-strip")
             GeometryReader { room in
-                if face.lamp == .asking, face.keys.isEmpty {
+                if let belt, belt.takesTheKeysPlace {
+                    StageBelt(cargo: stage.cargo, face: belt, isShort: true, width: room.size.width, cursor: cursor, act: act)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                } else if face.lamp == .asking, face.keys.isEmpty {
                     askedAbove.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
-                        StageTurn(face: face, isOneLine: true).frame(height: 22 * scale)
+                        HStack {
+                            StageTurn(face: face, isOneLine: true)
+                            Spacer(minLength: 8)
+                            if belt != nil {
+                                Button { act(.addFiles) } label: { Label("Add files", systemImage: "plus").stageFont(12.5, .bold).foregroundStyle(.white.opacity(0.86)) }
+                                    .buttonStyle(.plain).stageRing(cursor == .addFiles, radius: 4).fixedSize()
+                            }
+                        }
+                        .frame(height: 22 * scale)
                         Spacer(minLength: 8)
                         if StageWorking.isShown(face) { StageWorking(stage: stage, height: 54 * scale, cursor: cursor, act: act) } else { keys(width: room.size.width - 40) }
                         Spacer(minLength: 0)

@@ -249,6 +249,12 @@ extension StoreGuideGateSeams: GuideStageSeams {
     /// A dialog read off the screen comes with its words; every other is in the transcript.
     func dialog(of tab: UUID) -> OpenPrompt? { store?.openPromptOffers[tab] ?? openPrompt(of: tab) }
 
+    func filesRoot(of tab: UUID) -> URL? {
+        guard let root = projectRoot(of: tab) ?? workspace(of: tab).map({ URL(fileURLWithPath: $0.root, isDirectory: true) }),
+              root.standardizedFileURL != FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL else { return nil }
+        return root
+    }
+
     func stop(_ tab: UUID) -> Bool { store.map { $0.interruptSession(tab) == nil } ?? false }
 
     func say(_ text: String, to tab: UUID) -> Bool {

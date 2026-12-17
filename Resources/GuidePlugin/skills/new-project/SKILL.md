@@ -87,7 +87,7 @@ EOF
 
 ## When it goes another way
 
-- **They ask about something else.** Send the keys of your open question again, with `fd-guide keys`. Then answer in a sentence or two, and ask that question again.
+- **They ask about something else.** Send the keys of your open question again, with `fd-guide keys`. Then answer in a sentence or two, and ask that question again. Do the same when they add files: they are in `your-files`. Look at them, say in one sentence what you will use them for, and put that in the plan. Copy what you use, and change or delete nothing in that folder.
 - **They change their mind.** Rewrite the plan for the new idea, its name too. Remove what no longer fits. Do not defend the old idea.
 - **They do not know.** In your reply, name three small, concrete ideas from different parts of life, and ask which comes closest. Give each idea a key. A last key asks for three others.
 - **They are in a hurry**, as in "just build it" or "just make me a…", even in their first message. Ask nothing. Fill the whole plan with your best guesses and get it approved. Name the guesses that matter in your reply.

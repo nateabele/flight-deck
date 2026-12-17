@@ -46,6 +46,7 @@ final class GuideStageTests: XCTestCase {
             return true
         }
         func projectRoot(of tab: UUID) -> URL? { root }
+        func filesRoot(of tab: UUID) -> URL? { root }
         func isAsked(_ project: URL) -> Bool { asked }
         func approve(_ project: URL, digest: String, on tab: UUID) throws {
             approvals += 1
@@ -253,6 +254,32 @@ final class GuideStageTests: XCTestCase {
         await be(.busy)
         XCTAssertEqual(stage.keys, [])
         XCTAssertEqual(stage.turn, .working)
+    }
+
+    // MARK: Files
+
+    func testTheAgentIsToldOfFilesOnceItCanListen() async throws {
+        let logo = FileManager.default.temporaryDirectory.appendingPathComponent("logo-\(UUID().uuidString).png")
+        try Data("x".utf8).write(to: logo)
+        defer { try? FileManager.default.removeItem(at: logo) }
+        await be(.busy)
+        stage.cargo.add([logo])
+        await stage.cargo.settle()
+        await be(.busy)
+        XCTAssertEqual(seams.said, [], "in the middle of its work")
+        seams.draft = "My own wo"
+        await be(.idle)
+        await be(.idle)
+        XCTAssertEqual(seams.said, [], "over their own words")
+        seams.draft = ""
+        await be(.idle)
+        await be(.idle)
+        await be(.idle)
+        XCTAssertEqual(seams.said, ["I added \(logo.lastPathComponent). It is in the your-files folder."])
+        XCTAssertEqual(stage.cargo.told, 1)
+        await be(.busy)
+        await be(.idle)
+        XCTAssertEqual(seams.said.count, 1, "once")
     }
 
     // MARK: Stop

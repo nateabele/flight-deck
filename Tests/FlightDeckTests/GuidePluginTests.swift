@@ -224,6 +224,7 @@ extension GuidePluginTests {
         }
         XCTAssertTrue(try skill("new-project").contains("What would you like to make?"))
         XCTAssertTrue(try skill("new-project").contains("Never make up a product, a customer or a feature for a key"))
+        XCTAssertTrue(try skill("new-project").contains("`\(StageCargo.folderName)`"), "where the belt puts them")
         XCTAssertTrue(try skill("new-project").contains("write it before you reply"), "the route stayed empty for a turn after somebody had said what they wanted")
     }
 

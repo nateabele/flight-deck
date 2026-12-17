@@ -310,7 +310,7 @@ enum StageWords {
 
 /// One thing on the stage the keyboard can be on.
 enum StageItem: Hashable {
-    case toPlan, reload, page, stop, more, approve, keepOld, key(Int), read, hide
+    case toPlan, reload, page, stop, addFiles, showFiles, cancelFiles, dismissFiles, undoFile, more, approve, keepOld, key(Int), read, hide
 }
 
 /// Where the keyboard is. The stage keeps its own order, as the brief card does: AppKit's leaves out

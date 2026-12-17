@@ -79,6 +79,9 @@ final class GuideStage: ObservableObject {
     /// The person pressed Stop: on its way until the turn ends, and then what that turn was.
     @Published private(set) var isStopped = false
 
+    /// The files they have brought.
+    let cargo: StageCargo
+
     private let seams: GuideStageSeams?
     private let hold: Duration
     private let now: () -> Date
@@ -86,10 +89,11 @@ final class GuideStage: ObservableObject {
 
     /// `hold` is how long new text waits before it can be answered, and `pause` the wait between a turn's
     /// end and reading its reply, which some agents write down a moment later.
-    init(tab: UUID, seams: GuideStageSeams? = nil, hold: Duration = .seconds(1), now: @escaping () -> Date = Date.init,
+    init(tab: UUID, seams: GuideStageSeams? = nil, cargo: StageCargo? = nil, hold: Duration = .seconds(1), now: @escaping () -> Date = Date.init,
          pause: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(400)) }) {
         self.tab = tab
         self.seams = seams
+        self.cargo = cargo ?? StageCargo()
         self.hold = hold
         self.now = now
         self.pause = pause
@@ -170,6 +174,7 @@ final class GuideStage: ObservableObject {
         sentAt = now()
         sent = []
         if isStopped { isStopped = false }
+        cargo.quiet()
         if trouble != nil { trouble = nil }
         put([])
         turn = .working
@@ -252,6 +257,16 @@ final class GuideStage: ObservableObject {
     func refresh() {
         refreshPlan()
         refreshTurn()
+        refreshCargo()
+    }
+
+    /// Tells the agent of new files once it can listen: between turns, and never over the person's words.
+    private func refreshCargo() {
+        guard let seams else { return }
+        cargo.look(in: seams.filesRoot(of: tab))
+        guard turn == .theirs, sentAt == nil, trouble == nil, let news = cargo.news else { return }
+        say(news)
+        if saying == news { cargo.wereTold() }
     }
 
     private func refreshTurn() {
@@ -519,6 +534,8 @@ protocol GuideStageSeams: AnyObject {
     func say(_ text: String, to tab: UUID) -> Bool
     /// The folder holding the `.guide/` this tab works under. Reads the disk.
     func projectRoot(of tab: UUID) -> URL?
+    /// The product's folder, for files: there before its plan is. Nil for the home folder, which is no product.
+    func filesRoot(of tab: UUID) -> URL?
     /// Whether an agent waits for this project's brief to be confirmed.
     func isAsked(_ project: URL) -> Bool
     /// Throws what `Brief.confirm` and `Brief.keepConfirmed` throw.

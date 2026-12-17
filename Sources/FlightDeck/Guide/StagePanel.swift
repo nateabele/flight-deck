@@ -29,6 +29,10 @@ struct StagePanel: View {
     @State private var asked: StageSurface?
     @State private var cursor: StageItem?
     @State private var isOverflowing = false
+    @State private var isDropOver = false
+    @State private var dropCount: Int?
+    @StateObject private var drags = StageDragWatch()
+    @ObservedObject private var cargo: StageCargo
     @State private var scroll = StageScroll()
 
     init(stage: GuideStage, agent: String = "Claude", form: Form = .beside, scale: CGFloat = 1, browser: StageBrowser,
@@ -37,6 +41,7 @@ struct StagePanel: View {
         (self.stage, self.agent, self.form, self.scale, self.browser) = (stage, agent, form, scale, browser)
         (self.openPlan, self.hide, self.leave) = (openPlan, hide, leave)
         _asked = State(initialValue: asked)
+        cargo = stage.cargo
         _cursor = State(initialValue: cursor)
     }
 
@@ -48,13 +53,16 @@ struct StagePanel: View {
     var body: some View {
         Group {
             if case .folded(let console, false) = form {
-                StageStrip(stage: stage, face: face, surface: surface, scale: scale, cursor: cursor, act: act)
+                StageStrip(stage: stage, face: face, belt: cargo.canTake ? belt : nil, surface: surface, scale: scale, cursor: cursor, act: act)
                     .frame(height: console)
             } else {
                 unfolded
             }
         }
         .environment(\.stageScale, scale)
+        .onDrop(of: StageCargo.dropTypes, delegate: StageDrop(cargo: cargo, isOver: $isDropOver, count: $dropCount))
+        .onAppear { drags.start() }
+        .onDisappear { drags.stop() }
         .background {
             StageKeyboard(entered: { cursor = StageCursor.entry(in: items) }, left: { cursor = nil }) { stroke in
                 switch stroke {
@@ -85,12 +93,28 @@ struct StagePanel: View {
                                   sky: StageAirfield.sky(stage),
                                   width: room.size.width, isOverflowing: $isOverflowing, scroll: scroll, cursor: cursor, act: act)
                 }
+                if cargo.canTake {
+                    StageBelt(cargo: cargo, face: belt, isShort: room.size.height < 640 * scale, width: room.size.width, cursor: cursor, act: act)
+                }
                 StageConsole(stage: stage, face: face, isShort: room.size.height < 640 * scale, isOverTerminal: isOverTerminal,
                              width: room.size.width, cursor: cursor, act: act)
             }
         }
         .background(Color(red: 0.07, green: 0.08, blue: 0.14))
         .clipped()
+    }
+
+    private var belt: StageBeltFace {
+        StageBeltFace(cargo, dragged: drags.count, isOver: isDropOver, overCount: dropCount, isWorking: stage.turn == .working, agent: agent)
+    }
+
+    /// The usual file window, for whoever does not drag.
+    private func chooseFiles() {
+        let window = NSOpenPanel()
+        (window.allowsMultipleSelection, window.canChooseDirectories, window.canChooseFiles) = (true, true, true)
+        window.prompt = "Add"
+        window.message = "Choose pictures or files for \(stage.name ?? "your product"). They are copied; yours stay where they are."
+        window.begin { if $0 == .OK { cargo.add(window.urls) } }
     }
 
     private var rows: [StageRow] { StageRow.rows(plan: stage.plan, changes: stage.changes) }
@@ -105,6 +129,11 @@ struct StagePanel: View {
         case .page: browser.takeKeyboard()
         case .more: scroll.showNextPage()
         case .stop: stage.stop(); leave()
+        case .addFiles: chooseFiles()
+        case .showFiles: if let file = cargo.files.first { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        case .cancelFiles: cargo.cancel()
+        case .dismissFiles: cargo.dismiss()
+        case .undoFile: cargo.undoRemoval()
         case .read: openPlan(isFoldedShut)
         case .hide: if isOverTerminal { openPlan(false) } else { hide() }; leave()
         case .approve:
@@ -141,6 +170,15 @@ struct StagePanel: View {
         } else {
             if stage.product != nil { items.append(.toPlan) }
             if isOverflowing { items.append(.more) }
+        }
+        if cargo.canTake {
+            switch belt {
+            case .copying: items.append(.cancelFiles)
+            case .refused: items.append(.dismissFiles)
+            case .removed: items.append(.undoFile)
+            case .empty, .files: items.append(.addFiles)
+            case .near, .over: break
+            }
         }
         if StageWorking.isShown(face), stage.canStop { items.append(.stop) }
         if let approve = face.approve, !isFoldedShut {
