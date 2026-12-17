@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - The airfield behind the plan
 
-/// The welcome screen's airfield seen past the paper, so the place stays the same.
+/// The welcome screen's airfield with the route above it, so the place stays the same.
 struct StageScene: View, Animatable {
     var sky: WelcomeScene.Sky
     var takeoff: Double
@@ -27,7 +27,7 @@ struct StageScene: View, Animatable {
             field.runway = min(size.width * 0.27, 150)
             field.plane = 0.6
             field.sun = (0.86, nil)
-            // Where the paper leaves them a margin to drift through.
+            // Where the words leave them a margin to drift through.
             field.clouds = [(0.16, 0.03, 0.36, 2.2), (0.62, 0.90, 0.5, 3), (1.16, 0.80, 0.4, 2.4)]
             field.drawSky(context, size, horizon)
             field.drawStars(context, size, horizon)
@@ -42,11 +42,10 @@ struct StageScene: View, Animatable {
     }
 }
 
-/// The scene with the paper on it.
+/// The scene with the route across it.
 struct StageAirfield: View {
     @ObservedObject var stage: GuideStage
     let rows: [StageRow]
-    let canTalk: Bool
     let hasProduct: Bool
     let sky: WelcomeScene.Sky
     let width: CGFloat
@@ -57,7 +56,7 @@ struct StageAirfield: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageScale) private var scale
-    /// Where the paper ends, and the picture. The paper hugs its words, so this is measured.
+    /// Where the route ends, and the picture. The route is as long as its words, so this is measured.
     @State private var paper: CGFloat = 0
     @State private var floor: CGFloat = 0
     @State private var takeoff = 0.0
@@ -67,14 +66,14 @@ struct StageAirfield: View {
             TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { timeline in
                 StageScene(sky: sky, takeoff: takeoff,
                            clock: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600),
-                           // Half a plane sticking out from under the paper is worse than none.
-                           hasPlane: floor - paper > 104)
+                           // It is on the route until the last stop, then on the runway. There is one plane.
+                           hasPlane: StageRow.next(in: rows) == nil && floor - paper > 104)
             }
-            StagePaper(stage: stage, rows: rows, canTalk: canTalk, width: min(width - 44, 560 * scale),
+            StageRoute(stage: stage, rows: rows, width: min(width - 44, 560 * scale),
                        isOverflowing: $isOverflowing, scroll: scroll, cursor: cursor, act: act)
                 .frame(maxWidth: 560 * scale)
                 .padding(.horizontal, 22)
-                .padding(.top, hasProduct ? 62 : 30)
+                .padding(.top, hasProduct ? 54 : 14)
                 .padding(.bottom, 24)
                 .background { Measured(key: PaperBottom.self) { $0.maxY - 24 } }
         }
@@ -101,14 +100,13 @@ struct StageAirfield: View {
         }
     }
 
-    /// Day, as the answer "No" left it. In dark mode the night goes as the plan fills in.
+    /// Night in either appearance, since white words need it, and it goes as the plan fills in. Approving is sunrise.
     @MainActor
-    static func sky(_ stage: GuideStage, isDark: Bool) -> WelcomeScene.Sky {
-        guard isDark else { return .day }
+    static func sky(_ stage: GuideStage) -> WelcomeScene.Sky {
         guard stage.approval != .approved else { return .dawn }
         let five = stage.plan.filter { $0.kind != .other }
         let done = Double(five.filter { !$0.isEmpty }.count) / Double(max(five.count, 1))
-        return .init(night: 1 - 0.6 * done, dawn: 0.6 * done, day: 0)
+        return .init(night: 1 - 0.4 * done, dawn: 0.4 * done, day: 0)
     }
 }
 

@@ -17,8 +17,12 @@ final class StageFaceTests: XCTestCase {
         let face = face(.theirs, keys: [key])
         XCTAssertEqual(face.keys, [key])
         XCTAssertFalse(face.keysAreDimmed)
-        XCTAssertTrue(face.canTalk)
         XCTAssertEqual(face.lamp, .theirs)
+    }
+
+    func testTheFirstQuestionIsAnsweredInTheirOwnWords() {
+        XCTAssertEqual(face(.theirs, keys: StageRules.openingKeys).detail, "Say it in the terminal, in your own words.")
+        XCTAssertEqual(face(.theirs, keys: [key]).detail, "Press one, or type your own.")
     }
 
     func testWordsInThePromptDimTheKeysAndSayWhatToDo() {
@@ -26,13 +30,11 @@ final class StageFaceTests: XCTestCase {
         XCTAssertEqual(face.line, "Press Return to send yours.")
         XCTAssertEqual(face.keys, [key])
         XCTAssertTrue(face.keysAreDimmed)
-        XCTAssertFalse(face.canTalk, "a click on the plan would type over them too")
     }
 
     func testWhileTheAgentWorksThereIsNothingToPress() {
         let face = face(.working, keys: [key])
         XCTAssertEqual(face.keys, [])
-        XCTAssertFalse(face.canTalk)
         XCTAssertEqual(face.lamp, .working)
     }
 
@@ -69,7 +71,6 @@ final class StageFaceTests: XCTestCase {
         XCTAssertEqual(signedOut.line, "Claude is not signed in")
         XCTAssertEqual(signedOut.detail, "Type /login in the terminal, then press Return.")
         XCTAssertEqual(signedOut.lamp, .asking)
-        XCTAssertFalse(signedOut.canTalk)
         XCTAssertEqual(face(.theirs, .failed).line, "Claude could not answer")
         XCTAssertEqual(face(.typing, .signedOut).line, "Press Return to send yours.", "they are writing the command")
     }
@@ -149,18 +150,17 @@ final class StageFaceTests: XCTestCase {
         XCTAssertTrue(plan.isComplete)
     }
 
-    func testOnlyTheNextEmptyLineSaysWhatItIsFor() {
-        func prompts(_ filled: Set<String>, pointedAt: String? = nil) -> [String?] {
-            let rows = Plan.empty.sections.map {
+    func testThePlaneHeadsForTheFirstPartThatIsOpen() {
+        func next(_ filled: Set<String>) -> String? {
+            StageRow.next(in: Plan.empty.sections.map {
                 StageRow(section: filled.contains($0.id) ? GuideKit.PlanSection(kind: $0.kind, text: "x") : $0, before: nil)
-            }
-            return rows.map { StageRow.prompt(for: $0, in: rows, isPointedAt: $0.id == pointedAt) }
+            })?.id
         }
-        let click = "Click to talk about this"
-        XCTAssertEqual(prompts([]), ["Start here: say it in your own words", nil, nil, nil, nil])
-        XCTAssertEqual(prompts(["what"]), [nil, click, nil, nil, nil])
-        XCTAssertEqual(prompts(["what", "first"], pointedAt: "cost"), [nil, click, nil, nil, click])
-        XCTAssertEqual(prompts(["what", "who", "first", "later", "cost"], pointedAt: "what"), [nil, nil, nil, nil, nil])
+        XCTAssertEqual(next([]), "what")
+        XCTAssertEqual(next(["what", "first"]), "who")
+        XCTAssertNil(next(["what", "who", "first", "later", "cost"]), "then it is on the runway")
+        let gone = StageRow(section: GuideKit.PlanSection(kind: .later), before: GuideKit.PlanSection(kind: .later, text: "Delivery."))
+        XCTAssertNil(StageRow.next(in: [gone]), "a part taken out is news, not a stop to come")
     }
 
     func testALineKeepsEverythingButTheLookOfItsMarker() {
@@ -174,13 +174,13 @@ final class StageFaceTests: XCTestCase {
     // MARK: Keyboard
 
     func testTheKeyboardGoesRoundAndStartsAtWhatIsAsked() {
-        let items: [StageItem] = [.section("who"), .approve, .key(0), .key(1), .hide]
+        let items: [StageItem] = [.more, .approve, .key(0), .key(1), .hide]
         XCTAssertEqual(StageCursor.entry(in: items), .approve)
-        XCTAssertEqual(StageCursor.entry(in: [.section("who"), .key(0), .hide]), .key(0))
+        XCTAssertEqual(StageCursor.entry(in: [.more, .key(0), .hide]), .key(0))
         XCTAssertEqual(StageCursor.entry(in: [.hide]), .hide)
-        XCTAssertEqual(StageCursor.moved(from: .hide, by: 1, in: items), .section("who"))
-        XCTAssertEqual(StageCursor.moved(from: .section("who"), by: -1, in: items), .hide)
-        XCTAssertEqual(StageCursor.moved(from: .key(3), by: 1, in: items), .section("who"), "a key that has gone")
+        XCTAssertEqual(StageCursor.moved(from: .hide, by: 1, in: items), .more)
+        XCTAssertEqual(StageCursor.moved(from: .more, by: -1, in: items), .hide)
+        XCTAssertEqual(StageCursor.moved(from: .key(3), by: 1, in: items), .more, "a key that has gone")
         XCTAssertNil(StageCursor.moved(from: nil, by: 1, in: []))
     }
 }

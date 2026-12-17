@@ -30,8 +30,6 @@ struct StageFace: Equatable {
     /// The person's own words are in the prompt, so a key would type over them.
     var keysAreDimmed = false
     var approve: Approve?
-    /// An empty part of the plan can be clicked to talk about it: whenever a key would work.
-    var canTalk = false
 
     /// `agent` is the name on the tab: the person sees Claude, or whichever they run. `isFolded` when the
     /// plan is not on screen, where it can be read but not approved.
@@ -67,9 +65,9 @@ struct StageFace: Equatable {
             keysAreDimmed = true
         case .theirs:
             self.keys = keys
-            canTalk = true
             line = "Your turn"
-            detail = keys.isEmpty ? "Type in the terminal." : "Press one, or type your own."
+            detail = keys.isEmpty ? "Type in the terminal."
+                : keys == StageRules.openingKeys ? "Say it in the terminal, in your own words." : "Press one, or type your own."
             if hasProduct { line = "Try it, then say what’s next" }
         }
         switch approval {
@@ -83,7 +81,6 @@ struct StageFace: Equatable {
         }
         // Over everything else that may be theirs to do: none of it gets an answer until this is put right.
         guard turn == .theirs, let trouble else { return }
-        canTalk = false
         switch trouble {
         case .signedOut:
             lamp = .asking
@@ -142,13 +139,8 @@ struct StageRow: Identifiable, Equatable {
         return extra.filter { $0.id == "name" } + plan.map { StageRow(section: $0, before: before[$0.id]) } + extra.filter { $0.id != "name" }
     }
 
-    /// What an empty part says it is for. Only the next one to talk about says it by itself: the same words
-    /// on every line were noise. The others say it while they are pointed at.
-    static func prompt(for row: StageRow, in rows: [StageRow], isPointedAt: Bool) -> String? {
-        let empty = rows.filter { $0.section.isEmpty && $0.mark == nil }
-        guard empty.contains(row), isPointedAt || empty.first == row else { return nil }
-        return empty.count == rows.count && empty.first == row ? "Start here: say it in your own words" : "Click to talk about this"
-    }
+    /// Where the plane is going: the first part that nothing is settled about.
+    static func next(in rows: [StageRow]) -> StageRow? { rows.first { $0.section.isEmpty && $0.mark == nil } }
 
     /// For VoiceOver, which cannot hear that words are struck out.
     var spoken: String {
@@ -315,7 +307,7 @@ enum StageWords {
 
 /// One thing on the stage the keyboard can be on.
 enum StageItem: Hashable {
-    case toPlan, reload, page, section(String), more, approve, keepOld, key(Int), read, hide
+    case toPlan, reload, page, more, approve, keepOld, key(Int), read, hide
 }
 
 /// Where the keyboard is. The stage keeps its own order, as the brief card does: AppKit's leaves out

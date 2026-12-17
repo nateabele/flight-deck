@@ -113,6 +113,7 @@ final class PlanInputTests: XCTestCase {
 
     func testTheOpeningKeysAreKeysLikeAnyOther() throws {
         XCTAssertEqual(try StageRules.check(.keys(StageRules.openingKeys)), .keys(StageRules.openingKeys))
-        XCTAssertEqual(StageRules.openingKeys.last?.label, "I’m not sure yet")
+        // "A small business" and "An event" were guesses at a person who had said nothing yet.
+        XCTAssertEqual(StageRules.openingKeys.map(\.label), ["Help me find an idea"])
     }
 }

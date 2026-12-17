@@ -108,12 +108,6 @@ final class GuideStage: ObservableObject {
         }
     }
 
-    /// A click on a section: asks the agent to talk about it next. Works when a key would.
-    func talkAbout(_ section: GuideKit.PlanSection) {
-        guard turn == .theirs else { return }
-        say("Let’s talk about “\(section.title.prefix(60))” next.")
-    }
-
     /// "Looks right" and "Approve the change". Nothing unless `reading` allows it for this very text.
     func approve(digest: String) { answer(digest, true) }
 
@@ -146,7 +140,6 @@ final class GuideStage: ObservableObject {
     private var keysCameUp = Date.distantPast
     private var settlingEnds: Task<Void, Never>?
     private var readingReply: Task<Void, Never>?
-    private var hasSeenReply = false
 
     /// What the tab's status said at the last look.
     private enum Seen { case nothing, busy, dialog, idle }
@@ -202,7 +195,6 @@ final class GuideStage: ObservableObject {
     /// The keys for the reply that has just ended: the skill's, or the standard set for such a reply.
     private func offerKeys() {
         guard sent.isEmpty else {
-            hasSeenReply = true
             return put(sent)
         }
         switch trouble {
@@ -215,10 +207,10 @@ final class GuideStage: ObservableObject {
             await pause()
             let reply = Task.isCancelled ? nil : await seams?.lastReply(of: tab)
             guard let self, !Task.isCancelled else { return }
-            let asks = reply.map(StageRules.asks) ?? false, isFirst = !self.hasSeenReply
-            if reply != nil { self.hasSeenReply = true }
-            // "What would you like to make?", which claude asks with no command before it.
-            let isOpening = asks && isFirst && self.stamp?.hasBrief != true
+            let asks = reply.map(StageRules.asks) ?? false
+            // "What would you like to make?", which claude asks with no command before it, and whatever it
+            // asks until there is a plan: "You decide" is no answer to any of those.
+            let isOpening = asks && self.stamp?.hasBrief != true
             self.put(isOpening ? StageRules.openingKeys : StageRules.standardKeys(afterQuestion: asks))
         }
     }
@@ -607,12 +599,7 @@ extension GuideStage {
         switch step {
         case .opening:
             show(0)
-            stage.keys = [
-                GuideKey(label: "A small business", says: "I run a small business.", note: "Say what you need"),
-                GuideKey(label: "Something for my team", says: "Something for my team at work."),
-                GuideKey(label: "An event", says: "I’m planning an event.", note: "Sign-ups and details"),
-                GuideKey(label: "Not sure yet", says: "I’m not sure yet. Help me find an idea.", note: "Help me find an idea"),
-            ]
+            stage.keys = StageRules.openingKeys
         case .question:
             show(1)
             stage.keys = answers

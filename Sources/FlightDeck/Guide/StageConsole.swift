@@ -336,8 +336,8 @@ struct StageStrip: View {
             } else {
                 HStack(spacing: 5) {
                     ForEach(five) { part in
-                        Circle().fill(part.isEmpty ? .clear : StageInk.day.heading)
-                            .overlay(Circle().strokeBorder(part.isEmpty ? StageInk.day.faint : .clear, lineWidth: 1.5))
+                        Circle().fill(part.isEmpty ? .clear : StageInk.sky.heading)
+                            .overlay(Circle().strokeBorder(part.isEmpty ? StageInk.sky.faint : .clear, lineWidth: 1.5))
                             .frame(width: 9 * scale, height: 9 * scale)
                     }
                 }
@@ -348,14 +348,14 @@ struct StageStrip: View {
                 Image(systemName: "chevron.up")
             }
             .stageFont(12.5, .bold)
-            .foregroundStyle(StageInk.day.heading)
+            .foregroundStyle(StageInk.sky.heading)
             .fixedSize()
         }
-        .foregroundStyle(StageInk.day.ink)
+        .foregroundStyle(StageInk.sky.ink)
         .padding(.horizontal, 20)
         .frame(height: 38 * scale)
         .frame(maxWidth: .infinity)
-        .background(StageInk.day.paper)
+        .background(StageInk.sky.paper)
         .contentShape(Rectangle())
         .stageRing(cursor == .read, radius: 2, outset: -3)
     }

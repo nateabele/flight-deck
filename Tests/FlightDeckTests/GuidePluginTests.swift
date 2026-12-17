@@ -223,6 +223,7 @@ extension GuidePluginTests {
             XCTAssertTrue(start.contains(part), part)
         }
         XCTAssertTrue(try skill("new-project").contains("What would you like to make?"))
+        XCTAssertTrue(try skill("new-project").contains("Never make up a product, a customer or a feature for a key"))
     }
 
     /// claude reads the orientation again at every `/clear` and compaction. In a tab whose project was

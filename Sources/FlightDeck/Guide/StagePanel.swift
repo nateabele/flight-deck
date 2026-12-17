@@ -24,7 +24,6 @@ struct StagePanel: View {
     /// Gives the keyboard back to the terminal.
     var leave: () -> Void = {}
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The person's choice between the plan and the product, until there is news.
     @State private var asked: StageSurface?
@@ -82,8 +81,8 @@ struct StagePanel: View {
                 if surface == .product, let product = stage.product {
                     StageProduct(browser: browser, url: product, showing: stage.showings, name: stage.name, agent: agent, cursor: cursor, act: act)
                 } else {
-                    StageAirfield(stage: stage, rows: rows, canTalk: face.canTalk, hasProduct: stage.product != nil,
-                                  sky: StageAirfield.sky(stage, isDark: colorScheme == .dark),
+                    StageAirfield(stage: stage, rows: rows, hasProduct: stage.product != nil,
+                                  sky: StageAirfield.sky(stage),
                                   width: room.size.width, isOverflowing: $isOverflowing, scroll: scroll, cursor: cursor, act: act)
                 }
                 StageConsole(stage: stage, face: face, isShort: room.size.height < 640 * scale, isOverTerminal: isOverTerminal,
@@ -107,10 +106,6 @@ struct StagePanel: View {
         case .more: scroll.showNextPage()
         case .read: openPlan(isFoldedShut)
         case .hide: if isOverTerminal { openPlan(false) } else { hide() }; leave()
-        case .section(let id):
-            guard let section = stage.plan.first(where: { $0.id == id }) else { return }
-            stage.talkAbout(section)
-            sent()
         case .approve:
             // The button is off until then, and the keyboard can be on it all the same.
             guard let digest = face.approve?.digest, stage.reading?.canConfirm == true else { return }
@@ -144,7 +139,6 @@ struct StagePanel: View {
             items += [.toPlan, .reload, .page]
         } else {
             if stage.product != nil { items.append(.toPlan) }
-            if face.canTalk { items += stage.plan.filter(\.isEmpty).map { .section($0.id) } }
             if isOverflowing { items.append(.more) }
         }
         if let approve = face.approve, !isFoldedShut {

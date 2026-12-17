@@ -230,8 +230,6 @@ final class GuideStageTests: XCTestCase {
         XCTAssertEqual(seams.said, [], "typed since the last look")
         XCTAssertEqual(stage.turn, .typing)
         XCTAssertEqual(stage.keys, [regulars], "dimmed and not gone")
-        stage.talkAbout(stage.plan[1])
-        XCTAssertEqual(seams.said, [])
         seams.draft = ""
         await be(.idle)
         XCTAssertEqual(stage.turn, .typing, "an empty prompt may be one just sent")
@@ -261,8 +259,12 @@ final class GuideStageTests: XCTestCase {
         seams.reply = "Good to meet you. What would you like to make?"
         await turn()
         XCTAssertEqual(stage.keys, StageRules.openingKeys)
+        seams.reply = "What would it do?"
         await turn()
-        XCTAssertEqual(labels, Self.asking, "only the first time")
+        XCTAssertEqual(stage.keys, StageRules.openingKeys, "still no idea to choose anything about")
+        try write("# Bread\n\n## What it is\nA page.\n")
+        await turn()
+        XCTAssertEqual(labels, Self.asking)
     }
 
     func testAnOpeningIsNotOneWhenThereIsAPlanOrNoQuestionOrKeysOfItsOwn() async throws {
@@ -347,16 +349,6 @@ final class GuideStageTests: XCTestCase {
         XCTAssertEqual(stage.turn, .working, "waiting on its own subagents, not on the person")
         await be(.idle)
         XCTAssertEqual(stage.turn, .theirs)
-    }
-
-    func testTalkingAboutASection() async {
-        await turn(sending: [regulars])
-        stage.talkAbout(stage.plan[1])
-        XCTAssertEqual(seams.said.count, 1)
-        XCTAssertTrue(seams.said.first?.contains("Who it’s for") == true, "\(seams.said)")
-        XCTAssertEqual(stage.keys, [])
-        stage.talkAbout(stage.plan[2])
-        XCTAssertEqual(seams.said.count, 1, "one at a time")
     }
 
     // MARK: Rule 4, dialogs

@@ -12,7 +12,7 @@ open it with `?step=0…3`), in the style of `WelcomeScene` and `FirstRunSheet`.
 ## What the person sees
 
 1. The tab opens and Claude speaks first: "What would you like to make?"
-2. Beside the terminal: a flight plan with five empty lines, and up to four keys under it.
+2. Beside the terminal: a flight route with five stops, and up to four keys under it. A stop gets its words when it is settled. Stops ahead are names only, and none can be clicked (2026-12-16: the clipboard this was at first read as a form to type in).
 3. Pressing a key types its sentence into the terminal, visibly, and sends it. Typing works at any time.
 4. The plan fills in as they talk. When it is complete, "Looks right" approves it.
 5. While Claude builds, the plan stays up with a line saying so. When there is something to try, the
@@ -53,7 +53,7 @@ Stage model, in the app (`@MainActor final class GuideStage: ObservableObject`, 
 ## Rules that must hold
 
 1. **Keys belong to one reply.** They appear when the turn ends and go at the moment anything is sent, typed or pressed.
-   "What would you like to make?" has keys of Flight Deck's own, so claude asks it with no command before its first words.
+   "What would you like to make?", and any question before there is a plan, has one key of Flight Deck's own ("Help me find an idea"), so claude asks it with no command before its first words.
    Then come the keys the skill sent in that turn. If it sent none: "You decide", "Give me an example", "Why do you ask?"
    after a question, and "What's next?", "Explain what you did" otherwise.
 2. **A key only types a sentence.** Never over a half-typed prompt: with text in the prompt the keys dim and say "Press

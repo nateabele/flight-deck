@@ -103,13 +103,12 @@ public enum StageRules {
                GuideKey(label: "Explain what you did", says: "Explain what you did.")]
     }
 
-    /// The keys for "What would you like to make?", the one question that is the same for everybody. Flight
-    /// Deck's own, so that claude can ask it with no command before its first words.
+    /// The keys for a question asked before there is a plan, "What would you like to make?" first of all.
+    /// Flight Deck's own, so that claude can ask it with no command before its first words. One key, and it
+    /// answers nothing: whatever else stood here ("A small business", "An event") was a guess at somebody
+    /// who had said nothing yet, and read as the list of what can be made.
     public static let openingKeys = [
-        GuideKey(label: "A small business", says: "It’s for my small business."),
-        GuideKey(label: "My team", says: "It’s for my team at work."),
-        GuideKey(label: "An event", says: "It’s for an event I’m planning."),
-        GuideKey(label: "I’m not sure yet", says: "I’m not sure yet. Help me find an idea."),
+        GuideKey(label: "Help me find an idea", says: "I’m not sure yet. Help me find an idea."),
     ]
 
     /// Whether a reply ends by asking the person something.
