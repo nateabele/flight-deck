@@ -1,5 +1,7 @@
 import FleetKit
+import SwiftUI
 import GuideKit
+import SwiftUI
 import Network
 import XCTest
 @testable import FlightDeck
@@ -110,8 +112,54 @@ final class GuideStageWiringTests: XCTestCase {
         XCTAssertFalse(GuideStages(defaults: defaults).isShown)
         let store = makeStore(), tab = store.newSession(in: try project("shop").root).id
         XCTAssertNotNil(store.guideStages.visible(for: tab))
+        XCTAssertNil(store.guideStages.hidden(for: tab))
         store.guideStages.isShown = false
         XCTAssertNil(store.guideStages.visible(for: tab))
+        XCTAssertNotNil(store.guideStages.hidden(for: tab), "what the handle at the window's edge brings back")
+        XCTAssertNil(store.guideStages.hidden(for: UUID()), "a tab without a stage has no handle")
+    }
+
+    private final class Grid: NSView {
+        var widths: [CGFloat] = []
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            if size.width > 0, widths.last != size.width { widths.append(size.width) }
+        }
+    }
+    private struct GridView: NSViewRepresentable {
+        let grid: Grid
+        func makeNSView(context: Context) -> Grid { grid }
+        func updateNSView(_ view: Grid, context: Context) {}
+    }
+
+    /// The stage slides; the terminal must not, since each of its sizes reflows the whole grid.
+    func testHidingAndShowingSlidesTheStageAndResizesTheTerminalOnce() throws {
+        let store = makeStore(), tab = store.newSession(in: try project("shop").root).id, grid = Grid()
+        let host = StageHost(stages: store.guideStages, tab: tab, agent: "Claude", fontSize: { nil }, usualFontSize: 13, surface: nil,
+                             browsers: StageBrowsers()) { GridView(grid: grid) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: host.frame(width: 1400, height: 760))
+        window.orderFrontRegardless()
+        defer { window.contentView = nil; window.close() }
+        func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        wait(0.5)
+        let beside = try XCTUnwrap(grid.widths.last)
+        XCTAssertLessThan(beside, 1400 - StageHandle.width)
+        grid.widths = []
+        store.guideStages.isShown = false
+        wait(StageHandle.slide + 0.5)
+        XCTAssertEqual(grid.widths, [1400 - StageHandle.width])
+        grid.widths = []
+        store.guideStages.isShown = true
+        wait(StageHandle.slide + 0.5)
+        XCTAssertEqual(grid.widths, [beside])
+        // Changed their mind halfway.
+        store.guideStages.isShown = false
+        wait(StageHandle.slide / 3)
+        store.guideStages.isShown = true
+        wait(StageHandle.slide + 0.5)
+        XCTAssertEqual(grid.widths.last, beside)
     }
 
     // MARK: A key, from the skill to the terminal

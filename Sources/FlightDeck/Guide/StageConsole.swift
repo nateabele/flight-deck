@@ -31,7 +31,7 @@ struct StageConsole: View {
                         .stageRing(cursor == .hide, radius: 5, outset: 1)
                 }
                 .buttonStyle(.plain)
-                .help(isOverTerminal ? "Back to the terminal" : "Hide the plan. View ▸ Show Plan brings it back.")
+                .help(isOverTerminal ? "Back to the terminal" : "Hide the plan. “Show plan” at the window’s edge brings it back.")
                 .accessibilityLabel(isOverTerminal ? "Back to the terminal" : "Hide the plan")
                 .accessibilitySortPriority(-1)
             }
@@ -77,7 +77,7 @@ struct StageTurn: View {
 }
 
 /// Amber waits for the person, teal breathes while the agent works, coral wants them in the terminal.
-private struct StageLamp: View {
+struct StageLamp: View {
     let lamp: StageFace.Lamp
     @Environment(\.stageScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

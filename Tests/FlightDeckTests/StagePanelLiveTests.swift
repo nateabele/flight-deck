@@ -186,6 +186,18 @@ final class StagePanelLiveTests: XCTestCase {
         return window
     }
 
+    func testAClickOnTheHandleBringsTheStageBack() {
+        var shown = 0
+        show(StageHandle(stage: PreviewStage.make(.question), agent: "Claude") { shown += 1 }, size: CGSize(width: StageHandle.width, height: 700))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: CGPoint(x: 19, y: 80), modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            wait(0.1)
+        }
+        XCTAssertEqual(shown, 1, "anywhere on it, and not only on its words")
+    }
+
     /// Each size is a reflow of the whole grid, and a second terminal view a surface moved to a new parent.
     func testTheTerminalIsResizedOnceWhenTheStageComesAndGoes() {
         let window = split(width: 1200)

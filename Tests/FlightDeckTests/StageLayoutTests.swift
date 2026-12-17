@@ -10,6 +10,21 @@ final class StageLayoutTests: XCTestCase {
         StageSplit.frames(in: CGSize(width: width, height: height), cell: cell, scale: scale, isOpen: isOpen).terminal
     }
 
+    /// Hiding the stage once left nothing on the screen that could bring it back.
+    func testAHiddenStageLeavesItsHandleAtTheEdge() {
+        func frames(_ width: CGFloat, hidden: Bool = true) -> (terminal: CGRect, stage: CGRect, handle: CGRect) {
+            StageSplit.frames(in: CGSize(width: width, height: 700), cell: cell, scale: 1, isOpen: false, isHidden: hidden)
+        }
+        let strip = StageHandle.width
+        XCTAssertEqual(frames(1600).handle, CGRect(x: 1600 - strip, y: 0, width: strip, height: 700))
+        XCTAssertEqual(frames(1600).terminal, CGRect(x: 0, y: 0, width: 1600 - strip, height: 700))
+        XCTAssertEqual(frames(500).handle, CGRect(x: 0, y: 700 - strip, width: 500, height: strip), "folded, it goes out at the foot")
+        XCTAssertEqual(frames(500).terminal, CGRect(x: 0, y: 0, width: 500, height: 700 - strip))
+        for width in [500, 1600] as [CGFloat] {
+            XCTAssertEqual(frames(width).stage, frames(width, hidden: false).stage, "it slides out of the place it had")
+        }
+    }
+
     func testTheTerminalKeepsEightyColumnsAtEveryWidth() {
         for cell in [6.5, 8, 11, 16] as [CGFloat] {
             for scale in [0.9, 1, 1.6] as [CGFloat] {

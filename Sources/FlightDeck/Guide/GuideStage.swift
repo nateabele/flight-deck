@@ -528,6 +528,9 @@ final class GuideStages: ObservableObject {
     /// The stage to draw beside `tab`'s terminal, or nil.
     func visible(for tab: UUID?) -> GuideStage? { isShown ? tab.flatMap { byTab[$0] } : nil }
 
+    /// The stage `tab` would have if the person had not hidden it: what its handle at the window's edge opens.
+    func hidden(for tab: UUID?) -> GuideStage? { isShown ? nil : tab.flatMap { byTab[$0] } }
+
     /// Gives each of `tabs` a stage, and takes away every other.
     func sync(_ tabs: Set<UUID>) {
         let gone = Set(byTab.keys).subtracting(tabs), new = tabs.subtracting(byTab.keys)
