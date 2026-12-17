@@ -62,6 +62,13 @@ struct StageFace: Equatable {
                 detail = "Nothing for you to do right now."
             }
         case .typing:
+            if isStopped {
+                // Stopped before it had said a word, claude puts the message back to be changed. With "Press
+                // Return to send yours" over a dim "Carry on", nobody could tell that it had stopped.
+                line = "Stopped"
+                detail = "Your words are back in the terminal. Change them, or press Return to send them again."
+                break
+            }
             line = "Press Return to send yours."
             self.keys = keys
             keysAreDimmed = true

@@ -43,6 +43,10 @@ final class GuidedLiveUITests: XCTestCase {
             try welcome()
             try claudeSpeaksFirst()
             try firstAnswer()
+            if given["GUIDED_LIVE_SCRIPTED"] == "1" {
+                try dropFile()
+                try stop()
+            }
             try keyAndOffScript()
             try planIsWhole()
             try approve()
@@ -152,6 +156,75 @@ final class GuidedLiveUITests: XCTestCase {
         XCTAssertFalse(after.filled.isEmpty, "the plan gained nothing from the first answer")
         XCTAssertNotEqual(after.keys, before.keys, "the keys are those of the question before")
         shoot("first-answer")
+    }
+
+    /// A real drag, from a Finder window, let go over the panel and not over the belt: anywhere will do.
+    private func dropFile() throws {
+        let before = look(), finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        let belt = app.descendants(matching: .any)["guide-stage-belt"].firstMatch
+        guard belt.waitForExistence(timeout: 5) else { throw Stopped(description: "there is no belt") }
+        XCTAssertEqual(belt.label, "No files added yet")
+        // On "Your turn", under the belt. Finder opens each window lower than the last, and over the plan.
+        let target = belt.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: 34)), place = target.screenPoint
+        finder.activate()
+        let window = finder.windows["fd-drop-files"].firstMatch
+        guard window.waitForExistence(timeout: 10) else { throw Stopped(description: "Finder does not show the file") }
+        // By name and kind: Finder takes half a minute over a predicate on everything in its window.
+        let places = [window.images, window.textFields, window.staticTexts, window.cells, window.groups].map { $0["logo.png"].firstMatch }
+        guard let file = places.first(where: \.exists) else { throw Stopped(description: "no file in the window: \(window.debugDescription.prefix(6000))") }
+        note("Finder \(window.frame), file \(file.frame), let go at \(place)")
+        guard !window.frame.contains(place) else { throw Stopped(description: "Finder's window is over the panel") }
+        // The drag holds this thread, so the pictures of it are taken from another.
+        let pictures = DragPictures()
+        pictures.start()
+        file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.8, thenDragTo: target, withVelocity: 350, thenHoldForDuration: 2)
+        for (at, picture) in pictures.stop().enumerated() { attach(XCTAttachment(screenshot: picture), String(format: "drag-%02d", at)) }
+        // Its folder goes with the run, and the window would stay behind on somebody's desktop.
+        window.buttons[XCUIIdentifierCloseWindow].click()
+        let copy = Self.product + "/your-files/logo.png"
+        XCTAssertTrue(until(8) { _ in FileManager.default.fileExists(atPath: copy) }, "the file did not get to \(copy)")
+        app.activate()
+        XCTAssertTrue(until(10) { $0.squeezed.contains(Self.squeeze("I added logo.png")) }, "claude was not told")
+        try nextTurnAlreadyOn(before, what: "the file")
+        XCTAssertEqual(belt.label, "1 file added. Claude knows.")
+        shoot("file-on-the-belt")
+    }
+
+    /// Flight Deck sends this one by itself, so its start may have been missed.
+    private func nextTurnAlreadyOn(_ before: Look, what: String) throws {
+        guard until(60, { $0.isTheirs && !$0.keys.isEmpty && $0.squeezed.contains(Self.squeeze("logo at the top")) }) else {
+            throw Stopped(description: "no answer to \(what)")
+        }
+        wait(1)
+    }
+
+    private func stop() throws {
+        app.typeText("Compare every bakery in the country first.")
+        wait(0.8)
+        app.typeKey(.return, modifierFlags: [])
+        let button = app.buttons["guide-stage-stop"]
+        guard button.waitForExistence(timeout: 10), until(10, { _ in button.isEnabled }) else { throw Stopped(description: "nothing to stop it with") }
+        wait(2)
+        shoot("before-stop")
+        let pressed = Date()
+        button.click()
+        guard until(15, { $0.line?.hasPrefix("Stopped") == true }) else { throw Stopped(description: "claude did not stop") }
+        // It had not said a word yet, so claude gives the message back. A person who wants to go on clears it.
+        if until(3, { $0.line?.contains("Your words are back") == true }) {
+            note("claude gave the words back")
+            shoot("words-are-back")
+            app.typeKey("u", modifierFlags: .control)
+        }
+        guard until(8, { $0.line?.hasPrefix("Stopped") == true && !$0.keys.isEmpty }) else { throw Stopped(description: "no keys after the stop") }
+        note(String(format: "stopped after %.1f s", Date().timeIntervalSince(pressed)))
+        shoot("stopped-by-the-person")
+        let look = look()
+        XCTAssertEqual(look.keys.first?.hasPrefix("Carry on"), true, "\(look.keys)")
+        try pressFirstKey(look)
+        guard until(60, { $0.isTheirs && $0.squeezed.contains(Self.squeeze("Back to it")) && $0.keys.count == 3 }) else { throw Stopped(description: "claude did not carry on") }
+        wait(1)
+        shoot("carried-on")
     }
 
     private func keyAndOffScript() throws {
@@ -302,7 +375,7 @@ final class GuidedLiveUITests: XCTestCase {
         var lamp: Lamp {
             guard let line else { return .working }
             if line.contains("asking you") || line.contains("needs an answer") { return .asking }
-            return ["Your turn", "Does the plan look right?", "The plan changed", "Try it, then say", "Claude is not signed in", "Claude could not answer"].contains { line.hasPrefix($0) } ? .theirs : .working
+            return ["Your turn", "Does the plan look right?", "The plan changed", "Try it, then say", "Claude is not signed in", "Claude could not answer", "Stopped"].contains { line.hasPrefix($0) } ? .theirs : .working
         }
         var filled: [String] { sections.filter { $0.text != "Nothing yet" }.map(\.id) }
         var squeezed: String { GuidedLiveUITests.squeeze(terminal) }
@@ -397,6 +470,24 @@ final class GuidedLiveUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15), "no window appeared")
     }
+}
+
+/// The whole screen twice a second, for as long as something holds the test's own thread.
+private final class DragPictures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken: [XCUIScreenshot] = [], isOn = true
+
+    func start() {
+        Thread.detachNewThread { [self] in
+            while lock.withLock({ isOn }) {
+                let picture = XCUIScreen.main.screenshot()
+                lock.withLock { taken.append(picture) }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+    }
+
+    func stop() -> [XCUIScreenshot] { lock.withLock { isOn = false; return taken } }
 }
 
 /// A question claude asks before its first conversation, read off the terminal, and the keys a person

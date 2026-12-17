@@ -86,7 +86,10 @@ set -e
 root=$1 suite=$2 scripted=$3
 [ ! -e "$HOME/Products" ] || { echo "~/Products is already there" >&2; exit 1; }
 umask 077
-mkdir "$root"
+mkdir "$root" "$root/fd-drop-files"
+# What the test drags onto the panel, in a Finder window of its own.
+echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg== | base64 -D > "$root/fd-drop-files/logo.png"
+open "$root/fd-drop-files"
 if [ "$scripted" = 1 ]; then
   mkdir "$root/claude"
   # claude finds ~/.claude/CLAUDE.md from every folder below the home folder, whatever its profile is.
@@ -128,6 +131,7 @@ set +e
 FD_UITEST_ONLY="FlightDeckUITests/GuidedLiveUITests" \
   TEST_RUNNER_GUIDED_LIVE_ROOT="$ROOT" \
   TEST_RUNNER_GUIDED_LIVE_SUITE="$SUITE" \
+  TEST_RUNNER_GUIDED_LIVE_SCRIPTED="$SCRIPTED" \
   TEST_RUNNER_GUIDED_LIVE_HOME="$REMOTE_HOME" \
   ./scripts/smoke-remote.sh
 rc=$?

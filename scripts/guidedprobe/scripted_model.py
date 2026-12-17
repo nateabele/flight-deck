@@ -82,6 +82,10 @@ TURNS = {
                keys(("Add my prices", "I want to add my own prices."), ("Change the colors", "Change the colors to blue."),
                     ("Show the orders", "Show me where I see the orders."))],
               "Your bread page is ready. Choose a loaf, put in a name and press Order."),
+    "files": ([keys(*WHO_KEYS)], "I’ll put your logo at the top of the page. Who will order from you?"),
+    # Never gets to answer: the test presses Stop.
+    "slow": ([], "That took a while."),
+    "again": ([keys(*WHO_KEYS)], "Back to it. Who will order from you?"),
     "other": ([keys(*WHO_KEYS)], "Noted. Who will order from you?"),
 }
 
@@ -99,6 +103,12 @@ def said(text):
         return "build"
     if "# A new project" in text or "fd:new-project" in text:
         return "open"
+    if "your-files folder" in text:
+        return "files"
+    if "every bakery" in text:
+        return "slow"
+    if "Carry on from where you stopped" in text:
+        return "again"
     if "small bakery" in text:
         return "idea"
     if "cost me money" in text:
@@ -173,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
             last = text_of((body.get("messages") or [{}])[-1].get("content", ""))
             log.write("%s %s -> %s | last: %s\n" % (time.strftime("%H:%M:%S"), where, json.dumps(act, ensure_ascii=False)[:160], last[-300:].replace("\n", " / ")))
         if where != "side":
-            time.sleep(PAUSE)
+            time.sleep(60 if where.startswith("slow") else PAUSE)
         block = {"type": "text", "text": act[1]} if act[0] == "text" else {"type": "tool_use", "id": "toolu_%d" % time.time_ns(), "name": act[1], "input": act[2]}
         stop = "end_turn" if act[0] == "text" else "tool_use"
         message = {"id": "msg_%d" % time.time_ns(), "type": "message", "role": "assistant", "model": body.get("model", "scripted"),

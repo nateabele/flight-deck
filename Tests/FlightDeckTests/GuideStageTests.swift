@@ -309,6 +309,23 @@ final class GuideStageTests: XCTestCase {
         XCTAssertTrue(stage.canStop)
     }
 
+    /// Stopped before its first word, claude puts the person's message back into the prompt.
+    func testWordsThatComeBackAfterAStopAreExplained() async {
+        await be(.busy)
+        stage.stop()
+        seams.draft = "Compare every bakery"
+        await be(.idle)
+        XCTAssertEqual(stage.turn, .typing)
+        let face = StageFace(stage, agent: "Claude")
+        XCTAssertEqual(face.line, "Stopped")
+        XCTAssertEqual(face.detail?.hasPrefix("Your words are back in the terminal."), true)
+        XCTAssertEqual(face.keys, [], "a key would type over them")
+        seams.draft = ""
+        await be(.idle)
+        await be(.idle)
+        XCTAssertEqual(StageFace(stage, agent: "Claude").keys, GuideStage.afterStop)
+    }
+
     func testAStopThatDidNotTakeCanBePressedAgain() async {
         await be(.busy)
         seams.takes = false
