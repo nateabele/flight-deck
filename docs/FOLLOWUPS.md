@@ -5568,3 +5568,16 @@ A to E are the five projects that had Flight Control on. Left:
   `Packages/FlightIndex/src/guard.rs` in the checkout.
 - **Full gate on the UI-test Mac:** 3031 logic tests passed; of 9846 app tests, only the two
   `IntakeThreadServiceTests` recorded above on master failed (the runner is started twice). They are still open.
+
+## A closed project is one line: what is left (2026-12-16)
+- **Not yet seen on a real phone or in the installed app.** Both were installed at 18:31. The evidence is the simulator
+  (`IntakeGroupsUITests.testAClosedProjectIsOneLine`, iOS 26.5) and offscreen renders of the Mac's header. Look at a
+  tap that opens a project on the phone: its header is now a `Menu` with a primary action, and the harness has no Mac
+  to answer the toggle.
+- **An archived intake's finished agents can count as unread on the phone.** The wire stamps tabs only for listed
+  intakes (`WireIntakeSummary.sessions`); the Mac reads the tab's own stamp.
+- **`AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` crashed the logic lane once**, with this
+  Mac's load average near 95. The class passed alone straight after.
+- **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation` is worse on master**: 20
+  re-diffs for 20 updates, where the note above says 2.
+- **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
