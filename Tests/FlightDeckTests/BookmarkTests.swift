@@ -218,6 +218,30 @@ final class BookmarkServiceTests: XCTestCase {
         XCTAssertEqual(s.rows.map(\.title), ["Rewritten"])
     }
 
+    func testTheListsHighlightFollowsTheQueryTheArrowsAndARemoval() async throws {
+        let s = service()
+        for name in ["one", "two", "three"] {
+            now += 1
+            await absorb(s, try find(try write("reports/\(name).md", "# \(name)")))
+        }
+        let list = BookmarksListModel(service: s)
+        func title() -> String? { list.rows.first { $0.id == list.selected }?.title }
+        list.open()
+        XCTAssertEqual(title(), "three", "Return opens the newest")
+        list.move(by: -1)
+        XCTAssertEqual(title(), "three")
+        list.move(by: 1)
+        XCTAssertEqual(title(), "two")
+        list.perform(.remove, on: try XCTUnwrap(list.selected))
+        XCTAssertEqual(title(), "one")
+        list.query = "thr"
+        XCTAssertEqual(title(), "three")
+        list.query = "nothing"
+        XCTAssertNil(list.selected)
+        list.open()
+        XCTAssertEqual(list.rows.count, 2)
+    }
+
     func testNamingAnUnchangedDocumentAgainIsNotNews() async throws {
         let s = service(), path = try write("reports/a.md")
         await absorb(s, try find(path))
@@ -278,6 +302,51 @@ final class BookmarkServiceTests: XCTestCase {
         let cited = BookmarkReply(row: 1, conversationID: "c", projectPath: "", text: "As \(path) says", at: now, transcript: "", offset: 0,
                                   agent: "codex", workingDirectory: "", nextRole: "user")
         XCTAssertEqual(BookmarkScanner.scan([cited], cursor: 0, extensions: ["md"], now: now).finds, [])
+    }
+}
+
+@MainActor
+final class OverlayPanelTests: XCTestCase {
+    private final class Panel: OverlayPanel {
+        var log: [String] = []
+        override func willPresent() { log.append("up") }
+        override func didDismiss() { log.append("down") }
+    }
+
+    /// ⇧⌘B over an open ⌘K: one card, one scrim, and Esc leaves nothing behind.
+    func testOpeningOneOverlayClosesTheOther() {
+        let host = NSWindow(contentRect: CGRect(x: -10_000, y: -10_000, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        let first = Panel(), second = Panel()
+        first.present(over: host)
+        second.present(over: host)
+        XCTAssertEqual(first.log, ["up", "down"])
+        XCTAssertEqual(host.childWindows, [second])
+        XCTAssertEqual(second.frame, host.frame)
+        second.dismiss()
+        second.dismiss()
+        XCTAssertEqual(second.log, ["up", "down"])
+        XCTAssertEqual(host.childWindows ?? [], [])
+        host.orderOut(nil)
+    }
+}
+
+final class DocumentMarginsTests: XCTestCase {
+    func testEachModeIsItsOwnMarginAndNoneSqueezesTheTextAway() {
+        XCTAssertEqual(DocumentMargins(mode: .fixed, points: 100).css, "min(100px, 35vw)")
+        XCTAssertEqual(DocumentMargins(mode: .flex, share: 12.34).css, "max(28px, 12.3vw)")
+        XCTAssertEqual(DocumentMargins(mode: .full, points: 300, share: 30).css, "28px")
+        XCTAssertEqual(DocumentMargins(mode: .flex, share: 90).css, "max(28px, 35.0vw)")
+    }
+
+    func testAStoredPreferencesFromBeforeThemStillLoads() throws {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            Preferences(bookmarks: BookmarkPreferences(include: "*.x")))) as? [String: Any])
+        XCTAssertNil(object["documentMargins"])
+        XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: object)).bookmarks?.include, "*.x")
+        object["documentMargins"] = ["mode": "fixed", "points": 80, "share": 10]
+        XCTAssertEqual(try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: object)).documentMargins,
+                       DocumentMargins(mode: .fixed, points: 80, share: 10))
     }
 }
 

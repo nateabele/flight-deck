@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var searchIndex: SQLiteSearchIndex?
     private var searchModel: SearchModel?
     private var searchPanel: SearchPanel?
+    private var bookmarksPanel: BookmarksPanel?
     private var searchBuildTask: Task<Void, Never>?
     /// Pulls Claude Code Web sessions into `searchIndex` every five minutes, starting once the
     /// launch backfill is done. The only part of search that touches the network.
@@ -411,6 +412,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             publish: { [weak store] in store?.recordBookmarks($0) })
         store.bookmarks = bookmarks
         bookmarks.start(index: index)
+        bookmarksPanel = BookmarksPanel(
+            service: bookmarks, open: { [weak store] in store?.showBookmark($0) },
+            openSettings: { [weak store] in PreferencesOpener.open(store?.preferences, tab: .bookmarks) })
+        for (name, toggles) in [(Notification.Name.flightDeckToggleBookmarks, true), (.flightDeckShowBookmarks, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let panel = self?.bookmarksPanel, let host = SessionWindow.main else { return }
+                    if toggles, panel.isPresented { panel.dismiss() } else { panel.present(over: host) }
+                }
+            }
+        }
 
         // The working directories of the Claude transcripts the backfill discovered, kept from
         // its last walk so the checkout registry never rescans the disk for them.
