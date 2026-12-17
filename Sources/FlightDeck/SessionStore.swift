@@ -8892,7 +8892,8 @@ final class SessionStore: ObservableObject {
         let token: UUID
         /// When it stops being worth typing. See `phonePromptWindow`.
         let deadline: Date
-        /// Spoken on the phone. Typing it writes a voice-turn marker; see `VoiceTurnWriter`.
+        /// Spoken on the phone. Typing it to an idle agent writes a voice-turn marker; see
+        /// `VoiceTurnWriter`.
         let voice: Bool
         /// When `submitPrompt` accepted it. Kept by a restart requeue, which re-queues the same
         /// entry, so a retyped prompt does not earn a fresh freshness window.
@@ -9236,10 +9237,17 @@ final class SessionStore: ObservableObject {
         guard pendingPrompts[id] == nil else { return }
         if pendingRenames[id] != nil, !promptGoesOffScreen(id) { return }
         // Spoken prompts are typed mid-turn on purpose, as typed ones are. Holding them until
-        // idle lost them at `phonePromptWindow` behind a long turn. The cost: claude queues the
-        // text, and the running turn's `Stop` may delete the marker, so a reply can go
-        // unconditioned, or be read at the wrong moment, until the voice control tower ships
+        // idle lost them at `phonePromptWindow` behind a long turn. The cost: a mid-turn prompt
+        // gets no voice marker, so its reply goes unconditioned, and may be read at the wrong
+        // moment, until the voice control tower ships
         // (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md).
+        //
+        // No marker, because claude often attaches a mid-turn prompt to the running turn without
+        // firing `UserPromptSubmit`, and an interrupted turn usually fires no `Stop`. The marker
+        // would then wait for the next prompt typed at the desk and tell that one it is on a
+        // call. Read here and not in `onSent`, where the status may already be busy with the turn
+        // this prompt started. `agentActivity`, so subagents over an idle composer do not count.
+        let startsATurn = statuses[id]?.agentActivity == .idle
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {
@@ -9276,7 +9284,7 @@ final class SessionStore: ObservableObject {
                 // At the moment of typing, not acceptance: a queued prompt must not leave a
                 // marker behind for whatever is typed at the desk before it flushes. A restart
                 // requeue lands here again with the same token, which overwrites the same file.
-                if head.voice {
+                if head.voice, startsATurn {
                     self.voiceTurns.promptTyped(tab: id, token: head.token, enqueuedAt: head.enqueuedAt)
                 }
                 self.emit([.promptTyped(id: id, token: head.token)])

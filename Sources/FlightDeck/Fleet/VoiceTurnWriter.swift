@@ -4,10 +4,17 @@ import Foundation
 /// Writes the one-shot voice-turn marker the plugin's hook reads (`VoiceTurnMarkers`).
 ///
 /// **A marker is written when the turn actually starts, never when the phone asks.** A spoken
-/// prompt can sit in `SessionStore.promptQueue` for minutes behind a busy agent. A marker
-/// written at acceptance would sit on disk and condition whatever prompt the person typed at
-/// the desk in the meantime. So `promptTyped` is called from the queue's `onSent`, the moment
-/// the text lands in the pty, and `answered` after the dialog accepted the answer.
+/// prompt can sit in `SessionStore.promptQueue` for minutes: behind an open dialog, an unsent
+/// multi-line draft, a pending rename, or a closed tab. (A busy agent does not hold it.) A
+/// marker written at acceptance would sit on disk and condition whatever prompt the person
+/// typed at the desk in the meantime. So `promptTyped` is called from the queue's `onSent`, the
+/// moment the text lands in the pty, and `answered` when the dialog or plan is answered.
+///
+/// **And only for an agent that was idle when the typing started.** claude often attaches a
+/// prompt typed mid-turn to the running turn without a `UserPromptSubmit`, and an interrupted
+/// turn usually fires no `Stop`, so nothing would consume that marker but the next prompt typed
+/// at the desk. `SessionStore.flushPromptQueue` makes that check; `VoiceTurnMarkers.promptLife`
+/// is the hook's backstop.
 ///
 /// Only the caller knows a turn is spoken, so every method here assumes `voice == true` and
 /// the callers test the flag. The `Bool` result of `VoiceTurnMarkers.write` is dropped on
@@ -16,8 +23,7 @@ import Foundation
 @MainActor
 final class VoiceTurnWriter {
     /// A prompt older than this when it is typed is not a live conversation any more: the
-    /// person spoke it, then went away and the queue held it. Matches the hook's idea of a
-    /// stale marker, and keeps a long-queued prompt from being read aloud-style to a desk.
+    /// person spoke it, then went away and the queue held it. This keeps a long-queued prompt from being read aloud-style to a desk.
     static let freshness: TimeInterval = 60
 
     private let eventDirectory: URL
@@ -31,7 +37,7 @@ final class VoiceTurnWriter {
         self.now = now
     }
 
-    /// A spoken prompt was typed into `tab`. `enqueuedAt` is when the Mac first accepted it,
+    /// A spoken prompt was typed into `tab`, whose agent was idle. `enqueuedAt` is when the Mac first accepted it,
     /// kept across a restart requeue, so a retyped prompt does not get a fresh minute.
     func promptTyped(tab: UUID, token: UUID, enqueuedAt: Date) {
         let stamp = now()

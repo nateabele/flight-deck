@@ -130,10 +130,29 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
 
     /// A spoken prompt is typed into a working tab at once, as a typed one is. Holding it
     /// until idle lost it at `phonePromptWindow` behind a long turn.
+    ///
+    /// No marker: claude attaches the text to the running turn without a `UserPromptSubmit`, so
+    /// a marker would wait for the next prompt typed at the desk and condition that one.
     func testVoicePromptToBusyTabIsTypedAtOnce() throws {
         let (store, spy, session) = makeStore(activity: .busy)
         XCTAssertEqual(store.submitPrompt("ship it", token: UUID(), to: session.id, voice: true), .sent)
         XCTAssertEqual(spy.sent, ["ship it"])
+        XCTAssertNil(try marker(session.id), "a prompt typed mid-turn starts no turn of its own")
+    }
+
+    /// The agent's status is read when the typing starts. The Return it ends with can turn the
+    /// agent busy before `onSent` runs, and that turn is the spoken one.
+    func testMarkerIsWrittenWhenTheAgentTurnsBusyWhileThePromptIsTyped() throws {
+        let (store, spy, session) = makeStore()
+        store.injectionSettle = { [self] work in
+            store.applyRegistry([1: entry(session.pinnedConversationID, .busy)])
+            work()
+        }
+        let token = UUID()
+        store.submitPrompt("ship it", token: token, to: session.id, voice: true)
+        XCTAssertEqual(spy.sent, ["ship it"])
+        XCTAssertEqual(store.status(for: session.id)?.agentActivity, .busy, "the premise: busy by onSent")
+        XCTAssertEqual(try marker(session.id)?["token"] as? String, token.uuidString)
     }
 
     /// Entries behind a spoken prompt used to wait with it.
