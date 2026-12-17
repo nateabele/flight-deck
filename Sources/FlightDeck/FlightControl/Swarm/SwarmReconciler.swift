@@ -84,10 +84,10 @@ final class ReconcilerStateStore {
 /// task-store change), coalesced to one per `ReconcilerTiming.coalesce` seconds.
 ///
 /// A swarm stopped by hand is left stopped: the planner launches nothing for it. Restored swarms
-/// stay paused until the first pass that planned every project with released intakes over a
-/// graph read (`SwarmService.resumeRestored`), so a relaunch never claims work before the
+/// start nothing until the first pass that planned every project with released intakes over a
+/// graph read (`SwarmService.releaseRestored`), so a relaunch never claims work before the
 /// reconciler has said which intake owns it. A graph that has not landed one period after the
-/// first pass no longer holds them: a Mac whose reads fail still resumes its swarms.
+/// first pass no longer holds them: on a Mac whose reads fail the swarms still go on.
 @MainActor
 final class SwarmReconciler {
     struct Inputs {
@@ -183,7 +183,11 @@ final class SwarmReconciler {
 
     /// Why `task` is not being worked on, or what works on it; `.notAdmitted` when no plan names it.
     func why(task: String, project: String) -> TaskWhy {
-        plans[SwarmService.key(project)]?.why[task] ?? .notAdmitted
+        let why = plans[SwarmService.key(project)]?.why[task] ?? .notAdmitted
+        guard case .running = why, let service = builtService,
+              let agent = service.record(holdingTask: task, project: project)?.agents.last(where: { $0.task == task && $0.state == .working }),
+              service.isStopped(agent.session), let signals = service.signals[agent.session], let said = signals.blocked else { return why }
+        return .stopped(agent: agent.agentName, isForWork: signals.isForWork, said: said)
     }
 
     /// What the intake's own swarm is doing, as the last pass saw it; nil before the first pass that
@@ -259,7 +263,7 @@ final class SwarmReconciler {
             let first = firstPassAt ?? at
             firstPassAt = first
             if !unread || at.timeIntervalSince(first) >= ReconcilerTiming.period {
-                await builtService?.resumeRestored()
+                await builtService?.releaseRestored()
                 firstPassDone = true
             }
         }

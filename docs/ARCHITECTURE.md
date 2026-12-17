@@ -4658,6 +4658,37 @@ The prompt tells agents never to ask for a secret value as a field.
   it, so a swarm with a blocked agent has not finished. At most `cap` blocked agents free their slots (`slotsUsed`). Once answered it may put the swarm over its cap; nothing new starts
   until it is under again. In a local pool its lease still holds one of the pool's own places. A `BLOCKED: need …` line releases the task instead (`releaseForNeed`).
 
+### Agents that wait for other work (`WorkWait`, `BlockedAgentWaker`)
+
+An agent stops in one of two ways, and `TaskPrompt` tells it which to use:
+
+| Line | Waits for | Shown as | Woken by |
+|---|---|---|---|
+| `BLOCKED: …` | a person | Blocked card, alert, "N waiting on you" | the person's reply; a task its own task depends on closing |
+| `WAITING: <task id>: …` | another agent or task | "N waiting for other work", and no card or alert | a task it names, or one its task depends on, closing; "look again" |
+
+Before it writes `WAITING:`, the prompt has the agent settle the wait itself: `br show` names the other
+agent's tab, `flightdeck peer ask` asks a question, and `flightdeck peer send` asks to be told when work lands.
+
+- `SessionSignals.blocked` holds either line; `isForWork` says which. A message with both is a block. Both end the
+  same way, free the slot, and stop the lease's clocks.
+- `BlockedAgentWaker` looks once a minute at each stopped agent that holds a task, in every swarm not stopped.
+  It reads `br list --all` once a project and `br show` once an agent, and nothing when no agent has stopped.
+- A dependency that was closed all along is no news: only one seen open first wakes the agent. A task named in a
+  `WAITING:` line counts even if it is closed at the first look, since it may have landed while the agent wrote.
+- "Look again" comes after 15 and 30 minutes, then 1, 2 and 4 hours. It starts afresh when something lands. It never
+  lights the display to thaw a frozen tab; a wake for work that landed may.
+- A wake counts as given only when the agent starts a turn. One with no turn after 20 minutes is typed again.
+- The wait is saved in `SwarmAgentRecord.workWait`, so what lands while the app is down is seen at the next launch.
+- A check command an agent names is never run by Flight Deck. The agent runs it, under its own permissions.
+
+### Quitting the app and swarms (`SwarmStore.restore`)
+
+Quitting never pauses or stops a swarm. Each comes back in the state it was saved in, and its agents work on in
+their tabs meanwhile. A running swarm starts no *new* work until its cut-off claims are settled and the reconciler's
+first pass has said which intake owns what (`SwarmController.Dependencies.mayStart`,
+`SwarmService.releaseRestored`); it is not shown, or logged, as paused for that.
+
 ### Launches that fail (`SwarmController`, `FlywheelProcessRunner`)
 
 - *Every `br` and `git` call that a swarm makes has a time limit* (`SystemFlywheelProcessRunner.timeout`, 60 s). The caller gets
@@ -4773,7 +4804,7 @@ transcript growth resets them, except the failing clock. The first match wins:
 
 | The agent | What happens |
 |---|---|
-| Said BLOCKED and its process has not ended, or is being handed off | Nothing is counted |
+| Said BLOCKED or WAITING and its process has not ended, or is being handed off | Nothing is counted |
 | Its process ended | Its task returns after 120 s, with no alert or Stalled before that |
 | Is at a dialog | Stalled, with an alert, after 30 min on a clock of its own |
 | Is out of usage | Stalled, with no alert, until the limit resets; live while mid-turn |
@@ -4871,8 +4902,7 @@ never run it.
   so, until `am-cutover/attempts` is deleted. Quitting does not count.
 - **The off switch:** `defaults write dev.flightdeck.FlightDeck FlightDeckHookCutover -bool NO`.
 - **The notice.** Agents that hold a task at the first move are told once to stop using Agent Mail. One
-  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch. The pause
-  that every restart begins with does not count.
+  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch.
 
 **The dry run,** `flightdeck lock cutover --dry-run [PATH…]`, changes nothing and needs no app. It reads
 git's config as the app will. Before the first launch on the Mac with projects A to E, run it with the CLI

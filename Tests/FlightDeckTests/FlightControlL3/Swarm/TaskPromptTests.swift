@@ -21,8 +21,7 @@ final class TaskPromptTests: XCTestCase {
 
             Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed, run `br close fd-3x9`.
-            If you are blocked, say so in one line that starts with BLOCKED:, then stop.
-            """ + "\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules)
+            """ + "\n" + TaskPrompt.waitRules + "\nIf only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules)
     }
 
     func testPromptDescribesNeedForm() throws {
@@ -44,6 +43,16 @@ final class TaskPromptTests: XCTestCase {
         let need = BlockerForm.parseNeed(in: "```fd-blocked\n\(rules[start.lowerBound..<end.upperBound])\n```")
         XCTAssertEqual(need?.kind, .infra)
         XCTAssertNotNil(need?.probe)
+    }
+
+    func testAnAgentIsToldToSettleAWaitWithTheOtherAgent() throws {
+        let rules = TaskPrompt.waitRules
+        XCTAssertFalse(rules.contains("\n"), "one paragraph")
+        for part in ["no person is needed", "`br show <task id>`", "flightdeck peer ask", "flightdeck peer send", "WAITING: <full task id>:"] {
+            XCTAssertTrue(rules.contains(part), part)
+        }
+        XCTAssertTrue(TaskPrompt.text(for: TaskDetail(id: "a", title: "T", description: String(repeating: "word ", count: 4_000), acceptance: "",
+                                                      status: "open", assignee: nil)).contains(rules), "never cut")
     }
 
     func testThePromptDoesNotNameAgentMail() {
@@ -101,6 +110,6 @@ final class TaskPromptTests: XCTestCase {
         XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
         XCTAssertNil(PromptText.rejection(for: text))
         XCTAssertTrue(text.contains("run `br show fd-1` for the rest"))
-        XCTAssertTrue(text.hasSuffix("If you are blocked, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules))
+        XCTAssertTrue(text.hasSuffix("If only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules))
     }
 }

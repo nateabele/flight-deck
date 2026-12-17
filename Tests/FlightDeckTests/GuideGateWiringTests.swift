@@ -488,6 +488,7 @@ final class GuideGateWiringTests: XCTestCase {
     func testFlightDecksOwnTypedNoticesStartNoNewCount() {
         let mine = TurnOrigin(person: "0#0", hasFollowUp: false)
         for text in [DeliveryPlanner.asNotice("Task fx-a changed."), LeaseKeeper.nudgeText(task: "fx-a"),
+                     WorkWait.text(.landed(["fx-b"]), task: "fx-a", isForWork: true), WorkWait.text(.lookAgain, task: "fx-a", isForWork: false),
                      PeerMessageEnvelope.transportNoticeHeader + #"\n{}"#] {
             XCTAssertEqual(origin(.grok, grokUser("Go"), grokUser(text)), mine, text)
         }

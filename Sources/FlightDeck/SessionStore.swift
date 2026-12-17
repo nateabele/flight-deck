@@ -3308,7 +3308,7 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// A swarm on disk shows its "paused after restart" banner at launch, so the service is built
+    /// A swarm on disk goes on at launch, so the service is built
     /// now when there is something to restore — and not otherwise, so a Mac that never ran a
     /// swarm never builds one.
     func restoreSwarmsIfPresent() {

@@ -324,11 +324,12 @@ extension LeaseKeeper {
         return built
     }
 
-    /// How a nudge starts. Guided mode tells it from a message of the person's by this.
-    nonisolated static let nudgePrefix = "Flight Deck: you hold task "
+    /// How everything Flight Deck types at a swarm's agent by itself starts: this nudge, and the wakes of
+    /// `WorkWait`. Guided mode tells them from a message of the person's by this.
+    nonisolated static let ownPrefix = "Flight Deck: "
 
     static func nudgeText(task: String) -> String {
-        "\(nudgePrefix)\(task) and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close \(task)`. If you are stuck, write one line that starts with BLOCKED:."
+        "\(ownPrefix)you hold task \(task) and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close \(task)`. If you wait for other work, write one line that starts with WAITING: and names its task. If you need a person, write one that starts with BLOCKED:."
     }
 }
 
