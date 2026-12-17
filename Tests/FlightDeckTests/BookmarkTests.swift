@@ -160,6 +160,7 @@ final class BookmarkServiceTests: XCTestCase {
         XCTAssertEqual(first?.bookmark.title, "My notes")
         XCTAssertEqual(first?.bookmark.projectPath, folder.path + "/p")
         XCTAssertEqual(first?.bookmark.sessionTitle, "Dealing")
+        XCTAssertEqual(first?.bookmark.conversationID, source.conversationID.lowercased(), "the search index's spelling")
         XCTAssertEqual(first?.bookmark.isKept, true)
         XCTAssertEqual(published.last?.map(\.title), ["My notes"])
 

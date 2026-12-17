@@ -5899,6 +5899,13 @@ A to E are the five projects that had Flight Control on. Left:
   documents are bookmarked.
 - **Mermaid fences show as code** in the Mac's bookmark reader; the phone and the plan editor draw them.
 - **A page's `../` assets are not in its saved copy**, only files beside or below it.
-- **Not yet used by hand.** The Mac swap (21:41) built the real list of 48, and the phone has the build (21:43, locked, so
-  not relaunched). The evidence for the screens is offscreen and simulator renders; swipes and Quick Look are unseen.
+- **The screens are not yet used by hand.** The evidence for the list, the Margins control, the Bookmarks section of
+  Settings → Tools and the phone is offscreen and simulator renders; swipes and Quick Look are unseen. `flightdeck bookmark`
+  was run against the installed app on 2026-12-17. The phone was locked at each install, so it has not been relaunched.
+- **`flightdeck bookmark add` on a listed file ignores `--title` and `--keep`**, and no verb renames or keeps one.
+- **`flightdeck bookmark remove` needs full control scope** where `add` needs only the tab's own.
+- **The logic lane fails under load** (2026-12-17, load average near 200): `HookStateTests` (git's 2 s limit),
+  `AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` and
+  `ThreadRunnerTests.testRunnerSurvivesAppAndResumesCursor` failed once and passed on a rerun. The two
+  `IntakeThreadServiceTests` recorded above still fail on master.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.

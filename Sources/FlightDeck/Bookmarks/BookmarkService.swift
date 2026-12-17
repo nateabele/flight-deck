@@ -186,7 +186,9 @@ final class BookmarkService: ObservableObject {
             state.removed[identity.key] = nil
             state.bookmarks.append(Bookmark(
                 id: id, key: identity.key, title: title ?? ownTitle, files: [entry],
-                projectPath: identity.project(among: projects), conversationID: source?.conversationID ?? "",
+                projectPath: identity.project(among: projects), // Lowercase, as the search index keys conversations: in the other case a closed one
+                // is not found, and would reopen with the wrong agent and folder.
+                conversationID: source?.conversationID.lowercased() ?? "",
                 sessionTitle: source?.title ?? "", producedAt: now(), openedAt: nil, isNew: true, isKept: request.keep))
         }
         await keepCopies(of: [id])
