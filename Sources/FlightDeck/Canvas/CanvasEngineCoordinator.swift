@@ -80,7 +80,7 @@ extension CanvasEngineRuntime {
     /// arrives while readiness is still being acknowledged would find the view busy and be refused although the state says ready. Wait for the acknowledgement.
     private func settled() async { if state == .ready, let boot = bootTask { await boot.value } }
     func apply(_ command: String) async throws -> String {
-        guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Canvas is off in this run (-FlightDeckResetState).") }
         await settled()
         if state == .stopped || state == .disabled || state == .failed { start() }
         guard state == .ready, !busy, let engine = runtime, let captured = lease else { throw CanvasControlError.notReady }
@@ -95,7 +95,7 @@ extension CanvasEngineRuntime {
     /// One bounded stream envelope. Same readiness, lease and one-at-a-time rules as `apply`;
     /// the TS engine owns framing and commits each record separately.
     func stream(_ envelope: String) async throws -> String {
-        guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Canvas is off in this run (-FlightDeckResetState).") }
         await settled()
         if state == .stopped || state == .disabled || state == .failed { start() }
         guard state == .ready, !busy, let engine = runtime, let captured = lease else { throw CanvasControlError.notReady }

@@ -29,7 +29,7 @@ enum CanvasArguments {
     /// What the CLI says when the app is not running: a comp is made by the app's canvas engine, so there is nothing to wait for.
     public static let appAbsent = "open Flight Deck to make comps"
     static let help = """
-    flightdeck canvas — persistent app-owned previews (enable in Settings → Devices)
+    flightdeck canvas — persistent app-owned previews
 
       create [--session self|ID]   register a canvas; boot without opening a window
       create --intake UUID --visual ID
