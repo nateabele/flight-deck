@@ -9240,7 +9240,8 @@ final class SessionStore: ObservableObject {
         // firing `UserPromptSubmit`, and an interrupted turn usually fires no `Stop`. The marker
         // would then wait for the next prompt typed at the desk and tell that one it is on a
         // call. Read here and not in `onSent`, where the status may already be busy with the turn
-        // this prompt started. `agentActivity`, so subagents over an idle composer do not count.
+        // this prompt started. `agentActivity`, so subagents over an idle composer do not count
+        // (unless claude reports that state as waiting: FOLLOWUPS, "Voice fixes before the tower").
         let startsATurn = statuses[id]?.agentActivity == .idle
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.

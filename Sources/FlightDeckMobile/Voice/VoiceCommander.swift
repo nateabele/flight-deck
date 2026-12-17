@@ -471,8 +471,11 @@ final class VoiceCommander {
     /// first chunk and the offer of the rest (§6.3), and "read more" continues in chunks.
     ///
     /// **It always answers.** With the link down it says so, rather than reading a question the
-    /// phone still holds from before. The one silence is a link that drops while a fetch is out:
-    /// "Lost the Mac." is said for that, and must be the last word.
+    /// phone still holds from before. When the link drops while a fetch is out, the connector
+    /// fails the fetch before it reports the loss, so `isConnected` still reads true here and
+    /// "I couldn't get the text" is said. Keep that: a fast redial can finish between two
+    /// connection checks, and then "Lost the Mac." is never said. The callbacks' own
+    /// `isConnected` guards cover only an answer that lands after the loss was reported.
     ///
     /// *Builder's call:* whether a reply was conditioned is not recorded anywhere the phone
     /// keeps, so length decides. A conditioned reply is one to three short sentences (§5.4),

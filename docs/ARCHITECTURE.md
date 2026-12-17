@@ -2390,8 +2390,8 @@ a card with one button per option, and `FleetCommand.answerPrompt` sends the cho
 **A prompt spoken to a busy agent is typed at once, and a lost one is announced.** Voice prompts
 take the same queue as typed ones; `SessionStore.flushPromptQueue` no longer holds a voice prompt
 until the tab is idle (it lost them at `phonePromptWindow` behind a long turn). The voice marker is
-written only when the main agent was idle as typing started (`agentActivity`, so background
-subagents do not count). claude often attaches a mid-turn prompt to the running turn without firing
+written only when the main agent read idle as typing started (`agentActivity`, so background
+subagents do not count, unless claude itself reports the tab as waiting while they run). claude often attaches a mid-turn prompt to the running turn without firing
 `UserPromptSubmit`, so a marker written then would wait for, and condition, the next prompt typed at
 the desk. As a backstop the hook deletes and ignores a `UserPromptSubmit` marker older than 60 s
 (`VoiceTurnMarkers.promptLife`); a `PostToolUse` marker has no age limit, since a tool call can run
@@ -2411,7 +2411,9 @@ question or permission request, else the last reply. "Read more" continues the c
 still open. A fetch that lands after the plan closed or was replaced, or after the session stopped
 waiting, reads whatever is open now, at most twice in a row. "Read it" always says something: "Not
 connected." with the link already down, "No session in focus." when the session left during the
-fetch. A link that drops during the fetch adds nothing, because "Lost the Mac." is said for it.
+fetch. When the link drops during a fetch the connector fails the fetch before it reports the loss, so the
+person hears "I couldn't get the text", and "Lost the Mac." unless the redial beats the next
+connection check.
 
 **A message that disappears is reported, and the report can start an agent.** The outbox knows
 when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into

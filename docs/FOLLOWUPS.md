@@ -26,6 +26,17 @@ permission request, else the last reply. Left:
   "never got your message" lines not yet said, so a later expiry is silent.
 - **A "never got your message" line cut before it started waits for the next turn on.** It is not
   said again in the same voice session. One cut part-way counts as heard.
+- **A "never got your message" line can be lost when the mic is open.** Releasing the queue's hold
+  starts the next line, which marks it heard, and then `turnOff` or a spoken "stop" or "voice off"
+  cuts it before any sound. Fix: in `VoiceSession.turnOff` cut the queue before `stopListening()`, and
+  in `finishListening` deliver the utterance before releasing the hold. Test both with a prompt that
+  expires while the mic is open. Do it with the tower's phone work.
+- **An idle agent that claude reports as waiting gets no voice marker.** While background subagents
+  run, claude can report `waiting` with nothing to answer (`SessionStatus.answerless`).
+  `flushPromptQueue` accepts only `.idle`; `agentSettled` already accepts both. The reply is then not
+  shaped for the ear.
+- **"Read it" follows the target, not the session it was asked about.** `VoiceCommander.reread` reads
+  `session.target` again, so opening another session during a fetch reads that one.
 - **A long plan is read about 40 words at a time with "read more"** until the tower's summaries
   ship. "Read more" stops being offered once the plan is answered or replaced.
 - **A send that timed out or lost its link keeps its record for 30 minutes.** If the Mac never

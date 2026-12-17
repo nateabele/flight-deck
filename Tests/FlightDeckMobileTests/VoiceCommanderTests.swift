@@ -809,7 +809,8 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertEqual(spoken, before)
     }
 
-    /// The same drop as the real port reports it: the fetch fails, so there is no prompt at all.
+    /// A fetch that fails after the loss was reported. The real connector fails its fetches first,
+    /// while `isConnected` still reads true; see `VoiceCommander.read`.
     func testFailedDialogFetchFromReadItSaysNothingOnceTheLinkIsDown() {
         waiting(on: .permission(callID: "c1", tool: "Bash", summary: "ls"))
         fleet.holdsPromptFetches = true
