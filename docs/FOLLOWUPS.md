@@ -561,7 +561,8 @@ phone wire, wave re-estimates). Left:
   and the phone should take the coordinator's live read while it has one.
 - **The swarm wire's ETA fields are unused on the phone.** `WireSwarm` carries `etaMinutes`,
   `etaAt`, `currentWave`, `waveCount`, `reestimatedAfterWave` and `reestimating`, but the phone's
-  swarm card does not show them yet (the released review's card does). Show them on the swarm card.
+  swarm card does not show them (the released review's card and the intake's row do). The card is now
+  only for a swarm with no intake row.
 - **The launch sheet has no ETA after a relaunch.** With no swarm running there is no coordinator
   snapshot, and `phoneLastLive` is empty after a relaunch, so `launchETA` knows no live set for an
   intake a swarm already ran and shows none. The sheet should read the live graph once itself.
@@ -5118,6 +5119,29 @@ What remains:
   reads Ghostty's viewport. If Ghostty joins a soft-wrapped URL into one line the rejoin is a no-op,
   and if it pads or indents differently `ChoiceDialog.menu` fails to no card, not a wrong press.
 
+## Claude's "This session belongs to another account" dialog (2026-12-16)
+
+Fixed by `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` for moved tabs (ARCHITECTURE.md). Probed on claude
+2.1.349 with a synthetic transcript: the dialog appears, `--fork-session` does not skip it, and the
+switch does, keeping the conversation id, through a real turn. Open:
+
+- **The switch is in claude's changelog (2.1.339) but not its env-vars page.** If claude drops it,
+  the dialog returns and `testAMovedConversationResumesWithClaudesAccountDialogOff` still passes.
+- **A tab whose shell is already running keeps the environment it was launched with.** It gets the
+  switch at its next launch.
+- **Not tried in the real app:** run `/switch-account` on a live tab and check that it comes back with
+  no dialog, under the same name.
+- **A tab renamed "(Branch)" by an earlier move keeps that name** until it is renamed by hand.
+- **hostd is rebuilt for both architectures (2026-12-16, `INSTALL PASS`) but not published.** It picks
+  up the lock wire in FleetKit. The build still names `hostd-v0.3.4`, published 2026-11-10, so the
+  app's installer digest does not match that release. Bump the version or replace the assets by hand
+  (docs/HANDOFF.md, "Releasing the Linux host").
+- **A conversation some organizations pin ("Claude Code resumes the conversation only under that
+  organization") is a separate refusal** that the switch is not expected to lift. Not probed.
+- **A fresh worktree cannot build without the main checkout's `Package.resolved`.** It lives in the
+  git-ignored `.xcodeproj`, so a new checkout resolves swift-asn1 1.8.0, which fails with
+  "Conflicting options '-Werror' and '-suppress-warnings'"; 1.7.4 builds.
+
 ## `/switch-account`: move a live conversation to another account (2026-10-12)
 
 `flightdeck account list|switch`, the `account.list`/`account.switch` control requests, the live
@@ -5799,3 +5823,16 @@ A to E are the five projects that had Flight Control on. Left:
   `Packages/FlightIndex/src/guard.rs` in the checkout.
 - **Full gate on the UI-test Mac:** 3031 logic tests passed; of 9846 app tests, only the two
   `IntakeThreadServiceTests` recorded above on master failed (the runner is started twice). They are still open.
+
+## A closed project is one line: what is left (2026-12-16)
+- **Not yet seen on a real phone or in the installed app.** Both were installed at 18:31. The evidence is the simulator
+  (`IntakeGroupsUITests.testAClosedProjectIsOneLine`, iOS 26.5) and offscreen renders of the Mac's header. Look at a
+  tap that opens a project on the phone: its header is now a `Menu` with a primary action, and the harness has no Mac
+  to answer the toggle.
+- **An archived intake's finished agents can count as unread on the phone.** The wire stamps tabs only for listed
+  intakes (`WireIntakeSummary.sessions`); the Mac reads the tab's own stamp.
+- **`AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` crashed the logic lane once**, with this
+  Mac's load average near 95. The class passed alone straight after.
+- **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation` is worse on master**: 20
+  re-diffs for 20 updates, where the note above says 2.
+- **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.

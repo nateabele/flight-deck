@@ -185,7 +185,7 @@ final class BriefCardNoticeTests: XCTestCase {
 
     func testTheSidebarShowsThatTheTabWaitsAndTheAgentsStatusIsLeftAlone() throws {
         let store = makeStore(), shop = try project("shop"), tab = store.newSession(in: shop.root).id
-        let repo = try XCTUnwrap(store.repos.first?.id)
+        let repo = try XCTUnwrap(store.repos.first)
         store.applyRegistryForTesting([tab: SessionStatus(activity: .busy)])
         XCTAssertEqual(store.sidebarStatus(for: tab)?.activity, .busy)
 
@@ -195,7 +195,7 @@ final class BriefCardNoticeTests: XCTestCase {
         post(shop, for: tab, askers: [tab], in: store)
         XCTAssertGreaterThan(redrawn, 0, "the sidebar observes the store, not the queue")
         XCTAssertEqual(store.sidebarStatus(for: tab)?.tooltip, "Waiting for you — confirm the direction")
-        XCTAssertEqual(store.collapsedStatus(forProjectAt: repo)?.activity, .waiting)
+        XCTAssertEqual(store.tally(for: repo).waitingTabs, 1, "a closed project says so too")
         XCTAssertEqual(store.status(for: tab)?.activity, .busy, "what is typed into the tab still goes by the agent's own")
 
         // The agent's own question comes first: it names what is asked in the terminal.
