@@ -4,9 +4,9 @@ import Foundation
 /// Markdown as a page to read: the subset agents write (headings, lists, tables, fences, quotes,
 /// images, links), in the plan reader's faces. Raw HTML is shown as text, never run.
 enum BookmarkMarkdown {
-    static func page(_ markdown: String, folder: URL) -> String {
+    static func page(_ markdown: String, folder: URL, margins: DocumentMargins = DocumentMargins()) -> String {
         """
-        <!DOCTYPE html><html><head><meta charset="utf-8">
+        <!DOCTYPE html><html style="--margin:\(margins.css)"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data: https:; style-src 'unsafe-inline'">
         <base href="\(escape(folder.absoluteString))"><style>\(style)</style></head><body><main>\(body(markdown))</main></body></html>
         """
@@ -218,14 +218,14 @@ enum BookmarkMarkdown {
     private static let style = """
         :root{color-scheme:light dark;--ink:rgba(0,0,0,.86);--soft:rgba(0,0,0,.56);--rule:rgba(0,0,0,.13);--code:rgba(0,0,0,.06);--link:#0a66e0}
         @media(prefers-color-scheme:dark){:root{--ink:rgba(255,255,255,.88);--soft:rgba(255,255,255,.56);--rule:rgba(255,255,255,.14);--code:rgba(255,255,255,.08);--link:#6aa6ff}}
-        body{margin:0;color:var(--ink);font:16px/1.6 ui-serif,"New York",Georgia,serif;-webkit-font-smoothing:antialiased}
-        main{max-width:700px;margin:0 auto;padding:32px 28px 64px;overflow-wrap:break-word}
-        h1,h2,h3,h4,h5,h6{font-family:-apple-system,sans-serif;line-height:1.25;margin:1.6em 0 .5em}h1{font-size:26px;margin-top:0}h2{font-size:20px}h3{font-size:17px}h4,h5,h6{font-size:15px}
-        p,ul,ol,blockquote,pre,.table{margin:0 0 14px}ul,ol{padding-left:26px}li{margin:4px 0}li>ul,li>ol{margin:4px 0}
-        a{color:var(--link)}img{max-width:100%}hr{border:0;border-top:1px solid var(--rule);margin:24px 0}
-        code,pre{font:13px/1.5 ui-monospace,Menlo,monospace}code{background:var(--code);border-radius:4px;padding:1px 4px}
-        pre{background:var(--code);border-radius:8px;padding:12px 14px;overflow-x:auto}pre code{background:none;padding:0}
-        blockquote{border-left:3px solid var(--rule);padding-left:14px;color:var(--soft)}blockquote>:last-child{margin-bottom:0}
-        .table{overflow-x:auto}table{border-collapse:collapse;font:13.5px/1.45 -apple-system,sans-serif;width:100%}td,th{border-bottom:1px solid var(--rule);padding:7px 14px 7px 0;text-align:left;vertical-align:top}
+        body{margin:0;color:var(--ink);font:17px/1.7 ui-serif,"New York",Georgia,serif;-webkit-font-smoothing:antialiased}
+        main{padding:56px var(--margin) 96px;overflow-wrap:break-word}
+        h1,h2,h3,h4,h5,h6{font-family:-apple-system,sans-serif;line-height:1.3;margin:2em 0 .7em}h1{font-size:30px;margin:0 0 .8em}h2{font-size:23px}h3{font-size:19px}h4,h5,h6{font-size:16px}
+        p,ul,ol,blockquote,pre,.table{margin:0 0 20px}ul,ol{padding-left:28px}li{margin:8px 0}li>ul,li>ol{margin:8px 0}li>p{margin-bottom:10px}
+        a{color:var(--link)}img{max-width:100%}hr{border:0;border-top:1px solid var(--rule);margin:40px 0}
+        code,pre{font:14px/1.6 ui-monospace,Menlo,monospace}code{background:var(--code);border-radius:4px;padding:2px 5px}
+        pre{background:var(--code);border-radius:8px;padding:16px 20px;overflow-x:auto}pre code{background:none;padding:0}
+        blockquote{border-left:3px solid var(--rule);padding-left:20px;color:var(--soft)}blockquote>:last-child{margin-bottom:0}
+        .table{overflow-x:auto;margin:28px 0}table{border-collapse:collapse;font:14.5px/1.55 -apple-system,sans-serif;width:100%}td,th{border-bottom:1px solid var(--rule);padding:11px 24px 11px 0;text-align:left;vertical-align:top}td:last-child,th:last-child{padding-right:0}
         """
 }

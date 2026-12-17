@@ -188,6 +188,10 @@ struct Preferences: Codable, Equatable {
     /// "never configured", so a better default pattern reaches everyone who never edited theirs.
     var bookmarks: BookmarkPreferences?
 
+    /// The margins a bookmarked Markdown document is read with. Optional for exactly the reason
+    /// `confirmations` is. Apart from `bookmarks`, so restoring the patterns leaves it alone.
+    var documentMargins: DocumentMargins?
+
     init(
         globalFlags: FlagSet = FlagSet(),
         projectFlags: [String: FlagSet] = [:],
@@ -207,6 +211,7 @@ struct Preferences: Codable, Equatable {
         capacity: CapacityPreferences? = nil,
         cloud: CloudPreferences? = nil,
         bookmarks: BookmarkPreferences? = nil,
+        documentMargins: DocumentMargins? = nil,
         storedAgentAccountDefaults: AgentAccountDefaults? = nil
     ) {
         self.globalFlags = globalFlags
@@ -227,6 +232,7 @@ struct Preferences: Codable, Equatable {
         self.capacity = capacity
         self.cloud = cloud
         self.bookmarks = bookmarks
+        self.documentMargins = documentMargins
         self.storedAgentAccountDefaults = storedAgentAccountDefaults
     }
 

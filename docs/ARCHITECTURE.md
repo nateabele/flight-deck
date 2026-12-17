@@ -3010,6 +3010,14 @@ leaves. `bookmarks.json` remembers what left, so an unchanged file is not bookma
 show nothing and send nothing), `bookmarks.changed` (gated on `FleetCapability.bookmarks`), the
 `bookmark` command and `bookmark.read`, which needs no open tab where `file.read` does.
 
+**The list is ⌘K's card.** `BookmarksPanel` and `SearchPanel` are both `OverlayPanel`s (the window, the
+scrim, Esc, ↑/↓) and take every size and font from `OverlayStyle`, so the two cannot drift apart.
+Opening one closes the other. It does not depend on the sidebar being visible.
+
+**Margins.** Markdown is drawn by `BookmarkMarkdown` with one CSS variable for the side margins.
+`DocumentMargins` (a preference) is fixed points, a share of the window, or full width; the
+reader's Margins control restyles the open page in place. An HTML page keeps its own layout.
+
 "Open in …" names the Mac's own default app: `DefaultBrowser` asks the system for the `https`
 handler for a page, and for the file's default app otherwise. No browser is named in code.
 
