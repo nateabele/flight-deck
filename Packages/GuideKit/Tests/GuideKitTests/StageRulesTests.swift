@@ -16,6 +16,13 @@ final class StageRulesTests: XCTestCase {
 
     // MARK: Keys
 
+    func testThePageAReplyNamesIsFound() {
+        XCTAssertEqual(StageRules.localPage(in: "It is running at http://localhost:3000, but I have not clicked through it.")?.absoluteString, "http://localhost:3000")
+        XCTAssertEqual(StageRules.localPage(in: "**Open** [it](http://127.0.0.1:8080/shop). Docs: http://example.com:3000")?.absoluteString, "http://127.0.0.1:8080/shop")
+        XCTAssertNil(StageRules.localPage(in: "See https://localhost.example.com and http://localhost@evil.com/"))
+        XCTAssertNil(StageRules.localPage(in: "Nothing runs yet."))
+    }
+
     func testKeysAreTrimmedAndKept() throws {
         XCTAssertEqual(try StageRules.check(.keys([key("  My regulars ", "\tThey know us.\n", "  ")])),
                        .keys([key("My regulars", "They know us.")]))

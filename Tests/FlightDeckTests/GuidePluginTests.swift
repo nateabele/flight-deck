@@ -95,6 +95,17 @@ final class GuidePluginTests: XCTestCase {
         for noisy in ["fd-guide keys '", "[{", "fd-guide brief request-confirm"] { XCTAssertFalse(text.contains(noisy), noisy) }
     }
 
+    /// The first person to have something built was told to type `bitbison run …` fifteen times, read a report
+    /// on PostCSS, and never saw the product: the agent had forgotten to show it.
+    func testNewProjectAsksNobodyToTypeCommandsAndShowsTheProduct() throws {
+        let text = try skill("new-project")
+        XCTAssertTrue(text.contains("never ask the person to type or paste a command"))
+        XCTAssertTrue(text.contains("never go around it"))
+        XCTAssertTrue(text.contains("on a port that nothing uses yet"), "3000 may be their other product")
+        XCTAssertTrue(text.contains("so never finish without it"))
+        XCTAssertTrue(text.contains("nothing about packages, builds, files or checks"))
+    }
+
     /// Approval is the person's. Both skills ask Flight Deck first, and go to plan mode only on the one
     /// exit code that says nobody could be asked: with a stage open, claude's own plan dialog would cover it.
     func testBothSkillsAskFlightDeckForTheApprovalFirst() throws {

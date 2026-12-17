@@ -61,7 +61,10 @@ func relay(_ arguments: [String], quietly: Bool = false) -> Int32 {
 }
 
 func requestConfirm(_ project: GuideProject) -> Never {
-    exit(relay(["guide", "confirm-brief", "--project", project.root.path, "--wait"]))
+    let code = relay(["guide", "confirm-brief", "--project", project.root.path, "--wait"])
+    // What the skill said of this can be an hour back by the time there is a product.
+    if code == 0 { print("Approved. Build it now. When the product answers on this Mac, run `fd-guide show` with its address: the person sees it only there.") }
+    exit(code)
 }
 
 func changeStage(_ change: StageChange) -> Never {

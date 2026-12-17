@@ -282,6 +282,23 @@ final class GuideStageTests: XCTestCase {
         XCTAssertEqual(seams.said.count, 1, "once")
     }
 
+    // MARK: A product nobody showed
+
+    func testAProductTheAgentOnlyNamedIsShown() async throws {
+        seams.reply = "It runs at http://localhost:3000. Try it."
+        try write("# Bread\n\n## What it is\nA page.\n")
+        await turn()
+        XCTAssertNil(stage.product, "before the plan is approved it is somebody else's page")
+        try Brief.confirm(in: project, via: "stage", now: Date())
+        stage.refresh()
+        await turn(sending: [regulars])
+        XCTAssertEqual(stage.product, URL(string: "http://localhost:3000"))
+        XCTAssertEqual(stage.keys, [regulars])
+        stage.receive(.show(URL(string: "http://localhost:4000")!))
+        await turn()
+        XCTAssertEqual(stage.product, URL(string: "http://localhost:4000"), "what the agent shows itself stays")
+    }
+
     // MARK: Stop
 
     func testStopEndsTheTurnOnceAndSaysWhatCanBeDone() async {

@@ -220,23 +220,33 @@ final class GuideStage: ObservableObject {
         // Keys the skill sent before it was cut off answer a question it never got to ask.
         if isStopped { return put(Self.afterStop) }
         guard sent.isEmpty else {
-            return put(sent)
+            put(sent)
+            return readReply { _ in }
         }
         switch trouble {
         case .signedOut: return put([])
         case .failed: return put([Self.tryAgain])
         case nil: break
         }
-        readingReply?.cancel()
-        readingReply = Task { [weak self, pause, seams, tab] in
-            await pause()
-            let reply = Task.isCancelled ? nil : await seams?.lastReply(of: tab)
-            guard let self, !Task.isCancelled else { return }
+        readReply { [weak self] reply in
+            guard let self else { return }
             let asks = reply.map(StageRules.asks) ?? false
             // "What would you like to make?", which claude asks with no command before it, and whatever it
             // asks until there is a plan: "You decide" is no answer to any of those.
             let isOpening = asks && self.stamp?.hasBrief != true
             self.put(isOpening ? StageRules.openingKeys : StageRules.standardKeys(afterQuestion: asks))
+        }
+    }
+
+    /// Also shows a product that the reply names and the agent did not show itself.
+    private func readReply(_ then: @escaping (String?) -> Void) {
+        readingReply?.cancel()
+        readingReply = Task { [weak self, pause, seams, tab] in
+            await pause()
+            let reply = Task.isCancelled ? nil : await seams?.lastReply(of: tab)
+            guard let self, !Task.isCancelled else { return }
+            if product == nil, approval == .approved, let page = reply.flatMap(StageRules.localPage) { receive(.show(page)) }
+            then(reply)
         }
     }
 

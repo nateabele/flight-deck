@@ -403,7 +403,7 @@ final class BriefConfirmTests: XCTestCase {
         XCTAssertTrue(Brief.state(in: shop).isConfirmed)
     }
 
-    private static let confirmedLine = "Flight Deck guide: the person confirmed the direction. Continue with the work."
+    private static let confirmedLine = "Flight Deck guide: the person confirmed the direction. Continue with the work. When the product answers on this Mac, run `fd-guide show` with its address: the person sees it only there."
     private static let changeLine = "Flight Deck guide: the person wants to change the direction. Ask them what to change."
 
     /// A guided project with an idle tab, served on a socket.

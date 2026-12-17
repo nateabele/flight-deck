@@ -310,7 +310,7 @@ final class BriefConfirmQueue: ObservableObject {
 
 /// What the agent is told when no command of its own brings it the answer.
 enum BriefAnswer {
-    static let confirmed = GuideGate.followUpPrefix + "the person confirmed the direction. Continue with the work."
+    static let confirmed = GuideGate.followUpPrefix + "the person confirmed the direction. Continue with the work. When the product answers on this Mac, run `fd-guide show` with its address: the person sees it only there."
     static let keepEditing = GuideGate.followUpPrefix + "the person wants to change the direction. Ask them what to change."
 
     /// After "Keep the old plan" on the stage. The brief is confirmed again by then, as it was.

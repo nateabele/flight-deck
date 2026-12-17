@@ -91,6 +91,19 @@ public enum StageRules {
         return ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)
     }
 
+    /// The last page on this Mac that a reply names, for an agent that has made a product and forgot
+    /// `fd-guide show`. It was named in the terminal and nowhere else, half an hour after the skill had said so.
+    public static func localPage(in reply: String) -> URL? {
+        guard let pattern = try? NSRegularExpression(pattern: #"http://[^\s<>"'`*)\]}]+"#) else { return nil }
+        let whole = NSRange(reply.startIndex..., in: reply)
+        return pattern.matches(in: reply, range: whole).reversed().lazy.compactMap { match -> URL? in
+            guard let range = Range(match.range, in: reply) else { return nil }
+            var text = String(reply[range])
+            while let last = text.last, ".,;:!?".contains(last) { text.removeLast() }
+            return URL(string: text).flatMap { isLocal($0) ? $0 : nil }
+        }.first
+    }
+
     // MARK: Standard keys
 
     /// The keys for a reply whose agent sent none: one set after a question, another otherwise.
