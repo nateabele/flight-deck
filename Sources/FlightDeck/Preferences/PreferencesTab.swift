@@ -16,10 +16,16 @@ enum PreferencesTab: Hashable, CaseIterable {
     case projects
     case shell
     case tools
-    case bookmarks
     case devices
     case hosts
     case hosting
     case cloud
     case flightControl
+}
+
+/// A part of the Tools pane that code outside it can ask for: the Bookmarks list's settings button
+/// means the section at the foot of the pane, not the tools above it.
+enum ToolsPaneSection: Hashable {
+    case tools
+    case bookmarks
 }

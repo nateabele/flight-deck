@@ -63,6 +63,10 @@ final class PreferencesStore: ObservableObject {
     /// is, and nil whenever nobody has pointed the pane anywhere in particular.
     @Published var selectedProjectPath: String?
 
+    /// Where the Tools pane should scroll to next. The pane clears it once it has, so a later
+    /// visit by hand stays where the person left it.
+    @Published var requestedToolsSection: ToolsPaneSection?
+
     private let persistence: PreferencesPersisting?
 
     init(persistence: PreferencesPersisting?) {

@@ -3381,7 +3381,7 @@ file when all of these hold:
 - The reply ended its turn. Claude's transcript says so (`stop_reason`); another agent's newest
   reply counts once it has been quiet for 20 s.
 - The reply names the file, the file exists, and the turn wrote it or it changed within 6 hours.
-- It matches the patterns in Settings → Bookmarks (`BookmarkRules`). Plan mode's own plan files
+- It matches the patterns in Settings → Tools, under Bookmarks (`BookmarkRules`). Plan mode's own plan files
   never match, whatever the patterns say.
 - The turn answered the person. `BookmarkTurn` reads the transcript back to the turn's start: the
   index drops `isMeta` records, and another agent's message is one. A swarm agent's task prompt

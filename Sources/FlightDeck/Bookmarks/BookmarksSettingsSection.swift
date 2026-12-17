@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// Settings → Bookmarks: what gets bookmarked, and for how long.
-struct BookmarksSettingsTab: View {
+/// The foot of Settings → Tools: what gets bookmarked, and for how long.
+struct BookmarksSettingsSection: View {
     @ObservedObject var preferences: PreferencesStore
     @ObservedObject var sessions: SessionStore
+    /// False until this is scrolled into view: the count reads two weeks of transcripts, too much
+    /// to spend on everyone who opens Tools for a tool.
+    let isOnScreen: Bool
     /// Two weeks of handed-over files, read once per visit; nil while reading.
     @State private var finds: [BookmarkFind]?
 
@@ -14,6 +17,8 @@ struct BookmarksSettingsTab: View {
             Section {
                 patterns("Bookmark files like", \.include, id: "bookmarks-include")
                 patterns("Never bookmark", \.exclude, id: "bookmarks-exclude")
+            } header: {
+                Text("Bookmarks").accessibilityIdentifier("prefs-bookmarks")
             } footer: {
                 Text("One pattern per line, or between commas. A pattern with a slash matches the whole path, so ~/Projects/site/** covers one project. Plans written in plan mode are never bookmarked.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -42,7 +47,14 @@ struct BookmarksSettingsTab: View {
             }
         }
         .formStyle(.grouped)
-        .task { finds = await sessions.bookmarks?.recentFinds(preferences.bookmarks) ?? [] }
+        // The pane scrolls, not this: a form that scrolled too would trap the wheel, and it has no
+        // height of its own inside a scroll view unless it is fixed to its content.
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .task(id: isOnScreen) {
+            guard isOnScreen, finds == nil else { return }
+            finds = await sessions.bookmarks?.recentFinds(preferences.bookmarks) ?? []
+        }
         .onChange(of: preferences.bookmarks) { sessions.bookmarks?.refresh() }
     }
 

@@ -5893,7 +5893,7 @@ A to E are the five projects that had Flight Control on. Left:
 
 ## Bookmarks: what is left (2026-12-16)
 - **The first scan reads two weeks of transcripts**: 13 s in a Debug build on 13,079 replies, at utility priority, once.
-  Settings → Bookmarks takes the same scan each time the pane opens. In the installed Release the list was complete
+  Settings → Tools takes the same scan when its Bookmarks section is scrolled to. In the installed Release the list was complete
   within 28 s of launch.
 - **A tab another agent drives with `flightdeck send` looks like the person's**: the text is typed as theirs, so its
   documents are bookmarked.

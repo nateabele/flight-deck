@@ -425,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bookmarks.start(index: index)
         bookmarksPanel = BookmarksPanel(
             service: bookmarks, open: { [weak store] in store?.showBookmark($0) },
-            openSettings: { [weak store] in PreferencesOpener.open(store?.preferences, tab: .bookmarks) })
+            openSettings: { [weak store] in PreferencesOpener.open(store?.preferences, tab: .tools, section: .bookmarks) })
         for (name, toggles) in [(Notification.Name.flightDeckToggleBookmarks, true), (.flightDeckShowBookmarks, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {

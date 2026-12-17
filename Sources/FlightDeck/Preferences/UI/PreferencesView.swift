@@ -38,10 +38,6 @@ struct PreferencesView: View {
                 .accessibilityIdentifier("prefs-tools")
                 .tag(PreferencesTab.tools)
 
-            BookmarksSettingsTab(preferences: preferences, sessions: sessions)
-                .tabItem { Label("Bookmarks", systemImage: "bookmark").accessibilityIdentifier("prefs-bookmarks") }
-                .tag(PreferencesTab.bookmarks)
-
             DevicesSettingsTab(preferences: preferences, service: fleet)
                 .tabItem { Label("Devices", systemImage: "iphone.and.arrow.forward") }
                 .accessibilityIdentifier("prefs-devices")
