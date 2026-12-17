@@ -32,6 +32,12 @@ struct Bookmark: Codable, Equatable, Identifiable {
     }
 }
 
+/// The conversation a hand-added bookmark came from.
+struct BookmarkSource: Equatable {
+    let conversationID: String
+    let title: String
+}
+
 /// What `bookmarks.json` holds. `removed` remembers what left the list, so a document nobody
 /// wants is not bookmarked again until somebody changes it.
 struct BookmarkFile: Codable {
@@ -148,7 +154,8 @@ enum BookmarkTitle {
         return name.prefix(1).uppercased() + name.dropFirst()
     }
 
-    private static func tidy(_ raw: String) -> String? {
+    /// One line, at most 120 characters; nil when blank.
+    static func tidy(_ raw: String) -> String? {
         let title = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return title.isEmpty ? nil : title.count > 120 ? String(title.prefix(119)) + "…" : title
     }

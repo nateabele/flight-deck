@@ -157,6 +157,46 @@ final class BookmarkService: ObservableObject {
         refresh()
     }
 
+    /// Bookmarks `request.path` because somebody asked (`flightdeck bookmark add`), so no pattern is
+    /// consulted and an earlier removal does not count. nil when there is no such file. A file that is
+    /// already on the list changes nothing.
+    func add(_ request: WireBookmarkRequest, from source: BookmarkSource?, projects: [String]) async -> WireBookmarked? {
+        let path = request.path
+        let described = await Task.detached(priority: .userInitiated) { () -> (BookmarkIdentity, String, Date)? in
+            guard BookmarkPaths.isFile(path), let modified = BookmarkScanner.modificationDate(path) else { return nil }
+            return (BookmarkIdentity(path: path), BookmarkTitle.of(path), modified)
+        }.value
+        guard let (identity, ownTitle, modified) = described else { return nil }
+        let title = request.title.flatMap(BookmarkTitle.tidy)
+        // `announced`, so a later reply that names the unchanged file is not news.
+        let entry = Bookmark.File(path: path, mainPath: identity.mainPath, announced: modified)
+        let id: UUID
+        if let at = state.bookmarks.firstIndex(where: { $0.key == identity.key }) {
+            id = state.bookmarks[at].id
+            if state.bookmarks[at].files.contains(where: { $0.path == path || $0.mainPath == identity.mainPath }) {
+                return row(id).map { WireBookmarked(bookmark: $0, added: false) }
+            }
+            // The same report in its other format.
+            state.bookmarks[at].files.append(entry)
+            state.bookmarks[at].files.sort { Self.rank($0.path) < Self.rank($1.path) }
+            if let title { state.bookmarks[at].title = title }
+            if request.keep { state.bookmarks[at].isKept = true }
+        } else {
+            id = UUID()
+            state.removed[identity.key] = nil
+            state.bookmarks.append(Bookmark(
+                id: id, key: identity.key, title: title ?? ownTitle, files: [entry],
+                projectPath: identity.project(among: projects), conversationID: source?.conversationID ?? "",
+                sessionTitle: source?.title ?? "", producedAt: now(), openedAt: nil, isNew: true, isKept: request.keep))
+        }
+        await keepCopies(of: [id])
+        save()
+        refresh()
+        return row(id).map { WireBookmarked(bookmark: $0, added: true) }
+    }
+
+    private func row(_ id: UUID) -> WireBookmark? { rows.first { $0.id == id } }
+
     /// What opens first: the page made to be looked at, then the text.
     private static func rank(_ path: String) -> Int {
         ["html", "htm", "pdf"].contains((path as NSString).pathExtension.lowercased()) ? 0 : 1

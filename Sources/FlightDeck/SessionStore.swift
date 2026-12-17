@@ -319,6 +319,12 @@ final class SessionStore: ObservableObject {
         return nil
     }
 
+    /// What a bookmark added from tab `id` records as its source; nil for no tab, or one that has gone.
+    func bookmarkSource(tab id: UUID?) -> BookmarkSource? {
+        guard let id, let session = repos.lazy.flatMap(\.sessions).first(where: { $0.id == id }) else { return nil }
+        return BookmarkSource(conversationID: session.pinnedConversationID.uuidString, title: session.title)
+    }
+
     /// The bookmarks list and what it reads. nil in a test or before launch finishes.
     var bookmarks: BookmarkService?
 

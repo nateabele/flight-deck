@@ -3390,6 +3390,11 @@ file when all of these hold:
 Over 14 days of real transcripts (2026-12-16) the last rule took 104 documents to 48, and the ones
 it dropped were reviews and contracts agents wrote for each other.
 
+**Added by hand.** `flightdeck bookmark add PATH [--title T] [--session S] [--keep]` (request `bookmark.add`, the
+Mac's own socket only) asks for one file, so no pattern is consulted and an earlier removal does not count.
+A file already listed is left alone and reported. `bookmark list` reads the snapshot and `bookmark remove`
+sends the `bookmark` command. The session-start text tells every agent about it.
+
 **One document, many files.** `BookmarkIdentity` maps a worktree's path to the main checkout's and
 drops the extension, so a report merged from a worktree, or written as both HTML and Markdown, is
 one bookmark.

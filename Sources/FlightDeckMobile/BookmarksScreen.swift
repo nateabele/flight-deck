@@ -169,6 +169,7 @@ struct BookmarkScreen: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { goToSession(row) } label: { Label("Go to session", systemImage: "terminal") }
+                        .disabled(row.conversationID.isEmpty)
                     Spacer()
                     Button { Task { await share(path) } } label: { Label("Share", systemImage: "square.and.arrow.up") }
                     Spacer()

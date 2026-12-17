@@ -1264,6 +1264,43 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Bookmarks",
+            blurb: "The documents agents made for the person, in the sidebar and on the phone. A document an agent writes and names in its reply is bookmarked by itself, shortly after; add is for one that was not.",
+            pages: [
+                Page(
+                    name: "bookmark add", summary: "put a document on the Bookmarks list",
+                    usage: ["flightdeck bookmark add PATH [--title T] [--session S] [--keep]"],
+                    about: """
+                    Bookmarks the file, keeps a copy of it, and prints the bookmark's id. The patterns in
+                    Settings do not apply. Its project is the one open in Flight Deck that holds the
+                    file, or else the file's repository.
+
+                    A file already on the list is left as it is: its id is printed, with a note on
+                    stderr. A report's HTML and Markdown, side by side under one name, share one bookmark.
+                    """,
+                    arguments: [("PATH", "the file. It must exist")],
+                    options: [
+                        ("--title T", "what to call it; defaults to the document's own title, then its file name"),
+                        ("--session S", "the tab it came from, when it is not this one: \(sessionArg.1.replacingOccurrences(of: "the session (tab): ", with: ""))"),
+                        ("--keep", "never let it fall off the list"),
+                    ],
+                    examples: ["flightdeck bookmark add docs/decisions/billing.md", "flightdeck bookmark add report.html --title \"Q3 audit\" --keep"]
+                ),
+                Page(
+                    name: "bookmark list", summary: "list the bookmarked documents",
+                    usage: ["flightdeck bookmark list"],
+                    about: "Newest first, each with its id and files. JSON when piped or with --json."
+                ),
+                Page(
+                    name: "bookmark remove", summary: "take a document off the list",
+                    usage: ["flightdeck bookmark remove PATH|ID"],
+                    about: "Removes the bookmark. The file stays. It is not bookmarked by itself again until it changes; bookmark add puts it back at once.",
+                    arguments: [("PATH|ID", "one of its files, its full id, or 4+ leading characters of its id")],
+                    examples: ["flightdeck bookmark remove docs/decisions/billing.md"]
+                ),
+            ]
+        ),
+        Section(
             title: "Reporting a problem",
             blurb: "When Flight Deck itself misbehaves. An agent can only open a draft: a person reads it, sees its files, and sends it or not, in the app.",
             pages: [
@@ -1399,6 +1436,8 @@ public enum CLIHelp {
                about: "Keeps agents of a swarm from editing one file at the same time. Editing a file locks it for the agent, and committing it frees it."),
         Family(name: "bug-report", summary: "report a problem with Flight Deck",
                about: "Open a draft report for a person to send, and ask what became of it. No verb sends one."),
+        Family(name: "bookmark", summary: "add, list and remove bookmarked documents",
+               about: "The Bookmarks list: documents agents made for the person, on the Mac and the phone."),
         Family(name: "guide", summary: "confirm a guided project's direction brief, and change its stage",
                about: "A guided project is steered by a direction brief, .guide/direction.md, that the person confirms."),
         Family(name: "project", summary: "per-project settings",

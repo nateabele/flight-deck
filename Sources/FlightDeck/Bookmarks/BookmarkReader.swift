@@ -79,8 +79,11 @@ struct BookmarkReader: View {
                         DocumentMarginsControl(margins: $margins) { store.preferences?.preferences.documentMargins = margins }
                     }
             }
-            Button("Go to Session") { goToSession(row) }
-                .accessibilityIdentifier("bookmark-session")
+            // One added from a plain shell came from no session.
+            if !row.conversationID.isEmpty {
+                Button("Go to Session") { goToSession(row) }
+                    .accessibilityIdentifier("bookmark-session")
+            }
             if let url = location?.url {
                 if let application = DefaultBrowser.opener(for: url) {
                     Button("Open in \(DefaultBrowser.name(of: application))") { DefaultBrowser.open(url) }

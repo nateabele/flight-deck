@@ -391,6 +391,8 @@ final class CLIRunner {
             request(.accountPick(session: id))
         case .bugReport(let command):
             bugReport(command)
+        case .bookmark(let command):
+            bookmark(command)
         case .raw:
             raw()
         case .delegate(let command):
@@ -907,6 +909,44 @@ final class CLIRunner {
         }
     }
 
+    /// `bookmark add` prints the id alone, like `bug-report open`; "already bookmarked" goes to stderr
+    /// and still exits 0, since the document is on the list, which is what was asked for.
+    private func bookmark(_ command: BookmarkCommand) {
+        func absolute(_ path: String) -> String {
+            Self.absolutePath((path as NSString).expandingTildeInPath, cwd: context.cwd)
+        }
+        switch command {
+        case .list:
+            guard let rows = fleet.bookmarks else { return fail("bookmarks_unavailable", "Flight Deck has no bookmarks to list yet.") }
+            out(wantsJSON ? CLIOutput.json(rows) : BookmarkOutput.table(rows))
+            finish(0)
+        case .remove(let token):
+            let found = BookmarkOutput.matches(token, path: absolute(token), in: fleet.bookmarks ?? [])
+            guard let row = found.first else { return usage("no bookmark matches \"\(token)\"") }
+            guard found.count == 1 else {
+                return usage((["\"\(token)\" matches \(found.count) bookmarks:"] + found.map { "  \($0.id.uuidString)  \($0.title)" }).joined(separator: "\n"))
+            }
+            send(.bookmark(id: row.id, action: .remove))
+        case .add(let path, let title, let session, let keep):
+            var tab = context.selfID
+            if let session {
+                guard let id = sessionID(session) else { return }
+                tab = id
+            }
+            let cid = transport.send(.bookmarkAdd(WireBookmarkRequest(path: absolute(path), title: title, session: tab, keep: keep)))
+            replies[cid] = { frame in
+                switch frame {
+                case .err(_, let code, let message): return self.fail(code, message)
+                case .bookmarked(_, let reply):
+                    self.out(self.askedForJSON ? CLIOutput.json(reply) : reply.bookmark.id.uuidString)
+                    if !reply.added { self.err("flightdeck: already bookmarked as \"\(reply.bookmark.title)\"; nothing changed") }
+                    self.finish(0)
+                default: self.fail("unexpected_reply", "Flight Deck answered with something other than a bookmark.")
+                }
+            }
+        }
+    }
+
     private func request(_ request: FleetRequest) {
         let cid = transport.send(request)
         replies[cid] = { frame in
@@ -926,6 +966,7 @@ final class CLIRunner {
             case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
             case .lock(_, let reply): self.out(CLIOutput.json(reply))
             case .bugReport(_, let report): self.out(CLIOutput.json(report))
+            case .bookmarked(_, let added): self.out(CLIOutput.json(added))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
             case .imageSaved(_, let path): self.out(path)
             // `confirmBrief` reads its own reply, for the exit status; here only to be complete.

@@ -1080,12 +1080,12 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy, .lock, .bugReport,
+             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy, .lock, .bugReport, .bookmarked,
              .briefConfirmed, .briefWaiting:
             // Delegated execution's, `account.switch`, worktree `session.new`, `intake.tasks`,
-            // `swarm.options`, `swarm.why`, `lock.request`, `bugReport.*` and `guide.confirmBrief` replies, which
+            // `swarm.options`, `swarm.why`, `lock.request`, `bugReport.*`, `bookmark.add` and `guide.confirmBrief` replies, which
             // answer only requests the phone never sends (`delegate.*`, `recipe.*`, `account.switch`,
-            // `session.new` with a worktree, `swarm.options`, `swarm.why`, `lock.request`, `bugReport.*`,
+            // `session.new` with a worktree, `swarm.options`, `swarm.why`, `lock.request`, `bugReport.*`, `bookmark.add`,
             // `guide.confirmBrief`, `intake.tasks`: the phone reads the same tasks through `intake.review`), and go only
             // to the connection that asked. A
             // stray is dropped like the host replies above: never folded, never moving the

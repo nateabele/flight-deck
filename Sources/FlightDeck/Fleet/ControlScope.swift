@@ -234,7 +234,7 @@ enum ControlScope {
         switch request {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .bookmarkRead, .hostList, .hostInfo, .delegate,
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .bookmarkRead, .bookmarkAdd, .hostList, .hostInfo, .delegate,
              .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage:
             // `.lock` included: a planning runner holds no locks.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
@@ -305,6 +305,12 @@ enum ControlScope {
                 return level == .full || (level == .ownSession && (report.session ?? me) == me)
             case .invalid, .intakeRunner: return false
             }
+        case .bookmarkAdd(let request):
+            // Adds a row naming the tab it came from, so it is scoped like a tab's write to itself.
+            // Removing one is the fleet-wide `bookmark` command: it can take away another tab's.
+            if level == .full || caller == .human { return true }
+            guard case .session(let me) = caller, level == .ownSession else { return false }
+            return (request.session ?? me) == me
         case .bugReportStatus:
             // Reads; the app answers a tab about its own drafts only. `.invalid` is no tab.
             return caller != .invalid

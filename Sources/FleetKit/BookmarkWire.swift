@@ -49,6 +49,29 @@ public struct WireBookmark: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// What `flightdeck bookmark add` asks for (`FleetRequest.bookmarkAdd`).
+public struct WireBookmarkRequest: Codable, Equatable, Sendable {
+    /// Absolute.
+    public var path: String
+    /// nil: the document's own title.
+    public var title: String?
+    /// The tab it came from; nil when none did.
+    public var session: UUID?
+    public var keep: Bool
+
+    public init(path: String, title: String? = nil, session: UUID? = nil, keep: Bool = false) {
+        self.path = path; self.title = title; self.session = session; self.keep = keep
+    }
+}
+
+/// The answer: the bookmark that now holds the file. `added` is false when one already did.
+public struct WireBookmarked: Codable, Equatable, Sendable {
+    public var bookmark: WireBookmark
+    public var added: Bool
+
+    public init(bookmark: WireBookmark, added: Bool) { self.bookmark = bookmark; self.added = added }
+}
+
 /// What a client may do to a bookmark. Carries the target state rather than toggling, for
 /// `FleetCommand.setProjectCollapsed`'s reason.
 public enum BookmarkAction: String, Codable, Sendable, CaseIterable {

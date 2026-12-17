@@ -1399,6 +1399,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.bugReportOpen` and `.bugReportStatus`. Unsequenced, like `lock`,
     /// and sent only to the local caller that asked.
     case bugReport(cid: Int, WireBugReport)
+    /// The reply to `FleetRequest.bookmarkAdd`. Unsequenced: the list itself changes by
+    /// `bookmarks.changed`. Sent only to the local caller that asked.
+    case bookmarked(cid: Int, WireBookmarked)
     /// The reply to `FleetRequest.slashCommands`: the commands tab's agent takes, for the
     /// phone composer's completion list. Unsequenced, like `page`.
     case slashCommands(cid: Int, [WireSlashCommand])
@@ -1419,7 +1422,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, tasks, moved, worktree, swarmOptions, archived, commands
-        case path, swarmWhy, lock, report, confirmed, tellsTab
+        case path, swarmWhy, lock, report, confirmed, tellsTab, bookmarked
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1436,6 +1439,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case swarmWhy
         case lock
         case bugReport
+        case bookmarked
         case slashCommands
         case imageSaved
         case briefConfirmed, briefWaiting
@@ -1636,6 +1640,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.bugReport, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(report, forKey: .report)
+        case .bookmarked(let cid, let reply):
+            try c.encode(Tag.bookmarked, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(reply, forKey: .bookmarked)
         case .slashCommands(let cid, let commands):
             try c.encode(Tag.slashCommands, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1831,6 +1839,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .bugReport:
                 self = .bugReport(cid: try c.decode(Int.self, forKey: .cid),
                                   try c.decode(WireBugReport.self, forKey: .report))
+            case .bookmarked:
+                self = .bookmarked(cid: try c.decode(Int.self, forKey: .cid),
+                                   try c.decode(WireBookmarked.self, forKey: .bookmarked))
             case .slashCommands:
                 self = .slashCommands(cid: try c.decode(Int.self, forKey: .cid),
                                       try c.decode([WireSlashCommand].self, forKey: .commands))
@@ -1879,7 +1890,7 @@ public extension ServerFrame {
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
-             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .bugReport(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
+             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .bugReport(let cid, _), .bookmarked(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
              .briefConfirmed(let cid, _), .briefWaiting(let cid, _):
             return cid
         }

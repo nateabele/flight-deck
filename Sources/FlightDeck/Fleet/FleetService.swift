@@ -1189,6 +1189,20 @@ final class FleetService: ObservableObject {
                 case .failure(let code): reply(.err(cid: cid, code: code.code))
                 }
             }
+        case .bookmarkAdd(let request):
+            // Local only: the path is this Mac's, and a phone has no file to name.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            guard let bookmarks = store.bookmarks else {
+                return reply(.err(cid: cid, code: "bookmarks_unavailable", message: "Flight Deck has no bookmarks list yet. Try again in a moment."))
+            }
+            let source = store.bookmarkSource(tab: request.session), projects = store.repos.map(\.url.path)
+            Task { @MainActor in
+                if let answer = await bookmarks.add(request, from: source, projects: projects) {
+                    reply(.bookmarked(cid: cid, answer))
+                } else {
+                    reply(.err(cid: cid, code: "not_found", message: "There is no file at \(request.path)."))
+                }
+            }
         case .recentlyClosed:
             // Answered synchronously, the same as `newSessionOptions` and `macEndpoints`:
             // the stack is in memory on this actor, so there is nothing to hop a `Task`

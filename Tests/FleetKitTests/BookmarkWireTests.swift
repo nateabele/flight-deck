@@ -15,6 +15,10 @@ final class BookmarkWireTests: XCTestCase {
     func testEventCommandAndRequestSurviveTheWire() throws {
         let event = FleetEvent.bookmarksChanged([row()])
         XCTAssertEqual(try roundTrip(event), event)
+        let add = ClientFrame.req(cid: 3, .bookmarkAdd(WireBookmarkRequest(path: "/p/a.md", title: "A", session: UUID(), keep: true)))
+        XCTAssertEqual(try roundTrip(add), add)
+        let added = ServerFrame.bookmarked(cid: 3, WireBookmarked(bookmark: row(), added: true))
+        XCTAssertEqual(try roundTrip(added), added)
         let command = FleetCommand.bookmark(id: UUID(), action: .remove)
         XCTAssertEqual(try roundTrip(ClientFrame.cmd(cid: 1, command)), .cmd(cid: 1, command))
         for path in [nil, "/p/a.css"] {

@@ -98,6 +98,8 @@ public enum CLICommand: Equatable {
     case lock(LockCommand)
     /// `bug-report open|status` (`BugReportCommand.swift`).
     case bugReport(BugReportCommand)
+    /// `bookmark add|list|remove` (`BookmarkCommands.swift`).
+    case bookmark(BookmarkCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -452,6 +454,8 @@ public enum CLIArguments {
             return try LockArguments.parse(&c)
         case "bug-report":
             return try BugReportArguments.parse(&c, input: input)
+        case "bookmark":
+            return try BookmarkArguments.parse(&c)
         case "project":
             return try LifecycleArguments.parseProject(&c)
         case "index":
@@ -676,7 +680,7 @@ public enum CLIArguments {
         // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
-        // Bug reports (BugReportArguments); --kind, --intake and --session are above.
+        // Bug reports (BugReportArguments); --kind, --intake and --session are above. --title is bookmark's too.
         "--area", "--title", "--description-file",
     ]
     private static let valueFlags = Set(valueFlagList)

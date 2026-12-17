@@ -145,6 +145,54 @@ final class BookmarkServiceTests: XCTestCase {
         XCTAssertEqual(s.rows.count, 2)
     }
 
+    func testAddingByHandSkipsThePatternsAndFindsTheProject() async throws {
+        let s = service(), path = try write("notes/README.md", "# Notes")
+        let source = BookmarkSource(conversationID: UUID().uuidString, title: "Dealing")
+        let projects = [folder.path, folder.path + "/p", folder.path + "/p/no"]
+        func add(_ path: String, title: String? = nil, keep: Bool = false) async -> WireBookmarked? {
+            await s.add(WireBookmarkRequest(path: path, title: title, keep: keep), from: source, projects: projects)
+        }
+        let missing = await add(folder.path + "/none.md"), directory = await add(folder.path)
+        XCTAssertNil(missing)
+        XCTAssertNil(directory)
+        let first = await add(path, title: "  My  notes ", keep: true)
+        XCTAssertEqual(first?.added, true)
+        XCTAssertEqual(first?.bookmark.title, "My notes")
+        XCTAssertEqual(first?.bookmark.projectPath, folder.path + "/p")
+        XCTAssertEqual(first?.bookmark.sessionTitle, "Dealing")
+        XCTAssertEqual(first?.bookmark.isKept, true)
+        XCTAssertEqual(published.last?.map(\.title), ["My notes"])
+
+        let again = await add(path, title: "Other")
+        XCTAssertEqual(again, WireBookmarked(bookmark: try XCTUnwrap(first?.bookmark), added: false))
+        XCTAssertEqual(s.rows.count, 1)
+
+        // Named in a reply later, unchanged: still the same bookmark, under the title it was given.
+        now += 60
+        preferences.include = "*.md"
+        preferences.exclude = ""
+        await absorb(s, try find(path))
+        XCTAssertEqual(s.rows.map(\.title), ["My notes"])
+
+        // Removed, then asked for again: asking beats the memory of the removal.
+        s.perform(.remove, on: s.rows[0].id)
+        let back = await add(path)
+        XCTAssertEqual(back?.added, true)
+        XCTAssertEqual(back?.bookmark.title, "Notes")
+        try FileManager.default.removeItem(atPath: path)
+        XCTAssertEqual(s.location(of: try XCTUnwrap(back).bookmark.id)?.isSavedCopy, true)
+    }
+
+    func testAProjectNotOpenIsTheMainCheckout() throws {
+        let main = folder.path + "/p"
+        try FileManager.default.createDirectory(atPath: main + "/.git/worktrees/w", withIntermediateDirectories: true)
+        let inTree = (try write("../w/reports/a.md") as NSString).standardizingPath
+        try "gitdir: \(main)/.git/worktrees/w\n".write(toFile: folder.path + "/w/.git", atomically: true, encoding: .utf8)
+        XCTAssertEqual(BookmarkIdentity(path: inTree).project(among: []), main)
+        XCTAssertEqual(BookmarkIdentity(path: main + "/reports/a.md").project(among: []), main)
+        XCTAssertEqual(BookmarkIdentity(path: "/nowhere/x/a.md").project(among: []), "/nowhere/x")
+    }
+
     func testHTMLAndMarkdownOfOneReportAreOneBookmarkWithThePageFirst() async throws {
         let s = service(), md = try write("reports/a.md"), html = try write("reports/a.html", "<title>A &amp; B</title>")
         await absorb(s, try find(md), try find(html))

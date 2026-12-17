@@ -33,6 +33,19 @@ final class ControlScopeTests: XCTestCase {
         }
     }
 
+    func testATabMayBookmarkOnlyAsItself() {
+        func may(_ session: UUID?, _ level: ControlScopeLevel, _ caller: ControlCaller) -> Bool {
+            ControlScope.permits(.bookmarkAdd(WireBookmarkRequest(path: "/a.md", session: session)), level: level, caller: caller)
+        }
+        XCTAssertTrue(may(me, .ownSession, .session(me)))
+        XCTAssertTrue(may(nil, .ownSession, .session(me)))
+        XCTAssertFalse(may(other, .ownSession, .session(me)))
+        XCTAssertTrue(may(other, .full, .session(me)))
+        XCTAssertFalse(may(me, .readOnly, .session(me)))
+        XCTAssertFalse(may(nil, .ownSession, .invalid))
+        XCTAssertTrue(may(other, .readOnly, .human))
+    }
+
     func testAHumanShellIsNeverScoped() {
         for level in ControlScopeLevel.allCases {
             for c in commands(targeting: other) + fleetWide {

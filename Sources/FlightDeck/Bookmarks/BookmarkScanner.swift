@@ -95,6 +95,7 @@ extension BookmarkRules {
 /// worktree and merged to the main checkout is one document, and so are a report's HTML and
 /// Markdown.
 struct BookmarkIdentity: Equatable {
+    let path: String
     /// The main checkout's path to the same file; the path itself outside a repository.
     let mainPath: String
     /// The checkout the file is in, or nil: what an HTML page may load its assets from.
@@ -102,6 +103,7 @@ struct BookmarkIdentity: Equatable {
     var key: String { (mainPath as NSString).deletingPathExtension.lowercased() }
 
     init(path: String) {
+        self.path = path
         var folder = (path as NSString).deletingLastPathComponent
         while folder.count > 1 {
             let git = (folder as NSString).appendingPathComponent(".git")
@@ -115,6 +117,15 @@ struct BookmarkIdentity: Equatable {
         }
         checkout = nil
         mainPath = path
+    }
+
+    /// The project the document belongs to: the innermost of `projects` that holds it, else its main
+    /// checkout, else its folder.
+    func project(among projects: [String]) -> String {
+        let holders = projects.filter { mainPath.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
+        if let nearest = holders.max(by: { $0.count < $1.count }) { return nearest }
+        guard let checkout, path.hasPrefix(checkout) else { return (mainPath as NSString).deletingLastPathComponent }
+        return String(mainPath.dropLast(path.count - checkout.count))
     }
 
     /// A linked worktree's `.git` file names `<main>/.git/worktrees/<name>`. A submodule's names
