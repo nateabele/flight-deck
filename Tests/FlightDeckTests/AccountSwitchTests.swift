@@ -584,6 +584,107 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertFalse(notice.title.contains("over its limit"))
     }
 
+    // MARK: - Claude's "This session belongs to another account" dialog
+
+    private static let accountDialogSwitch = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
+
+    /// Signs `account`'s home in, as claude records it.
+    private func signIn(_ account: AgentAccount, as login: String, organization: String) throws {
+        try #"{"oauthAccount":{"accountUuid":"\#(login)","organizationUuid":"\#(organization)"}}"#
+            .write(to: account.home.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// A transcript started by `login`, and `padding` bytes of conversation after that record.
+    @discardableResult
+    private func writeTranscript(_ id: UUID, of tab: Session, in account: AgentAccount, startedBy login: String,
+                                 organization: String, padding: Int = 0) throws -> URL {
+        let url = ClaudeSession.transcriptURL(sessionID: id, workingDirectory: tab.transcriptDirectory,
+                                              projectsRoot: account.home.appendingPathComponent("projects"))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let owner = #"{"type":"session-owner","accountUuid":"\#(login)","organizationUuid":"\#(organization)","via":"login"}"#
+        try (owner + "\n" + #"{"type":"user","pad":""# + String(repeating: "x", count: padding) + "\"}\n")
+            .write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    /// Claude 2.1.339 stops a resume under another login on a dialog whose only way on is a copy:
+    /// a new conversation id, renamed "<name> (Branch)". Reported 2026-12-16.
+    func testAMovedConversationResumesWithClaudesAccountDialogOff() async throws {
+        let rig = rig()
+        try signIn(rig.first, as: "login-1", organization: "org-1")
+        try signIn(rig.second, as: "login-2", organization: "org-2")
+        // Longer than the tail that is read, so the owner is only in the head.
+        try writeTranscript(rig.tab.pinnedConversationID, of: rig.tab, in: rig.first, startedBy: "login-1",
+                            organization: "org-1", padding: 400_000)
+        XCTAssertNil(rig.provider.configs.last?.environmentVariables[Self.accountDialogSwitch],
+                     "a tab on its own login keeps claude's check")
+
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok)
+        await settle(rig)
+
+        XCTAssertEqual(rig.provider.configs.last?.environmentVariables[Self.accountDialogSwitch], "1")
+        // Claude never rewrites the owner, so every later resume needs it as well as the first.
+        let moved = try XCTUnwrap(session(rig))
+        let adapter = rig.store.adapter(for: AgentInstance(agent: .claude, account: rig.second.id))
+        XCTAssertEqual(rig.store.launchEnvironment(for: moved, adapter: adapter, orphaned: false)[Self.accountDialogSwitch], "1")
+    }
+
+    /// Two organizations under one login are two owners to claude.
+    func testAnotherOrganizationOfTheSameLoginCountsAsMoved() throws {
+        let rig = rig()
+        try signIn(rig.first, as: "login-1", organization: "org-1")
+        try signIn(rig.second, as: "login-1", organization: "org-2")
+        try writeTranscript(rig.tab.pinnedConversationID, of: rig.tab, in: rig.first, startedBy: "login-1", organization: "org-2")
+        let adapter = rig.store.adapter(for: AgentInstance(agent: .claude, account: rig.first.id))
+        XCTAssertEqual(rig.store.launchEnvironment(for: rig.tab, adapter: adapter, orphaned: false)[Self.accountDialogSwitch], "1")
+    }
+
+    /// The dialog guards a conversation that is not the user's. Only their own logins turn it off.
+    func testAStrangersConversationStillGetsClaudesDialog() throws {
+        let rig = rig()
+        try signIn(rig.first, as: "login-1", organization: "org-1")
+        try signIn(rig.second, as: "login-2", organization: "org-2")
+        try writeTranscript(rig.tab.pinnedConversationID, of: rig.tab, in: rig.first, startedBy: "stranger", organization: "org-9")
+        let adapter = rig.store.adapter(for: AgentInstance(agent: .claude, account: rig.first.id))
+        XCTAssertNil(rig.store.launchEnvironment(for: rig.tab, adapter: adapter, orphaned: false)[Self.accountDialogSwitch])
+    }
+
+    private func repinTitle(copyStartedBy login: String, named title: String = "Concept Codes (Branch)") throws -> (title: String?, pending: String?) {
+        let rig = rig()
+        let copy = UUID()
+        try writeTranscript(rig.tab.pinnedConversationID, of: rig.tab, in: rig.first, startedBy: "login-2", organization: "org")
+        try writeTranscript(copy, of: rig.tab, in: rig.first, startedBy: login, organization: "org")
+        func row(_ id: UUID) -> [pid_t: ClaudeStatusFile.Entry] {
+            [4242: ClaudeStatusFile.Entry(pid: 4242, sessionID: id, activity: .idle, waitingFor: nil, startedAt: 1, procStart: "p")]
+        }
+        rig.store.applyExternalTitle(rig.tab.id, "Concept Codes")   // not `rename`, which queues one itself
+        rig.store.titleResolver = { _, _, done in done(title) }
+        rig.store.applyRegistry(row(rig.tab.pinnedConversationID))
+        rig.store.applyRegistry(row(copy))
+        XCTAssertEqual(session(rig)?.pinnedConversationID, copy, "the tab follows the copy")
+        return (session(rig)?.title, rig.store.pendingRenamesForTesting[rig.tab.id])
+    }
+
+    /// "Copy to … and continue" in that dialog, answered by hand.
+    func testATabKeepsItsNameWhenClaudeCopiesItToAnotherAccount() throws {
+        let result = try repinTitle(copyStartedBy: "login-1")
+        XCTAssertEqual(result.title, "Concept Codes")
+        XCTAssertEqual(result.pending, "Concept Codes", "claude is told the name too, or its next record brings (Branch) back")
+    }
+
+    func testATabKeepsItsNameWhenClaudeShortenedItInTheCopy() throws {
+        XCTAssertEqual(try repinTitle(copyStartedBy: "login-1", named: "Concept Co (Branch)").title, "Concept Codes")
+    }
+
+    /// An in-session `/resume` of a conversation another login started is not a copy.
+    func testResumingAnotherAccountsConversationTakesItsName() throws {
+        XCTAssertEqual(try repinTitle(copyStartedBy: "login-1", named: "Other Work").title, "Other Work")
+    }
+
+    func testABranchOnTheSameAccountStillTakesItsNewName() throws {
+        XCTAssertEqual(try repinTitle(copyStartedBy: "login-2").title, "Concept Codes (Branch)")
+    }
+
     /// The "Concept Codes" report (2026-10-13): the old agent outlived the move — its daemon had
     /// no pidfile — and its registry row kept the tab anchored to it. The resumed agent's
     /// question read as the old one's idle `shell`, and no phone was ever offered it.

@@ -1383,8 +1383,16 @@ an expanded project with no sessions) is what gets flattened: `.onMove` is not s
 `ForEach` that yields `Section`s, and flattening is what lets one drag gesture reorder both
 projects and sessions instead of needing a second, hand-rolled `.draggable`/`.dropDestination`
 mechanism just for project drags. `ProjectHeaderRow` draws the chevron, name, and (when
-collapsed) the session count and status glyph in place of the system group header a `Section`
+collapsed) the project's tally in place of the system group header a `Section`
 would have drawn, so nothing about the on-screen result actually needed `Section` to begin with.
+
+**What a closed project says** is `ProjectTally` (FleetKit), on the Mac and the phone alike: unread,
+working, and an orange needs-you badge (waiting tabs, tabs stopped on an error, plans, stopped
+swarms), each absent at zero. Each tab lands in one bucket. A swarm's agents are never counted
+unread, and a stopped swarm is not counted beside a plan that already needs you. The session count,
+background commands and swarm progress are left out of the row: the Mac says them on hover, VoiceOver
+reads the counts. The phone draws no swarm card under a closed project; press and hold its header to
+pause or resume each swarm. A closed intake row draws the same tally of its own sessions.
 
 A header click collapses only on the chevron's side of the row: `SidebarInputMonitor` decides
 it after the press, and `SidebarClickIntent.inChevronZone` is everything left of the project
@@ -1852,6 +1860,18 @@ and the draft is pasted (never submitted) once the new composer is up. Any block
 dialog, unreadable composer, gemini (single account), confirm on — or no other member with
 headroom thaws in place on the spent account with a notice; a swarm agent's account is left to the
 hand-off driver.
+
+**A moved claude conversation is launched with claude's account dialog off.** Every claude
+transcript carries a `session-owner` record naming the login that started it, and from 2.1.339
+claude stops a terminal resume under another login on "This session belongs to another account".
+Its only way on is a copy: a new conversation id, named "<name> (Branch)".
+`SessionStore.launchEnvironment` reads that record at every claude launch (`ClaudeSessionOwner`)
+and, when the owner is another claude login registered in Flight Deck, sets claude's own switch,
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, for that tab. The conversation then resumes under its own
+id and name. It is decided from the transcript, not passed along by the move, because claude never
+rewrites the owner: a relaunch, wake or reopen would meet the dialog again. An owner that is none
+of the user's logins leaves the dialog on. Flight Deck never edits the record. If claude makes
+such a copy anyway, `repin` follows the new id and keeps the tab's name.
 
 **`/switch-account` is the same move on demand.** `rollOver` takes an origin: `.thaw` retires a
 frozen agent (`sleepController.forget`), `.requested` retires a LIVE one (surface torn down,
@@ -2977,7 +2997,7 @@ the only thing that shells out — to a headless `codex`/`claude` for triage
 is rooted at `SessionStore.resolvedIntakesRoot`: the real directory below only when the store
 was given it — `FlightDeckApp.makeStore` is the one caller that does — and otherwise a per-store
 scratch path nothing has written to. That matters because building the service DOES read its
-root (launch recovery, below, rewrites what it finds there), and `collapsedStatus` builds it on
+root (launch recovery, below, rewrites what it finds there), on
 first read — so a bare test store must never be pointed at a developer's live intakes. The
 store also forwards the service's `objectWillChange` as its own: the header badge reads intakes
 through the store and observes only the store.
@@ -3616,13 +3636,10 @@ release warning. Messages not yet sent when the app quits are warnings at the ne
 (`ReleaseRecord.untold`). The holder's tab is the one in that project whose agent name is the task's
 `assignee`.
 
-**The rollup**: `SessionStore.collapsedStatus(forProjectAt:)` folds
-`IntakeService.attentionCount(forProject:)` into its usual per-session candidate pool as a
-synthetic `.waiting` status, so a project sitting on an unanswered triage question reads
-exactly as demanding, in a collapsed header, as a session with a permission prompt open.
-Expanded, `ProjectHeaderRow` draws the same glyph (`questionmark.circle.fill`, orange)
-directly, since there is no per-project status row to fold it into when every session row is
-already visible on its own. Every intake state except `.releasing` has a way off the list —
+**The rollup**: `FlightControlSidebarStatus` folds a project's plans into needs-you, working or idle.
+An open header draws it as its own mark; a closed one adds its counts to the project's `ProjectTally`
+(see "Sidebar structure"), where a plan and a waiting tab share one needs-you number.
+Every intake state except `.releasing` has a way off the list —
 Discard, or Dismiss once released — and Dismiss is the only thing that stops a
 `.partiallyReleased` intake counting (it hides the intake; its `ReleaseRecord` stays on disk).
 

@@ -338,18 +338,27 @@ final class FleetListScreenTests: XCTestCase {
         XCTAssertEqual(cards.unattached.map(\.id), [r.id!.uuidString])
     }
 
-    /// Final review I3: a collapsed project renders no intake rows, so a card keyed to an intake
-    /// goes on top, titled with the intake — its Pause control must not vanish.
-    func testACollapsedProjectStillShowsEverySwarmCard() {
-        let a = UUID(), intakeA = UUID()
-        let aSwarm = Self.swarm(a, intake: intakeA)
-        var project = WireProject(id: UUID(), name: "p", path: "/p", intakes: [Self.intake(intakeA, "Plan A")],
-                                  swarms: [aSwarm])
-        project.isCollapsed = true
-        let cards = FleetListScreen.swarmCards(project)
+    /// A closed project used to put back a full card for every swarm, taller than the open one. It
+    /// draws none, and every swarm stays pausable from the header's menu.
+    func testACollapsedProjectDrawsNoSwarmCardAndKeepsItsControls() {
+        let intakeA = UUID()
+        var one = WireProject(id: UUID(), name: "p", path: "/p", intakes: [Self.intake(intakeA, "Plan A")],
+                              swarms: [Self.swarm(UUID(), intake: intakeA)])
+        XCTAssertTrue(FleetListScreen.swarmControls(one).isEmpty, "open, the rows carry them")
+        one.isCollapsed = true
+        let cards = FleetListScreen.swarmCards(one)
         XCTAssertTrue(cards.byIntake.isEmpty)
-        XCTAssertEqual(cards.unattached.map(\.swarm.id), [a])
-        XCTAssertEqual(cards.unattached.map(\.title), ["Plan A"])
+        XCTAssertTrue(cards.unattached.isEmpty)
+        XCTAssertEqual(FleetListScreen.swarmControls(one).map(\.label), ["Pause Swarm"])
+        XCTAssertEqual(FleetListScreen.swarmControls(one).map(\.swarm), one.swarms?.map(\.id))
+
+        var several = one
+        var draining = Self.swarm(UUID(), intake: nil)
+        draining.state = "draining"
+        several.swarms?.append(draining)
+        let items = FleetListScreen.swarmControls(several)
+        XCTAssertEqual(items.map(\.label), ["Pause Plan A", "Pause Ready tasks", "Resume Ready tasks"])
+        XCTAssertEqual(Set(items.map(\.id)).count, 3)
     }
 
     /// Final review I3: an archived (unlisted) intake's swarm can still run; its card goes on top,

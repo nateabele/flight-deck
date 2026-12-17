@@ -58,12 +58,13 @@ final class IntakeGroupStyleTests: XCTestCase {
     }
 
     func testWaitingBeatsBusyAndIdleSaysNothing() {
-        XCTAssertEqual(IntakeGroupStyle.status([session("a", activity: "busy"), session("b", activity: "waiting")]), .waiting)
-        XCTAssertEqual(IntakeGroupStyle.status([session("a", activity: "idle"), session("b", activity: "busy")]), .busy)
-        XCTAssertNil(IntakeGroupStyle.status([session("a", activity: "idle"), session("b", activity: nil)]))
+        XCTAssertEqual(IntakeGroupStyle.tally([session("a", activity: "busy"), session("b", activity: "waiting")]).words,
+                       ["1 session waiting for you", "1 working"])
+        XCTAssertEqual(IntakeGroupStyle.tally([session("a", activity: "idle"), session("b", activity: "busy")]).words, ["1 working"])
+        XCTAssertTrue(IntakeGroupStyle.tally([session("a", activity: "idle"), session("b", activity: nil)]).isEmpty)
         var moving = session("m", activity: nil)
         moving.moving = WireSessionMove.account
-        XCTAssertEqual(IntakeGroupStyle.status([moving]), .busy)
+        XCTAssertEqual(IntakeGroupStyle.tally([moving]).working, 1)
     }
 
     func testCollapsedIDsRoundTripAndPruneOnlyWhenTheListIsKnown() {
@@ -82,7 +83,8 @@ final class IntakeGroupStyleTests: XCTestCase {
     }
 
     func testCollapsedLabelSaysWhatTheRowHides() {
-        XCTAssertEqual(IntakeRow.collapsedLabel(.init(count: 3, status: .waiting)), "3 sessions hidden, one needs you")
-        XCTAssertEqual(IntakeRow.collapsedLabel(.init(count: 1, status: nil)), "1 session hidden")
+        XCTAssertEqual(IntakeRow.collapsedLabel(.init(count: 3, tally: .init(tabs: [.init(activity: "waiting")]))),
+                       "3 sessions hidden, 1 session waiting for you")
+        XCTAssertEqual(IntakeRow.collapsedLabel(.init(count: 1, tally: .init())), "1 session hidden")
     }
 }

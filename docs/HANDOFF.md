@@ -34,7 +34,7 @@ Start here if you're picking up Flight Deck fresh. This is the map; the linked d
 > run on this work yet. Details: [ARCHITECTURE.md](ARCHITECTURE.md), "Agents".
 
 > **▶ Flight Control on the phone (2026-09-29) — Phase 1 (watch, read-only) built on branch `fc-mobile-watch`; Phase 2 (steer) on `fc-mobile-steer`.**
-> The phone lists a project's intakes at the top of its section (with a "N need you" badge and an
+> The phone lists a project's intakes at the top of its section (with an orange needs-you badge and an
 > in-app banner on a live transition to needing you), and opens an intake to its board strip,
 > agents, rounds, round detail, clarifications, plan outline and plan reader (changes and notes
 > shown, not editable). What crosses the wire: a sequenced `project.intakes` event of

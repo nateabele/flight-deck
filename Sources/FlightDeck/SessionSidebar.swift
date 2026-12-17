@@ -58,10 +58,8 @@ private struct PhonePresenceBadge: View {
 /// and wants the eye, whereas this is a fact about the tab that is true for hours at a time.
 /// A second pulsing glyph in the same row would turn the sidebar into a christmas tree.
 ///
-/// Not `private`: `ProjectHeaderRow` draws the same badge on a collapsed project whose only
-/// active tab is idle-with-background-work, so the two renderings of this one fact cannot
-/// drift apart.
-struct BackgroundWorkBadge: View {
+/// A closed project does not draw it (`ProjectTally`): it needs nothing from you.
+private struct BackgroundWorkBadge: View {
     var body: some View {
         Image(systemName: "terminal.fill")
             .font(.caption2.weight(.semibold))

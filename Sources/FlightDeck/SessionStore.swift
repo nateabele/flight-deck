@@ -2917,8 +2917,7 @@ final class SessionStore: ObservableObject {
 
     /// Where intakes live, as handed to `init` — nil for every store but the app's own.
     /// `FlightDeckApp.makeStore` is the one caller that names `<state dir>/intakes`; hundreds
-    /// of tests build a bare store, and `collapsedStatus` builds `intakeService` on first
-    /// read, whose launch recovery REWRITES any `.triaging`/`.releasing` intake it finds to
+    /// of tests build a bare store, and anything that reads `intakeService` builds it, whose launch recovery REWRITES any `.triaging`/`.releasing` intake it finds to
     /// `.interrupted`. Defaulting to the real directory let a unit test do that to the
     /// developer's live intakes.
     private let intakesRoot: URL?
@@ -3251,8 +3250,8 @@ final class SessionStore: ObservableObject {
     /// `session(project:agentName:)` lookup the flywheel notifier routes with, so "has a
     /// session" (delivery planning) and "inject into it" can never disagree about a holder.
     ///
-    /// The service's changes are forwarded as this store's: `ProjectHeaderRow` and
-    /// `collapsedStatus` read the service THROUGH the store and observe only the store, so
+    /// The service's changes are forwarded as this store's: `ProjectHeaderRow`
+    /// reads the service THROUGH the store and observes only the store, so
     /// without the forward an intake that stopped needing the human left its project's
     /// orange badge lit until something unrelated republished the store.
     ///
@@ -3866,6 +3865,12 @@ final class SessionStore: ObservableObject {
         if session.agent == .claude {
             environment[ClaudeStatusLine.userCommandVariable] = claudeUserStatusLine(
                 project: session.workingDirectory, account: orphaned ? nil : account(for: session))?.command
+            // Decided from the transcript at every launch rather than passed along by the move:
+            // claude never rewrites the owner, so a moved conversation meets the dialog again at
+            // each later resume — a relaunch, a wake, a reopened tab.
+            if !orphaned, claudeConversationWasMoved(session) {
+                environment[ClaudeSessionOwner.dialogSwitch] = "1"
+            }
         }
         // Set or removed, for the same reason: where it is set, a commit waits for Flight Deck.
         environment["FLIGHT_DECK_SWARM"] = session.swarmAgent ? "1" : nil
@@ -3886,6 +3891,17 @@ final class SessionStore: ObservableObject {
                 projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))
         }
         return environment
+    }
+
+    /// Whether `session`'s conversation was started under another of the user's claude logins.
+    /// See `ClaudeSessionOwner`.
+    private func claudeConversationWasMoved(_ session: Session) -> Bool {
+        guard let preferences, let account = account(for: session),
+              let transcript = adapter(for: instance(for: session)).binding(for: session).transcriptURL
+        else { return false }
+        return ClaudeSessionOwner.isMoved(
+            ClaudeSessionOwner.ofTranscript(transcript), into: account.home,
+            among: preferences.preferences.accounts(for: .claude).map(\.home))
     }
 
     /// Replaces an inert terminal with a working one.
@@ -8363,32 +8379,10 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// The one status a collapsed project header shows: the most demanding thing any child
-    /// is doing. Idle and unstatused children contribute nothing, so a quiet project shows
-    /// no glyph at all — the same "renders nothing" that an unstatused session row gets.
-    ///
-    /// Background work is deliberately NOT folded in here: it is a decoration on a
-    /// *session*, not a value `SessionActivity` can rank, and a project whose only active
-    /// tab is idle-with-background-work still has to surface that even though it loses this
-    /// filter. `ProjectHeaderRow` reads `projectHasBackgroundWork` alongside this, exactly as
-    /// a session row reads `backgroundWorkSessions` alongside `status(for:)`.
-    ///
-    /// The subagent count is deliberately dropped. `SessionStatusIcon` draws it beside the
-    /// spinner, and the collapsed header already carries a number (the session count); two
-    /// adjacent numerals read as two counts of the same thing.
-    ///
-    /// Plans are deliberately NOT folded in. They used to enter as a synthetic `.waiting`
-    /// session, which made a plan needing you read as a tab needing you; Flight Control has its
-    /// own indicator at the row's trailing edge (`FlightControlSidebarIndicator`).
-    func collapsedStatus(forProjectAt id: Repo.ID) -> SessionStatus? {
-        guard let repo = repos.first(where: { $0.id == id }) else { return nil }
-        return collapsedStatus(forSessions: repo.sessions.map(\.id))
-    }
-
     /// Whether any session in this project is running a background task — the collapsed
     /// header's counterpart to a session row's own `backgroundWorkSessions.contains(id)`.
-    /// Independent of `collapsedStatus`: a project whose only active tab is idle still
-    /// answers `true` here, which is exactly the case `collapsedStatus`'s idle filter drops.
+    /// Not part of `ProjectTally`: true for hours at a time and nothing to act on, so the closed
+    /// row says it only on hover and to VoiceOver.
     func projectHasBackgroundWork(forProjectAt id: Repo.ID) -> Bool {
         guard let repo = repos.first(where: { $0.id == id }) else { return false }
         return repo.sessions.contains { backgroundWorkSessions.contains($0.id) }
@@ -13379,6 +13373,8 @@ final class SessionStore: ObservableObject {
         _ tabID: UUID, to conversationID: UUID, transcriptDirectory: String
     ) {
         guard let at = locate(tabID) else { return }
+        let left = repos[at.repo].sessions[at.session]
+        let leftTranscript = adapter(for: instance(for: left)).binding(for: left).transcriptURL
 
         // Refers to a prompt in a conversation this tab has left.
         notifier?.withdraw(sessionID: tabID)
@@ -13435,7 +13431,20 @@ final class SessionStore: ObservableObject {
             guard let self, self.pinnedConversationID(of: tabID) == conversationID else {
                 return
             }
-            if let title { self.applyExternalTitle(tabID, title) }
+            // "Copy to … and continue" in claude's account dialog (`ClaudeSessionOwner`) names the
+            // copy "<name> (Branch)". It is the same conversation moved, not a branch the user
+            // asked for, so the tab keeps its name — and claude is told it, because claude
+            // repeats its own name in the transcript and the watcher would take it up later. By
+            // the suffix, not "<name> (Branch)" whole: claude shortens a long name before it.
+            if updated.agent == .claude, let leftTranscript,
+               let from = ClaudeSessionOwner.ofTranscript(leftTranscript),
+               let to = ClaudeSessionOwner.ofTranscript(url), from != to,
+               let name = self.session(for: tabID)?.title,
+               title?.range(of: #" \(Branch( \d+)?\)$"#, options: .regularExpression) != nil {
+                self.injectPendingRename(tabID, name)
+            } else if let title {
+                self.applyExternalTitle(tabID, title)
+            }
             // Only when nothing has re-watched this tab in the meantime. `repin` cleared the
             // entry, so a watcher being present means a `retarget` landed during the read
             // and already pointed one at the tab's *newer* directory; `url` was built from

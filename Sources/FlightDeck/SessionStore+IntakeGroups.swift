@@ -165,18 +165,6 @@ extension SessionStore {
         return listSelection
     }
 
-    /// A closed intake row stands in for its sessions the way a closed project's header does: the
-    /// most demanding thing any of them is doing (`collapsedStatus(forProjectAt:)`).
-    func collapsedStatus(forSessions ids: [UUID]) -> SessionStatus? {
-        guard var best = ids
-            .compactMap({ statuses[$0] })
-            .filter({ $0.activity != .idle })
-            .max(by: { $0.activity.summaryRank < $1.activity.summaryRank })
-        else { return nil }
-        best.subagentCount = 0
-        return best
-    }
-
     /// Opens the intake in its project's view, selected in the Intakes list: what a click on the
     /// row's title does (the chevron toggles instead).
     func openIntake(_ intake: UUID, inProject id: Repo.ID) {
