@@ -74,6 +74,11 @@ final class GuideStage: ObservableObject {
     /// `shown.notice` is a sentence to show.
     @Published private(set) var reading: BriefCardState?
 
+    /// Whether there is a turn to stop: not while the agent starts up, nor for a message it has not begun on.
+    @Published private(set) var canStop = false
+    /// The person pressed Stop: on its way until the turn ends, and then what that turn was.
+    @Published private(set) var isStopped = false
+
     private let seams: GuideStageSeams?
     private let hold: Duration
     private let now: () -> Date
@@ -106,6 +111,17 @@ final class GuideStage: ObservableObject {
             turn = .working
         case .working, .typing: return
         }
+    }
+
+    /// Stops the turn, as the agent's own stop key in the terminal does.
+    ///
+    /// Once, until the turn is seen to end: the status is half a second behind, and a second Escape would
+    /// reach the prompt, where it clears what is in it.
+    func stop() {
+        guard turn == .working, canStop, seams?.stop(tab) == true else { return }
+        canStop = false
+        isStopped = true
+        stoppedAt = now()
     }
 
     /// "Looks right" and "Approve the change". Nothing unless `reading` allows it for this very text.
@@ -147,11 +163,13 @@ final class GuideStage: ObservableObject {
     /// When a message was last sent, until the agent is seen to start on it.
     private var sentAt: Date?
     private var promptWasEmpty = true
+    private var stoppedAt = Date.distantPast
 
     /// Anything at all was sent to the agent: a key, the phone, another agent, Flight Deck itself.
     func somethingWasSent() {
         sentAt = now()
         sent = []
+        if isStopped { isStopped = false }
         if trouble != nil { trouble = nil }
         put([])
         turn = .working
@@ -194,6 +212,8 @@ final class GuideStage: ObservableObject {
 
     /// The keys for the reply that has just ended: the skill's, or the standard set for such a reply.
     private func offerKeys() {
+        // Keys the skill sent before it was cut off answer a question it never got to ask.
+        if isStopped { return put(Self.afterStop) }
         guard sent.isEmpty else {
             return put(sent)
         }
@@ -217,6 +237,9 @@ final class GuideStage: ObservableObject {
 
     /// Under "Yes" for a folder that is empty because Flight Deck has just made it.
     static let newFolderNote = "Flight Deck just made this empty folder for you."
+
+    static let afterStop = [GuideKey(label: "Carry on", says: "Carry on from where you stopped."),
+                            GuideKey(label: "Explain what you did", says: "Explain what you did so far.")]
 
     private static let tryAgain = GuideKey(label: "Try again", says: "Please try again.")
 
@@ -242,6 +265,10 @@ final class GuideStage: ObservableObject {
         case .idle?: seen = .idle
         }
         if seen != .dialog { (dialog, choices, answered) = (nil, [], nil) }
+        // Pressed and still going after a while: it did not take, so it can be pressed again.
+        if seen == .busy, isStopped, now().timeIntervalSince(stoppedAt) > Self.patience { isStopped = false }
+        let stoppable = seen == .busy && !isStopped
+        if canStop != stoppable { canStop = stoppable }
         switch seen {
         case .nothing:
             put([])
@@ -486,6 +513,8 @@ protocol GuideStageSeams: AnyObject {
     /// Whether `GuideGate` has the dialog in hand, and the person is not needed.
     func gateHasDialog(_ tab: UUID) -> Bool
     func answer(_ open: OpenPrompt, _ answer: PromptAnswer, in tab: UUID) -> Bool
+    /// Stops the turn the tab's agent is on. False when there is none, or it could not be told.
+    func stop(_ tab: UUID) -> Bool
     /// Types `text` into the tab and sends it, as the person. False when it was not taken.
     func say(_ text: String, to tab: UUID) -> Bool
     /// The folder holding the `.guide/` this tab works under. Reads the disk.
@@ -613,6 +642,7 @@ extension GuideStage {
         case .working:
             show(1)
             stage.turn = .working
+            stage.canStop = true
         case .dialog:
             stage.turn = .dialog
             stage.keys = [GuideKey(label: "Yes", says: "Yes"), GuideKey(label: "No", says: "No")]
@@ -625,6 +655,7 @@ extension GuideStage {
             stage.approval = .approved
             stage.turn = .working
             stage.building = "Adding your prices"
+            stage.canStop = true
         case .product:
             stage.approval = .approved
             stage.product = URL(string: "http://localhost:3000")

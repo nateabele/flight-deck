@@ -104,6 +104,7 @@ struct StagePanel: View {
         case .reload: browser.reload()
         case .page: browser.takeKeyboard()
         case .more: scroll.showNextPage()
+        case .stop: stage.stop(); leave()
         case .read: openPlan(isFoldedShut)
         case .hide: if isOverTerminal { openPlan(false) } else { hide() }; leave()
         case .approve:
@@ -141,6 +142,7 @@ struct StagePanel: View {
             if stage.product != nil { items.append(.toPlan) }
             if isOverflowing { items.append(.more) }
         }
+        if StageWorking.isShown(face), stage.canStop { items.append(.stop) }
         if let approve = face.approve, !isFoldedShut {
             items.append(.approve)
             if case .change(_, true) = approve { items.append(.keepOld) }

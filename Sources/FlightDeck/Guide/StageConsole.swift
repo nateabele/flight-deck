@@ -38,7 +38,7 @@ struct StageConsole: View {
             if let approve = face.approve, let reading = stage.reading {
                 StageApproval(approve: approve, reading: reading, isShort: isShort, cursor: cursor, act: act)
             }
-            if face.lamp == .working, face.approve == nil { StageFlight().frame(height: 58 * scale) }
+            if StageWorking.isShown(face) { StageWorking(stage: stage, height: 58 * scale, cursor: cursor, act: act) }
             StageKeys(face: face, isSettling: stage.isSettling, width: width - 44, hasNotes: !isShort, room: isShort ? .low : .free, cursor: cursor, act: act)
         }
         .padding(.horizontal, 22)
@@ -48,6 +48,33 @@ struct StageConsole: View {
         .background { ConsoleMetal() }
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: face)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// The plane on its way, and the way to call it back.
+struct StageWorking: View {
+    @ObservedObject var stage: GuideStage
+    let height: CGFloat
+    let cursor: StageItem?
+    let act: (StageItem) -> Void
+    @Environment(\.stageScale) private var scale
+
+    static func isShown(_ face: StageFace) -> Bool { face.lamp == .working && face.approve == nil }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            StageFlight().frame(height: height)
+            // It keeps its place while there is nothing to stop yet: a key that jumps in under the pointer
+            // is pressed by mistake.
+            Button { act(.stop) } label: { EmptyView() }
+                .buttonStyle(StageKeyStyle(title: "Stop", size: 16 * scale, colors: .red, height: height, isOn: cursor == .stop))
+                .frame(width: 96 * scale)
+                .disabled(!stage.canStop)
+                .help("Stop what it is doing. What it has already done stays.")
+                .accessibilityLabel("Stop")
+                .accessibilityHint("Stops what it is doing. What it has already done stays.")
+                .accessibilityIdentifier("guide-stage-stop")
+        }
     }
 }
 
@@ -284,7 +311,7 @@ struct StageStrip: View {
                     VStack(alignment: .leading, spacing: 0) {
                         StageTurn(face: face, isOneLine: true).frame(height: 22 * scale)
                         Spacer(minLength: 8)
-                        if face.lamp == .working { StageFlight().frame(height: 62 * scale) } else { keys(width: room.size.width - 40) }
+                        if StageWorking.isShown(face) { StageWorking(stage: stage, height: 54 * scale, cursor: cursor, act: act) } else { keys(width: room.size.width - 40) }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 20)

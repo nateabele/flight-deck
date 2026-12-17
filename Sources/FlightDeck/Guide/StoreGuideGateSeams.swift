@@ -249,6 +249,8 @@ extension StoreGuideGateSeams: GuideStageSeams {
     /// A dialog read off the screen comes with its words; every other is in the transcript.
     func dialog(of tab: UUID) -> OpenPrompt? { store?.openPromptOffers[tab] ?? openPrompt(of: tab) }
 
+    func stop(_ tab: UUID) -> Bool { store.map { $0.interruptSession(tab) == nil } ?? false }
+
     func say(_ text: String, to tab: UUID) -> Bool {
         guard let sent = store?.submitPrompt(text, token: UUID(), to: tab) else { return false }
         return sent.errorCode == nil

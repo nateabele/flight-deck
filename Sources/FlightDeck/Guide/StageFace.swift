@@ -35,7 +35,7 @@ struct StageFace: Equatable {
     /// plan is not on screen, where it can be read but not approved.
     init(turn: GuideStage.Turn, keys: [GuideKey], saying: String? = nil, building: String? = nil,
          approval: GuideStage.Approval = .notReady, canKeepOldPlan: Bool = false, hasProduct: Bool = false, isFolded: Bool = false,
-         trouble: GuideStage.Trouble? = nil, agent: String = "Claude") {
+         isStopped: Bool = false, trouble: GuideStage.Trouble? = nil, agent: String = "Claude") {
         switch turn {
         case .dialog:
             // Nothing else is offered: whatever it asks in the terminal comes first.
@@ -49,7 +49,9 @@ struct StageFace: Equatable {
             return
         case .working:
             lamp = .working
-            if let saying {
+            if isStopped {
+                line = "Stopping…"
+            } else if let saying {
                 line = "Saying it for you"
                 detail = "“\(saying)”"
             } else if let building {
@@ -69,6 +71,7 @@ struct StageFace: Equatable {
             detail = keys.isEmpty ? "Type in the terminal."
                 : keys == StageRules.openingKeys ? "Say it in the terminal, in your own words." : "Press one, or type your own."
             if hasProduct { line = "Try it, then say what’s next" }
+            if isStopped { (line, detail) = ("Stopped", "Say what to do instead, or press one.") }
         }
         switch approval {
         case .ready(let digest):
@@ -92,7 +95,7 @@ struct StageFace: Equatable {
     @MainActor
     init(_ stage: GuideStage, isFolded: Bool = false, agent: String) {
         self.init(turn: stage.turn, keys: stage.keys, saying: stage.saying, building: stage.building, approval: stage.approval,
-                  canKeepOldPlan: stage.canKeepOldPlan, hasProduct: stage.product != nil, isFolded: isFolded,
+                  canKeepOldPlan: stage.canKeepOldPlan, hasProduct: stage.product != nil, isFolded: isFolded, isStopped: stage.isStopped,
                   trouble: stage.trouble, agent: agent)
     }
 }
@@ -307,7 +310,7 @@ enum StageWords {
 
 /// One thing on the stage the keyboard can be on.
 enum StageItem: Hashable {
-    case toPlan, reload, page, more, approve, keepOld, key(Int), read, hide
+    case toPlan, reload, page, stop, more, approve, keepOld, key(Int), read, hide
 }
 
 /// Where the keyboard is. The stage keeps its own order, as the brief card does: AppKit's leaves out

@@ -9,6 +9,7 @@ struct KeyColors: Equatable {
                                   ink: Color(red: 0.23, green: 0.08, blue: 0.02))
     static let teal = KeyColors(face: Color(red: 0.22, green: 0.86, blue: 0.76), side: Color(red: 0.05, green: 0.52, blue: 0.47),
                                 ink: Color(red: 0.01, green: 0.17, blue: 0.18))
+    static let red = KeyColors(face: Color(red: 0.87, green: 0.22, blue: 0.27), side: Color(red: 0.52, green: 0.08, blue: 0.14), ink: .white)
     static let slate = KeyColors(face: Color(red: 0.27, green: 0.30, blue: 0.45), side: Color(red: 0.14, green: 0.16, blue: 0.27), ink: .white)
 }
 

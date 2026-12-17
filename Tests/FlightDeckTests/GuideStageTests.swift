@@ -34,6 +34,11 @@ final class GuideStageTests: XCTestCase {
             if takes { answers.append(answer) }
             return takes
         }
+        var stops = 0
+        func stop(_ tab: UUID) -> Bool {
+            if takes { stops += 1 }
+            return takes
+        }
         func say(_ text: String, to tab: UUID) -> Bool {
             guard takes else { return false }
             said.append(text)
@@ -248,6 +253,54 @@ final class GuideStageTests: XCTestCase {
         await be(.busy)
         XCTAssertEqual(stage.keys, [])
         XCTAssertEqual(stage.turn, .working)
+    }
+
+    // MARK: Stop
+
+    func testStopEndsTheTurnOnceAndSaysWhatCanBeDone() async {
+        XCTAssertFalse(stage.canStop, "nothing is going on")
+        stage.stop()
+        XCTAssertEqual(seams.stops, 0)
+        await be(.busy)
+        XCTAssertTrue(stage.canStop)
+        stage.receive(.keys([regulars]))
+        stage.stop()
+        stage.stop()
+        await be(.busy)
+        stage.stop()
+        XCTAssertEqual(seams.stops, 1, "a second Escape would clear the prompt")
+        XCTAssertEqual(StageFace(stage, agent: "Claude").line, "Stopping…")
+        await be(.idle)
+        XCTAssertEqual(stage.turn, .theirs)
+        XCTAssertEqual(stage.keys, GuideStage.afterStop, "not the keys for a question it never asked")
+        XCTAssertEqual(StageFace(stage, agent: "Claude").line, "Stopped")
+        clock += 1
+        press(0)
+        XCTAssertEqual(seams.said, ["Carry on from where you stopped."])
+        await be(.busy)
+        XCTAssertFalse(stage.isStopped)
+        XCTAssertTrue(stage.canStop)
+    }
+
+    func testAStopThatDidNotTakeCanBePressedAgain() async {
+        await be(.busy)
+        seams.takes = false
+        stage.stop()
+        XCTAssertFalse(stage.isStopped, "refused, so nothing says Stopping")
+        seams.takes = true
+        stage.stop()
+        clock += 6
+        await be(.busy)
+        XCTAssertTrue(stage.canStop)
+        XCTAssertEqual(StageFace(stage, agent: "Claude").line, "Claude is working")
+    }
+
+    func testThereIsNothingToStopAtADialogOrWhileItStarts() async {
+        await be(nil)
+        XCTAssertEqual(stage.turn, .working)
+        XCTAssertFalse(stage.canStop)
+        await be(.waiting)
+        XCTAssertFalse(stage.canStop)
     }
 
     // MARK: Whose turn
