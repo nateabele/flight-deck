@@ -18,7 +18,8 @@ struct StageDocument: View {
                 Spacer(minLength: 4)
                 StageOpenOutside(url: document.url, isOn: cursor == .openOutside) { act(.openOutside) }
             }
-            BookmarkDocument(location: .init(url: document.url, isSavedCopy: false, scope: document.scope))
+            // Full width: the reader's margins are for a whole window, and would leave a panel a few words a line.
+            BookmarkDocument(location: .init(url: document.url, isSavedCopy: false, scope: document.scope), margins: DocumentMargins(mode: .full))
                 .id(document)
                 .background(Color(nsColor: .textBackgroundColor))
                 .accessibilityLabel(document.url.lastPathComponent)

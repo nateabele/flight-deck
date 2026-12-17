@@ -135,10 +135,10 @@ final class NewSessionMenuController: NSObject {
     @objc private func create(_ sender: NSMenuItem) {
         guard let target = sender.representedObject as? Target else { return }
         // A main-menu key equivalent fires from whichever window is key, but the tab opens in
-        // the session window. From Settings it landed behind Settings, and under ⌘K behind the
-        // panel's scrim — a created tab nobody could see, which read as ⌘N doing nothing.
-        if let search = NSApp.keyWindow as? SearchPanel {
-            search.dismiss()
+        // the session window. From Settings it landed behind Settings, and under ⌘K (or the bookmarks
+        // list) behind the panel's scrim — a created tab nobody could see, which read as ⌘N doing nothing.
+        if let overlay = NSApp.keyWindow as? OverlayPanel {
+            overlay.dismiss()
         } else if !SessionWindow.isKey {
             SessionWindow.main?.makeKeyAndOrderFront(nil)
         }

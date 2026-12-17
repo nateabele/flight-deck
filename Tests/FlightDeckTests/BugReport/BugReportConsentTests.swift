@@ -215,7 +215,7 @@ final class BugReportConsentTests: XCTestCase {
         var frame: [String: Any] = ["op": op, "id": id.uuidString, "text": "send it", "approve": true, "anchor": "latest", "path": "/x", "projectPath": "/x",
                                     "report": ["kind": "bug", "area": "other", "title": "t", "description": "d"]]
         // What a field may be, tried in turn.
-        let values: [Any] = [id.uuidString, 1, true, [Any](), [String: Any](), "list", "latest", "approve", "option", "show", "2026-12-15T09:00:00.000Z"]
+        let values: [Any] = [id.uuidString, 1, true, [Any](), [String: Any](), "list", "latest", "approve", "option", "show", "keep", "2026-12-15T09:00:00.000Z"]
         var tried: [String: Int] = [:]
         func set(_ path: [String], _ value: Any, in object: [String: Any]) -> [String: Any] {
             var object = object
