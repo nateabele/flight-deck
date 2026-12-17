@@ -5623,8 +5623,13 @@ A to E are the five projects that had Flight Control on. Left:
 
 ## Bookmarks: what is left (2026-12-16)
 - **The first scan reads two weeks of transcripts**: 13 s in a Debug build on 13,079 replies, at utility priority, once.
-  Settings → Bookmarks takes the same scan each time the pane opens. Not measured in Release.
+  Settings → Bookmarks takes the same scan each time the pane opens. In the installed Release the list was complete
+  within 28 s of launch.
 - **A tab another agent drives with `flightdeck send` looks like the person's**: the text is typed as theirs, so its
   documents are bookmarked.
 - **Mermaid fences show as code** in the Mac's bookmark reader; the phone and the plan editor draw them.
 - **A page's `../` assets are not in its saved copy**, only files beside or below it.
+- **⇧⌘B with the sidebar hidden is untested.** The list hangs off the sidebar's row, so it may have nothing to open from.
+- **Not yet used by hand.** The Mac swap (21:41) built the real list of 48, and the phone has the build (21:43, locked, so
+  not relaunched). The evidence for the screens is offscreen and simulator renders; swipes and Quick Look are unseen.
+- **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
