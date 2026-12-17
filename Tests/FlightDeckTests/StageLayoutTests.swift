@@ -25,6 +25,22 @@ final class StageLayoutTests: XCTestCase {
         }
     }
 
+    func testThePanelTakesTheWidthItIsDraggedTo() {
+        func panel(_ wanted: CGFloat?, in width: CGFloat = 1400) -> CGFloat {
+            StageSplit.frames(in: CGSize(width: width, height: 700), cell: cell, scale: 1, isOpen: false, wanted: wanted).stage.width
+        }
+        XCTAssertEqual(panel(nil), 520, "as before until somebody drags it")
+        XCTAssertEqual(panel(700), 700, accuracy: cell)
+        XCTAssertEqual(panel(100), 340, "never too narrow for its keys")
+        XCTAssertEqual(panel(5000), 1400 - 50 * cell - StageArrangement.padding, "never over the last 50 columns of the terminal")
+        for wanted in stride(from: CGFloat(340), through: 900, by: 3) {
+            let terminal = 1400 - panel(wanted) - StageArrangement.padding
+            if panel(wanted) > 340 { XCTAssertEqual(terminal.truncatingRemainder(dividingBy: cell), 0, "whole columns, so a drag reflows once a column") }
+        }
+        let narrow = StageSplit.frames(in: CGSize(width: 760, height: 700), cell: cell, scale: 1, isOpen: false, wanted: 600)
+        XCTAssertEqual(narrow.stage.minX, 0, "a narrow window still folds it")
+    }
+
     func testTheTerminalKeepsEightyColumnsAtEveryWidth() {
         for cell in [6.5, 8, 11, 16] as [CGFloat] {
             for scale in [0.9, 1, 1.6] as [CGFloat] {

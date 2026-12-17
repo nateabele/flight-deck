@@ -17,7 +17,7 @@ public struct GuideKey: Codable, Equatable, Sendable {
 public enum StageChange: Codable, Equatable, Sendable {
     /// The keys for this reply. Empty takes back the ones sent before.
     case keys([GuideKey])
-    /// The product, running on this Mac.
+    /// The product, running on this Mac, or a document of it as a file URL.
     case show(URL)
     /// What is being built now. Nil when nothing is.
     case building(String?)
@@ -32,6 +32,8 @@ public struct StageRefusal: Error, Equatable, Sendable {
 /// What may go on the stage. Checked by `fd-guide`, so a refusal needs no app, and again by the app,
 /// which takes nothing on trust from a socket.
 public enum StageRules {
+    /// The files an agent may put on the stage.
+    public static let documents: Set = ["html", "htm", "md", "markdown"]
     public static let maxKeys = 4, maxLabel = 24, maxSays = 300, maxNote = 40, maxBuilding = 100
 
     /// `change` with its text trimmed, or a `StageRefusal`.
@@ -41,8 +43,13 @@ public enum StageRules {
             guard keys.count <= maxKeys else { throw StageRefusal("Send at most \(maxKeys) keys.") }
             return .keys(try keys.map(check))
         case .show(let url):
+            if url.isFileURL {
+                guard documents.contains(url.pathExtension.lowercased()) else { throw StageRefusal("Of files, only HTML and Markdown can be shown.") }
+                guard FileManager.default.isReadableFile(atPath: url.path) else { throw StageRefusal("There is no file at \(url.path).") }
+                return .show(url.standardizedFileURL)
+            }
             guard isLocal(url) else {
-                throw StageRefusal("Only a page this Mac serves can be shown: http on localhost, 127.0.0.1 or [::1].")
+                throw StageRefusal("Only a page this Mac serves can be shown, http on localhost, 127.0.0.1 or [::1], or an HTML or Markdown file of the product.")
             }
             return change
         case .building(let text):

@@ -196,9 +196,21 @@ enum StageArrangement: Equatable {
     /// Before the terminal has been measured: its default font's cell.
     static let usualCell = 8.0
 
-    static func fit(width: CGFloat, cell: CGFloat?, scale: CGFloat) -> StageArrangement {
+    /// What the terminal keeps when the person makes the panel wider themselves. Claude's screens hold
+    /// together at 50 columns, and 80 would leave a window of the usual size nothing to drag.
+    static let fewestColumns = 50.0
+
+    /// `wanted` is the width the person dragged it to.
+    static func fit(width: CGFloat, cell: CGFloat?, scale: CGFloat, wanted: CGFloat? = nil) -> StageArrangement {
         let room = width - (cell ?? usualCell) * columns - padding
         guard room >= narrowest * scale else { return .folded(console: foldedHeight(scale)) }
+        if let wanted {
+            let cell = cell ?? usualCell, most = width - cell * fewestColumns - padding
+            let panel = min(max(wanted, narrowest * scale), most)
+            // To whole columns of the terminal, so that a drag reflows its grid once a column and not at every point.
+            let columns = ((width - panel - padding) / cell).rounded()
+            return .beside(panel: min(max(width - padding - columns * cell, narrowest * scale), most).rounded(.down))
+        }
         return .beside(panel: min(max(width * 0.4, narrowest * scale), room, widest * scale).rounded(.down))
     }
 
@@ -317,7 +329,7 @@ enum StageWords {
 
 /// One thing on the stage the keyboard can be on.
 enum StageItem: Hashable {
-    case toPlan, reload, page, stop, addFiles, showFiles, cancelFiles, dismissFiles, undoFile, more, approve, keepOld, key(Int), read, hide
+    case toPlan, reload, page, openOutside, closeDocument, stop, addFiles, showFiles, cancelFiles, dismissFiles, undoFile, more, approve, keepOld, key(Int), read, hide
 }
 
 /// Where the keyboard is. The stage keeps its own order, as the brief card does: AppKit's leaves out

@@ -38,7 +38,7 @@ struct StageHost<Terminal: View>: View {
         let here = stage ?? hidden
         let scale = StageScale.of(fontSize: here == nil ? nil : fontSize(), default: usualFontSize)
         StageSplit(cell: here == nil ? nil : surface.flatMap(Self.cell(of:)), scale: scale, isOpen: openTab != nil && openTab == tab,
-                   isHidden: hidden != nil) {
+                   isHidden: hidden != nil, wanted: stages.width) {
             terminal
             if let hidden { StageHandle(stage: hidden, agent: agent) { stages.isShown = true }.id(hidden.tab).layoutValue(key: StageRole.self, value: .handle) }
             if let panel = stage ?? (leaving == hidden?.tab ? hidden : nil) {
@@ -75,6 +75,9 @@ struct StageHost<Terminal: View>: View {
             StagePanel(stage: stage, agent: agent, form: form, scale: scale,
                        browser: browsers.browser(for: stage.tab), openPlan: { openTab = $0 ? stage.tab : nil },
                        hide: { stages.isShown = false }, leave: { if let surface { Ghostty.moveFocus(to: surface) } })
+                .overlay(alignment: .leading) {
+                    if form == .beside { StageEdgeHandle(width: room.size.width) { stages.width = $0 } }
+                }
                 .offset(x: form == .beside ? away * room.size.width : 0, y: form == .beside ? 0 : away * room.size.height)
         }
         .id(stage.tab)
@@ -113,6 +116,8 @@ struct StageSplit: Layout {
     var isOpen: Bool
     /// Only the handle is there, which brings the stage back.
     var isHidden = false
+    /// The width the person dragged the stage to.
+    var wanted: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count > 1 else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
@@ -126,23 +131,23 @@ struct StageSplit: Layout {
             subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: proposal)
             return
         }
-        let frames = Self.frames(in: bounds.size, cell: cell, scale: scale, isOpen: isOpen, isHidden: isHidden)
+        let frames = Self.frames(in: bounds.size, cell: cell, scale: scale, isOpen: isOpen, isHidden: isHidden, wanted: wanted)
         for (at, view) in subviews.enumerated() {
             let frame = at == 0 ? frames.terminal : view[StageRole.self] == .handle ? frames.handle : frames.stage
             view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
         }
     }
 
-    static func frames(in size: CGSize, cell: CGFloat?, scale: CGFloat, isOpen: Bool, isHidden: Bool = false)
+    static func frames(in size: CGSize, cell: CGFloat?, scale: CGFloat, isOpen: Bool, isHidden: Bool = false, wanted: CGFloat? = nil)
         -> (terminal: CGRect, stage: CGRect, handle: CGRect) {
         let whole = CGRect(origin: .zero, size: size)
         if isHidden {
             // The stage has its old place, to slide out of, and its handle is at the edge it goes to.
-            let stage = frames(in: size, cell: cell, scale: scale, isOpen: false).stage
+            let stage = frames(in: size, cell: cell, scale: scale, isOpen: false, wanted: wanted).stage
             let (handle, terminal) = whole.divided(atDistance: StageHandle.width, from: form(of: stage) == .beside ? .maxXEdge : .maxYEdge)
             return (terminal, stage, handle)
         }
-        switch StageArrangement.fit(width: size.width, cell: cell, scale: scale) {
+        switch StageArrangement.fit(width: size.width, cell: cell, scale: scale, wanted: wanted) {
         case .beside(let panel):
             let (stage, terminal) = whole.divided(atDistance: panel, from: .maxXEdge)
             return (terminal, stage, .zero)

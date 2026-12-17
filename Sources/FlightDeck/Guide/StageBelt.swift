@@ -69,6 +69,8 @@ struct StageBelt: View {
     let width: CGFloat
     let cursor: StageItem?
     let act: (StageItem) -> Void
+    /// Shows a file in the panel.
+    var open: (URL) -> Void = { _ in }
 
     @Environment(\.stageScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -169,7 +171,7 @@ struct StageBelt: View {
     private func thumbs(_ count: Int) -> some View {
         HStack(spacing: 7) {
             ForEach(cargo.files.prefix(count), id: \.self) { file in
-                StageThumb(file: file) { cargo.remove(file) }
+                StageThumb(file: file, open: { open(file) }) { cargo.remove(file) }
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
@@ -205,6 +207,7 @@ struct StageBelt: View {
 /// One file on the belt: its picture, its name while pointed at, and the way to take it off.
 struct StageThumb: View {
     let file: URL
+    let open: () -> Void
     let remove: () -> Void
 
     @Environment(\.stageScale) private var scale
@@ -213,7 +216,10 @@ struct StageThumb: View {
 
     var body: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 2, topTrailingRadius: 8, style: .continuous)
-        Button { NSWorkspace.shared.activateFileViewerSelecting([file]) } label: {
+        Button {
+            // A folder has nothing to show here.
+            if file.hasDirectoryPath { NSWorkspace.shared.activateFileViewerSelecting([file]) } else { open() }
+        } label: {
             Group {
                 if let picture { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) }
                 else { Image(nsImage: NSWorkspace.shared.icon(forFile: file.path)).resizable().aspectRatio(contentMode: .fit).padding(4) }
@@ -235,6 +241,7 @@ struct StageThumb: View {
         .onHover { isHovered = $0 }
         .help(file.lastPathComponent)
         .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("guide-stage-file")
         .accessibilityLabel(file.lastPathComponent)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Move to the Trash", remove)

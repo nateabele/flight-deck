@@ -119,6 +119,16 @@ final class GuideStageWiringTests: XCTestCase {
         XCTAssertNil(store.guideStages.hidden(for: UUID()), "a tab without a stage has no handle")
     }
 
+    func testTheWidthOfThePanelIsRemembered() throws {
+        let suite = "GuideStageWiringTests-\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(GuideStages(defaults: defaults).width)
+        GuideStages(defaults: defaults).width = 612
+        XCTAssertEqual(GuideStages(defaults: defaults).width, 612)
+        GuideStages(defaults: defaults).width = nil
+        XCTAssertNil(GuideStages(defaults: defaults).width, "a double-click goes back to the usual")
+    }
+
     private final class Grid: NSView {
         var widths: [CGFloat] = []
         override func setFrameSize(_ size: NSSize) {

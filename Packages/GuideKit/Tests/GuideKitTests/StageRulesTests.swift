@@ -16,6 +16,21 @@ final class StageRulesTests: XCTestCase {
 
     // MARK: Keys
 
+    func testAnHTMLOrMarkdownFileCanBeShown() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("show-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["notes.md", "Page.HTML", "run.sh"] { try Data("x".utf8).write(to: folder.appendingPathComponent(name)) }
+        for name in ["notes.md", "Page.HTML"] {
+            guard case .stage(.show(let url)) = try FDGuideArguments.parse(["show", folder.path + "/" + name]).command else { return XCTFail(name) }
+            XCTAssertTrue(url.isFileURL)
+            XCTAssertEqual(url.lastPathComponent, name)
+        }
+        XCTAssertFalse(refusal(.show(folder.appendingPathComponent("run.sh"))).isEmpty)
+        XCTAssertTrue(refusal(.show(folder.appendingPathComponent("gone.md"))).contains("no file"))
+        XCTAssertFalse(refusal(.show(URL(string: "https://example.com/readme.md")!)).isEmpty, "somebody else's page is not a file")
+    }
+
     func testThePageAReplyNamesIsFound() {
         XCTAssertEqual(StageRules.localPage(in: "It is running at http://localhost:3000, but I have not clicked through it.")?.absoluteString, "http://localhost:3000")
         XCTAssertEqual(StageRules.localPage(in: "**Open** [it](http://127.0.0.1:8080/shop). Docs: http://example.com:3000")?.absoluteString, "http://127.0.0.1:8080/shop")

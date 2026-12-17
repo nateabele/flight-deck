@@ -282,6 +282,33 @@ final class GuideStageTests: XCTestCase {
         XCTAssertEqual(seams.said.count, 1, "once")
     }
 
+    // MARK: Documents
+
+    func testAFileOfTheProductOpensOverWhatIsThereUntilClosed() async throws {
+        await be(.idle)
+        let notes = project.root.appendingPathComponent("notes.md")
+        try Data("# Notes".utf8).write(to: notes)
+        XCTAssertTrue(stage.open(notes))
+        XCTAssertEqual(stage.document?.url.lastPathComponent, "notes.md")
+        let first = stage.document
+        XCTAssertTrue(stage.open(notes))
+        XCTAssertNotEqual(stage.document, first, "shown again is read again")
+        stage.receive(.show(URL(string: "http://localhost:3000")!))
+        XCTAssertNil(stage.document, "a product to look at comes forward")
+        stage.open(notes)
+        stage.closeDocument()
+        XCTAssertNil(stage.document)
+    }
+
+    func testAFileFromElsewhereDoesNotOpen() async throws {
+        await be(.idle)
+        XCTAssertFalse(stage.open(URL(fileURLWithPath: "/etc/hosts")))
+        let link = project.root.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+        XCTAssertFalse(stage.open(link), "wherever the link leads")
+        XCTAssertNil(stage.document)
+    }
+
     // MARK: A product nobody showed
 
     func testAProductTheAgentOnlyNamedIsShown() async throws {

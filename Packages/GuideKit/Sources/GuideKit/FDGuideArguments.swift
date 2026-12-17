@@ -38,7 +38,7 @@ public enum FDGuideArguments {
                                              --ready then waits for the person's approval, as brief request-confirm does)
           keys                              (stdin: one key a line; what the person could say next)
           keys '[{"label":L,"says":S,"note":N}]' | keys --clear
-          show http://localhost:PORT
+          show http://localhost:PORT | show FILE.html | show FILE.md
           building "TEXT" | building --clear
           gate judge [--raised-need]        (final text on stdin)
           hook ask-gate|stop-gate --agent claude|codex|grok|gemini|opencode   (payload on stdin)
@@ -83,7 +83,9 @@ public enum FDGuideArguments {
             }
             return try StageRules.check(.keys(keys))
         case "show":
-            guard let url = URL(string: value) else { throw StageRefusal("That is no web address.") }
+            // "notes/menu.md" is a file, and so is whatever has the ending of one and no scheme.
+            let isFile = !value.contains("://") && StageRules.documents.contains((value as NSString).pathExtension.lowercased())
+            guard let url = isFile ? URL(fileURLWithPath: value) : URL(string: value) else { throw StageRefusal("That is no web address.") }
             return try StageRules.check(.show(url))
         default: return try StageRules.check(.building(value))
         }

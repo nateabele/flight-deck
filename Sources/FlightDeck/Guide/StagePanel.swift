@@ -74,7 +74,8 @@ struct StagePanel: View {
         }
         .onChange(of: items) { if let cursor, !items.contains(cursor) { self.cursor = StageCursor.entry(in: items) } }
         .onChange(of: stage.product) { asked = nil }
-        .onChange(of: stage.approval) { asked = nil }
+        // Something to approve, or a question in the terminal, is not left under a file.
+        .onChange(of: stage.approval) { asked = nil; stage.closeDocument() }
         // A question in the terminal must be seen, so nothing stays over it.
         .onChange(of: stage.turn) { if stage.turn == .dialog, isOverTerminal { openPlan(false) } }
         .onChange(of: face.line) { AccessibilityNotification.Announcement(face.line).post() }
@@ -86,15 +87,20 @@ struct StagePanel: View {
     private var unfolded: some View {
         GeometryReader { room in
             VStack(spacing: 0) {
-                if surface == .product, let product = stage.product {
-                    StageProduct(browser: browser, url: product, showing: stage.showings, name: stage.name, agent: agent, cursor: cursor, act: act)
-                } else {
-                    StageAirfield(stage: stage, rows: rows, hasProduct: stage.product != nil,
-                                  sky: StageAirfield.sky(stage),
-                                  width: room.size.width, isOverflowing: $isOverflowing, scroll: scroll, cursor: cursor, act: act)
+                Group {
+                    if let document = stage.document {
+                        StageDocument(document: document, cursor: cursor, act: act)
+                    } else if surface == .product, let product = stage.product {
+                        StageProduct(browser: browser, url: product, showing: stage.showings, name: stage.name, agent: agent, cursor: cursor, act: act)
+                    } else {
+                        StageAirfield(stage: stage, rows: rows, hasProduct: stage.product != nil,
+                                      sky: StageAirfield.sky(stage),
+                                      width: room.size.width, isOverflowing: $isOverflowing, scroll: scroll, cursor: cursor, act: act)
+                    }
                 }
+                .environment(\.stageIsNarrow, room.size.width < 420 * scale)
                 if cargo.canTake {
-                    StageBelt(cargo: cargo, face: belt, isShort: room.size.height < 640 * scale, width: room.size.width, cursor: cursor, act: act)
+                    StageBelt(cargo: cargo, face: belt, isShort: room.size.height < 640 * scale, width: room.size.width, cursor: cursor, act: act, open: { stage.open($0) })
                 }
                 StageConsole(stage: stage, face: face, isShort: room.size.height < 640 * scale, isOverTerminal: isOverTerminal,
                              width: room.size.width, cursor: cursor, act: act)
@@ -126,6 +132,8 @@ struct StagePanel: View {
         switch item {
         case .toPlan: asked = surface == .plan ? .product : .plan
         case .reload: browser.reload()
+        case .openOutside: if let url = stage.document?.url ?? stage.product { DefaultBrowser.open(url) }
+        case .closeDocument: stage.closeDocument()
         case .page: browser.takeKeyboard()
         case .more: scroll.showNextPage()
         case .stop: stage.stop(); leave()
@@ -165,8 +173,10 @@ struct StagePanel: View {
         var items: [StageItem] = []
         if isFoldedShut {
             items.append(.read)
+        } else if stage.document != nil {
+            items += [.closeDocument, .openOutside]
         } else if surface == .product {
-            items += [.toPlan, .reload, .page]
+            items += [.toPlan, .reload, .openOutside, .page]
         } else {
             if stage.product != nil { items.append(.toPlan) }
             if isOverflowing { items.append(.more) }
@@ -244,8 +254,13 @@ private struct StageKeyboard: NSViewRepresentable {
 // MARK: - Words
 
 private struct StageScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+private struct StageNarrowKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
+    var stageIsNarrow: Bool {
+        get { self[StageNarrowKey.self] }
+        set { self[StageNarrowKey.self] = newValue }
+    }
     var stageScale: CGFloat {
         get { self[StageScaleKey.self] }
         set { self[StageScaleKey.self] = newValue }

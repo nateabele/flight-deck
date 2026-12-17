@@ -308,7 +308,7 @@ struct StageStrip: View {
                 .accessibilityIdentifier("guide-stage-strip")
             GeometryReader { room in
                 if let belt, belt.takesTheKeysPlace {
-                    StageBelt(cargo: stage.cargo, face: belt, isShort: true, width: room.size.width, cursor: cursor, act: act)
+                    StageBelt(cargo: stage.cargo, face: belt, isShort: true, width: room.size.width, cursor: cursor, act: act, open: { stage.open($0) })
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 } else if face.lamp == .asking, face.keys.isEmpty {
                     askedAbove.frame(maxWidth: .infinity, maxHeight: .infinity)

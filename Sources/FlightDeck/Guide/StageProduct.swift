@@ -234,7 +234,9 @@ struct StageProduct: View {
                 // In the label: VoiceOver is given no value of an element whose children are ignored.
                 .accessibilityLabel("\(name ?? "Your product"). On this Mac. Only you can see it. \(StageWebRules.name(of: url))")
                 Spacer(minLength: 4)
-                StageBarButton("Reload", symbol: "arrow.clockwise", isOn: cursor == .reload) { act(.reload) }
+                StageBarButton("", symbol: "arrow.clockwise", isOn: cursor == .reload) { act(.reload) }
+                    .help("Reload").accessibilityLabel("Reload")
+                StageOpenOutside(url: url, isOn: cursor == .openOutside) { act(.openOutside) }
             }
             if let leaving = browser.leaving { notice(leaving) }
             ZStack {
@@ -339,7 +341,7 @@ struct StageBarButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).stageFont(11, .bold)
-                Text(title).stageFont(12.5, .bold)
+                if !title.isEmpty { Text(title).stageFont(12.5, .bold) }
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 10)

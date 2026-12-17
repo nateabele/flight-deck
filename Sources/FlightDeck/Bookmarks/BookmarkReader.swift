@@ -103,7 +103,7 @@ struct BookmarkReader: View {
 }
 
 /// The document itself: pages and Markdown in a web view, everything else in Quick Look.
-private struct BookmarkDocument: View {
+struct BookmarkDocument: View {
     let location: BookmarkService.Location
 
     var body: some View {

@@ -57,6 +57,16 @@ final class GuideStage: ObservableObject {
     /// Keys have just appeared and take no press yet. Only for how they look: `press` checks by itself.
     @Published private(set) var isSettling = false
     @Published private(set) var product: URL?
+    struct Document: Hashable {
+        let url: URL
+        /// What a page may load files from.
+        let scope: URL
+        /// Once more for the same file is a changed file.
+        let showing: Int
+    }
+    /// A file over the plan or the product.
+    @Published private(set) var document: Document?
+
     /// How often the agent has said to show it. The same address once more is a changed page.
     @Published private(set) var showings = 0
     /// What is being built now. A turn that ends, or a product to look at, ends it.
@@ -193,13 +203,26 @@ final class GuideStage: ObservableObject {
             sent = keys
             // The command and the status come by different ways, so the turn may be over already.
             if seen == .idle, sentAt == nil { offerKeys() }
+        case .show(let url) where url.isFileURL: open(url)
         case .show(let url):
+            document = nil
             product = url
             showings += 1
             building = nil
         case .building(let text): building = text
         }
     }
+
+    /// Opens a file of the product here. False for one outside its folder, wherever a link in it leads.
+    @discardableResult
+    func open(_ file: URL) -> Bool {
+        let file = file.resolvingSymlinksInPath().standardizedFileURL
+        guard let root = cargo.root?.resolvingSymlinksInPath().standardizedFileURL, file.path.hasPrefix(root.path + "/") else { return false }
+        document = Document(url: file, scope: root, showing: (document?.showing ?? 0) + 1)
+        return true
+    }
+
+    func closeDocument() { if document != nil { document = nil } }
 
     private func put(_ new: [GuideKey]) {
         readingReply?.cancel()
@@ -568,6 +591,12 @@ final class GuideStages: ObservableObject {
         }
     }
 
+    /// How wide the person has made it, for every tab. Nil until they do. Remembered.
+    @Published var width: CGFloat? {
+        didSet { if width != oldValue { defaults?.set(width.map(Double.init), forKey: Self.widthKey) } }
+    }
+    private static let widthKey = "GuideStageWidth"
+
     /// Set once by `FleetService.init`, which owns the services a stage reads. No tab has one before that.
     var seams: GuideStageSeams?
     /// Called when a stage has come into the person's sight or gone out of it. A brief that waits on one
@@ -579,6 +608,7 @@ final class GuideStages: ObservableObject {
     init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
         isShown = defaults?.bool(forKey: Self.hiddenKey) != true
+        width = (defaults?.object(forKey: Self.widthKey) as? Double).map { CGFloat($0) }
     }
 
     /// The stage to draw beside `tab`'s terminal, or nil.
@@ -610,6 +640,7 @@ final class GuideStages: ObservableObject {
     /// False when `tab` has no stage open.
     func apply(_ change: StageChange, to tab: UUID) -> Bool {
         guard let stage = visible(for: tab) else { return false }
+        if case .show(let url) = change, url.isFileURL { return stage.open(url) }
         stage.receive(change)
         return true
     }

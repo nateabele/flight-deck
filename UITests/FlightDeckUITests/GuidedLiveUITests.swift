@@ -45,6 +45,7 @@ final class GuidedLiveUITests: XCTestCase {
             try firstAnswer()
             if given["GUIDED_LIVE_SCRIPTED"] == "1" {
                 try dropFile()
+                try openTheFileAndResize()
                 try stop()
             }
             try keyAndOffScript()
@@ -189,6 +190,29 @@ final class GuidedLiveUITests: XCTestCase {
         try nextTurnAlreadyOn(before, what: "the file")
         XCTAssertEqual(belt.label, "1 file added. Claude knows.")
         shoot("file-on-the-belt")
+    }
+
+    private func openTheFileAndResize() throws {
+        let belt = app.descendants(matching: .any)["guide-stage-belt"].firstMatch, edge = app.descendants(matching: .any)["guide-stage-edge"].firstMatch
+        app.descendants(matching: .any)["guide-stage-file"].firstMatch.click()
+        let outside = app.buttons["guide-stage-open-outside"]
+        XCTAssertTrue(outside.waitForExistence(timeout: 5), "a file on the belt did not open in the panel")
+        note("the button says \(outside.label)")
+        XCTAssertTrue(outside.label.hasPrefix("Open in "), outside.label)
+        guard edge.exists else { throw Stopped(description: "no edge to drag") }
+        let before = belt.frame.width, grip = edge.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: 400, thenHoldForDuration: 0.2)
+        wait(0.6)
+        let wide = belt.frame.width
+        note("panel \(before) -> \(wide)")
+        XCTAssertEqual(wide, before + 120, accuracy: 14)
+        shoot("wider-with-a-file")
+        edge.doubleTap()
+        wait(0.6)
+        XCTAssertEqual(belt.frame.width, before, accuracy: 1, "a double-click is the usual width")
+        app.buttons["Back"].firstMatch.click()
+        XCTAssertTrue(until(5) { $0.sections.count == 5 }, "Back did not go to the plan")
+        terminal.click()
     }
 
     /// Flight Deck sends this one by itself, so its start may have been missed.

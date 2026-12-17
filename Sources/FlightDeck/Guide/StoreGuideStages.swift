@@ -66,7 +66,7 @@ extension SessionStore {
             return .err(cid: cid, code: "stage_refused", message: (error as? StageRefusal)?.message)
         }
         guard case .session(let tab) = caller, guideStages.apply(change, to: tab) else {
-            return .err(cid: cid, code: "no_stage", message: "No stage is open beside this tab.")
+            return .err(cid: cid, code: "no_stage", message: "No stage is open beside this tab, or the file is not one of its product.")
         }
         return .ack(cid: cid)
     }
