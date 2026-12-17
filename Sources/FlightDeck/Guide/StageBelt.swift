@@ -1,5 +1,4 @@
 import AppKit
-import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -209,7 +208,6 @@ struct StageThumb: View {
     let remove: () -> Void
 
     @Environment(\.stageScale) private var scale
-    @Environment(\.displayScale) private var displayScale
     @State private var picture: NSImage?
     @State private var isHovered = false
 
@@ -241,10 +239,9 @@ struct StageThumb: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Move to the Trash", remove)
         .task(id: file) {
-            // Pictures by ImageIO: Quick Look answers late, or with the icon of their kind.
-            if let small = await Task.detached(operation: { Self.reduced(file) }).value { return picture = NSImage(cgImage: small, size: .zero) }
-            let request = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: 88, height: 84), scale: displayScale, representationTypes: .thumbnail)
-            picture = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+            // Pictures and PDFs by themselves, everything else by its icon: at this size the first page of a
+            // text file is a white square.
+            picture = await Task.detached { Self.reduced(file) }.value.map { NSImage(cgImage: $0, size: .zero) }
         }
     }
 }
