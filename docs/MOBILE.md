@@ -870,10 +870,12 @@ page.
     the session at once, not after the run. Open a plan and say "read it": the plan is read about
     40 words at a time, with the offer of the rest, and "read more" continues it. With a question
     open, "read it" reads the question and its options, and "read more" reads it again. Then
-    speak a prompt, turn the Mac's network off before the Mac types it, and wait for the Mac to
-    drop it: voice says "<session> never got your message: ..." (at the next turn on if voice
-    was off). Wrong: a prompt held until the run ends, "Nothing to read." with a plan up, or a
-    lost prompt that is never mentioned.
+    leave an unsent draft of several lines in that session's input box on the Mac (or a dialog
+    open there), so the Mac cannot type; speak a prompt and leave the Mac alone for 15 minutes:
+    voice says "<session> never got your message: ..." (at the next turn on if voice was off).
+    With no draft and no dialog the Mac types at once and there is nothing to lose.
+    Wrong: a prompt held until the run ends, "Nothing to read." with a plan up, or a lost prompt
+    that is never mentioned.
 
 ## A second checklist: the iOS plumbing
 

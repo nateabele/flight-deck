@@ -2369,19 +2369,29 @@ a card with one button per option, and `FleetCommand.answerPrompt` sends the cho
 
 **A prompt spoken to a busy agent is typed at once, and a lost one is announced.** Voice prompts
 take the same queue as typed ones; `SessionStore.flushPromptQueue` no longer holds a voice prompt
-until the tab is idle (it lost them at `phonePromptWindow` behind a long turn). claude queues the
-text, and the running turn's `Stop` may delete the voice marker, so a reply can go unconditioned or
-be read at the wrong moment until the control tower ships
+until the tab is idle (it lost them at `phonePromptWindow` behind a long turn). The voice marker is
+written only when the main agent was idle as typing started (`agentActivity`, so background
+subagents do not count). claude often attaches a mid-turn prompt to the running turn without firing
+`UserPromptSubmit`, so a marker written then would wait for, and condition, the next prompt typed at
+the desk. As a backstop the hook deletes and ignores a `UserPromptSubmit` marker older than 60 s
+(`VoiceTurnMarkers.promptLife`); a `PostToolUse` marker has no age limit, since a tool call can run
+for minutes. So the reply to a mid-turn prompt is not conditioned, and may be read at the wrong
+moment, until the control tower ships
 (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md). The phone keeps what it said
-for each spoken prompt (`VoiceSession.spokenPrompts`) until the Mac types it, refuses it, or
-sends `promptExpired`, and says "<session> never got your message" for an expiry. A send that
+for each spoken prompt (`VoiceSession.spokenPrompts`, in memory only) until the Mac types it, refuses
+it, or sends `promptExpired`, and says "<session> never got your message" for an expiry. A send that
 failed with a disconnect or timeout keeps its record, because the Mac may still drop the prompt
-later; one the Mac refused (`err`) does not. A record older than 30 minutes is dropped.
+later; one the Mac refused (`err`) does not. A session leaving the fleet keeps its records too: a
+close and reopen restarts it under the same id with its queue intact. Records older than 30 minutes
+are dropped. A never-delivered line counts as said once it starts playing (`VoiceSession.unheard`);
+one that was cut or dropped before that is said at the next turn on.
 **"Read it"** (`VoiceCommander.read`) reads, in this order, the plan under review (`SpokenText.planChunks`: headings,
 list items, tables and fenced code turned into sentences, about 40 words a chunk), else the open
 question or permission request, else the last reply. "Read more" continues the chunks of what is
-still open. A fetch that lands after the plan closed or was replaced reads whatever is open now,
-at most twice in a row.
+still open. A fetch that lands after the plan closed or was replaced, or after the session stopped
+waiting, reads whatever is open now, at most twice in a row. "Read it" always says something: "Not
+connected." with the link already down, "No session in focus." when the session left during the
+fetch. A link that drops during the fetch adds nothing, because "Lost the Mac." is said for it.
 
 **A message that disappears is reported, and the report can start an agent.** The outbox knows
 when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into
