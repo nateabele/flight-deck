@@ -32,6 +32,11 @@ public struct VoiceTurnMarker: Codable, Equatable, Sendable {
 /// spelled. Matching on the tab parses the string as a UUID, so a lowercase spelling finds
 /// the same file.
 public enum VoiceTurnMarkers {
+    /// How long a `UserPromptSubmit` marker is good for. Its hook fires within seconds of the
+    /// typing, or never: claude can take the text into a running turn without one. Past this the
+    /// prompt being submitted is somebody else's, typed at the desk.
+    public static let promptLife: TimeInterval = 60
+
     /// `<eventDir>/voice-turns/<TAB-UUID-uppercase>.json`
     public static func url(tab: UUID, eventDirectory: URL) -> URL {
         eventDirectory
@@ -60,7 +65,8 @@ public enum VoiceTurnMarkers {
     ///
     /// - A marker that matches the event (and `toolUseID` for `PostToolUse`) is deleted and
     ///   the result is true. A `UserPromptSubmit` marker is consumed by the first prompt, so a
-    ///   second prompt gets nothing.
+    ///   second prompt gets nothing. One older than `promptLife` is deleted and the result is
+    ///   false. A `PostToolUse` marker has no age limit: a tool call can run for minutes.
     /// - `Stop` deletes any marker and returns false. A marker still present at the end of a
     ///   turn was not used by that turn, so it must not condition a later one.
     /// - `UserPromptSubmit` against a `PostToolUse` marker deletes it and returns false. That
@@ -69,7 +75,9 @@ public enum VoiceTurnMarkers {
     ///
     /// Never throws. A marker that cannot be decoded is left alone, because its event is
     /// unknown, and the `Stop` rule still deletes it.
-    public static func consume(hookEvent: String, toolUseID: String?, tab: String, eventDirectory: URL) -> Bool {
+    public static func consume(
+        hookEvent: String, toolUseID: String?, tab: String, eventDirectory: URL, now: Date = Date()
+    ) -> Bool {
         guard let tabID = UUID(uuidString: tab) else { return false }
         let file = url(tab: tabID, eventDirectory: eventDirectory)
 
@@ -87,6 +95,7 @@ public enum VoiceTurnMarkers {
         case "UserPromptSubmit":
             try? FileManager.default.removeItem(at: file)
             return marker.event == .userPromptSubmit
+                && now.timeIntervalSince(marker.writtenAt) <= promptLife
         case "PostToolUse":
             guard marker.event == .postToolUse, let toolUseID, marker.toolUseID == toolUseID else {
                 return false

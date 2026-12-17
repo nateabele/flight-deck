@@ -28,6 +28,17 @@ final class VoiceTurnHookTests: XCTestCase {
         XCTAssertEqual(second, "", "the marker is one-shot")
     }
 
+    /// A marker whose own prompt fired no hook must not condition a prompt typed at the desk.
+    func testPrintsNothingForAStaleUserPromptMarker() throws {
+        let plugin = try stagedPlugin()
+        let dir = try eventDirectory()
+        let tab = UUID()
+        plant(.init(event: .userPromptSubmit, token: UUID(), writtenAt: Date().addingTimeInterval(-120)), tab: tab, in: dir)
+        XCTAssertEqual(try run(plugin: plugin, payload: #"{"hook_event_name":"UserPromptSubmit"}"#,
+                               eventDir: dir, session: tab.uuidString), "")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: VoiceTurnMarkers.url(tab: tab, eventDirectory: dir).path))
+    }
+
     func testPrintsAdditionalContextJSONForMatchingPostToolUse() throws {
         let plugin = try stagedPlugin()
         let dir = try eventDirectory()

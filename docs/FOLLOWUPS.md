@@ -255,6 +255,45 @@ Not caused by guided mode or bug reports.
   for it where it was.
 - **The codex reattach UI tests need codex on the UI-test Mac**, which does not have it.
 
+## Voice fixes before the tower (2026-12-16)
+
+On `fix/voice-before-tower`: a spoken prompt is typed into a busy agent at once, voice says when a
+spoken prompt was never delivered, and "read it" reads the open plan, else an open question or
+permission request, else the last reply. Left:
+
+- **A reply to a mid-turn prompt is not conditioned, and may be read at the wrong moment.** claude
+  often attaches a prompt typed mid-turn to the running turn with no `UserPromptSubmit`, so the Mac
+  writes no voice marker for one. The control tower
+  (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md) is the fix; until then this
+  stays.
+- **A drop is missed if the phone was away long enough to need a full resync.** The phone learns of
+  `promptExpired` from the event feed; after a resync that missed it, "never got your message" is
+  not said.
+- **A prompt typed, put back by a restart, and then expired is lost silently.** The phone drops its
+  record at the first `promptTyped`. A claude restart can put the prompt back in the Mac's queue
+  (`requeuePromptsLostInRestart`), and if it expires there the phone no longer knows its words.
+- **Records of spoken prompts are in memory only.** Killing the phone app loses them, and the
+  "never got your message" lines not yet said, so a later expiry is silent.
+- **A "never got your message" line cut before it started waits for the next turn on.** It is not
+  said again in the same voice session. One cut part-way counts as heard.
+- **A "never got your message" line can be lost when the mic is open.** Releasing the queue's hold
+  starts the next line, which marks it heard, and then `turnOff` or a spoken "stop" or "voice off"
+  cuts it before any sound. Fix: in `VoiceSession.turnOff` cut the queue before `stopListening()`, and
+  in `finishListening` deliver the utterance before releasing the hold. Test both with a prompt that
+  expires while the mic is open. Do it with the tower's phone work.
+- **An idle agent that claude reports as waiting gets no voice marker.** While background subagents
+  run, claude can report `waiting` with nothing to answer (`SessionStatus.answerless`).
+  `flushPromptQueue` accepts only `.idle`; `agentSettled` already accepts both. The reply is then not
+  shaped for the ear.
+- **"Read it" follows the target, not the session it was asked about.** `VoiceCommander.reread` reads
+  `session.target` again, so opening another session during a fetch reads that one.
+- **A long plan is read about 40 words at a time with "read more"** until the tower's summaries
+  ship. "Read more" stops being offered once the plan is answered or replaced.
+- **A send that timed out or lost its link keeps its record for 30 minutes.** If the Mac never
+  reports on it, nothing is said; the record is then dropped.
+- **Nothing has been tried on a real phone.** Docs/MOBILE.md item 107 lists what to try, and the
+  Mac and the phone both need the new build first.
+
 ## Phone scrolling: history paging and plans (2026-12-15)
 
 - **Installed on Mobile3 on 2026-12-16 but not tried there yet:** docs/MOBILE.md item 18, and scrolling a plan that takes comments. Both were

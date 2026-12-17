@@ -7128,7 +7128,6 @@ final class SessionStore: ObservableObject {
         guideStages.close(id)
         heldNotifications.remove(id)
         promptTypingLogged.removeValue(forKey: id)
-        voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
         answeredPromptTokens.removeValue(forKey: id)
         anchors.removeValue(forKey: id)
@@ -9201,7 +9200,8 @@ final class SessionStore: ObservableObject {
         let token: UUID
         /// When it stops being worth typing. See `phonePromptWindow`.
         let deadline: Date
-        /// Spoken on the phone. Typing it writes a voice-turn marker; see `VoiceTurnWriter`.
+        /// Spoken on the phone. Typing it to an idle agent writes a voice-turn marker; see
+        /// `VoiceTurnWriter`.
         let voice: Bool
         /// When `submitPrompt` accepted it. Kept by a restart requeue, which re-queues the same
         /// entry, so a retyped prompt does not earn a fresh freshness window.
@@ -9247,11 +9247,6 @@ final class SessionStore: ObservableObject {
     /// change of outcome are news. Pruned in `flushPromptQueue()` to the tabs that still have a
     /// queue, and dropped on close, so a retired entry cannot leak or suppress a later one.
     private var promptTypingLogged: [UUID: (token: UUID, started: Bool?)] = [:]
-
-    /// The spoken prompt each tab last logged as held for its agent to go idle, so a wait of
-    /// minutes writes one `voiceHeld` line rather than one per tick. Pruned with
-    /// `promptTypingLogged`.
-    private var voiceHoldLogged: [UUID: UUID] = [:]
 
     /// How long a phone-sent prompt stays worth typing.
     ///
@@ -9477,7 +9472,6 @@ final class SessionStore: ObservableObject {
     /// often not a status change at all, so gating the retry on one would strand it.
     private func flushPromptQueue() {
         promptTypingLogged = promptTypingLogged.filter { promptQueue[$0.key] != nil }
-        voiceHoldLogged = voiceHoldLogged.filter { promptQueue[$0.key] != nil }
         if !typedPrompts.isEmpty {
             let currentTime = now()
             typedPrompts = typedPrompts
@@ -9583,32 +9577,19 @@ final class SessionStore: ObservableObject {
         // (`injecting`), so the two cannot interleave.
         guard pendingPrompts[id] == nil else { return }
         if pendingRenames[id] != nil, !promptGoesOffScreen(id) { return }
-        // **A spoken prompt waits for the turn to end; a typed one does not.** Typed mid-turn,
-        // claude holds the text in its own queue, and the RUNNING turn's `Stop` fires
-        // `voice-turn.sh`, which deletes the marker before the spoken prompt's turn starts (or
-        // claude folds it into the running turn, and no `UserPromptSubmit` ever matches it).
-        // Either way the reply is unconditioned, and the phone, whose voice turn starts on
-        // `promptTyped`, reads the previous turn's reply as the answer. Held until idle, the
-        // marker, the hook and the phone's tracker all line up on one turn. Not `.waiting`
-        // either: a dialog is still the old turn. The 60 s freshness rule in
-        // `VoiceTurnWriter` still runs at typing time, so a prompt that waited out a long
-        // turn is typed as an ordinary one. Entries behind a voice head wait with it: the
-        // queue is FIFO, and two messages typed in order arrive in order.
+        // Spoken prompts are typed mid-turn on purpose, as typed ones are. Holding them until
+        // idle lost them at `phonePromptWindow` behind a long turn. The cost: a mid-turn prompt
+        // gets no voice marker, so its reply goes unconditioned, and may be read at the wrong
+        // moment, until the voice control tower ships
+        // (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md).
         //
-        // **The main agent's activity, not the tab's.** `activity` folds background subagents
-        // in (`SessionStatus.tree`), so a coordinator idle at its prompt reads busy for as
-        // long as its subagents run, and a spoken prompt would wait them out, lose its marker
-        // at 60 s and expire at 900. The agent is what takes the prompt as a new turn, so
-        // `agentActivity` is the one asked; it still reports `.waiting` for a dialog.
-        if head.voice, statuses[id]?.agentActivity != .idle {
-            // Once per prompt: the registry tick retries this at 2 Hz. Without a line, a
-            // prompt waiting here looks exactly like one that was never sent.
-            if voiceHoldLogged[id] != head.token {
-                voiceHoldLogged[id] = head.token
-                logPromptTyping("voiceHeld", for: id)
-            }
-            return
-        }
+        // No marker, because claude often attaches a mid-turn prompt to the running turn without
+        // firing `UserPromptSubmit`, and an interrupted turn usually fires no `Stop`. The marker
+        // would then wait for the next prompt typed at the desk and tell that one it is on a
+        // call. Read here and not in `onSent`, where the status may already be busy with the turn
+        // this prompt started. `agentActivity`, so subagents over an idle composer do not count
+        // (unless claude reports that state as waiting: FOLLOWUPS, "Voice fixes before the tower").
+        let startsATurn = statuses[id]?.agentActivity == .idle
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {
@@ -9645,7 +9626,7 @@ final class SessionStore: ObservableObject {
                 // At the moment of typing, not acceptance: a queued prompt must not leave a
                 // marker behind for whatever is typed at the desk before it flushes. A restart
                 // requeue lands here again with the same token, which overwrites the same file.
-                if head.voice {
+                if head.voice, startsATurn {
                     self.voiceTurns.promptTyped(tab: id, token: head.token, enqueuedAt: head.enqueuedAt)
                 }
                 self.emit([.promptTyped(id: id, token: head.token)])
