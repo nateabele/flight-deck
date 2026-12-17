@@ -11,12 +11,11 @@ final class CanvasControlTests: XCTestCase {
         func submit(_ command: String) async throws -> String { "{}" }
         func show() {}; func closeView() {}; func stop() {}
     }
-    func testDefaultOffSeamDoesNotInventOptIn() {
-        let name = "CanvasPreferencesTests." + UUID().uuidString
-        let defaults = UserDefaults(suiteName:name)!
-        defer { defaults.removePersistentDomain(forName:name) }
-        XCTAssertFalse(CanvasPreferences.isEnabled(defaults))
-        defaults.set(true,forKey:CanvasPreferences.enabledKey); XCTAssertTrue(CanvasPreferences.isEnabled(defaults))
+    func testCanvasIsAlwaysOnWhateverTheOldDefaultSays() {
+        let old = UserDefaults.standard.object(forKey: "FlightDeckCanvasEnabled")
+        defer { UserDefaults.standard.set(old, forKey: "FlightDeckCanvasEnabled") }
+        UserDefaults.standard.set(false, forKey: "FlightDeckCanvasEnabled")
+        XCTAssertTrue(CanvasPreferences.isEnabled())
     }
     func testScopeOwnershipSpoofingAndDisabledReadExportWithoutEngine() async throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

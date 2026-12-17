@@ -2,9 +2,10 @@ import Foundation
 import FleetKit
 
 // Native authority is independent of skill delivery and any cached agent instructions.
+// Canvas is always on: the Settings toggle (and its `FlightDeckCanvasEnabled` default) is gone. The
+// one run with it off is a `-FlightDeckResetState` run, which passes `enabled` false to `CanvasControl`.
 enum CanvasPreferences {
-    static let enabledKey = "FlightDeckCanvasEnabled"
-    static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: enabledKey) }
+    static func isEnabled() -> Bool { true }
 }
 
 @MainActor final class CanvasControl {
@@ -62,9 +63,7 @@ enum CanvasPreferences {
         self.lastEnablement = enabled()
         self.root = root; self.resources = resources; self.enabled = enabled; self.ownerProject = ownerProject
     }
-    var setPreference: ((Bool) -> Void)?
     var isEnabled: Bool { enabled() }
-    func setEnabled(_ value: Bool) { setPreference?(value); refreshEnablement() }
     func refreshEnablement() {
         let value = enabled()
         if !value { for delivery in deliveries.values { delivery.authority.revoke() }; for coordinator in coordinators.values { coordinator.disable() } }
@@ -85,7 +84,7 @@ enum CanvasPreferences {
         try CanvasCommands.validate(request)
         if case .socket = authority, !ControlScope.permits(.canvas(request), level: scope, caller: caller) { throw CanvasControlError(code: "out_of_scope", message: "Canvas operation exceeds local-control scope.") }
         // Reading and exporting work with Canvas off: they never start an engine. Everything else needs it on.
-        if !["read", "export", "status"].contains(request.operation) && !enabled() { refreshEnablement(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        if !["read", "export", "status"].contains(request.operation) && !enabled() { refreshEnablement(); throw CanvasControlError(code: "canvas_disabled", message: "Canvas is off in this run (-FlightDeckResetState).") }
         try loadRegistrations()
         if request.operation == "create", request.intake != nil { return try await createIntakeCanvas(request, authority: authority) }
         if request.operation == "create" {
@@ -360,7 +359,7 @@ enum CanvasPreferences {
     private func projectAccess(registration: Registration, prefix: String = "", limits: CanvasProjectAccess.Limits = .init()) -> CanvasProjectAccess? {
         guard let provider = projectRoot else { return nil }
         return CanvasProjectAccess(root: { provider(registration.projectId) }, limits: limits, prefix: prefix, authorize: { [weak self] in
-            guard let self, self.enabled() else { throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+            guard let self, self.enabled() else { throw CanvasControlError(code: "canvas_disabled", message: "Canvas is off in this run (-FlightDeckResetState).") }
             guard self.originProject(registration) == registration.projectId else {
                 throw CanvasControlError(code: "project_foreign", message: "The originating tab no longer belongs to this canvas's project.")
             }
