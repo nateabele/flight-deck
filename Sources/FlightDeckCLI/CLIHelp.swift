@@ -1204,7 +1204,7 @@ public enum CLIHelp {
         ),
         Section(
             title: "Canvas",
-            blurb: "Persistent previews the app keeps and shows in a window. Turn them on in Settings → Devices.",
+            blurb: "Persistent previews the app keeps and shows in a window.",
             pages: [
                 Page(
                     name: "canvas", summary: "persistent app-owned previews (comps, checkpoints, export)",

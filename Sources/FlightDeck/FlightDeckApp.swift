@@ -352,9 +352,6 @@ struct FlightDeckApp: App {
             _ = service.appendThread(artifact.intakeID, [.pins(thread, visualID: artifact.visualID, revision: artifact.revision, pins: pins)])
         }
         if !isResettingState {
-            canvas.setPreference = { value in
-                UserDefaults.standard.set(value, forKey: CanvasPreferences.enabledKey)
-            }
             canvas.onEnablementChanged = { [weak store] in store?.canvasSkills?.setEnabled($0) }
             canvas.skillDeliveryStatus = { [weak store] in store?.canvasSkills?.status ?? "" }
             store.canvasSkills?.onStatus = { [weak service] _ in service?.objectWillChange.send() }
