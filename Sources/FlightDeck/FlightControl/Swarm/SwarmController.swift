@@ -33,8 +33,10 @@ final class SwarmController {
         var waitsOnPerson: (UUID) -> Bool = { _ in false }
         /// What the agent's transcript says about a turn since `Date`.
         var turnEvidence: (UUID, Date) -> TurnEvidence = { _, _ in .unknown }
-        /// Whether a swarm that paused itself may try again yet.
-        var mayRetry: () -> Bool = { true }
+        /// Whether the agent said WAITING: and sits idle since.
+        var waitsOnWork: (UUID) -> Bool = { _ in false }
+        /// Whether the swarm may start work yet: not right after a launch of the app (`SwarmService`).
+        var mayStart: () -> Bool = { true }
     }
 
     enum LaunchPlan: Equatable {
@@ -97,6 +99,8 @@ final class SwarmController {
         let unproven = record.agents.filter { $0.state == .working && $0.turnSeen != true && $0.stateSince >= since }.count
         return min(freeSlots, max(0, 1 - launches.count - unproven))
     }
+    /// Whether it may start new work yet, whatever its state (`Dependencies.mayStart`).
+    var mayStart: Bool { deps.mayStart() }
     var inFlightTasks: Set<String> { Set(launches.keys) }
     /// Tasks whose claim failed, or may have landed: br has not said yet.
     var unsettledClaims: Set<String> { Set(record.agents.filter { unreconciled.contains($0.session) }.compactMap(\.pendingClaim)) }
@@ -116,7 +120,7 @@ final class SwarmController {
         noteWaits()
         retryLaunches()
         switch record.state {
-        case .running: await fillSlots()
+        case .running: if mayStart { await fillSlots() }
         case .draining: finishDrainIfIdle()
         case .paused, .idle, .stopped: break
         }
@@ -958,7 +962,7 @@ final class SwarmController {
         }
         // Saved before it is typed: an app that dies meanwhile must not take the context for clean.
         // From here a turn it starts is this task's.
-        record.update(session) { $0.neverPrompted = nil; $0.turnSeen = nil; $0.waitsOnPerson = nil }
+        record.update(session) { $0.neverPrompted = nil; $0.turnSeen = nil; $0.waitsOnPerson = nil; $0.waitsOnWork = nil; $0.workWait = nil }
         changed()
         switch await deps.launcher.deliver(TaskPrompt.text(for: detail), to: session) {
         case .success:
@@ -1062,7 +1066,7 @@ final class SwarmController {
     /// (`launchesAllowed`). Its failure counts stay, so one more failure pauses it again, for
     /// longer. A pause saved before swarms retried has waited long enough.
     private func retryLaunches() {
-        guard record.state == .paused, record.banner?.contains(Self.launchPauseMark) == true, deps.mayRetry() else { return }
+        guard record.state == .paused, record.banner?.contains(Self.launchPauseMark) == true, deps.mayStart() else { return }
         let failing = record.spawnFailures.max { $0.value < $1.value }?.key ?? ""
         var retry = record.launchRetry ?? LaunchRetry(config: failing, pauses: 1, at: now())
         guard now() >= retry.at else { return }
@@ -1124,11 +1128,27 @@ final class SwarmController {
         deps.launcher.close(session)
     }
 
-    /// Agents that wait on a person fill no slot, until they work again.
+    /// Agents that wait on a person or on other work fill no slot, until they work again.
     private func noteWaits() {
         for agent in record.agents where agent.state == .working {
             let waits = deps.waitsOnPerson(agent.session)
             if waits != (agent.waitsOnPerson ?? false) { record.update(agent.session) { $0.waitsOnPerson = waits } }
+            let forWork = deps.waitsOnWork(agent.session)
+            if forWork != (agent.waitsOnWork ?? false) { record.update(agent.session) { $0.waitsOnWork = forWork } }
+        }
+    }
+
+    func setWorkWait(_ wait: WorkWait, for session: UUID) {
+        guard let agent = record.agent(session), agent.workWait != wait else { return }
+        record.update(session) { $0.workWait = wait }
+        changed()
+    }
+
+    func logWake(_ session: UUID, task: String, _ wake: WorkWait.Wake) {
+        let name = record.agent(session)?.agentName ?? ""
+        switch wake {
+        case .landed(let tasks): log(.wakeAgent, task: task, session: session, detail: "\(name): \(tasks.joined(separator: ", ")) closed")
+        case .lookAgain: log(.wakeAgent, task: task, session: session, detail: "\(name): look again")
         }
     }
 
@@ -1223,15 +1243,6 @@ final class SwarmController {
             await reconcileRestored(agent)
         }
         changed()
-    }
-
-    /// Run after `reconcileAfterRestart`: a swarm the restart paused (`SwarmStore.restartBanner`)
-    /// goes back to running. One paused by hand before the restart, or by its own failing launches,
-    /// carries no restart banner and stays paused. An agent whose claim could not be read yet is
-    /// still `starting`, so it is given no new work, and `tick` keeps retrying it.
-    func resumeAfterRestart() async {
-        guard record.state == .paused, record.banner == SwarmStore.restartBanner else { return }
-        await resume()
     }
 
     private func retryUnreconciled() async {

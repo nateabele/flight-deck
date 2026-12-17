@@ -22,7 +22,7 @@ final class SwarmNeedReleaseTests: XCTestCase {
         s.dependencies = SwarmDependencies(makeRouter: { [router = rig.router] in router }, kinds: rig.kinds,
                                            allocator: rig.allocator, capacity: rig.capacity)
         s.locks = rig.locks
-        await s.resumeRestored()   // the reconciler's first pass lifts the restart pause
+        await s.releaseRestored()   // the reconciler's first pass lets it start work
         await s.settle()
         XCTAssertEqual(rig.backend.claims, [], "the slot is full before the need")
         return (s, agent)

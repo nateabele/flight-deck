@@ -157,6 +157,14 @@ public enum SwarmTaskDecoding {
                           revision: o["updated_at"] == nil ? nil : revision(o))
     }
 
+    /// The ids a `br show --json` task depends on (its `blocks` edges), closed ones included; nil when
+    /// it does not decode.
+    public static func dependencies(_ data: Data) -> [String]? {
+        guard let object = (json(data) as? [[String: Any]])?.first else { return nil }
+        return (object["dependencies"] as? [[String: Any]] ?? [])
+            .filter { $0["dependency_type"] as? String == "blocks" }.compactMap { $0["id"] as? String }
+    }
+
     /// Ready rows in scheduler order. Only READY rows are ever returned: the scheduler ranks the
     /// whole project, and a ranked task that is not ready (blocked, claimed) must never be claimed.
     /// Unranked rows follow, by priority then id, so the order is total and stable.

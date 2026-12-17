@@ -81,6 +81,7 @@ enum SwarmAnnotations {
         }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
+        if record.waitingOnWorkCount > 0 { parts.append("\(record.waitingOnWorkCount) waiting for other work") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
         if let needsSegment { parts.append(needsSegment) }
         if contested > 0 { parts.append("\(contested) contested") }

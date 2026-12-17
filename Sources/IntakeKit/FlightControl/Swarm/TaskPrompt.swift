@@ -20,6 +20,18 @@ public enum TaskPrompt {
         field: use the need form below.
         """
 
+    /// How to stop for another agent's work, which is not a block: no person is asked, and Flight Deck
+    /// wakes the agent (`BlockedAgentWaker`). Part of the instructions, so it is never cut.
+    public static let waitRules = """
+        If another agent or task must finish something first, settle it with them yourself; no person is needed. \
+        `br show <task id>` names the assignee, which is also the name of their tab. \
+        A question: `flightdeck peer ask "<name>" "<question>"` waits for the answer, then carry on. \
+        Work that must land first: `flightdeck peer send "<name>" "<what you need, your task id, and that they tell you when it lands>"`, \
+        do what you can without it, then write one line WAITING: <full task id>: <what must land, and the command that shows it>, and stop. \
+        Flight Deck wakes you when that task closes, and asks you to look again now and then; their message wakes you too. \
+        When what another agent asked you about lands, tell them the same way.
+        """
+
     /// How to mark an outside input (`NeedSignal`): the controller files it as a need, gives the
     /// task back and frees the slot. A decision is not a need, so `approval` is not offered.
     /// Part of the instructions, so it is never cut.
@@ -47,7 +59,8 @@ public enum TaskPrompt {
         let tail = """
             Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed, run `br close \(task.id)`.
-            If you are blocked, say so in one line that starts with BLOCKED:, then stop.
+            \(waitRules)
+            If only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.
             \(blockerFormRules)
             \(needRules)
             """

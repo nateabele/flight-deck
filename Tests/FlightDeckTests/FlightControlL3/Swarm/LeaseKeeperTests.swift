@@ -879,7 +879,7 @@ final class LeaseKeeperTests: XCTestCase {
         let keeper = LeaseKeeper.live(swarm: rig.swarm, store: rig.store, usage: rig.usage, clock: nil, now: { [clock = rig.clock] in clock.now })
         for _ in 0..<(6 + 179) { rig.clock.advance(20); keeper.tick(); await keeper.settle() }
         XCTAssertEqual(nudges(rig), [LeaseKeeper.nudgeText(task: "fx-valid")])
-        XCTAssertEqual(nudges(rig).first, "Flight Deck: you hold task fx-valid and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close fx-valid`. If you are stuck, write one line that starts with BLOCKED:.")
+        XCTAssertEqual(nudges(rig).first, "Flight Deck: you hold task fx-valid and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close fx-valid`. If you wait for other work, write one line that starts with WAITING: and names its task. If you need a person, write one that starts with BLOCKED:.")
         XCTAssertEqual(rig.notifier.notes.filter { $0.session == lease.session }.map(\.title), ["\(lease.agentName) stopped making progress"])
         func returned() -> Bool { rig.runner.argv.contains { $0.starts(with: ["br", "update", "fx-valid", "--status", "open"]) } }
         XCTAssertFalse(returned())

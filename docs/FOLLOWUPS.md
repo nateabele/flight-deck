@@ -5,6 +5,21 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Swarm agents that wait for each other (2026-12-17)
+
+An agent that stops is woken when what it waits for lands, `WAITING:` is told apart from `BLOCKED:`, and a
+restart no longer pauses swarms (ARCHITECTURE.md, "Agents that wait for other work"). Left:
+
+- **Agents prompted before this know only `BLOCKED:`.** They are woken by a dependency closing, and shown as waiting
+  on you until then.
+- **A plain `BLOCKED:` on work that is no dependency of its task wakes nobody.** The prompt is what prevents it.
+- **A task closed before its work has landed still starts the tasks behind it** (tessera-god, 2026-12-16: closed, then
+  reopened 27 s later, with tessera-4w8 claimed in between). Its agent now stops, waits and is woken, but the turn is
+  wasted.
+- **An agent that reopens its own closed task is not followed**: its swarm let it go at the close, so nothing retries
+  or wakes it.
+- **The phone shows a `WAITING:` agent only in the swarm's summary line.**
+
 ## Voice fixes before the tower (2026-12-16)
 
 On `fix/voice-before-tower`: a spoken prompt is typed into a busy agent at once, voice says when a

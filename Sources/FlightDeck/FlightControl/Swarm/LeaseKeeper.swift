@@ -325,7 +325,7 @@ extension LeaseKeeper {
     }
 
     static func nudgeText(task: String) -> String {
-        "Flight Deck: you hold task \(task) and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close \(task)`. If you are stuck, write one line that starts with BLOCKED:."
+        "Flight Deck: you hold task \(task) and have been quiet for 15 minutes. Carry on. If you are done, commit and run `br close \(task)`. If you wait for other work, write one line that starts with WAITING: and names its task. If you need a person, write one that starts with BLOCKED:."
     }
 }
 

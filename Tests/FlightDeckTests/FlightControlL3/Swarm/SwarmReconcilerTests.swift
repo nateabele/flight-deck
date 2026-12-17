@@ -138,7 +138,8 @@ final class SwarmReconcilerTests: XCTestCase {
         r.release(["n1": "a1"], id: intake)
         r.graphRead = false
         await r.pass()
-        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused, "no graph yet, so nothing is known to own a1")
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
+        XCTAssertFalse(try XCTUnwrap(r.service.controller(id: saved.id)).mayStart, "no graph yet, so nothing is known to own a1")
         XCTAssertFalse(r.reconciler.firstPassDone)
         XCTAssertTrue(r.service.awaitingFirstPass)
 
@@ -147,10 +148,10 @@ final class SwarmReconcilerTests: XCTestCase {
         r.reconciler.trigger()
         await r.settle()
         XCTAssertTrue(r.reconciler.firstPassDone)
-        XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
+        XCTAssertTrue(try XCTUnwrap(r.service.controller(id: saved.id)).mayStart)
     }
 
-    func testRestoredSwarmsResumeAfterAPeriodWhenNoGraphLands() async {
+    func testRestoredSwarmsStartAfterAPeriodWhenNoGraphLands() async throws {
         let intake = UUID()
         let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
                                 filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
@@ -165,16 +166,17 @@ final class SwarmReconcilerTests: XCTestCase {
         r.reconciler.trigger()
         await r.settle()
         XCTAssertEqual(r.reconciler.passCount, 2)
-        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused, "19 s on, the graph may still land")
+        let controller = try XCTUnwrap(r.service.controller(id: saved.id))
+        XCTAssertFalse(controller.mayStart, "19 s on, the graph may still land")
         r.rig.now = t0 + 2 * ReconcilerTiming.period
         r.reconciler.clockTick()
         await r.settle()
         XCTAssertEqual(r.reconciler.passCount, 3)
         XCTAssertTrue(r.reconciler.firstPassDone)
-        XCTAssertNotEqual(r.service.record(id: saved.id)?.state, .paused)
+        XCTAssertTrue(controller.mayStart)
     }
 
-    func testRestoredSwarmsResumeOnlyAfterTheFirstPass() async throws {
+    func testRestoredSwarmsStartWorkOnlyAfterTheFirstPass() async throws {
         let intake = UUID()
         let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
                                 filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
@@ -183,23 +185,22 @@ final class SwarmReconcilerTests: XCTestCase {
         r.bead("a1"); r.ready(["a1"])
         r.release(["n1": "a1"], id: intake)
         await r.service.settle()
-        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused)
-        XCTAssertEqual(r.service.record(id: saved.id)?.banner, SwarmStore.restartBanner)
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
+        XCTAssertEqual(r.rig.backend.claims, [])
         XCTAssertTrue(r.service.awaitingFirstPass)
         await r.pass()
         XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
         XCTAssertFalse(r.service.awaitingFirstPass)
     }
 
-    func testARestoredSwarmResumesEvenWhenNoIntakeHasWork() async {
+    func testARestoredSwarmIsReleasedEvenWhenNoIntakeHasWork() async {
         let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
                                 filter: .allReady, state: .running, agents: [], createdAt: SwarmFixtures.at)
         let r = ReconcilerRig(restored: [saved])
         r.intakes = []
         await r.service.settle()
-        XCTAssertEqual(r.service.record(id: saved.id)?.state, .paused)
+        XCTAssertEqual(r.service.record(id: saved.id)?.state, .running)
         await r.pass()
-        XCTAssertNotEqual(r.service.record(id: saved.id)?.state, .paused)
         XCTAssertFalse(r.service.awaitingFirstPass)
     }
 
@@ -442,22 +443,25 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertNil(r.reconciler.timers.waitingSince[a.id], "cleared once something can start")
     }
 
-    /// A swarm paused with a banner paused itself (a restart, failing launches); one paused by hand has none.
+    /// A swarm paused with a banner paused itself (failing launches); one paused by hand has none.
     func testTheSystemPauseTimerRunsOnlyWhileTheSwarmPausedItself() async throws {
         let intake = UUID()
-        let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
-                                filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
+        var saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
+                                filter: .intake(id: intake, tasks: ["a1"]), state: .paused, agents: [],
                                 createdAt: SwarmFixtures.at)
+        saved.banner = "Paused: no login"
         let r = ReconcilerRig(restored: [saved])
         let t0 = r.rig.now
         r.bead("a1"); r.ready(["a1"])
         r.release(["n1": "a1"], id: intake)
         await r.pass()
-        XCTAssertEqual(r.reconciler.timers.systemPausedSince[intake], t0, "the pass saw the restart's pause")
+        XCTAssertEqual(r.reconciler.timers.systemPausedSince[intake], t0, "it came back paused, as it was")
 
+        XCTAssertTrue(r.service.resume(swarm: saved.id))
+        await r.service.settle()
         r.rig.now += ReconcilerTiming.period
         await r.pass()
-        XCTAssertNil(r.reconciler.timers.systemPausedSince[intake], "resumed after the first pass")
+        XCTAssertNil(r.reconciler.timers.systemPausedSince[intake], "resumed")
 
         XCTAssertTrue(r.service.pause(swarm: saved.id))
         r.rig.now += ReconcilerTiming.period
@@ -700,17 +704,16 @@ final class SwarmReconcilerTests: XCTestCase {
         XCTAssertEqual(r.reconciler.view(intake: a.id)?.pause, .byHand, "stopped by hand")
     }
 
-    func testAViewOfARestoredSwarmIsASystemPauseSinceThePassSawIt() async throws {
+    func testAViewOfARestoredSwarmIsNotPaused() async throws {
         let intake = UUID()
         let saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 1, poolCaps: [:],
                                 filter: .intake(id: intake, tasks: ["a1"]), state: .running, agents: [],
                                 createdAt: SwarmFixtures.at)
         let r = ReconcilerRig(restored: [saved])
-        let t0 = r.rig.now
         r.bead("a1"); r.ready(["a1"])
         r.release(["n1": "a1"], id: intake)
         await r.pass()
-        XCTAssertEqual(r.reconciler.view(intake: intake)?.pause, .system(banner: SwarmStore.restartBanner, since: t0))
+        XCTAssertEqual(r.reconciler.view(intake: intake)?.pause, IntakeSwarmView.Pause.none)
     }
 
     func testAViewIsRunnableUnlessAGateHoldsEverything() async {

@@ -580,7 +580,7 @@ struct FlightDeckApp: App {
         if let flightControlFixture { store.swarmDependencies = flightControlFixture.dependencies() }
         #endif
         // After the swarm's dependencies are in place: a pass may launch swarms, and the first one
-        // over every project's graph resumes the swarms a restart paused.
+        // over every project's graph lets the restored swarms start new work.
         store.startSwarmReconciler()
         startHookCutover(store: store, preferences: preferences, resetState: resetState)
 
