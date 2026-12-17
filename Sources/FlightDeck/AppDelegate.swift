@@ -403,6 +403,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // reporting into the index from its first message, rather than only sessions
         // attached after this line, is worth not leaving to that safety net.
         store.searchIndex = index
+        let bookmarks = BookmarkService(
+            directory: FlightDeckApp.stateDirectory() ?? FileSessionPersistence.defaultDirectory(),
+            preferences: { [weak store] in store?.preferences?.bookmarks ?? BookmarkPreferences() },
+            // An open tab's name first; a closed conversation's is the one search shows.
+            sessionTitle: { [weak store] id in store?.title(ofConversation: id) ?? (try? index.conversationName(id)) ?? nil },
+            publish: { [weak store] in store?.recordBookmarks($0) })
+        store.bookmarks = bookmarks
+        bookmarks.start(index: index)
 
         // The working directories of the Claude transcripts the backfill discovered, kept from
         // its last walk so the checkout registry never rescans the disk for them.

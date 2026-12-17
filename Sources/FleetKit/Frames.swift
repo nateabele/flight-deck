@@ -190,6 +190,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// redundant command costs an early return and no event.
     case setProjectCollapsed(id: UUID, isCollapsed: Bool)
 
+    /// Act on bookmark `id`. Only for a Mac whose snapshot carries `bookmarks`: an older one
+    /// drops the socket on an op it does not know. A no-op on a bookmark that has gone, answered
+    /// `ack`, because the list the client already has says so.
+    case bookmark(id: UUID, action: BookmarkAction)
+
     /// Open a new session in project `id`, with that project's defaults.
     ///
     /// No agent, account or working directory on the wire. Everything a new tab needs is
@@ -499,6 +504,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case voice
         case intake, cap, poolCaps, swarm
         case enabled, stop
+        case bookmarkAction
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -512,6 +518,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case closeSession = "session.close"
         case reopenClosed = "session.reopen"
         case setProjectCollapsed = "project.collapse"
+        case bookmark = "bookmark"
         case newSession = "session.new"
         case renameSession = "session.rename"
         case viewing = "session.viewing"
@@ -579,6 +586,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.renameSession, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(title, forKey: .title)
+        case .bookmark(let id, let action):
+            try c.encode(Op.bookmark, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(action, forKey: .bookmarkAction)
         case .setProjectCollapsed(let id, let isCollapsed):
             try c.encode(Op.setProjectCollapsed, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -842,6 +853,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 // over-long title must decode cleanly and be refused by the store.
                 title: try c.decode(String.self, forKey: .title)
             )
+        case .bookmark:
+            self = .bookmark(id: try c.decode(UUID.self, forKey: .id),
+                             action: try c.decode(BookmarkAction.self, forKey: .bookmarkAction))
         case .setProjectCollapsed:
             self = .setProjectCollapsed(
                 id: try c.decode(UUID.self, forKey: .id),

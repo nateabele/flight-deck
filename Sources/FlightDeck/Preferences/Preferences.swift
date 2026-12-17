@@ -184,6 +184,10 @@ struct Preferences: Codable, Equatable {
     /// spec's default budget and each CLI's own default account.
     var cloud: CloudPreferences?
 
+    /// Settings → Bookmarks. Optional for exactly the reason `confirmations` is. `nil` means
+    /// "never configured", so a better default pattern reaches everyone who never edited theirs.
+    var bookmarks: BookmarkPreferences?
+
     init(
         globalFlags: FlagSet = FlagSet(),
         projectFlags: [String: FlagSet] = [:],
@@ -202,6 +206,7 @@ struct Preferences: Codable, Equatable {
         flightControlRouting: RoutingPreferences? = nil,
         capacity: CapacityPreferences? = nil,
         cloud: CloudPreferences? = nil,
+        bookmarks: BookmarkPreferences? = nil,
         storedAgentAccountDefaults: AgentAccountDefaults? = nil
     ) {
         self.globalFlags = globalFlags
@@ -221,6 +226,7 @@ struct Preferences: Codable, Equatable {
         self.flightControlRouting = flightControlRouting
         self.capacity = capacity
         self.cloud = cloud
+        self.bookmarks = bookmarks
         self.storedAgentAccountDefaults = storedAgentAccountDefaults
     }
 

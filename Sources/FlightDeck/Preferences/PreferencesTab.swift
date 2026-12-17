@@ -16,6 +16,7 @@ enum PreferencesTab: Hashable, CaseIterable {
     case projects
     case shell
     case tools
+    case bookmarks
     case devices
     case hosts
     case hosting

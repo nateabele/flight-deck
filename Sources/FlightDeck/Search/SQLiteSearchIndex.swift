@@ -277,6 +277,58 @@ final class SQLiteSearchIndex: SearchIndex {
             try? exec("ROLLBACK")
             throw error
         }
+        if messages.contains(where: { $0.role == .assistant }) { onReplies?() }
+    }
+
+    /// Called after a batch with at least one reply in it is stored, on the ingesting thread.
+    /// `BookmarkService` reads the new rows with `replies(after:since:)`.
+    var onReplies: (() -> Void)?
+
+    /// Every agent reply stored after row `row` and said since `since`, oldest row first. Cloud
+    /// sessions are left out: the files they name are not on this Mac.
+    func replies(after row: Int64, since: Date) throws -> [BookmarkReply] {
+        let statement = try prepare("""
+            SELECT m.id, m.conversation_id, m.project_path, m.text, m.timestamp, m.source, m.offset,
+                   COALESCE(s.agent, 'claude'), COALESCE(s.working_directory, ''),
+                   (SELECT n.role FROM message n WHERE n.source = m.source AND n.offset > m.offset
+                    ORDER BY n.offset LIMIT 1),
+                   CASE WHEN s.agent IS NULL OR s.agent = 'claude' THEN NULL ELSE
+                     (SELECT substr(p.text, 1, 400) FROM message p WHERE p.source = m.source AND p.offset < m.offset
+                      AND p.role = 'user' ORDER BY p.offset DESC LIMIT 1) END
+            FROM message m LEFT JOIN source s ON s.path = m.source
+            WHERE m.id > ? AND m.role = 'assistant' AND m.timestamp >= ?
+              AND m.source NOT LIKE 'cloud:%' AND COALESCE(s.provenance, '') != 'exec'
+            ORDER BY m.id
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, row)
+        sqlite3_bind_double(statement, 2, since.timeIntervalSince1970)
+        var out: [BookmarkReply] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            out.append(BookmarkReply(
+                row: sqlite3_column_int64(statement, 0), conversationID: text(statement, 1),
+                projectPath: text(statement, 2), text: text(statement, 3),
+                at: Date(timeIntervalSince1970: sqlite3_column_double(statement, 4)),
+                transcript: text(statement, 5), offset: Int(sqlite3_column_int64(statement, 6)),
+                agent: text(statement, 7), workingDirectory: text(statement, 8),
+                nextRole: optionalText(statement, 9), prompt: optionalText(statement, 10)))
+        }
+        return out
+    }
+
+    /// One conversation's name. `conversationNames()` reads every row, too much per bookmark.
+    func conversationName(_ id: String) throws -> String? {
+        let statement = try prepare("SELECT name FROM conversation WHERE conversation_id = ?")
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, id)
+        return sqlite3_step(statement) == SQLITE_ROW ? text(statement, 0) : nil
+    }
+
+    /// The newest message's row, or 0. Smaller than a remembered one after a schema rebuild.
+    func lastRow() throws -> Int64 {
+        let statement = try prepare("SELECT COALESCE(MAX(id), 0) FROM message")
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : 0
     }
 
     func readOffset(for source: URL) -> UInt64 {

@@ -155,6 +155,16 @@ final class PreferencesStore: ObservableObject {
         preferences.cloud = next
     }
 
+    /// Settings → Bookmarks, defaults filled. A read, like `capacity`.
+    var bookmarks: BookmarkPreferences { preferences.bookmarks ?? BookmarkPreferences() }
+
+    /// One edit, one write, like `updateCapacity`.
+    func updateBookmarks(_ edit: (inout BookmarkPreferences) -> Void) {
+        var next = bookmarks
+        edit(&next)
+        preferences.bookmarks = next == BookmarkPreferences() ? nil : next
+    }
+
     /// The pools Flight Control leases from, derived from the Accounts list (unify brief R6):
     /// `CapacityLedger`, `CapacityPoolDirectory` and `UsageService` all read this, so a pool
     /// edited in Settings → Accounts is the pool every lease sees.

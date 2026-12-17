@@ -17,7 +17,7 @@ final class ControlScopeTests: XCTestCase {
     }
     private var fleetWide: [FleetCommand] {
         [.newSession(project: project), .reopenClosed(session: other),
-         .setProjectCollapsed(id: project, isCollapsed: true)]
+         .setProjectCollapsed(id: project, isCollapsed: true), .bookmark(id: other, action: .remove)]
     }
     private let reads: [FleetRequest] = [.timeline(session: UUID(), anchor: .latest, limit: 5),
         .newSessionOptions(project: UUID()), .recentlyClosed, .macEndpoints, .conversations,

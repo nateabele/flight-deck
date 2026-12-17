@@ -292,6 +292,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// wrote the link meant by it. `maxPixel`: the file is an image, and one larger than this
     /// on its long side comes back re-encoded to fit (`WireFileChunk.downsampled`).
     case fileRead(session: UUID, path: String, offset: Int64, limit: Int, maxPixel: Int? = nil)
+    /// `fileRead` for a bookmark: `path` nil is the document itself, read from wherever it is now
+    /// (the original, the main checkout, or the copy the Mac kept); otherwise a file it links.
+    /// Its own request because a bookmark outlives its tab, and `fileRead` needs a live one.
+    case bookmarkRead(id: UUID, path: String?, offset: Int64, limit: Int, maxPixel: Int? = nil)
     /// What the launch sheet offers for project `project` (`flightdeck swarm options`): the
     /// caps it opens with and their range, the agents, models and pools it offers, and the
     /// tasks it would show — an intake's when `intake` is set, every ready task otherwise.
@@ -329,6 +333,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case visualID, revision, part
         case data, format
         case task, lock
+        case bookmark
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -358,6 +363,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case accountPick = "account.pick"
         case sessionMove = "session.move"
         case fileRead = "file.read"
+        case bookmarkRead = "bookmark.read"
         case swarmOptions = "swarm.options"
         case swarmWhy = "swarm.why"
         case lock = "lock.request"
@@ -458,6 +464,13 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.fileRead, forKey: .op)
             try c.encode(session, forKey: .session)
             try c.encode(path, forKey: .path)
+            try c.encode(offset, forKey: .offset)
+            try c.encode(limit, forKey: .limit)
+            try c.encodeIfPresent(maxPixel, forKey: .maxPixel)
+        case .bookmarkRead(let id, let path, let offset, let limit, let maxPixel):
+            try c.encode(Op.bookmarkRead, forKey: .op)
+            try c.encode(id, forKey: .bookmark)
+            try c.encodeIfPresent(path, forKey: .path)
             try c.encode(offset, forKey: .offset)
             try c.encode(limit, forKey: .limit)
             try c.encodeIfPresent(maxPixel, forKey: .maxPixel)
@@ -588,6 +601,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                              offset: try c.decodeIfPresent(Int64.self, forKey: .offset) ?? 0,
                              limit: try c.decode(Int.self, forKey: .limit),
                              maxPixel: try c.decodeIfPresent(Int.self, forKey: .maxPixel))
+        case .bookmarkRead:
+            self = .bookmarkRead(id: try c.decode(UUID.self, forKey: .bookmark),
+                                 path: try c.decodeIfPresent(String.self, forKey: .path),
+                                 offset: try c.decodeIfPresent(Int64.self, forKey: .offset) ?? 0,
+                                 limit: try c.decode(Int.self, forKey: .limit),
+                                 maxPixel: try c.decodeIfPresent(Int.self, forKey: .maxPixel))
         case .swarmOptions:
             self = .swarmOptions(project: try c.decode(UUID.self, forKey: .project),
                                  intake: try c.decodeIfPresent(UUID.self, forKey: .intake))

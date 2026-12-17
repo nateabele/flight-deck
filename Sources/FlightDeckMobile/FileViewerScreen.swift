@@ -12,19 +12,22 @@ import SwiftUI
 /// a file to send a note to.
 struct FileViewerScreen: View {
     let route: FileRoute
+    /// A name better than the file's own, when the caller has one (a bookmark's title).
+    private let title: String?
     @State private var model: FileViewerModel
     @State private var scrolledToLine = false
     /// An HTML page's own `<title>`, as it changes with in-place navigation.
     @State private var pageTitle: String?
 
-    init(route: FileRoute, reader: any FileReading) {
+    init(route: FileRoute, reader: any FileReading, title: String? = nil) {
         self.route = route
+        self.title = title
         self._model = State(initialValue: FileViewerModel(route: route, reader: reader))
     }
 
     var body: some View {
         content
-            .navigationTitle(pageTitle ?? route.link.fileName)
+            .navigationTitle(title ?? pageTitle ?? route.link.fileName)
             .navigationBarTitleDisplayMode(.inline)
             .task { model.start() }
             .opensFileLinks(session: route.session, directory: model.resolvedPath.map { ($0 as NSString).deletingLastPathComponent })

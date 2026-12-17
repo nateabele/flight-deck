@@ -5620,3 +5620,11 @@ A to E are the five projects that had Flight Control on. Left:
 - **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation` is worse on master**: 20
   re-diffs for 20 updates, where the note above says 2.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
+
+## Bookmarks: what is left (2026-12-16)
+- **The first scan reads two weeks of transcripts**: 13 s in a Debug build on 13,079 replies, at utility priority, once.
+  Settings → Bookmarks takes the same scan each time the pane opens. Not measured in Release.
+- **A tab another agent drives with `flightdeck send` looks like the person's**: the text is typed as theirs, so its
+  documents are bookmarked.
+- **Mermaid fences show as code** in the Mac's bookmark reader; the phone and the plan editor draw them.
+- **A page's `../` assets are not in its saved copy**, only files beside or below it.

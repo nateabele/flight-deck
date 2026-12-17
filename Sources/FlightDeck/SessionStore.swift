@@ -259,6 +259,7 @@ final class SessionStore: ObservableObject {
             // comment above), so a session reselected onto itself still clears a stray project
             // selection rather than leaving `RootView` showing both a project and a session.
             if selectedSessionID != nil { selectedProjectID = nil }
+            selectedBookmarkID = nil
             #if DEBUG
             Self.selectionDebugLogger.debug(
                 "selectedSessionID old=\(oldValue?.uuidString ?? "nil", privacy: .public) new=\(self.selectedSessionID?.uuidString ?? "nil", privacy: .public) reason=\(self.selectionChangeReason, privacy: .public) t=\(Date().timeIntervalSince1970, privacy: .public)"
@@ -300,8 +301,40 @@ final class SessionStore: ObservableObject {
     /// what every existing restore path expects.
     @Published private(set) var selectedProjectID: UUID?
 
+    /// The bookmarked document covering the detail column, or nil. It covers whatever was there,
+    /// session or project, and leaves it selected: closing the document goes back to it.
+    @Published private(set) var selectedBookmarkID: UUID?
+
+    func showBookmark(_ id: UUID?) {
+        selectedBookmarkID = id
+        // Back on screen, so seen: `deselectProject`'s rule.
+        if id == nil, selectedProjectID == nil, let session = selectedSessionID { setUnread(session, false) }
+    }
+
+    /// What the conversation is called: its open tab's title, else the name search knows it by.
+    func title(ofConversation id: String) -> String? {
+        if let uuid = UUID(uuidString: id),
+           let session = repos.lazy.flatMap(\.sessions).first(where: { $0.pinnedConversationID == uuid }) { return session.title }
+        return nil
+    }
+
+    /// The bookmarks list and what it reads. nil in a test or before launch finishes.
+    var bookmarks: BookmarkService?
+
+    /// The list last recorded on the fleet wire: `FleetProjection` reads this, the
+    /// `intakeSummaries` rule.
+    private(set) var bookmarkRows: [WireBookmark]?
+
+    func recordBookmarks(_ rows: [WireBookmark]) {
+        guard rows != bookmarkRows else { return }
+        bookmarkRows = rows
+        if let open = selectedBookmarkID, !rows.contains(where: { $0.id == open }) { showBookmark(nil) }
+        emit(.bookmarksChanged(rows))
+    }
+
     func selectProject(_ id: UUID) {
         let from = displayedTarget(session: selectedSessionID)
+        selectedBookmarkID = nil
         selectedProjectID = id
         noteSelectionChange(from: from, to: displayedTarget(session: selectedSessionID))
         // Project selection is not persisted, but the history is — and nothing else here
@@ -313,7 +346,7 @@ final class SessionStore: ObservableObject {
     /// terminal is what the detail column shows. Behind a project view it is still selected
     /// (it is what `deselectProject` falls back to) yet hidden, and renaming a row the user is
     /// not looking at — from a key pressed while looking at something else — is a surprise.
-    var renamableSessionID: UUID? { selectedProjectID == nil ? selectedSessionID : nil }
+    var renamableSessionID: UUID? { selectedProjectID == nil && selectedBookmarkID == nil ? selectedSessionID : nil }
 
     /// The project whose view fills the detail column, or nil when a terminal does. ⌘N and
     /// the New Session rows open their tab here: following the session hidden behind the view
@@ -7221,6 +7254,11 @@ final class SessionStore: ObservableObject {
     /// and closing a terminal the user cannot see is exactly what ⌘W must not do.
     @discardableResult
     func closeSelectedSession() -> Bool {
+        // A document is up: ⌘W closes it, for the project view's reason.
+        if selectedBookmarkID != nil {
+            showBookmark(nil)
+            return true
+        }
         if selectedProjectID != nil {
             deselectProject()
             return true
@@ -12723,7 +12761,7 @@ final class SessionStore: ObservableObject {
                 // session that will reappear when the project view closes, but that
                 // session's terminal is not on screen right now, so a completion under it
                 // must not be swallowed as "viewed".
-                isViewed: active && selectedProjectID == nil && selectedSessionID == transition.id
+                isViewed: active && selectedProjectID == nil && selectedBookmarkID == nil && selectedSessionID == transition.id
             ) {
             case .none:
                 continue

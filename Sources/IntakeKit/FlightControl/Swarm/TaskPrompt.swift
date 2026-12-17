@@ -34,8 +34,16 @@ public enum TaskPrompt {
         (a probe may also be {"env":"NAME"}). Commit the work you have finished before you write a need.
         """
 
+    private static let opening = "Your task is "
+
+    /// Whether `prompt` is one this type wrote: Flight Control set the agent to work, not a
+    /// person. A transcript may hold it inside the wrapper claude puts around a paste.
+    public static func wrote(_ prompt: String) -> Bool {
+        prompt.range(of: #"^\s*(<pasted_content[^>]*>\s*)?"# + opening + #"\S+: "#, options: .regularExpression) != nil
+    }
+
     public static func text(for task: TaskDetail) -> String {
-        let head = "Your task is \(task.id): \(clean(task.title))."
+        let head = "\(opening)\(task.id): \(clean(task.title))."
         let tail = """
             Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed, run `br close \(task.id)`.

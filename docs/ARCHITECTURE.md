@@ -2976,6 +2976,43 @@ a real, terminal-focused UI test can, which is what
 `TerminalSmokeTests.testCommandKOpensTheSearchOverlayOverAFocusedTerminal` exists for — its own
 test rather than a group, so an unrelated failure elsewhere in the suite cannot stop it running.
 
+## Bookmarks (`Sources/FlightDeck/Bookmarks/`)
+
+The documents agents made for the person, on the Mac (sidebar row, ⇧⌘B) and the phone.
+
+**What gets in.** `BookmarkScanner` reads agent replies from the search index
+(`SQLiteSearchIndex.replies`, so every agent is covered with no hook of its own) and bookmarks a
+file when all of these hold:
+
+- The reply ended its turn. Claude's transcript says so (`stop_reason`); another agent's newest
+  reply counts once it has been quiet for 20 s.
+- The reply names the file, the file exists, and the turn wrote it or it changed within 6 hours.
+- It matches the patterns in Settings → Bookmarks (`BookmarkRules`). Plan mode's own plan files
+  never match, whatever the patterns say.
+- The turn answered the person. `BookmarkTurn` reads the transcript back to the turn's start: the
+  index drops `isMeta` records, and another agent's message is one. A swarm agent's task prompt
+  (`TaskPrompt.wrote`) counts as an agent's.
+
+Over 14 days of real transcripts (2026-12-16) the last rule took 104 documents to 48, and the ones
+it dropped were reviews and contracts agents wrote for each other.
+
+**One document, many files.** `BookmarkIdentity` maps a worktree's path to the main checkout's and
+drops the extension, so a report merged from a worktree, or written as both HTML and Markdown, is
+one bookmark.
+
+**It outlives its file.** `BookmarkVault` keeps a copy in `<state dir>/Bookmarks/<id>/`, with the
+local assets an HTML page names. A read tries the original, then the main checkout, then the copy.
+
+**Leaving.** Opening it on either device restarts the count (14 days by default); a kept one never
+leaves. `bookmarks.json` remembers what left, so an unchanged file is not bookmarked again.
+
+**On the wire.** `FleetSnapshot.bookmarks` (nil from an older Mac, which is the phone's cue to
+show nothing and send nothing), `bookmarks.changed` (gated on `FleetCapability.bookmarks`), the
+`bookmark` command and `bookmark.read`, which needs no open tab where `file.read` does.
+
+"Open in …" names the Mac's own default app: `DefaultBrowser` asks the system for the `https`
+handler for a page, and for the file's default app otherwise. No browser is named in code.
+
 ## Intake (`Sources/IntakeKit/`, `Sources/FlightDeck/Intake/`)
 
 Turns a typed intent into a reviewed diff against the bead graph, then releases it. Full

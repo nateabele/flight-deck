@@ -472,7 +472,9 @@ struct SessionSidebar: View {
         // `SessionStore.swift`'s `selectedSessionID` `didSet` comment, which also covers
         // `beginRename()`'s `tagNextSelectionChange` call just above in this file.
         let selectionBinding = Binding<UUID?>(
-            get: { store.selectedProjectID ?? store.selectedSessionID },
+            // No row is selected under an open document, so clicking the session it covers is a
+            // selection change, which is what closes the document.
+            get: { store.selectedBookmarkID == nil ? store.selectedProjectID ?? store.selectedSessionID : nil },
             set: { newValue in
                 #if DEBUG
                 store.tagNextSelectionChange("List(selection:) binding")
@@ -661,7 +663,10 @@ struct SessionSidebar: View {
             store.acceptDroppedURLs(urls) != nil
         }
         .safeAreaInset(edge: .bottom) {
-            Group {
+            VStack(spacing: 6) {
+                if let bookmarks = store.bookmarks {
+                    BookmarksSidebarButton(store: store, service: bookmarks)
+                }
                 // A split button when there's a menu to offer: the full-width label runs the
                 // default action, and the chevron sits INSIDE the same pill behind a divider,
                 // so it reads as one control rather than the stray floating glyph the older

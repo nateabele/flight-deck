@@ -17,6 +17,7 @@ struct FlightDeckCommands: Commands {
         FontSizeCommands(store: store, preferences: preferences)
         TabNavigationCommands(store: store)
         SearchCommands()
+        BookmarkCommands()
         InspectorMenuShell()
         // Tools before Run: the order the bar has always had (View, Tools, Run, Window).
         ToolsMenuShell()

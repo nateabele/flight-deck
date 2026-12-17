@@ -408,7 +408,7 @@ final class FleetService: ObservableObject {
     }
 
     /// Why `FleetService.openConversation` below could not open one.
-    private enum OpenConversationFailure: Error {
+    enum OpenConversationFailure: Error {
         /// `conversationID` is neither a UUID nor a cloud session the index holds — nothing
         /// `SearchActivation.plan`, or `SessionStore.openConversation`'s pinning, could ever
         /// act on. Wire code: `unknown_conversation`.
@@ -487,8 +487,8 @@ final class FleetService: ObservableObject {
     /// `SessionStore.openConversation` now returns the id it actually opened or selected, `nil`
     /// on every path that filed nothing, which is what makes that failure mode unrepresentable
     /// here rather than merely untested.
-    private func openConversation(
-        conversationID: String, projectPath: String
+    func openConversation(
+        conversationID: String, projectPath: String, selecting: Bool = false
     ) -> Result<UUID, OpenConversationFailure> {
         guard UUID(uuidString: conversationID) != nil else { return .failure(.unknownConversation) }
         let known = (try? store.searchIndex?.conversationNames()) ?? [:]
@@ -518,11 +518,11 @@ final class FleetService: ObservableObject {
             workingDirectory: location?.workingDirectory ?? "",
             transcriptPath: location?.transcriptPath ?? ""
         )
-        // `selecting: false`: this is a client request, and under the client-selection rule
+        // `selecting` is false for a client request, and under the client-selection rule
         // (see `SessionStore.select(_:selecting:)`) a phone's `search.open` must not move the
         // desk's selection off whatever is on screen.
         guard let id = store.openConversation(
-            store.searchActivation(for: result), directoryExists: store.teleportWorktreeExists, selecting: false
+            store.searchActivation(for: result), directoryExists: store.teleportWorktreeExists, selecting: selecting
         ) else {
             return .failure(.launchFailed())
         }
@@ -746,6 +746,7 @@ final class FleetService: ObservableObject {
         if case .sessionCloudChanged = event { return FleetCapability.cloud }
         if case .sessionMovingChanged = event { return FleetCapability.moving }
         if case .hostChanged = event { return FleetCapability.hosts }
+        if case .bookmarksChanged = event { return FleetCapability.bookmarks }
         return nil
     }
 
@@ -1144,6 +1145,15 @@ final class FleetService: ObservableObject {
                 case .failure(let code):
                     Self.logger.info("check=file_read code=\(code.code, privacy: .public)")
                     reply(.err(cid: cid, code: code.code))
+                }
+            }
+        case .bookmarkRead(let id, let path, let offset, let limit, let maxPixel):
+            // `fileRead`'s shape and reasons, for a document that may have no tab left.
+            guard let bookmarks = store.bookmarks else { return reply(.err(cid: cid, code: "unknown_bookmark")) }
+            Task { @MainActor in
+                switch await bookmarks.read(id, path: path, offset: offset, limit: limit, maxPixel: maxPixel) {
+                case .success(let chunk): reply(.fileChunk(cid: cid, chunk))
+                case .failure(let code): reply(.err(cid: cid, code: code.code))
                 }
             }
         case .recentlyClosed:
@@ -1968,6 +1978,8 @@ final class FleetService: ObservableObject {
                 return .err(cid: cid, code: "terminal_unavailable")
             }
             store.reopenClosedSession(id: session)
+        case .bookmark(let id, let action):
+            store.bookmarks?.perform(action, on: id)
         case .setProjectCollapsed(let id, let isCollapsed):
             guard store.projectExists(id) else { return .err(cid: cid, code: "unknown_project") }
             store.setCollapsed(isCollapsed, forProjectAt: id)
