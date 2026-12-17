@@ -260,6 +260,41 @@ final class SpokenTextTests: XCTestCase {
             "Before. There's a code example on screen. After.")
     }
 
+    /// A fence can open on a list item's own line. Read as text, its closing line would open a
+    /// fence of its own and swallow the rest of the plan.
+    func testPlanChunksFenceOpeningOnAListItem() {
+        for marker in ["-", "*", "1.", "- 2)"] {
+            let plan = "Before.\n\n\(marker) ```sh\n  # code\n  ```\n- After that, ship it."
+            XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+                "Before. There's a code example on screen. After that, ship it.", marker)
+        }
+    }
+
+    /// Inside a quote every line of the fence, its closing one included, carries the `>`.
+    func testPlanChunksFenceOpeningOnAQuotedLine() {
+        for lead in ["> ", ">", "> > ", "- > "] {
+            let rest = lead.replacingOccurrences(of: "-", with: " ")
+            let plan = "Before.\n\n\(lead)```sh\n\(rest)# code\n\(rest)```\n\nAfter that, ship it."
+            XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+                "Before. There's a code example on screen. After that, ship it.", lead)
+        }
+        XCTAssertEqual(SpokenText.planChunks("> - ```sh\n>   make\n>   ```\n> Then rest.").joined(separator: " "),
+            "There's a code example on screen. Then rest.")
+    }
+
+    /// A quote that ends takes its unclosed fence with it.
+    func testPlanChunksUnclosedQuotedFenceEndsWithTheQuote() {
+        XCTAssertEqual(SpokenText.planChunks("> ```\n> make\n\nAfter that, ship it.").joined(separator: " "),
+            "There's a code example on screen. After that, ship it.")
+    }
+
+    /// Inline code on an item or a quoted line is still not a fence.
+    func testPlanChunksInlineTripleBacktickOnAnItemIsNotAFence() {
+        let spoken = SpokenText.planChunks("- ```make```\n> ```test```\n\nShip it.").joined(separator: " ")
+        XCTAssertTrue(spoken.contains("Ship it."), spoken)
+        XCTAssertFalse(spoken.contains(SpokenText.codeExampleLine), spoken)
+    }
+
     /// A sentence closed inside quotes or brackets is already ended: no extra full stop.
     func testPlanChunksAddNoStopAfterAClosingQuoteOrBracket() {
         let plan = "He said \"done.\"\n\nIs it ready?)\n\nAnd \"why?\"\n\nNo mark\n"

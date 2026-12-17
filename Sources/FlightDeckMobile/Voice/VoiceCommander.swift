@@ -470,6 +470,10 @@ final class VoiceCommander {
     /// A reply that fits in one chunk is read whole. A longer one (or a plan) opens with its
     /// first chunk and the offer of the rest (§6.3), and "read more" continues in chunks.
     ///
+    /// **It always answers.** With the link down it says so, rather than reading a question the
+    /// phone still holds from before. The one silence is a link that drops while a fetch is out:
+    /// "Lost the Mac." is said for that, and must be the last word.
+    ///
     /// *Builder's call:* whether a reply was conditioned is not recorded anywhere the phone
     /// keeps, so length decides. A conditioned reply is one to three short sentences (§5.4),
     /// which is one chunk, so it is read whole; an unconditioned long one gets the brief.
@@ -483,18 +487,23 @@ final class VoiceCommander {
             self.unread = (target, Array(unread.chunks.dropFirst()), unread.plan)
             return say(chunk, opensFollowUp: true)
         }
+        guard fleet.isConnected else { return say(VoiceLines.notConnected) }
         if let gate = wire?.planGate { return readPlan(gate, of: target, rereads: rereads) }
         guard let wire, Self.needsInput(wire) else { return readReply(of: target, rereads: rereads) }
         fleet.fetchOpenPrompt(for: target) { [weak self] prompt in
-            guard let self else { return }
+            guard let self, fleet.isConnected else { return }
+            guard let live = liveSession(target) else {
+                unread = nil
+                return say(VoiceLines.noSession)
+            }
             // A plan can open while the fetch is out; it is what is open now.
-            if liveSession(target)?.planGate != nil { return reread(of: target, after: rereads) }
+            if live.planGate != nil { return reread(of: target, after: rereads) }
             switch prompt {
             case .permission?, .question?:
-                guard let live = liveSession(target) else { return }
                 unread = nil
-                // The prompt is already fetched: speaking it does not ask the Mac again.
-                session.speakFetched(prompt, for: live)
+                // The prompt is already fetched: speaking it does not ask the Mac again. Not
+                // spoken means it was answered meanwhile, so read what is open now instead.
+                if !session.speakFetched(prompt, for: live) { reread(of: target, after: rereads) }
             case .signIn?, nil:
                 readReply(of: target, rereads: rereads)
             }
@@ -507,7 +516,7 @@ final class VoiceCommander {
             return speakPlan(plan, gate: gate, of: target)
         }
         fleet.latestItems(for: target) { [weak self] result in
-            guard let self else { return }
+            guard let self, fleet.isConnected else { return }
             // The fetch took time: if the plan was answered or replaced meanwhile, its text is
             // stale news and speaking it would describe a decision already made. "Read it" still
             // answers, with whatever is open now.
@@ -551,7 +560,7 @@ final class VoiceCommander {
     /// The last reply, cleaned: whole when it fits in one chunk, else its brief and the offer.
     private func readReply(of target: UUID, rereads: Int) {
         fleet.latestItems(for: target) { [weak self] result in
-            guard let self else { return }
+            guard let self, fleet.isConnected else { return }
             // A plan that opened while the fetch was out outranks the reply.
             if liveSession(target)?.planGate != nil { return reread(of: target, after: rereads) }
             guard let items = try? result.get() else {

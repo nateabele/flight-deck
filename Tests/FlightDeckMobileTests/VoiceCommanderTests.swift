@@ -809,6 +809,61 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertEqual(spoken, before)
     }
 
+    /// The same drop as the real port reports it: the fetch fails, so there is no prompt at all.
+    func testFailedDialogFetchFromReadItSaysNothingOnceTheLinkIsDown() {
+        waiting(on: .permission(callID: "c1", tool: "Bash", summary: "ls"))
+        fleet.holdsPromptFetches = true
+        say("read it")
+        let before = spoken
+        fleet.isConnected = false
+        fleet.prompts = [:]
+        fleet.itemsFailure = .disconnected
+        fleet.releasePromptFetches()
+        XCTAssertEqual(spoken, before)
+    }
+
+    /// The link was down before "read it" was said: a question the phone still holds is not read
+    /// (the Mac may have moved on), and the silence is explained.
+    func testReadItSaysNotConnectedWithACachedQuestion() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        fleet.isConnected = false
+        say("read it")
+        XCTAssertEqual(spoken, [VoiceLines.notConnected])
+    }
+
+    /// "Read more" needs no link: the chunks are already on the phone.
+    func testReadMoreContinuesWithTheLinkDown() {
+        openPlan(gate(plan: longPlan))
+        say("read it")
+        fleet.isConnected = false
+        say("read more")
+        XCTAssertEqual(spoken.last, SpokenText.planChunks(longPlan)[1])
+    }
+
+    /// The question was answered at the desk while the fetch was out: the last reply is read.
+    func testReadItReadsTheReplyWhenTheSessionStopsWaitingDuringTheFetch() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        fleet.items[seed] = [userTurn, reply("Going with Rust.")]
+        fleet.holdsPromptFetches = true
+        say("read it")
+        set(seed) { $0.activity = "busy" }
+        fleet.releasePromptFetches()
+        XCTAssertEqual(spoken, ["Going with Rust."])
+    }
+
+    func testReadItSaysNoSessionWhenTheSessionLeavesDuringTheFetch() {
+        for prompt in [OpenPrompt.question(callID: "toolu_q", [rustOrGo]), nil] {
+            fleet.voiceSessions = [session(seed, "Seed", "waiting")]
+            fleet.holdsPromptFetches = true
+            say("read it")
+            let before = spoken.count
+            fleet.voiceSessions = []
+            fleet.prompts[seed] = prompt
+            fleet.releasePromptFetches()
+            XCTAssertEqual(Array(spoken.dropFirst(before)), [VoiceLines.noSession])
+        }
+    }
+
     func testApproveStillWorksAfterReadingPartOfAPlan() {
         openPlan(gate(plan: longPlan))
         say("read it")
@@ -893,6 +948,17 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertEqual(spoken, before)
     }
 
+    /// A close and reopen: the Mac keeps the queue under the same id, so the phone must keep
+    /// its record through the gap or the later expiry is silent.
+    func testExpiryAfterTheSessionLeftAndReturnedIsAnnounced() {
+        guard let token = sendRunTheTests() else { return }
+        fleet.publish([session(auth, "Auth", "idle")])
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        fleet.onPromptExpired?(seed, token)
+        XCTAssertEqual(spoken.last, "Seed never got your message: run the tests.")
+    }
+
+    /// The record outlives the session, but a line about a session that is gone has no title.
     func testExpiryOfASessionThatLeftTheFleetIsNotAnnounced() {
         guard let token = sendRunTheTests() else { return }
         fleet.publish([session(auth, "Auth", "idle")])
@@ -927,5 +993,70 @@ final class VoiceCommanderTests: XCTestCase {
         let again = await voice.turnOn()
         XCTAssertTrue(again)
         XCTAssertEqual(spoken.count, before + 2, "said once, not at every turn on")
+    }
+
+    private let lostTests = "Seed never got your message: run the tests."
+    private let lostBuild = "Seed never got your message: fix the build."
+
+    /// Two spoken prompts sent and everything said so far finished.
+    private func sendTwo() -> [UUID] {
+        for text in ["run the tests", "fix the build"] {
+            say(text)
+            clock.advance(2)
+        }
+        _ = spoken
+        return fleet.sentCommands.compactMap {
+            if case .prompt(_, let token, _, _) = $0 { return token }
+            return nil
+        }
+    }
+
+    /// Only a line that started counts as said: a tap that cuts the first must not lose the second.
+    func testALostPromptLineCutBeforeItStartsIsSaidAtTheNextTurnOn() async {
+        let tokens = sendTwo()
+        voice.turnOff()
+        tokens.forEach { fleet.onPromptExpired?(seed, $0) }
+        let before = speaker.spoken.count
+
+        _ = await voice.turnOn()
+        XCTAssertEqual(Array(speaker.spoken.dropFirst(before)), [lostTests], "the premise: the second is waiting")
+        voice.tap()
+        voice.turnOff()
+
+        _ = await voice.turnOn()
+        XCTAssertEqual(Array(spoken.dropFirst(before)), [lostTests, lostBuild], "only the second is said again")
+
+        voice.turnOff()
+        _ = await voice.turnOn()
+        XCTAssertEqual(spoken.count, before + 2)
+    }
+
+    /// A dropped link clears what is waiting too.
+    func testALostPromptLineDroppedWithTheLinkIsSaidAtTheNextTurnOn() async {
+        let tokens = sendTwo()
+        voice.turnOff()
+        tokens.forEach { fleet.onPromptExpired?(seed, $0) }
+        let before = speaker.spoken.count
+
+        _ = await voice.turnOn()
+        fleet.isConnected = false
+        clock.advance(0.6)
+        XCTAssertEqual(Array(spoken.dropFirst(before)), [lostTests, VoiceLines.lostMac])
+        voice.turnOff()
+
+        _ = await voice.turnOn()
+        XCTAssertEqual(Array(spoken.dropFirst(before)), [lostTests, VoiceLines.lostMac, lostBuild])
+    }
+
+    /// The same loss with voice on throughout: a line queued behind another and cut.
+    func testALostPromptLineQueuedWhileOnAndCutIsSaidAtTheNextTurnOn() async {
+        let tokens = sendTwo()
+        let before = speaker.spoken.count
+        tokens.forEach { fleet.onPromptExpired?(seed, $0) }
+        voice.tap()
+        voice.turnOff()
+
+        _ = await voice.turnOn()
+        XCTAssertEqual(Array(spoken.dropFirst(before)), [lostTests, lostBuild])
     }
 }

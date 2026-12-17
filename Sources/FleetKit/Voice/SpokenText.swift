@@ -136,8 +136,9 @@ public enum SpokenText {
         var block: [String] = []
         var table: [String] = []
         /// The marker that opened the fence being skipped: only a line of its own character,
-        /// at least as long, closes it. A ``` line inside a ~~~ fence is code.
-        var fence: (char: Character, length: Int)?
+        /// at least as long, closes it. A ``` line inside a ~~~ fence is code. `quotes` is how
+        /// many `>` the fence sits behind: its own lines carry them too, the closing one included.
+        var fence: (char: Character, length: Int, quotes: Int)?
 
         func add(_ raw: String) {
             let text = clean(raw)
@@ -165,11 +166,15 @@ public enum SpokenText {
         for line in markdown.components(separatedBy: .newlines) {
             let t = line.trimmingCharacters(in: .whitespaces)
             if let open = fence {
-                if t.count >= open.length, t.allSatisfy({ $0 == open.char }) { fence = nil }
-                continue
+                if let code = unquoted(t, open.quotes) {
+                    if code.count >= open.length, code.allSatisfy({ $0 == open.char }) { fence = nil }
+                    continue
+                }
+                // The quote ended, and its unclosed fence with it: this line is plan text.
+                fence = nil
             }
-            if let marker = fenceMarker(t) {
-                fence = marker
+            if let opened = fenceOpened(by: t) {
+                fence = opened
                 flushBlock(); flushTable()
                 if pieces.last != codeExampleLine { pieces.append(codeExampleLine) }
                 continue
@@ -193,6 +198,35 @@ public enum SpokenText {
         }
         flushBlock(); flushTable()
         return chunks(pieces.joined(separator: " "))
+    }
+
+    /// The fence `line` opens, looking past the list and quote markers in front of it: in
+    /// "- ```sh" the fence opens on the item's own line. Missed there, its closing line would
+    /// read as an opening one and swallow the rest of the plan.
+    private static func fenceOpened(by line: String) -> (char: Character, length: Int, quotes: Int)? {
+        var text = line
+        var quotes = 0
+        while true {
+            if let marker = fenceMarker(text) { return (marker.char, marker.length, quotes) }
+            if let quoted = match(text, "^>[ \\t]*(.*)$") {
+                quotes += 1
+                text = quoted
+            } else if let item = match(text, "^(?:[-*+]|\\d+[.)])[ \\t]+(.*)$") {
+                text = item
+            } else {
+                return nil
+            }
+        }
+    }
+
+    /// `line` without its first `depth` quote markers, or nil when it has fewer.
+    private static func unquoted(_ line: String, _ depth: Int) -> String? {
+        var text = line
+        for _ in 0..<depth {
+            guard let quoted = match(text, "^>[ \\t]*(.*)$") else { return nil }
+            text = quoted
+        }
+        return text
     }
 
     /// The fence a line opens, or nil. A run of three or more backticks or tildes; a backtick
