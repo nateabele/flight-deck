@@ -29,25 +29,91 @@ final class TowerExecutor {
     /// The names the held prompts were made under: a closed session can no longer say its own.
     private var names: [UUID: String] = [:]
     /// Held prompts this executor already delivered, so a `.duplicate` for one of them is the
-    /// expected echo and anything else is a prompt the store refused.
-    private var delivered: Set<UUID> = []
+    /// expected echo and anything else is a prompt the store refused. The newest
+    /// `watchedLimit`: the echo comes from a resend, seconds after, never a day later.
+    private var delivered: [UUID] = []
 
-    /// Lines the phone plan speaks on its own: a held prompt that went out, or could not, and
-    /// "Checking." while a question about a session takes more than two seconds.
+    /// A prompt the store queued rather than typed, under its step token: what to say if the
+    /// store's own window (`SessionStore.phonePromptWindow`) runs out before it is typed. The
+    /// tower said "Passed along" for it, and the store's `promptExpired` carries only the token.
+    private struct Queued {
+        let token: UUID
+        let name: String
+        let text: String
+    }
+    private var queued: [Queued] = []
+    /// Bounds `queued` and `delivered`. The store drops a queued prompt within fifteen minutes,
+    /// and fifty is more than anyone says to the tower in that time; past it, the oldest goes,
+    /// so a day of use never grows either list.
+    static let watchedLimit = 50
+
+    /// Lines the phone plan speaks on its own: a held prompt that went out, or could not, a
+    /// passed-along prompt the store let expire, and "Checking." while a question about a session
+    /// takes more than two seconds. Newest kept: nothing reads it on this branch, and a first
+    /// reader must not be handed hours of stale lines at once.
     let news: AsyncStream<String>
     private let newsOut: AsyncStream<String>.Continuation
+
+    /// The same notices as `news` minus "Checking.", kept until the next tower reply says them
+    /// (`takeUnheard`). `flightdeck tower` reads no stream, so without this a held prompt that
+    /// could not go out would be said to nobody: the "losing words silently" the spec forbids.
+    private var unheard: [String] = []
+    /// The newest lines kept for the next reply; past it the oldest are dropped. Twenty is more
+    /// than a person can take in at the head of one reply anyway.
+    static let unheardLimit = 20
 
     init(port: TowerFleetPort, now: @escaping () -> Date = Date.init) {
         self.port = port
         self.now = now
-        (news, newsOut) = AsyncStream<String>.makeStream()
+        (news, newsOut) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(Self.unheardLimit))
         port.onFleetChange { [weak self] in self?.recheckWaiting() }
     }
 
     /// Puts a line on `news` that is not about a held prompt. For the investigation's
     /// "Checking.": there is no streaming reply channel, and the reply itself comes only with
-    /// the answer, so `news` is the one way to say something before it.
+    /// the answer, so `news` is the one way to say something before it. Not kept for the next
+    /// reply: by then the answer has come, and "Checking." would be noise.
     func announce(_ line: String) { newsOut.yield(line) }
+
+    /// A notice about words the person gave the tower: on `news` now, and kept for the next reply.
+    private func notice(_ line: String) {
+        newsOut.yield(line)
+        unheard.append(line)
+        if unheard.count > Self.unheardLimit { unheard.removeFirst(unheard.count - Self.unheardLimit) }
+    }
+
+    /// The notices no reply has said yet, oldest first, and forgets them: each is said once.
+    func takeUnheard() -> [String] {
+        defer { unheard = [] }
+        return unheard
+    }
+
+    /// The store's word on prompts it queued: typed, or dropped at the end of its window. Fed
+    /// from `FleetService`'s event tap, the same batches the phones are sent, so the store needs
+    /// no hook of its own and nothing changes for anyone else who reads those events.
+    func observe(_ events: [FleetEvent]) {
+        guard !queued.isEmpty else { return }
+        for event in events {
+            switch event {
+            case .promptTyped(_, let token):
+                queued.removeAll { $0.token == token }
+            case .promptExpired(_, let token):
+                guard let i = queued.firstIndex(where: { $0.token == token }) else { continue }
+                let lost = queued.remove(at: i)
+                notice("\(lost.name) never got: \(lost.text)")
+            default:
+                continue
+            }
+        }
+    }
+
+    /// Remembers a `.queued` dispatch, so its expiry can be said.
+    private func watch(_ d: SessionStore.PromptDispatch, token: UUID, name: String, text: String) {
+        guard case .queued = d else { return }
+        queued.removeAll { $0.token == token }
+        queued.append(Queued(token: token, name: name, text: text))
+        if queued.count > Self.watchedLimit { queued.removeFirst(queued.count - Self.watchedLimit) }
+    }
 
     // MARK: run
 
@@ -133,9 +199,16 @@ final class TowerExecutor {
     private func prompt(_ text: String, mode: TowerPromptMode, to id: UUID, name: String, token: UUID) async -> String {
         let activity = port.activity(of: id)
         let idle = activity == nil || activity == "idle"
+        // Every submit here is watched: a `.queued` one is "Passed along", and must not then
+        // expire with nobody told.
+        func submit() -> SessionStore.PromptDispatch {
+            let d = port.submit(text, token: token, to: id)
+            watch(d, token: token, name: name, text: text)
+            return d
+        }
         switch mode {
         case .now:
-            return sendLine(port.submit(text, token: token, to: id), name, idle: idle)
+            return sendLine(submit(), name, idle: idle)
         case .redirect:
             if !idle {
                 // The store's own interrupt, so an idle tab never gets a key typed into its prompt.
@@ -145,9 +218,9 @@ final class TowerExecutor {
                     return "\(name) didn't stop, so I sent nothing."
                 }
             }
-            return sendLine(port.submit(text, token: token, to: id), name, idle: true)
+            return sendLine(submit(), name, idle: true)
         case .wait:
-            if idle { return sendLine(port.submit(text, token: token, to: id), name, idle: true) }
+            if idle { return sendLine(submit(), name, idle: true) }
             // A retried request must not hold the same prompt twice.
             if !waiting.contains(where: { $0.token == token && $0.session == id }) {
                 waiting.append(TowerWait(session: id, text: text, token: token, since: now()))
@@ -229,7 +302,9 @@ final class TowerExecutor {
             guard await port.waitForActivity(id, toBe: "idle", within: Self.openWait) else {
                 return TowerDone(session: id, line: "Opened \(shown), but I didn't send the prompt.")
             }
-            switch port.submit(prompt, token: token, to: id) {
+            let dispatch = port.submit(prompt, token: token, to: id)
+            watch(dispatch, token: token, name: shown, text: prompt)
+            switch dispatch {
             case .sent, .queued:
                 return TowerDone(session: id, line: "Opened \(shown) and told it.")
             case let other:
@@ -251,23 +326,25 @@ final class TowerExecutor {
         var keep: [TowerWait] = []
         for held in waiting {
             guard let s = view.sessions.first(where: { $0.id == held.session }) else {
-                newsOut.yield("\(names[held.session] ?? "That session") closed before I could pass on: \(held.text)")
+                notice("\(names[held.session] ?? "That session") closed before I could pass on: \(held.text)")
                 continue
             }
             guard s.activity == "idle" else { keep.append(held); continue }
             let dispatch = port.submit(held.text, token: held.token, to: held.session)
             switch dispatch {
             case .sent, .queued:
-                delivered.insert(held.token)
-                newsOut.yield("\(s.name) finished, so I passed on: \(held.text)")
+                delivered.append(held.token)
+                if delivered.count > Self.watchedLimit { delivered.removeFirst(delivered.count - Self.watchedLimit) }
+                watch(dispatch, token: held.token, name: s.name, text: held.text)
+                notice("\(s.name) finished, so I passed on: \(held.text)")
             case .duplicate:
                 // Ours already went out under this token: quiet. Any other duplicate means the
                 // store dropped the text, and words are never lost without a line.
                 if !delivered.contains(held.token) {
-                    newsOut.yield("\(s.name) had already taken that message, so I couldn't pass on: \(held.text)")
+                    notice("\(s.name) had already taken that message, so I couldn't pass on: \(held.text)")
                 }
             default:
-                newsOut.yield("\(Self.reason(dispatch, s.name)), so I couldn't pass on: \(held.text)")
+                notice("\(Self.reason(dispatch, s.name)), so I couldn't pass on: \(held.text)")
             }
         }
         waiting = keep
@@ -280,7 +357,7 @@ final class TowerExecutor {
         guard !waiting.isEmpty else { return }
         Self.logger.info("tower closing with \(self.waiting.count, privacy: .public) held prompts undelivered")
         for held in waiting {
-            newsOut.yield("The Mac app closed before I could pass on to \(names[held.session] ?? "that session"): \(held.text)")
+            notice("The Mac app closed before I could pass on to \(names[held.session] ?? "that session"): \(held.text)")
         }
         waiting = []
         names = [:]

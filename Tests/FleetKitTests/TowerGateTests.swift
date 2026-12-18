@@ -74,6 +74,19 @@ final class TowerGateTests: XCTestCase {
         }
     }
 
+    /// The final review's F6: the Mac's port reports `optionCount = 0` for a dialog no spoken
+    /// option can answer (several questions, a multi-select). The person is sent to the Mac, not
+    /// asked to pick from zero options.
+    func testADialogWithNoSpeakableOptionsIsAnsweredAtTheMac() {
+        var s = session(billing, "s1", "Billing", activity: "waiting", openCall: "q1")
+        s.optionCount = 0
+        let v = TowerFleetView(sessions: [s])
+        let line = TowerStep.ask("Billing's question has to be answered at the Mac.")
+        XCTAssertEqual(one(.answer(session: "s1", option: 1, label: nil, text: nil), view: v), line)
+        XCTAssertEqual(one(.answer(session: "s1", option: nil, label: nil, text: "yes"), view: v), line)
+        XCTAssertEqual(one(.answer(session: "s1", option: nil, label: "Postgres", text: nil), view: v), line)
+    }
+
     func testAnswerWithNoQuestionOpenIsAQuestion() {
         XCTAssertEqual(one(.answer(session: "s2", option: 1, label: nil, text: nil)),
                        .ask("Build isn't asking anything."))

@@ -292,4 +292,62 @@ final class TowerExecutorTests: XCTestCase {
         XCTAssertEqual(port.calls, ["interrupt", "submit"])
         XCTAssertEqual(done.line, "Told Billing.")
     }
+
+    // MARK: news the person has not heard (final review F2, F3)
+
+    func testUnheardNewsKeepsOnlyTheNewestLines() async {
+        let (port, ex) = make(activity: "busy")
+        for i in 0..<(TowerExecutor.unheardLimit + 5) {
+            _ = await ex.run(prompt(.wait, "note \(i)"), token: token, index: i)
+        }
+        port.remove(billing)
+        let unheard = ex.takeUnheard()
+        XCTAssertEqual(unheard.count, TowerExecutor.unheardLimit)
+        XCTAssertEqual(unheard.last, "Billing closed before I could pass on: note \(TowerExecutor.unheardLimit + 4)")
+        XCTAssertEqual(unheard.first, "Billing closed before I could pass on: note 5")
+        XCTAssertTrue(ex.takeUnheard().isEmpty, "taken once")
+    }
+
+    func testCheckingIsNotKeptForTheNextReply() {
+        let (_, ex) = make()
+        ex.announce(TowerInvestigation.checking)
+        XCTAssertTrue(ex.takeUnheard().isEmpty, "\"Checking.\" is stale by the next reply")
+    }
+
+    func testAQueuedPromptThatExpiresIsAnnounced() async {
+        let (port, ex) = make(activity: "busy")
+        port.submitResult = .queued
+        let done = await ex.run(prompt(.now), token: token)
+        XCTAssertEqual(done.line, "Passed along to Billing.")
+        ex.observe([.promptExpired(id: billing, token: TowerExecutor.stepToken(token, 0))])
+        XCTAssertEqual(ex.takeUnheard(), ["Billing never got: run the tests"])
+        let line = await nextNews(ex)
+        XCTAssertEqual(line, "Billing never got: run the tests")
+    }
+
+    func testAQueuedPromptThatWasTypedIsForgottenQuietly() async {
+        let (port, ex) = make(activity: "busy")
+        port.submitResult = .queued
+        _ = await ex.run(prompt(.now), token: token)
+        let step = TowerExecutor.stepToken(token, 0)
+        ex.observe([.promptTyped(id: billing, token: step)])
+        ex.observe([.promptExpired(id: billing, token: step)])
+        XCTAssertTrue(ex.takeUnheard().isEmpty)
+    }
+
+    func testAnExpiryForAPromptTheTowerDidNotSendIsIgnored() {
+        let (_, ex) = make()
+        ex.observe([.promptExpired(id: billing, token: UUID())])
+        XCTAssertTrue(ex.takeUnheard().isEmpty)
+    }
+
+    func testAHeldPromptThatGoesOutQueuedIsWatchedToo() async {
+        let (port, ex) = make(activity: "busy")
+        _ = await ex.run(prompt(.wait), token: token)
+        port.submitResult = .queued
+        port.setActivity(billing, "idle")
+        _ = ex.takeUnheard()     // "Billing finished, so I passed on: …"
+        ex.observe([.promptExpired(id: billing, token: token)])
+        XCTAssertEqual(ex.takeUnheard(), ["Billing never got: run the tests"])
+    }
 }

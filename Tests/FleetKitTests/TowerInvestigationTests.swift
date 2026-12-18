@@ -56,7 +56,7 @@ private final class ManualClock: Clock, @unchecked Sendable {
 /// Each call takes the next scripted reply. `.hang` waits until cancelled; `.held` waits until
 /// the test releases it with a reply.
 private final class ScriptedInvestigator: @unchecked Sendable {
-    enum Reply { case json(String), hang, held }
+    enum Reply { case json(String), hang, held, fail }
     private let lock = NSLock()
     private var script: [Reply]
     private var _inputs: [String] = []
@@ -85,6 +85,8 @@ private final class ScriptedInvestigator: @unchecked Sendable {
             case .hang:
                 try await Task.sleep(nanoseconds: 600_000_000_000)
                 throw CancellationError()
+            case .fail:
+                throw URLError(.cannotConnectToHost)
             case .held:
                 let json = await withCheckedContinuation { c in lock.withLock { release = c } }
                 return Data(json.utf8)
@@ -154,6 +156,16 @@ final class TowerInvestigationTests: XCTestCase {
         let answer = await investigation(model, lookups).run(question: "q", sessions: ["s1"], onSlow: {})
         XCTAssertEqual(lookups.runs.count, 6, "the closing call allows no seventh lookup")
         XCTAssertEqual(answer, TowerInvestigation.couldNotSettle)
+    }
+
+    /// The ledger's T6 minor: a model that cannot be reached is not "couldn't settle that from
+    /// the transcript. Ask the agent.", which blames the transcript and sends the person away.
+    func testAModelThatCannotBeReachedSaysSo() async {
+        let model = ScriptedInvestigator([.fail, .fail])
+        let lookups = FakeLookups()
+        let answer = await investigation(model, lookups).run(question: "q", sessions: ["s1"], onSlow: {})
+        XCTAssertEqual(answer, TowerInvestigation.modelUnreachable)
+        XCTAssertTrue(lookups.runs.isEmpty)
     }
 
     func testStopsAtTwentySeconds() async {

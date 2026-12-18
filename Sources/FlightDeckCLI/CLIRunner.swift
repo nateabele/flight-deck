@@ -951,11 +951,12 @@ final class CLIRunner {
 
     /// `tower`: one request, a fresh token each run. `--yes` sends `TowerRequest.latestPending`,
     /// because this process cannot know the id an earlier one was given: the Mac holds one
-    /// pending at a time and honours the sentinel for two minutes after it was held.
+    /// pending at a time, drops it at any other request, and honours the sentinel for two
+    /// minutes after it was held. So `--yes` confirms only a hold from the request just before.
     ///
-    /// Prints the line to speak, then each thing done, then what waits for a yes. Exit 0, or 3
-    /// when the tower's model could not be reached (nothing was done), or 1 for any other
-    /// refusal (`busy`, `bad_reply`).
+    /// Prints the line to speak (with any notices not yet heard in front), then each thing done,
+    /// then what waits for a yes. Exit 0, or 3 when the tower's model could not be reached or the
+    /// request ran past its deadline, or 1 for any other refusal (`busy`, `bad_reply`).
     private func tower(text: String?, session: String?, yes: Bool) {
         var selected: UUID?
         if let session {

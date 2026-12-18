@@ -12,8 +12,8 @@ struct VoiceSettingsSection: View {
 
     var body: some View {
         Section("Voice") {
-            choiceRows(title: "Tower model", choice: primaryBinding, allowsNone: false)
-            choiceRows(title: "Backup model", choice: secondaryBinding, allowsNone: true)
+            choiceRows(title: "Tower model", choice: primaryBinding, backup: false)
+            choiceRows(title: "Backup model", choice: secondaryBinding, backup: true)
             HStack {
                 Button(testing ? "Testing…" : "Test") { test() }
                     .disabled(testing)
@@ -35,18 +35,16 @@ struct VoiceSettingsSection: View {
     }
 
     @ViewBuilder
-    private func choiceRows(title: String, choice: Binding<TowerSettings.Choice?>, allowsNone: Bool) -> some View {
+    private func choiceRows(title: String, choice: Binding<TowerSettings.Choice?>, backup: Bool) -> some View {
         let current = choice.wrappedValue
         let slug = title.lowercased().replacingOccurrences(of: " ", with: "-")
         Picker(title, selection: Binding(
             get: { current?.provider.rawValue ?? "none" },
             set: { raw in
-                guard let provider = TowerSettings.Provider(rawValue: raw) else { choice.wrappedValue = nil; return }
-                choice.wrappedValue = provider == .claude
-                    ? .init(provider: .claude, model: "claude-haiku-5-5", effort: nil, localURL: nil)
-                    : .init(provider: .local, model: "", effort: nil, localURL: "http://127.0.0.1:11434/v1")
+                choice.wrappedValue = TowerSettings.switching(current, to: TowerSettings.Provider(rawValue: raw), backup: backup)
             })) {
-            if allowsNone { Text("None").tag("none") }
+            // Only the backup may be None: the tower needs a model to answer at all.
+            if backup { Text("None").tag("none") }
             Text("Claude").tag(TowerSettings.Provider.claude.rawValue)
             Text("A model on this Mac").tag(TowerSettings.Provider.local.rawValue)
         }
@@ -68,7 +66,7 @@ struct VoiceSettingsSection: View {
                     ?? AvailableModels(codex: nil, claude: nil).effortValues(agent: .claude, model: current.model)
                 if !efforts.isEmpty {
                     Picker("Effort", selection: Binding(
-                        get: { current.effort ?? "" },
+                        get: { TowerSettings.shownEffort(current.effort, among: efforts) },
                         set: { new in var c = current; c.effort = new.isEmpty ? nil : new; choice.wrappedValue = c })) {
                         Text("Default").tag("")
                         ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
@@ -100,7 +98,8 @@ struct VoiceSettingsSection: View {
         let settings = preferences.tower
         let available = models.detectedModels
         testing = true; testResult = nil
-        Task {
+        // On the main actor: it sets this view's state when the answer comes.
+        Task { @MainActor in
             let started = ContinuousClock.now
             let text: String
             do {
@@ -110,10 +109,8 @@ struct VoiceSettingsSection: View {
                                              schema: #"{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}"#)
                 let d = started.duration(to: .now).components
                 text = String(format: "Answered in %.1f s", Double(d.seconds) + Double(d.attoseconds) / 1e18)
-            } catch TowerModelError.failed(let why) {
-                text = "Failed: \(why)"
             } catch {
-                text = "Failed: \(error is TowerModelError ? "no answer" : "address not allowed")"
+                text = "Failed: \(TowerSettings.testFailure(error))"
             }
             testing = false; testResult = text
         }

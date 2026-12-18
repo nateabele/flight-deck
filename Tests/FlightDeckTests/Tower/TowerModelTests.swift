@@ -245,9 +245,18 @@ final class TowerModelTests: XCTestCase {
     }
 
     func testFallbackWithNoSecondRethrows() async {
-        let fb = FallbackTowerModel(primary: Canned(result: .failure(Boom())), secondary: nil, clock: TestClock(elapses: true))
+        let fb = FallbackTowerModel(primary: Canned(result: .failure(Boom())), secondary: nil, clock: TestClock(elapses: false))
         do { _ = try await fb.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
             XCTAssertTrue(error is Boom)
         }
+    }
+
+    /// The final review's F4: with "None" as the backup, a hung model still ends at the limit.
+    func testFallbackWithNoSecondStillHasATimeLimit() async {
+        let fb = FallbackTowerModel(primary: Hangs(), secondary: nil, clock: TestClock(elapses: true))
+        do { _ = try await fb.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
+            XCTAssertEqual(error as? TowerModelError, .unavailable)
+        }
+        XCTAssertFalse(fb.switched)
     }
 }

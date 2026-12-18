@@ -37,7 +37,8 @@ extension TowerRequest {
     /// A `confirm` that names no pending id: "yes to what you just held back". For a caller that
     /// cannot remember the id between one utterance and the next, which is the CLI: each
     /// `flightdeck tower` is its own process. The Mac honours it only for a hold made in the
-    /// last two minutes, so a yes typed long after cannot land on something nobody remembers.
+    /// last two minutes by the request just before it (any other request drops the hold), so a
+    /// yes cannot land on something the person has moved on from.
     /// The zero UUID because a random one can never be it.
     public static let latestPending = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 }
@@ -70,7 +71,7 @@ public struct TowerReply: Codable, Sendable, Equatable {
     public var pending: TowerPending?
     /// The tower asked a question instead of acting.
     public var asking: Bool
-    /// "model_unavailable", "busy", or nil.
+    /// "model_unavailable" (also a request past its deadline), "busy", "bad_reply", or nil.
     public var errorCode: String?
     public init(say: String, done: [TowerDone] = [], pending: TowerPending? = nil, asking: Bool = false,
                 errorCode: String? = nil) {

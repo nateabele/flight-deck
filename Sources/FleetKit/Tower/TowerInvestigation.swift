@@ -126,6 +126,9 @@ public struct TowerInvestigation: Sendable {
     public static let couldNotSettle = "I couldn't settle that from the transcript. Ask the agent."
     /// Said when the person stopped it.
     public static let stopped = "Stopped looking."
+    /// Said when the model could not be reached at all. Not `couldNotSettle`: that blames the
+    /// transcript and sends the person to the agent, when the fault is the tower's own model.
+    public static let modelUnreachable = "I couldn't reach the tower model to check that. Try again, or look on the screen."
     /// Each lookup's result is cut to this many characters: six of them still fit one model call.
     public static let resultLimit = 4_000
     /// The last call, after a limit, gets this long. Past the twenty seconds already, so short:
@@ -189,8 +192,11 @@ public struct TowerInvestigation: Sendable {
 
     private enum Outcome: Sendable {
         case answered(String)
-        /// A limit, a malformed reply or a model error: the closing call says what was found.
+        /// A limit or a malformed reply: the closing call says what was found.
         case limit
+        /// The model call itself failed. The closing call still gets its chance (a second model
+        /// may answer it), but if it fails too the line says the model was the problem.
+        case unreachable
         case cancelled
     }
 
@@ -201,7 +207,7 @@ public struct TowerInvestigation: Sendable {
             return TowerFindings(answer: answer, notes: notes.rendered(answer: answer))
         case .cancelled:
             return TowerFindings(answer: Self.stopped, notes: notes.rendered(answer: nil))
-        case .limit:
+        case .limit, .unreachable:
             // A stop that landed while the deadline won the race is still a stop.
             if Task.isCancelled { return TowerFindings(answer: Self.stopped, notes: notes.rendered(answer: nil)) }
             let closing = await Self.race(clock: clock, limit: Self.closingLimit) { () -> String? in
@@ -210,7 +216,9 @@ public struct TowerInvestigation: Sendable {
                 return text
             }
             if Task.isCancelled { return TowerFindings(answer: Self.stopped, notes: notes.rendered(answer: nil)) }
-            let answer = (closing ?? nil) ?? Self.couldNotSettle
+            var fallback = Self.couldNotSettle
+            if case .unreachable = outcome { fallback = Self.modelUnreachable }
+            let answer = (closing ?? nil) ?? fallback
             return TowerFindings(answer: answer, notes: notes.rendered(answer: answer))
         }
     }
@@ -221,7 +229,7 @@ public struct TowerInvestigation: Sendable {
             if Task.isCancelled { return .cancelled }
             let data: Data
             do { data = try await model(notes.message(left: maxLookups - done, closing: false)) } catch {
-                return Task.isCancelled ? .cancelled : .limit
+                return Task.isCancelled ? .cancelled : .unreachable
             }
             if Task.isCancelled { return .cancelled }
             // A malformed reply, an action kind among them, acts on nothing; the closing call

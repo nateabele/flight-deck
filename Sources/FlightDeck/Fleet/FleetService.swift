@@ -626,6 +626,11 @@ final class FleetService: ObservableObject {
             // A delivery can synchronously emit promptTyped. Defer it until this batch has
             // been queued to the sockets or a nested newer sequence overtakes its parent.
             DispatchQueue.main.async { [weak self] in self?.peerMessaging?.observe(batch) }
+            // The tower hears whether a prompt it said it "passed along" was typed or expired in
+            // the queue: the expiry is told to the person at the next reply. Read from the same
+            // batches the phones get, so the store needs no hook of its own. Only once built:
+            // a tower nobody has used sent nothing to watch.
+            DispatchQueue.main.async { [weak self] in self?.builtTower?.executor.observe(batch.map(\.event)) }
             // A closed tab takes its services down with it (§6.2): nothing should keep a port
             // forwarded for a session that no longer exists.
             for entry in batch {

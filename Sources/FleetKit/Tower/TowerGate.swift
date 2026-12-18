@@ -155,6 +155,10 @@ public enum TowerGate {
     private static func answer(_ action: TowerAction, _ s: TowerFleetView.Session, option: Int?, label: String?,
                               text: String?) -> TowerStep {
         guard let call = s.openCall, !s.isPermission else { return .ask("\(s.name) isn't asking anything.") }
+        // Zero is the Mac's port saying no one spoken option can answer this dialog (several
+        // questions, a multi-select, one the driver cannot reach). "Billing has 0 options. Which
+        // one?" would ask for a choice that does not exist, again on every try.
+        if s.optionCount == 0 { return .ask("\(s.name)'s question has to be answered at the Mac.") }
         let count = s.optionCount ?? s.optionLabels.count
         func resolved(_ o: Int?) -> TowerStep {
             guard case .answer(let h, _, let l, let t) = action else { return .ask("Which one?") }

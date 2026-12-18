@@ -121,10 +121,6 @@ final class TowerServiceTests: XCTestCase {
         guard let pending = held.pending else { return XCTFail("no pending") }
         XCTAssertFalse(port.calls.contains("close"))
 
-        let stranger = await ask(s, "", confirm: UUID())
-        XCTAssertEqual(stranger.say, "Nothing is waiting for a yes.")
-        XCTAssertFalse(port.calls.contains("close"))
-
         let yes = await ask(s, "yes", confirm: pending.id)
         XCTAssertEqual(yes.say, "Closed Billing.")
         XCTAssertEqual(yes.done, [TowerDone(session: billing, line: "Closed Billing.")])
@@ -134,6 +130,20 @@ final class TowerServiceTests: XCTestCase {
         let again = await ask(s, "yes", confirm: pending.id)
         XCTAssertEqual(again.say, "Nothing is waiting for a yes.", "a pending is used once")
         XCTAssertEqual(port.calls.filter { $0 == "close" }.count, 1)
+    }
+
+    /// A yes naming some other hold (a stale card, another caller's) confirms nothing, and, being
+    /// a request that is not this hold's yes, ends the hold: the person has moved on from it.
+    func testAYesForAnotherHoldConfirmsNothingAndEndsTheHold() async {
+        let port = fleet()
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"close","session":"s1"}]}"#])
+        let s = service(port, model)
+        guard let pending = await ask(s, "close Billing").pending else { return XCTFail("no pending") }
+        let stranger = await ask(s, "", confirm: UUID())
+        XCTAssertEqual(stranger.say, "Nothing is waiting for a yes.")
+        let late = await ask(s, "yes", confirm: pending.id)
+        XCTAssertEqual(late.say, "Nothing is waiting for a yes.")
+        XCTAssertFalse(port.calls.contains("close"))
     }
 
     /// `flightdeck tower --yes` runs as a new process and has no pending id to send.
@@ -153,6 +163,92 @@ final class TowerServiceTests: XCTestCase {
         let fresh = await ask(s, "", confirm: TowerRequest.latestPending)
         XCTAssertEqual(fresh.say, "Closed Billing.")
         XCTAssertTrue(port.calls.contains("close"))
+    }
+
+    /// The final review's F1: the model turns "allow it" into a question, the person types
+    /// `--yes` for that question, and the yes must not land on the close held one request earlier.
+    func testAYesAfterAnotherRequestConfirmsNothing() async {
+        let port = fleet()
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"close","session":"s1"}]}"#,
+                                        #"{"question":"Allow Auth to run git push origin main?"}"#])
+        let s = service(port, model)
+        let held = await ask(s, "close billing")
+        XCTAssertNotNil(held.pending)
+        let question = await ask(s, "allow it")
+        XCTAssertTrue(question.asking)
+        let yes = await ask(s, "", confirm: TowerRequest.latestPending)
+        XCTAssertEqual(yes.say, "Nothing is waiting for a yes.")
+        XCTAssertFalse(port.calls.contains("close"), "\(port.calls)")
+    }
+
+    /// A request that only answers ("what's Auth on?") moves on too, and the hold's own id no
+    /// longer confirms it: the card the phone showed for it is out of date.
+    func testANamedYesAfterAnotherRequestConfirmsNothing() async {
+        let port = fleet()
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"close","session":"s1"}]}"#,
+                                        #"{"say":"Auth wants to push to master."}"#])
+        let s = service(port, model)
+        guard let pending = await ask(s, "close billing").pending else { return XCTFail("no pending") }
+        _ = await ask(s, "what's auth on?")
+        let yes = await ask(s, "yes", confirm: pending.id)
+        XCTAssertEqual(yes.say, "Nothing is waiting for a yes.")
+        XCTAssertFalse(port.calls.contains("close"))
+    }
+
+    // MARK: news the person has not heard
+
+    /// The final review's F2: a held prompt that cannot go out is said in the next reply, once.
+    func testAnUndeliveredWaitIsSaidInTheNextReply() async {
+        let port = fleet()
+        port.sessions[0].activity = "busy"
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"prompt","session":"s1","text":"rebase","mode":"wait"}]}"#,
+                                        #"{"say":"ok"}"#, #"{"say":"fine"}"#])
+        let s = service(port, model)
+        let held = await ask(s, "when billing is done tell it to rebase")
+        XCTAssertEqual(held.say, "I'll tell Billing when it finishes.")
+        port.remove(billing)
+        let next = await ask(s, "how are things")
+        XCTAssertEqual(next.say, "Billing closed before I could pass on: rebase ok")
+        let after = await ask(s, "and now")
+        XCTAssertEqual(after.say, "fine", "a line is said once")
+    }
+
+    /// The final review's F3: "Passed along" queued in the store, and the store dropped it.
+    func testAPromptTheStoreLetExpireIsSaidInTheNextReply() async {
+        let port = fleet()
+        port.sessions[0].activity = "busy"
+        port.submitResult = .queued
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"prompt","session":"s1","text":"rebase"}]}"#,
+                                        #"{"say":"ok"}"#])
+        let s = service(port, model)
+        let token = UUID()
+        let passed = await ask(s, "tell billing to rebase", token: token)
+        XCTAssertEqual(passed.say, "Passed along to Billing.")
+        s.executor.observe([.promptExpired(id: billing, token: TowerExecutor.stepToken(token, 0))])
+        let next = await ask(s, "how are things")
+        XCTAssertEqual(next.say, "Billing never got: rebase ok")
+    }
+
+    // MARK: a request that never ends
+
+    /// The final review's F4: a model that never answers must not leave every later request
+    /// "busy", and its late answer must not act.
+    func testARequestPastItsDeadlineRepliesAndFreesTheTower() async {
+        let port = fleet()
+        let stuck = GatedTowerModel(#"{"actions":[{"kind":"prompt","session":"s1","text":"run the tests"}]}"#)
+        var current: TowerModel = stuck
+        let s = TowerService(port: port, lookups: lookups(port), makeModel: { current }, selected: { nil },
+                             now: { [unowned self] in self.clock }, deadline: .milliseconds(200))
+        let late = await ask(s, "run the tests")
+        XCTAssertEqual(late.errorCode, "model_unavailable")
+        XCTAssertEqual(late.say, TowerService.tookTooLong)
+        current = ScriptedTowerModel([#"{"actions":[{"kind":"select","session":"s1"}]}"#])
+        let next = await ask(s, "show billing")
+        XCTAssertEqual(next.say, "Showing Billing.")
+        // The stuck call answers at last: its request was abandoned, so nothing it says acts.
+        stuck.open()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(port.submits.isEmpty, "\(port.submits)")
     }
 
     func testAYesToAChangedPermissionReadsTheNewOneAndAllowsNothing() async {
@@ -233,6 +329,20 @@ final class TowerServiceTests: XCTestCase {
         XCTAssertEqual(first.say, "Switched to the second model. Showing Billing.")
         let next = await ask(s, "show auth")
         XCTAssertEqual(next.say, "Showing Auth.")
+    }
+
+    /// The final review's F9: the switch happened on one of the investigation's calls.
+    func testASwitchDuringAnInvestigationIsSaid() async {
+        let port = fleet()
+        let primary = ScriptedTowerModel(results: [
+            .success(Data(investigateBilling.utf8)), .failure(Down()),
+        ])
+        let second = ScriptedTowerModel([#"{"kind":"answer","text":"Two tests failed."}"#])
+        let s = TowerService(port: port, lookups: lookups(port), makeModel: {
+            FallbackTowerModel(primary: primary, secondary: second, clock: ContinuousClock())
+        }, selected: { nil }, now: { [unowned self] in self.clock })
+        let reply = await ask(s, "did billing's tests pass?")
+        XCTAssertEqual(reply.say, "Switched to the second model. Two tests failed.")
     }
 
     func testMalformedModelReplyIsRetriedOnceThenRefused() async {

@@ -70,4 +70,41 @@ final class TowerSettingsTests: XCTestCase {
         XCTAssertNil(store.preferences.tower, "the standard choice is stored as never configured")
         XCTAssertTrue(make() is FallbackTowerModel)
     }
+
+    // MARK: the Settings pane's rules
+
+    /// The ledger's T7 minor: Test said "address not allowed" for every error that was not a
+    /// `TowerModelError`, a refused connection included.
+    func testTheTestButtonSaysWhatActuallyFailed() throws {
+        XCTAssertEqual(TowerSettings.testFailure(TowerModelError.failed("claude exit 1")), "claude exit 1")
+        XCTAssertEqual(TowerSettings.testFailure(TowerModelError.timedOut), "no answer in time")
+        XCTAssertEqual(TowerSettings.testFailure(URLError(.cannotConnectToHost)), "nothing answered at that address")
+        let remote = TowerSettings.Choice(provider: .local, model: "m", effort: nil, localURL: "http://example.com/v1")
+        do { _ = try remote.build(runner: NoRunner(), available: nil); XCTFail("should throw") } catch {
+            XCTAssertEqual(TowerSettings.testFailure(error), "address not allowed")
+        }
+    }
+
+    /// The ledger's T7 minor: picking a provider starts from that slot's own default, so the
+    /// backup does not become Haiku, and picking the provider it already has changes nothing.
+    func testSwitchingProviderKeepsEachSlotsOwnDefault() {
+        let sonnet = TowerSettings.standard.secondary
+        XCTAssertEqual(TowerSettings.switching(nil, to: .claude, backup: true), sonnet)
+        XCTAssertEqual(TowerSettings.switching(nil, to: .claude, backup: false), TowerSettings.standard.primary)
+        let local = TowerSettings.switching(sonnet, to: .local, backup: true)
+        XCTAssertEqual(local?.provider, .local)
+        XCTAssertEqual(TowerSettings.switching(local, to: .claude, backup: true), sonnet)
+        let chosen = TowerSettings.Choice(provider: .claude, model: "claude-opus-5-5", effort: "high", localURL: nil)
+        XCTAssertEqual(TowerSettings.switching(chosen, to: .claude, backup: true), chosen)
+        XCTAssertNil(TowerSettings.switching(chosen, to: nil, backup: true))
+    }
+
+    /// The ledger's T7 minor: an effort the model no longer takes shows as Default, which is
+    /// what `effort(_:model:available:)` sends, rather than a picker with nothing selected.
+    func testAStaleEffortShowsAsDefault() {
+        XCTAssertEqual(TowerSettings.shownEffort("high", among: ["low", "high"]), "high")
+        XCTAssertEqual(TowerSettings.shownEffort("high", among: []), "")
+        XCTAssertEqual(TowerSettings.shownEffort("max", among: ["low", "high"]), "")
+        XCTAssertEqual(TowerSettings.shownEffort(nil, among: ["low"]), "")
+    }
 }

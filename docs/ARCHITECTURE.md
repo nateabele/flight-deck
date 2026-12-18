@@ -3190,17 +3190,25 @@ through the same calls a tap uses. Design: `docs/superpowers/specs/2026-12-16-vo
 
 1. The text arrives as a `TowerRequest` (`FleetKit/Tower/TowerWire.swift`): the words, a token,
    the selected session, and `lastRead`, the call that was last read aloud. It comes from the
-   phone (`FleetRequest.tower`, answered by `FleetFrame.towerReply`) or from `flightdeck tower`.
+   phone (`FleetRequest.tower`, answered by `ServerFrame.towerReply`) or from `flightdeck tower`.
 2. `TowerService.handle` builds a `TowerFleetView` from the store (`TowerFleetPort`). The model
    sees a `TowerContext` made from it: handles (`s1`, `s2`...), names, projects, agents, status,
    what each session waits on, the selected session, and the recent tower conversation. It never
-   sees a session id or a transcript.
+   sees a session id or a transcript. It does see text that agents wrote: the open question's
+   option labels, a permission's summary, and, in the conversation, the tower's own spoken
+   answers to earlier investigations, which repeat what a transcript said. The gate holds close,
+   approve and allow for a yes whatever the model makes of that text; `prompt`, `deny`, a plan
+   sent back and an interrupt run on the model's word.
 3. One model call: `TowerInstructions.system`, `TowerInstructions.user(context:said:)` and the
    `TowerPlan.jsonSchema` schema. The model is chosen in Settings: `ClaudeTowerModel` runs
    `claude -p` with `TowerClaudeArguments.build` (no tools, no settings, no MCP servers, no saved
    session); `LocalTowerModel` calls an OpenAI-style server on this Mac; `FallbackTowerModel`
-   switches to the second model on an error or after six seconds, and says so once. An
-   unreadable reply is retried once.
+   switches to the second model on an error or after six seconds, and says so once. With no
+   second model the first still gets the six seconds, then "I can't reach the tower model". An
+   unreadable reply is retried once. The whole request has a 60-second deadline
+   (`TowerService.requestDeadline`): past it the request is cancelled (which kills a `claude`
+   child), its steps stop, its hold goes, and the reply says it took too long, so a model that
+   never answers cannot leave the tower "busy" until the app restarts.
 4. `TowerPlan.decode` reads the reply. A `question` makes the whole reply that question, and
    nothing runs. Otherwise `TowerGate.check` turns each action into `.run`, `.hold` (needs a
    spoken yes) or `.ask` (a line to say instead).
@@ -3212,8 +3220,10 @@ through the same calls a tap uses. Design: `docs/superpowers/specs/2026-12-16-vo
 **Rules in code, not in the prompt.** The model only suggests. No wording of a request, a
 session name or an option can change these:
 
-- **Close, plan approval and allow are held** for a spoken yes. One hold at a time; a newer hold
-  replaces it.
+- **Close, plan approval and allow are held** for a spoken yes. One hold at a time, and only until
+  the next request: any request that is not the hold's own yes clears it, from any caller. So
+  `flightdeck tower --yes` (`TowerRequest.latestPending`, honoured for two minutes) can only
+  confirm a hold made by the request just before it, never one the person has moved on from.
 - **An allow runs at once only when it matches `lastRead`**: the same session and the same
   permission call that was just read aloud. If the permission changed before the yes,
   `TowerGate.confirm` reads out the new one and holds it again.
@@ -3228,6 +3238,14 @@ session name or an option can change these:
 - **No repeats.** The service keeps the last 50 replies by token. A resent request gets the
   same reply, and one that is still running is waited for. Each step gets its own token, derived
   from the request token and the step's index, so the store also drops a repeated step.
+- **No words lost without a line.** A `wait` prompt held for a busy session that then closes or
+  refuses it, and a prompt the tower said it "passed along" that the store let expire unread
+  (`SessionStore.phonePromptWindow`, 15 minutes), each become a notice: "Billing never got: …".
+  `TowerExecutor` matches the store's `promptTyped` and `promptExpired` to the step tokens it
+  sent, from the same event batches the phones get (`FleetService`'s replicator tap, so the store
+  has no tower hook). Notices go on `TowerExecutor.news` for the phone, and are also kept (the
+  newest 20) for the next `TowerReply` to any caller, at the front of its `say`, once. That is how
+  `flightdeck tower`, which reads no stream, hears them. "Checking." goes on `news` only.
 - **Memory is in RAM only.** The conversation (20 lines), the last investigation's notes and the
   held action are never logged or written to disk. All of them are cleared after four quiet hours.
 

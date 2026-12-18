@@ -48,8 +48,15 @@ final class FallbackTowerModel: TowerModel, @unchecked Sendable {
     }
 
     func complete(system: String, user: String, schema: String) async throws -> Data {
-        // With no second model there is nothing to switch to: wait for the first, however long.
-        guard let secondary else { return try await primary.complete(system: system, user: user, schema: schema) }
+        guard let secondary else {
+            // No second model is no reason to wait forever: a `claude` stuck on a login prompt
+            // would hold the tower "busy" until the app quit. The same limit, and the same
+            // "can't reach a model" when it passes; the first model's own errors pass through.
+            do { return try await limited(primary, system: system, user: user, schema: schema) } catch {
+                if !Task.isCancelled, error as? TowerModelError == .timedOut { throw TowerModelError.unavailable }
+                throw error
+            }
+        }
 
         do { return try await limited(primary, system: system, user: user, schema: schema) } catch {
             if Task.isCancelled { throw error }

@@ -34,6 +34,46 @@ struct TowerSettings: Codable, Equatable {
         return levels.contains(chosen) ? chosen : nil
     }
 
+    /// The short reason Settings' Test button shows. Every error is content-free by design
+    /// (`TowerModelError`), so each kind is named for what it is; calling them all "address not
+    /// allowed" sent a person with a stopped local server off to fix an address that was fine.
+    static func testFailure(_ error: Error) -> String {
+        switch error {
+        case TowerModelError.failed(let why): return why
+        case TowerModelError.timedOut: return "no answer in time"
+        case TowerModelError.unavailable: return "no answer"
+        case is AgentContainerError: return "address not allowed"
+        case let url as URLError:
+            switch url.code {
+            case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost: return "nothing answered at that address"
+            case .timedOut: return "no answer in time"
+            default: return "connection failed (\(url.code.rawValue))"
+            }
+        default: return "failed"
+        }
+    }
+
+    /// The choice after picking `provider` for one slot (nil: None). The provider it already has
+    /// changes nothing, so re-picking never drops a chosen model or effort; a new provider starts
+    /// from that slot's own default, so a backup set to Claude is the standard backup (Sonnet),
+    /// not a second Haiku behind the first.
+    static func switching(_ current: Choice?, to provider: Provider?, backup: Bool) -> Choice? {
+        guard let provider else { return nil }
+        if let current, current.provider == provider { return current }
+        switch provider {
+        case .claude: return backup ? standard.secondary : standard.primary
+        case .local: return Choice(provider: .local, model: "", effort: nil, localURL: "http://127.0.0.1:11434/v1")
+        }
+    }
+
+    /// The effort the picker shows: the stored one if this model takes it, else Default (""),
+    /// which is also what `effort(_:model:available:)` sends. A stored value the list lacks
+    /// would leave the picker with nothing selected.
+    static func shownEffort(_ chosen: String?, among efforts: [String]) -> String {
+        guard let chosen, efforts.contains(chosen) else { return "" }
+        return chosen
+    }
+
     /// Builds the main model with the second behind it. Throws when a local address is not
     /// localhost; the service then answers `model_unavailable` and acts on nothing.
     func makeModel(runner: HeadlessRunner, available: AvailableModels? = nil,

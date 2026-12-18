@@ -116,6 +116,25 @@ final class TowerLookupsTests: XCTestCase {
 
     // MARK: search
 
+    /// The final review's F5: handles are sidebar positions from the action model's snapshot. A
+    /// session opened above Billing mid-investigation shifts the live "s1", and the lookup must
+    /// still read the session the model meant.
+    func testPinnedLookupsReadTheSnapshotsSessionAfterTheSidebarShifts() async throws {
+        try buildIndex()
+        var live = view()
+        let lookups = TowerFixtures.lookups(dir: dir, billing: billing, other: other, index: index, view: { live })
+        let pinned = lookups.pinned(to: live)
+        live = TowerFleetView(sessions: [
+            .init(id: other, handle: "s1", name: "Other", activity: "idle", project: "pay", agent: "claude"),
+            .init(id: billing, handle: "s2", name: "Billing", activity: "idle", project: "pay", agent: "claude"),
+        ])
+        let parser = await pinned.run(.search(session: "s1", words: "parser"))
+        XCTAssertTrue(parser.contains("parser failure first"), parser)
+        let shifted = await lookups.run(.search(session: "s1", words: "parser"))
+        XCTAssertFalse(shifted.contains("parser failure first"), "the unpinned lookups follow the live sidebar: \(shifted)")
+    }
+
+
     func testSearchFindsOnlyThisSessionsConversation() async throws {
         try buildIndex()
         let parser = await lookups().run(.search(session: "s1", words: "parser"))

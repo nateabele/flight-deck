@@ -52,6 +52,14 @@ final class TowerLookups: TowerLookupPort {
             projects: { [weak store] in store?.repos.map(\.url.path) ?? [] })
     }
 
+    /// The same lookups with handles read from `snapshot` rather than the live sidebar. Handles
+    /// are positions, so the ones the action model chose mean the sessions in its snapshot; an
+    /// investigation runs up to half a minute later, and a session opened or closed above would
+    /// otherwise shift "s2" onto another session. Each session's transcript is still read live.
+    func pinned(to snapshot: TowerFleetView) -> TowerLookups {
+        TowerLookups(view: { snapshot }, source: source, conversation: conversation, index: index, projects: projects)
+    }
+
     func run(_ lookup: TowerLookup) async -> String {
         let text: String
         switch lookup {

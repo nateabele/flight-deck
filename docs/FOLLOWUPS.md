@@ -44,13 +44,26 @@ but over the spec's 3 s spoken-response target before any action runs. A warm, l
 **Parked:**
 
 - **The phone plan owns two things**: `stop` → cancel (cancelling the request task, which already
-  ends an investigation), and speaking the news stream. That stream includes "Checking." and the
-  notice when a `wait` prompt could not be delivered. The Mac announces both through
-  `TowerExecutor.announce`; nothing on the phone speaks them yet.
-- **An investigation whose model fails mid-way** is treated as reaching its limit
-  (`TowerInvestigation.loop` returns `.limit`), so the person hears "I couldn't settle that from
-  the transcript". The true cause is that the model could not be reached, and the reply should
-  say so (`TowerService.unreachable`).
+  ends an investigation), and speaking `TowerExecutor.news` live. That stream carries
+  "Checking." (`TowerExecutor.announce`) and the held-prompt and expired-prompt notices
+  (`TowerExecutor.notice`). Until something speaks it, the notices reach the person at the front
+  of the next tower reply (`TowerExecutor.takeUnheard`). When the phone speaks the stream, it
+  must take the notices it spoke out of that list, or each is said twice.
+- **One conversation for every caller** (final review F8). The phone, `flightdeck tower` and a
+  full-scope agent share the conversation, the hold, the last investigation's notes, the busy
+  slot and the unheard notices. An agent's tower request ends the person's hold, fills their
+  follow-ups, and can take their notices. Key this state by caller before the phone ships it.
+- **The tower does not advertise itself** (final review F11; spec §5.11). The Mac has no channel
+  for its own capabilities to the phone (`FleetCapability` is what the phone claims), so a phone
+  learns the tower is there by sending `tower.request` and getting `unsupported` from an older
+  Mac. The phone plan should add a Mac-side capability rather than probe.
+- **Agent text in the action model's prompt** (final review F7): option labels, permission
+  summaries and the tower's own spoken investigation answers. Marking those lines as data in
+  `TowerInstructions.system` changes the prompt the phrase set measured, so it waits for the next
+  phrase-set run.
+- **The investigation's index query runs on the main thread.** `TowerLookups` is `@MainActor`
+  and `SearchIndex.search` is synchronous SQLite, so a large index stalls the UI during a search.
+- **The events lookup leaves out subagents**, and some lookup tests wait without a bound.
 - **Codex is not yet a tower provider.** Settings → Devices → Voice offers Claude and a local
   OpenAI-style server only.
 
