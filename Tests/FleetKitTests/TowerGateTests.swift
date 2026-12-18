@@ -159,8 +159,45 @@ final class TowerGateTests: XCTestCase {
         guard case .ask = one(.investigate(sessions: ["s1", "s9"], question: "q")) else { return XCTFail() }
     }
 
+    func testMisheardNameOffersTheNearestSessionsNotTheFirstTwo() {
+        let fleet = TowerFleetView(sessions: [
+            session(UUID(), "s1", "Auth"), session(billing, "s2", "Billing"),
+            session(build, "s3", "Build"), session(UUID(), "s4", "Audit"),
+        ])
+        XCTAssertEqual(one(.close(session: "bill in"), view: fleet), .ask("Billing or Build?"))
+        XCTAssertEqual(one(.close(session: "s9"), view: fleet), .ask("Auth or Billing?"))
+        XCTAssertEqual(one(.close(session: "billing"), view: fleet).isAsk, false)
+    }
+
+    func testConfirmOfApprovePlanWhosePlanChangedIsReheld() {
+        guard case .hold(let held, _) = one(.approvePlan(session: "s1", feedback: nil)) else { return XCTFail() }
+        let changed = TowerFleetView(sessions: [session(billing, "s1", "Billing", activity: "waiting",
+                                                        openCall: "p2", plan: "p2")])
+        guard case .hold(let again, let line) = TowerGate.confirm(held, in: changed) else {
+            return XCTFail("a stale plan approval must not run")
+        }
+        XCTAssertEqual(again.call, "p2")
+        XCTAssertEqual(line, "Approve Billing's plan?")
+    }
+
+    func testConfirmOfAllowWhosePermissionWasResolvedIsAQuestion() {
+        guard case .hold(let held, _) = one(.allow(session: "s3")) else { return XCTFail() }
+        let resolved = TowerFleetView(sessions: [session(auth, "s3", "Auth", activity: "busy")])
+        guard case .ask = TowerGate.confirm(held, in: resolved) else { return XCTFail("must not run") }
+    }
+
+    func testAnswerOnAPlanOnlySessionAsksRatherThanRuns() {
+        let v = TowerFleetView(sessions: [session(billing, "s1", "Billing", activity: "waiting", plan: "p1")])
+        XCTAssertEqual(one(.answer(session: "s1", option: 1, label: nil, text: nil), view: v),
+                       .ask("Billing isn't asking anything."))
+    }
+
     private func holdLine(_ s: TowerStep) -> String? {
         if case .hold(_, let line) = s { return line }
         return nil
     }
+}
+
+private extension TowerStep {
+    var isAsk: Bool { if case .ask = self { return true }; return false }
 }

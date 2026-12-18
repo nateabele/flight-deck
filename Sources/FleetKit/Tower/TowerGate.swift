@@ -101,40 +101,40 @@ public enum TowerGate {
         case .open, .repeatLast:
             return .run(TowerResolved(action: action))
         case .investigate(let handles, _):
-            for h in handles where find(h, in: view) == nil { return unknown(view) }
+            for h in handles where find(h, in: view) == nil { return unknown(h, view) }
             return .run(TowerResolved(action: action))
         case .prompt(let h, _, _), .select(let h):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             return .run(TowerResolved(action: action, session: s.id))
         case .close(let h):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             return .hold(TowerResolved(action: action, session: s.id), line: "Close \(s.name)?")
         case .interrupt(let h):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             // A key sent to an idle session lands in its prompt as text, so refuse it.
             if s.activity == "idle" { return .ask("\(s.name) isn't working on anything.") }
             return .run(TowerResolved(action: action, session: s.id))
         case .allow(let h):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             guard let call = permissionCall(s) else { return .ask("\(s.name) isn't waiting on a request.") }
             let r = TowerResolved(action: action, session: s.id, call: call)
             // Only a request the person just heard read aloud runs on a bare "allow".
             if let lr = lastRead, lr.session == s.id, lr.callID == call { return .run(r) }
             return .hold(r, line: allowLine(s))
         case .deny(let h):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             guard let call = permissionCall(s) else { return .ask("\(s.name) isn't waiting on a request.") }
             return .run(TowerResolved(action: action, session: s.id, call: call))
         case .approvePlan(let h, _):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             guard let call = s.planCall else { return .ask("\(s.name) has no plan waiting.") }
             return .hold(TowerResolved(action: action, session: s.id, call: call), line: "Approve \(s.name)'s plan?")
         case .sendBackPlan(let h, _):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             guard let call = s.planCall else { return .ask("\(s.name) has no plan waiting.") }
             return .run(TowerResolved(action: action, session: s.id, call: call))
         case .answer(let h, let option, let label, let text):
-            guard let s = find(h, in: view) else { return unknown(view) }
+            guard let s = find(h, in: view) else { return unknown(h, view) }
             return answer(action, s, option: option, label: label, text: text)
         }
     }
@@ -189,13 +189,48 @@ public enum TowerGate {
             ?? view.sessions.first { $0.name.caseInsensitiveCompare(r) == .orderedSame }
     }
 
-    /// A made-up handle becomes a question that names real sessions, never a guess at which.
-    private static func unknown(_ view: TowerFleetView) -> TowerStep {
-        let names = view.sessions.prefix(2).map(\.name)
+    /// A session the model could not name becomes a question that offers real sessions, never a
+    /// guess at which. A misheard name ("bill in") offers the nearest names; a bare handle miss
+    /// ("s9") carries no name to compare, so it offers the first two.
+    private static func unknown(_ ref: String, _ view: TowerFleetView) -> TowerStep {
+        let said = squash(ref)
+        var names = view.sessions.prefix(2).map(\.name)
+        let isHandle = said.range(of: #"^s\d+$"#, options: .regularExpression) != nil
+        if !isHandle, !said.isEmpty {
+            let scored = view.sessions.compactMap { s -> (String, Int)? in
+                let n = squash(s.name)
+                guard !n.isEmpty else { return nil }
+                // A name that starts with, or is started by, what was said is the closest there is.
+                if n.hasPrefix(said) || said.hasPrefix(n) { return (s.name, 0) }
+                let d = editDistance(n, said)
+                // Too far apart is noise: offering it would be the first-two fallback in disguise.
+                return Double(d) <= 0.7 * Double(max(n.count, said.count)) ? (s.name, d) : nil
+            }
+            let near = scored.enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }
+                .prefix(2).map(\.element.0)
+            if !near.isEmpty { names = Array(near) }
+        }
         switch names.count {
         case 0: return .ask("Which session?")
         case 1: return .ask("Did you mean \(names[0])?")
         default: return .ask("\(names[0]) or \(names[1])?")
         }
+    }
+
+    private static func squash(_ s: String) -> String {
+        String(s.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    private static func editDistance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        var prev = Array(0...b.count)
+        for i in 1...max(a.count, 1) where !a.isEmpty {
+            var cur = [i]
+            for j in 1...max(b.count, 1) where !b.isEmpty {
+                cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)))
+            }
+            prev = cur
+        }
+        return prev.last ?? 0
     }
 }
