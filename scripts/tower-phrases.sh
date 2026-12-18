@@ -27,10 +27,11 @@ done
 
 FIXTURE=Tests/FleetKitTests/Fixtures/tower-phrases.json
 CASES="$(jq '.cases | length' "$FIXTURE")"
-# Haiku 5.5 through claude -p measured under $0.002 a turn (spec §5.9); other models cost more.
-COST="$(awk -v n="$CASES" 'BEGIN { printf "%.2f", n * 0.002 }')"
+# Measured 2026-12-18: $0.0001-0.0003 a Haiku 5.5 case with the system prompt cached; 0.0003 is the
+# ceiling used here. Other models cost more.
+COST="$(awk -v n="$CASES" 'BEGIN { printf "%.2f", n * 0.0003 }')"
 echo "tower phrase set: $CASES cases against $MODEL, one model turn each (two on an unreadable reply)."
-echo "expected cost: about \$$COST at Haiku 5.5 prices (~\$0.002 a case); a larger model costs more."
+echo "expected cost: about \$$COST at Haiku 5.5 prices (~\$0.0003 a case); a larger model costs more."
 
 if [ "${FD_TOWER_LIVE:-}" != 1 ]; then
   echo "error: refusing to spend model turns without FD_TOWER_LIVE=1" >&2

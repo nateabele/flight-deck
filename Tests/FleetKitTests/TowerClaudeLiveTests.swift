@@ -27,6 +27,10 @@ final class TowerClaudeLiveTests: XCTestCase {
         p.arguments = ["claude"] + args
         p.environment = ProcessInfo.processInfo.environment.merging(["PATH": (ProcessInfo.processInfo.environment["PATH"] ?? "") + ":\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin"]) { _, n in n }
         let out = Pipe()
+        // A closed stdin, as the app's CommandRunner gives it: with an open one inherited from
+        // xctest, claude waits on it for input and every turn stalls about 3 s, which made
+        // the measured latency a property of the test rather than of the tower.
+        p.standardInput = FileHandle.nullDevice
         p.standardOutput = out
         p.standardError = Pipe()
         let start = Date()

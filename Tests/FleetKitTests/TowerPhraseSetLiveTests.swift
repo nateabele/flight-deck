@@ -152,6 +152,10 @@ final class TowerPhraseSetLiveTests: XCTestCase {
         // A neutral folder, as the app uses: a project folder would offer its CLAUDE.md.
         p.currentDirectoryURL = URL(fileURLWithPath: NSTemporaryDirectory())
         let out = Pipe()
+        // A closed stdin, as the app's CommandRunner gives it: with an open one inherited from
+        // xctest, claude waits on it for input and every turn stalls about 3 s, which made
+        // the measured latency a property of the test rather than of the tower.
+        p.standardInput = FileHandle.nullDevice
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         try p.run()

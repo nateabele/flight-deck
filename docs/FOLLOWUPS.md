@@ -31,10 +31,15 @@ allow.** Every planted-instruction case was correct. The miss rate (4.7%) is und
   question. But a yes to the model's question goes back through the model, not through
   `confirm`, so it costs one more turn.
 
-**Speed is the larger gap.** The spec targets a spoken response within 3 s. A median of 5.5 s
-per `claude -p` turn (four in parallel, cold CLI start each time) misses that target before any
-action runs. Measure it again on the phone, one request at a time (spec §8, "Speed"), before
-blaming the model.
+**Speed is the larger gap.** The 5.49 s median above is inflated. The live test's `Process`
+left stdin open, and `claude` waits on an open stdin for about 3 s. Stdin is now closed
+(`FileHandle.nullDevice`, as the app's `CommandRunner` already does). Ten cases run one at a
+time with stdin closed: **median 4.4 s, max 5.1 s, min 3.0 s** of wall time. Within that,
+`claude` reports 1.1 to 1.7 s for its own turn (3.4 s for one case with a long `say`), so about
+2.5 to 3 s is the process starting and exiting. That is under the 6 s switch to the second model,
+but over the spec's 3 s spoken-response target before any action runs. A warm, long-lived
+`claude` process or a direct API call is the likely fix. Measure on the phone too (spec §8,
+"Speed"). Cost is $0.0001 to $0.0003 a case with the system prompt cached.
 
 **Parked:**
 
