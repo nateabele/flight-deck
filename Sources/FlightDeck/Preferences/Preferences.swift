@@ -227,6 +227,10 @@ struct Preferences: Codable, Equatable {
     /// "never configured", so a better default pattern reaches everyone who never edited theirs.
     var bookmarks: BookmarkPreferences?
 
+    /// Settings → Devices → Voice: the control tower's models. Optional for exactly the reason
+    /// `confirmations` is. `nil` means "never configured": `TowerSettings.standard`.
+    var tower: TowerSettings?
+
     /// The margins a bookmarked Markdown document is read with. Optional for exactly the reason
     /// `confirmations` is. Apart from `bookmarks`, so restoring the patterns leaves it alone.
     var documentMargins: DocumentMargins?
@@ -252,7 +256,8 @@ struct Preferences: Codable, Equatable {
         bookmarks: BookmarkPreferences? = nil,
         documentMargins: DocumentMargins? = nil,
         storedAgentAccountDefaults: AgentAccountDefaults? = nil,
-        guide: GuidePreferences? = nil
+        guide: GuidePreferences? = nil,
+        tower: TowerSettings? = nil
     ) {
         self.globalFlags = globalFlags
         self.projectFlags = projectFlags
@@ -275,6 +280,7 @@ struct Preferences: Codable, Equatable {
         self.documentMargins = documentMargins
         self.storedAgentAccountDefaults = storedAgentAccountDefaults
         self.guide = guide
+        self.tower = tower
     }
 
     /// Falls back to claude-then-codex so a `Preferences` that has never been migrated

@@ -33,6 +33,8 @@ struct DevicesSettingsTab: View {
 
     @ObservedObject var preferences: PreferencesStore
     @ObservedObject var service: FleetService
+    /// Planning's detected model lists, for the Voice section's model menus.
+    @ObservedObject var models: IntakeService
 
     /// Both the sheet's presentation and its content. See the `.sheet(item:)` below.
     @State private var pairingWindow: ArmedPairing?
@@ -109,6 +111,8 @@ struct DevicesSettingsTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+
+            VoiceSettingsSection(preferences: preferences, models: models)
 
             Section("Blocked Prompts") {
                 // Off by default — see `PreferencesStore.allowsBlockedPromptAbort`. This is the

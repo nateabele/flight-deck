@@ -113,9 +113,15 @@ final class FleetService: ObservableObject {
         builtTower = made
         return made
     }
-    /// The tower's model for one request. A closure the Settings choice replaces (Task 7); until
-    /// then Haiku, handing over to Sonnet at low effort on an error or after six seconds.
-    var makeTowerModel: () -> TowerModel = FleetService.defaultTowerModel
+    /// The tower's model for one request, read from Settings each time so a change applies to
+    /// the next request. The default is Haiku, handing over to Sonnet at low effort on an error
+    /// or after six seconds.
+    lazy var makeTowerModel: () -> TowerModel = { [weak self] in
+        guard let self else { return Self.defaultTowerModel() }
+        let store = self.store
+        return TowerSettings.modelFactory(preferences: self.preferences, runner: SystemHeadlessRunner(),
+                                          available: { store.intakeService.detectedModels })()
+    }
 
     static func defaultTowerModel() -> TowerModel {
         let runner = SystemHeadlessRunner()
