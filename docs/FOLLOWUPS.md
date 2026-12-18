@@ -64,6 +64,10 @@ but over the spec's 3 s spoken-response target before any action runs. A warm, l
 - **The investigation's index query runs on the main thread.** `TowerLookups` is `@MainActor`
   and `SearchIndex.search` is synchronous SQLite, so a large index stalls the UI during a search.
 - **The events lookup leaves out subagents**, and some lookup tests wait without a bound.
+- **Gaps in what the tower reports** (final re-review): a reply that hits the 60-second deadline
+  does not name the steps that already ran; a stop between steps does not name the ones that did
+  not run; with no backup model, a local model that takes over 6 seconds to load fails the first
+  request; a small waiter task can outlive the deadline.
 - **Codex is not yet a tower provider.** Settings → Devices → Voice offers Claude and a local
   OpenAI-style server only.
 

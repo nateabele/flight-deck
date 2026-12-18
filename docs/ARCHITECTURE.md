@@ -3247,7 +3247,8 @@ session name or an option can change these:
   newest 20) for the next `TowerReply` to any caller, at the front of its `say`, once. That is how
   `flightdeck tower`, which reads no stream, hears them. "Checking." goes on `news` only.
 - **Memory is in RAM only.** The conversation (20 lines), the last investigation's notes and the
-  held action are never logged or written to disk. All of them are cleared after four quiet hours.
+  held action are never logged or written to disk. All of them are cleared after four quiet hours;
+  unheard notices and prompts waiting for a turn to end are kept until they are delivered.
 
 **Where it lives.** The pure half is FleetKit (`Sources/FleetKit/Tower/`): the wire, the
 context, the instructions, the plan and its schema, the gate, the `claude` arguments and output
