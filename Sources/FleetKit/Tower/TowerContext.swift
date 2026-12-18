@@ -2,8 +2,8 @@ import Foundation
 
 /// What the model sees on every turn. Handles (`s1`...) stand in for session ids so the model
 /// never has to copy a UUID, and cannot name a session that is not in this list.
-public struct TowerContext: Encodable, Equatable {
-    public struct Entry: Encodable, Equatable {
+public struct TowerContext: Encodable, Equatable, Sendable {
+    public struct Entry: Encodable, Equatable, Sendable {
         public var handle: String
         public var name: String
         public var project: String

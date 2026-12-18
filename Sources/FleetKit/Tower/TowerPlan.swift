@@ -3,7 +3,7 @@ import Foundation
 public enum TowerPlanError: Error, Equatable { case malformed(String) }
 
 /// What the model returns. Session handles (`s1`...) are resolved by the gate, never trusted here.
-public struct TowerPlan: Decodable, Equatable {
+public struct TowerPlan: Decodable, Equatable, Sendable {
     public var actions: [TowerAction]
     public var question: String?
     public var say: String?
@@ -39,7 +39,7 @@ public struct TowerPlan: Decodable, Equatable {
     }
 }
 
-public enum TowerAction: Equatable {
+public enum TowerAction: Equatable, Sendable {
     case prompt(session: String, text: String, mode: TowerPromptMode)
     case answer(session: String, option: Int?, label: String?, text: String?)
     case allow(session: String)
