@@ -4,6 +4,9 @@ import IntakeKit
 
 /// The tower's model through the `claude` CLI, so it bills the account the person is already
 /// signed in with and needs no key of its own.
+///
+/// Every `TowerModelError.failed` here is a short reason with no model text and no stderr: both
+/// can quote the person's request, and errors get logged.
 struct ClaudeTowerModel: TowerModel {
     let model: String
     let effort: String?
@@ -21,22 +24,13 @@ struct ClaudeTowerModel: TowerModel {
                        unsetEnvironment: ClaudeProfile.childSessionVariables)
         // A neutral cwd: the turn reads no files, and a project folder would offer its CLAUDE.md.
         let out = try await runner.run(command, cwd: FileManager.default.temporaryDirectory, account: account, onStdout: nil)
-        // claude reports most failures as an `is_error` result on stdout with a non-zero exit, so
-        // read stdout first and fall back to stderr only when it has nothing to say.
-        guard out.exitCode == 0 else {
-            if let message = Self.errorText(out.stdout) { throw TowerModelError.failed(message) }
-            throw TowerModelError.failed(out.stderr.isEmpty ? "claude exited \(out.exitCode)" : out.stderr)
-        }
+        guard out.exitCode == 0 else { throw TowerModelError.failed("claude exited \(out.exitCode)") }
         do { return try TowerClaudeOutput.parse(out.stdout) } catch let e as TowerClaudeOutputError {
             switch e {
-            case .failed(let why): throw TowerModelError.failed(why)
+            case .reportedError: throw TowerModelError.failed("claude reported an error")
             case .noResult: throw TowerModelError.failed("claude gave no result")
-            case .notJSON(let text): throw TowerModelError.failed("claude's answer was not JSON: \(text.prefix(120))")
+            case .notJSON: throw TowerModelError.failed("claude's answer was bad JSON")
             }
         }
-    }
-
-    private static func errorText(_ stdout: Data) -> String? {
-        do { _ = try TowerClaudeOutput.parse(stdout); return nil } catch TowerClaudeOutputError.failed(let why) { return why } catch { return nil }
     }
 }

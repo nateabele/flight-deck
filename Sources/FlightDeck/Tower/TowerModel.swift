@@ -9,6 +9,7 @@ protocol TowerModel: Sendable {
 
 enum TowerModelError: Error, Equatable {
     case timedOut
+    /// A short reason with no model text, no stderr and no request text: errors get logged.
     case failed(String)
     /// Both models failed, so there is nothing to act on.
     case unavailable

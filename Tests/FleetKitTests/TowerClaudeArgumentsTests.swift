@@ -40,7 +40,7 @@ final class TowerClaudeOutputTests: XCTestCase {
     func testIsErrorThrows() {
         let out = Data(#"{"type":"result","is_error":true,"result":"rate limited"}"#.utf8)
         XCTAssertThrowsError(try TowerClaudeOutput.parse(out)) {
-            XCTAssertEqual($0 as? TowerClaudeOutputError, .failed("rate limited"))
+            XCTAssertEqual($0 as? TowerClaudeOutputError, .reportedError)
         }
     }
 
@@ -53,7 +53,15 @@ final class TowerClaudeOutputTests: XCTestCase {
     func testProseResultIsNotJSON() {
         let out = Data(#"{"type":"result","is_error":false,"result":"sure thing"}"#.utf8)
         XCTAssertThrowsError(try TowerClaudeOutput.parse(out)) {
-            XCTAssertEqual($0 as? TowerClaudeOutputError, .notJSON("sure thing"))
+            XCTAssertEqual($0 as? TowerClaudeOutputError, .notJSON)
+        }
+    }
+
+    func testErrorsDoNotCarryTheModelsText() {
+        for body in [#"{"is_error":true,"result":"SECRET request text"}"#, #"{"result":"SECRET request text"}"#] {
+            XCTAssertThrowsError(try TowerClaudeOutput.parse(Data(body.utf8))) {
+                XCTAssertFalse("\($0)".contains("SECRET"), "\($0)")
+            }
         }
     }
 

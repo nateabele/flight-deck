@@ -40,11 +40,18 @@ private struct TestClock: Clock {
         func duration(to other: Instant) -> Duration { other.offset - offset }
         static func < (a: Instant, b: Instant) -> Bool { a.offset < b.offset }
     }
-    var elapses: Bool
+    /// How many sleeps return at once (the limit has passed); every later one never returns.
+    final class Budget: @unchecked Sendable {
+        private let lock = NSLock(); private var left: Int
+        init(_ n: Int) { left = n }
+        func take() -> Bool { lock.withLock { if left > 0 { left -= 1; return true }; return false } }
+    }
+    let budget: Budget
+    init(elapses: Bool, times: Int = 1) { budget = Budget(elapses ? times : 0) }
     var now: Instant { Instant(offset: .zero) }
     var minimumResolution: Duration { .zero }
     func sleep(until deadline: Instant, tolerance: Duration?) async throws {
-        if elapses { return }
+        if budget.take() { return }
         try await Task.sleep(nanoseconds: 60_000_000_000)
     }
 }
@@ -80,9 +87,29 @@ final class TowerModelTests: XCTestCase {
     }
 
     func testClaudeErrorResultThrowsFailed() async {
-        let (model, _) = claude(#"{"is_error":true,"result":"rate limited"}"#)
+        let (model, _) = claude(#"{"is_error":true,"result":"SECRET rate limited"}"#)
         do { _ = try await model.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
-            XCTAssertEqual(error as? TowerModelError, .failed("rate limited"))
+            XCTAssertEqual(error as? TowerModelError, .failed("claude reported an error"))
+            XCTAssertFalse("\(error)".contains("SECRET"))
+        }
+    }
+
+    /// claude reports most failures as an is_error result AND a non-zero exit; stderr and the
+    /// result text can quote the request, so only the exit code is kept.
+    func testClaudeNonZeroExitWithIsErrorKeepsOnlyTheExitCode() async {
+        let (model, _) = claude(#"{"is_error":true,"result":"SECRET quoted request"}"#, exit: 1)
+        do { _ = try await model.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
+            XCTAssertEqual(error as? TowerModelError, .failed("claude exited 1"))
+            XCTAssertFalse("\(error)".contains("SECRET"))
+            XCTAssertFalse("\(error)".contains("boom"), "stderr stays out of the error")
+        }
+    }
+
+    func testFailedParseErrorDoesNotContainTheModelsText() async {
+        let (model, _) = claude(#"{"is_error":false,"result":"SECRET tell s1 to run the tests"}"#)
+        do { _ = try await model.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
+            XCTAssertEqual(error as? TowerModelError, .failed("claude's answer was bad JSON"))
+            XCTAssertFalse("\(error)".contains("SECRET"))
         }
     }
 
@@ -138,6 +165,28 @@ final class TowerModelTests: XCTestCase {
         XCTAssertEqual(messages[1]["content"], "USER")
     }
 
+    func testLocalNon2xxFailsWithOnlyTheStatus() async throws {
+        final class Status500: URLProtocol {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let r = HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data("SECRET echoed prompt".utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Status500.self]
+        let model = LocalTowerModel(endpoint: try AgentLocalUpstream.parse("http://localhost:1234/v1"), model: "m",
+                                    session: URLSession(configuration: config))
+        do { _ = try await model.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
+            XCTAssertEqual(error as? TowerModelError, .failed("local model http 500"))
+            XCTAssertFalse("\(error)".contains("SECRET"))
+        }
+    }
+
     func testLocalContentThatIsNotJSONFails() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubProtocol.self]
@@ -145,7 +194,8 @@ final class TowerModelTests: XCTestCase {
         let model = LocalTowerModel(endpoint: try AgentLocalUpstream.parse("http://127.0.0.1:8080"), model: "m",
                                     session: URLSession(configuration: config))
         do { _ = try await model.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
-            guard case .failed = error as? TowerModelError else { return XCTFail("\(error)") }
+            XCTAssertEqual(error as? TowerModelError, .failed("local model answer was bad JSON"))
+            XCTAssertFalse("\(error)".contains("sure!"))
         }
     }
 
@@ -180,6 +230,14 @@ final class TowerModelTests: XCTestCase {
     func testFallbackReportsUnavailableWhenBothFail() async {
         let fb = FallbackTowerModel(primary: Canned(result: .failure(Boom())), secondary: Canned(result: .failure(Boom())),
                                     clock: TestClock(elapses: false))
+        do { _ = try await fb.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
+            XCTAssertEqual(error as? TowerModelError, .unavailable)
+        }
+        XCTAssertFalse(fb.switched)
+    }
+
+    func testFallbackReportsUnavailableWhenBothHang() async {
+        let fb = FallbackTowerModel(primary: Hangs(), secondary: Hangs(), clock: TestClock(elapses: true, times: 2))
         do { _ = try await fb.complete(system: "s", user: "u", schema: "{}"); XCTFail("no throw") } catch {
             XCTAssertEqual(error as? TowerModelError, .unavailable)
         }

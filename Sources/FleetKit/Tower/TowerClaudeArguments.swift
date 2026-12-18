@@ -26,7 +26,9 @@ public enum TowerClaudeArguments {
 }
 
 public enum TowerClaudeOutputError: Error, Equatable {
-    case failed(String), noResult, notJSON(String)
+    // No payloads: the text is the model's, which can echo the person's request, and errors get
+    // logged. Conversation text must never travel in one.
+    case reportedError, noResult, notJSON
 }
 
 /// Reads claude's `--output-format json` result object (or, tolerated, a stream-json log whose
@@ -42,14 +44,14 @@ public enum TowerClaudeOutput {
         }
         guard let result else { throw TowerClaudeOutputError.noResult }
         if result["is_error"] as? Bool == true {
-            throw TowerClaudeOutputError.failed(result["result"] as? String ?? result["subtype"] as? String ?? "is_error")
+            throw TowerClaudeOutputError.reportedError
         }
         if let structured = result["structured_output"], !(structured is NSNull) {
             return try JSONSerialization.data(withJSONObject: structured)
         }
         guard let text = result["result"] as? String else { throw TowerClaudeOutputError.noResult }
         let data = Data(text.utf8)
-        guard (try? JSONSerialization.jsonObject(with: data)) != nil else { throw TowerClaudeOutputError.notJSON(text) }
+        guard (try? JSONSerialization.jsonObject(with: data)) != nil else { throw TowerClaudeOutputError.notJSON }
         return data
     }
 }

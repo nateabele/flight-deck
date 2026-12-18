@@ -15,7 +15,7 @@ struct LocalTowerModel: TowerModel {
 
     func complete(system: String, user: String, schema: String) async throws -> Data {
         guard let url = URL(string: "\(endpoint.tls ? "https" : "http")://\(endpoint.hostHeader)\(endpoint.basePath)/chat/completions") else {
-            throw TowerModelError.failed("the local model's address is not a URL")
+            throw TowerModelError.failed("local model address is not a URL")
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -35,16 +35,16 @@ struct LocalTowerModel: TowerModel {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw TowerModelError.failed("the local model answered HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+            throw TowerModelError.failed("local model http \((response as? HTTPURLResponse)?.statusCode ?? 0)")
         }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choice = (object["choices"] as? [[String: Any]])?.first,
               let content = (choice["message"] as? [String: Any])?["content"] as? String else {
-            throw TowerModelError.failed("the local model's reply had no message")
+            throw TowerModelError.failed("local model reply had no message")
         }
         let reply = Data(content.utf8)
         guard (try? JSONSerialization.jsonObject(with: reply)) != nil else {
-            throw TowerModelError.failed("the local model's answer was not JSON")
+            throw TowerModelError.failed("local model answer was bad JSON")
         }
         return reply
     }
