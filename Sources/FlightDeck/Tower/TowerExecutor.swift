@@ -28,6 +28,9 @@ final class TowerExecutor {
     private(set) var waiting: [TowerWait] = []
     /// The names the held prompts were made under: a closed session can no longer say its own.
     private var names: [UUID: String] = [:]
+    /// Held prompts this executor already delivered, so a `.duplicate` for one of them is the
+    /// expected echo and anything else is a prompt the store refused.
+    private var delivered: Set<UUID> = []
 
     /// Lines the phone plan speaks on its own: a held prompt that went out, or could not.
     let news: AsyncStream<String>
@@ -42,7 +45,13 @@ final class TowerExecutor {
 
     // MARK: run
 
-    func run(_ step: TowerResolved, token: UUID) async -> TowerDone {
+    /// `token` identifies the whole request and `index` the step within it. The store drops a
+    /// repeated token per tab whatever the text, so one shared token would swallow a second
+    /// prompt to the same session in one request. Each step gets its own token, derived only
+    /// from the request token and the index: a resent request derives the same ones and still
+    /// dedupes, while two steps never collide.
+    func run(_ step: TowerResolved, token request: UUID, index: Int = 0) async -> TowerDone {
+        let token = Self.stepToken(request, index)
         switch step.action {
         case .open(let project, let agent, let name, let prompt):
             return await open(project: project, agent: agent, name: name, prompt: prompt, token: token)
@@ -65,6 +74,9 @@ final class TowerExecutor {
             guard let call = step.call else { return done("\(name) isn't asking anything.") }
             let answer: PromptAnswer
             if let option {
+                guard (view?.optionLabels.indices ?? 0..<0).contains(option - 1) || (view?.optionCount ?? 0) >= option, option >= 1 else {
+                    return done("Which option?")
+                }
                 // The gate counts from 1, the way a person does; the dialog counts from 0.
                 let labels = view?.optionLabels ?? []
                 let label = labels.indices.contains(option - 1) ? labels[option - 1] : ""
@@ -102,6 +114,14 @@ final class TowerExecutor {
         }
     }
 
+    static func stepToken(_ request: UUID, _ index: Int) -> UUID {
+        var b = request.uuid
+        // XOR into the last two bytes: index 0 leaves the token unchanged.
+        b.14 ^= UInt8(truncatingIfNeeded: index >> 8)
+        b.15 ^= UInt8(truncatingIfNeeded: index)
+        return UUID(uuid: b)
+    }
+
     // MARK: prompts
 
     private func prompt(_ text: String, mode: TowerPromptMode, to id: UUID, name: String, token: UUID) async -> String {
@@ -113,8 +133,9 @@ final class TowerExecutor {
         case .redirect:
             if !idle {
                 // The store's own interrupt, so an idle tab never gets a key typed into its prompt.
-                if let code = port.interrupt(id) { return Self.interruptLine(code, name) }
-                guard await port.waitForActivity(id, toBe: "idle", within: Self.redirectWait) else {
+                let code = port.interrupt(id)
+                if let code, code != "not_busy" { return Self.interruptLine(code, name) }
+                if code == nil, await !port.waitForActivity(id, toBe: "idle", within: Self.redirectWait) {
                     return "\(name) didn't stop, so I sent nothing."
                 }
             }
@@ -231,9 +252,14 @@ final class TowerExecutor {
             let dispatch = port.submit(held.text, token: held.token, to: held.session)
             switch dispatch {
             case .sent, .queued:
+                delivered.insert(held.token)
                 newsOut.yield("\(s.name) finished, so I passed on: \(held.text)")
             case .duplicate:
-                break   // already delivered under this token; nothing new to say
+                // Ours already went out under this token: quiet. Any other duplicate means the
+                // store dropped the text, and words are never lost without a line.
+                if !delivered.contains(held.token) {
+                    newsOut.yield("\(s.name) had already taken that message, so I couldn't pass on: \(held.text)")
+                }
             default:
                 newsOut.yield("\(Self.reason(dispatch, s.name)), so I couldn't pass on: \(held.text)")
             }

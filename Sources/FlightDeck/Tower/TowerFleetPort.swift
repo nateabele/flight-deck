@@ -101,7 +101,8 @@ final class StoreTowerFleetPort: TowerFleetPort {
         case .failure(let e):
             switch e.code {
             case "unknown_session": return .unknownSession
-            case "unsupported_agent": return .unsupportedAgent
+            case "unsupported_agent", "unknown_agent": return .unsupportedAgent
+            case "subagent_prompt": return .unanswerable
             case "not_waiting": return .notWaiting
             case "unanswerable": return .unanswerable
             case "prompt_nameable": return .promptNameable

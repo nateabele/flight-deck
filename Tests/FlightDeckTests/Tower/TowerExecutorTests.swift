@@ -312,4 +312,41 @@ final class TowerExecutorTests: XCTestCase {
         let done = await ex.run(TowerResolved(action: .interrupt(session: "s1"), session: billing), token: UUID())
         XCTAssertEqual(done.line, "Billing isn't working on anything.")
     }
+
+    func testTwoWaitPromptsToOneSessionInOneRequestAreBothHeldAndDelivered() async {
+        let (port, ex) = make(activity: "busy")
+        _ = await ex.run(prompt(.wait, "first"), token: token, index: 0)
+        _ = await ex.run(prompt(.wait, "second"), token: token, index: 1)
+        XCTAssertEqual(ex.waiting.map(\.text), ["first", "second"])
+        XCTAssertEqual(Set(ex.waiting.map(\.token)).count, 2)
+        port.setActivity(billing, "idle")
+        XCTAssertEqual(port.submits.map(\.text), ["first", "second"])
+        XCTAssertEqual(Set(port.submits.map(\.token)).count, 2)
+    }
+
+    func testResendingTheSameRequestHoldsAndDeliversOnce() async {
+        let (port, ex) = make(activity: "busy")
+        _ = await ex.run(prompt(.wait), token: token, index: 0)
+        _ = await ex.run(prompt(.wait), token: token, index: 0)
+        XCTAssertEqual(ex.waiting.count, 1)
+        port.setActivity(billing, "idle")
+        XCTAssertEqual(port.submits.count, 1)
+    }
+
+    func testAHeldPromptTheStoreCallsDuplicateIsAnnounced() async {
+        let (port, ex) = make(activity: "busy")
+        _ = await ex.run(prompt(.wait), token: token)
+        port.submitResult = .duplicate
+        port.setActivity(billing, "idle")
+        let line = await nextNews(ex)
+        XCTAssertEqual(line, "Billing had already taken that message, so I couldn't pass on: run the tests")
+    }
+
+    func testRedirectWhoseInterruptFindsItIdleAlreadySends() async {
+        let (port, ex) = make(activity: "busy")
+        port.interruptResult = "not_busy"
+        let done = await ex.run(prompt(.redirect), token: token)
+        XCTAssertEqual(port.calls, ["interrupt", "submit"])
+        XCTAssertEqual(done.line, "Told Billing.")
+    }
 }
