@@ -32,7 +32,8 @@ final class TowerExecutor {
     /// expected echo and anything else is a prompt the store refused.
     private var delivered: Set<UUID> = []
 
-    /// Lines the phone plan speaks on its own: a held prompt that went out, or could not.
+    /// Lines the phone plan speaks on its own: a held prompt that went out, or could not, and
+    /// "Checking." while a question about a session takes more than two seconds.
     let news: AsyncStream<String>
     private let newsOut: AsyncStream<String>.Continuation
 
@@ -42,6 +43,11 @@ final class TowerExecutor {
         (news, newsOut) = AsyncStream<String>.makeStream()
         port.onFleetChange { [weak self] in self?.recheckWaiting() }
     }
+
+    /// Puts a line on `news` that is not about a held prompt. For the investigation's
+    /// "Checking.": there is no streaming reply channel, and the reply itself comes only with
+    /// the answer, so `news` is the one way to say something before it.
+    func announce(_ line: String) { newsOut.yield(line) }
 
     // MARK: run
 

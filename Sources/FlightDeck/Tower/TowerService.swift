@@ -9,9 +9,15 @@ import Foundation
 /// `pending` until a `confirm` names them, and a yes is re-checked against the fleet as it is
 /// then, not as it was when the model chose.
 ///
+/// A question about a session ("did the tests pass?") comes back as `investigate`, which is
+/// answered by `TowerInvestigation` from the transcript through read-only lookups. That path
+/// holds the model and the lookups and never the executor, and its reply format has no actions:
+/// a line planted in a transcript cannot become an action, whatever the model makes of it.
+///
 /// The conversation ("you: …" / "tower: …") is kept in memory only, so follow-ups like "no,
-/// the other one" have something to refer to. It is never logged and never written to disk, and
-/// it starts fresh after four quiet hours.
+/// the other one" have something to refer to, and so are the last investigation's notes, so
+/// "and the other failure?" starts from what was read. Neither is logged or written to disk,
+/// and both start fresh after four quiet hours.
 @MainActor
 final class TowerService {
     static let quietReset: TimeInterval = 4 * 3600
@@ -29,11 +35,12 @@ final class TowerService {
     static let nothingWaiting = "Nothing is waiting for a yes."
     static let switchedLine = "Switched to the second model."
     static let busyLine = "I'm still on the last one."
-    /// Task 6 makes `investigate` read the transcript; until then it says so and does nothing.
-    static let investigateLine = "I can't look into sessions yet."
 
     let executor: TowerExecutor
     private let port: TowerFleetPort
+    private let lookups: TowerLookupPort
+    /// The investigation's clock: its twenty seconds and its "Checking." after two.
+    private let clock: any Clock<Duration>
     /// A model per request, so a change in Settings applies to the next one, and so
     /// `FallbackTowerModel.switched` reports this request's switch rather than any earlier one.
     private let makeModel: @MainActor () -> TowerModel
@@ -51,6 +58,9 @@ final class TowerService {
     private var held: Held?
 
     private var recent: [String] = []
+    /// The last investigation's question, lookups, results and answer. Transcript text: it goes
+    /// back only to the next investigation, never to the action model's prompt.
+    private var lastFindings: String?
     private var lastSay: String?
     private var lastActivity: Date?
     /// "Switched to the second model" is said once per conversation, not once per request.
@@ -60,9 +70,12 @@ final class TowerService {
     private var replyOrder: [UUID] = []
     private var inFlight: (token: UUID, task: Task<TowerReply, Never>)?
 
-    init(port: TowerFleetPort, makeModel: @escaping @MainActor () -> TowerModel, selected: @escaping () -> UUID?,
-         now: @escaping () -> Date = Date.init) {
+    init(port: TowerFleetPort, lookups: TowerLookupPort, makeModel: @escaping @MainActor () -> TowerModel,
+         selected: @escaping () -> UUID?, now: @escaping () -> Date = Date.init,
+         clock: any Clock<Duration> = ContinuousClock()) {
         self.port = port
+        self.lookups = lookups
+        self.clock = clock
         self.makeModel = makeModel
         self.selected = selected
         self.now = now
@@ -84,7 +97,9 @@ final class TowerService {
         }
         let task = Task { await self.answer(request) }
         inFlight = (request.token, task)
-        let reply = await task.value
+        // "Stop" is the caller cancelling: passed on, so an investigation ends at once. Only
+        // for the first caller; a resend that waits on it above must not cancel it.
+        let reply = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         inFlight = nil
         // An unreachable model or an unreadable answer acted on nothing, so a resend deserves a
         // fresh try rather than the same failure back. A reply that did act (a yes before the
@@ -192,8 +207,8 @@ final class TowerService {
                 lines.append(line)
                 asking = true
             case .run(let resolved):
-                if case .investigate = action {
-                    lines.append(Self.investigateLine)
+                if case .investigate(let sessions, let question) = action {
+                    lines.append(await investigate(question, sessions: sessions, model: model))
                     continue
                 }
                 let result = await executor.run(resolved, token: request.token, index: firstIndex + index)
@@ -244,6 +259,23 @@ final class TowerService {
         }
     }
 
+    /// Answers a question from the sessions' transcripts. Holds the model and the lookups only:
+    /// nothing here can reach `executor`, which is what keeps transcript text from acting.
+    private func investigate(_ question: String, sessions: [String], model: TowerModel) async -> String {
+        let investigation = TowerInvestigation(
+            model: { user in
+                try await model.complete(system: TowerInvestigation.instructions, user: user,
+                                         schema: TowerInvestigation.jsonSchema)
+            },
+            lookups: lookups, clock: clock)
+        let executor = self.executor
+        let found = await investigation.investigate(
+            question: question, sessions: sessions, earlier: lastFindings,
+            onSlow: { Task { @MainActor in executor.announce(TowerInvestigation.checking) } })
+        lastFindings = found.notes
+        return found.answer
+    }
+
     // MARK: memory
 
     private func forgetConversation() {
@@ -251,6 +283,7 @@ final class TowerService {
         // answer to anything the person still has in mind.
         held = nil
         recent = []
+        lastFindings = nil
         lastSay = nil
         saidSwitched = false
     }

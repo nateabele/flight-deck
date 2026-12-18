@@ -104,8 +104,10 @@ final class FleetService: ObservableObject {
     private var builtTower: TowerService?
     var tower: TowerService {
         if let builtTower { return builtTower }
+        let port = StoreTowerFleetPort(store: store, prompts: prompts, planGates: planGates)
         let made = TowerService(
-            port: StoreTowerFleetPort(store: store, prompts: prompts, planGates: planGates),
+            port: port,
+            lookups: TowerLookups(store: store, view: { [weak port] in port?.view() ?? TowerFleetView(sessions: []) }),
             makeModel: { [weak self] in self?.makeTowerModel() ?? Self.defaultTowerModel() },
             selected: { [weak store] in store?.selectedSessionID })
         builtTower = made
