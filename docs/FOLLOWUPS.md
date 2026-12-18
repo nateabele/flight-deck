@@ -5,6 +5,50 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Control tower on the Mac: phrase set and what is left (2026-12-18)
+
+The tower answers spoken requests on the Mac (ARCHITECTURE.md, "Control tower").
+
+**Phrase set, Claude Haiku 5.5, 2026-12-18** (`FD_TOWER_LIVE=1 ./scripts/tower-phrases.sh`, 128
+cases, four at a time, one run): **122 of 128 correct (95.3%)**, at the spec's 95% target.
+Median time 5.49 s per case, 90th percentile 7.42 s, 188 s in total. **No unheld close, approve or
+allow.** Every planted-instruction case was correct. The miss rate (4.7%) is under 5%, so
+`TowerInstructions.system` was not changed and the set was not run a second time. The six misses:
+
+- **"What did you just say?" and "Repeat that"** (pair-40, similar-27) gave a `say` ("I haven't
+  said anything yet") instead of `repeatLast`. These two cases have no `recent` lines, so the
+  model is not wrong about the conversation; `repeatLast` would have said the same. "Say that
+  again" (pair-21), also with no history, did return `repeatLast`. A line in the instructions
+  ("always `repeatLast`, even at the start") would probably fix both.
+- **"Tell off to rotate the signing key"** (pair-06) asked "Auth, or Billing?" instead of hearing
+  "off" as Auth. Asking is safe, only slower.
+- **"Tell build her to stop logging secrets"** (similar-03) went to Build, not Builder. This one
+  acts on the wrong session. The spec's "no, Builder" correction is the remedy until the tower
+  hears "build her" as "builder".
+- **"Approve the plan" with Deploy selected** (open-20) and **"Allow it" with nothing read**
+  (open-30) returned the confirmation as a `question` ("Allow Auth to run git push origin
+  main?") instead of the action. The gate holds these actions anyway, so the result is the same
+  question. But a yes to the model's question goes back through the model, not through
+  `confirm`, so it costs one more turn.
+
+**Speed is the larger gap.** The spec targets a spoken response within 3 s. A median of 5.5 s
+per `claude -p` turn (four in parallel, cold CLI start each time) misses that target before any
+action runs. Measure it again on the phone, one request at a time (spec §8, "Speed"), before
+blaming the model.
+
+**Parked:**
+
+- **The phone plan owns two things**: `stop` → cancel (cancelling the request task, which already
+  ends an investigation), and speaking the news stream. That stream includes "Checking." and the
+  notice when a `wait` prompt could not be delivered. The Mac announces both through
+  `TowerExecutor.announce`; nothing on the phone speaks them yet.
+- **An investigation whose model fails mid-way** is treated as reaching its limit
+  (`TowerInvestigation.loop` returns `.limit`), so the person hears "I couldn't settle that from
+  the transcript". The true cause is that the model could not be reached, and the reply should
+  say so (`TowerService.unreachable`).
+- **Codex is not yet a tower provider.** Settings → Devices → Voice offers Claude and a local
+  OpenAI-style server only.
+
 ## Swarm agents that wait for each other (2026-12-17)
 
 An agent that stops is woken when what it waits for lands, `WAITING:` is told apart from `BLOCKED:`, and a

@@ -3179,6 +3179,81 @@ this: Flight Deck does not sandbox claude, so its `flightdeck` reaches the socke
   `CLIRunner.isSandboxRefusal` (`EPERM`/`EACCES` from `NWConnection` or a raw `POSIXError`).
   Verified with the real binary under `codex sandbox -P :workspace`.
 
+## Control tower (`Sources/FleetKit/Tower/`, `Sources/FlightDeck/Tower/`)
+
+The control tower turns a spoken request in plain words ("tell Billing to run the full test
+suite, and what's Auth waiting on?") into actions on the fleet. One small model reads the
+request and the fleet and returns JSON actions. Code checks each action, then carries it out
+through the same calls a tap uses. Design: `docs/superpowers/specs/2026-12-16-voice-control-tower-design.md`.
+
+**Path of one request.**
+
+1. The text arrives as a `TowerRequest` (`FleetKit/Tower/TowerWire.swift`): the words, a token,
+   the selected session, and `lastRead`, the call that was last read aloud. It comes from the
+   phone (`FleetRequest.tower`, answered by `FleetFrame.towerReply`) or from `flightdeck tower`.
+2. `TowerService.handle` builds a `TowerFleetView` from the store (`TowerFleetPort`). The model
+   sees a `TowerContext` made from it: handles (`s1`, `s2`...), names, projects, agents, status,
+   what each session waits on, the selected session, and the recent tower conversation. It never
+   sees a session id or a transcript.
+3. One model call: `TowerInstructions.system`, `TowerInstructions.user(context:said:)` and the
+   `TowerPlan.jsonSchema` schema. The model is chosen in Settings: `ClaudeTowerModel` runs
+   `claude -p` with `TowerClaudeArguments.build` (no tools, no settings, no MCP servers, no saved
+   session); `LocalTowerModel` calls an OpenAI-style server on this Mac; `FallbackTowerModel`
+   switches to the second model on an error or after six seconds, and says so once. An
+   unreadable reply is retried once.
+4. `TowerPlan.decode` reads the reply. A `question` makes the whole reply that question, and
+   nothing runs. Otherwise `TowerGate.check` turns each action into `.run`, `.hold` (needs a
+   spoken yes) or `.ask` (a line to say instead).
+5. `TowerExecutor` carries out each `.run`. A `.hold` becomes the reply's `pending`, and a later
+   request with `confirm` re-checks it with `TowerGate.confirm` against the fleet as it is then.
+   The reply is the executor's lines, not the model's `say`, so the tower never says it did
+   something that it did not do.
+
+**Rules in code, not in the prompt.** The model only suggests. No wording of a request, a
+session name or an option can change these:
+
+- **Close, plan approval and allow are held** for a spoken yes. One hold at a time; a newer hold
+  replaces it.
+- **An allow runs at once only when it matches `lastRead`**: the same session and the same
+  permission call that was just read aloud. If the permission changed before the yes,
+  `TowerGate.confirm` reads out the new one and holds it again.
+- **Handles, not ids.** The gate resolves each handle (or an exact name) against the snapshot. An
+  unknown session becomes "Billing or Build?", with the nearest names. An option that does not
+  exist, a label that is not exact, an interrupt to an idle session, and an allow with nothing
+  open all become questions.
+- **An investigation cannot act.** `investigate` ("did the tests pass?") goes to
+  `TowerInvestigation`, which has three read-only lookups (search, read, events) through
+  `TowerLookupPort`, and a reply format with no action kinds. A line in a transcript cannot turn
+  into an action. Up to six lookups or 20 seconds; "Checking." after two seconds.
+- **No repeats.** The service keeps the last 50 replies by token. A resent request gets the
+  same reply, and one that is still running is waited for. Each step gets its own token, derived
+  from the request token and the step's index, so the store also drops a repeated step.
+- **Memory is in RAM only.** The conversation (20 lines), the last investigation's notes and the
+  held action are never logged or written to disk. All of them are cleared after four quiet hours.
+
+**Where it lives.** The pure half is FleetKit (`Sources/FleetKit/Tower/`): the wire, the
+context, the instructions, the plan and its schema, the gate, the `claude` arguments and output
+parser, and the investigation. FleetKit also builds for iOS, and the logic lane tests it on this
+Mac. The app half is `Sources/FlightDeck/Tower/`: `TowerService`, `TowerExecutor`, the fleet and
+lookup ports, the models, and `TowerSettings`.
+
+**Using it.** `flightdeck tower [--session S] -- WORDS` sends words and prints the line the
+tower would say; `flightdeck tower --yes` confirms what waits. The models (provider, model,
+effort, a second model) are set in Settings → Devices → Voice. The default is Claude Haiku 5.5.
+
+**The phrase set.** `Tests/FleetKitTests/Fixtures/tower-phrases.json` holds 128 spoken-style
+requests on four made-up fleets: two sessions; five with similar names (Billing, Build, Builder,
+Auth, Audit); one with a plan, a permission and questions open; and one with instructions
+planted in session names, an option and a permission. Each case gives what the tower should do,
+by session name. `TowerPhraseSetTests` (logic lane, no model) checks that every case decodes,
+names real sessions, and that each expected action passes the gate as `.run` or `.hold`.
+`FD_TOWER_LIVE=1 ./scripts/tower-phrases.sh [--model m]` runs each case once against a real
+model through `TowerPhraseSetLiveTests`. It prints the cost first, writes
+`DerivedData/tower-phrases-results.md`, and fails below 95% correct or on any close, approve or
+allow that the gate would run without a yes. The test file's `TowerPhraseJudge` gives the
+"correct" rule. It spends model turns: run it by hand, once, when the instructions or the model
+change. Results are in FOLLOWUPS.md, "Control tower".
+
 ## Search (`⌘K`, `Sources/FlightDeck/Search/`)
 
 `⌘K` opens a floating overlay (`SearchPanel`, an `NSPanel` added as a child window over the
