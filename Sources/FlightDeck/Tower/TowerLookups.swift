@@ -195,14 +195,16 @@ final class TowerLookups: TowerLookupPort {
             hits += await Self.scan(target, url: file, label: "\(target.handle):\(sub)", terms: terms,
                                     pages: Self.scanPagesPerSubagent, sidechain: true)
         }
-        // The index reaches text further back than the scan. It has no per-session filter, so
-        // hits from any other conversation are dropped here: a question about Billing is
-        // answered from Billing.
+        // The index reaches text further back than the scan, asked for this session's
+        // conversation only, in SQL: a global top-N filtered afterwards loses an old hit to
+        // every other session's newer ones for any common word. Both spellings of the id: the
+        // tab's is uppercase, claude's file names (what the index holds) are lowercase.
         if target.subagent == nil, let index = index(), let match = FTS5Query.match(for: words),
-           let conversation = conversation(target.id)?.lowercased(),
-           let found = try? index.search(match, projects: projects(), limit: 50) {
+           let conversation = conversation(target.id),
+           let found = try? index.search(match, conversations: Array(Set([conversation, conversation.lowercased()])),
+                                         projects: projects(), limit: 50) {
             let seen = Set(hits.filter { $0.label == target.handle }.map(\.offset))
-            for hit in found where hit.conversationID.lowercased() == conversation && !seen.contains(hit.offset) {
+            for hit in found where !seen.contains(hit.offset) {
                 let snippet = hit.snippet.replacingOccurrences(of: "\u{2}", with: "")
                     .replacingOccurrences(of: "\u{3}", with: "")
                 hits.append(Hit(label: target.handle, offset: hit.offset,

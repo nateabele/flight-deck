@@ -71,7 +71,9 @@ final class TowerLookupsTests: XCTestCase {
 
     /// A real index over both fixture conversations, as the backfill would build it, plus one
     /// older message each that only the index holds (history the scan does not reach).
-    private func buildIndex() throws {
+    /// `crowd`: that many more matching messages in the other conversation, as a real index
+    /// holds for any common word across many sessions.
+    private func buildIndex(crowd: Int = 0) throws {
         let made = try SQLiteSearchIndex(at: dir.appendingPathComponent("index.sqlite"))
         for (file, conversation) in [("billing.jsonl", TowerFixtures.billingConversation),
                                      ("other.jsonl", TowerFixtures.otherConversation)] {
@@ -85,6 +87,12 @@ final class TowerLookupsTests: XCTestCase {
             let older = conversation == TowerFixtures.billingConversation ? "zebra migration plan" : "zebra rollout"
             messages.append(IndexedMessage(conversationID: conversation, role: .assistant, text: older,
                                            timestamp: Date(timeIntervalSince1970: 1_800_000_000), offset: 0))
+            if conversation == TowerFixtures.otherConversation {
+                messages += (0..<crowd).map { i in
+                    IndexedMessage(conversationID: conversation, role: .assistant, text: "migration migration \(i)",
+                                   timestamp: Date(timeIntervalSince1970: 1_800_000_100 + Double(i)), offset: 100 + i)
+                }
+            }
             try made.ingest(messages, for: TranscriptRef(
                 url: url, projectPath: "/w/pay", accountHome: dir, workingDirectory: "/w/pay",
                 conversationID: conversation, agent: .claude, provenance: nil, indexedName: nil, modified: Date()),
@@ -117,6 +125,13 @@ final class TowerLookupsTests: XCTestCase {
         let zebra = await lookups().run(.search(session: "s1", words: "zebra"))
         XCTAssertTrue(zebra.contains("zebra migration plan"), "the index reaches past the scan: \(zebra)")
         XCTAssertFalse(zebra.contains("rollout"), zebra)
+    }
+
+    func testAnOldHitIsFoundWhenAnotherSessionHasManyMoreMatches() async throws {
+        try buildIndex(crowd: 120)
+        let found = await lookups().run(.search(session: "s1", words: "migration"))
+        XCTAssertTrue(found.contains("zebra migration plan"), "this session's one old hit is not crowded out: \(found)")
+        XCTAssertFalse(found.contains("migration migration"), found)
     }
 
     func testSearchFindsCommandOutput() async {

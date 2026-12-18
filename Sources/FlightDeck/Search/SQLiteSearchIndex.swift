@@ -345,8 +345,16 @@ final class SQLiteSearchIndex: SearchIndex {
 
     /// The query `search` runs, for `projectCount` project placeholders. Its own member so a
     /// test can `EXPLAIN QUERY PLAN` exactly this text.
-    static func searchSQL(projectCount: Int) -> String {
+    ///
+    /// `conversationCount` > 0 scopes the query to that many conversation ids, in SQL and so
+    /// before LIMIT: filtering one conversation's hits out of a global top-N lets every other
+    /// conversation crowd it out, which the tower's per-session search would then report as
+    /// "the transcript doesn't say".
+    static func searchSQL(projectCount: Int, conversationCount: Int = 0) -> String {
         let placeholders = Array(repeating: "?", count: projectCount).joined(separator: ", ")
+        let conversations = conversationCount > 0
+            ? "AND m.conversation_id IN (" + Array(repeating: "?", count: conversationCount).joined(separator: ", ") + ")"
+            : ""
         return """
         SELECT m.id, m.conversation_id, m.project_path, m.timestamp, m.offset, m.source,
                snippet(message_fts, 0, char(2), char(3), '…', 24),
@@ -368,6 +376,7 @@ final class SQLiteSearchIndex: SearchIndex {
           ON substr(m.source, 1, 6) = 'cloud:' AND c.id = substr(m.source, 7)
         WHERE message_fts MATCH ?
           AND (substr(m.source, 1, 6) = 'cloud:' OR m.project_path IN (\(placeholders)))
+          \(conversations)
           -- A stale twin answers nothing: when an older build COPIED a conversation to another
           -- account, both files are indexed, and only the newer is the conversation. Resuming
           -- the older one opened a tab on a transcript the agent no longer writes.
@@ -380,6 +389,18 @@ final class SQLiteSearchIndex: SearchIndex {
     }
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
+        try search(query, projects: projects, limit: limit, conversationIDs: nil)
+    }
+
+    func search(_ query: String, conversations ids: [String], projects: [String], limit: Int) throws -> [TranscriptHit] {
+        // An empty list would drop the clause and search everything: the opposite of asking
+        // for no conversation at all.
+        guard !ids.isEmpty else { return [] }
+        return try search(query, projects: projects, limit: limit, conversationIDs: ids)
+    }
+
+    /// `conversationIDs` nil searches every conversation, as every caller before the tower did.
+    func search(_ query: String, projects: [String], limit: Int, conversationIDs: [String]?) throws -> [TranscriptHit] {
         // The project filter is in SQL rather than applied to the results afterwards. Doing
         // it after LIMIT would let a project that has left the sidebar consume slots in the
         // 200 and silently shrink what the user sees.
@@ -387,14 +408,18 @@ final class SQLiteSearchIndex: SearchIndex {
         // Cloud rows bypass it: a cloud session belongs to an account, not to a sidebar
         // project, and may match no local checkout at all. The exemption is here, in the one
         // query, so the Mac panel, the phone and `flightdeck search` all see cloud hits alike.
-        let statement = try prepare(Self.searchSQL(projectCount: projects.count))
+        let ids = conversationIDs ?? []
+        let statement = try prepare(Self.searchSQL(projectCount: projects.count, conversationCount: ids.count))
         defer { sqlite3_finalize(statement) }
 
         bind(statement, 1, query)
         for (offset, project) in projects.enumerated() {
             bind(statement, Int32(2 + offset), project)
         }
-        sqlite3_bind_int(statement, Int32(2 + projects.count), Int32(limit))
+        for (offset, id) in ids.enumerated() {
+            bind(statement, Int32(2 + projects.count + offset), id)
+        }
+        sqlite3_bind_int(statement, Int32(2 + projects.count + ids.count), Int32(limit))
 
         let names = try conversationNames()
         var fallbacks: [String: String?] = [:]
