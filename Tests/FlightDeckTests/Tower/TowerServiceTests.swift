@@ -223,13 +223,69 @@ final class TowerServiceTests: XCTestCase {
         let model = ScriptedTowerModel([#"{"actions":[{"kind":"teleport"}]}"#, "not json"])
         let reply = await ask(service(port, model), "tell billing to run the tests")
         XCTAssertEqual(model.calls, 2)
-        XCTAssertEqual(reply.say, "I didn't understand that. Try saying it another way.")
+        XCTAssertEqual(reply.say, "I couldn't read the tower model's answer, so I did nothing. Try again, or use the screen.")
+        XCTAssertEqual(reply.errorCode, "bad_reply")
         XCTAssertTrue(port.calls.isEmpty)
 
         let recovering = ScriptedTowerModel(["{}", #"{"actions":[{"kind":"select","session":"s1"}]}"#])
         let ok = await ask(service(port, recovering), "show billing")
         XCTAssertEqual(recovering.calls, 2)
         XCTAssertEqual(ok.say, "Showing Billing.")
+    }
+
+    func testASayOfOnlySpacesIsABadReplyNotSilence() async {
+        let model = ScriptedTowerModel([#"{"say":"   "}"#])
+        let reply = await ask(service(fleet(), model), "how are things")
+        XCTAssertEqual(reply.errorCode, "bad_reply")
+        XCTAssertFalse(reply.say.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    // MARK: a yes with more words
+
+    func testAYesWithMoreWordsConfirmsThenCarriesOutTheRest() async {
+        let port = fleet()
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"close","session":"s1"}]}"#,
+                                        #"{"actions":[{"kind":"prompt","session":"s2","text":"Rebase."}]}"#])
+        let s = service(port, model)
+        guard let pending = await ask(s, "close Billing").pending else { return XCTFail("no pending") }
+        let token = UUID()
+        let reply = await ask(s, "Yes, and tell Auth to rebase", token: token, confirm: pending.id)
+        XCTAssertEqual(reply.say, "Closed Billing. Passed along to Auth.")
+        XCTAssertEqual(reply.done.map(\.line), ["Closed Billing.", "Passed along to Auth."])
+        XCTAssertEqual(port.calls.filter { $0 == "close" }.count, 1)
+        XCTAssertEqual(port.submits.map(\.text), ["Rebase."])
+        // The yes is step 0 of this token; the words after it start at 1, so no two steps share one.
+        XCTAssertEqual(port.submits.first?.token, TowerExecutor.stepToken(token, 1))
+        XCTAssertEqual(model.calls, 2)
+        XCTAssertTrue(model.users.last?.contains(#""said":"tell Auth to rebase""#) == true, "\(model.users)")
+    }
+
+    func testAYesWithMoreWordsAndNothingWaitingStillCarriesOutTheRest() async {
+        let port = fleet()
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"select","session":"s2"}]}"#])
+        let reply = await ask(service(port, model), "yes, show Auth", confirm: UUID())
+        XCTAssertEqual(reply.say, "Nothing is waiting for a yes. Showing Auth.")
+        XCTAssertEqual(port.calls, ["select"])
+    }
+
+    func testOnlyTheWordsAfterAYesAreARequest() {
+        for bare in ["", "yes", "Yes!", "yeah, go ahead", "ok do it", "yes please", "sure, sounds good"] {
+            XCTAssertNil(TowerService.afterYes(bare), bare)
+        }
+        XCTAssertEqual(TowerService.afterYes("Yes, and tell Auth to rebase"), "tell Auth to rebase")
+        XCTAssertEqual(TowerService.afterYes("yes, do the tests too"), "do the tests too")
+        XCTAssertEqual(TowerService.afterYes("then close Billing"), "close Billing")
+    }
+
+    func testAResetForgetsTheHold() async {
+        let port = fleet()
+        let model = ScriptedTowerModel([#"{"actions":[{"kind":"close","session":"s1"}]}"#])
+        let s = service(port, model)
+        guard let pending = await ask(s, "close Billing").pending else { return XCTFail("no pending") }
+        clock += 4 * 3600 + 1
+        let late = await ask(s, "yes", confirm: pending.id)
+        XCTAssertEqual(late.say, "Nothing is waiting for a yes.")
+        XCTAssertFalse(port.calls.contains("close"))
     }
 
     func testAQuestionFromTheModelIsAskedAndNothingActs() async {

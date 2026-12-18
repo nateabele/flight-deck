@@ -123,8 +123,9 @@ final class FleetService: ObservableObject {
             clock: ContinuousClock())
     }
 
-    /// The app is quitting. Prompts the tower holds for a busy session live only in memory,
-    /// so each is announced as undelivered rather than vanishing.
+    /// The app is quitting. Prompts the tower holds for a busy session live only in memory: the
+    /// log counts them, and each is put on the executor's `news`, which nothing reads until the
+    /// phone plan speaks it.
     func shutdownTower() { builtTower?.shutdown() }
 
     /// Starts swarms for `swarm.start` and reads the launch options for `swarm.options` (built on

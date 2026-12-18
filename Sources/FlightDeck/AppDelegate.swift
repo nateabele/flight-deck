@@ -518,8 +518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // No new network requests once quitting has begun.
         if let cloudSync { Task { await cloudSync.stop() } }
-        // Prompts the tower holds for a busy session live only in memory: each is announced as
-        // undelivered (and counted in the log, never quoted) rather than lost without a word.
+        // Prompts the tower holds for a busy session live only in memory: the log counts them
+        // (never quotes them), and each goes out on the tower's `news`, which the phone plan
+        // speaks. Until a listener exists, the count in the log is all that is left of them.
         MainActor.assumeIsolated { FleetService.current?.shutdownTower() }
         // `SessionStore.current` is the second, order-independent way to find the store. The
         // notification above only arrives because `FlightDeckApp` builds the store lazily, for

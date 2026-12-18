@@ -685,6 +685,9 @@ public enum CLIArguments {
         let text = words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         if yes {
             guard text.isEmpty else { throw CLIUsageError("tower: --yes takes no words; send them on their own") }
+            // A yes answers the hold the tower already made, whose session is fixed; a session
+            // given here would be ignored, and the caller would think it chose one.
+            guard session == nil else { throw CLIUsageError("tower: --yes takes no --session") }
             return .tower(text: nil, session: session, yes: true)
         }
         guard !text.isEmpty else { throw CLIUsageError("tower: missing words (flightdeck tower -- \"tell Billing to run the tests\")") }

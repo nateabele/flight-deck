@@ -374,7 +374,8 @@ public enum CLIHelp {
                     session waits on do.
 
                     Exits 0, 3 when the tower's model could not be reached (nothing was done), or
-                    1 when the tower is busy with another request. JSON when piped or with --json.
+                    1 when the tower is busy with another request or could not read its model's
+                    answer. JSON when piped or with --json.
                     """,
                     arguments: [("WORDS", "what you want done, as you would say it")],
                     options: [("--session S", "the session the words are about when they name none; defaults to the one on the Mac's screen"),

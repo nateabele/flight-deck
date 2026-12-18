@@ -25,7 +25,7 @@ final class TowerService {
     static let recentLines = 20
 
     static let unreachable = "I can't reach the tower model. Try again, or use the screen."
-    static let unreadable = "I didn't understand that. Try saying it another way."
+    static let unreadable = "I couldn't read the tower model's answer, so I did nothing. Try again, or use the screen."
     static let nothingWaiting = "Nothing is waiting for a yes."
     static let switchedLine = "Switched to the second model."
     static let busyLine = "I'm still on the last one."
@@ -86,9 +86,13 @@ final class TowerService {
         inFlight = (request.token, task)
         let reply = await task.value
         inFlight = nil
-        // An unreachable model acted on nothing, so a resend deserves a fresh try rather than
-        // the same failure back.
-        if reply.errorCode != "model_unavailable" { remember(reply, for: request.token) }
+        // An unreachable model or an unreadable answer acted on nothing, so a resend deserves a
+        // fresh try rather than the same failure back. A reply that did act (a yes before the
+        // failure) is remembered, or the resend would run that yes's words again.
+        let actedOnNothing = reply.done.isEmpty && reply.pending == nil
+        if !(actedOnNothing && ["model_unavailable", "bad_reply"].contains(reply.errorCode)) {
+            remember(reply, for: request.token)
+        }
         return reply
     }
 
@@ -100,7 +104,20 @@ final class TowerService {
 
         let reply: TowerReply
         if let confirm = request.confirm {
-            reply = await confirmHeld(confirm, request: request, at: start)
+            let yes = await confirmHeld(confirm, request: request, at: start)
+            // "Yes, and tell Auth to rebase": the words after the yes are a request of their own,
+            // and dropping them would lose words without a line. They go to the model with the
+            // yes stripped off, so it cannot read the yes as a second confirm. Their steps start
+            // at index 1: the yes ran as step 0 of this token, and two steps sharing a derived
+            // token would make the store drop the second as a duplicate.
+            if let rest = Self.afterYes(request.text) {
+                var more = request
+                more.text = rest
+                more.confirm = nil
+                reply = Self.joined(yes, await carryOut(more, at: start, firstIndex: 1))
+            } else {
+                reply = yes
+            }
         } else {
             reply = await carryOut(request, at: start)
         }
@@ -114,7 +131,7 @@ final class TowerService {
         return reply
     }
 
-    private func carryOut(_ request: TowerRequest, at start: Date) async -> TowerReply {
+    private func carryOut(_ request: TowerRequest, at start: Date, firstIndex: Int = 0) async -> TowerReply {
         let words = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return TowerReply(say: "I didn't hear anything.") }
 
@@ -137,7 +154,7 @@ final class TowerService {
             }
             plan = try? TowerPlan.decode(data)
         }
-        guard let plan else { return TowerReply(say: Self.unreadable) }
+        guard let plan else { return TowerReply(say: Self.unreadable, errorCode: "bad_reply") }
 
         var lines: [String] = []
         if !wasSwitched, Self.switched(model), !saidSwitched {
@@ -152,7 +169,12 @@ final class TowerService {
         }
         // Nothing to do: the model's own words are the answer ("Auth wants to push to master.").
         guard !plan.actions.isEmpty else {
-            return TowerReply(say: (lines + [plan.say ?? ""]).joined(separator: " "))
+            // `TowerPlan.decode` refuses a reply with no actions and no words, but a `say` of
+            // only spaces gets through and would reach the person as silence.
+            guard let say = plan.say?.trimmingCharacters(in: .whitespacesAndNewlines), !say.isEmpty else {
+                return TowerReply(say: Self.unreadable, errorCode: "bad_reply")
+            }
+            return TowerReply(say: (lines + [say]).joined(separator: " "))
         }
 
         var done: [TowerDone] = []
@@ -174,11 +196,17 @@ final class TowerService {
                     lines.append(Self.investigateLine)
                     continue
                 }
-                let result = await executor.run(resolved, token: request.token, index: index)
+                let result = await executor.run(resolved, token: request.token, index: firstIndex + index)
                 done.append(result)
                 lines.append(result.line)
             case .hold(let resolved, let line):
-                guard pending == nil, let session = resolved.session else {
+                guard let session = resolved.session else {
+                    // The gate holds only session actions, so this is a wiring slip; it says so
+                    // rather than holding a yes for nothing.
+                    lines.append("I couldn't tell which session that was for.")
+                    continue
+                }
+                guard pending == nil else {
                     // One yes, one action: a second held action is not dropped silently.
                     if !toldRest { lines.append("Ask me again for the rest."); toldRest = true }
                     continue
@@ -219,6 +247,9 @@ final class TowerService {
     // MARK: memory
 
     private func forgetConversation() {
+        // A held action goes too: a yes hours later, from a card left on a phone, is not an
+        // answer to anything the person still has in mind.
+        held = nil
         recent = []
         lastSay = nil
         saidSwitched = false
@@ -230,6 +261,38 @@ final class TowerService {
         if replyOrder.count > Self.keptReplies {
             replies[replyOrder.removeFirst()] = nil
         }
+    }
+
+    /// Words that only say yes, two-word yeses, and the joins that lead from a yes into a new request.
+    private static let yesWords: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please",
+                                                  "confirm", "confirmed", "allowed", "approved"]
+    private static let yesPairs: Set<[String]> = [["do", "it"], ["go", "ahead"], ["sounds", "good"]]
+    private static let joins: Set<String> = ["and", "then", "also", "plus", "so"]
+
+    /// The request that follows a yes, or nil when the words are a bare yes ("yes", "yeah, go
+    /// ahead", or nothing). Leading yes-words and joins are dropped; everything from the first
+    /// other word on is kept as said. Pairs only as pairs, so "yes, do the tests" keeps its "do".
+    static func afterYes(_ text: String) -> String? {
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        let bare = words.map { $0.lowercased().filter { $0.isLetter } }
+        var i = 0
+        while i < words.count {
+            if bare[i].isEmpty || yesWords.contains(bare[i]) || joins.contains(bare[i]) { i += 1; continue }
+            if i + 1 < words.count, yesPairs.contains([bare[i], bare[i + 1]]) { i += 2; continue }
+            break
+        }
+        guard i < words.count else { return nil }
+        return words[i...].joined(separator: " ")
+    }
+
+    /// A yes and the request after it, as one reply: what each did, in order.
+    private static func joined(_ yes: TowerReply, _ rest: TowerReply) -> TowerReply {
+        TowerReply(say: [yes.say, rest.say].filter { !$0.isEmpty }.joined(separator: " "),
+                   done: yes.done + rest.done,
+                   // The later hold is the one `held` now names.
+                   pending: rest.pending ?? yes.pending,
+                   asking: yes.asking || rest.asking,
+                   errorCode: rest.errorCode)
     }
 
     private static func switched(_ model: TowerModel) -> Bool {

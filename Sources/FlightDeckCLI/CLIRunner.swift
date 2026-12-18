@@ -955,7 +955,7 @@ final class CLIRunner {
     ///
     /// Prints the line to speak, then each thing done, then what waits for a yes. Exit 0, or 3
     /// when the tower's model could not be reached (nothing was done), or 1 for any other
-    /// refusal (`busy`).
+    /// refusal (`busy`, `bad_reply`).
     private func tower(text: String?, session: String?, yes: Bool) {
         var selected: UUID?
         if let session {

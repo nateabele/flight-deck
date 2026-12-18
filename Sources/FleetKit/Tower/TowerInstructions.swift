@@ -89,6 +89,8 @@ public enum TowerInstructions {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        // Strings and arrays of strings cannot fail to encode; were it ever to, the words alone
+        // still give the model something to answer, and every action is gated anyway.
         guard let data = try? encoder.encode(Message(fleet: context, said: said)) else { return said }
         return String(decoding: data, as: UTF8.self)
     }

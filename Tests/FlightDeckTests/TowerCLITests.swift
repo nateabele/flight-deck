@@ -38,7 +38,7 @@ final class TowerCLITests: XCTestCase {
     }
 
     func testMistakesAreNamed() {
-        for bad in [["tower"], ["tower", "--yes", "--", "close billing"], ["tower", "--bogus", "--", "x"], ["tower", "--session"]] {
+        for bad in [["tower"], ["tower", "--yes", "--", "close billing"], ["tower", "--bogus", "--", "x"], ["tower", "--session"], ["tower", "--yes", "--session", "Billing"]] {
             XCTAssertThrowsError(try CLIArguments.parse(bad), "\(bad)")
         }
     }
@@ -97,6 +97,13 @@ final class TowerCLITests: XCTestCase {
                                                 errorCode: "model_unavailable")))
         XCTAssertEqual(code, 3)
         XCTAssertEqual(out, ["I can't reach the tower model. Try again, or use the screen."])
+    }
+
+    func testAnUnreadableAnswerExitsOne() throws {
+        let t = try run("tower", "--", "show billing")
+        guard let (cid, _) = sent(t) else { return XCTFail("\(t.sent)") }
+        t.push(.towerReply(cid: cid, TowerReply(say: "I couldn't read the tower model's answer.", errorCode: "bad_reply")))
+        XCTAssertEqual(code, 1)
     }
 
     func testABusyTowerExitsOne() throws {
