@@ -91,6 +91,7 @@ enum RawHelp {
         Entry(op: "guide.confirmBrief", fields: "project(path) [wait]", verb: "guide confirm-brief"),
         Entry(op: "guide.stage", fields: "change(JSON text)", verb: "guide stage"),
         Entry(op: "session.commands", fields: "session"),
+        Entry(op: "tower.request", fields: "tower(text token [selected lastRead confirm])", verb: "tower"),
         Entry(op: "session.image", fields: "session data(base64) format"),
         Entry(op: "host.list", fields: "", verb: "host ls"),
         Entry(op: "host.info", fields: "name", verb: "host info"),

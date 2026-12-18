@@ -1112,7 +1112,7 @@ public extension ServerFrame {
              .hostInfo, .delegateExit, .delegateRuns, .delegatePatch, .delegateApplied, .recipes,
              .recipeCheck, .hostDisk, .infraMachine, .infraList, .infraDoctor, .infraDone,
              .infraBudget, .infraSeedKey, .accountChoices, .accountSwitched, .projectMoved,
-             .swarmOptions, .swarmWhy, .lock, .bugReport, .bookmarked, .slashCommands, .imageSaved, .briefConfirmed:
+             .swarmOptions, .swarmWhy, .lock, .bugReport, .bookmarked, .slashCommands, .imageSaved, .briefConfirmed, .towerReply:
             return false
         }
     }

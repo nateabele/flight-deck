@@ -1415,6 +1415,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// on its `cid`. `tellsTab`: the Mac knows which tab asked, and gives it the answer if the caller
     /// stops waiting.
     case briefWaiting(cid: Int, tellsTab: Bool)
+    /// The reply to `FleetRequest.tower`: the line to speak, what was done and what waits for a
+    /// yes. Unsequenced, like `page`, and sent only to the connection that asked: the tower's
+    /// conversation is the asker's, not fleet state.
+    case towerReply(cid: Int, TowerReply)
 
     enum CodingKeys: String, CodingKey {
         case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
@@ -1423,6 +1427,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, tasks, moved, worktree, swarmOptions, archived, commands
         case path, swarmWhy, lock, report, confirmed, tellsTab, bookmarked
+        case tower
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1443,6 +1448,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case slashCommands
         case imageSaved
         case briefConfirmed, briefWaiting
+        case towerReply
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1648,6 +1654,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.slashCommands, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(commands, forKey: .commands)
+        case .towerReply(let cid, let reply):
+            try c.encode(Tag.towerReply, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(reply, forKey: .tower)
         case .imageSaved(let cid, let path):
             try c.encode(Tag.imageSaved, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1845,6 +1855,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .slashCommands:
                 self = .slashCommands(cid: try c.decode(Int.self, forKey: .cid),
                                       try c.decode([WireSlashCommand].self, forKey: .commands))
+            case .towerReply:
+                self = .towerReply(cid: try c.decode(Int.self, forKey: .cid),
+                                   try c.decode(TowerReply.self, forKey: .tower))
             case .imageSaved:
                 self = .imageSaved(cid: try c.decode(Int.self, forKey: .cid),
                                    path: try c.decode(String.self, forKey: .path))
@@ -1891,7 +1904,7 @@ public extension ServerFrame {
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
              .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .bugReport(let cid, _), .bookmarked(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
-             .briefConfirmed(let cid, _), .briefWaiting(let cid, _):
+             .briefConfirmed(let cid, _), .briefWaiting(let cid, _), .towerReply(let cid, _):
             return cid
         }
     }

@@ -98,6 +98,35 @@ final class FleetService: ObservableObject {
     /// the single instance every `FleetProjection` call site reads — the oracle snapshot
     /// below included — so a gate can never be present in one and absent in the other.
     private let planGates: PlanGateService
+    /// Answers `tower.request`. Built on first use, so a Mac nobody talks to the tower on never
+    /// holds an executor watching the fleet. Over the same `prompts` and `planGates` a phone's
+    /// own answers go through, so a spoken "allow it" is judged exactly as a tap is.
+    private var builtTower: TowerService?
+    var tower: TowerService {
+        if let builtTower { return builtTower }
+        let made = TowerService(
+            port: StoreTowerFleetPort(store: store, prompts: prompts, planGates: planGates),
+            makeModel: { [weak self] in self?.makeTowerModel() ?? Self.defaultTowerModel() },
+            selected: { [weak store] in store?.selectedSessionID })
+        builtTower = made
+        return made
+    }
+    /// The tower's model for one request. A closure the Settings choice replaces (Task 7); until
+    /// then Haiku, handing over to Sonnet at low effort on an error or after six seconds.
+    var makeTowerModel: () -> TowerModel = FleetService.defaultTowerModel
+
+    static func defaultTowerModel() -> TowerModel {
+        let runner = SystemHeadlessRunner()
+        return FallbackTowerModel(
+            primary: ClaudeTowerModel(model: "claude-haiku-5-5", effort: nil, runner: runner),
+            secondary: ClaudeTowerModel(model: "claude-sonnet-5-5", effort: "low", runner: runner),
+            clock: ContinuousClock())
+    }
+
+    /// The app is quitting. Prompts the tower holds for a busy session live only in memory,
+    /// so each is announced as undelivered rather than vanishing.
+    func shutdownTower() { builtTower?.shutdown() }
+
     /// Starts swarms for `swarm.start` and reads the launch options for `swarm.options` (built on
     /// first use: the swarm service is, and its token memory has to outlive one command).
     private lazy var swarmStarter = store.swarmWireStarter()
@@ -1340,6 +1369,10 @@ final class FleetService: ObservableObject {
                 case .failure(let code): reply(.err(cid: cid, code: code.code))
                 }
             }
+        case .tower(let request):
+            // The phone's voice bar and `flightdeck tower`. A `Task`: the model call takes
+            // seconds, and the socket must not wait on it.
+            Task { @MainActor in reply(.towerReply(cid: cid, await self.tower.handle(request))) }
         case .imageUpload(let session, let data, _):
             // The image a phone message carries, written where the tab's agent can read it.
             // The path goes back to the phone, which puts it in the message it then sends as

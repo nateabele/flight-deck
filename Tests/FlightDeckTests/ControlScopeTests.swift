@@ -281,4 +281,19 @@ final class ControlScopeTests: XCTestCase {
         defaults.set("bogus", forKey: ControlScope.flightControlDefaultsKey)
         XCTAssertEqual(ControlScope.flightControlLevel(defaults), .followsLevel)
     }
+
+    /// Ruling R4: the tower acts on any session (it closes, answers and allows across the fleet),
+    /// so a tab's agent reaches it only when the user left scope at full. A human shell is
+    /// unscoped as always, and a planning runner never.
+    func testATowerRequestNeedsFullReach() {
+        let tower = FleetRequest.tower(TowerRequest(text: "close Billing", token: UUID()))
+        XCTAssertTrue(ControlScope.permits(tower, level: .full, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(tower, level: .ownSession, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(tower, level: .readOnly, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(tower, level: .ownSession, caller: .invalid))
+        for level in ControlScopeLevel.allCases {
+            XCTAssertTrue(ControlScope.permits(tower, level: level, caller: .human), "\(level)")
+            XCTAssertFalse(ControlScope.permits(tower, level: level, caller: .intakeRunner(myIntake)), "\(level)")
+        }
+    }
 }

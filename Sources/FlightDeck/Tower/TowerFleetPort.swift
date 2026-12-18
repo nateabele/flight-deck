@@ -50,11 +50,12 @@ final class StoreTowerFleetPort: TowerFleetPort {
 
     func view() -> TowerFleetView {
         // Sidebar order, so "s1" is the top session; the model is told handles, never ids.
-        let all = store.repos.flatMap(\.sessions)
+        let all = store.repos.flatMap { repo in repo.sessions.map { (repo.displayName, $0) } }
         var sessions: [TowerFleetView.Session] = []
-        for (i, s) in all.enumerated() {
+        for (i, (project, s)) in all.enumerated() {
             let activity = activity(of: s.id) ?? "idle"
-            var v = TowerFleetView.Session(id: s.id, handle: "s\(i + 1)", name: s.title, activity: activity)
+            var v = TowerFleetView.Session(id: s.id, handle: "s\(i + 1)", name: s.title, activity: activity,
+                                           project: project, agent: s.agent.rawValue)
             v.planCall = planGates.gate(for: s.id)?.callID
             // Only a waiting session has a dialog to read; reading the transcript for an idle
             // one is cost for nothing.
@@ -84,7 +85,7 @@ final class StoreTowerFleetPort: TowerFleetPort {
             }
             sessions.append(v)
         }
-        return TowerFleetView(sessions: sessions)
+        return TowerFleetView(sessions: sessions, projects: store.repos.map(\.displayName))
     }
 
     // MARK: actions

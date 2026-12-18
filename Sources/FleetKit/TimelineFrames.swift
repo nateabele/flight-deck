@@ -345,6 +345,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// no tab can put words on another's keys. Local only. Answered with `.ack`, or with
     /// `stage_refused` and a sentence, or `no_stage`.
     case guideStage(change: String)
+    /// One spoken (or typed) request to the control tower (`flightdeck tower`, and the phone's
+    /// voice bar to come), answered with `ServerFrame.towerReply`. A request, not a
+    /// `FleetCommand`, because the reply is what the caller came for: the line to speak, what
+    /// was done and what waits for a yes. It can act on any session, so a tab's agent reaches it
+    /// only at full scope (`ControlScope`). A Mac from before it answers `unsupported`.
+    case tower(TowerRequest)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -357,6 +363,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case task, lock, wait, change
         case id, report
         case bookmark, bookmarkRequest
+        case tower
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -397,6 +404,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case imageUpload = "session.image"
         case guideConfirmBrief = "guide.confirmBrief"
         case guideStage = "guide.stage"
+        case tower = "tower.request"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -537,6 +545,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .guideStage(let change):
             try c.encode(Op.guideStage, forKey: .op)
             try c.encode(change, forKey: .change)
+        case .tower(let request):
+            try c.encode(Op.tower, forKey: .op)
+            try c.encode(request, forKey: .tower)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -676,6 +687,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                                       wait: try c.decodeIfPresent(Bool.self, forKey: .wait) ?? false)
         case .guideStage:
             self = .guideStage(change: try c.decode(String.self, forKey: .change))
+        case .tower:
+            self = .tower(try c.decode(TowerRequest.self, forKey: .tower))
         }
     }
 }

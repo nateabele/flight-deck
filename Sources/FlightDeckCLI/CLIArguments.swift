@@ -116,6 +116,10 @@ public enum CLICommand: Equatable {
     case guideConfirmBrief(project: String, wait: Bool)
     /// `guide stage CHANGE`: what `fd-guide keys|show|building` hands on, already checked there.
     case guideStage(change: String)
+    /// `tower [--session S] -- WORDS` asks the control tower to do what WORDS say; `tower --yes`
+    /// says yes to what its last reply held back. `session` as typed, resolved by the runner;
+    /// nil leaves it to the session on the Mac's screen.
+    case tower(text: String?, session: String?, yes: Bool)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -465,6 +469,8 @@ public enum CLIArguments {
             return try parseAccount(&c)
         case "guide":
             return try parseGuide(&c)
+        case "tower":
+            return try parseTower(&c)
 
         case "run", "exec", "up", "down", "restart", "sync", "ps", "logs", "stop", "diff", "apply",
              "recipe", "route-exec":
@@ -659,6 +665,30 @@ public enum CLIArguments {
             }
             return .selections(selections)
         }
+    }
+
+    /// `tower`: the words are every operand, joined, so `flightdeck tower -- tell billing to run
+    /// the tests` needs no quotes. `--yes` carries no words: it answers the last question, and
+    /// words beside it would be a second request riding on a yes.
+    private static func parseTower(_ c: inout Cursor) throws -> CLICommand {
+        var words: [String] = []
+        while let word = c.optionalPositional() { words.append(word) }
+        var session: String?
+        var yes = false
+        while let flag = c.nextFlag() {
+            switch flag {
+            case "--session": session = try c.require(after: flag)
+            case "--yes": yes = true
+            default: throw Cursor.unknownFlag(flag, in: "tower")
+            }
+        }
+        let text = words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        if yes {
+            guard text.isEmpty else { throw CLIUsageError("tower: --yes takes no words; send them on their own") }
+            return .tower(text: nil, session: session, yes: true)
+        }
+        guard !text.isEmpty else { throw CLIUsageError("tower: missing words (flightdeck tower -- \"tell Billing to run the tests\")") }
+        return .tower(text: text, session: session, yes: false)
     }
 
     /// Every flag, across all verbs, that takes a value. The partition in `Cursor` needs it to

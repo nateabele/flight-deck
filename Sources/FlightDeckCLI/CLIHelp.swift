@@ -361,6 +361,27 @@ public enum CLIHelp {
                     examples: ["flightdeck interrupt cafe1234"]
                 ),
                 Page(
+                    name: "tower", summary: "ask the control tower to act on your sessions, in plain words",
+                    usage: ["flightdeck tower [--session S] -- WORDS", "flightdeck tower --yes"],
+                    about: """
+                    Hands WORDS to the control tower, the same one the phone's voice talks to. A
+                    small model turns them into actions (send a prompt, answer a question, allow or
+                    deny, approve a plan, stop a turn, show, open or close a session), Flight Deck
+                    checks each one, carries it out, and prints the line the tower would say, then
+                    each thing done. A close, a plan approval or an allow is held until you say
+                    yes: it prints what waits, and flightdeck tower --yes confirms it within two
+                    minutes. Session ids never go to the model; names, status and what each
+                    session waits on do.
+
+                    Exits 0, 3 when the tower's model could not be reached (nothing was done), or
+                    1 when the tower is busy with another request. JSON when piped or with --json.
+                    """,
+                    arguments: [("WORDS", "what you want done, as you would say it")],
+                    options: [("--session S", "the session the words are about when they name none; defaults to the one on the Mac's screen"),
+                              ("--yes", "confirm what the last reply held back")],
+                    examples: ["flightdeck tower -- tell Billing to run the full test suite", "flightdeck tower -- close Billing", "flightdeck tower --yes"]
+                ),
+                Page(
                     name: "plan approve", summary: "approve the plan a session is waiting on",
                     usage: ["flightdeck plan approve S [--feedback F]"],
                     about: "Approves the plan session S has open for review, so the agent goes ahead with it.",

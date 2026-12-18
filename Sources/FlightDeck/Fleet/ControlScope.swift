@@ -235,7 +235,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .bookmarkRead, .bookmarkAdd, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage, .tower:
             // `.lock` included: a planning runner holds no locks.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -335,6 +335,12 @@ enum ControlScope {
             guard case .session(let me) = caller, level == .ownSession else { return false }
             return session == me
         case .openConversation:
+            return level == .full || caller == .human
+        case .tower:
+            // Ruling R4: the tower closes, answers, allows and opens across the whole fleet, and
+            // which session it touches is the model's choice, not the request's, so there is no
+            // own-session form to allow. Fleet-wide like `openConversation`: `.full` or a human
+            // shell only.
             return level == .full || caller == .human
         case .guideConfirmBrief:
             // Puts a window in front of the person and leads to a write, so `.readOnly` refuses it. It

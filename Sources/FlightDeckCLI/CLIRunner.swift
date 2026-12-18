@@ -393,6 +393,8 @@ final class CLIRunner {
             bugReport(command)
         case .bookmark(let command):
             bookmark(command)
+        case .tower(let text, let session, let yes):
+            tower(text: text, session: session, yes: yes)
         case .raw:
             raw()
         case .delegate(let command):
@@ -947,6 +949,43 @@ final class CLIRunner {
         }
     }
 
+    /// `tower`: one request, a fresh token each run. `--yes` sends `TowerRequest.latestPending`,
+    /// because this process cannot know the id an earlier one was given: the Mac holds one
+    /// pending at a time and honours the sentinel for two minutes after it was held.
+    ///
+    /// Prints the line to speak, then each thing done, then what waits for a yes. Exit 0, or 3
+    /// when the tower's model could not be reached (nothing was done), or 1 for any other
+    /// refusal (`busy`).
+    private func tower(text: String?, session: String?, yes: Bool) {
+        var selected: UUID?
+        if let session {
+            guard let id = sessionID(session) else { return }
+            selected = id
+        }
+        let request = TowerRequest(text: text ?? "", token: UUID(), selected: selected,
+                                   confirm: yes ? TowerRequest.latestPending : nil)
+        let cid = transport.send(.tower(request))
+        replies[cid] = { frame in
+            switch frame {
+            case .err(_, let code, let message): return self.fail(code, message)
+            case .towerReply(_, let reply):
+                if self.wantsJSON {
+                    self.out(CLIOutput.json(reply))
+                } else {
+                    self.out(reply.say)
+                    for done in reply.done { self.out("done: \(done.line)") }
+                    if let pending = reply.pending { self.out("waiting for a yes: \(pending.line) (flightdeck tower --yes)") }
+                }
+                switch reply.errorCode {
+                case nil: self.finish(0)
+                case "model_unavailable": self.finish(3)
+                default: self.finish(1)
+                }
+            default: self.fail("unexpected_reply", "Flight Deck answered with something other than a tower reply.")
+            }
+        }
+    }
+
     private func request(_ request: FleetRequest) {
         let cid = transport.send(request)
         replies[cid] = { frame in
@@ -968,6 +1007,7 @@ final class CLIRunner {
             case .bugReport(_, let report): self.out(CLIOutput.json(report))
             case .bookmarked(_, let added): self.out(CLIOutput.json(added))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
+            case .towerReply(_, let reply): self.out(CLIOutput.json(reply))
             case .imageSaved(_, let path): self.out(path)
             // `confirmBrief` reads its own reply, for the exit status; here only to be complete.
             case .briefConfirmed, .briefWaiting: self.out(CLIOutput.line(frame))

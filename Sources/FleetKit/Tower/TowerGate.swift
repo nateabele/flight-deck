@@ -23,10 +23,16 @@ public struct TowerFleetView: Equatable, Sendable {
         public var planCall: String?
         /// What an open permission would do ("run git push"), so the held line says it.
         public var requestSummary: String?
+        /// The project the session is filed under and the agent it runs, for the model's
+        /// context only: "open a session in Billing" and "the codex one" need them, the gate
+        /// does not.
+        public var project: String
+        public var agent: String
 
         public init(id: UUID, handle: String, name: String, activity: String, openCall: String? = nil,
                     optionCount: Int? = nil, optionLabels: [String] = [], acceptsTyped: Bool = false,
-                    isPermission: Bool = false, planCall: String? = nil, requestSummary: String? = nil) {
+                    isPermission: Bool = false, planCall: String? = nil, requestSummary: String? = nil,
+                    project: String = "", agent: String = "") {
             self.id = id
             self.handle = handle
             self.name = name
@@ -38,11 +44,18 @@ public struct TowerFleetView: Equatable, Sendable {
             self.isPermission = isPermission
             self.planCall = planCall
             self.requestSummary = requestSummary
+            self.project = project
+            self.agent = agent
         }
     }
 
     public var sessions: [Session]
-    public init(sessions: [Session]) { self.sessions = sessions }
+    /// Every open project, a project with no sessions included, so "open one in Docs" can name it.
+    public var projects: [String]
+    public init(sessions: [Session], projects: [String] = []) {
+        self.sessions = sessions
+        self.projects = projects
+    }
 }
 
 public struct TowerResolved: Equatable, Sendable {
