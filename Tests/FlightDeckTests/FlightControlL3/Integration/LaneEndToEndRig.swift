@@ -237,7 +237,7 @@ final class LaneEndToEndRig {
                 }),
                 git: store.landingGit, settings: { [weak store] in store?.laneReadiness($0) ?? .notSetUp },
                 setup: .live(gates: GateRunner(root: root.appendingPathComponent("lane-setup", isDirectory: true), limit: 3_600),
-                             environment: { GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: rig.box.socket, shims: nil) }),
+                             environment: { GateRunner.environment(base: await LandingGit.loginEnvironment(), shims: nil) }),
                 laneStarted: { [weak store] in store?.laneVisibility.laneStarted(project: $0) },
                 isStopped: { preferences.projectSettings($0).hasStoppedLanes })
 
