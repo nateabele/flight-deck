@@ -440,6 +440,130 @@ final class LaneEndToEndTests: XCTestCase {
         try await assertMainIsWhatWasTested()
     }
 
+    // MARK: A git that is killed
+
+    /// What the card tells a person to do, as commands: the part of each sentence after its last colon, when that
+    /// is a git command.
+    private func commands(in card: String) -> [String] {
+        card.components(separatedBy: ". ").compactMap { part in
+            part.range(of: ": git restore ", options: .backwards).map { String(part[part.index(after: $0.lowerBound)...]).trimmingCharacters(in: .whitespaces) }
+        }
+    }
+
+    /// The files that the card tells a person to move to the Trash, whole: "a and b" and "a, b and c".
+    private func trashed(in card: String) -> [String] {
+        card.components(separatedBy: ". ").filter { $0.hasPrefix("Move ") }.flatMap { part -> [String] in
+            let names = part.components(separatedBy: ": ").last ?? ""
+            return names.components(separatedBy: ", then ")[0].replacingOccurrences(of: " and ", with: ", ").components(separatedBy: ", ")
+        }
+    }
+
+    /// Git is killed while it brings the landing into main's checkout, with the files of three kinds of
+    /// ending: one written, one removed, one never reached. An agent of main stages all of it and its commit is
+    /// refused. The person does what the card says, the landing goes on and lands, and no commit of main's
+    /// agents has a file of the branch.
+    func testALandingWhoseGitWasKilledIsFinishedAndNoAgentCommitsItsFiles() async throws {
+        try await two(history: [("b1", [])], files: [".gitattributes": "slow.txt filter=slow\n", "slow.txt": "main's\n", "a.txt": "main's\n"])
+        let root = rig.box.root.path, script = root + "/slow.sh"
+        // Blocks in the main checkout only, while `block` exists, and says which git it is waiting for.
+        try Data("""
+            if [ "$(basename "$(pwd -P)")" = '\(URL(fileURLWithPath: rig.project).lastPathComponent)' ] && [ -e '\(root)/block' ]; then
+                p=$PPID
+                for _ in 1 2 3 4 5 6; do
+                    case "$(ps -o command= -p "$p")" in *"merge --ff-only"*) echo "$p" >'\(root)/git-pid'; break;; esac
+                    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+                done
+                : >'\(root)/blocked'
+                while [ -e '\(root)/block' ]; do sleep 0.05; done
+            fi
+            cat
+            """.utf8).write(to: URL(fileURLWithPath: script))
+        try await rig.git("config", "filter.slow.smudge", "sh '\(script)'")
+        try await rig.git("config", "filter.slow.clean", "cat")
+        let agent = try await rig.agent(on: "a1"), start = try await rig.main()
+        _ = try await rig.agent(on: "b1")
+        try Data().write(to: URL(fileURLWithPath: root + "/block"))
+        try await rig.finish("b1", ["a.txt": "the branch's\n", "b1.swift": "the branch's\n", "slow.txt": "the branch's\n"])
+
+        // Beats without waiting for the app: its git is blocked, and a wait would be for that.
+        var end = Date() + 420
+        while !FileManager.default.fileExists(atPath: root + "/blocked"), Date() < end {
+            rig.clock.advance(5)
+            rig.app.fire()
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root + "/blocked"), "git never began to bring the landing into main's folder. \(rig.situation)")
+        let pid = try XCTUnwrap(rig.git.text(URL(fileURLWithPath: root + "/git-pid")).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }, "which git")
+        XCTAssertNotNil(rig.bytes("b1.swift"), "precondition: git wrote a new file")
+        XCTAssertNil(rig.bytes("slow.txt"), "precondition: git removes a file before it writes the new one")
+        kill(pid, SIGKILL)
+        try FileManager.default.removeItem(atPath: root + "/block")
+        end = Date() + 20
+        while OrphanedGit.isIn(rig.project), Date() < end { try await Task.sleep(for: .milliseconds(20)) }
+        let main = try await rig.main()
+        XCTAssertEqual(main, start, "main did not move")
+
+        // The card names what git left, and nothing lands.
+        func stopped() throws -> String? { try rig.card("History").lines.first { $0.contains("git stopped halfway") } }
+        try await rig.until("the card names what git left", unless: { try await rig.merges().isEmpty ? nil : "it landed over the half of it" }) { try stopped() != nil }
+        let first = try XCTUnwrap(try stopped())
+        XCTAssertTrue(try rig.card("History").needsYou, first)
+        XCTAssertTrue(first.contains("b1.swift"), first)
+
+        // The killed git left its lock, which the card names first. Nothing runs there now, so the person removes it.
+        XCTAssertTrue(first.contains(".git/index.lock"), first)
+        try FileManager.default.removeItem(atPath: rig.project + "/.git/index.lock")
+
+        // 1. The agent of main stages everything, and its commit is refused.
+        let refused = try await rig.box.run("/bin/sh", ["-c", "git add -A && git commit -qm 'all of it'"], cwd: URL(fileURLWithPath: rig.project), environment: rig.environment(of: agent.id))
+        XCTAssertNotEqual(refused.status, 0, "a commit that takes the files of a landing that stopped halfway")
+        XCTAssertTrue((refused.stdout + refused.stderr).contains("stopped halfway"), refused.stdout + refused.stderr)
+        var head = try await rig.main()
+        XCTAssertEqual(head, start)
+
+        // 2. The person does what the card says, until it says nothing.
+        let trash = URL(fileURLWithPath: root + "/trashed", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        for _ in 0..<6 {
+            await rig.beats(20)
+            guard let card = try stopped() else { break }
+            // The card names the lock that the killed git left, and no git runs there now.
+            if card.contains(".git/index.lock") { try? FileManager.default.removeItem(atPath: rig.project + "/.git/index.lock") }
+            for name in trashed(in: card) { try FileManager.default.moveItem(atPath: rig.project + "/" + name, toPath: trash.path + "/" + name) }
+            for command in commands(in: card) {
+                let run = try await rig.box.run("/bin/sh", ["-c", command], cwd: URL(fileURLWithPath: rig.project), environment: rig.git.env)
+                XCTAssertEqual(run.status, 0, "\(command): \(run.stderr)")
+            }
+        }
+        XCTAssertNil(try stopped(), "the card still says git stopped halfway")
+
+        // 3. The agent commits its own file, and it alone.
+        try await rig.edit(["mine.txt": "mine\n"], as: agent)
+        try await rig.commit(["mine.txt"], as: agent)
+        let own = try await rig.main(), changed = try await rig.git("show", "--format=", "--name-only", own)
+        // The hook adds the task store to every commit, as it does for each agent.
+        XCTAssertEqual(changed.split(separator: "\n").filter { !$0.hasPrefix(".beads/") }, ["mine.txt"], "no file of the branch")
+
+        // 4. The landing goes on, over that commit, and lands.
+        try await untilOnMain("b1.swift", "the branch's\n")
+        head = try await rig.main()
+        let merges = try await rig.merges(), others = try await rig.git("log", "--first-parent", "--no-merges", "--format=%H", start + "..main")
+        XCTAssertEqual(merges.count, 1)
+        XCTAssertEqual(merges.first?.parents.first, own, "over the agent's commit")
+        XCTAssertEqual(others, own, "no other commit on main")
+        let slow = try await rig.onMain("slow.txt"), a = try await rig.onMain("a.txt"), left = try await rig.uncommitted()
+        XCTAssertEqual([slow, a], ["the branch's\n", "the branch's\n"])
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(rig.bytes("slow.txt"), Data("the branch's\n".utf8))
+        XCTAssertEqual(rig.bytes("b1.swift"), Data("the branch's\n".utf8))
+        XCTAssertEqual([rig.br.status("a1"), rig.br.status("b1")], ["in_progress", "closed"])
+        // The agent's file is none of the branch's, so the merge is built again over it without a second test run:
+        // it is the tested merge's branch side, on the agent's commit.
+        let tested = try XCTUnwrap(rig.tested.first), theBranch = try await rig.git("rev-parse", tested + "^2")
+        XCTAssertEqual(merges.first?.parents.last, theBranch, "what was tested of the branch is what landed")
+        try await assertMainIsWhatWasTested(rig.tested + [merges[0].commit])
+    }
+
     // MARK: What it costs
 
     /// The plan's limits for a project of 50 tasks and three branches with nothing to land: 16 ms of the main

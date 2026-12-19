@@ -308,7 +308,7 @@ final class LaneEndToEndRig {
         }
     }
 
-    private var situation: String {
+    var situation: String {
         (app?.swarm.allRecords ?? []).map { record in
             "\(record.laneRef?.branch ?? "main"): \(record.state), \(record.hold?.reason ?? "no hold"), \(record.banner ?? "no banner"), "
                 + "\(record.agents.map { "\($0.agentName) \($0.state) \($0.task ?? "-")" }), waiting \(record.waiting.map { "\($0.task) \($0.reason)" }), "
