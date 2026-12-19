@@ -167,6 +167,11 @@ final class LandingTextTests: XCTestCase {
         // A lock of the agent's own is not "another agent".
         XCTAssertEqual(LandingText.mainDidNotCome(.heldByYou(["a.swift"])),
                        "Flight Deck: main has the code you wait for, and it did not come into your branch: you still hold the lock on a.swift, and main changed it. Main comes in when you no longer hold it.")
+        // While the landing waits for the agent, it cannot be the landing that settles it.
+        XCTAssertEqual(LandingText.mainDidNotCome(.conflictsHoldingLanding(["a.swift"])),
+                       "Flight Deck: main has the code you wait for, and it did not come into your branch: main and your branch changed a.swift in different ways, and the landing of your branch waits for you to end your work. Merge main into your branch yourself, settle those files, commit, and go on.")
+        XCTAssertEqual(LandingText.conflictPart(["a.swift", "b.swift"]), "main and the branch changed a.swift and b.swift in different ways")
+        XCTAssertEqual(LandingText.needsApproval, "the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval")
         XCTAssertEqual(LandingText.mainDidNotCome(.conflicts(["a.swift"])),
                        "Flight Deck: main has the code you wait for, and it did not come into your branch: main and your branch changed a.swift in different ways. The landing of your branch settles that, so go on with what you can do without it.")
     }

@@ -395,6 +395,14 @@ final class LandingPolicyTests: XCTestCase {
              .laneQuiet(tip: "l\(merge)", waves: [2]), .turn(main: "main"), .built(merge, from: "l\(merge)", main: "main"))
     }
 
+    /// What a step back carries over: a landing that begins again with 4 rounds is halted by the fifth, as it would be.
+    func testALandingThatBeganAgainWithFourRoundsHaltsAfterOneMore() {
+        var r = run(.testing) { $0.merge = "M0"; $0.fixRounds = 4 }
+        r = fixRound(r, .ours(["t"]), merge: "M1")
+        XCTAssertEqual(r.fixRounds, 5)
+        XCTAssertEqual(next(r, .tested(.again, of: "M1"), .tested(.ours(["t"]), of: "M1")).stage, .halted)
+    }
+
     func testABranchStillRedAfterFiveFixesHalts() {
         for last in [GateVerdict.ours(["t"]), .undecided] {
             var r = run(.testing) { $0.merge = "M0" }

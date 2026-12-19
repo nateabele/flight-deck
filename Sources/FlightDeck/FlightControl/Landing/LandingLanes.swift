@@ -18,7 +18,7 @@ extension ProjectLandings {
             if !isDraining, book.behind.contains(lane.branch), isQuiet(record), !swarms.isAtWork(record) {
                 await bringMain(into: record, lane)
             } else if let stopped = await waitsForMain(record, onlyForStopped: isDraining) {
-                await bringMain(into: record, lane, tell: stopped)
+                await bringMain(into: record, lane, tell: stopped, isDraining: isDraining)
             }
             if landed {
                 updating.remove(lane.branch)
@@ -28,6 +28,7 @@ extension ProjectLandings {
         let kept = Set(swarms.records(forProject: project).filter(\.isLaneMade).compactMap { $0.laneRef?.branch })
         updating.formIntersection(kept)
         toldStopped = toldStopped.filter { kept.contains($0.key) }
+        conflictFiles = conflictFiles.filter { kept.contains($0.key) }
         book.behind.formIntersection(kept)
         commit()
     }
@@ -67,7 +68,7 @@ extension ProjectLandings {
         }
     }
 
-    private func bringMain(into record: SwarmRecord, _ lane: LaneRef, tell stopped: [UUID] = []) async {
+    private func bringMain(into record: SwarmRecord, _ lane: LaneRef, tell stopped: [UUID] = [], isDraining: Bool = false) async {
         guard case .branch(let name)? = await swarms?.laneKeeper?.mainBranch(of: project) else { return }
         let main = "refs/heads/" + name
         guard let mainTip = await git.tip(main, in: project), let tip = await git.tip("HEAD", in: lane.worktree),
@@ -87,12 +88,19 @@ extension ProjectLandings {
             return
         }
         guard service.isOn(project), run(for: record)?.holdsLaneTip != true else { return }
+        // Asked again: br and git took time, and a person may have answered the stopped agent meanwhile. Its build
+        // must not meet main coming in. (A lane with no stopped agent here is quiet by the rule that sent it.)
+        guard stopped.isEmpty || swarms?.isAtWork(swarms?.record(id: record.id) ?? record) == false else { return }
         switch await git.update(lane: lane.worktree, branch: lane.branch, main: name) {
-        case .upToDate, .updated: book.behind.remove(lane.branch)
-        // Its next landing meets the same conflict, and there the Integrator settles it.
+        case .upToDate, .updated:
+            book.behind.remove(lane.branch)
+            conflictFiles[lane.branch] = nil
+        // Its next landing meets the same conflict, and there the Integrator settles it. While the landing drains it
+        // waits for this agent, so the agent is the one who has to.
         case .conflicts(let files):
             conflicted[lane.branch] = [tip, mainTip]
-            tell(stopped, lane.branch) { _ in .conflicts(files) }
+            conflictFiles[lane.branch] = files
+            tell(stopped, lane.branch) { _ in isDraining ? .conflictsHoldingLanding(files) : .conflicts(files) }
         case .busy: break
         case .partly(let files):
             book.behind.remove(lane.branch)
@@ -114,18 +122,23 @@ extension ProjectLandings {
         var waitsForItself: Bool
     }
 
-    /// Nil while any agent works or is being started, or while br or the task graph cannot say.
-    func standstill(_ record: SwarmRecord) async -> Standstill? {
+    /// Nil while any agent works or is being started, or while br or the task graph cannot say. `ignoringStarts`:
+    /// an agent that is being started does not count (see `beginIfDue`).
+    func standstill(_ record: SwarmRecord, ignoringStarts: Bool = false) async -> Standstill? {
         guard let swarms, let intake = record.intake, let graph = graph(),
-              let stopped = await swarms.stoppedAgents(of: record, among: Set(graph.beads.keys)) else { return nil }
+              let stopped = await swarms.stoppedAgents(of: record, among: Set(graph.beads.keys), ignoringStarts: ignoringStarts) else { return nil }
         let owners = owners, open = Set(openTasks(record) ?? [])
         func title(_ task: String) -> String { graph.beads[task]?.title ?? task }
         func intakeTitle(_ id: UUID?) -> String? { id.flatMap { swarms.intakeTitle($0) } }
         func sortKey(_ id: UUID?) -> String { id == nil ? "" : "1" + (intakeTitle(id) ?? "") }
         var parts: [String] = [], waitsForItself = false
         for agent in stopped {
-            let wanted = agent.wanted ?? []
+            var wanted = agent.wanted ?? []
             waitsForItself = waitsForItself || !wanted.isDisjoint(with: open)
+            // A finished task whose code is in the agent's checkout is nothing that it waits for: most tasks after the
+            // first wave depend on one. Only a closed task that has not reached the checkout stays in the sentence.
+            let closed = wanted.filter { graph.beads[$0].map { IntakeDisplayStatus.isClosed($0.status) } ?? false }
+            if !closed.isEmpty { wanted = wanted.subtracting(closed).union(await swarms.codeNotThere(closed, swarm: record)) }
             guard !wanted.isEmpty else { parts.append(LandingText.stoppedAgent(agent.name, waitsFor: [])); continue }
             // Said once for each intake whose tasks they are: the lane's own first.
             let byOwner = Dictionary(grouping: wanted.sorted()) { owners[$0] == intake ? nil : owners[$0] }
@@ -134,6 +147,8 @@ extension ProjectLandings {
                                                       note: intakeTitle(owner).map { "of " + $0 }))
             }
         }
+        // Where main and the branch met and could not be merged, which the landing cannot settle meanwhile.
+        if let lane = record.laneRef, let files = conflictFiles[lane.branch], !files.isEmpty { parts.append(LandingText.conflictPart(files)) }
         // The other side of a circle: an agent of another branch that waits for what this branch finished and main
         // does not have yet. Only the landing of this branch can end that.
         let mine = Set(graph.beads.values.filter { owners[$0.id] == intake && IntakeDisplayStatus.isClosed($0.status) }.map(\.id))
@@ -156,6 +171,8 @@ extension ProjectLandings {
     func stepBack(_ run: LandingRun, for stand: Standstill) {
         guard current(run) != nil else { return }
         log(.lane, LandingText.tookBack(run, stand.parts), run)
+        // The rounds of fixes are the branch's, not the landing's: the next one goes on from them (`begin`).
+        if run.fixRounds > 0 { book.steppedBack[run.branch] = run.fixRounds }
         drop(run)
         outside()
         commit()

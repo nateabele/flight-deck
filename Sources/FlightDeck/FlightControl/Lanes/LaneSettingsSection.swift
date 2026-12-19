@@ -108,12 +108,17 @@ enum LaneSettingsText {
 
     /// The two settings besides the commands that the approval covers, as they stand in the file: what decides
     /// whether a failing branch lands, and which branch Landing updates.
-    static func approvedSettings(_ settings: LaneSettings) -> [(title: String, text: String)] {
+    static func approvedSettings(_ settings: LaneSettings, defaultMain: String? = nil) -> [(title: String, text: String)] {
         var rows: [(title: String, text: String)] = []
         if let pattern = settings.failurePattern {
             rows.append(("Failure pattern, which tells a branch's failures from those that main has too", pattern))
         }
-        if let main = settings.main { rows.append(("Branch that new branches start from and Landing updates", main)) }
+        if let main = settings.main {
+            rows.append(("Branch that new branches start from and Landing updates", main))
+        } else {
+            // Git's own default can change without a question, so the screen says which one it is today.
+            rows.append(("No branch is named: Landing updates the branch that git calls main, which is now", defaultMain ?? "the branch that git names"))
+        }
         return rows
     }
 
@@ -335,10 +340,10 @@ private struct LaneCommandReview: View {
                 LaneCaption("No setup command")
             }
             LaneExactCommand(title: "Tests, before each landing", command: settings.gate)
-            ForEach(LaneSettingsText.approvedSettings(settings), id: \.title) { row in
+            ForEach(LaneSettingsText.approvedSettings(settings, defaultMain: model.defaultMain), id: \.title) { row in
                 LaneExactCommand(title: row.title, command: row.text)
             }
-            if ([settings.setup ?? "", settings.gate] + LaneSettingsText.approvedSettings(settings).map(\.text))
+            if ([settings.setup ?? "", settings.gate] + LaneSettingsText.approvedSettings(settings, defaultMain: model.defaultMain).map(\.text))
                 .contains(where: { VisibleCommand.pieces(of: $0).contains(where: \.isNamed) }) {
                 LaneCaption("What is orange names a character that does not show, or that can pass for another.")
             }

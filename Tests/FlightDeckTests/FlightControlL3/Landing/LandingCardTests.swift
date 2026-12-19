@@ -39,7 +39,7 @@ final class LandingCardTests: XCTestCase {
         XCTAssertEqual(IntakeStatePill.tint(for: held), .orange)
         let line = try XCTUnwrap(try card(b))
         XCTAssertEqual(line.subject, .landing)
-        XCTAssertEqual(line.text, "Landing stopped: the setup and test commands changed and wait for your approval")
+        XCTAssertEqual(line.text, "Landing stopped: the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval")
         XCTAssertTrue(line.needsYou)
         XCTAssertNil(r.read("b1.swift"))
 

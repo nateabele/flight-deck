@@ -9,6 +9,7 @@ final class LaneGitRunner: CommandRunner, @unchecked Sendable {
     private var asked: [[String]] = []
     private var held: @Sendable (String) -> Bool = { _ in false }
     private var failing: @Sendable ([String]) -> Bool = { _ in false }
+    private var paused: @Sendable ([String]) -> Bool = { _ in false }
 
     init(home: String) { self.home = home }
 
@@ -18,11 +19,13 @@ final class LaneGitRunner: CommandRunner, @unchecked Sendable {
     /// Git does not answer to the calls that `which` names.
     func fail(_ which: @escaping @Sendable ([String]) -> Bool) { lock.withLock { failing = which } }
     func hold(_ which: @escaping @Sendable (String) -> Bool) { lock.withLock { held = which } }
+    /// The calls that `which` names wait (here, before git starts) until it says no.
+    func pause(_ which: @escaping @Sendable ([String]) -> Bool) { lock.withLock { paused = which } }
 
     func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
              processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
         lock.withLock { asked.append(arguments) }
-        while lock.withLock({ held(cwd.path) }) { try await Task.sleep(nanoseconds: 5_000_000) }
+        while lock.withLock({ held(cwd.path) || paused(arguments) }) { try await Task.sleep(nanoseconds: 5_000_000) }
         if lock.withLock({ failing(arguments) }) { throw CocoaError(.fileReadUnknown) }
         var environment = environment
         environment["HOME"] = home

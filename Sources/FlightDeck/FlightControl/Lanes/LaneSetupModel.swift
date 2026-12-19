@@ -18,6 +18,8 @@ final class LaneSetupModel: ObservableObject {
         var scan: (_ copy: [String]) async -> LaneScan
         /// The local branches; nil when git cannot say.
         var branches: () async -> Set<String>? = { nil }
+        /// The branch that git calls main, for a file that names none; nil when git cannot say.
+        var defaultMain: () async -> String? = { nil }
         var lastLog: () -> URL? = { nil }
         /// The commands that the person approved for the intakes with a branch only; nil once they approved them for
         /// all. With no other approval the person stopped using branches.
@@ -85,6 +87,8 @@ final class LaneSetupModel: ObservableObject {
     private var loaded = LaneSettingsLoad.missing
     private var scan: LaneScan?
     @Published private var branches: Set<String>?
+    /// Which branch Landing updates while the file names none (`Inputs.defaultMain`).
+    @Published private(set) var defaultMain: String?
     /// The branches are being read, which the settings' main branch is checked against.
     @Published private(set) var isChecking = false
     private var work: Task<Void, Never>?
@@ -328,8 +332,10 @@ final class LaneSetupModel: ObservableObject {
         isChecking = true
         reading = Task { [weak self, inputs] in
             let branches = await inputs.branches()
+            let defaultMain = await inputs.defaultMain()
             guard !Task.isCancelled, let self else { return }
             self.branches = branches
+            self.defaultMain = defaultMain
             isChecking = false
         }
     }
@@ -407,6 +413,10 @@ extension LaneSetupModel.Inputs {
                     },
                     scan: { await LaneScan.run(project: project, copy: $0) },
                     branches: { await LandingGit().branches(in: project).map { Set($0.tips.keys) } },
+                    defaultMain: {
+                        guard let branches = await LandingGit().branches(in: project), case .branch(let main) = LandingGit.mainBranch(named: nil, among: branches) else { return nil }
+                        return main
+                    },
                     lastLog: lastLog,
                     finishing: { preferences.projectSettings(project).laneCommandsFinishing },
                     approveFinishing: { digest in

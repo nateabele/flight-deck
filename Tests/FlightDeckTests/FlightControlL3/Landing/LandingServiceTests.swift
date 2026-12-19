@@ -815,7 +815,7 @@ final class LandingServiceTests: XCTestCase {
         r.lane.readiness = .needsApproval(changed)
         try await r.finish("b1", in: b)
         try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
-        XCTAssertEqual(try r.line(b), "Landing stopped: the setup and test commands changed and wait for your approval")
+        XCTAssertEqual(try r.line(b), "Landing stopped: the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval")
         XCTAssertFalse(r.lane.exists(r.root + "/pwned"))
         XCTAssertEqual(r.alerts.count, 1)
         r.lane.readiness = .ready(changed)
