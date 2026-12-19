@@ -27,6 +27,37 @@ struct OpenCodeOpenPromptReader: AgentOpenPromptReader {
         )
     }
 
+    /// The one request, because the answer names it by id: no other can be approved by mistake.
+    ///
+    /// Read from the record rather than the timeline row, which falls back to the patterns. For a
+    /// shell those are the commands split apart, with `cd` left out and how they were joined lost,
+    /// and for `external_directory` only a folder, so they only ever count against the request.
+    ///
+    /// `doom_loop` is in no table and cannot be approved: OpenCode asks it when the agent has made one
+    /// call three times running, and whether to let it go on is the question, not whether it is safe.
+    ///
+    /// **A request leaves out two things.** For a file outside the project, whether the tool reads it or writes
+    /// it: without the call's own record (`prompt.call`) that one cannot be approved. And a shell's `workdir`,
+    /// which may be a folder worth refusing.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
+        func records(naming id: String) -> some Sequence<[String: Any]> {
+            lines.reversed().lazy.filter { $0.text.contains(id) }.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.text.utf8))) as? [String: Any] }
+        }
+        for record in records(naming: open.callID) where record["type"] as? String == "prompt.asked" && record["id"] as? String == open.callID {
+            let permission = record["permission"] as? String ?? "", metadata = record["metadata"] as? [String: Any] ?? [:]
+            let source = (record["call"] as? String).flatMap { id in
+                records(naming: id).first { $0["type"] as? String == "prompt.call" && $0["call"] as? String == id }
+            }
+            let call = PendingToolCall(
+                agent: .opencode, tool: permission, input: metadata, isBuiltIn: source != nil || permission != "external_directory",
+                directory: source?["workdir"] as? String, onlyReads: ["read", "glob", "grep", "list"].contains(source?["tool"] as? String ?? ""))
+            if call.isKnown { return [call] }
+            return [PendingToolCall(agent: .opencode, tool: permission, input: ["metadata": metadata, "patterns": record["patterns"] ?? []],
+                                    isBuiltIn: false)]
+        }
+        return nil
+    }
+
     /// **nil, because there is no second file to look in.** An OpenCode subagent is a child
     /// SESSION whose requests the runtime routes onto its root's tab and writes into the ROOT's
     /// mirror (`OpenCodeRuntime.apply(_:toChildOf:)`), so a child's dialog is already in the

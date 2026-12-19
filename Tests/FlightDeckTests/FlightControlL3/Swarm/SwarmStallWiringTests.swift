@@ -46,7 +46,7 @@ final class SwarmStallWiringTests: XCTestCase {
         let c = try XCTUnwrap(s.controller(id: record.id))
         await rig.run(c)
         XCTAssertEqual(c.record.state, .paused)
-        await s.resumeRestored()
+        await s.releaseRestored()
         await rig.run(c)
         XCTAssertEqual(c.record.state, .running)
     }

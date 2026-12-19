@@ -58,10 +58,8 @@ private struct PhonePresenceBadge: View {
 /// and wants the eye, whereas this is a fact about the tab that is true for hours at a time.
 /// A second pulsing glyph in the same row would turn the sidebar into a christmas tree.
 ///
-/// Not `private`: `ProjectHeaderRow` draws the same badge on a collapsed project whose only
-/// active tab is idle-with-background-work, so the two renderings of this one fact cannot
-/// drift apart.
-struct BackgroundWorkBadge: View {
+/// A closed project does not draw it (`ProjectTally`): it needs nothing from you.
+private struct BackgroundWorkBadge: View {
     var body: some View {
         Image(systemName: "terminal.fill")
             .font(.caption2.weight(.semibold))
@@ -127,7 +125,7 @@ private struct SessionRow: View {
             ZStack(alignment: .leading) {
                 Color.clear.frame(width: 16, height: 0)
                 SessionStatusIcon(
-                    status: store.status(for: session.id),
+                    status: store.sidebarStatus(for: session.id),
                     unread: store.unreadIdle.contains(session.id),
                     hasBackgroundWork: store.backgroundWorkSessions.contains(session.id),
                     apiError: store.apiErrors[session.id]
@@ -474,7 +472,9 @@ struct SessionSidebar: View {
         // `SessionStore.swift`'s `selectedSessionID` `didSet` comment, which also covers
         // `beginRename()`'s `tagNextSelectionChange` call just above in this file.
         let selectionBinding = Binding<UUID?>(
-            get: { store.selectedProjectID ?? store.selectedSessionID },
+            // No row is selected under an open document, so clicking the session it covers is a
+            // selection change, which is what closes the document.
+            get: { store.selectedBookmarkID == nil ? store.selectedProjectID ?? store.selectedSessionID : nil },
             set: { newValue in
                 #if DEBUG
                 store.tagNextSelectionChange("List(selection:) binding")
@@ -663,7 +663,10 @@ struct SessionSidebar: View {
             store.acceptDroppedURLs(urls) != nil
         }
         .safeAreaInset(edge: .bottom) {
-            Group {
+            VStack(spacing: 6) {
+                if let bookmarks = store.bookmarks {
+                    BookmarksSidebarButton(store: store, service: bookmarks)
+                }
                 // A split button when there's a menu to offer: the full-width label runs the
                 // default action, and the chevron sits INSIDE the same pill behind a divider,
                 // so it reads as one control rather than the stray floating glyph the older
@@ -724,6 +727,7 @@ struct SessionSidebar: View {
                 }
             }
             .padding(8)
+            .modifier(BugReportNoticeSlot(desk: store.bugReports))
             // Opaque, deliberately not a material. Sidebar rows scroll UNDERNEATH this inset,
             // and `.regularMaterial` (what the floating overlays elsewhere use) blurs sibling
             // content rather than hiding it — session titles read straight through the

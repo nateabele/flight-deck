@@ -277,6 +277,58 @@ final class SQLiteSearchIndex: SearchIndex {
             try? exec("ROLLBACK")
             throw error
         }
+        if messages.contains(where: { $0.role == .assistant }) { onReplies?() }
+    }
+
+    /// Called after a batch with at least one reply in it is stored, on the ingesting thread.
+    /// `BookmarkService` reads the new rows with `replies(after:since:)`.
+    var onReplies: (() -> Void)?
+
+    /// Every agent reply stored after row `row` and said since `since`, oldest row first. Cloud
+    /// sessions are left out: the files they name are not on this Mac.
+    func replies(after row: Int64, since: Date) throws -> [BookmarkReply] {
+        let statement = try prepare("""
+            SELECT m.id, m.conversation_id, m.project_path, m.text, m.timestamp, m.source, m.offset,
+                   COALESCE(s.agent, 'claude'), COALESCE(s.working_directory, ''),
+                   (SELECT n.role FROM message n WHERE n.source = m.source AND n.offset > m.offset
+                    ORDER BY n.offset LIMIT 1),
+                   CASE WHEN s.agent IS NULL OR s.agent = 'claude' THEN NULL ELSE
+                     (SELECT substr(p.text, 1, 400) FROM message p WHERE p.source = m.source AND p.offset < m.offset
+                      AND p.role = 'user' ORDER BY p.offset DESC LIMIT 1) END
+            FROM message m LEFT JOIN source s ON s.path = m.source
+            WHERE m.id > ? AND m.role = 'assistant' AND m.timestamp >= ?
+              AND m.source NOT LIKE 'cloud:%' AND COALESCE(s.provenance, '') != 'exec'
+            ORDER BY m.id
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, row)
+        sqlite3_bind_double(statement, 2, since.timeIntervalSince1970)
+        var out: [BookmarkReply] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            out.append(BookmarkReply(
+                row: sqlite3_column_int64(statement, 0), conversationID: text(statement, 1),
+                projectPath: text(statement, 2), text: text(statement, 3),
+                at: Date(timeIntervalSince1970: sqlite3_column_double(statement, 4)),
+                transcript: text(statement, 5), offset: Int(sqlite3_column_int64(statement, 6)),
+                agent: text(statement, 7), workingDirectory: text(statement, 8),
+                nextRole: optionalText(statement, 9), prompt: optionalText(statement, 10)))
+        }
+        return out
+    }
+
+    /// One conversation's name. `conversationNames()` reads every row, too much per bookmark.
+    func conversationName(_ id: String) throws -> String? {
+        let statement = try prepare("SELECT name FROM conversation WHERE conversation_id = ?")
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, id)
+        return sqlite3_step(statement) == SQLITE_ROW ? text(statement, 0) : nil
+    }
+
+    /// The newest message's row, or 0. Smaller than a remembered one after a schema rebuild.
+    func lastRow() throws -> Int64 {
+        let statement = try prepare("SELECT COALESCE(MAX(id), 0) FROM message")
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : 0
     }
 
     func readOffset(for source: URL) -> UInt64 {
@@ -293,8 +345,16 @@ final class SQLiteSearchIndex: SearchIndex {
 
     /// The query `search` runs, for `projectCount` project placeholders. Its own member so a
     /// test can `EXPLAIN QUERY PLAN` exactly this text.
-    static func searchSQL(projectCount: Int) -> String {
+    ///
+    /// `conversationCount` > 0 scopes the query to that many conversation ids, in SQL and so
+    /// before LIMIT: filtering one conversation's hits out of a global top-N lets every other
+    /// conversation crowd it out, which the tower's per-session search would then report as
+    /// "the transcript doesn't say".
+    static func searchSQL(projectCount: Int, conversationCount: Int = 0) -> String {
         let placeholders = Array(repeating: "?", count: projectCount).joined(separator: ", ")
+        let conversations = conversationCount > 0
+            ? "AND m.conversation_id IN (" + Array(repeating: "?", count: conversationCount).joined(separator: ", ") + ")"
+            : ""
         return """
         SELECT m.id, m.conversation_id, m.project_path, m.timestamp, m.offset, m.source,
                snippet(message_fts, 0, char(2), char(3), '…', 24),
@@ -316,6 +376,7 @@ final class SQLiteSearchIndex: SearchIndex {
           ON substr(m.source, 1, 6) = 'cloud:' AND c.id = substr(m.source, 7)
         WHERE message_fts MATCH ?
           AND (substr(m.source, 1, 6) = 'cloud:' OR m.project_path IN (\(placeholders)))
+          \(conversations)
           -- A stale twin answers nothing: when an older build COPIED a conversation to another
           -- account, both files are indexed, and only the newer is the conversation. Resuming
           -- the older one opened a tab on a transcript the agent no longer writes.
@@ -328,6 +389,18 @@ final class SQLiteSearchIndex: SearchIndex {
     }
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
+        try search(query, projects: projects, limit: limit, conversationIDs: nil)
+    }
+
+    func search(_ query: String, conversations ids: [String], projects: [String], limit: Int) throws -> [TranscriptHit] {
+        // An empty list would drop the clause and search everything: the opposite of asking
+        // for no conversation at all.
+        guard !ids.isEmpty else { return [] }
+        return try search(query, projects: projects, limit: limit, conversationIDs: ids)
+    }
+
+    /// `conversationIDs` nil searches every conversation, as every caller before the tower did.
+    func search(_ query: String, projects: [String], limit: Int, conversationIDs: [String]?) throws -> [TranscriptHit] {
         // The project filter is in SQL rather than applied to the results afterwards. Doing
         // it after LIMIT would let a project that has left the sidebar consume slots in the
         // 200 and silently shrink what the user sees.
@@ -335,14 +408,18 @@ final class SQLiteSearchIndex: SearchIndex {
         // Cloud rows bypass it: a cloud session belongs to an account, not to a sidebar
         // project, and may match no local checkout at all. The exemption is here, in the one
         // query, so the Mac panel, the phone and `flightdeck search` all see cloud hits alike.
-        let statement = try prepare(Self.searchSQL(projectCount: projects.count))
+        let ids = conversationIDs ?? []
+        let statement = try prepare(Self.searchSQL(projectCount: projects.count, conversationCount: ids.count))
         defer { sqlite3_finalize(statement) }
 
         bind(statement, 1, query)
         for (offset, project) in projects.enumerated() {
             bind(statement, Int32(2 + offset), project)
         }
-        sqlite3_bind_int(statement, Int32(2 + projects.count), Int32(limit))
+        for (offset, id) in ids.enumerated() {
+            bind(statement, Int32(2 + projects.count + offset), id)
+        }
+        sqlite3_bind_int(statement, Int32(2 + projects.count + ids.count), Int32(limit))
 
         let names = try conversationNames()
         var fallbacks: [String: String?] = [:]

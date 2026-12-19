@@ -76,5 +76,9 @@ struct CodexDialogDriver: AgentDialogDriver {
     /// Escape, and codex's own footer says so — `Press enter to confirm or esc to cancel`,
     /// on every captured approval. The same one-key, reads-nothing path claude's deny takes,
     /// and the only answer that works on a screen this build cannot parse at all.
-    func deny(_ injector: TextInjecting) { injector.sendEscape() }
+    @discardableResult
+    func deny(_ injector: TextInjecting) -> Bool {
+        injector.sendEscape()
+        return true
+    }
 }

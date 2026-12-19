@@ -58,14 +58,31 @@ struct Session: Identifiable, Equatable {
     /// relaunch of the tab — a reopen, an app restart, a resume after its agent exited — starts
     /// it on the same model. Persisted via `SessionSnapshot.Entry.launchOverrides`.
     var launchOverrides: LaunchOverrides?
-    /// Whether a swarm opened this tab. Its shell then has `FLIGHT_DECK_SWARM=1`, which is what makes
-    /// the commit check wait for Flight Deck. Persisted via `SessionSnapshot.Entry.swarmAgent`.
+    /// Whether a swarm opened this tab (`StoreSwarmSpawner`), set at birth and never changed. Its shell
+    /// then has `FLIGHT_DECK_SWARM=1`, which is what makes the commit check wait for Flight Deck.
+    /// Persisted via `SessionSnapshot.Entry.swarmAgent`. Guided mode reads `isSwarmWorker`, not this.
+    ///
+    /// On the tab, and not looked up in the swarm's records (`SwarmService.agentRecord`), because
+    /// the records cannot answer when it matters: an agent is recorded only after its tab has
+    /// launched, a restored tab is relaunched before the records are loaded, and a stopped swarm's
+    /// record is dropped when a new one replaces it, while its tabs stay open.
     var swarmAgent = false
     /// The Flight Control intake this tab works for: set once it is seen as an agent of that
     /// intake's swarm (`SessionStore.stampSessionIntakes`), and kept after the agent is done or the
     /// swarm stops, so the tab stays under its intake in the sidebar and on the phone. Persisted via
     /// `SessionSnapshot.Entry.intake`; a closed tab's record keeps it, so a reopen does too.
     var intake: UUID?
+    /// The title Flight Deck gave a tab that starts a project: "New project", then its plan's name. While
+    /// it is `title` nobody else has named the tab, and it goes on following the plan. Nil for every
+    /// other tab. Persisted via `SessionSnapshot.Entry.ownTitle`.
+    var ownTitle: String?
+    /// Whether a swarm's agent works in this tab, so no person is there to answer it. The one test
+    /// for guided mode: the tab's `FD_GUIDE_ROLE` and the app's own gate must agree on it.
+    ///
+    /// The intake stamp covers an intake's swarm worker launched by a build from before the mark:
+    /// nothing else is ever stamped (`SessionStore.stampSessionIntakes`). A swarm with no intake
+    /// stamps nothing, so its workers from such a build read as a person's tabs.
+    var isSwarmWorker: Bool { swarmAgent || intake != nil }
 
     init(
         id: UUID = UUID(),

@@ -865,6 +865,64 @@ page.
     jumps or re-measures when its paths resolve, or the list stuttering while a long conversation
     first loads (every distinct path is one zero-byte `file.read`, at most four at a time:
     `FilePathIndex`).
+107. **Voice: speak to a busy agent, and read an open plan or question.** Needs voice mode on and
+    a Mac running the build with these fixes. With an agent mid-run, speak a prompt: it appears in
+    the session at once, not after the run. Open a plan and say "read it": the plan is read about
+    40 words at a time, with the offer of the rest, and "read more" continues it. With a question
+    open, "read it" reads the question and its options, and "read more" reads it again. Then
+    leave an unsent draft of several lines in that session's input box on the Mac (or a dialog
+    open there), so the Mac cannot type; speak a prompt and leave the Mac alone for 15 minutes:
+    voice says "<session> never got your message: ..." (at the next turn on if voice was off).
+    With no draft and no dialog the Mac types at once and there is nothing to lose.
+    Wrong: a prompt held until the run ends, "Nothing to read." with a plan up, or a lost prompt
+    that is never mentioned.
+108. **Tower phone tests (spike/tower-phone-tests).** Two questions for the phone half of the
+    voice control tower (spec `2026-12-16-voice-control-tower-design.md` §6), answered on a real
+    iPhone before that half is designed. They need the throwaway build from branch
+    `spike/tower-phone-tests` (never merged), put on the phone with `./scripts/deploy-phone.sh`
+    from that branch's worktree. To turn a test on: turn voice mode **off**, then open
+    More › Voice settings… and scroll to "Tower tests (spike build)". Each test has its own
+    switch; both start off, and with both off the build behaves as master does. With a switch on,
+    the section shows the state, the audio route, the output (Out) and input (In) levels, the
+    text being heard now, the last utterance heard, a count of recognitions and a log. "Copy log"
+    puts the whole log on the clipboard.
+
+    **Test 1: talk over the phone's speech.** Turn on "Test 1: talk over". Echo cancellation
+    starts as "Voice processing, mode .default"; the other choices are mode `.voiceChat` (the
+    setting voice mode dropped in November because the speaker was too quiet) and Off (for a
+    loudness baseline). Keep "Loudspeaker" on. Put the phone on a table at full volume.
+    1. Tap "Speak a long line" (about 30 seconds of speech) and walk to the far side of the room.
+    2. Note whether you can follow every word from there.
+    3. While it speaks, say one or two words at a normal volume, for example "stop there".
+    4. The speech must stop within about a second. "Stopped by" shows the words it heard.
+    5. Tap it again and say nothing: the line must play to the end. If it stops by itself,
+       "Stopped by" shows what it took for speech (its own voice leaking through).
+    6. If the line is too quiet, raise "Speech boost" and repeat. Note the lowest boost that is
+       loud enough, and whether the speech then breaks up or distorts.
+    7. Repeat steps 1 to 5 with echo cancellation on mode `.voiceChat`, then on Off.
+    8. Repeat steps 1 to 5 with a headset (AirPods or a wired one), loudspeaker on.
+    Pass: on the loudspeaker, a word said over the line stops it, silence never stops it, and the
+    line is still loud enough to follow from across the room. Record the result for each echo
+    mode, the boost needed and the headset result.
+
+    **Test 2: the mic while the phone is locked.** Turn on "Test 2: locked" (Test 1 can stay off).
+    1. Say a short sentence. "Recognitions" goes up by one and "Last heard" shows it.
+    2. Lock the phone with the side button. Note whether the orange mic indicator (the dot at the
+       top of the screen, or the Dynamic Island) appears, and whether it stays on.
+    3. Every 30 seconds the phone says "I last heard: …", or "I heard nothing" when it has heard
+       nothing new since the last readout.
+    4. Keep it locked for 10 minutes. Talk to it a few times: say a different sentence each time
+       and listen for it in the next readout.
+    5. Unlock it, open the section, and check the count and the log. The log has a line for each
+       recognition, each readout, the lock and unlock, and any interruption or restart.
+    Pass: after 10 minutes locked it still hears you, and the 30-second readouts continue to the
+    end. Record whether the orange indicator stays on while locked, and if the readouts stop, the
+    time they stopped (from the log).
+
+    Results go to the session that built the spike, which adds them to the phone half of the
+    tower plan. For each test, give the phone model, iOS version, the pass or fail, the notes
+    asked for above, and the copied log. Afterwards the master build goes back on the phone with
+    `./scripts/deploy-phone.sh` from master.
 
 ## A second checklist: the iOS plumbing
 

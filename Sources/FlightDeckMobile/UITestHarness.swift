@@ -413,7 +413,20 @@ private struct IntakeGroupsHarness: View {
                      swarm(done, "swarm idle", [agent(d1, "fd-6q1", marker: "done")], 0.2)])
         let quarry = WireProject(id: UUID(), name: "quarry", path: "/p/quarry",
                                  sessions: [session("docs pass", "idle"), session("perf trace", "idle")])
-        return FleetSnapshot(projects: [flightDeck, quarry])
+        // Closed projects, for the header's tally: one with everything, one only working, one quiet,
+        // one whose name has to give way.
+        let larkos = WireProject(
+            id: UUID(), name: "larkos", path: "/p/larkos", isCollapsed: true,
+            sessions: [session("a", "waiting", waiting: "input needed"), session("b", "busy"), session("c", "idle", unread: true)],
+            intakes: [intake(UUID(), "Crew calendar", execution: "blocked", done: 1, of: 4, attention: true)],
+            swarms: [swarm(executing, "swarm idle · 0/11 · 1 need waiting", [], 1), swarm(blocked, "swarm 1/4", [], 1)])
+        let harbor = WireProject(id: UUID(), name: "harbor", path: "/p/harbor", isCollapsed: true,
+                                 sessions: [session("a", "busy"), session("b", "idle")])
+        let pelican = WireProject(id: UUID(), name: "pelican", path: "/p/pelican", isCollapsed: true,
+                                  sessions: [session("a", "idle"), session("b", "idle")])
+        let long = WireProject(id: UUID(), name: "aws-global-infrastructure-and-edge-routing", path: "/p/long", isCollapsed: true,
+                               sessions: (0..<12).map { session("\($0)", "idle", unread: true) } + [session("w", "waiting", waiting: "x")])
+        return FleetSnapshot(projects: [larkos, harbor, pelican, long, flightDeck, quarry])
     }
 }
 

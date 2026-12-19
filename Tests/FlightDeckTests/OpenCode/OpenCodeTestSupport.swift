@@ -45,6 +45,9 @@ final class FakeOpenCodeServer: OpenCodeServing {
     private(set) var starts = 0
     private(set) var stops = 0
     var startError: Error?
+    var guidePack: () -> URL? = { nil }
+    /// What `guidePack` answered at each start, which is when the real server reads it.
+    private(set) var packs: [URL?] = []
 
     init(running: Bool = true, databaseURL: URL? = nil) {
         if running { endpoint = OpenCodeEndpoint(url: URL(string: "http://127.0.0.1:45555")!, password: password) }
@@ -53,6 +56,7 @@ final class FakeOpenCodeServer: OpenCodeServing {
 
     func start() async throws {
         starts += 1
+        packs.append(guidePack())
         if let startError { throw startError }
         if endpoint == nil {
             endpoint = OpenCodeEndpoint(url: URL(string: "http://127.0.0.1:45555")!, password: password)

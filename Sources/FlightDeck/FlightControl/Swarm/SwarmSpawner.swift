@@ -123,6 +123,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
                 // `selecting: false`: a swarm spawn must never move the desk's selection.
                 // Before the tab, so that the agent's first edit finds the project's checkout read.
                 store.lockService.prepare(project: dir)
+                // Marked here because the mark has to be on the tab before it launches; see `Session.swarmAgent`.
                 return await store.createSession(agent: agent, in: dir, account: account, selecting: false,
                                                  overrides: overrides, swarmAgent: true)
             },

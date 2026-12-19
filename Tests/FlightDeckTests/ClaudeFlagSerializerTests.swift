@@ -23,6 +23,17 @@ final class ClaudeFlagSerializerTests: XCTestCase {
                        "--add-dir a b")
     }
 
+    /// claude reads one value for these two, and takes a second one as the opening prompt.
+    func testAListWhoseFlagTakesOneValueRepeatsTheFlag() {
+        for flag in ["--plugin-dir", "--plugin-url"] {
+            let flags = FlagSet(values: [flag: .list(["/a b", "/c"])])
+            let line = ClaudeFlagSerializer.serialize(flags)
+            XCTAssertEqual(line, "\(flag) '/a b' \(flag) /c")
+            XCTAssertEqual(ClaudeFlagParser.parse(line).flags, flags)
+            XCTAssertEqual(ClaudeFlagSerializer.serialize(FlagSet(values: [flag: .list([])])), flag)
+        }
+    }
+
     func testEmptyListSerializesToTheBareFlag() {
         XCTAssertEqual(ClaudeFlagSerializer.serialize(FlagSet(values: ["--add-dir": .list([])])), "--add-dir")
     }

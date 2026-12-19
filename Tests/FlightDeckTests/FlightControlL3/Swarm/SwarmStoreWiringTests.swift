@@ -21,14 +21,14 @@ final class SwarmStoreWiringTests: XCTestCase {
     func testTheStoreRestoresSwarmsFromItsRoot() {
         saveASwarm()
         let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
-        XCTAssertEqual(store.swarmService.newestRecord(project: "/tmp/p")?.state, .paused)
+        XCTAssertEqual(store.swarmService.newestRecord(project: "/tmp/p")?.state, .running)
     }
 
     func testASwarmOnDiskBuildsAndRestoresTheServiceAtLaunch() {
         saveASwarm()
         let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
         store.restoreSwarmsIfPresent()
-        XCTAssertEqual(store.swarmServiceIfBuilt?.newestRecord(project: "/tmp/p")?.state, .paused)
+        XCTAssertEqual(store.swarmServiceIfBuilt?.newestRecord(project: "/tmp/p")?.state, .running)
     }
 
     func testAStoreWithNoSwarmsDoesNotBuildTheServiceAtLaunch() {

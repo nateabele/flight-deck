@@ -111,6 +111,8 @@ struct FleetListScreen: View {
                         } header: {
                             projectHeader(project)
                         }
+                        // Closed projects stack as a list of lines, not as sections of nothing.
+                        .listSectionSpacing(project.isCollapsed ? .custom(4) : .default)
                     }
                 } else {
                     SessionSearchResults(
@@ -184,6 +186,12 @@ struct FleetListScreen: View {
                     // One session's screen, from its timeline or its row: voice is focused there.
                     .holdsVoiceFocus(route.session)
             }
+            .navigationDestination(for: BookmarkRoute.self) { route in
+                switch route {
+                case .list: BookmarksScreen(model: model)
+                case .document(let id): BookmarkScreen(id: id, model: model)
+                }
+            }
             .navigationDestination(for: IntakeRoute.self) { route in
                 switch route {
                 case .intake(let id):
@@ -234,6 +242,12 @@ struct FleetListScreen: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                }
+                // Absent for a Mac that keeps no bookmarks, rather than a button to an empty screen.
+                if let bookmarks = model.fleet.bookmarks {
+                    ToolbarItem(placement: .topBarLeading) {
+                        BookmarksButton(new: bookmarks.count(where: \.isNew)) { model.path.append(BookmarkRoute.list) }
                     }
                 }
                 // Behind a menu rather than sitting in the toolbar as a bare destructive
@@ -412,11 +426,13 @@ struct FleetListScreen: View {
     }
 
     /// A project's swarms split for the list: one card under its intake's row when that row is
-    /// shown, every other on top — a card whose intake has no row (the project is collapsed, the
-    /// intake is archived or not listed) must not vanish with its Pause control. A card on top is
-    /// titled with its intake's title when the phone knows it, else "Ready tasks". `swarms` is nil
+    /// shown, every other on top — a card whose intake has no row (it is archived or not listed)
+    /// must not vanish with its Pause control. A closed project draws none: its header counts a
+    /// swarm that needs you (`ProjectTally`) and its menu pauses each (`swarmControls`). It used to
+    /// put every card back, so closing a project made it taller. A card on top is titled with its intake's title when the phone knows it, else "Ready tasks". `swarms` is nil
     /// from an older Mac, whose one summed `swarm` is then the only card.
     static func swarmCards(_ project: WireProject) -> (unattached: [TopSwarmCard], byIntake: [UUID: WireSwarm]) {
+        guard !project.isCollapsed else { return ([], [:]) }
         guard let swarms = project.swarms else {
             return (project.swarm.map { [TopSwarmCard(id: project.id.uuidString, swarm: $0, title: nil)] } ?? [], [:])
         }
@@ -488,7 +504,7 @@ struct FleetListScreen: View {
                 }
                 let key = swarm.map { $0.id ?? project.id }
                 IntakeRow(summary: intake, offset: model.flightControl.macClockOffset, frozenAt: frozenAt,
-                          collapsed: isOpen ? nil : .init(count: members.count, status: IntakeGroupStyle.status(members)),
+                          collapsed: isOpen ? nil : .init(count: members.count, tally: IntakeGroupStyle.tally(members)),
                           swarm: IntakeSwarmLine.make(swarm, message: key.flatMap { model.swarmMessages[$0] },
                                                       completed: intake.execution == "completed"),
                           swarmBusy: key.map { model.swarmInFlight.contains($0) } ?? false,
@@ -588,15 +604,53 @@ struct FleetListScreen: View {
     /// actually on screen. That is also the truer reading of spec §8 — the mark means "I have
     /// looked at this", and a tap that never opened anything is not a look.
 
-    /// A project's header: a chevron that collapses it, its name and count, and a `+`.
+    /// A swarm as the header's menu offers it: what to send, and the words for it.
+    struct SwarmMenuItem: Identifiable, Equatable {
+        let id: String
+        let swarm: UUID?
+        let pauses: Bool
+        let label: String
+    }
+
+    /// Pause and Resume for every swarm a closed project hides; empty for an open one, whose rows
+    /// carry the controls. A swarm is named once the project has several.
+    static func swarmControls(_ project: WireProject) -> [SwarmMenuItem] {
+        guard project.isCollapsed else { return [] }
+        let swarms = project.swarms ?? project.swarm.map { [$0] } ?? []
+        let titles = Dictionary((project.intakes ?? []).map { ($0.id, $0.title) }) { first, _ in first }
+        return swarms.enumerated().flatMap { index, swarm -> [SwarmMenuItem] in
+            let name = swarms.count > 1 ? swarm.intake.flatMap { titles[$0] } ?? "Ready tasks" : "Swarm"
+            return [(true, SwarmStyle.canPause(swarm)), (false, SwarmStyle.canResume(swarm))].filter(\.1).map { pauses, _ in
+                SwarmMenuItem(id: "\(index)/\(pauses)", swarm: swarm.id, pauses: pauses,
+                              label: "\(pauses ? "Pause" : "Resume") \(name)")
+            }
+        }
+    }
+
+    /// A project's header: a chevron that collapses it, its name, what it needs, and a `+`. Closed,
+    /// it says what its rows would have (`ProjectTally`); open, they say it, and only its plans that
+    /// need you are counted here.
     ///
-    /// The chevron is a `Button` around the whole leading group rather than the glyph alone,
-    /// because a 12pt chevron is well under the 44pt touch target the platform asks for and
-    /// the name beside it is dead space that wants the same job.
+    /// The `Button` is everything left of the `+` rather than the glyph alone, because a 12pt
+    /// chevron is well under the 44pt touch target the platform asks for, and the rest of the line
+    /// is dead space that wants the same job: tap to open, hold for the swarms' controls.
     private func projectHeader(_ project: WireProject) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                model.setCollapsed(!project.isCollapsed, project: project.id)
+        let tally = project.isCollapsed
+            ? ProjectTally(project, failed: Set(model.swarmMessages.keys)) : ProjectTally()
+        let plans = project.isCollapsed ? 0 : IntakeRowStyle.plansNeedingYou(project.intakes)
+        return HStack(spacing: 8) {
+            // A `Menu` with a primary action, as the `+` is, not a `Button` with a `.contextMenu`:
+            // a list's section header never shows a context menu (checked on iOS 26).
+            Menu {
+                Button(project.isCollapsed ? "Expand" : "Collapse", systemImage: "chevron.right") {
+                    model.setCollapsed(!project.isCollapsed, project: project.id)
+                }
+                ForEach(Self.swarmControls(project)) { item in
+                    Button(item.label, systemImage: item.pauses ? "pause" : "play") {
+                        model.setSwarmPaused(item.pauses, project: project.id, swarm: item.swarm)
+                    }
+                    .disabled(model.swarmInFlight.contains(item.swarm ?? project.id))
+                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
@@ -606,24 +660,32 @@ struct FleetListScreen: View {
                         .rotationEffect(.degrees(project.isCollapsed ? 0 : 90))
                         .animation(.easeInOut(duration: 0.15), value: project.isCollapsed)
                         .foregroundStyle(.secondary)
-                    Text(project.name).font(.footnote.monospaced())
+                    Text(project.name)
+                        .font(.footnote.monospaced().weight(tally.needsYou > 0 ? .semibold : .regular))
+                        // `Color`, not the hierarchical `.primary`: a list header resolves that one
+                        // against its own grey, and the name that needs you read no louder.
+                        .foregroundStyle(tally.needsYou > 0 ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    if project.isCollapsed {
+                        ProjectTallyView(tally: tally)
+                    } else if plans > 0 {
+                        NeedsYouBadge(symbol: "list.bullet.clipboard.fill", count: plans)
+                    }
                 }
+                .frame(minHeight: 28)
                 .contentShape(Rectangle())
+            } primaryAction: {
+                model.setCollapsed(!project.isCollapsed, project: project.id)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(project.isCollapsed
                 ? "Expand \(project.name)" : "Collapse \(project.name)")
-
-            Spacer()
-            // Shown even when collapsed: the point is to surface what needs you from a closed group.
-            if let badge = IntakeRowStyle.badge(project.intakes) {
-                Text(badge).font(.caption2.weight(.bold))
-                    .padding(.horizontal, 7).padding(.vertical, 1)
-                    .background(Capsule().fill(Color.orange))
-                    .foregroundStyle(.black)
-                    .accessibilityLabel(badge)
-            }
-            Text("\(project.sessions.count)").font(.caption.monospacedDigit())
+            // The counts are inside the button, whose label replaces theirs.
+            .accessibilityValue(([project.sessions.count == 1 ? "1 session" : "\(project.sessions.count) sessions"]
+                + tally.words + (plans == 0 ? [] : ["\(plans) \(plans == 1 ? "plan needs" : "plans need") you"]))
+                .joined(separator: ", "))
 
             // Tap creates with the project's defaults; press and hold opens the menu. A plain
             // `Menu` would make the common case a two-step, and `primaryAction` is what keeps

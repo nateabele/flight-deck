@@ -96,6 +96,10 @@ public enum CLICommand: Equatable {
     case lifecycle(LifecycleCommand)
     /// `lock list|why|add|release|wait|cutover`, and the two that hooks run (`LockCommand.swift`).
     case lock(LockCommand)
+    /// `bug-report open|status` (`BugReportCommand.swift`).
+    case bugReport(BugReportCommand)
+    /// `bookmark add|list|remove` (`BookmarkCommands.swift`).
+    case bookmark(BookmarkCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -107,6 +111,15 @@ public enum CLICommand: Equatable {
     case swarmControl(project: String, intake: String?, pause: Bool)
     /// `intake edit|link|unlink|undo|redo`: a review edit (`IntakeEditCommands.swift`).
     case intakeEdit(IntakeEditCommand)
+    /// `guide confirm-brief --project P [--wait]`: P as typed. A path, not a project token: the app
+    /// finds the brief at or above it, and a tab's worktree is in no project list.
+    case guideConfirmBrief(project: String, wait: Bool)
+    /// `guide stage CHANGE`: what `fd-guide keys|show|building` hands on, already checked there.
+    case guideStage(change: String)
+    /// `tower [--session S] -- WORDS` asks the control tower to do what WORDS say; `tower --yes`
+    /// says yes to what its last reply held back. `session` as typed, resolved by the runner;
+    /// nil leaves it to the session on the Mac's screen.
+    case tower(text: String?, session: String?, yes: Bool)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -443,6 +456,10 @@ public enum CLIArguments {
             return try SwarmStartArguments.parse(&c)
         case "lock":
             return try LockArguments.parse(&c)
+        case "bug-report":
+            return try BugReportArguments.parse(&c, input: input)
+        case "bookmark":
+            return try BookmarkArguments.parse(&c)
         case "project":
             return try LifecycleArguments.parseProject(&c)
         case "index":
@@ -450,6 +467,10 @@ public enum CLIArguments {
             return .help(topic: "index")
         case "account":
             return try parseAccount(&c)
+        case "guide":
+            return try parseGuide(&c)
+        case "tower":
+            return try parseTower(&c)
 
         case "run", "exec", "up", "down", "restart", "sync", "ps", "logs", "stop", "diff", "apply",
              "recipe", "route-exec":
@@ -558,6 +579,27 @@ public enum CLIArguments {
         }
     }
 
+    private static func parseGuide(_ c: inout Cursor) throws -> CLICommand {
+        let sub = try c.requirePositional("guide: missing subcommand")
+        if sub == "stage" {
+            let change = try c.requirePositional("guide stage: missing change")
+            if let extra = c.nextFlag() { throw Cursor.unknownFlag(extra, in: "guide stage") }
+            return .guideStage(change: change)
+        }
+        guard sub == "confirm-brief" else { throw CLIUsageError("guide: unknown subcommand \"\(sub)\"") }
+        var project: String?
+        var wait = false
+        while let flag = c.nextFlag() {
+            switch flag {
+            case "--project": project = try c.require(after: flag)
+            case "--wait": wait = true
+            default: throw Cursor.unknownFlag(flag, in: "guide confirm-brief")
+            }
+        }
+        guard let project else { throw CLIUsageError("guide confirm-brief: --project is required") }
+        return .guideConfirmBrief(project: project, wait: wait)
+    }
+
     private static func parseProvider(_ c: inout Cursor) throws -> CLICommand {
         let sub = try c.requirePositional("provider: missing subcommand")
         switch sub {
@@ -625,6 +667,33 @@ public enum CLIArguments {
         }
     }
 
+    /// `tower`: the words are every operand, joined, so `flightdeck tower -- tell billing to run
+    /// the tests` needs no quotes. `--yes` carries no words: it answers the last question, and
+    /// words beside it would be a second request riding on a yes.
+    private static func parseTower(_ c: inout Cursor) throws -> CLICommand {
+        var words: [String] = []
+        while let word = c.optionalPositional() { words.append(word) }
+        var session: String?
+        var yes = false
+        while let flag = c.nextFlag() {
+            switch flag {
+            case "--session": session = try c.require(after: flag)
+            case "--yes": yes = true
+            default: throw Cursor.unknownFlag(flag, in: "tower")
+            }
+        }
+        let text = words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        if yes {
+            guard text.isEmpty else { throw CLIUsageError("tower: --yes takes no words; send them on their own") }
+            // A yes answers the hold the tower already made, whose session is fixed; a session
+            // given here would be ignored, and the caller would think it chose one.
+            guard session == nil else { throw CLIUsageError("tower: --yes takes no --session") }
+            return .tower(text: nil, session: session, yes: true)
+        }
+        guard !text.isEmpty else { throw CLIUsageError("tower: missing words (flightdeck tower -- \"tell Billing to run the tests\")") }
+        return .tower(text: text, session: session, yes: false)
+    }
+
     /// Every flag, across all verbs, that takes a value. The partition in `Cursor` needs it to
     /// know that `--before -1`'s `-1` is a value, not a flag of its own; a value flag a verb
     /// does not know still reaches that verb's loop and is refused there by name.
@@ -644,6 +713,8 @@ public enum CLIArguments {
         // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
+        // Bug reports (BugReportArguments); --kind, --intake and --session are above. --title is bookmark's too.
+        "--area", "--title", "--description-file",
     ]
     private static let valueFlags = Set(valueFlagList)
 

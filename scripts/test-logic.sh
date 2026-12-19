@@ -35,16 +35,31 @@ bundle_of() {  # $1: class name
   fi
 }
 
+GUIDE_DIR=Packages/GuideKit/Tests
+RUN_GUIDE=1
+GUIDE_ONLY=""
 ONLY=()
 if [ -n "${FD_TEST_FILTER:-}" ]; then
+  RUN_GUIDE=""
   for sel in ${FD_TEST_FILTER//,/ }; do
     cls="${sel%%/*}"
     cls="${cls#IntakeKitTests.}"; cls="${cls#FleetKitTests.}"
+    # GuideKit is a SwiftPM package, not an xcodebuild bundle: run its lane, not xcodebuild's.
+    if rg -q "^\s*(final\s+)?class\s+$cls\s*:\s*XCTestCase" "$GUIDE_DIR" 2>/dev/null; then
+      RUN_GUIDE=1; GUIDE_ONLY=1; continue
+    fi
     b="$(bundle_of "$cls")"
     [ -n "$b" ] || { echo "error: FD_TEST_FILTER names '$cls', which is not a test class in $INTAKE_DIR or $FLEET_DIR" >&2; exit 2; }
     rest=""; [ "$sel" != "$cls" ] && rest="/${sel#*/}"
     ONLY+=(-only-testing:"$b/$cls$rest")
   done
+fi
+
+# GuideKit first (a pure SwiftPM package, seconds to run). `set -e` makes its failure ours, so the
+# script keeps its exit-non-zero-on-failure contract. A filter naming only GuideKit classes ends here.
+if [ -n "$RUN_GUIDE" ]; then
+  ./scripts/test-guidekit.sh
+  [ -n "$GUIDE_ONLY" ] && [ ${#ONLY[@]} = 0 ] && exit 0
 fi
 
 if [ -z "${FD_SKIP_BUILD:-}" ]; then

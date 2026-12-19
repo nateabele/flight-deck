@@ -37,6 +37,15 @@ import IntakeKit
 /// - codex and grok: beside the `/switch-account` hook, in the same thread config and the same file.
 /// - Gemini (agy): in the orientation plugin, which carries a copy of the script (`AgyOrientation`).
 ///
+/// A tab in a guided project is also told about the guide (`GuideLaunch.orientation`) and can see
+/// its skills (`CodexBundledSkill.guideSet`); a swarm worker has its own text. No other tab's launch changes:
+/// - grok: the same `--rules`, reading a second file (`GrokAdapter.guideFile`), and the guide's gates
+///   as hooks (`GrokHomeFiles.installGuideHooks`).
+/// - Gemini (agy): the same plugin, which prints the longer text only under `FD_GUIDED=1`.
+/// - OpenCode: a message that starts no turn, in each new session (`OpenCodeAdapter.guideOrientation`),
+///   because `instructions` belongs to a server that other projects share.
+/// - codex: see `SessionStore.guiding`; claude: the pack is a second plugin (`GuideLaunch.claudeOptions`).
+///
 /// The paths are the materialized plugin copy, not the app bundle: that copy keeps one path across
 /// app updates and swaps (`ClaudePluginLocation.materializedDirectory`), which matters to a server
 /// that outlives the app. When the copy has no orientation yet (a first launch with a reset
@@ -142,31 +151,64 @@ enum AgentOrientation {
         }
     }
 
+    /// The guide skills, and grok's guide hooks, for the agents whose home `installForLaunch` fills.
+    /// Apart from it because only a guided tab's start may put them there: the home is the account's,
+    /// so a developer who never uses guided mode would otherwise see them listed in every tab. Once
+    /// there they stay, and each does nothing in a project that is not guided.
+    ///
+    /// agy's plugin is brought up to date too. A restored tab never reaches `installForLaunch`, and a
+    /// plugin written by an older build has no guided text to print.
+    ///
+    /// Returns whether every copy finished in time without an error, so that the caller can try again.
+    /// A folder left alone because the user edited or deleted it counts as finished.
+    @discardableResult
+    static func installGuideSkills(agent: AgentID, home: URL, bundle: Bundle = .main,
+                                   debugBuild: Bool = SessionDaemon.isDebugBuild) async -> Bool {
+        switch agent {
+        case .grok:
+            let skills = await CodexBundledSkill.installOffMainActor(
+                skills: CodexBundledSkill.guideSet, codexHome: home, bundle: bundle, debugBuild: debugBuild)
+            guard !debugBuild, let script = GuidePluginLocation.hookScript(bundle: bundle) else { return skills }
+            let hooks = await bounded(seconds: 2) { _ = try GrokHomeFiles.installGuideHooks(home: home, script: script) }
+            return skills && hooks
+        case .gemini:
+            let skills = await CodexBundledSkill.installOffMainActor(
+                skills: CodexBundledSkill.guideSet, codexHome: AgyOrientation.configRoot(home: home),
+                bundle: bundle, debugBuild: debugBuild)
+            let plugin = await AgyOrientation.installPluginOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
+            return skills && plugin
+        default:
+            return true
+        }
+    }
+
     // MARK: - Bounded disk work
 
     /// Runs `work` on a detached thread and returns when it finishes or after `seconds`,
     /// whichever comes first. For copies into an agent's home, which can sit on a stalled
     /// network volume: blocking file I/O cannot be cancelled, so a copy that loses the race
-    /// finishes on its own, and a late copy is harmless.
-    static func bounded(seconds: Double, _ work: @escaping @Sendable () -> Void) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    /// finishes on its own, and a late copy is harmless. Returns whether `work` finished in time
+    /// without throwing.
+    @discardableResult
+    static func bounded(seconds: Double, _ work: @escaping @Sendable () throws -> Void) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = Once(continuation)
-            Thread.detachNewThread { work(); once.resume() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume() }
+            Thread.detachNewThread { once.resume((try? work()) != nil) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume(false) }
         }
     }
 
     /// Resumes its continuation exactly once; a second resume would crash.
     private final class Once: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
-        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
-        func resume() {
-            let pending: CheckedContinuation<Void, Never>? = lock.withLock {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+        func resume(_ finished: Bool) {
+            let pending: CheckedContinuation<Bool, Never>? = lock.withLock {
                 defer { continuation = nil }
                 return continuation
             }
-            pending?.resume()
+            pending?.resume(returning: finished)
         }
     }
 
@@ -178,7 +220,10 @@ enum AgentOrientation {
     /// `instructions` across layers (probed on 1.18.34), so nothing the user configured is
     /// replaced. An `existing` value that is not a JSON object is returned unchanged: a config we
     /// cannot read is not ours to rewrite.
-    static func openCodeConfigContent(existing: String?, root: URL) -> String? {
+    ///
+    /// `guidePack` adds the guide's skills folder, and only that: every project on the account shares
+    /// this server, so the guided orientation goes to each guided session instead.
+    static func openCodeConfigContent(existing: String?, root: URL, guidePack: URL? = nil) -> String? {
         var object: [String: Any] = [:]
         if let existing, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard let parsed = try? JSONSerialization.jsonObject(with: Data(existing.utf8)) as? [String: Any] else {
@@ -188,9 +233,9 @@ enum AgentOrientation {
         }
         let context = root.appendingPathComponent(contextPath).path
         var skillsTable = object["skills"] as? [String: Any] ?? [:]
-        for folder in [skillsPath, agentSkillsPath] {
-            skillsTable["paths"] = appending(root.appendingPathComponent(folder, isDirectory: true).path, to: skillsTable["paths"])
-        }
+        let folders = [root.appendingPathComponent(skillsPath), root.appendingPathComponent(agentSkillsPath)]
+            + [guidePack?.appendingPathComponent(skillsPath)].compactMap { $0 }
+        for folder in folders { skillsTable["paths"] = appending(folder.path, to: skillsTable["paths"]) }
         object["skills"] = skillsTable
         object["instructions"] = appending(context, to: object["instructions"])
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {

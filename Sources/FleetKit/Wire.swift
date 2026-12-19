@@ -9,9 +9,13 @@ import Foundation
 /// exists to hold.
 public struct FleetSnapshot: Codable, Equatable, Sendable {
     public var projects: [WireProject]
+    /// The documents agents made for the person, newest first. nil from a Mac that predates
+    /// them, which is also the licence a client needs: nil means no list and none of its ops.
+    public var bookmarks: [WireBookmark]?
 
-    public init(projects: [WireProject] = []) {
+    public init(projects: [WireProject] = [], bookmarks: [WireBookmark]? = nil) {
         self.projects = projects
+        self.bookmarks = bookmarks
     }
 
     public static let empty = FleetSnapshot()

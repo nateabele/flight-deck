@@ -361,6 +361,28 @@ public enum CLIHelp {
                     examples: ["flightdeck interrupt cafe1234"]
                 ),
                 Page(
+                    name: "tower", summary: "ask the control tower to act on your sessions, in plain words",
+                    usage: ["flightdeck tower [--session S] -- WORDS", "flightdeck tower --yes"],
+                    about: """
+                    Hands WORDS to the control tower, the same one the phone's voice talks to. A
+                    small model turns them into actions (send a prompt, answer a question, allow or
+                    deny, approve a plan, stop a turn, show, open or close a session), Flight Deck
+                    checks each one, carries it out, and prints the line the tower would say, then
+                    each thing done. A close, a plan approval or an allow is held until you say
+                    yes: it prints what waits, and flightdeck tower --yes confirms it within two
+                    minutes. Session ids never go to the model; names, status and what each
+                    session waits on do.
+
+                    Exits 0, 3 when the tower's model could not be reached (nothing was done), or
+                    1 when the tower is busy with another request or could not read its model's
+                    answer. JSON when piped or with --json.
+                    """,
+                    arguments: [("WORDS", "what you want done, as you would say it")],
+                    options: [("--session S", "the session the words are about when they name none; defaults to the one on the Mac's screen"),
+                              ("--yes", "confirm what the last reply held back")],
+                    examples: ["flightdeck tower -- tell Billing to run the full test suite", "flightdeck tower -- close Billing", "flightdeck tower --yes"]
+                ),
+                Page(
                     name: "plan approve", summary: "approve the plan a session is waiting on",
                     usage: ["flightdeck plan approve S [--feedback F]"],
                     about: "Approves the plan session S has open for review, so the agent goes ahead with it.",
@@ -1204,7 +1226,7 @@ public enum CLIHelp {
         ),
         Section(
             title: "Canvas",
-            blurb: "Persistent previews the app keeps and shows in a window. Turn them on in Settings → Devices.",
+            blurb: "Persistent previews the app keeps and shows in a window.",
             pages: [
                 Page(
                     name: "canvas", summary: "persistent app-owned previews (comps, checkpoints, export)",
@@ -1264,6 +1286,130 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Bookmarks",
+            blurb: "The documents agents made for the person, in the sidebar and on the phone. A document an agent writes and names in its reply is bookmarked by itself, shortly after; add is for one that was not.",
+            pages: [
+                Page(
+                    name: "bookmark add", summary: "put a document on the Bookmarks list",
+                    usage: ["flightdeck bookmark add PATH [--title T] [--session S] [--keep]"],
+                    about: """
+                    Bookmarks the file, keeps a copy of it, and prints the bookmark's id. The patterns in
+                    Settings do not apply. Its project is the one open in Flight Deck that holds the
+                    file, or else the file's repository.
+
+                    A file already on the list is left as it is: its id is printed, with a note on
+                    stderr. A report's HTML and Markdown, side by side under one name, share one bookmark.
+                    """,
+                    arguments: [("PATH", "the file. It must exist")],
+                    options: [
+                        ("--title T", "what to call it; defaults to the document's own title, then its file name"),
+                        ("--session S", "the tab it came from, when it is not this one: \(sessionArg.1.replacingOccurrences(of: "the session (tab): ", with: ""))"),
+                        ("--keep", "never let it fall off the list"),
+                    ],
+                    examples: ["flightdeck bookmark add docs/decisions/billing.md", "flightdeck bookmark add report.html --title \"Q3 audit\" --keep"]
+                ),
+                Page(
+                    name: "bookmark list", summary: "list the bookmarked documents",
+                    usage: ["flightdeck bookmark list"],
+                    about: "Newest first, each with its id and files. JSON when piped or with --json."
+                ),
+                Page(
+                    name: "bookmark remove", summary: "take a document off the list",
+                    usage: ["flightdeck bookmark remove PATH|ID"],
+                    about: "Removes the bookmark. The file stays. It is not bookmarked by itself again until it changes; bookmark add puts it back at once.",
+                    arguments: [("PATH|ID", "one of its files, its full id, or 4+ leading characters of its id")],
+                    examples: ["flightdeck bookmark remove docs/decisions/billing.md"]
+                ),
+            ]
+        ),
+        Section(
+            title: "Reporting a problem",
+            blurb: "When Flight Deck itself misbehaves. An agent can only open a draft: a person reads it, sees its files, and sends it or not, in the app.",
+            pages: [
+                Page(
+                    name: "bug-report open", summary: "open a draft report about Flight Deck",
+                    usage: [
+                        "flightdeck bug-report open --kind bug|struggle --area A --title T",
+                        "    --description-file PATH|- [--intake I] [--session S]",
+                    ],
+                    about: """
+                    Shows a quiet notice in the app, which asks the person whether to send it, and prints
+                    the draft's id at once. It never waits for the answer and never sends anything:
+                    only the person can, by pressing Send. While a draft waits, another one about the same
+                    area is the same report: it prints the same id, and from the same tab its text
+                    replaces the first one's until the person has opened it. A refusal ends in its code: declined (the
+                    person said no to this tab), already_reported (one about that area went out today),
+                    too_many_waiting (three wait already), reports_off (drafts are off in Settings).
+
+                    Leave code, secrets and private content out of the text.
+                    """,
+                    options: [
+                        ("--kind K", "required: bug (Flight Deck went wrong) or struggle (the person is stuck in its planning or tasks)"),
+                        ("--area A", "required: planning, tasks, tabs, phone, hosts, guided or other"),
+                        ("--title T", "required: one line, at most 200 characters"),
+                        ("--description-file PATH", "required: what was tried, what happened and what was expected, at most 5000 characters; - reads stdin"),
+                        ("--intake I", "the intake it is about: \(intakeArg.1.replacingOccurrences(of: "the intake: ", with: ""))"),
+                        ("--session S", "the tab it is about, when it is not this one: \(sessionArg.1.replacingOccurrences(of: "the session (tab): ", with: ""))"),
+                    ],
+                    examples: ["flightdeck bug-report open --kind bug --area tabs --title \"A closed tab came back\" --description-file - <<'EOF'\nI closed the tab and quit. After the relaunch it was open again.\nEOF"]
+                ),
+                Page(
+                    name: "bug-report status", summary: "say whether a report was sent",
+                    usage: ["flightdeck bug-report status ID"],
+                    about: """
+                    Prints drafted (the person has not answered), sent and the reference (sent
+                    FD-K7M2XQ4R), or declined. A tab can ask about the drafts it opened. This is the only
+                    place the reference appears for an agent: it is never typed into the tab.
+                    """,
+                    arguments: [("ID", "the id bug-report open printed")],
+                    examples: ["flightdeck bug-report status 3F2504E0-4F89-41D3-9A0C-0305E82C3301"]
+                ),
+            ]
+        ),
+        Section(
+            title: "Guided mode",
+            blurb: "Projects where Flight Deck guides the agent from a direction brief the person confirms.",
+            pages: [
+                Page(
+                    name: "guide confirm-brief", summary: "ask the person to confirm a project's brief",
+                    usage: ["flightdeck guide confirm-brief --project P [--wait]"],
+                    about: """
+                    Shows a card in Flight Deck with the brief in P/.guide/direction.md and two
+                    buttons: Confirm, and Keep editing, which changes nothing. For an agent with no
+                    plan approval of its own; fd-guide brief request-confirm runs it. P must be open
+                    in Flight Deck and guided.
+
+                    Without --wait it returns once the card is asked for. With --wait it blocks until
+                    the person answers. Stopping it is safe: the card stays up, Flight Deck tells the
+                    tab that asked the answer, and running it again waits for the same card.
+
+                    Exits 0 when they confirmed, 1 when they chose Keep editing, 2 when P is not a
+                    guided project open in Flight Deck or its brief cannot be shown (over 32 KB, or
+                    not text), 3 when there is no brief, and 69 when Flight Deck could not be reached
+                    or the request ended without an answer.
+                    """,
+                    options: [
+                        ("--project P", "required: the project's folder, or any folder inside it"),
+                        ("--wait", "block until the person answers"),
+                    ],
+                    examples: ["flightdeck guide confirm-brief --project . --wait"]
+                ),
+                Page(
+                    name: "guide stage", summary: "change the stage beside this tab's terminal",
+                    usage: ["flightdeck guide stage CHANGE"],
+                    about: """
+                    The stage is the panel beside a guided tab that shows the plan and offers the
+                    person the next things to say. fd-guide keys, fd-guide show and fd-guide building
+                    run this with CHANGE, a piece of JSON; run those instead. It only ever changes
+                    the stage of the tab it is run in.
+
+                    Exits 0 when done, 2 when the change was refused, with the reason, and 69 when
+                    the tab has no stage open or Flight Deck could not be reached.
+                    """
+                ),
+            ]
+        ),
+        Section(
             title: "Plumbing",
             blurb: "For Flight Deck itself and for scripts that need an operation with no verb yet.",
             pages: [
@@ -1310,6 +1456,12 @@ public enum CLIHelp {
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
         Family(name: "lock", summary: "see and manage file locks",
                about: "Keeps agents of a swarm from editing one file at the same time. Editing a file locks it for the agent, and committing it frees it."),
+        Family(name: "bug-report", summary: "report a problem with Flight Deck",
+               about: "Open a draft report for a person to send, and ask what became of it. No verb sends one."),
+        Family(name: "bookmark", summary: "add, list and remove bookmarked documents",
+               about: "The Bookmarks list: documents agents made for the person, on the Mac and the phone."),
+        Family(name: "guide", summary: "confirm a guided project's direction brief, and change its stage",
+               about: "A guided project is steered by a direction brief, .guide/direction.md, that the person confirms."),
         Family(name: "project", summary: "per-project settings",
                about: "Settings of a project open in Flight Deck: whether Flight Control is on."),
     ]

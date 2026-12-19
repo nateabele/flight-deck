@@ -14,7 +14,13 @@ struct RootView: View {
 
     @StateObject private var overlayModel = ToolOverlayModel()
     @StateObject private var overlayMonitor = ToolOverlayInputMonitorBox()
+    /// The products on the stages of guided tabs.
+    @StateObject private var stageBrowsers = StageBrowsers()
     @State private var shortcutGroups: [ShortcutGroup]?
+    /// Cleared by the answer, which also sets `firstRunAnswered`; the sheet has no other way out.
+    @State private var firstRunOpen = true
+    /// `@State` and not observed: the sheets follow it themselves, and a turn passing redraws nothing here.
+    @State private var sheets = RootSheets()
 
     /// Which node `DependencyDAGOverlay.onSelectNode` last picked, independent of the
     /// focused tab's own bead — the overlay lets you browse the graph without jumping
@@ -30,45 +36,57 @@ struct RootView: View {
                            phoneActiveSessions: phoneActiveSessions)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
-            if let projectID = store.selectedProjectID,
+            if let bookmark = store.selectedBookmarkID, let bookmarks = store.bookmarks {
+                BookmarkReader(store: store, service: bookmarks, id: bookmark, close: {
+                    store.showBookmark(nil)
+                    refocusTerminal()
+                })
+                .id(bookmark)
+            } else if let projectID = store.selectedProjectID,
                let repo = store.repos.first(where: { $0.id == projectID }) {
                 // Keyed on the project, so its `@State` (seeded from the service: the draft,
                 // the composer's size) is never carried from one project into the next.
                 ProjectView(store: store, repo: repo)
                     .id(repo.id)
             } else if let surface = store.selectedSessionID.flatMap({ store.surface(for: $0) }) {
-                VStack(spacing: 0) {
-                    TerminalPane(store: store)
-                        .frame(minWidth: 400, minHeight: 300)
-                        // Both float rather than shrinking the terminal: the grid would otherwise
-                        // reflow every time either one appeared. Stacked so the find bar and the
-                        // tool cluster never contend for the same corner.
-                        .overlay(alignment: .topTrailing) {
-                            VStack(alignment: .trailing, spacing: 0) {
-                                SearchOverlay(surface: surface)
-                                if let preferences {
-                                    ToolOverlay(
-                                        store: store,
-                                        preferences: preferences,
-                                        model: overlayModel,
-                                        monitor: overlayMonitor.monitor,
-                                        launcher: ShellToolLauncher.configured(preferences)
-                                    )
+                // Beside the terminal of a guided tab, what its conversation has produced. Nothing for any other.
+                StageHost(stages: store.guideStages, tab: store.selectedSessionID,
+                          agent: store.selectedSessionID.flatMap(store.session(for:))?.agent.displayName ?? "Claude",
+                          fontSize: { preferences?.preferences.terminalFontSize }, usualFontSize: store.defaultFontSize, surface: surface,
+                          browsers: stageBrowsers) {
+                    VStack(spacing: 0) {
+                        TerminalPane(store: store)
+                            .frame(minWidth: 400, minHeight: 300)
+                            // Both float rather than shrinking the terminal: the grid would otherwise
+                            // reflow every time either one appeared. Stacked so the find bar and the
+                            // tool cluster never contend for the same corner.
+                            .overlay(alignment: .topTrailing) {
+                                VStack(alignment: .trailing, spacing: 0) {
+                                    SearchOverlay(surface: surface)
+                                    if let preferences {
+                                        ToolOverlay(
+                                            store: store,
+                                            preferences: preferences,
+                                            model: overlayModel,
+                                            monitor: overlayMonitor.monitor,
+                                            launcher: ShellToolLauncher.configured(preferences)
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    if store.focusedFlywheelIdentity != nil {
-                        ObserveRedraw(service: store.observeService) {
-                            if let agent = store.focusedObserveAgent() {
-                                ObserveDrawer(agent: agent,
-                                              collapsed: store.observeDrawerCollapsed,
-                                              onToggleCollapse: { store.toggleObserveDrawer() },
-                                              onJumpToRootCause: { store.jumpToObserveRootCause() },
-                                              onOpenDAG: { store.presentObserveDAG() },
-                                              assignment: store.focusedSwarmAssignment(),
-                                              session: store.selectedSessionID,
-                                              swarmRevision: store.swarmServiceIfBuilt?.revision ?? 0,
-                                              onJumpToSession: { store.selectedSessionID = $0 })
+                        if store.focusedFlywheelIdentity != nil {
+                            ObserveRedraw(service: store.observeService) {
+                                if let agent = store.focusedObserveAgent() {
+                                    ObserveDrawer(agent: agent,
+                                                  collapsed: store.observeDrawerCollapsed,
+                                                  onToggleCollapse: { store.toggleObserveDrawer() },
+                                                  onJumpToRootCause: { store.jumpToObserveRootCause() },
+                                                  onOpenDAG: { store.presentObserveDAG() },
+                                                  assignment: store.focusedSwarmAssignment(),
+                                                  session: store.selectedSessionID,
+                                                  swarmRevision: store.swarmServiceIfBuilt?.revision ?? 0,
+                                                  onJumpToSession: { store.selectedSessionID = $0 })
+                                }
                             }
                         }
                     }
@@ -92,7 +110,7 @@ struct RootView: View {
         // The drawer's "open DAG" button (`presentObserveDAG()`) flips this; `onClose`
         // below clears it. Sourced from `focusedObserveProjection()` rather than a single
         // agent, since the overlay draws the whole project's graph.
-        .sheet(isPresented: $store.observeDAGPresented, onDismiss: { observeDAGSelectedBeadID = nil }) {
+        .sheet(.dependencies, in: sheets, isPresented: $store.observeDAGPresented, onDismiss: { observeDAGSelectedBeadID = nil }) {
             if let projection = store.focusedObserveProjection() {
                 DependencyDAGOverlay(
                     projection: projection,
@@ -104,7 +122,7 @@ struct RootView: View {
                 .frame(minWidth: 640, minHeight: 440)
             }
         }
-        .sheet(item: $store.swarmLaunchRequest) { request in
+        .sheet(.swarmLaunch, in: sheets, item: $store.swarmLaunchRequest) { request in
             let plan = launchPlan(for: request)
             LaunchSheet(model: LaunchSheetModel(request: request, backend: store.swarmService.backend,
                                                 service: store.swarmService, registry: store.routingCapabilities,
@@ -118,14 +136,30 @@ struct RootView: View {
         }
         // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the
         // hook that asked has already answered, and the tab behind it is selected.
-        .sheet(item: $store.accountPickRequest, onDismiss: refocusTerminal) { request in
+        .sheet(.accountPick, in: sheets, item: $store.accountPickRequest, onDismiss: refocusTerminal) { request in
             AccountPickerSheet(store: store, request: request,
                                onClose: { store.accountPickRequest = nil })
         }
         // A tab refused because its account's folder is signed in as someone else: the fixes,
         // in place of the alert every other refusal gets (`SessionStore.reportLaunchFailure`).
-        .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
+        .sheet(.accountGuard, in: sheets, item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
             AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
+        }
+        // Help → Report a Problem…, and the sidebar notice's "Review…".
+        .modifier(BugReportPresenter(sheets: sheets, desk: store.bugReports, onDismiss: refocusTerminal))
+        // The direction brief of a guided project whose agent has no plan approval (`guide.confirmBrief`).
+        .modifier(BriefConfirmPresenter(sheets: sheets, queue: store.briefConfirms, onDismiss: refocusTerminal))
+        // Asked once, on a true first launch. Answering is the only exit
+        // (`interactiveDismissDisabled`), and the answer sets `firstRunAnswered`.
+        .sheet(.firstRun, in: sheets, isPresented: firstRunPresented, onDismiss: refocusTerminal) {
+            FirstRunSheet { mode in
+                if let preferences { FirstRun.answer(mode, in: preferences, for: store) }
+                if mode != .developer, let window = SessionWindow.main, let screen = window.screen {
+                    window.setFrame(StageArrangement.roomy(window.frame, in: screen.visibleFrame), display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                }
+                firstRunOpen = false
+            }
+            .onAppear { if let preferences { FirstRun.offered(in: preferences, forced: FlightDeckApp.offersFirstRun()) } }
         }
         // Over the whole window, not the detail column: the scrim has to cover the sidebar too,
         // or a click there would change the selection behind an overlay the user is reading.
@@ -167,6 +201,22 @@ struct RootView: View {
     private func launchPlan(for request: SwarmLaunchRequest) -> (eta: (Int) -> ETAResult?, autoCap: () -> Int?)? {
         guard case .intake(let id, let tasks) = request.filter else { return nil }
         return store.launchPlan(id, only: Set(tasks))
+    }
+
+    /// `preferences` is not observed here, so `firstRunOpen` is what closes the sheet once
+    /// answered; `firstRunAnswered` is what keeps it closed on every later launch.
+    private var firstRunPresented: Binding<Bool> {
+        Binding(
+            get: {
+                FirstRun.shouldPresent(
+                    open: firstRunOpen, suppressedUnderTest: FirstRun.suppressedUnderTest,
+                    launchedWithoutSessions: store.launchedWithoutSessions,
+                    pending: preferences?.firstRunPending ?? false,
+                    answered: preferences?.firstRunAnswered ?? true,
+                    forced: FlightDeckApp.offersFirstRun())
+            },
+            set: { if !$0 { firstRunOpen = false } }
+        )
     }
 
     /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.

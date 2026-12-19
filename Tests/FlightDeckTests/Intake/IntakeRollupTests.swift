@@ -2,9 +2,9 @@ import XCTest
 import IntakeKit
 @testable import FlightDeck
 
-/// `SessionStore.collapsedStatus(forProjectAt:)` is about SESSIONS only. A plan that needs you
-/// used to enter it as a synthetic `.waiting`, so it read as a tab needing you; it has its own
-/// indicator now (`FlightControlSidebarStatus`), and these cases pin that the two stay apart.
+/// A closed project's tally counts tabs and plans apart. A plan that needs you used to enter as a
+/// synthetic `.waiting` session, so it read as a tab needing you; plans come in through the row's
+/// own status (`FlightControlSidebarStatus`), and these cases pin that the two stay apart.
 ///
 /// Each case hands its store a scratch `intakesRoot`, so the fixture intakes seeded here are
 /// the only ones the store can see, and the developer's real
@@ -36,13 +36,12 @@ final class IntakeRollupTests: XCTestCase {
         let (store, _) = makeStore()
         let projectURL = URL(fileURLWithPath: "/w/a", isDirectory: true)
         store.newSession(in: projectURL)
-        let project = store.repos[0].id
 
         var intake = Intake(projectPath: projectURL.standardizedFileURL.path, intent: "Add a note")
         intake.state = .needsAnswers
         try IntakeStore(root: intakesRoot).save(intake)
 
-        XCTAssertNil(store.collapsedStatus(forProjectAt: project))
+        XCTAssertEqual(store.tally(for: store.repos[0]).waitingTabs, 0)
     }
 
     /// Plans needing you neither outrank nor replace a busy session's own status.
@@ -50,7 +49,6 @@ final class IntakeRollupTests: XCTestCase {
         let (store, _) = makeStore()
         let projectURL = URL(fileURLWithPath: "/w/b", isDirectory: true)
         let a = store.newSession(in: projectURL)
-        let project = store.repos[0].id
         store.applyRegistryForTesting([a.id: .init(activity: .busy)])
 
         let path = projectURL.standardizedFileURL.path
@@ -60,18 +58,21 @@ final class IntakeRollupTests: XCTestCase {
             try IntakeStore(root: intakesRoot).save(intake)
         }
 
-        XCTAssertEqual(store.collapsedStatus(forProjectAt: project)?.activity, .busy)
+        let plans = FlightControlSidebarModel.read(store.intakeService, path: path)
+        let tally = store.tally(for: store.repos[0], plans: plans)
+        XCTAssertEqual(tally.working, 1)
+        XCTAssertEqual(tally.plans, 2)
+        XCTAssertEqual(tally.waitingTabs, 0)
     }
 
     /// The hazard a status read risks: `IntakeService.init` reads `IntakeStore.all()`, which lists
     /// `root`'s contents but never creates it, so a project with no intakes must not leave a
     /// stray `intakes/` directory behind just because its header asked for a status.
-    func testCollapsedStatusDoesNotCreateTheIntakesDirectoryWhenThereIsNoIntake() {
+    func testTheTallyDoesNotCreateTheIntakesDirectoryWhenThereIsNoIntake() {
         let (store, _) = makeStore()
         store.newSession(in: URL(fileURLWithPath: "/w/c", isDirectory: true))
-        let project = store.repos[0].id
 
-        _ = store.collapsedStatus(forProjectAt: project)
+        _ = store.tally(for: store.repos[0])
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: intakesRoot.path))
     }

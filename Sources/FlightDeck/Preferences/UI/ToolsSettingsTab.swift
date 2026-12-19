@@ -1,23 +1,45 @@
 import SwiftUI
 
-/// External tools, their icons, and their shortcuts.
+/// External tools, their icons, and their shortcuts; below them, what gets bookmarked.
 struct ToolsSettingsTab: View {
     @ObservedObject var preferences: PreferencesStore
     @ObservedObject var sessions: SessionStore
 
     @State private var selection: UUID?
+    @State private var bookmarksOnScreen = false
+
+    /// Room for every field of a tool without scrolling, and short enough that the Bookmarks
+    /// heading shows at the window's foot, so the pane looks like it goes on.
+    private static let editorHeight: CGFloat = 340
 
     private var tools: [ToolDefinition] { preferences.tools }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                toolList
-                Divider()
-                detail
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        toolList
+                        Divider()
+                        detail
+                    }
+                    .frame(height: Self.editorHeight)
+                    .id(ToolsPaneSection.tools)
+                    Divider()
+                    variableReference
+                    Divider()
+                    BookmarksSettingsSection(preferences: preferences, sessions: sessions, isOnScreen: bookmarksOnScreen)
+                        .id(ToolsPaneSection.bookmarks)
+                        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < Self.editorHeight } action: {
+                            if $0 { bookmarksOnScreen = true }
+                        }
+                }
             }
-            Divider()
-            variableReference
+            .task(id: preferences.requestedToolsSection) {
+                guard let section = preferences.requestedToolsSection else { return }
+                scroll.scrollTo(section, anchor: .top)
+                preferences.requestedToolsSection = nil
+            }
         }
     }
 

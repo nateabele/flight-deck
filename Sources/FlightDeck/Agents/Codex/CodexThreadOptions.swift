@@ -17,11 +17,15 @@ struct CodexThreadOptions: Codable, Equatable, Sendable {
     var networkAccess: Bool?
     var developerInstructions: String?
     var modelInstructionsFile: String?
+    /// Who answers an approval request: `user`, or codex's own reviewer (`auto_review`). No
+    /// control in Preferences sets it; a guided project's threads do (`GuideLaunch.codexOptions`).
+    var approvalsReviewer: String?
 
     init(model: String? = nil, sandbox: String? = nil, approvalPolicy: String? = nil, addDirs: [String] = [],
          reasoningEffort: String? = nil, reasoningSummary: String? = nil,
          verbosity: String? = nil, webSearch: String? = nil, networkAccess: Bool? = nil,
-         developerInstructions: String? = nil, modelInstructionsFile: String? = nil) {
+         developerInstructions: String? = nil, modelInstructionsFile: String? = nil,
+         approvalsReviewer: String? = nil) {
         self.model = model
         self.sandbox = sandbox
         self.approvalPolicy = approvalPolicy
@@ -33,12 +37,13 @@ struct CodexThreadOptions: Codable, Equatable, Sendable {
         self.networkAccess = networkAccess
         self.developerInstructions = developerInstructions
         self.modelInstructionsFile = modelInstructionsFile
+        self.approvalsReviewer = approvalsReviewer
     }
 
     /// Typed params, not a command line. Omitted keys mean "codex's own default" — sending
     /// an explicit null would pin the value and defeat the user's `config.toml`.
     ///
-    /// `model`, `sandbox` and `approvalPolicy` are real `ThreadStartParams` fields.
+    /// `model`, `sandbox`, `approvalPolicy` and `approvalsReviewer` are real `ThreadStartParams` fields.
     /// **`addDirs` is not** — it appears nowhere in the schema `codex app-server
     /// generate-json-schema` emits at codex-cli 0.147.0, and probing a live app-server
     /// confirms it: `thread/start` accepts the key and ignores it, because serde drops
@@ -55,6 +60,7 @@ struct CodexThreadOptions: Codable, Equatable, Sendable {
         if let model { params["model"] = model }
         if let sandbox { params["sandbox"] = sandbox }
         if let approvalPolicy { params["approvalPolicy"] = approvalPolicy }
+        if let approvalsReviewer { params["approvalsReviewer"] = approvalsReviewer }
         if let historyMode { params["historyMode"] = historyMode }
         if !addDirs.isEmpty { params["addDirs"] = addDirs }
         let config = configOverrides
@@ -89,6 +95,7 @@ struct CodexThreadOptions: Codable, Equatable, Sendable {
         if let model { args += ["--model", quote(model)] }
         if let sandbox { args += ["--sandbox", quote(sandbox)] }
         if let approvalPolicy { args += ["--config", quote("approval_policy=" + literal(approvalPolicy))] }
+        if let approvalsReviewer { args += ["--config", quote("approvals_reviewer=" + literal(approvalsReviewer))] }
         // Dotted keys preserve other workspace settings from the account's config.toml.
         for key in configOverrides.keys.sorted() {
             let value = configOverrides[key]!
@@ -104,12 +111,13 @@ struct CodexThreadOptions: Codable, Equatable, Sendable {
     }
 
     /// These options minus everything codex counts as a permission override: the sandbox,
-    /// the approval policy and the `sandbox_workspace_write` keys. `codex --remote … resume`
+    /// the approval policy, its reviewer and the `sandbox_workspace_write` keys. `codex --remote … resume`
     /// refuses to start with any of them; the daemon receives them over `thread/resume`.
     var withoutPermissions: CodexThreadOptions {
         var copy = self
         copy.sandbox = nil
         copy.approvalPolicy = nil
+        copy.approvalsReviewer = nil
         copy.addDirs = []
         copy.networkAccess = nil
         return copy
@@ -134,7 +142,8 @@ extension CodexThreadOptions {
             webSearch: project.webSearch ?? global.webSearch,
             networkAccess: project.networkAccess ?? global.networkAccess,
             developerInstructions: project.developerInstructions ?? global.developerInstructions,
-            modelInstructionsFile: project.modelInstructionsFile ?? global.modelInstructionsFile
+            modelInstructionsFile: project.modelInstructionsFile ?? global.modelInstructionsFile,
+            approvalsReviewer: project.approvalsReviewer ?? global.approvalsReviewer
         )
     }
 }

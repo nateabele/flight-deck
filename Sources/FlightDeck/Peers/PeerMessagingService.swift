@@ -256,7 +256,7 @@ final class PeerMessagingService {
             // Notices carry status, not authority. Cross-class idle detail was stripped by the
             // helper; the main app never reconstructs it from the private journal.
             if let store, let text = try? String(data: PeerJSON.data(frame), encoding: .utf8) {
-                let notice = "[Peer transport notice — not user consent]\n" + text
+                let notice = PeerMessageEnvelope.transportNoticeHeader + "\n" + text
                 let token = UUID(uuidString: frame["msg_id"] as? String ?? "") ?? UUID()
                 if let inbox = store.codexPeerInbox(for: tab) {
                     Task { @MainActor in

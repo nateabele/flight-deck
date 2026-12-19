@@ -63,6 +63,10 @@ final class PreferencesStore: ObservableObject {
     /// is, and nil whenever nobody has pointed the pane anywhere in particular.
     @Published var selectedProjectPath: String?
 
+    /// Where the Tools pane should scroll to next. The pane clears it once it has, so a later
+    /// visit by hand stays where the person left it.
+    @Published var requestedToolsSection: ToolsPaneSection?
+
     private let persistence: PreferencesPersisting?
 
     init(persistence: PreferencesPersisting?) {
@@ -153,6 +157,26 @@ final class PreferencesStore: ObservableObject {
         var next = cloud
         edit(&next)
         preferences.cloud = next
+    }
+
+    /// Settings → Bookmarks, defaults filled. A read, like `capacity`.
+    var bookmarks: BookmarkPreferences { preferences.bookmarks ?? BookmarkPreferences() }
+
+    /// One edit, one write, like `updateCapacity`.
+    func updateBookmarks(_ edit: (inout BookmarkPreferences) -> Void) {
+        var next = bookmarks
+        edit(&next)
+        preferences.bookmarks = next == BookmarkPreferences() ? nil : next
+    }
+
+    /// Settings → Devices → Voice, defaults filled. A read, like `bookmarks`.
+    var tower: TowerSettings { preferences.tower ?? .standard }
+
+    /// One edit, one write, like `updateBookmarks`.
+    func updateTower(_ edit: (inout TowerSettings) -> Void) {
+        var next = tower
+        edit(&next)
+        preferences.tower = next == .standard ? nil : next
     }
 
     /// The pools Flight Control leases from, derived from the Accounts list (unify brief R6):
@@ -633,6 +657,45 @@ final class PreferencesStore: ObservableObject {
             claude.allowsBlockedPromptAbort = newValue
             preferences.claude = claude
         }
+    }
+
+    // MARK: Guided mode
+
+    /// The global answer to "Do you write code?"; never answered reads as developer.
+    var guideMode: GuideMode {
+        get { preferences.guide?.mode ?? .developer }
+        set {
+            var guide = preferences.guide ?? GuidePreferences()
+            guide.mode = newValue
+            preferences.guide = guide
+        }
+    }
+
+    /// Whether the first-run question has been answered. A mode chosen in Settings answers it too.
+    var firstRunAnswered: Bool {
+        get { preferences.guide?.firstRunAnswered == true || preferences.guide?.mode != nil }
+        set {
+            var guide = preferences.guide ?? GuidePreferences()
+            guide.firstRunAnswered = newValue
+            preferences.guide = guide
+        }
+    }
+
+    /// Whether the question was put to the person and never answered. Only a stored false says so:
+    /// nothing stored is a user from before the question, who is not asked.
+    var firstRunPending: Bool { preferences.guide?.firstRunAnswered == false && !firstRunAnswered }
+
+    /// A project's own choice wins over the global mode, in either direction.
+    func isGuided(project: String) -> Bool { Self.isGuided(project: project, in: preferences) }
+
+    /// Takes the preferences so a change can be compared with what it replaces.
+    static func isGuided(project: String, in preferences: Preferences) -> Bool {
+        preferences.projectSettings[key(project)]?.guided ?? ((preferences.guide?.mode ?? .developer) != .developer)
+    }
+
+    /// The "A little" answer asks for more explanation, but only in a project that is guided.
+    func explainsMore(project: String) -> Bool {
+        isGuided(project: project) && guideMode == .guidedExplain
     }
 
     // MARK: Tools

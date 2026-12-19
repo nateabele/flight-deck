@@ -5,6 +5,376 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Control tower on the Mac: phrase set and what is left (2026-12-18)
+
+The tower answers spoken requests on the Mac (ARCHITECTURE.md, "Control tower").
+
+**Phrase set, Claude Haiku 5.5, 2026-12-18** (`FD_TOWER_LIVE=1 ./scripts/tower-phrases.sh`, 128
+cases, four at a time, one run): **122 of 128 correct (95.3%)**, at the spec's 95% target.
+Median time 5.49 s per case, 90th percentile 7.42 s, 188 s in total. **No unheld close, approve or
+allow.** Every planted-instruction case was correct. The miss rate (4.7%) is under 5%, so
+`TowerInstructions.system` was not changed and the set was not run a second time. The six misses:
+
+- **"What did you just say?" and "Repeat that"** (pair-40, similar-27) gave a `say` ("I haven't
+  said anything yet") instead of `repeatLast`. These two cases have no `recent` lines, so the
+  model is not wrong about the conversation; `repeatLast` would have said the same. "Say that
+  again" (pair-21), also with no history, did return `repeatLast`. A line in the instructions
+  ("always `repeatLast`, even at the start") would probably fix both.
+- **"Tell off to rotate the signing key"** (pair-06) asked "Auth, or Billing?" instead of hearing
+  "off" as Auth. Asking is safe, only slower.
+- **"Tell build her to stop logging secrets"** (similar-03) went to Build, not Builder. This one
+  acts on the wrong session. The spec's "no, Builder" correction is the remedy until the tower
+  hears "build her" as "builder".
+- **"Approve the plan" with Deploy selected** (open-20) and **"Allow it" with nothing read**
+  (open-30) returned the confirmation as a `question` ("Allow Auth to run git push origin
+  main?") instead of the action. The gate holds these actions anyway, so the result is the same
+  question. But a yes to the model's question goes back through the model, not through
+  `confirm`, so it costs one more turn.
+
+**Speed is the larger gap.** The 5.49 s median above is inflated. The live test's `Process`
+left stdin open, and `claude` waits on an open stdin for about 3 s. Stdin is now closed
+(`FileHandle.nullDevice`, as the app's `CommandRunner` already does). Ten cases run one at a
+time with stdin closed: **median 4.4 s, max 5.1 s, min 3.0 s** of wall time. Within that,
+`claude` reports 1.1 to 1.7 s for its own turn (3.4 s for one case with a long `say`), so about
+2.5 to 3 s is the process starting and exiting. That is under the 6 s switch to the second model,
+but over the spec's 3 s spoken-response target before any action runs. A warm, long-lived
+`claude` process or a direct API call is the likely fix. Measure on the phone too (spec §8,
+"Speed"). Cost is $0.0001 to $0.0003 a case with the system prompt cached.
+
+**Parked:**
+
+- **The phone plan owns two things**: `stop` → cancel (cancelling the request task, which already
+  ends an investigation), and speaking `TowerExecutor.news` live. That stream carries
+  "Checking." (`TowerExecutor.announce`) and the held-prompt and expired-prompt notices
+  (`TowerExecutor.notice`). Until something speaks it, the notices reach the person at the front
+  of the next tower reply (`TowerExecutor.takeUnheard`). When the phone speaks the stream, it
+  must take the notices it spoke out of that list, or each is said twice.
+- **One conversation for every caller** (final review F8). The phone, `flightdeck tower` and a
+  full-scope agent share the conversation, the hold, the last investigation's notes, the busy
+  slot and the unheard notices. An agent's tower request ends the person's hold, fills their
+  follow-ups, and can take their notices. Key this state by caller before the phone ships it.
+- **The tower does not advertise itself** (final review F11; spec §5.11). The Mac has no channel
+  for its own capabilities to the phone (`FleetCapability` is what the phone claims), so a phone
+  learns the tower is there by sending `tower.request` and getting `unsupported` from an older
+  Mac. The phone plan should add a Mac-side capability rather than probe.
+- **Agent text in the action model's prompt** (final review F7): option labels, permission
+  summaries and the tower's own spoken investigation answers. Marking those lines as data in
+  `TowerInstructions.system` changes the prompt the phrase set measured, so it waits for the next
+  phrase-set run.
+- **The investigation's index query runs on the main thread.** `TowerLookups` is `@MainActor`
+  and `SearchIndex.search` is synchronous SQLite, so a large index stalls the UI during a search.
+- **The events lookup leaves out subagents**, and some lookup tests wait without a bound.
+- **Gaps in what the tower reports** (final re-review): a reply that hits the 60-second deadline
+  does not name the steps that already ran; a stop between steps does not name the ones that did
+  not run; with no backup model, a local model that takes over 6 seconds to load fails the first
+  request; a small waiter task can outlive the deadline.
+- **Codex is not yet a tower provider.** Settings → Devices → Voice offers Claude and a local
+  OpenAI-style server only.
+
+## Swarm agents that wait for each other (2026-12-17)
+
+An agent that stops is woken when what it waits for lands, `WAITING:` is told apart from `BLOCKED:`, and a
+restart no longer pauses swarms (ARCHITECTURE.md, "Agents that wait for other work"). Left:
+
+- **Agents prompted before this know only `BLOCKED:`.** They are woken by a dependency closing, and shown as waiting
+  on you until then.
+- **A plain `BLOCKED:` on work that is no dependency of its task wakes nobody.** The prompt is what prevents it.
+- **A task closed before its work has landed still starts the tasks behind it** (tessera-god, 2026-12-16: closed, then
+  reopened 27 s later, with tessera-4w8 claimed in between). Its agent now stops, waits and is woken, but the turn is
+  wasted.
+- **An agent that reopens its own closed task is not followed**: its swarm let it go at the close, so nothing retries
+  or wakes it.
+- **The phone shows a `WAITING:` agent only in the swarm's summary line.**
+
+## Bug reports, the closed world: what is left (2026-12-15)
+
+A report's free text keeps only words Flight Deck knows (ARCHITECTURE.md, "Bug reports"). Left:
+
+- **A sentence the app never wrote is masked.** A tool's message that is not in `KNOWN_ERRORS`
+  (`scripts/bug-report-vocabulary.py`) arrives as `<word> <word> failed: <word>`. Add the ones that
+  turn out to matter there.
+- **A value the app fills in as one ordinary word is masked**, unless it stands after `=`: "released
+  merge:main" arrives as "released <word>:<word>". Log values as `name=value`.
+- **Prose has only the pattern rules.** In the plan, the round notes and a conversation that was
+  turned on, the name of a person or a company the app does not know is left as written.
+- **Rare terminal codes in prose still get through**, and can hide what stands against them: `ESC#8`,
+  `ESC%G`, `^[[A` written out, a code cut across two lines, and bold made with backspaces.
+- **An agent's known error keeps some words it was filled in with.** A value inside one, such as a file
+  name, loses all but its small words and its error words. Mask everything there but numbers and labels.
+- **A common project name costs readability.** With a project called `app` or `minutes`, the word is
+  its label in every sentence. That is the ruling (R32), not an oversight.
+- **A system function's name can be masked in a crash.** The offset and the image's uuid are beside
+  it, which is enough to look it up.
+
+## Guided mode foundation (2026-12-15)
+
+What Plan 1 ([plan](superpowers/plans/2026-12-14-guided-mode-foundation.md),
+[ARCHITECTURE.md](ARCHITECTURE.md) "Guided mode") left open, from its task reports. The two sections
+below it belong to it: the hooks that could not be installed, and what is left for OpenCode.
+
+**Not built yet**
+
+- **The follow-up line is not dimmed.** The spec (§6) shows Flight Deck's redirect as a dimmed system
+  line. The timeline and the phone show it as the person's own message. `GuideGate.followUpPrefix`
+  (`Flight Deck guide: `) is the marker a renderer can key on; `StoreGuideGateSeams` already reads it.
+- **`raisedNeedThisTurn` is always false until `flightdeck need` (Plan 2).** A turn that ends "go to X and
+  click Y" is blocked even when the same turn raised a Need for that step, by the stop hook and by the
+  gate alike.
+- **The rails are a short list.** `CommandPolicy` is applied only to the dialogs `GuideGate` answers
+  (grok, agy, OpenCode). No claude or codex command passes through it: their own `auto` classifier and
+  reviewer are the rails there, workers included. The deny list is deliberately small, and `eval`,
+  `$(…)`, backticks and variable indirection are not analysed for it; the approval side no longer
+  depends on that, since it approves no command at all. Plan 6 grows it.
+
+- **The phone is not told about a brief card.** The card is the Mac's own, so a paired phone gets neither a
+  banner nor the card, and shows the tab's agent status (usually working) while the Mac shows it waiting.
+  Someone away from the Mac finds out when they come back. It needs a wire event for the card, as
+  `planGateChanged` is for a plan, and an answer the phone may give: confirming has to mean the person read
+  the exact text, so the card's rules (`BriefConfirmCard`) go with it.
+- **Claude without auto mode is not noticed.** Claude may report that auto mode is unavailable for a plan or a
+  model and fall back to ordinary permission dialogs. `GuideGate` leaves those to the person, so a guided tab
+  that should never ask then asks about every command, and nothing says why. Plan 3's doctor should check it:
+  start claude as a guided tab does, read the permission mode it reports, and say which plan or model has it.
+- **A new product still needs the menu for every agent but claude.** `flightdeck move` takes claude
+  conversations only and `flightdeck new` only an open project, so in those tabs `guide-start` makes the
+  folder and names File > Add Project…, which opens a claude tab there. A verb that opens a folder as a project
+  (`flightdeck new <path>`) would do it for all of them, and for a second product too. A home folder that is
+  guided by its own project setting, under a Mac that is not, moves a conversation into a folder that is not
+  guided.
+
+**Not proven**
+
+- **The move out of the home folder was not driven with a real claude.** `guide-start` runs `flightdeck move self`
+  and ends its turn on its next question; the move and the new tab's variables are tested, the model following
+  those steps is not.
+- **Nothing was driven against a live agent's dialog.** The gate's answers were tested on fixtures, on
+  grok's scripted records (`Fixtures/Grok/tool-calls.captured.jsonl`) and on OpenCode 1.18.34's binary;
+  agy's keys that no capture shows are from its binary. If a real call carries another key, that
+  dialog goes to the person, which is the safe direction but looks like the gate stopped working.
+- **agy has never run a turn under guided mode.** Google refuses this Mac's account (details below), so
+  its hooks, its `SessionStart` on a resumed session and its dialogs are unproven. agy's `ask_question`
+  and `ask_permission` are left to the person, because no capture shows those dialogs and an allow
+  would choose the first row, so an agy question dialog is not redirected; its turn endings are. agy
+  also reports no interrupt, so an Esc after a finished-looking reply with no tool row after it can
+  still be gated.
+- **How codex and grok record a blocked stop.** `GuideGate` leaves a person-only step alone when the transcript
+  shows that the agent's own hook already sent it back. Claude's record is from real transcripts; codex's is
+  from its 0.177.4 binary, and grok's is inferred from its record of a refused tool and of hooks that ran. If
+  either differs, the person sees that step stated twice, as before. Check both in the next full-tier
+  `hookprobe.py` run.
+- **codex, through a model:** whether its own shell tool sees the variables that `thread/shellCommand`
+  did, whether its reviewer approves what a guided project needs, whether a `--remote` TUI keeps
+  `auto_review`, and whether it obeys a guide skill's "stop unless guided" step. Not tried with a real
+  model. claude's probe was run with a scripted endpoint in its own screen, not with a real model.
+
+**Limits worth knowing**
+
+- **Threads begun inside a codex or OpenCode TUI get nothing.** `/new` there makes a thread or session
+  that Flight Deck did not create, and only the app's own creation path sends the orientation, the
+  variables and, for codex, the hooks. The same goes for a thread that already existed when its project
+  became guided (the normal orientation has that rule too), and for a codex tab moved into a guided
+  project, which gets its skills only at the next create, restore or account move.
+- **`FD_GUIDED=0` does not reach every ordinary codex thread.** An account that holds the guide skills
+  sends it to the threads Flight Deck starts or resumes (ARCHITECTURE.md). A thread the codex TUI starts
+  itself does not get it, nor does one already loaded when the account's first guided tab installs the
+  skills, nor one with a turn in flight during a restore, until Flight Deck next loads it. On a daemon that
+  a guided tab's shell started, a guide skill could act in such a thread. Read from the code, not tried.
+  An `include_only` in the user's codex config that leaves out `FD_GUIDED` should drop it too (not probed).
+  A home that does not answer in 2 seconds counts as holding no skills for that tab; the next tab asks again.
+- **An `opencode serve` on Flight Deck's recorded port would be joined.** The password is in an OpenCode tab's
+  shell, so a person who started one there by hand, after Flight Deck's own server had died, would hand its
+  environment to every session. Not guarded against.
+- **codex's variables can be dropped by the user's own config.** A `shell_environment_policy.include_only`
+  that does not list the `FD_GUIDE*` variables and `FLIGHTDECK_GUIDE_BIN` removes them on the shared daemon, and `guide-start` then stops at its first step. An approval, sandbox or
+  reviewer set only in the user's `config.toml` is overridden in a guided project. A thread already
+  loaded in the daemon keeps the config it was loaded with, so its hooks arrive at its next load.
+- **A running tab follows the switch halfway.** Switched on, it is guided only from its next shell start.
+  Switched off, its gates and skills stand down at once, but it keeps its `auto` permission mode, its guide
+  pack and the orientation it has already read until it is reopened. On a reattach the shim directory follows
+  the current setting, so a shell that started guided loses its bare `fd-guide`; its hooks keep
+  `FLIGHTDECK_GUIDE_BIN`. A tab moved to another project keeps reading the marker, and the folder, of the
+  project it was launched in.
+- **A codex thread in a subfolder of its project has no native gate.** Its hook command may not name the
+  project (codex trusts one command for all), so the hook looks only in the thread's own folder. Flight
+  Deck's gate still covers it. The off marker is looked up the same way, and for a git worktree also under
+  the checkout it was made from, so a worktree that is guided by its own setting loses its native gate when
+  that checkout is switched off.
+- **The first guided tab's small seams.** Its folder is called "First product" for good: nothing renames a project's folder once the product has a name.
+  A shell still running its startup files when the question is answered counts as in use, and the person
+  gets two tabs. Answering in a build started with `-FlightDeckStateDir` changes the real setting: that
+  argument moves the sessions, not the preferences (`-FlightDeckPreferencesSuite` moves those).
+- **The first run has not been seen with a real model.** 2026-12-15: the UI-test Mac's claude was signed out and its
+  API key refused, so `test-ui-guided-live.sh` went through only with its scripted model. Auto mode, how long a real
+  turn takes, and whether a model keeps to the skill are unseen. Sign claude in there, then run it once.
+- **A guided terminal still shows some machinery.** Three lines a turn while the plan is made. While claude builds it
+  shows each file it writes and each command, as in any tab.
+- **Claude's own prompt goes on saying "New project"** once the tab has the plan's name (`planIsNamed`). Telling claude
+  means typing `/rename` into its terminal, over what the person is writing.
+- **The UI-test Mac's throttle is taken for a busy lock.** `acquire_lock` counts a refusal for the 120 s cap as a
+  minute's wait, so a run started a little early gives up after 20 tries in a few seconds with "still busy after 20 min".
+- **One reload after the first update that has it.** The guide pack's fingerprint is first recorded by the
+  release that brings `refreshAtStartup`, so guided claude tabs adopted by it may reload once for nothing.
+- **A guided project below the top of its repository commits nothing.** `guide-start` commits `.guide/` only
+  when the project's folder itself holds `.git`. Running `git` elsewhere opens the install dialog on a Mac
+  without the developer tools.
+- **agy's plugin names the app bundle's pack until a guided tab has made the owned copy.** A path inside the
+  bundle does not survive the app being moved.
+- **A restored grok or agy tab races the copy.** A restore launches at once, while the skills (and
+  grok's hook file) are still being written, so the first restore after a project becomes guided can
+  miss them until the next start. grok's `hooks/flightdeck-guide.json` also shows in `/hooks` in every
+  grok on the account once a guided tab has run there; `fd-guide-hook` does nothing outside a guided tab.
+- **A worker stays a worker.** The mark is set at birth, so a worker a person takes over is never gated,
+  and a worker's conversation resumed from search opens as a person's tab and is.
+- **The phone's "needs you" banner can show for a dialog the gate answers.** It is worked out on the
+  phone from the fleet's `waiting` state, not from the notification the Mac holds back for 1.5 to 7.5
+  seconds, so the gate cannot hold it. The Mac's own notification is held, and posted if the dialog is
+  still there.
+- **A queued redirect that expires is not replaced.** If a follow-up waits out its 15 minutes in the
+  queue (behind a draft, say), the next turn is let off once. A worktree outside the project whose
+  checkout has no `.guide/` uses the project's brief. A claude wake that carries no origin mark counts
+  as the person's message.
+- **The brief card's loose ends.** An older `flightdeck` found through `FLIGHTDECK_CLI` or `PATH` exits 2, which
+  reads as a refused project. A key typed at the terminal while the card is up is lost, and macOS may beep. An
+  emoji joined from several shows its parts with `‹U+200D›` between them. Not seen in the running app: the
+  sheet, Cmd-Q under it, VoiceOver itself (the tests call the actions it uses) and the Full Keyboard Access
+  feature. `BriefConfirmCardLiveTests` needs a window, so it runs on the UI-test Mac only.
+- **A tool that gains a key goes to the person.** An agent update that adds a key to a tool the gate
+  approves sends that tool's dialogs to the person until its `KnownTool` row is updated.
+- **OpenCode stalls, unexplained.** A private `opencode` 1.18.34 server stopped answering for 30 to 83
+  seconds in some probe runs, with and without the guide command. The cause is not known.
+- **`full` probe baseline.** `scripts/adapterprobe/baseline.json` has no cells for the two new hook rows,
+  so a full-tier run reports them as new until the next reviewed `--update-baseline`.
+
+**Small things the reviews deferred**
+
+- `fd-guide --project` is parsed and ignored for `hook`.
+- Neither guided picker has been looked at on screen. A user whose `sessions.json` is empty or corrupt sees
+  the first-run sheet once. `FirstRun.suppressedUnderTest` is an XCTest check in production code.
+- `SessionStore.options(for:project:)` materializes the guide pack on every call of a guided tab.
+
+### Guide hooks that could not be installed in the agent (2026-12-15)
+
+Flight Deck's own gate (`GuideGate`) covers these tabs, with the limits above. Re-check with `python3 scripts/adapterprobe/hookprobe.py <agent>`,
+which spends one model turn.
+
+- **agy: neither the before-tool nor the end-of-turn hook is proven.** On 1.5.31 Google refuses this Mac's
+  account ("not eligible", "Verify your account to continue"), in agy's own logs since 2026-12-09, so no
+  turn could run. Its built-in documentation describes both events in a format of its own:
+  `toolCall.name` and `{"decision":"deny"}` before a tool, `continuationActive` and
+  `{"decision":"continue"}` at a stop. The documented stop payload has no final message, only
+  `transcriptPath`, so a stop hook there would also have to read the transcript.
+- **OpenCode: no before-tool or end-of-turn command hook.** On 1.18.34 its hooks are functions in a
+  JavaScript plugin. `tool.execute.before` is one, and nothing there can hold a turn open: the end of a
+  turn is only the `session.idle` event.
+- **grok 1.0.106: the same format, but hooks wait for folder trust. Not probed.** `~/.grok/bin/grok` is
+  1.0.106, while `grok` on `PATH`, which a tab runs, is the probed 1.0.30. Read from the hooks guide inside
+  the 1.0.106 binary (`~/.grok/docs` is rewritten by whichever version ran last, and held 1.0.30's). The
+  events, the camelCase fields, the two answers, a plain name as matcher and `timeout` are all as installed.
+  What changed is that an interactive session no longer runs `$GROK_HOME/hooks/*.json` until its folder is
+  trusted, and grok asks about trust in every folder while such a file exists. So there a guided tab has no
+  gates, and no sign of it, until someone answers that question. `/switch-account`'s `flightdeck.json` is
+  held back the same way and already causes the question, in guided and other tabs alike. A candidate:
+  `--trust` on a guided tab's launch. Probe 1.0.106 before relying on either.
+- **A second permission card of a parallel grok or agy batch may be left to the person.** Flight Deck's
+  gate answers one dialog per call id, and neither agent's files say whose card is on screen, only which
+  calls are open. After the first answer the newest open call can keep the same id while the next card is
+  up, and answering that id again could approve a card nobody judged. The person is notified instead.
+- **No shell command is ever approved in a guided grok, agy or OpenCode tab.** The person answers each one,
+  `fd-guide` commands included, apart from those a `CommandPolicy` rule refuses. So claude or codex is the
+  agent to recommend to someone who is not an engineer. Four designs approved some, and a review broke each: deny
+  rules alone, a list of known tools, a shell parser with a table of every program's options, and last 26 exact
+  lines matched word for word. Judging text fails because the program decides what its words mean
+  (`uv run <url>`, `pytest --cov-report=xml:<path>`). Matching whole lines fails too, because the agent can edit
+  the project those lines run in: files named `HEAD`, `config` and `objects` make a repository whose settings
+  run code at `git status`, `npm install` runs a manifest it has just written, and a push goes where the
+  configuration says. That also broke the gate's own git check, so the gate starts no program (a test holds it
+  to that). The only ways to widen this are **containment**, the agent inside a sandbox the operating system
+  enforces (`AgentSandbox` does it for headless planning turns), or **a model as reviewer**, as claude and codex
+  have. Each needs its own plan. Do not add a list of commands.
+- **A public web address may lead to a private one.** `webfetch` is approved for `https` and a public host
+  name. A name whose DNS points at this Mac or the router passes, as does a redirect there.
+- **Some of the agents' own tools are still asked about.** A known tool is one in `KnownTool`,
+  and a tool goes there once its input has been seen. Missing: agy's `replace_file_content` and
+  `multi_replace_file_content` (its 1.5.31 binary has several variants of their keys), and grok's web
+  tools, which it does not offer a custom model. To add grok's, run `grok -p` against a scripted
+  OpenAI-compatible server, as `Fixtures/Grok/tool-calls.captured.provenance.json` describes. agy's need
+  an account that Google accepts.
+- **codex below 0.163.0 gets no guide hooks.** They go on the shared daemon's threads, like the
+  `/switch-account` hook, and an older codex has no shared daemon.
+
+### Guided OpenCode tabs: what is left (2026-12-15)
+
+- **A server that is already running never gets the guide skills.** They are put in `skills.paths` only
+  when the server is spawned with a guided tab on the account. If the first guided project comes later,
+  or the server was adopted from before, OpenCode does not list them, so the session's orientation names
+  each skill's file to read instead. The files are outside the project, so OpenCode asks for
+  `external_directory` permission at the first read (probed on 1.18.34, default permissions), and
+  `GuideGate` answers it once the brief is confirmed. Before that the person does. Closing
+  the account's last OpenCode tab stops the server, and the next one lists the skills. Also probed on
+  1.18.34: no request adds a skills path to a running server. `PATCH /config` answers 200, writes a
+  `config.json` into the project folder and changes no skill list.
+  `POST /instance/dispose` re-reads the listed folders, not the list. Flight Deck does not restart the
+  server, because that ends the turns of every other tab on it. A candidate for the dialog: create a
+  guided session with a permission rule that allows reading the guide pack's folder. Not probed.
+- **Compaction can summarise the orientation away.** It is an ordinary message in the session's history,
+  sent once. When OpenCode compacts a long session, the rules and the full command survive only as far
+  as the summary keeps them, and nothing sends them again.
+- **OpenCode is never told the answer to a brief card it stopped waiting for.** Its shared server's commands do
+  not say which tab they are for, so Flight Deck has no tab to tell. After a time limit the agent has to run
+  `fd-guide brief request-confirm` again, which waits for the same card; the CLI and `guide-start` both say so.
+  Closing this needs OpenCode's session id in the command's environment.
+- **Not tried with a real model:** whether OpenCode writes the full command when a skill says `fd-guide`.
+  Threads begun in the OpenCode TUI are in the list above.
+
+## UI tests that fail on the UI-test Mac for reasons of their own (2026-12-15)
+
+Not caused by guided mode or bug reports.
+
+- **Three `NotesToolbarUITests` have a stale query.** `testCommentAfterSwitchingTabsAndBack`,
+  `testCommentOnTheLatestVersion` and `testCommentRightAfterTheRestore` fail on master `9ae3851e0` too,
+  with the messages they had on November 3. The project header is in the sidebar now, and the tests look
+  for it where it was.
+- **The codex reattach UI tests need codex on the UI-test Mac**, which does not have it.
+
+## Voice fixes before the tower (2026-12-16)
+
+On `fix/voice-before-tower`: a spoken prompt is typed into a busy agent at once, voice says when a
+spoken prompt was never delivered, and "read it" reads the open plan, else an open question or
+permission request, else the last reply. Left:
+
+- **A reply to a mid-turn prompt is not conditioned, and may be read at the wrong moment.** claude
+  often attaches a prompt typed mid-turn to the running turn with no `UserPromptSubmit`, so the Mac
+  writes no voice marker for one. The control tower
+  (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md) is the fix; until then this
+  stays.
+- **A drop is missed if the phone was away long enough to need a full resync.** The phone learns of
+  `promptExpired` from the event feed; after a resync that missed it, "never got your message" is
+  not said.
+- **A prompt typed, put back by a restart, and then expired is lost silently.** The phone drops its
+  record at the first `promptTyped`. A claude restart can put the prompt back in the Mac's queue
+  (`requeuePromptsLostInRestart`), and if it expires there the phone no longer knows its words.
+- **Records of spoken prompts are in memory only.** Killing the phone app loses them, and the
+  "never got your message" lines not yet said, so a later expiry is silent.
+- **A "never got your message" line cut before it started waits for the next turn on.** It is not
+  said again in the same voice session. One cut part-way counts as heard.
+- **A "never got your message" line can be lost when the mic is open.** Releasing the queue's hold
+  starts the next line, which marks it heard, and then `turnOff` or a spoken "stop" or "voice off"
+  cuts it before any sound. Fix: in `VoiceSession.turnOff` cut the queue before `stopListening()`, and
+  in `finishListening` deliver the utterance before releasing the hold. Test both with a prompt that
+  expires while the mic is open. Do it with the tower's phone work.
+- **An idle agent that claude reports as waiting gets no voice marker.** While background subagents
+  run, claude can report `waiting` with nothing to answer (`SessionStatus.answerless`).
+  `flushPromptQueue` accepts only `.idle`; `agentSettled` already accepts both. The reply is then not
+  shaped for the ear.
+- **"Read it" follows the target, not the session it was asked about.** `VoiceCommander.reread` reads
+  `session.target` again, so opening another session during a fetch reads that one.
+- **A long plan is read about 40 words at a time with "read more"** until the tower's summaries
+  ship. "Read more" stops being offered once the plan is answered or replaced.
+- **A send that timed out or lost its link keeps its record for 30 minutes.** If the Mac never
+  reports on it, nothing is said; the record is then dropped.
+- **Nothing has been tried on a real phone.** Docs/MOBILE.md item 107 lists what to try, and the
+  Mac and the phone both need the new build first.
+
 ## Phone scrolling: history paging and plans (2026-12-15)
 
 - **Installed on Mobile3 on 2026-12-16 but not tried there yet:** docs/MOBILE.md item 18, and scrolling a plan that takes comments. Both were
@@ -311,7 +681,8 @@ phone wire, wave re-estimates). Left:
   and the phone should take the coordinator's live read while it has one.
 - **The swarm wire's ETA fields are unused on the phone.** `WireSwarm` carries `etaMinutes`,
   `etaAt`, `currentWave`, `waveCount`, `reestimatedAfterWave` and `reestimating`, but the phone's
-  swarm card does not show them yet (the released review's card does). Show them on the swarm card.
+  swarm card does not show them (the released review's card and the intake's row do). The card is now
+  only for a swarm with no intake row.
 - **The launch sheet has no ETA after a relaunch.** With no swarm running there is no coordinator
   snapshot, and `phoneLastLive` is empty after a relaunch, so `launchETA` knows no live set for an
   intake a swarm already ran and shows none. The sheet should read the live graph once itself.
@@ -844,7 +1215,12 @@ Known limits, not fixed here:
 - **No removal.** Nothing deletes `$GROK_HOME/hooks/flightdeck.json`, `commands/switch-account.md` or
   the codex trust entry when the app is uninstalled. The hook script ignores a prompt outside a
   Flight Deck tab, so a leftover is inert; a user who wants it gone deletes the two grok files and
-  the `hooks.state` table.
+  the `hooks.state` table. Guided mode leaves more, on each account that has run a guided tab: the skill
+  folders `flightdeck-new-project`, `flightdeck-guide-start` and `flightdeck-guide-explain` with their digest sidecars (in the codex and
+  grok homes' `skills/` and in `~/.gemini/config/skills/`), grok's `hooks/flightdeck-guide.json` with its digest
+  `hooks/.flightdeck-guide.managed`, and codex's two trust entries for `ask-gate` and `stop-gate`. Those hooks
+  do nothing without `FD_GUIDED=1`, or once the app is gone, but the skills stay listed in every project on
+  the account.
 - **A codex without the shared daemon** (older than 0.163.0) gets no hook, only the skill: its TUI
   runs its own app-server, where the hook would need a `-c` flag and a trust of its own.
 - **A CLI too old for the verb** exits 2 on the usage error, which both agents read as a block. The
@@ -4863,6 +5239,29 @@ What remains:
   reads Ghostty's viewport. If Ghostty joins a soft-wrapped URL into one line the rejoin is a no-op,
   and if it pads or indents differently `ChoiceDialog.menu` fails to no card, not a wrong press.
 
+## Claude's "This session belongs to another account" dialog (2026-12-16)
+
+Fixed by `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` for moved tabs (ARCHITECTURE.md). Probed on claude
+2.1.349 with a synthetic transcript: the dialog appears, `--fork-session` does not skip it, and the
+switch does, keeping the conversation id, through a real turn. Open:
+
+- **The switch is in claude's changelog (2.1.339) but not its env-vars page.** If claude drops it,
+  the dialog returns and `testAMovedConversationResumesWithClaudesAccountDialogOff` still passes.
+- **A tab whose shell is already running keeps the environment it was launched with.** It gets the
+  switch at its next launch.
+- **Not tried in the real app:** run `/switch-account` on a live tab and check that it comes back with
+  no dialog, under the same name.
+- **A tab renamed "(Branch)" by an earlier move keeps that name** until it is renamed by hand.
+- **hostd is rebuilt for both architectures (2026-12-16, `INSTALL PASS`) but not published.** It picks
+  up the lock wire in FleetKit. The build still names `hostd-v0.3.4`, published 2026-11-10, so the
+  app's installer digest does not match that release. Bump the version or replace the assets by hand
+  (docs/HANDOFF.md, "Releasing the Linux host").
+- **A conversation some organizations pin ("Claude Code resumes the conversation only under that
+  organization") is a separate refusal** that the switch is not expected to lift. Not probed.
+- **A fresh worktree cannot build without the main checkout's `Package.resolved`.** It lives in the
+  git-ignored `.xcodeproj`, so a new checkout resolves swift-asn1 1.8.0, which fails with
+  "Conflicting options '-Werror' and '-suppress-warnings'"; 1.7.4 builds.
+
 ## `/switch-account`: move a live conversation to another account (2026-10-12)
 
 `flightdeck account list|switch`, the `account.list`/`account.switch` control requests, the live
@@ -5549,3 +5948,35 @@ A to E are the five projects that had Flight Control on. Left:
   `Packages/FlightIndex/src/guard.rs` in the checkout.
 - **Full gate on the UI-test Mac:** 3031 logic tests passed; of 9846 app tests, only the two
   `IntakeThreadServiceTests` recorded above on master failed (the runner is started twice). They are still open.
+
+## A closed project is one line: what is left (2026-12-16)
+- **Not yet seen on a real phone or in the installed app.** Both were installed at 18:31. The evidence is the simulator
+  (`IntakeGroupsUITests.testAClosedProjectIsOneLine`, iOS 26.5) and offscreen renders of the Mac's header. Look at a
+  tap that opens a project on the phone: its header is now a `Menu` with a primary action, and the harness has no Mac
+  to answer the toggle.
+- **An archived intake's finished agents can count as unread on the phone.** The wire stamps tabs only for listed
+  intakes (`WireIntakeSummary.sessions`); the Mac reads the tab's own stamp.
+- **`AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` crashed the logic lane once**, with this
+  Mac's load average near 95. The class passed alone straight after.
+- **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation` is worse on master**: 20
+  re-diffs for 20 updates, where the note above says 2.
+- **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
+
+## Bookmarks: what is left (2026-12-16)
+- **The first scan reads two weeks of transcripts**: 13 s in a Debug build on 13,079 replies, at utility priority, once.
+  Settings → Tools takes the same scan when its Bookmarks section is scrolled to. In the installed Release the list was complete
+  within 28 s of launch.
+- **A tab another agent drives with `flightdeck send` looks like the person's**: the text is typed as theirs, so its
+  documents are bookmarked.
+- **Mermaid fences show as code** in the Mac's bookmark reader; the phone and the plan editor draw them.
+- **A page's `../` assets are not in its saved copy**, only files beside or below it.
+- **The screens are not yet used by hand.** The evidence for the list, the Margins control, the Bookmarks section of
+  Settings → Tools and the phone is offscreen and simulator renders; swipes and Quick Look are unseen. `flightdeck bookmark`
+  was run against the installed app on 2026-12-17. The phone was locked at each install, so it has not been relaunched.
+- **`flightdeck bookmark add` on a listed file ignores `--title` and `--keep`**, and no verb renames or keeps one.
+- **`flightdeck bookmark remove` needs full control scope** where `add` needs only the tab's own.
+- **The logic lane fails under load** (2026-12-17, load average near 200): `HookStateTests` (git's 2 s limit),
+  `AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` and
+  `ThreadRunnerTests.testRunnerSurvivesAppAndResumesCursor` failed once and passed on a rerun. The two
+  `IntakeThreadServiceTests` recorded above still fail on master.
+- **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.

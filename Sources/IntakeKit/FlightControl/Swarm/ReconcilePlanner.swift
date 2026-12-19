@@ -39,6 +39,8 @@ public enum ReconcileAction: Equatable, Sendable {
 /// Why a task is not (yet) being worked on, or what is working on it.
 public enum TaskWhy: Equatable, Sendable {
     case running(agent: String)
+    /// Its agent holds it and stopped. Only `SwarmReconciler.why` says so: to a plan it is running.
+    case stopped(agent: String, isForWork: Bool, said: String)
     case starting
     case closed
     case waitingOnGate(id: String, title: String)
@@ -55,6 +57,8 @@ public enum TaskWhy: Equatable, Sendable {
     public var line: String {
         switch self {
         case .running(let agent): return "running: \(agent) is on it"
+        case .stopped(let agent, let isForWork, let said):
+            return (isForWork ? "waiting for other work: " : "waiting on you: ") + "\(agent) says \(said)"
         case .starting: return "starting: an agent is being started for it"
         case .closed: return "closed"
         case .waitingOnGate(let id, let title): return "waiting on gate \(id) (\(title))"

@@ -48,7 +48,7 @@ public struct FlightdeckCanvasCLI: CanvasCLI {
 public struct CanvasCompMaker: CanvasCompMaking {
     /// What the visual job shows when the app is closed (spec §8): it fails at once and never waits.
     public static let appAbsent = "open Flight Deck to make comps"
-    public static let disabled = "turn Canvas on in Settings → Devices to make comps"
+    public static let disabled = "Canvas is off in this run, so comps cannot be made"
     let cli: any CanvasCLI
     /// A canvas made a moment ago boots offscreen; it is asked again this often, this many times, before the job fails.
     let readyAttempts: Int

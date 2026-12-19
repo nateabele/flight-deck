@@ -579,7 +579,8 @@ shim directory ended 40th of 43 entries, under zsh 18th), so the shell re-prepen
 `$FLIGHTDECK_SHIM_DIR` after they ran, from snippets in `Resources/RouteShim/`: fish through a
 `vendor_conf.d` file reached by `XDG_DATA_DIRS`, zsh through a `ZDOTDIR` wrapper that sources the
 user's own files first, bash through `PROMPT_COMMAND`, each also on every prompt. Tested with real
-login shells; **unverified live** in a real tab.
+login shells; **unverified live** in a real tab. A guided tab's directory also holds an `fd-guide` link,
+which `DelegationBootstrap` keeps across rebuilds (see "Guided mode").
 
 **Agents learn it from a skill** (spec §9). Claude gets `Resources/ClaudePlugin/skills/delegate/`
 through the plugin it is already launched with (`/flight-deck:delegate`); codex gets the same file
@@ -621,8 +622,9 @@ orientation. Both texts live once, in the Claude plugin folder:
 
 - `Resources/ClaudePlugin/skills/<name>/SKILL.md`: `delegate`, `peer-messaging`, `visual-provider`,
   `orchestrate` (open, drive, unblock and close other tabs), `session-history` (search past and
-  parallel sessions) and `code-index` (the machine-wide index through `flightdeck index`).
-- `Resources/ClaudePlugin/context/session-start.md`: five lines saying the tab is Flight Deck's,
+  parallel sessions), `code-index` (the machine-wide index through `flightdeck index`) and
+  `bug-report` (draft a report about Flight Deck itself; see "Bug reports").
+- `Resources/ClaudePlugin/context/session-start.md`: a few lines saying the tab is Flight Deck's,
   which skills exist, and to wait with `flightdeck wait`.
 
 `CodexBundledSkillTests` fails when a skill folder is added and not given to the other agents.
@@ -660,6 +662,393 @@ in-app smoke test found both homes empty while the install lived in `prepare`.
 Files written into an agent's home follow the managed-folder contract of `CodexBundledSkill`: a
 `flightdeck-` prefix, a digest sidecar, a folder the user edited or deleted left alone, and nothing
 written by a Debug build.
+
+The guide pack (`Resources/GuidePlugin/`) is not one of these skills. It is a second pack, kept out of
+`ClaudePlugin/skills/` so a developer's tab never loads it and `CodexBundledSkillTests`' launch set stays
+what it was, and every piece of it is gated on `FD_GUIDED`. See "Guided mode" below.
+
+## Guided mode (`Packages/GuideKit/`, `Sources/FDGuide/`, `Resources/GuidePlugin/`, `Sources/FlightDeck/Guide/`)
+
+Guided mode is for a person who is not an engineer. In a guided project every agent, whichever one runs
+in the tab, gets a pack of skills and an orientation, runs without permission dialogs where it can, and
+once the project's direction brief is confirmed cannot end a turn on a question, an offer or a step
+handed back. Design: [the spec](superpowers/specs/2026-12-14-guided-builders-design.md); what is built is
+Plan 1, [the plan](superpowers/plans/2026-12-14-guided-mode-foundation.md). The vault, Needs, the stacks and
+the rails come in later plans, so nothing here raises a Need yet.
+
+**The switch.** `GuideMode` (`developer`, `guided`, `guidedExplain`) is `Preferences.guide`, answered by
+the first-run sheet ("Do you write code?": Yes, A little, No) and changed in Settings → Agents.
+`ProjectSettings.guided` overrides it per project (Settings → Projects), where an explicit Off keeps the
+record. `PreferencesStore.isGuided(project:)` and `explainsMore(project:)` are the only readers.
+
+*The welcome screen.* `FirstRunSheet` draws the question over `WelcomeScene`, an airfield drawn in one
+`Canvas`: the sky follows the answer pointed at, and the plane takes off before the sheet reports the
+answer (about a second; at once under Reduce Motion). The picture is hidden from VoiceOver, and each
+key carries its meaning in words. No answer is preselected, so Return does nothing until an arrow key
+has picked one.
+
+*The stage.* Beside the terminal of a guided tab, for a person who does not write code: the plan as the
+conversation writes it, keys with the next things to say, and later the product, running. Contract:
+[the spec](superpowers/specs/2026-12-15-new-project-stage.md). `GuideStage` is the model, one for each such
+tab, in `SessionStore.guideStages`. What is drawn:
+
+| File | What |
+|---|---|
+| `StageFace` | every decision with no view in it: what the stage says and offers for a state (`StageFace`), plan or product (`StageSurface`), beside or folded (`StageArrangement`), how the keys stand (`StageKeyGrid`), where the keyboard goes (`StageCursor`) |
+| `StageHost` | the place in `RootView`. `StageSplit`, a `Layout`, gives the terminal its 80 columns and folds the stage into a strip under it where the panel would not fit; `StageMenuController` is View > Hide Plan and Use Plan with Keyboard (⌥⌘Return), in the menu only while some tab has a stage |
+| `StagePanel`, `StageConsole`, `StageRoute`, `StageScene` | the panel, its keys, the plan drawn as a flight route (a stop per part; nothing in it can be clicked or looks blank), the airfield (`Airfield`, shared with the welcome screen, as `ConsoleKeyCap` is) |
+| `StageBelt`, `StageCargo` | the baggage belt above the keys, and what is on it. Files dropped anywhere on the panel are copied into the product's `your-files` folder (500 MB each, never over one that is there), which is also the list of what the belt shows. Once it is the person's turn and the prompt is empty, the agent is told their names in a typed sentence |
+| `StageProduct` | a `WKWebView` with a data store that keeps nothing and no script bridge. `StageWebRules` lets its pages load `http` on this Mac and nothing else; another site opens in the browser after a click, or after the person says so when a script tried |
+
+The terminal's size follows the window and whether there is a stage, never what the stage shows: the folded
+strip has one height and an opened plan lies over the terminal. Each size the terminal is given reflows its
+grid. The panel never takes the keyboard by itself, and gives it back after a key is pressed. Its words
+follow the terminal's text size (View > Bigger), because macOS tells an app no text size of its own.
+
+*The renderer.* In every claude tab of a person who answered No or A little, `GuideLaunch.claudeRenderer`
+sets `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`: claude's classic renderer, and no startup question about the
+fullscreen one. It follows the person's answer (`guideMode`), not the project, so a coder with one guided
+project keeps claude's own choice. It also means `/tui fullscreen` has no effect for that person.
+
+*The first run.* The sheet is offered when the app starts with no `sessions.json` and nothing answered
+(`FirstRun.shouldPresent`), so an upgrading user is never asked. A mode chosen in Settings is an answer.
+Once on screen the question is noted as pending, and a launch after a crash asks it again, since by then
+the first tab is in `sessions.json`. It is never offered under XCTest or with `-FlightDeckStateDir`, where a
+modal sheet would cover the terminal a test drives; `-FlightDeckOfferFirstRun YES` asks it there all the
+same, whatever was answered. The answer is then saved in the preferences every build on the Mac shares,
+unless `-FlightDeckPreferencesSuite` names others.
+The first tab is already open behind the sheet, in the home folder and launched as a developer's. "No" and
+"A little" make `~/Products/First product` (or `First product 2`, the next free name; a plain folder, no
+git), open a guided tab there as its own project and select it. The first tab, and the home folder's row with
+it, goes without a trace in Recently Closed if nothing was done in it, and stays if something was
+(`SessionStore.guideFirstTab`). When the folder cannot be made, the guided tab opens in the home folder.
+The window then grows until the plan fits beside the terminal, as far as the screen allows
+(`StageArrangement.roomy`): at its first size, 1000 by 700, the stage would only ever be seen folded.
+
+*The whole of it, live.* `scripts/test-ui-guided-live.sh` takes the first run from "No" to a product in the real
+app with the real claude, on the UI-test Mac (`GuidedLiveUITests`). With `FD_GUIDED_LIVE_SCRIPTED=1` a local
+server answers for the model (`scripts/guidedprobe/scripted_model.py`): no cost, no sign-in, and no word on how a
+model follows the skill. Without it, it spends real turns and needs that Mac's claude to be signed in.
+
+*One folder, one product.* The home folder is never a project (`GuideProject.locate`): a brief there would
+govern, and be overwritten by, every product. `fd-guide brief status` answers `"project": null` in a tab
+there, both gates stay open, and `guide-start` asks what the product is called, makes `~/Products/<name>`
+and moves the conversation into it with `flightdeck move self`, which opens the folder as a project and
+restarts claude with that project's variables. `move` takes claude conversations only, and `flightdeck new`
+only a project that is already open, so for another agent, and for a second product asked for in the first
+one's project, the skill names File > Add Project… instead.
+
+*Switching later.* A tab's environment is fixed when its shell starts, so a project switched on reaches a
+running tab only when its shell starts again. Switched off, it reaches the tab's hooks at once: the app
+writes a marker file for the project in `<state directory>/guide-off/` (`GuideOffMarker`, named by a digest
+of the path), every guided tab was told where its own would be (`FD_GUIDE_OFF`), and `fd-guide` and the
+orientation hooks take a marker for "not guided". Switching on removes it. No marker means "as launched".
+`GuideGate` reads the current preference, so it follows the switch both ways.
+
+**GuideKit** is the rules, in a Swift 6 package of Foundation and CryptoKit only, so a hook starts fast
+and the package tests without the app (`scripts/test-guidekit.sh`, run first by `test-logic.sh`):
+
+| Type | What it decides |
+|---|---|
+| `GuideProject`, `GuideContext` | the nearest `.guide/` from a folder up to the tab's project and no higher; whether a tab is guided, explains more, or is a worker, from its environment (only the exact values count) |
+| `GuideOffMarker` | whether guided mode was switched off since the tab was launched |
+| `Brief` | the brief's state from two files, below |
+| `Plan` | the brief read for the stage: its name, the five sections, and whatever else it holds. It loses no line, since the person approves the file |
+| `StageRules` | what an agent may put on the stage, refused with one sentence; the standard keys |
+| `VisibleText` | which characters draw nothing, spelled out on the card and the stage and refused in a key |
+| `DecisionLog` | the append-only log; an append locks the `.guide/` folder, so two tabs at once lose no entry |
+| `TurnJudge` | whether a final message ends on a click instruction, a hand-back, an offer or a question, in that order, with the reason to give the agent. A click instruction is a sentence that starts with it, outside code and quotes; it and an offer count only in the last 400 characters or so. What it says of a bug report that waits in Flight Deck is left out of the first three ("Bug reports"): sending one is the person's alone, and a redirect would tell the agent to do it |
+| `ShellWords`, `CommandPolicy` | the deny rules: a command split into simple commands and judged by each one's own words |
+| `AutoApproval`, `ProjectBounds` | what may be approved with nobody asked: files inside the project and public pages, never a command; see "The approval policy" |
+| `HookCodecs`, `AskGate`, `StopGate`, `HookRunner` | a hook's payload in, the agent's own answer format out. It checks the environment first (a developer's tab costs no disk read), then the off marker, then the brief |
+| `HooksManifest` | the agent-neutral hook list (`hooks.manifest.json`) rendered as claude's `hooks.json`; a test pins the two together |
+| `FDGuideArguments` | the `fd-guide` command line |
+
+**`fd-guide`** (`Sources/FDGuide/main.swift`, embedded at `Contents/MacOS/fd-guide`) is a thin shell over
+GuideKit. Each command prints one JSON object, with five exceptions: `plan` and the stage's three print nothing but a refusal, `brief show` prints the file, `brief
+request-confirm` prints the sentence `flightdeck guide confirm-brief` answers with, and a hook prints its
+decision in the agent's own format, or nothing. Exit codes: 2 usage, 3 no project or no brief, 1 anything else; `request-confirm` has its own, below. A hook never fails closed on its own error, so a malformed
+`hook …` line exits 0 and silent (exit 2 blocks in claude); the gate in Flight Deck still covers it.
+
+| Command | For |
+|---|---|
+| `brief status` | `{guided, role, explain, brief: absent\|draft\|confirmed\|stale, project}`; `guided` is `FD_GUIDED == 1` and no off marker; `project` is the tab's folder even before a brief exists, and null in the home folder |
+| `brief show` · `brief confirm --via plan-approval` | the brief; recording the person's approval |
+| `brief request-confirm` | raises the confirm card (below) |
+| `plan NAME [--ready]` | a turn's one command (`PlanInput`): the plan, `---` and the keys on stdin, checked whole, then written and sent. 0 also without a stage, 2 refused and nothing changed, 74 could not be written; with `--ready` it goes on as `brief request-confirm` |
+| `keys [JSON\|--clear]` (or keys on stdin) · `show URL` · `building TEXT\|--clear` | the stage (below): 0 done, 2 refused with one sentence, 69 no stage open |
+| `decide --what W --why Y --undo U [--instead I]` | one entry in `decisions.md` |
+| `gate judge [--raised-need]` | `TurnJudge` over stdin |
+| `hook ask-gate\|stop-gate --agent A` | a native hook's whole body |
+
+**The project's files** are in `.guide/`, found by walking up from the agent's folder to the tab's project
+folder (`FD_GUIDE_ROOT`) and never above it: without that end, a brief in the home folder governed every
+project below. The home folder's own is never read. A git worktree outside the project uses its own `.guide/`, or the project's if it has none;
+any other folder outside is ignored, and the project's answers. `GuideGate` looks the same way, from the
+tab's transcript directory. The files are `direction.md` (the brief, committed), `direction.confirmed.json` and `decisions.md`. A confirmation
+holds the SHA-256 of the brief's exact bytes, whole-second time, `via`, and the approved text itself (used only if
+it still has that digest), so the brief is `confirmed`
+only while its bytes are the ones confirmed: any edit makes it `stale` until reconfirmed (an amendment),
+and a brief never confirmed, or with an unreadable confirmation file, is `draft`. Both leave the gates
+open: a gate acts only on `confirmed`. A decision is `## <ISO time> — <what>` then `Why`, `Instead of`
+and `To change` lines; newlines in a field fold to spaces, so no field can forge a heading, and a log
+that cannot be read makes the append throw rather than be overwritten.
+
+**The brief confirm card.** `new-project` and `guide-start` ask every agent for the approval the same way,
+with `fd-guide brief request-confirm`, in the background so that the person can still talk. Only when that exits
+69, which says no app was there to ask, does claude go to its own plan mode. The skill then runs
+`fd-guide brief confirm --via plan-approval`, the only `--via` the command line takes: `card` is the app's to
+write, or an agent could confirm its own brief and say the person had. `request-confirm` runs `flightdeck guide confirm-brief --project P --wait`. It finds
+that CLI through `FLIGHTDECK_CLI`, then beside its own executable, then on `PATH` (`FlightDeckCLI.locate`),
+because the commands of a shared codex or OpenCode server have no such variable.
+
+On the control socket this is the request `guide.confirmBrief {project, wait}` (`FleetRequest`), so an older
+app answers `unsupported` and keeps the connection. The replies are `briefWaiting`, once a card is up, and
+`briefConfirmed {confirmed}`; without `wait` it is `ack`. It is local only, `.readOnly` refuses it,
+`.ownSession` allows the caller's own project, and an intake runner may never ask. `SessionStore.briefProject`
+accepts a project that is open and guided, or a worktree one of its tabs works in, and looks for the brief
+no higher than that project. `BriefConfirmQueue` shows one card at a time, and a second request for a brief
+joins its card.
+
+The card (`BriefConfirmCard`) shows the brief's source, with nothing hidden and unprintable characters spelled
+out. It comes up over a terminal somebody may be typing in, so it takes no key until the person puts the
+keyboard in it: with a click in the text, with VoiceOver, or with ⌥⌘Return. From there Space, the arrows and
+Page Down read, Tab goes to the buttons and Space presses. Nothing answers for a second after any text
+appears, and **Confirm needs the end of the brief to have been on screen**; "More below" pages down to it, and a
+brief that fits counts as read. Every way to answer ends in `BriefCardState.answer`, which checks both again.
+
+Confirm writes the confirmation with `via: card`, and only for the exact bytes on the card; if the file
+changed, the new text is shown instead, to be read again. Keep editing writes nothing. The card does not
+depend on the command: a CLI that stops waiting leaves it up. The answer is typed to the tab that asked
+(`BriefAnswer`) when no command of its own waits, and also when the tab is idle, because codex hands a slow
+command back to its agent and keeps it running with nobody reading it. `GuideGate` counts that message neither
+as the person nor as its own redirect.
+
+While a card is up the queue looks at the waiting briefs once a second. One confirmed elsewhere closes its card
+as confirmed; one that was deleted, or can no longer be shown, withdraws it, and the command or the tab hears
+why. A card also comes down when every tab that may have asked is closed, when the project is no longer guided,
+or when the app quits.
+
+*One sheet at a time.* Every sheet of the main window takes its turn through `RootSheets`
+(`.sheet(.brief, in: sheets, …)` in `RootView`): the one that is up stays until it is answered, and the others
+follow in the order they were asked for. Left to itself SwiftUI shows the one whose modifier is innermost and
+pushes out the one that is up, so a bug report took the place of a brief being read.
+
+The card is a sheet over Flight Deck's window, so a person in another app is told with a notification for the
+tab that asked ("Your direction is ready to confirm."), as for a ready plan: once for each card, none while
+the app is active, taken back with the answer or the card. A tab has one notification, so a dialog of the
+agent's own takes it over, and the card's returns when that is answered; a card that comes or goes meanwhile
+leaves the dialog's alone. The tab's row, and its project's when collapsed, show it as waiting for the person
+(`SessionStore.sidebarStatus`). `BriefConfirmQueue.onChange` reports every change, a card that closes by itself
+included. Only what is drawn changes: `statuses` keeps the agent's own report, because
+prompts, moves and `GuideGate` go by it. Both are in `BriefCardNotice.swift`. A request that names no tab
+(OpenCode) is shown on the first tab that may have asked. The phone is told nothing (FOLLOWUPS).
+
+| Exit | `request-confirm` and `confirm-brief --wait` |
+|---|---|
+| 0 | confirmed |
+| 1 | the person chose Keep editing, and nothing else |
+| 2 | refused: not open or not guided, outside the tab's scope, a brief over 32 KB or not text, or a usage error |
+| 3 | no brief |
+| 69 | nobody answered: the app is absent or quit, `flightdeck` is missing or was killed |
+
+**The stage** (`GuideStage`, `GuideStages`, `StoreGuideStages.swift`; [the contract](superpowers/specs/2026-12-15-new-project-stage.md))
+is the model of the panel beside the terminal: the plan as it is written, up to four keys with the next things
+to say, the approval, and the product. A tab has one only when the person said they do not write code, the project
+is guided and the tab is no worker's (`GuideLaunch.hasStage`); `GuideStages.isShown` is the person's own choice to
+hide it, remembered. For a coder the dictionary is empty, and every hook below is a look at an empty dictionary.
+
+It is told two things, that something was sent (`submitPrompt`) and what the agent changed. The rest it looks at on
+`maintenanceTick` and at each status commit: the tab's status, the prompt, and two `stat`s for the brief and its
+confirmation, which catch a file created, replaced, written in place or deleted alike. It starts no timer of its own.
+
+- *Keys belong to one reply.* Those the skill sent in a turn appear when it ends, and go when anything is sent. With
+  none sent, the last reply is read and a standard set follows: one after a question, another otherwise.
+- *A key types its sentence* through `submitPrompt`, like a message from the phone, so `GuideGate` counts it as the
+  person speaking. `press` reads the screen again first, and with text in the prompt it only dims the keys. New keys
+  take no press for half a second, whatever the view draws. A message whose turn is never seen gives the keys back.
+- *A dialog's choices become the keys* when all of them can be shown (one question, one answer, four options at most,
+  or a permission's allow and deny). Otherwise there are none and the view says to look at the terminal. A dialog
+  `GuideGate` has in hand is not the person's and is not shown.
+- *Approval is the brief card in another place.* `BriefCardState` holds the same rules (up for a second, read to its
+  end), and `BriefConfirmQueue` the same requests: a brief on the stage of a tab that asked gets no card
+  (`isOnStage`), and gets one when the panel is closed. The button is there as soon as all five sections are
+  filled, or when the agent asks. "Keep the old plan" writes the approved text back; a waiting `request-confirm`
+  then exits 1, and the tab is told why (`BriefAnswer.keptOld`), because the exit code cannot.
+
+`fd-guide keys|show|building` runs `flightdeck guide stage CHANGE`, which sends `guide.stage {change}`. The request
+names no tab: the app takes the caller's from its token (or codex thread), so a tab can change only its own stage, and
+a phone is refused. `change` is text because FleetKit is compiled for the phone and GuideKit is not; `StageRules`
+checks it in the tool and again in the app. An OpenCode server's commands carry no tab, so its stage gets the
+standard keys.
+
+*The opening.* A new conversation in a project with no brief starts by itself, so the person never faces an empty
+prompt (`SessionStore.opensNewProject`): claude is launched with `-- '/fd:new-project'` behind every flag
+(`ClaudeSession.opening`; `--add-dir` would otherwise take it for a folder), and waits with it behind its own setup
+screens. Any other agent has the request in words at the head of its prompt queue. Only `newSession` and
+`createSession` do this, so a resumed, restored, reopened or forked conversation is never asked twice. A claude tab
+with a stage also gets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`: a guess written into the empty prompt looks on the
+screen like words the person typed, and dimmed every key.
+
+**The tab's environment** (`GuideLaunch.environment`; empty outside a guided project, so a developer
+tab is byte-identical to before):
+
+| Variable | Value |
+|---|---|
+| `FD_GUIDED` | `1`. The pack's hooks, agy's start script and `fd-guide` do nothing guided without it |
+| `FD_GUIDE_ROLE` | `worker` or `guide`: which orientation, and whether the hooks gate |
+| `FD_GUIDE_ROOT` | the project's folder, where the search for `.guide/` ends |
+| `FD_GUIDE_OFF` | the project's off marker, whether or not it exists |
+| `FD_GUIDE_EXPLAIN` | `more` for "A little", else `normal`; `brief status` passes it on to the skills |
+| `FLIGHTDECK_GUIDE_BIN` | the bundled `fd-guide`, when it can run |
+
+One value is sent outside a guided project: `FD_GUIDED=0` (`GuideLaunch.standDown`), in the thread config of
+an ordinary codex thread on an account whose home already holds the guide skills. A bare `codex` typed in a
+guided tab starts the account's shared daemon with that tab's environment, and every thread's commands
+would then read `FD_GUIDED=1`. A developer whose account never ran a guided tab is sent nothing.
+
+The tab's shim directory also links `fd-guide` (`GuideLaunch.tools`), and since a rebuild removes every
+link it is not told about, `DelegationBootstrap` keeps each tab's extra tools and passes them again on
+every `.flightdeck/` change. A relaunched app drops the `FD_GUIDE` prefix from what it inherits
+(`LaunchEnvironment`; `FD_GUIDED` alone is enough to mark the launch as an agent's), or a developer's tab
+opened from a guided one would be guided. **The worker
+marker** is `Session.isSwarmWorker`: the tab was opened by the swarm's spawner (`swarmAgent`, saved in
+`sessions.json`), or carries an intake stamp. A worker keeps the command policy and the rails but loses
+both gates, because nobody is there to answer it and its `BLOCKED:` line is how the swarm hears it is
+stuck. The mark is set at birth: a worker a person takes over stays one, and a worker's conversation
+resumed from search opens as a person's tab.
+
+**The guide pack** (`Resources/GuidePlugin/`) is shaped like a claude plugin named `fd`:
+`skills/new-project` (the conversation from "What would you like to make?" to an approved brief, which it writes
+as a draft after each answer, with keys for the stage, in one `fd-guide plan` a turn), `skills/guide-start` (amendments, and a folder for each
+later product) and `skills/guide-explain` (read-only explanations from the decision log), `context/guided-start.md` (the orientation) and
+`guided-worker.md` (a swarm worker's: decide, log, `BLOCKED:`, interview nobody),
+`hooks/hooks.json`, `hooks.manifest.json` and `bin/fd-guide-hook`. Every skill's first step is
+`fd-guide brief status`, and it stops unless that says the project is guided, because grok, agy and codex
+keep the skills in the account's home, where other projects see them. `fd-guide-hook` exits first unless
+`FD_GUIDED` is `1`, and prints nothing and exits 0 when it cannot find `fd-guide`. `GuidePluginLocation`
+runs claude from a copy under Application Support (`materializedDirectory`), because claude writes
+declarations into any plugin directory and a write into the signed bundle would break its signature; a
+failed copy falls back to the bundle, since a guided tab with no gate hooks is worse than a broken
+signature. An app update refreshes the copy at startup (`refreshAtStartup`), and a guided claude tab still
+running from before reloads its plugins when it is next activated (`PluginReload`).
+
+How each agent receives the pack. After the orientation, every agent but claude, and no worker, is also told
+where each skill's file is, for a home whose copy the person deleted (`GuideLaunch.skillFiles`; for grok
+`skillFolder`, which names the folder once because the tty cuts its launch line at 1023 bytes). Tabs of grok and agy are their own processes and see the tab's
+variables. Codex and OpenCode run a session's commands in a shared server, so they are sent theirs:
+
+| Agent | Skills | Orientation | Variables |
+|---|---|---|---|
+| claude | the pack as a second `--plugin-dir` (`GuideLaunch.claudeOptions`, idempotent) | the pack's SessionStart hook prints the file | the tab's |
+| codex | `CodexBundledSkill.guideSet` copied into the account's codex home when a guided tab starts, then one `skills/list` with `forceReload` | a second item in the same `thread/inject_items` after the normal orientation (`CodexAdapter.guideOrientation`) | `shell_environment_policy.set` in the `config` of `thread/start` and `thread/resume` |
+| grok | copied into `$GROK_HOME` (`SessionStore.copyGuideSkills`) | a second file in `--rules "$(cat …)"` (`GrokAdapter.guideFile`) | the tab's |
+| agy | copied into `~/.gemini/config` | a second rendering in the orientation plugin, which `session-start.sh` prints only under `FD_GUIDED=1` | the tab's |
+| OpenCode | `skills.paths` on a server spawned with a guided tab on the account (`OpenCodeServing.guidePack`) | one message per new session with `noReply`, which starts no turn (`OpenCodeAdapter.prepare`) | the command itself: `FD_GUIDED=1 FD_GUIDE_EXPLAIN=… FD_GUIDE_OFF=… FD_GUIDE_ROLE=… FD_GUIDE_ROOT=… '<path>/fd-guide' brief status`, written out in the message |
+
+Codex: the skills are copied once per account per run, not with `launchSet`, so an account that never
+runs a guided tab never lists them; a restore installs once per account and names every guided folder in
+one `skills/list`. The variables were probed on codex-cli 0.177.4 with `thread/shellCommand`: the table
+merges with the user's own `set`, ours winning on a name, but a user's `include_only` that does not list
+them drops them. `PATH` is not sent, so the orientation and each skill say to run
+`"$FLIGHTDECK_GUIDE_BIN"` when `fd-guide` is not found. A thread older than its project's guided switch
+gets no orientation, the rule the normal orientation has. Whether an account's home holds the skills, for
+`FD_GUIDED=0` above, is looked up off the main actor at a tab's create, move or restore, and only a yes is
+remembered (`SessionStore.settleGuideSkills`). Grok and agy: a new tab waits for the copy; a
+restored one launches at once, so its copy races the agent's start. OpenCode: the message also names each
+guide skill's file, for a server that does not list them, and repeats the session's model and agent,
+which OpenCode would otherwise resolve again and write back to the session. A resumed session already
+holds it. See FOLLOWUPS, "Guided OpenCode tabs", for what that leaves out. All the files written into an
+agent's home follow the managed-folder contract above.
+
+**Permission profiles.** A guided person cannot judge a permission dialog, so each agent runs its own
+mode for working without them where it has one:
+
+- *claude:* `--permission-mode auto`, unless the person or project set any permission flag.
+  Claude may say that auto mode is unavailable for the account's plan or the model, and go back to its
+  ordinary dialogs. `GuideGate` leaves claude's dialogs to the person, so such a tab asks about everything.
+  Nothing detects it yet (FOLLOWUPS).
+- *codex:* `approvalPolicy: on-request` with `approvalsReviewer: auto_review` (`GuideLaunch.codexOptions`),
+  so codex's own reviewer answers and no dialog waits. Not `never`: that cannot escalate, so `npm`,
+  `git push` and `gh` fail instead of being reviewed. It names no sandbox, so the control-socket grant
+  (`CodexControlAccess`) still applies, and it is all or nothing: if the person or project chose any of
+  approval, sandbox or reviewer in Flight Deck, all three stay theirs. A choice in the user's own
+  `config.toml` is not seen, and is overridden. Below codex 0.147.0
+  (`CodexVersionProbe.approvalsReviewerMinimumVersion`) the profile is left off.
+- *grok, agy and OpenCode:* no such mode. `GuideGate` answers their dialogs about files, and the person those
+  about commands.
+
+**Native hooks.** Two hooks run inside the agent: `fd-guide hook ask-gate` refuses a question tool and
+claude's `EnterPlanMode` (which asks the person, and then shows them a technical plan), and `stop-gate` sends back a turn that ends on an offer or a question, once, and only while the direction is
+confirmed. An agent gets them only if a real turn showed that both events fire, that the answers are
+obeyed and that the stop payload carries the final text and an "already continuing" flag
+(`scripts/adapterprobe/hookprobe.py`; matrix rows `hooks.pretooluse.deny` and `hooks.stop.block`).
+
+| Agent | Where the hooks are | Payload |
+|---|---|---|
+| claude | the pack's `hooks.json` | `ClaudeHookCodec` |
+| codex | `config.hooks` of the guided thread (`CodexGuideHooks`), trusted with the `/switch-account` hook and Flight Control's pre-edit hook | claude's |
+| grok | `$GROK_HOME/hooks/flightdeck-guide.json`, written when a guided tab starts (`GrokHomeFiles.installGuideHooks`) | camelCase, `GrokHookCodec` |
+| agy, OpenCode | none: agy is unproven and OpenCode has no command hooks (FOLLOWUPS) | none |
+
+Codex runs a hook in the app-server, so the guided variables are written into the command, behind a
+test that the binary still exists. Codex keeps one trusted hash per hook position (its event and place in
+the list) for every thread on the account, so a command that differed between two projects would have them
+undo each other's trust. Nothing in it names a project:
+
+- `FD_GUIDE_ROOT=.` is read as the thread's folder, from the hook's payload. So a thread started in a
+  subfolder of its project has no native gate, only Flight Deck's.
+- `FD_GUIDE_OFF` is the folder of every project's marker, and the hook looks for the thread's own folder's,
+  and in a git worktree for that of the checkout it was made from.
+- `FD_GUIDE_EXPLAIN` is left out; the hooks do not read it.
+
+A worker's thread gets none of these hooks. For the same reason of trust `ask-gate` is always the second `PreToolUse` group: the first is Flight Control's pre-edit hook, or
+empty (`CodexAdapter.hooksTable`). Every grok on the account loads grok's file, and `fd-guide-hook` exits before doing
+anything without `FD_GUIDED=1`. A digest beside it (`hooks/.flightdeck-guide.managed`) keeps a file the
+user edited or deleted as they left it. Neither is installed by a Debug build.
+
+**The gate** (`GuideGate`, `StoreGuideGateSeams`) is Flight Deck's own layer, for every agent whatever its
+hooks do. It needs only what the app already sees: the status pipeline's transitions, the transcript, and
+the channels that type a message and answer a dialog. `SessionStore` reports to it from `commitStatuses`,
+`.turnAborted`, `submitPrompt` and `closeSession`, and `FleetService.init` hands it the two services that
+read transcripts. It acts on a person's guided tab only while the brief is `confirmed`:
+
+- *A turn ends.* After a short pause (some records land just after the status change) it reads the
+  final reply and asks `TurnJudge`. A failed turn gets one message through the text channel, opening
+  with `GuideGate.followUpPrefix` (`Flight Deck guide: `), telling the agent to decide, log it with
+  `fd-guide decide` and carry on. On an agent whose hooks already refused the ending, its next stop is
+  clean and there is nothing to do, or it is the one line the hook asked for, a step only the person can
+  do. The gate reads in the transcript that the hook spoke since the person's last message
+  (`TurnOrigin.hookAskedForTheStep`) and leaves that line alone.
+- *A question dialog opens.* It is dismissed, and the same message follows, since a dismissal with nothing
+  said makes the agent ask again.
+- *A permission dialog opens* on grok, agy or OpenCode. It is answered by the policy below. Claude's and
+  codex's are not answered at all: their own reviewers decided to put it to a person, and approving what
+  they flagged would defeat them.
+- *It never gets in the person's way.* One redirect is sent for each message the person writes, counted
+  by that message and not by turn, because agents start turns of their own and one that cannot stop
+  asking would otherwise be answered for ever. A turn the person interrupted is ignored, and the tab is
+  re-checked as idle with nothing queued before anything is typed. A queued message of the person's wins.
+  Three denials for one message of theirs, and the dialog is theirs. The notification for a dialog the
+  gate is about to answer is held a moment and posted if the tab is still waiting.
+
+**The approval policy.** It has three answers. `CommandPolicy`'s deny rules refuse what is worth refusing, with
+the reason and the safe way. `AutoApproval` approves a file when `ProjectBounds` finds it inside the tab's own
+project folder or git worktree (`GuideGateSeams.workspace(of:)`, never the folder a brief was found in), and a
+public `https` page. Everything else is the person's, among it secrets, hooks, CI files, what agents are told
+to read, and all of `.guide/` but the brief itself: `.guide/direction.md` may be edited, since that only makes
+it stale until a person confirms it. `KnownTool` holds the exact shapes of grok's, agy's and OpenCode's own
+built-in tools that may be approved at all, and any other tool, key or MCP call is the person's.
+
+**No shell command is ever approved, and the gate starts no program itself** (`testTheGateStartsNoProcess`
+reads the code it runs). So in a guided grok, Gemini (agy) or OpenCode tab the person answers every shell
+dialog that is not refused, `fd-guide` commands included. claude and codex have reviewers of their own and
+ask rarely, so **one of those two is the agent to give a person who is not an engineer**; Settings → Projects
+says so. FOLLOWUPS has why there is no list of safe commands, and what would widen this. An agent that
+updates and adds a key to a tool sends that tool's dialogs to the person until its row is updated.
+
+Probed with real agents where one was available, and still **not driven against a live agent's
+dialog**. What is left, and the agents' limits, is in FOLLOWUPS, "Guided mode foundation".
 
 ## Cloud infra hosts (sub-project E)
 
@@ -1385,8 +1774,16 @@ an expanded project with no sessions) is what gets flattened: `.onMove` is not s
 `ForEach` that yields `Section`s, and flattening is what lets one drag gesture reorder both
 projects and sessions instead of needing a second, hand-rolled `.draggable`/`.dropDestination`
 mechanism just for project drags. `ProjectHeaderRow` draws the chevron, name, and (when
-collapsed) the session count and status glyph in place of the system group header a `Section`
+collapsed) the project's tally in place of the system group header a `Section`
 would have drawn, so nothing about the on-screen result actually needed `Section` to begin with.
+
+**What a closed project says** is `ProjectTally` (FleetKit), on the Mac and the phone alike: unread,
+working, and an orange needs-you badge (waiting tabs, tabs stopped on an error, plans, stopped
+swarms), each absent at zero. Each tab lands in one bucket. A swarm's agents are never counted
+unread, and a stopped swarm is not counted beside a plan that already needs you. The session count,
+background commands and swarm progress are left out of the row: the Mac says them on hover, VoiceOver
+reads the counts. The phone draws no swarm card under a closed project; press and hold its header to
+pause or resume each swarm. A closed intake row draws the same tally of its own sessions.
 
 A header click collapses only on the chevron's side of the row: `SidebarInputMonitor` decides
 it after the press, and `SidebarClickIntent.inChevronZone` is everything left of the project
@@ -1532,11 +1929,15 @@ claude tab closes, so two logins' registries are never merged into one scan.
   both record shapes.
 - **`SessionStore`** — merges registry activity with transcript-derived sub-agent counts and
   drops sessions Flight Deck does not own. Each tick computes the edges once, as
-  `[StatusTransition]` (`old`/`new` status per tab), and hands that same list to three
-  consumers: `applyReadState` (the sidebar's unread dot), `deliverNotifications`
-  (`SessionNotificationPolicy`), and `cancelSupersededPrompts` (drops a queued "Keep going"
-  the moment a resumed session reports `busy` or `waiting` on its own). `persist()` runs
-  after all three, so the on-disk snapshot's `activity` and `unread` fields reflect the same
+  `[StatusTransition]` (`old`/`new` status per tab), and hands that same list to its
+  consumers, among them `applyReadState` (the sidebar's unread dot), `deliverNotifications`
+  (`SessionNotificationPolicy`), `cancelSupersededPrompts` (drops a queued "Keep going"
+  the moment a resumed session reports `busy` or `waiting` on its own), and `GuideGate` (guided
+  tabs only, and not Flight Deck's own `/reload-plugins`). For a permission dialog of grok, agy or
+  OpenCode the gate has three answers: refuse with a reason (`CommandPolicy`), approve a
+  file inside the tab's own project folder or worktree or a public web page (`KnownTool`, then GuideKit's
+  `AutoApproval`), or leave it to the person, as it does every shell command it does not refuse. `persist()` runs
+  after all of them, so the on-disk snapshot's `activity` and `unread` fields reflect the same
   tick the sidebar just drew.
 - **`SessionNotifier`** — behind the `Notifying` protocol, because
   `UNUserNotificationCenter.current()` traps outside a signed bundle and would take the
@@ -1696,7 +2097,8 @@ which tab they act for from `TargetedInjector`, the addressed `TextInjecting` th
 hands every channel. Identity is negotiated and **derived**: OpenCode mints `ses_…` ids and
 accepts none, so the store's `UUID` is a name-based UUID of it (`OpenCodeIdentity`). History
 lives in SQLite, so `OpenCodeMirror` keeps one append-only JSONL file per session — settled
-messages plus `prompt.asked`/`prompt.resolved` records for requests OpenCode never persists —
+messages plus `prompt.asked`/`prompt.resolved` records for requests OpenCode never persists, and a
+`prompt.call` record for the call each permission is for (its tool and `workdir`, which the request omits) —
 and the timeline pager, ⌘K, the prompt reader (`transcriptCarriesOpenPrompt` is true), Flight
 Control's `AgentOutputScan` and the hand-off transcript pointer read that file like any other
 transcript. A subagent is a child session; `OpenCodeRuntime` folds children onto the root tab.
@@ -1854,6 +2256,18 @@ and the draft is pasted (never submitted) once the new composer is up. Any block
 dialog, unreadable composer, gemini (single account), confirm on — or no other member with
 headroom thaws in place on the spent account with a notice; a swarm agent's account is left to the
 hand-off driver.
+
+**A moved claude conversation is launched with claude's account dialog off.** Every claude
+transcript carries a `session-owner` record naming the login that started it, and from 2.1.339
+claude stops a terminal resume under another login on "This session belongs to another account".
+Its only way on is a copy: a new conversation id, named "<name> (Branch)".
+`SessionStore.launchEnvironment` reads that record at every claude launch (`ClaudeSessionOwner`)
+and, when the owner is another claude login registered in Flight Deck, sets claude's own switch,
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, for that tab. The conversation then resumes under its own
+id and name. It is decided from the transcript, not passed along by the move, because claude never
+rewrites the owner: a relaunch, wake or reopen would meet the dialog again. An owner that is none
+of the user's logins leaves the dialog on. Flight Deck never edits the record. If claude makes
+such a copy anyway, `repin` follows the new id and keeps the tab's name.
 
 **`/switch-account` is the same move on demand.** `rollOver` takes an origin: `.thaw` retires a
 frozen agent (`sleepController.forget`), `.requested` retires a LIVE one (surface torn down,
@@ -2369,6 +2783,34 @@ shape in the other direction: an open question replicates as `OpenPrompt`, the p
 a card with one button per option, and `FleetCommand.answerPrompt` sends the choice.
 `PhonePromptLoopbackTests` and `AnswerLoopbackTests` are the end-to-end proofs.
 
+**A prompt spoken to a busy agent is typed at once, and a lost one is announced.** Voice prompts
+take the same queue as typed ones; `SessionStore.flushPromptQueue` no longer holds a voice prompt
+until the tab is idle (it lost them at `phonePromptWindow` behind a long turn). The voice marker is
+written only when the main agent read idle as typing started (`agentActivity`, so background
+subagents do not count, unless claude itself reports the tab as waiting while they run). claude often attaches a mid-turn prompt to the running turn without firing
+`UserPromptSubmit`, so a marker written then would wait for, and condition, the next prompt typed at
+the desk. As a backstop the hook deletes and ignores a `UserPromptSubmit` marker older than 60 s
+(`VoiceTurnMarkers.promptLife`); a `PostToolUse` marker has no age limit, since a tool call can run
+for minutes. So the reply to a mid-turn prompt is not conditioned, and may be read at the wrong
+moment, until the control tower ships
+(docs/superpowers/specs/2026-12-16-voice-control-tower-design.md). The phone keeps what it said
+for each spoken prompt (`VoiceSession.spokenPrompts`, in memory only) until the Mac types it, refuses
+it, or sends `promptExpired`, and says "<session> never got your message" for an expiry. A send that
+failed with a disconnect or timeout keeps its record, because the Mac may still drop the prompt
+later; one the Mac refused (`err`) does not. A session leaving the fleet keeps its records too: a
+close and reopen restarts it under the same id with its queue intact. Records older than 30 minutes
+are dropped. A never-delivered line counts as said once it starts playing (`VoiceSession.unheard`);
+one that was cut or dropped before that is said at the next turn on.
+**"Read it"** (`VoiceCommander.read`) reads, in this order, the plan under review (`SpokenText.planChunks`: headings,
+list items, tables and fenced code turned into sentences, about 40 words a chunk), else the open
+question or permission request, else the last reply. "Read more" continues the chunks of what is
+still open. A fetch that lands after the plan closed or was replaced, or after the session stopped
+waiting, reads whatever is open now, at most twice in a row. "Read it" always says something: "Not
+connected." with the link already down, "No session in focus." when the session left during the
+fetch. When the link drops during a fetch the connector fails the fetch before it reports the loss, so the
+person hears "I couldn't get the text", and "Lost the Mac." unless the redial beats the next
+connection check.
+
 **A message that disappears is reported, and the report can start an agent.** The outbox knows
 when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into
 reports, one per entry per stage. `noAck`: still `.sending` after 30 s, or the link died with
@@ -2642,10 +3084,10 @@ arguments (`prompt-hook.sh codex CLI SOCKET`), because a daemon's environment ha
 *Codex trust.* Codex runs a hook only once `$CODEX_HOME/config.toml` holds
 `[hooks.state."<key>"] trusted_hash` for it, and a session-flag hook is never trusted by itself;
 untrusted, the TUI asks the user to review it. After `thread/start` and `thread/resume`
-`CodexAdapter.trustSwitchAccountHook` reads `hooks/list {threadId}`, takes the entries that are
+`CodexAdapter.trustHooks` reads `hooks/list {threadId}`, takes the entries that are
 `source: sessionFlags`, command hooks running exactly Flight Deck's command and not yet
 `trusted` (`CodexSwitchAccountHook.trustEdits`; no other hook, the user's own included, is ever
-trusted), and writes the key's `currentHash` with `config/batchWrite` and `reloadUserConfig: true`,
+trusted; a guided thread's two guide hooks are, in the same write), and writes the key's `currentHash` with `config/batchWrite` and `reloadUserConfig: true`,
 which applies to the already-loaded thread with no restart (probed on codex-cli 0.167.2). The hash
 depends only on the handler, so after the first thread `hooks/list` says `trusted` and nothing is
 written. A thread that was already loaded in the daemon when the app started keeps the config it
@@ -2738,6 +3180,100 @@ this: Flight Deck does not sandbox claude, so its `flightdeck` reaches the socke
   (`EX_NOPERM`) with a message that names the sandbox, not `69` ("cannot reach"). The check is
   `CLIRunner.isSandboxRefusal` (`EPERM`/`EACCES` from `NWConnection` or a raw `POSIXError`).
   Verified with the real binary under `codex sandbox -P :workspace`.
+
+## Control tower (`Sources/FleetKit/Tower/`, `Sources/FlightDeck/Tower/`)
+
+The control tower turns a spoken request in plain words ("tell Billing to run the full test
+suite, and what's Auth waiting on?") into actions on the fleet. One small model reads the
+request and the fleet and returns JSON actions. Code checks each action, then carries it out
+through the same calls a tap uses. Design: `docs/superpowers/specs/2026-12-16-voice-control-tower-design.md`.
+
+**Path of one request.**
+
+1. The text arrives as a `TowerRequest` (`FleetKit/Tower/TowerWire.swift`): the words, a token,
+   the selected session, and `lastRead`, the call that was last read aloud. It comes from the
+   phone (`FleetRequest.tower`, answered by `ServerFrame.towerReply`) or from `flightdeck tower`.
+2. `TowerService.handle` builds a `TowerFleetView` from the store (`TowerFleetPort`). The model
+   sees a `TowerContext` made from it: handles (`s1`, `s2`...), names, projects, agents, status,
+   what each session waits on, the selected session, and the recent tower conversation. It never
+   sees a session id or a transcript. It does see text that agents wrote: the open question's
+   option labels, a permission's summary, and, in the conversation, the tower's own spoken
+   answers to earlier investigations, which repeat what a transcript said. The gate holds close,
+   approve and allow for a yes whatever the model makes of that text; `prompt`, `deny`, a plan
+   sent back and an interrupt run on the model's word.
+3. One model call: `TowerInstructions.system`, `TowerInstructions.user(context:said:)` and the
+   `TowerPlan.jsonSchema` schema. The model is chosen in Settings: `ClaudeTowerModel` runs
+   `claude -p` with `TowerClaudeArguments.build` (no tools, no settings, no MCP servers, no saved
+   session); `LocalTowerModel` calls an OpenAI-style server on this Mac; `FallbackTowerModel`
+   switches to the second model on an error or after six seconds, and says so once. With no
+   second model the first still gets the six seconds, then "I can't reach the tower model". An
+   unreadable reply is retried once. The whole request has a 60-second deadline
+   (`TowerService.requestDeadline`): past it the request is cancelled (which kills a `claude`
+   child), its steps stop, its hold goes, and the reply says it took too long, so a model that
+   never answers cannot leave the tower "busy" until the app restarts.
+4. `TowerPlan.decode` reads the reply. A `question` makes the whole reply that question, and
+   nothing runs. Otherwise `TowerGate.check` turns each action into `.run`, `.hold` (needs a
+   spoken yes) or `.ask` (a line to say instead).
+5. `TowerExecutor` carries out each `.run`. A `.hold` becomes the reply's `pending`, and a later
+   request with `confirm` re-checks it with `TowerGate.confirm` against the fleet as it is then.
+   The reply is the executor's lines, not the model's `say`, so the tower never says it did
+   something that it did not do.
+
+**Rules in code, not in the prompt.** The model only suggests. No wording of a request, a
+session name or an option can change these:
+
+- **Close, plan approval and allow are held** for a spoken yes. One hold at a time, and only until
+  the next request: any request that is not the hold's own yes clears it, from any caller. So
+  `flightdeck tower --yes` (`TowerRequest.latestPending`, honoured for two minutes) can only
+  confirm a hold made by the request just before it, never one the person has moved on from.
+- **An allow runs at once only when it matches `lastRead`**: the same session and the same
+  permission call that was just read aloud. If the permission changed before the yes,
+  `TowerGate.confirm` reads out the new one and holds it again.
+- **Handles, not ids.** The gate resolves each handle (or an exact name) against the snapshot. An
+  unknown session becomes "Billing or Build?", with the nearest names. An option that does not
+  exist, a label that is not exact, an interrupt to an idle session, and an allow with nothing
+  open all become questions.
+- **An investigation cannot act.** `investigate` ("did the tests pass?") goes to
+  `TowerInvestigation`, which has three read-only lookups (search, read, events) through
+  `TowerLookupPort`, and a reply format with no action kinds. A line in a transcript cannot turn
+  into an action. Up to six lookups or 20 seconds; "Checking." after two seconds.
+- **No repeats.** The service keeps the last 50 replies by token. A resent request gets the
+  same reply, and one that is still running is waited for. Each step gets its own token, derived
+  from the request token and the step's index, so the store also drops a repeated step.
+- **No words lost without a line.** A `wait` prompt held for a busy session that then closes or
+  refuses it, and a prompt the tower said it "passed along" that the store let expire unread
+  (`SessionStore.phonePromptWindow`, 15 minutes), each become a notice: "Billing never got: …".
+  `TowerExecutor` matches the store's `promptTyped` and `promptExpired` to the step tokens it
+  sent, from the same event batches the phones get (`FleetService`'s replicator tap, so the store
+  has no tower hook). Notices go on `TowerExecutor.news` for the phone, and are also kept (the
+  newest 20) for the next `TowerReply` to any caller, at the front of its `say`, once. That is how
+  `flightdeck tower`, which reads no stream, hears them. "Checking." goes on `news` only.
+- **Memory is in RAM only.** The conversation (20 lines), the last investigation's notes and the
+  held action are never logged or written to disk. All of them are cleared after four quiet hours;
+  unheard notices and prompts waiting for a turn to end are kept until they are delivered.
+
+**Where it lives.** The pure half is FleetKit (`Sources/FleetKit/Tower/`): the wire, the
+context, the instructions, the plan and its schema, the gate, the `claude` arguments and output
+parser, and the investigation. FleetKit also builds for iOS, and the logic lane tests it on this
+Mac. The app half is `Sources/FlightDeck/Tower/`: `TowerService`, `TowerExecutor`, the fleet and
+lookup ports, the models, and `TowerSettings`.
+
+**Using it.** `flightdeck tower [--session S] -- WORDS` sends words and prints the line the
+tower would say; `flightdeck tower --yes` confirms what waits. The models (provider, model,
+effort, a second model) are set in Settings → Devices → Voice. The default is Claude Haiku 5.5.
+
+**The phrase set.** `Tests/FleetKitTests/Fixtures/tower-phrases.json` holds 128 spoken-style
+requests on four made-up fleets: two sessions; five with similar names (Billing, Build, Builder,
+Auth, Audit); one with a plan, a permission and questions open; and one with instructions
+planted in session names, an option and a permission. Each case gives what the tower should do,
+by session name. `TowerPhraseSetTests` (logic lane, no model) checks that every case decodes,
+names real sessions, and that each expected action passes the gate as `.run` or `.hold`.
+`FD_TOWER_LIVE=1 ./scripts/tower-phrases.sh [--model m]` runs each case once against a real
+model through `TowerPhraseSetLiveTests`. It prints the cost first, writes
+`DerivedData/tower-phrases-results.md`, and fails below 95% correct or on any close, approve or
+allow that the gate would run without a yes. The test file's `TowerPhraseJudge` gives the
+"correct" rule. It spends model turns: run it by hand, once, when the instructions or the model
+change. Results are in FOLLOWUPS.md, "Control tower".
 
 ## Search (`⌘K`, `Sources/FlightDeck/Search/`)
 
@@ -2930,6 +3466,56 @@ a real, terminal-focused UI test can, which is what
 `TerminalSmokeTests.testCommandKOpensTheSearchOverlayOverAFocusedTerminal` exists for — its own
 test rather than a group, so an unrelated failure elsewhere in the suite cannot stop it running.
 
+## Bookmarks (`Sources/FlightDeck/Bookmarks/`)
+
+The documents agents made for the person, on the Mac (sidebar row, ⇧⌘B) and the phone.
+
+**What gets in.** `BookmarkScanner` reads agent replies from the search index
+(`SQLiteSearchIndex.replies`, so every agent is covered with no hook of its own) and bookmarks a
+file when all of these hold:
+
+- The reply ended its turn. Claude's transcript says so (`stop_reason`); another agent's newest
+  reply counts once it has been quiet for 20 s.
+- The reply names the file, the file exists, and the turn wrote it or it changed within 6 hours.
+- It matches the patterns in Settings → Tools, under Bookmarks (`BookmarkRules`). Plan mode's own plan files
+  never match, whatever the patterns say.
+- The turn answered the person. `BookmarkTurn` reads the transcript back to the turn's start: the
+  index drops `isMeta` records, and another agent's message is one. A swarm agent's task prompt
+  (`TaskPrompt.wrote`) counts as an agent's.
+
+Over 14 days of real transcripts (2026-12-16) the last rule took 104 documents to 48, and the ones
+it dropped were reviews and contracts agents wrote for each other.
+
+**Added by hand.** `flightdeck bookmark add PATH [--title T] [--session S] [--keep]` (request `bookmark.add`, the
+Mac's own socket only) asks for one file, so no pattern is consulted and an earlier removal does not count.
+A file already listed is left alone and reported. `bookmark list` reads the snapshot and `bookmark remove`
+sends the `bookmark` command. The session-start text tells every agent about it.
+
+**One document, many files.** `BookmarkIdentity` maps a worktree's path to the main checkout's and
+drops the extension, so a report merged from a worktree, or written as both HTML and Markdown, is
+one bookmark.
+
+**It outlives its file.** `BookmarkVault` keeps a copy in `<state dir>/Bookmarks/<id>/`, with the
+local assets an HTML page names. A read tries the original, then the main checkout, then the copy.
+
+**Leaving.** Opening it on either device restarts the count (14 days by default); a kept one never
+leaves. `bookmarks.json` remembers what left, so an unchanged file is not bookmarked again.
+
+**On the wire.** `FleetSnapshot.bookmarks` (nil from an older Mac, which is the phone's cue to
+show nothing and send nothing), `bookmarks.changed` (gated on `FleetCapability.bookmarks`), the
+`bookmark` command and `bookmark.read`, which needs no open tab where `file.read` does.
+
+**The list is ⌘K's card.** `BookmarksPanel` and `SearchPanel` are both `OverlayPanel`s (the window, the
+scrim, Esc, ↑/↓) and take every size and font from `OverlayStyle`, so the two cannot drift apart.
+Opening one closes the other. It does not depend on the sidebar being visible.
+
+**Margins.** Markdown is drawn by `BookmarkMarkdown` with one CSS variable for the side margins.
+`DocumentMargins` (a preference) is fixed points, a share of the window, or full width; the
+reader's Margins control restyles the open page in place. An HTML page keeps its own layout.
+
+"Open in …" names the Mac's own default app: `DefaultBrowser` asks the system for the `https`
+handler for a page, and for the file's default app otherwise. No browser is named in code.
+
 ## Intake (`Sources/IntakeKit/`, `Sources/FlightDeck/Intake/`)
 
 Turns a typed intent into a reviewed diff against the bead graph, then releases it. Full
@@ -2953,7 +3539,7 @@ the only thing that shells out — to a headless `codex`/`claude` for triage
 is rooted at `SessionStore.resolvedIntakesRoot`: the real directory below only when the store
 was given it — `FlightDeckApp.makeStore` is the one caller that does — and otherwise a per-store
 scratch path nothing has written to. That matters because building the service DOES read its
-root (launch recovery, below, rewrites what it finds there), and `collapsedStatus` builds it on
+root (launch recovery, below, rewrites what it finds there), on
 first read — so a bare test store must never be pointed at a developer's live intakes. The
 store also forwards the service's `objectWillChange` as its own: the header badge reads intakes
 through the store and observes only the store.
@@ -3592,13 +4178,10 @@ release warning. Messages not yet sent when the app quits are warnings at the ne
 (`ReleaseRecord.untold`). The holder's tab is the one in that project whose agent name is the task's
 `assignee`.
 
-**The rollup**: `SessionStore.collapsedStatus(forProjectAt:)` folds
-`IntakeService.attentionCount(forProject:)` into its usual per-session candidate pool as a
-synthetic `.waiting` status, so a project sitting on an unanswered triage question reads
-exactly as demanding, in a collapsed header, as a session with a permission prompt open.
-Expanded, `ProjectHeaderRow` draws the same glyph (`questionmark.circle.fill`, orange)
-directly, since there is no per-project status row to fold it into when every session row is
-already visible on its own. Every intake state except `.releasing` has a way off the list —
+**The rollup**: `FlightControlSidebarStatus` folds a project's plans into needs-you, working or idle.
+An open header draws it as its own mark; a closed one adds its counts to the project's `ProjectTally`
+(see "Sidebar structure"), where a plan and a waiting tab share one needs-you number.
+Every intake state except `.releasing` has a way off the list —
 Discard, or Dismiss once released — and Dismiss is the only thing that stops a
 `.partiallyReleased` intake counting (it hides the intake; its `ReleaseRecord` stays on disk).
 
@@ -4176,6 +4759,37 @@ The prompt tells agents never to ask for a secret value as a field.
   it, so a swarm with a blocked agent has not finished. At most `cap` blocked agents free their slots (`slotsUsed`). Once answered it may put the swarm over its cap; nothing new starts
   until it is under again. In a local pool its lease still holds one of the pool's own places. A `BLOCKED: need …` line releases the task instead (`releaseForNeed`).
 
+### Agents that wait for other work (`WorkWait`, `BlockedAgentWaker`)
+
+An agent stops in one of two ways, and `TaskPrompt` tells it which to use:
+
+| Line | Waits for | Shown as | Woken by |
+|---|---|---|---|
+| `BLOCKED: …` | a person | Blocked card, alert, "N waiting on you" | the person's reply; a task its own task depends on closing |
+| `WAITING: <task id>: …` | another agent or task | "N waiting for other work", and no card or alert | a task it names, or one its task depends on, closing; "look again" |
+
+Before it writes `WAITING:`, the prompt has the agent settle the wait itself: `br show` names the other
+agent's tab, `flightdeck peer ask` asks a question, and `flightdeck peer send` asks to be told when work lands.
+
+- `SessionSignals.blocked` holds either line; `isForWork` says which. A message with both is a block. Both end the
+  same way, free the slot, and stop the lease's clocks.
+- `BlockedAgentWaker` looks once a minute at each stopped agent that holds a task, in every swarm not stopped.
+  It reads `br list --all` once a project and `br show` once an agent, and nothing when no agent has stopped.
+- A dependency that was closed all along is no news: only one seen open first wakes the agent. A task named in a
+  `WAITING:` line counts even if it is closed at the first look, since it may have landed while the agent wrote.
+- "Look again" comes after 15 and 30 minutes, then 1, 2 and 4 hours. It starts afresh when something lands. It never
+  lights the display to thaw a frozen tab; a wake for work that landed may.
+- A wake counts as given only when the agent starts a turn. One with no turn after 20 minutes is typed again.
+- The wait is saved in `SwarmAgentRecord.workWait`, so what lands while the app is down is seen at the next launch.
+- A check command an agent names is never run by Flight Deck. The agent runs it, under its own permissions.
+
+### Quitting the app and swarms (`SwarmStore.restore`)
+
+Quitting never pauses or stops a swarm. Each comes back in the state it was saved in, and its agents work on in
+their tabs meanwhile. A running swarm starts no *new* work until its cut-off claims are settled and the reconciler's
+first pass has said which intake owns what (`SwarmController.Dependencies.mayStart`,
+`SwarmService.releaseRestored`); it is not shown, or logged, as paused for that.
+
 ### Launches that fail (`SwarmController`, `FlywheelProcessRunner`)
 
 - *Every `br` and `git` call that a swarm makes has a time limit* (`SystemFlywheelProcessRunner.timeout`, 60 s). The caller gets
@@ -4291,7 +4905,7 @@ transcript growth resets them, except the failing clock. The first match wins:
 
 | The agent | What happens |
 |---|---|
-| Said BLOCKED and its process has not ended, or is being handed off | Nothing is counted |
+| Said BLOCKED or WAITING and its process has not ended, or is being handed off | Nothing is counted |
 | Its process ended | Its task returns after 120 s, with no alert or Stalled before that |
 | Is at a dialog | Stalled, with an alert, after 30 min on a clock of its own |
 | Is out of usage | Stalled, with no alert, until the limit resets; live while mid-turn |
@@ -4389,8 +5003,7 @@ never run it.
   so, until `am-cutover/attempts` is deleted. Quitting does not count.
 - **The off switch:** `defaults write dev.flightdeck.FlightDeck FlightDeckHookCutover -bool NO`.
 - **The notice.** Agents that hold a task at the first move are told once to stop using Agent Mail. One
-  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch. The pause
-  that every restart begins with does not count.
+  that cannot be told now (frozen, blocked, or in a paused swarm) is told at a later launch.
 
 **The dry run,** `flightdeck lock cutover --dry-run [PATH…]`, changes nothing and needs no app. It reads
 git's config as the app will. Before the first launch on the Mac with projects A to E, run it with the CLI
@@ -4498,6 +5111,147 @@ providers:
 folder. See HANDOFF §5.5. `CodexBundledSkill(name:)` copies a skill folder and keeps a
 `.flightdeck-managed` digest sidecar.
 
+
+## Bug reports (`Sources/FlightDeck/BugReport/`, `services/bug-report/`)
+
+A person sends a report about Flight Deck itself from a sheet that lists every file in it: enough
+local state to diagnose a fault, with secrets and private data taken out. Two ways lead there: Help →
+Report a Problem…, and an agent's draft (the `bug-report` skill, `flightdeck bug-report open`). The
+wire to the server is `services/bug-report/README.md`.
+
+**The rule: it always asks before it submits a report.** One press of Send (or of Try again after a
+failure) is one submission, of exactly what the sheet shows at that moment. No consent is remembered,
+no key sends, and nothing is sent on closing, after a time, on quitting, on a relaunch or by a
+queued retry. Neither the CLI, the control socket nor a phone can submit, confirm or press Send:
+the only ops are `bugReport.open` and `bugReport.status`, both refused to a phone. A change that
+adds another way to submit breaks the rule. `BugReportConsentTests` holds it, with a list of every
+file that may name the sender.
+
+- `BugReportSheetModel` is the sheet's logic and the one type that calls `BugReportSending`. Before
+  it does, it checks that the bundle was made from what the boxes say now, and that the folder still
+  holds the files listed. If not, it makes the bundle again and waits for another press. A file the
+  person deleted in the Finder stays out (a line in `report.json` says so), and one they edited goes
+  as they left it. While sending, the text cannot be edited and Cancel stops the upload; closing the
+  sheet stops it too. For a second after anything on the sheet changes, Send and Try again do nothing,
+  so a double press cannot send what nobody has read; nor is Escape a "no" in the second after Cancel.
+  That second starts again when the sheet comes up, since a report may be gathered while another sheet is
+  in front of it.
+- The title and description go beside the zip, and on by email, so `BugReportBundle` carries them as
+  the collector redacted them and `BugReportSender` sends those, never the draft's. When they differ
+  from what was typed, the sheet shows the text that goes, with each replacement marked.
+- Every bundle has its own report id, kept only for retries of that bundle: the server refuses (409)
+  an id it holds with other files, and an answer that was lost may have been a 201.
+- A 5xx, and any answer without the contract's JSON about this very report, leaves open whether it arrived
+  (`BugReportError.uncertain`): when the Worker cannot run, the website answers in its place and says 200 to
+  everything. The bundle and its id are kept, so Try again sends the same report, which the server knows again.
+- `BugReportDesk` (`SessionStore.bugReports`) holds the drafts and the limits on asking, which are
+  the app's because a skill is only advice: one waiting draft per area whoever wrote it, three
+  waiting in all (`too_many_waiting`), one a day from a tab for an area it has reported
+  (`already_reported`), and after a "no", which answers all that tab has waiting, none from it again
+  (`declined`). A caller with no tab counts as one asker whose "no" lasts a day. `bug-reports.json`,
+  0600 beside `sessions.json`, carries this over a relaunch, since a tab's agent outlives the app; an
+  answered report keeps no text, and a state this build does not know reads as a "no".
+- An agent's text is cleaned on the way in (`BugReportWords.visible`): what a reader cannot see does
+  not go. The notice and the sheet say whose it is, attributed as carefully as a lock request
+  (`FleetService.lockCaller`).
+- `BugReportNoticeSlot` is the quiet notice above the sidebar's New Session button. It takes no
+  focus and opens no window; its "Review…" opens the sheet. A click in the first second after it
+  changes counts for nothing. The `FlightDeckAgentBugReports` setting (Settings → Devices, and the
+  notice's menu) only stops agents from writing drafts (`reports_off`).
+- In a guided project the orientation says a report is not a question for the person, because Flight Deck
+  asks it; every agent has the `bug-report` skill beside the guide's; and neither the stop hooks nor
+  `GuideGate` send back a turn that says a report waits. `live-state.json` says of each project whether it
+  is guided and how its brief stands (`absent`, `draft`, `confirmed`, `stale`), and nothing the brief says.
+- A sent report's reference reaches the agent only through `bug-report status`, which tells a tab
+  about its own drafts. Nothing is typed into a tab.
+
+`BugReportCollector` prepares files and makes no network call. One is made for each sheet. Its first
+`collect` gathers and redacts everything slow and keeps it in memory; each later one (a change of
+words, the conversation toggle) writes `report.json`, the files and the zip again. The log is read for
+at most 15 s; if that was not enough, `report.json` says which hours are incomplete.
+
+| File | What |
+|---|---|
+| `BugReportLiveState.swift` | `BugReportSnapshot.take`, the one step on the main actor: what only memory knows. `completed` adds the facts that cost a system call per tab, off it. |
+| `BugReportSources.swift` | What is read from disk, one function per file in the bundle. No folder is walked for whatever it holds, and no database is opened. |
+| `BugReportShape.swift` | The allow-list: the fields of each file in the bundle and what kind of thing each holds (a number, an id, a fixed word, a path, the app's text). A field the app starts writing later stays out until it is listed here. |
+| `BugReportIdentity.swift` | Every name this Mac has: projects, machines (destroyed ones too, from the cost ledger), accounts, pools, worktrees, people. Each gets a label. |
+| `BugReportVocabulary.swift` | The sentences Flight Deck can write itself, and the filter that lets nothing else through but numbers, ids, labels and the few words errors are made of. |
+| `BugReportLog.swift` | The unified log through `log show`, in slices read side by side, because `OSLogStore` gives an app only its present process. `BugReportProcess.swift` runs it, and `ditto`, under a time limit. |
+| `BugReportRedactor.swift` | The one gate. `redacted` cuts every file to its shape as the last step before it is written, and drops a file it does not know. |
+| `BugReportNames.swift` | Those names as they are looked for: in any case, in parts (an organization without its `Inc.`, both halves of an address), and inside longer words. |
+| `BugReportRules.swift` | The patterns for secrets and places, for prose and for what comes before the vocabulary. They start from `SecretRedaction`. |
+| `BugReportFolder.swift` | `Bug Reports/<id>/{files,bundle.zip}`, mode 0700, deleted on discard, after a successful send and after 7 days (checked at launch and every 6 hours). |
+| `BugReportSender.swift` | The multipart upload. Retries a lost connection or a 5xx inside the one call, which the contract makes safe; never a 4xx, never a redirect, and all of it within 3 minutes of the press. It checks the zip's sha256 before it uploads. The person's words go whole or are refused as too long; only the file list in `meta` is ever shortened. |
+
+The bundle holds `report.json` (version, draft, files, what was trimmed or left out),
+`live-state.json`, `swarms.json`, `task-leases.json`, `saved-tabs.json`, `lost-messages.jsonl`,
+`hosts.json`, `crashes.json` and `app-log.jsonl`; with a planning request, `intake.json`,
+`intake-rounds.json`, `intake-runs.json`, `intake-plan.md` and `intake-estimates.jsonl`; with a
+request or a tab, `swarm-log.jsonl`; and `transcript.jsonl` only when the person turned it on. A
+source that is absent, broken or slow (15 s) is a line in `report.json`, not a failure.
+
+**A report fits before it is shown.** A request should have 750 KB and may have 2 MB (`BugReportSize`): the
+server's free plan gives each one 10 ms, and lets only rare ones take longer. `Contents.fit` cuts the logs to
+that target by compressed size and from the oldest end: the conversation, then the app's log, then the crash
+reports, then the other logs. Each keeps its newest part, its line in the sheet says "Newest part only.", and
+`report.json` says how much went. The archive itself is then measured, and cut again if the estimate was short.
+The plan and the planning request's other files are never cut for this, and may take the report up to 2 MB.
+When even that is too little, the bundle is made all the same but marked `oversized`: the sheet names the file
+to move to the Trash, "Try again" lists what is left, and no press sends it as it is.
+
+**A report is a closed world (ruling R32).** Patterns find the secrets someone thought of, and each
+review found more. So the question is what may go in, not what must come out:
+
+- *What the app or a tool wrote* (log lines, errors, reasons) keeps Flight Deck's own **sentences**:
+  every string literal of the sources is one, cut at the values filled into it, and is looked for in
+  the line letter by letter. The values are judged each on its own. A number, a time, an id, a label, a
+  system path, the value of a field (`activity=idle`), a name from the sources (`boxEmpty`) and the few
+  hundred words that errors and tools are named with stay; the rest is `<word>`. Single words were the
+  list at first, 15,000 of them, and a client's sentence of ordinary words passed. An id the app did
+  not give is `id-3f9a2c`, the same for every mention in one report. The list is built into the app by
+  a build phase (`scripts/bug-report-vocabulary.py`); `BugReportVocabularyTests` fails when it is not
+  the one the sources make. A build without it masks every word.
+- *A title the app quotes* in a warning is its length (`BugReportShape.quoting`), and a reason names the
+  task it waits on by id only (`BugReportSnapshot.reason`). A new sentence built around a title, a note
+  or a request needs the same. An assignee stays when it is one of the app's names for agents.
+- *What an agent or its program printed* (its output, its error output, the detail of a diagnosis) is
+  the project's. `BugReportShape.error` keeps the errors that are known beforehand, the exit code and
+  the length.
+- *What people and models wrote* is left out, and its length is there instead. The exceptions are the
+  plan and the round notes of the request the report is about, the conversation when the person
+  turned it on, and the report's own title and description. Only the pattern rules stand over those,
+  so the sheet names the ones a report holds and says that names in them may remain.
+- *A name on this Mac* is its label everywhere (`project-2`, `account-1`, `pool-1`, `host-1`,
+  `worktree-1`), however ordinary a word it is: a project called `minutes` makes "30 minutes" read
+  "30 project-4". Only the product's and the agents' names are exempt. Fields with fixed words skip
+  names, so a person called Max does not change `"effort":"max"`.
+- *A path* is its project, its depth and its ending: `project-2/…/….ts`.
+
+A terminal's codes go before any rule looks: `[32mghp_…`, with only the escape character removed, hid
+the key behind it. Every pattern is bounded, a line of prose over 20,000 characters is only counted,
+and the deadline below is asked for between two rules, so no one line can hold a report up.
+
+Files in a planning folder are read only if the open file really is in that folder, under one name:
+agents write there, and a link could lead to a key. Redaction has 10 seconds for all files together;
+what is not done by then is dropped, oldest log lines first, and `report.json` says so.
+
+To decide what a report must hold, ask which fact settled a past bug:
+
+| Bug | Deciding fact | Where the report has it |
+|---|---|---|
+| A live agent shown as absent (`2898117a0`) | a status file naming a pid that started later | `live-state.json`: `statusFiles[].startedAt` beside `pidStartedAt` |
+| A phone message never typed (`d896ab134`) | no client attached to the tab's daemon | `live-state.json`: `tabs[].terminalAttached`, `queued` |
+| A task held 6.5 hours by a stopped agent (`444898e75`) | a standing API error with automatic retry off | `live-state.json`: `tabs[].apiError`, `settings.retryAPIErrors`; `task-leases.json`: `failing` |
+| A swarm frozen by a hung `br` (`512a9b5f5`) | a child process minutes old | `live-state.json`: `commandsRunning` |
+| A guided agent that keeps asking, or never asks | whether its gates are on, which needs a confirmed brief | `live-state.json`: `projects[].guided`, `brief` |
+| A tab stuck on "working" after its agent stopped | the agent's last record, and when | `live-state.json`: `tabs[].lastRecords` (kind and time of the last 20, for every agent) |
+| A swarm that never recovers from a lost prompt (`adf450aaa`) | an agent that never began its turn | `swarms.json`: `turnSeen`, `launchRetry`; `swarm-log.jsonl` |
+
+`BugReportCollectorTests` plants a canary of every private kind in every source and greps the
+unzipped bundle. `BugReportClosedWorldTests` puts a random word in every string, log line and file
+name, and none may come out. **Add a source, and add it to both, and its fields to
+`BugReportShape.files`.**
 
 ## Not yet built (design, not code)
 

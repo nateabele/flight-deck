@@ -38,7 +38,7 @@ struct PreferencesView: View {
                 .accessibilityIdentifier("prefs-tools")
                 .tag(PreferencesTab.tools)
 
-            DevicesSettingsTab(preferences: preferences, service: fleet)
+            DevicesSettingsTab(preferences: preferences, service: fleet, models: sessions.intakeService)
                 .tabItem { Label("Devices", systemImage: "iphone.and.arrow.forward") }
                 .accessibilityIdentifier("prefs-devices")
                 .tag(PreferencesTab.devices)

@@ -126,6 +126,47 @@ final class PluginReloadTests: XCTestCase {
         XCTAssertNil(PluginReload.leftover(in: "fix it /reload-plugins"), "the user's own text")
     }
 
+    // MARK: - The guide pack
+
+    private func refreshGuidePack(to copy: URL) -> Bool {
+        GuidePluginLocation.refreshAtStartup(source: plugin, destination: copy, defaults: defaults)
+    }
+
+    /// A release that changes only the guide pack used to leave `ClaudePlugin`'s fingerprint as it
+    /// was, so no open guided tab was ever told.
+    func testANewGuidePackIsCopiedAndReportedOnceAndOnlyWhereThereIsACopy() throws {
+        let copy = plugin.appendingPathExtension("copy"), skill = copy.appendingPathComponent("SKILL.md")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try write("one", to: "SKILL.md")
+        XCTAssertFalse(refreshGuidePack(to: copy))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "a developer gets no folder")
+
+        try ClaudePluginLocation.materialize(from: plugin, to: copy)
+        XCTAssertFalse(refreshGuidePack(to: copy), "the build that made the copy")
+        try write("two", to: "SKILL.md")
+        XCTAssertTrue(refreshGuidePack(to: copy))
+        XCTAssertEqual(try String(contentsOf: skill, encoding: .utf8), "two")
+        XCTAssertFalse(refreshGuidePack(to: copy))
+        XCTAssertTrue(PluginReload.pluginChanged(current: "v1", defaults: defaults), "a record of its own")
+    }
+
+    @MainActor
+    func testANewGuidePackMakesOnlyGuidedTabsStale() throws {
+        let preferences = PreferencesStore(persistence: nil)
+        let store = SessionStore(provider: nil, preferences: preferences)
+        preferences.setProjectSettings("/w/guided", ProjectSettings(guided: true))
+        let guided = store.newSession(in: URL(fileURLWithPath: "/w/guided")).id
+        let plain = store.newSession(in: URL(fileURLWithPath: "/w/plain")).id
+        let opened = store.newSession(in: URL(fileURLWithPath: "/w/guided")).id
+        var saved: Set<UUID> = []
+        store.armPluginReload(pluginChanged: false, guidePackChanged: true, adopted: [guided, plain]) { saved = $0 }
+        XCTAssertEqual(saved, [guided], "not \(opened), which this run launched with the new pack")
+        store.armPluginReload(pluginChanged: false, adopted: [guided, plain]) { saved = $0 }
+        XCTAssertEqual(saved, [])
+        store.armPluginReload(pluginChanged: true, adopted: [guided, plain]) { saved = $0 }
+        XCTAssertEqual(saved, [guided, plain])
+    }
+
     func testTheStaleRecordRoundTripsPerBuild() {
         let a = UUID()
         PluginReload.recordStale([a], in: defaults, debug: true)

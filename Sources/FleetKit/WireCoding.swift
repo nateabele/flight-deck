@@ -25,6 +25,7 @@ enum FleetEventTag: String, Codable {
     case sessionCloudChanged = "session.cloud"
     case sessionMovingChanged = "session.moving"
     case hostChanged = "host.changed"
+    case bookmarksChanged = "bookmarks.changed"
 }
 
 extension FleetEvent: Codable {
@@ -41,6 +42,7 @@ extension FleetEvent: Codable {
         case openPrompt
         case cloud, moving
         case host
+        case bookmarks
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -158,6 +160,9 @@ extension FleetEvent: Codable {
         case .hostChanged(let host):
             try c.encode(FleetEventTag.hostChanged, forKey: .t)
             try c.encode(host, forKey: .host)
+        case .bookmarksChanged(let bookmarks):
+            try c.encode(FleetEventTag.bookmarksChanged, forKey: .t)
+            try c.encode(bookmarks, forKey: .bookmarks)
         }
     }
 
@@ -245,6 +250,8 @@ extension FleetEvent: Codable {
                 moving: try c.decodeIfPresent(String.self, forKey: .moving))
         case .hostChanged:
             self = .hostChanged(try c.decode(WireHost.self, forKey: .host))
+        case .bookmarksChanged:
+            self = .bookmarksChanged(try c.decode([WireBookmark].self, forKey: .bookmarks))
         }
     }
 }

@@ -44,16 +44,26 @@ final class SwarmStoreTests: XCTestCase {
         XCTAssertEqual(old.map(\.cap), [3])
     }
 
-    /// Running comes back paused with the banner only until its reconcile resumes it; draining
-    /// stays draining, since it claims nothing new and pausing it lost its "finish, then stop".
-    func testRestorePausesRunningUntilReconciledAndKeepsDrainingDraining() {
+    /// Quitting never pauses or stops a swarm.
+    func testEverySwarmComesBackInTheStateItWasIn() {
         let store = SwarmStore(root: root)
-        store.save([record(.running, project: "/a"), record(.draining, project: "/b"),
-                    record(.paused, project: "/c"), record(.stopped, project: "/d")])
+        let states: [SwarmState] = [.running, .draining, .paused, .idle, .stopped]
+        var saved = states.enumerated().map { record($1, project: "/\($0)") }
+        saved[2].banner = "Paused: 3 launches in a row failed for k"
+        store.save(saved)
         let restored = SwarmStore(root: root).restore()
-        XCTAssertEqual(restored.map(\.state), [.paused, .draining, .paused, .stopped])
-        XCTAssertEqual(restored.map(\.banner), [SwarmStore.restartBanner, nil, nil, nil])
-        XCTAssertEqual(SwarmStore.restartBanner, "Swarm paused after restart · Resume")
+        XCTAssertEqual(restored.map(\.state), states)
+        XCTAssertEqual(restored.map(\.banner), saved.map(\.banner))
+    }
+
+    /// Saved by a build that paused running swarms at launch, and quit before it resumed them.
+    func testASwarmAnOlderBuildsRestartPausedRunsAgain() {
+        let store = SwarmStore(root: root)
+        var old = record(.paused, project: "/a"); old.banner = SwarmStore.restartBanner
+        store.save([old])
+        let restored = SwarmStore(root: root).restore()
+        XCTAssertEqual(restored.map(\.state), [.running])
+        XCTAssertEqual(restored.map(\.banner), [nil])
     }
 
     func testMissingOrCorruptFileLoadsEmpty() throws {

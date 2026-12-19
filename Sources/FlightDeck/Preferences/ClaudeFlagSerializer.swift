@@ -34,6 +34,8 @@ enum ClaudeFlagSerializer {
             case (_, .value(let raw)):
                 parts.append(spec.canonical)
                 parts.append(quotedValue(raw))
+            case (.repeated, .list(let items)) where !items.isEmpty:
+                for item in items { parts += [spec.canonical, quotedValue(item)] }
             case (_, .list(let items)):
                 // An empty list is parse-producible (`--add-dir` alone yields
                 // `.list([])`) and is the state the Preferences UI produces when a

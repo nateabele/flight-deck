@@ -10,22 +10,22 @@ extension SessionStore {
         return await awaitsAnswer(id) || sleepController.asleep.contains(id)
     }
 
-    /// The tab's agent said `BLOCKED:`, and nobody has answered.
+    /// The tab's agent said `BLOCKED:`, and nobody has answered. One that said `WAITING:` waits for no answer.
     func awaitsAnswer(_ id: UUID) async -> Bool {
         guard let swarm = swarmServiceIfBuilt else { return false }
-        if swarm.signals[id]?.blocked != nil { return true }
+        func isBlocked() -> Bool { swarm.signals[id].map { $0.blocked != nil && !$0.isForWork } ?? false }
+        if isBlocked() { return true }
         // After a relaunch the swarm knows of a block only once it was asked, and has read it.
         guard status(for: id)?.activity != .busy, swarm.allRecords.contains(where: { $0.agent(id)?.task != nil }),
               let url = swarm.transcriptURL(id) else { return false }
-        let isBlocked = await Task.detached(priority: .utility) { SwarmService.lastBlock(in: url) != nil }.value
-        return isBlocked || swarm.signals[id]?.blocked != nil
+        let saysSo = await Task.detached(priority: .utility) { SwarmService.lastBlock(in: url)?.isForWork == false }.value
+        return saysSo || isBlocked()
     }
 
     /// Tells a swarm's agent something that can wait until its swarm is not paused. Whether it has it.
-    /// The pause every launch begins with, which the first pass ends, is not one to wait for.
     func tellInRunningSwarm(_ id: UUID, _ text: String) async -> Bool {
         let isPaused = (swarmServiceIfBuilt?.allRecords ?? []).contains {
-            $0.state == .paused && $0.banner != SwarmStore.restartBanner && $0.agent(id)?.task != nil
+            $0.state == .paused && $0.agent(id)?.task != nil
         }
         guard let appNotice, !isPaused else { return false }
         return await appNotice(id, text)

@@ -11,6 +11,32 @@ final class IntakeGroupsUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// Kept on success too: these are the pictures a design review reads.
+    private func keep(_ app: XCUIApplication) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// A closed project is one line: what it needs, with no swarm card under it.
+    func testAClosedProjectIsOneLine() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UITestHarness", "intakeGroups"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Expand larkos"].waitForExistence(timeout: 20))
+        keep(app)
+        XCTAssertEqual(app.buttons["Expand larkos"].value as? String,
+                       "3 sessions, 1 session waiting for you, 1 plan needs you, 1 working, 1 unread")
+        XCTAssertEqual(app.buttons["Expand harbor"].value as? String, "2 sessions, 1 working")
+        XCTAssertEqual(app.buttons["Expand pelican"].value as? String, "2 sessions")
+        XCTAssertFalse(app.staticTexts["swarm-card-title"].exists, "closing a project must not put its swarm cards back")
+        XCTAssertLessThan(app.buttons["Expand harbor"].frame.minY - app.buttons["Expand larkos"].frame.minY, 80)
+
+        app.buttons["Expand larkos"].press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Pause Ready tasks"].firstMatch.waitForExistence(timeout: 5), "its swarms can still be paused")
+        keep(app)
+    }
+
     func testChevronTogglesTheGroupAndTheRowStillPushes() {
         let app = XCUIApplication()
         app.launchArguments += ["-UITestHarness", "intakeGroups"]

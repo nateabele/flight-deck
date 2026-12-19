@@ -1,0 +1,38 @@
+#!/bin/zsh -f
+# Runs one guide hook for any agent: fd-guide-hook <orientation|ask-gate|stop-gate> <agent>.
+# A hook never fails closed on its own error. A missing fd-guide prints nothing and exits 0,
+# because a hook that exits non-zero here would block the agent for a fault the person cannot fix.
+# Only the decision fd-guide itself returns can deny or block.
+#
+# `-f` skips the person's .zshenv: the agent parses this script's output as JSON, and one line printed
+# in front of it would lose the decision.
+
+# Outside a guided tab nothing changes. grok loads its hooks in every tab on the account, so this is
+# what keeps a developer's tab as it was.
+[[ $FD_GUIDED == 1 ]] || exit 0
+
+bin=
+if [[ -n $FLIGHTDECK_GUIDE_BIN && -x $FLIGHTDECK_GUIDE_BIN ]]; then
+  bin=$FLIGHTDECK_GUIDE_BIN
+elif [[ -n $FLIGHTDECK_CLI && -x ${FLIGHTDECK_CLI:h}/fd-guide ]]; then
+  bin=${FLIGHTDECK_CLI:h}/fd-guide
+else
+  bin=$(command -v fd-guide 2>/dev/null)
+fi
+
+if [[ $1 == orientation ]]; then
+  # Switched off since the tab was launched (GuideOffMarker). `fd-guide` checks this itself for the gates.
+  [[ $(cat "$FD_GUIDE_OFF" 2>/dev/null) == off ]] && exit 0
+  # A swarm worker has nobody to interview, so it is sent to neither new-project nor guide-start.
+  text=guided-start
+  [[ $FD_GUIDE_ROLE == worker ]] && text=guided-worker
+  cat "${0:A:h}/../context/$text.md" 2>/dev/null
+  # With the answer claude would otherwise run a command for, in front of the person, before its first word.
+  if [[ $text == guided-start && -n $bin ]]; then
+    brief=$("$bin" brief status 2>/dev/null) && [[ -n $brief ]] && print -r -- $'\n'"Guide status: $brief"
+  fi
+  exit 0
+fi
+
+[[ -n $bin ]] || exit 0
+exec "$bin" hook "$1" --agent "$2"

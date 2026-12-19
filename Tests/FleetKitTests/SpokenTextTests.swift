@@ -188,4 +188,117 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertEqual(SpokenText.planTitle("no heading here"), "a plan")
         XCTAssertEqual(SpokenText.planTitle(nil), "a plan")
     }
+
+    // MARK: planChunks
+
+    func testPlanChunksReadHeadingsTablesAndCodeAsSentences() {
+        let plan = """
+        # Seed the cache
+
+        ## Steps
+        - Add a key
+        - Warm it
+
+        | Topic | Choice |
+        |---|---|
+        | Store | Redis |
+
+        ```swift
+        let x = 1
+        ```
+        """
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "Seed the cache. Steps. Add a key. Warm it. Topic: Store. Choice: Redis. There's a code example on screen.")
+    }
+
+    /// A `#` or `|` line inside a fence is code. An unterminated fence runs to the end.
+    func testPlanChunksTreatFencedHashAndPipeLinesAsCode() {
+        let plan = "Before.\n\n```sh\n# not a heading\n| not | a row |\n```\nAfter.\n\n```\n# cut off"
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "Before. There's a code example on screen. After. There's a code example on screen.")
+    }
+
+    /// A wrapped paragraph is one sentence, and so is a list item wrapped over lines.
+    func testPlanChunksJoinWrappedLines() {
+        let plan = "First half of a\nsentence that wraps\n\n1. A numbered item\n   that wraps too\n2. Next"
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "First half of a sentence that wraps. A numbered item that wraps too. Next.")
+    }
+
+    func testPlanChunksKeepAnExistingEndMarkAndSwapATrailingColon() {
+        XCTAssertEqual(SpokenText.planChunks("## Why?\nSteps:\n- one").joined(separator: " "), "Why? Steps. one.")
+    }
+
+    func testPlanChunksSplitALongPlanIntoChunks() {
+        let plan = (1...30).map { "- Item number \($0) is here" }.joined(separator: "\n")
+        let chunks = SpokenText.planChunks(plan)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertTrue(chunks.allSatisfy { SpokenText.wordCount($0) <= 40 })
+        XCTAssertTrue(chunks[0].hasPrefix("Item number 1 is here."))
+    }
+
+    func testPlanChunksOfNothingAreEmpty() {
+        XCTAssertEqual(SpokenText.planChunks(""), [])
+        XCTAssertEqual(SpokenText.planChunks("\n---\n\n"), [])
+    }
+
+    /// A one-line ```code``` is inline code, not a fence: it must not swallow the plan.
+    func testPlanChunksSingleLineTripleBacktickDoesNotSwallowThePlan() {
+        let spoken = SpokenText.planChunks("Before.\n\n```let x = 1```\n\nAfter that, ship it.\n- Last step").joined(separator: " ")
+        XCTAssertTrue(spoken.contains("After that, ship it."), spoken)
+        XCTAssertTrue(spoken.contains("Last step."), spoken)
+        XCTAssertFalse(spoken.contains(SpokenText.codeExampleLine), spoken)
+    }
+
+    /// A fence closes with its own marker: ``` inside ~~~ is code, and so is a shorter run.
+    func testPlanChunksFenceClosesOnlyWithItsOwnMarker() {
+        let tilde = "Before.\n\n~~~\n```\nstill code\n~~~\nAfter."
+        XCTAssertEqual(SpokenText.planChunks(tilde).joined(separator: " "),
+            "Before. There's a code example on screen. After.")
+        let long = "Before.\n\n````\n```\nstill code\n````\nAfter."
+        XCTAssertEqual(SpokenText.planChunks(long).joined(separator: " "),
+            "Before. There's a code example on screen. After.")
+    }
+
+    /// A fence can open on a list item's own line. Read as text, its closing line would open a
+    /// fence of its own and swallow the rest of the plan.
+    func testPlanChunksFenceOpeningOnAListItem() {
+        for marker in ["-", "*", "1.", "- 2)"] {
+            let plan = "Before.\n\n\(marker) ```sh\n  # code\n  ```\n- After that, ship it."
+            XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+                "Before. There's a code example on screen. After that, ship it.", marker)
+        }
+    }
+
+    /// Inside a quote every line of the fence, its closing one included, carries the `>`.
+    func testPlanChunksFenceOpeningOnAQuotedLine() {
+        for lead in ["> ", ">", "> > ", "- > "] {
+            let rest = lead.replacingOccurrences(of: "-", with: " ")
+            let plan = "Before.\n\n\(lead)```sh\n\(rest)# code\n\(rest)```\n\nAfter that, ship it."
+            XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+                "Before. There's a code example on screen. After that, ship it.", lead)
+        }
+        XCTAssertEqual(SpokenText.planChunks("> - ```sh\n>   make\n>   ```\n> Then rest.").joined(separator: " "),
+            "There's a code example on screen. Then rest.")
+    }
+
+    /// A quote that ends takes its unclosed fence with it.
+    func testPlanChunksUnclosedQuotedFenceEndsWithTheQuote() {
+        XCTAssertEqual(SpokenText.planChunks("> ```\n> make\n\nAfter that, ship it.").joined(separator: " "),
+            "There's a code example on screen. After that, ship it.")
+    }
+
+    /// Inline code on an item or a quoted line is still not a fence.
+    func testPlanChunksInlineTripleBacktickOnAnItemIsNotAFence() {
+        let spoken = SpokenText.planChunks("- ```make```\n> ```test```\n\nShip it.").joined(separator: " ")
+        XCTAssertTrue(spoken.contains("Ship it."), spoken)
+        XCTAssertFalse(spoken.contains(SpokenText.codeExampleLine), spoken)
+    }
+
+    /// A sentence closed inside quotes or brackets is already ended: no extra full stop.
+    func testPlanChunksAddNoStopAfterAClosingQuoteOrBracket() {
+        let plan = "He said \"done.\"\n\nIs it ready?)\n\nAnd \"why?\"\n\nNo mark\n"
+        XCTAssertEqual(SpokenText.planChunks(plan).joined(separator: " "),
+            "He said \"done.\" Is it ready?) And \"why?\" No mark.")
+    }
 }

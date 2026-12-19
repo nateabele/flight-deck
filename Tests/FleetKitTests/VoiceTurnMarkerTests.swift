@@ -86,4 +86,37 @@ final class VoiceTurnMarkerTests: XCTestCase {
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
         XCTAssertEqual(try decoder.decode(VoiceTurnMarker.self, from: data).token, token)
     }
+
+    /// A whole second, because the file stores no fractions.
+    private let written = Date(timeIntervalSince1970: 1_000_000)
+
+    /// The prompt it was written for never fired a hook; the next one was typed at the desk.
+    func testStaleUserPromptMarkerIsRefusedAndRemoved() {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let tab = UUID()
+        VoiceTurnMarkers.write(.init(event: .userPromptSubmit, token: UUID(), writtenAt: written), tab: tab, eventDirectory: dir)
+        XCTAssertFalse(VoiceTurnMarkers.consume(
+            hookEvent: "UserPromptSubmit", toolUseID: nil, tab: tab.uuidString, eventDirectory: dir,
+            now: written.addingTimeInterval(61)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: VoiceTurnMarkers.url(tab: tab, eventDirectory: dir).path))
+    }
+
+    func testUserPromptMarkerIsGoodForSixtySeconds() {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let tab = UUID()
+        VoiceTurnMarkers.write(.init(event: .userPromptSubmit, token: UUID(), writtenAt: written), tab: tab, eventDirectory: dir)
+        XCTAssertTrue(VoiceTurnMarkers.consume(
+            hookEvent: "UserPromptSubmit", toolUseID: nil, tab: tab.uuidString, eventDirectory: dir,
+            now: written.addingTimeInterval(60)))
+    }
+
+    /// An allowed command can run for minutes before its `PostToolUse` fires.
+    func testPostToolUseMarkerHasNoAgeLimit() {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let tab = UUID()
+        VoiceTurnMarkers.write(.init(event: .postToolUse, toolUseID: "toolu_A", token: UUID(), writtenAt: written), tab: tab, eventDirectory: dir)
+        XCTAssertTrue(VoiceTurnMarkers.consume(
+            hookEvent: "PostToolUse", toolUseID: "toolu_A", tab: tab.uuidString, eventDirectory: dir,
+            now: written.addingTimeInterval(600)))
+    }
 }

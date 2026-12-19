@@ -63,6 +63,9 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// model. `timelineModels[id]?.promptTyped` only reaches a tab someone has opened, and a
     /// prompt spoken from the lock screen is exactly one nobody opened.
     @ObservationIgnored var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
+    /// Voice mode's hook on every `.promptExpired`, for the same reason as `onPromptTyped`: a
+    /// spoken prompt's tab usually has no timeline model to hear it.
+    @ObservationIgnored var onPromptExpired: ((_ session: UUID, _ token: UUID) -> Void)?
     /// Voice mode's hook on the session list. `previous` is `nil` for every update during a
     /// resync (from `.connected` until the connector is caught up), so the listener treats them
     /// as a baseline instead of announcing what changed while the phone was away as if it just
@@ -440,6 +443,38 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     func viewing(_ session: UUID?) { connector?.send(.viewing(session: session)) }
 
     /// Rename a tab. The title is sanitised on the Mac, per agent — see the command.
+    func bookmark(_ id: UUID) -> WireBookmark? { fleet.bookmarks?.first { $0.id == id } }
+
+    /// The bookmark removed a moment ago, while the list offers Undo.
+    private(set) var removedBookmark: UUID?
+
+    /// Only reachable from a row, and a row exists only when the Mac's snapshot carried
+    /// `bookmarks`: an older Mac drops the socket on the op.
+    func actOnBookmark(_ id: UUID, _ action: BookmarkAction) {
+        guard fleet.bookmarks != nil else { return }
+        connector?.send(.bookmark(id: id, action: action))
+    }
+
+    func removeBookmark(_ id: UUID) {
+        actOnBookmark(id, .remove)
+        removedBookmark = id
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            if self?.removedBookmark == id { self?.removedBookmark = nil }
+        }
+    }
+
+    func restoreBookmark(_ id: UUID) {
+        removedBookmark = nil
+        actOnBookmark(id, .restore)
+    }
+
+    func readBookmark(_ id: UUID, path: String?, offset: Int64, limit: Int, maxPixel: Int?,
+                      then completion: @escaping (Result<WireFileChunk, FleetRequestError>) -> Void) {
+        guard let connector, fleet.bookmarks != nil else { return completion(.failure(.disconnected)) }
+        connector.requestBookmark(id: id, path: path, offset: offset, limit: limit, maxPixel: maxPixel, then: completion)
+    }
+
     func renameSession(_ id: UUID, to title: String) {
         connector?.send(.renameSession(id: id, title: title))
     }
@@ -1146,6 +1181,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                     self?.onPromptTyped?(id, token)
                 case .promptExpired(let id, let token):
                     self?.timelineModels[id]?.promptExpired(token)
+                    self?.onPromptExpired?(id, token)
                 case .sessionAdded, .sessionRemoved:
                     // The only two events that can change the reopen stack: a session leaving
                     // is exactly what makes it reopenable, and one reappearing (this phone's

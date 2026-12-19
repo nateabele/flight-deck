@@ -204,6 +204,13 @@ final class AppNoticeTests: XCTestCase {
         XCTAssertFalse(may)
     }
 
+    func testAnAgentThatWaitsForWorkMayBeTold() async throws {
+        let r = try rig(agent: .claude)
+        r.swarm.recordSignals([.waiting("fx-9: the merge")], session: r.tab)
+        let may = await r.store.canTell(r.tab)
+        XCTAssertTrue(may)
+    }
+
     // MARK: A paused swarm
 
     func testTheCutoversNoticeIsOwedInAPausedSwarm() async throws {
@@ -218,12 +225,10 @@ final class AppNoticeTests: XCTestCase {
         XCTAssertEqual(going.spy.sent, [prefix + "no more mail"])
     }
 
-    /// A launch pauses every running swarm until the reconciler's first pass, which on the cutover's own
-    /// launch has every released task to stamp. That pause is nobody's wish.
-    func testTheCutoversNoticeDoesNotWaitForARestartsOwnPause() async throws {
+    /// A restored swarm starts no work before the reconciler's first pass, but it is not paused.
+    func testTheCutoversNoticeDoesNotWaitAfterARestart() async throws {
         let r = try rig(state: .running)
-        XCTAssertEqual(r.swarm.allRecords.map(\.state), [.paused])
-        XCTAssertEqual(r.swarm.allRecords.map(\.banner), [SwarmStore.restartBanner])
+        XCTAssertEqual(r.swarm.allRecords.map(\.state), [.running])
         let told = await r.cutover()
         XCTAssertTrue(told)
         XCTAssertEqual(r.spy.sent, [prefix + "no more mail"])

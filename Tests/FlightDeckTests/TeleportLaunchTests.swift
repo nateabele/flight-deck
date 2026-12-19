@@ -652,6 +652,35 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(provider.configs.last?.workingDirectory, worktree)
     }
 
+    /// The same for a checkout opened through a link: the tab is filed under the link, and claude
+    /// reports the folder. Read as two places, the checkout passes for a worktree of its own.
+    func testATeleportTabInACheckoutOpenedThroughALinkMakesAWorktree() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("teleport link \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let real = root.appendingPathComponent("real"), link = root.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        for transcript in [true, false] {
+            let persistence = FakePersistence()
+            persistence.stored = SessionSnapshot(
+                sessions: [.init(
+                    id: UUID(), title: title, workingDirectory: link.path, transcriptDirectory: real.path,
+                    pinnedConversationID: UUID(), agent: .claude, cloudSessionID: cloudID.rawValue
+                )],
+                selectedSessionID: nil, sessionCounter: 1
+            )
+            let provider = CapturingProvider(), index = LinkRecordingIndex()
+            index.sessions = [storedSession()]
+            let store = makeStore(persistence: persistence, provider: provider, index: index)
+            store.transcriptFileExists = { _ in transcript }
+
+            XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+            await store.settleTeardownsForTesting()
+
+            XCTAssertEqual(provider.configs.map(\.workingDirectory), [worktree], "transcript: \(transcript)")
+        }
+    }
+
     /// ⌘⇧T (and the phone's reopen) go through `resumeExisting`: a reopened teleport tab whose
     /// worktree is gone gets it back, transcript or not.
     func testReopenOfATeleportTabWhoseWorktreeIsGoneRebuildsIt() async throws {
