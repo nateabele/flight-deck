@@ -201,7 +201,8 @@ final class SwarmLaneTests: XCTestCase {
         while try r.swarm(b).setupRun == nil { try await Task.sleep(nanoseconds: 2_000_000) }
         let old = r.service!
         r.relaunch()
-        XCTAssertEqual(try r.swarm(b).state, .paused)
+        // Quitting never paused it. The hold is what keeps it from claiming until its worktree is ready.
+        XCTAssertEqual(try r.swarm(b).state, .running)
         XCTAssertEqual(try r.swarm(b).hold, .preparing)
         r.rig.now += 21
         await r.reconciler.pass()
@@ -228,6 +229,27 @@ final class SwarmLaneTests: XCTestCase {
         await r.pass()
         XCTAssertEqual(try r.swarm(b).state, .paused, "a restart does not try again by itself")
         XCTAssertEqual(r.setup.runs.count, 1)
+    }
+
+    /// A pause that the swarm chose over its lane is not the old pause at launch: a person still has to put it
+    /// right, so the restart neither lifts it nor lets the swarm claim anything meanwhile.
+    func testAPauseOverTheLaneStaysPausedAfterARestartAndTheFirstPass() async throws {
+        r.readiness = .ready(LaneSettings(setup: "make deps", gate: "true"))
+        r.setup.outcome = .finished(3)
+        let (_, b) = try await r.two()
+        let before = try r.swarm(b)
+        XCTAssertEqual(before.state, .paused)
+        let banner = try XCTUnwrap(before.banner)
+
+        r.relaunch()
+        XCTAssertEqual(try r.swarm(b).state, .paused, "as saved")
+        XCTAssertEqual(try r.swarm(b).banner, banner)
+        await r.service.releaseRestored()
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).state, .paused, "the app's first pass lets running swarms go on, not this one")
+        XCTAssertEqual(try r.swarm(b).banner, banner)
+        XCTAssertEqual(r.claimed, ["a1"])
+        XCTAssertEqual(r.setup.runs.count, 1, "its setup is not run again by itself")
     }
 
     func testResumeTriesTheWorktreeAgain() async throws {
@@ -479,6 +501,8 @@ final class SwarmLaneTests: XCTestCase {
         r.relaunch()
         r.service.resume(swarm: try r.swarm(b).id)
         await r.settle()
+        await r.pass()
+        // The first pass after the launch lets the swarm start its worktree; the next one reads what is in it.
         await r.pass()
         XCTAssertTrue(r.claimed.contains("b1"))
     }

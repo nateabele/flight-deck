@@ -76,6 +76,7 @@ final class TaskPromptTests: XCTestCase {
             let text = TaskPrompt.text(for: task, lane: lane, stack: "dev-db")
             XCTAssertTrue(text.contains("\n" + branchRule + "\n"), text)
             XCTAssertTrue(text.contains("\n" + stackRule + "\n"), text)
+            XCTAssertTrue(text.contains(TaskPrompt.waitRules), "an agent in a lane stops for other work as any other does, and it is never cut")
             XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
             XCTAssertNil(PromptText.rejection(for: text))
             let main = TaskPrompt.text(for: task)
@@ -84,9 +85,8 @@ final class TaskPromptTests: XCTestCase {
         }
     }
 
-    private static let everywhere = """
-        If you are blocked, say so in one line that starts with BLOCKED:, then stop.
-        """ + "\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules
+    private static let everywhere = TaskPrompt.waitRules
+        + "\nIf only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules
 
     private static let locked = """
         Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.

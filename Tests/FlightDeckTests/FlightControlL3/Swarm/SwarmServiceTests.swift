@@ -340,7 +340,7 @@ final class SwarmServiceTests: XCTestCase {
         }
         rig.store.save(swarms)
         let s = service(rig)
-        await s.resumeRestored()
+        await s.releaseRestored()
         await s.settle()
 
         func until(_ condition: () -> Bool) async {

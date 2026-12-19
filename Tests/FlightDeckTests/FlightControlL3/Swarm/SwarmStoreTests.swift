@@ -56,6 +56,22 @@ final class SwarmStoreTests: XCTestCase {
         XCTAssertEqual(restored.map(\.banner), saved.map(\.banner))
     }
 
+    /// A swarm that paused itself on purpose (its lane, a landing) stays paused: only the banner that the build
+    /// before this one gave every swarm at launch means "running".
+    func testASwarmPausedOnPurposeStaysPausedAfterARestart() {
+        let store = SwarmStore(root: root)
+        let banners = ["Its worktree could not be made: its setup command failed with exit code 3",
+                       "Its worktree is on no branch, not on fc/search-1a2b3c4d",
+                       "Paused: 3 launches in a row failed for k"]
+        let saved = banners.enumerated().map { i, banner -> SwarmRecord in
+            var r = record(.paused, project: "/\(i)"); r.banner = banner; return r
+        }
+        store.save(saved)
+        let restored = SwarmStore(root: root).restore()
+        XCTAssertEqual(restored.map(\.state), [.paused, .paused, .paused])
+        XCTAssertEqual(restored.map(\.banner), banners)
+    }
+
     /// Saved by a build that paused running swarms at launch, and quit before it resumed them.
     func testASwarmAnOlderBuildsRestartPausedRunsAgain() {
         let store = SwarmStore(root: root)
