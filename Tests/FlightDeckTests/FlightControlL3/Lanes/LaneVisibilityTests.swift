@@ -223,6 +223,24 @@ final class LaneVisibilityTests: XCTestCase {
         XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
     }
 
+    /// The listing of branches starts beside the head. When git fails for the head the look is over: a look right
+    /// after must not join the listing that was left under way, and take its failure as its own answer.
+    func testALookAfterAFailedOneDoesNotJoinItsLeftoverListing() async throws {
+        try rig.commit("p1", in: rig.lane)
+        await closeInLane("p1")
+        runner.fail { $0.first == "rev-parse" || $0.first == "for-each-ref" }
+        runner.hold(true, only: "for-each-ref")
+        let first = Task { await self.hidden(in: self.rig.main) }
+        while !runner.calls.contains(where: { $0.first == "for-each-ref" }) { try await Task.sleep(nanoseconds: 2_000_000) }
+        // Git works again from here on; the listing that is under way was asked while it failed, and ends later.
+        runner.work()
+        Task { try? await Task.sleep(nanoseconds: 150_000_000); self.runner.hold(false) }
+        let failed = await first.value
+        XCTAssertEqual(failed, ["a1": HiddenCode(prerequisite: "p1", unsure: true)])
+        let waits = await hidden(in: rig.main)
+        XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")], "a finished failure is not joined by a later look")
+    }
+
     /// "On its way" is true of one of them, so the reason does not say that git could not tell.
     func testAKnownReasonComesBeforeAnUnansweredOne() async throws {
         let unanswered = try rig.commit("p1", in: rig.lane)

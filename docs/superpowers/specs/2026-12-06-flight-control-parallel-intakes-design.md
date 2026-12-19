@@ -262,7 +262,8 @@ build and are given here as ruled and built. They win over the rest of this docu
    rights, outside an agent's sandbox, by themselves after each wave. The tests' environment leaves the control socket
    variable out; that does not close the socket (`flightdeck` finds the default one), which is in FOLLOWUPS. Only an
    approved `main` is acted on: while the settings wait for approval nothing is merged into a lane from it, noted as
-   landed on it or retired because of it. With no `main` in the file, the screen says which branch Landing updates now.
+   landed on it or retired because of it; the same while the settings are gone (file deleted, `gate` empty), since git's
+   default is not what was approved either. With no `main` in the file, the screen says which branch Landing updates now.
 3. **Files are copied, never linked,** as clones that take no space until they change. git shows a link to an
    ignored folder as untracked. `.beads` and `.git` are never copied. The proposal comes from what git ignores
    and from the project's scripts, not from earlier build failures.

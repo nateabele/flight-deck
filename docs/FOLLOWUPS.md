@@ -5903,6 +5903,14 @@ A second intake works on its own branch, and its waves land on main through the 
   but `flightdeck` is on `PATH` and, with no variable, finds the default state folder's `control.sock`
   (`Sources/FlightDeckTool/main.swift`); a caller with no token counts as a person. To close it: no `flightdeck` on the
   tests' `PATH`, or a caller kind for the tests that the socket refuses. Until then the approval screen is the control.
+- **A stopped agent can wait for the approval and nobody is told** (R3). When the settings wait for approval and an agent
+  stopped for code that is on main, main does not come in (right), but a lane with no closed wave has no landing and no
+  standstill line: neither card nor alert names the approval until the person opens Settings. Fix: say
+  `LandingText.needsApproval` on the card when the name is `.unapproved` and a stopped agent waits.
+- **A finished intake whose lane was kept comes back to life at the next start of the app** (R5). A kept lane is tried
+  again at each start; if the settings wait for approval then, `hasUnlandedWork` is true and `landAgain` launches its swarm,
+  and the person gets "Landing stopped" for work that landed long ago. It ends by itself after the approval. Fix: in
+  `retire`, leave the record alone when the name is `.unapproved`.
 - **`stack` and `stackName` are outside the approval.** A change needs no approval and is not on the review screen. With
   `perLane` the tests no longer wait for the shared stack, so a pull that flips it changes what runs at the same time.
 - **If every slot is held by a stopped agent, the task they wait for gets no slot,** step back or not (the lane's cap is

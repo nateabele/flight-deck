@@ -175,7 +175,7 @@ public enum LandingText {
                                   options: .regularExpression)
     }
 
-    public static let notSetUp = "separate branches are no longer set up for this project"
+    public static let notSetUp = "the project's settings for separate branches are gone, or have no test command: restore the settings file in the project's .flightdeck folder, or set the project up again in Settings"
     public static let needsApproval = "the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval"
     public static func invalidSettings(_ why: String) -> String { "the settings for separate branches cannot be used: " + plain(why) }
     public static let stopped = "its agents were stopped"
