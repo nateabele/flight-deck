@@ -5909,8 +5909,20 @@ A second intake works on its own branch, and its waves land on main through the 
   `LandingText.needsApproval` on the card when the name is `.unapproved` and a stopped agent waits.
 - **A finished intake whose lane was kept comes back to life at the next start of the app** (R5). A kept lane is tried
   again at each start; if the settings wait for approval then, `hasUnlandedWork` is true and `landAgain` launches its swarm,
-  and the person gets "Landing stopped" for work that landed long ago. It ends by itself after the approval. Fix: in
-  `retire`, leave the record alone when the name is `.unapproved`.
+  and the person gets "Landing stopped" for work that landed long ago. It ends by itself after the approval, but not when
+  the settings file is gone (for example the main checkout is on another branch, or the file was deleted on purpose): then it
+  stands until the project is set up again or the person stops the swarm. Fix: in `retire`, leave the record alone when
+  the name is `.unapproved`.
+- **A tag with main's name stops every landing** (R6). `symbolic-ref --short` answers `heads/main` when a tag `main` exists,
+  so `notOn` says the main checkout is on `heads/main`, not on `main`, until the tag is deleted. It fails safe. Fix: ask
+  `symbolic-ref -q HEAD` and compare with `refs/heads/` plus the branch name.
+- **An approved file with no `main` follows git's default, which can change with no question** (R7). The person approves
+  "which is now trunk", then switches the main checkout to another branch, and that branch is merged into lanes and landed
+  on; a first `origin/HEAD` that names another local branch does the same. It is the one state in which a branch that the
+  person never saw named is acted on. Fix: write the resolved name into the file at the approval, or keep it beside the digest.
+- **A landing that halted because `main` did not exist stays halted after the name is put right** (R8). `.missing` halts
+  with no cause, so an approval in Settings does not end it: the card keeps saying that the branch is missing until Retry or
+  a new wave. The person was alerted, and Retry works. Fix: give that halt the settings as its cause.
 - **`stack` and `stackName` are outside the approval.** A change needs no approval and is not on the review screen. With
   `perLane` the tests no longer wait for the shared stack, so a pull that flips it changes what runs at the same time.
 - **If every slot is held by a stopped agent, the task they wait for gets no slot,** step back or not (the lane's cap is
