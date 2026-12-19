@@ -425,8 +425,10 @@ final class LaneEndToEndTests: XCTestCase {
         let question = try await rig.question()
         let blame = try XCTUnwrap(LaneEndToEndRig.answers(in: question.text).first { $0.contains("landing blame") }).replacingOccurrences(of: "<task id>", with: "b1")
         try await rig.run(blame, as: question.tab, in: rig.landing)
-        await rig.beats(120)
         let why = "Landing stopped: History is archived, so nobody can fix b1. Restore it, then retry"
+        // The swarm winds down in its own time, which a loaded Mac stretches: it stops once it says so, and then stays so.
+        try await rig.until("the landing stops") { try rig.landings.view(rig.record("History").id)?.line == why }
+        await rig.beats(120)
         XCTAssertEqual(rig.landings.view(try rig.record("History").id)?.line, why)
         XCTAssertEqual(rig.notifier.notes.map(\.title), ["A landing stopped"], "and the person hears it once")
         let during = try await rig.main()
