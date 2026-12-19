@@ -85,9 +85,10 @@ struct LandingGit: Sendable {
         /// Why none is.
         case missing(String)
         case unknown
-        /// The project's settings name one, and they wait for the person's approval: nobody chose it yet, so
-        /// nothing is cut from it, merged from it, compared with it or noted as landed on it.
-        case unapproved
+        /// No approved settings name one: they wait for the person's approval, or are gone (the file is deleted or
+        /// `gate` is empty). Nobody chose a branch then, git's own default included, so nothing is cut from it,
+        /// merged from it, compared with it or noted as landed on it. The text says why, and what to do.
+        case unapproved(String)
     }
 
     /// `name` is the project's own setting. A wrong one is an error, and no other branch takes its place: a
@@ -569,7 +570,7 @@ struct LandingGit: Sendable {
         // Never stopped: git killed while it writes the checkout leaves half a landing there.
         guard let out = await git(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", merge], in: top,
                                   within: limit, stop: false, config: Self.noMergeOptions(branch)) else {
-            return await isAncestor(merge, of: branch, in: top) == true ? .landed : .failed(Self.noAnswer)
+            return await isAncestor(merge, of: "refs/heads/" + branch, in: top) == true ? .landed : .failed(Self.noAnswer)
         }
         if out.exitCode == 0 {
             await forget(Self.partlyWritten, in: top)
@@ -778,7 +779,7 @@ struct LandingGit: Sendable {
     /// After a fast-forward that git calls done: the branch is at the merge, or an agent has committed on top
     /// of it. The merge as a second parent would be a merge that nobody tested.
     private func arrived(_ merge: String, from old: String, on branch: String, words: String, in checkout: String) async -> Landed {
-        guard let now = await tip(branch, in: checkout),
+        guard let now = await tip("refs/heads/" + branch, in: checkout),
               let since = await git(["rev-list", "--first-parent", now, "^" + old], in: checkout), since.exitCode == 0 else { return .failed(Self.noAnswer) }
         if Self.line(since).components(separatedBy: "\n").contains(merge) { return .landed }
         let current = await self.branch(of: checkout)
@@ -833,7 +834,9 @@ struct LandingGit: Sendable {
     /// fast-forwarded. `git merge` there would refuse while anything is staged, and an agent's commit
     /// would conclude it.
     func update(lane worktree: String, branch: String, main: String) async -> Update {
-        guard let tip = await tip(main, in: worktree) else { return .busy("There is no commit \(main).") }
+        // The full name: git takes a tag called `main` before the branch for a bare one, and the checks that let main
+        // come in looked at the branch.
+        guard let tip = await tip("refs/heads/" + main, in: worktree) else { return .busy("There is no commit \(main).") }
         // Again when an agent commits in between, but not for ever.
         for _ in 0..<3 {
             guard let mine = await self.tip("HEAD", in: worktree), let current = await isAncestor(tip, of: mine, in: worktree),

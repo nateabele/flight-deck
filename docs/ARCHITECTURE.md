@@ -5087,7 +5087,13 @@ live intake pays nothing for this: no git call, no new file. Spec:
   answers `.unapproved` for every caller: nothing is cut from the branch, merged from it into a lane, compared with it
   or noted as landed on it, and no lane is retired because of it (`hasUnlandedWork` stays true). The landing of a lane
   stops with the approval text (`until: .settings`) and goes on by itself once the settings are `.ready`, also when the
-  old text is restored. A project that is not set up still uses git's own default, as before.
+  old text is restored. **The same for settings that are gone** (`lanes.json` deleted, or `gate` empty: `.notSetUp`): git's
+  default branch is not what was approved either, so `mainBranch(of:)` answers `.unapproved` with a sentence that says the
+  project's settings are gone or have no test command and what to do. A lane exists only in a project that was set up, and no
+  lane is cut in that state, so a project without lanes never asks. A lane of a project whose file was removed on purpose is
+  not retired until the project is set up again; stopping its swarm and removing its worktree by hand stay possible. Main is
+  merged into a lane by its full name `refs/heads/<main>` (and landed and compared the same way), since git takes a tag
+  of the same name first for a bare one.
 - `LaneKeeper.mainBranch(of:)` is the one answer to which branch is main. A `main` that does not exist is
   an error, and no other branch takes its place: a lane would land there. With none set it is the branch
   `origin/HEAD` names, then `main`, then `master`, then what the main checkout is on.
@@ -5412,7 +5418,7 @@ the five that end by themselves (marked).
 | Landing waits for you: it has waited 30 minutes for <files> | The agents of main have had them open all that time | Ask them to commit, or commit |
 | Landing waits for you: <task> closed with work that is not on <branch> | A commit that closed a task is on another branch only | Bring the work onto the branch, or press Retry if nothing is missing |
 | Landing waits for you, or stopped: the branch <branch> is gone (ends by itself once it is back) | Nothing of it lands until it is there again | Put the branch back |
-| Landing stopped: the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval, or separate branches are no longer set up (ends by itself) | The settings are no longer approved as they are | Approve them in Settings. It goes on by itself |
+| Landing stopped: the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval, or the project's settings for separate branches are gone or have no test command (ends by itself) | The settings are no longer approved as they are | Approve them in Settings. It goes on by itself |
 | Landing stopped: its agents were stopped (ends by itself, once the swarm runs again). Before the landing began it reads "Landing waits for you: its agents were stopped. Retry lands what they finished" | A person stopped the swarm | Start the swarm, or press Retry to land what it finished |
 | Landing stopped: git stopped halfway in the main checkout (ends by itself) | The files are not yet as main has them, or `.git/index.lock` is there | Do what the card says for each file. Remove the lock yourself when no git runs there |
 | Landing stopped: git stopped halfway, and it cannot say which files it left. Git says: … (ends by itself once git answers) | A filter that must run failed, or git answered with an error | Fix what git says. It goes on by itself; Retry only repeats the reason |

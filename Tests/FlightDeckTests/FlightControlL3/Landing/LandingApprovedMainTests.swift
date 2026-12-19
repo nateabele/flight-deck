@@ -69,4 +69,90 @@ final class LandingApprovedMainTests: XCTestCase {
         for _ in 0..<6 { await r.pass() }
         XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1")
     }
+
+    // MARK: Settings that are gone
+
+    /// `main` is `develop`, approved; git's own default is `main`. A commit that deletes lanes.json or empties `gate`
+    /// leaves the project "not set up": that must not turn git's default into the branch that is acted on.
+    private var developApproved: LaneSettings { var s = r.settings; s.main = "develop"; return s }
+
+    private func makeDevelop() async throws {
+        try await r.lane.git("branch", "develop", "main", in: r.project)
+    }
+
+    /// The lane's work is on `main`, which nobody approved while `main: develop` is the approval.
+    func testSettingsThatAreGoneDoNotNoteALaneAsLandedOnGitsDefaultBranch() async throws {
+        try await makeDevelop()
+        r.lane.readiness = .ready(developApproved)
+        let (_, b) = try await r.two(b: ["b1"])
+        r.lane.readiness = .notSetUp
+        try await r.finish("b1", in: b)
+        let checkout = try r.lane.swarm(b).checkout
+        try await r.lane.git("merge", "-q", "--ff-only", try await r.lane.git("rev-parse", "HEAD", in: checkout), in: r.project)
+        for _ in 0..<8 { await r.pass() }
+        XCTAssertEqual(try book().landed, [:], "nothing is noted as landed")
+        XCTAssertNotEqual(try r.lane.swarm(b).state, .stopped, "the swarm does not finish for it")
+        XCTAssertTrue(r.lane.exists(checkout), "its worktree is not retired")
+        let line = try XCTUnwrap(try r.line(b))
+        XCTAssertTrue(line.contains(LandingText.notSetUp), line)
+        // The file is back, as it was approved: the wave lands on `develop`, not on what git calls main.
+        r.lane.readiness = .ready(developApproved)
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertFalse(try XCTUnwrap(try r.line(b)).contains(LandingText.notSetUp))
+    }
+
+    func testCodeFromGitsDefaultBranchDoesNotComeIntoALaneWhileTheSettingsAreGone() async throws {
+        try await makeDevelop()
+        r.lane.readiness = .ready(developApproved)
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: agent.session)
+        r.lane.readiness = .notSetUp
+        try await r.commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertNil(r.read("a1.swift", in: swarm.checkout), "not merged from a branch nobody approved")
+        r.lane.readiness = .ready(developApproved)
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertNil(r.read("a1.swift", in: swarm.checkout), "a1 is on main, and the approval says develop")
+        r.lane.readiness = .ready(r.settings)
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1", "approved as main: it goes on")
+    }
+
+    /// A project that never had a branch lane is not touched: Flight Control works as it did.
+    func testAProjectWithoutLanesIsAsBefore() async throws {
+        r.lane.readiness = .notSetUp
+        let a = r.lane.release(["a1"], title: "Search")
+        await r.pass()
+        await r.close("a1")
+        for _ in 0..<6 { await r.pass(); await r.lane.tick() }
+        XCTAssertEqual(try r.lane.swarm(a).stopCause, .finished)
+        XCTAssertNil(try r.view(a), "no landing, no card")
+        XCTAssertEqual(try r.lane.swarm(a).laneRef == nil, true)
+    }
+
+    // MARK: A tag that looks like main
+
+    /// Git takes `refs/tags/main` before `refs/heads/main` for a bare `main`. The checks for open files look at the
+    /// branch, so the merge must be of the branch too.
+    func testATagCalledMainDoesNotDecideWhatComesIntoALane() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: agent.session)
+        // A tag `main` on a commit that is not main's.
+        try await r.lane.git("checkout", "-q", "-b", "side", in: r.project)
+        try await r.commitOnMain("tagged.swift", "from the tag")
+        try await r.lane.git("tag", "main", in: r.project)
+        try await r.lane.git("checkout", "-q", "main", in: r.project)
+        try await r.commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1", "main's commit came in")
+        XCTAssertNil(r.read("tagged.swift", in: swarm.checkout), "not the tag's")
+    }
 }
