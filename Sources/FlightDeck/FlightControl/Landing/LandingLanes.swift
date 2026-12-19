@@ -14,8 +14,8 @@ extension ProjectLandings {
             // change the code under its agents.
             if book.behind.contains(lane.branch), isQuiet(record), !swarms.isAtWork(record) {
                 await bringMain(into: record, lane)
-            } else if await waitsForMain(record) {
-                await bringMain(into: record, lane)
+            } else if let stopped = await waitsForMain(record) {
+                await bringMain(into: record, lane, tell: stopped)
             }
             if landed {
                 updating.remove(lane.branch)
@@ -24,29 +24,44 @@ extension ProjectLandings {
         }
         let kept = Set(swarms.records(forProject: project).filter(\.isLaneMade).compactMap { $0.laneRef?.branch })
         updating.formIntersection(kept)
+        toldStopped = toldStopped.filter { kept.contains($0.key) }
         book.behind.formIntersection(kept)
         commit()
     }
 
-    /// Whether a task here waits for code that main has and this lane does not. Code that is still on another
-    /// lane is no reason: main would be merged in at each of its commits, for nothing.
-    private func waitsForMain(_ record: SwarmRecord) async -> Bool {
+    /// Whether a task here waits for code that main has and this lane does not: nil when none does, else the stopped
+    /// agents that wait for it. Code that is still on another lane is no reason: main would be merged in at each of
+    /// its commits, for nothing.
+    private func waitsForMain(_ record: SwarmRecord) async -> [UUID]? {
         var hidden = (swarms?.code[project]?.hidden[record.id] ?? [:]).values.filter { !$0.unsure }.map(\.prerequisite)
         // An agent that stopped for work that is not done holds its lane busy, so main would never come in by the
-        // other way, and the waker wakes it only once the code is there. Which task it waits for is the waker's
-        // to say; any closed task whose code this lane lacks is asked for, and only main's commits count below.
-        if let swarms, record.agents.contains(where: { $0.state == .working && swarms.isStopped($0.session) }) {
-            hidden += await swarms.codeNotThere(Set(inputs.closed(project).map(\.task)), swarm: record)
+        // other way, and the waker wakes it only once the code is there. Only for the tasks that it names or depends
+        // on, as the waker reads them (a stop for a person alone names none), and not under another agent that works:
+        // its next build or test must not meet two states of the source. It waits for the next quiet moment.
+        var waiting: [UUID: Set<String>] = [:]
+        if let swarms, !swarms.isAtWork(record) {
+            waiting = await swarms.stoppedAgentsWaiting(for: Set(inputs.closed(project).map(\.task)), swarm: record)
+            hidden += waiting.values.joined()
         }
-        guard !hidden.isEmpty, case .branch(let main)? = await swarms?.laneKeeper?.mainBranch(of: project) else { return false }
-        let commits = inputs.closed(project).filter { hidden.contains($0.task) }.map(\.commit)
-        for commit in Set(commits) {
-            if await git.contains(commit, in: "refs/heads/" + main, checkout: project) == true { return true }
+        guard !hidden.isEmpty, case .branch(let main)? = await swarms?.laneKeeper?.mainBranch(of: project) else { return nil }
+        var onMain: Set<String> = []
+        for done in inputs.closed(project) where hidden.contains(done.task) {
+            if await git.contains(done.commit, in: "refs/heads/" + main, checkout: project) == true { onMain.insert(done.task) }
         }
-        return false
+        guard !onMain.isEmpty else { return nil }
+        return waiting.filter { !$0.value.isDisjoint(with: onMain) }.map(\.key)
     }
 
-    private func bringMain(into record: SwarmRecord, _ lane: LaneRef) async {
+    /// Typed once for each cause, and only when it went.
+    private func tell(_ stopped: [UUID], _ branch: String, why: LandingText.MainStays) {
+        for session in stopped {
+            let key = "\(session) \(why)"
+            guard toldStopped[branch]?.contains(key) != true, swarms?.sendText(LandingText.mainDidNotCome(why), session) == nil else { continue }
+            toldStopped[branch, default: []].insert(key)
+        }
+    }
+
+    private func bringMain(into record: SwarmRecord, _ lane: LaneRef, tell stopped: [UUID] = []) async {
         guard case .branch(let name)? = await swarms?.laneKeeper?.mainBranch(of: project) else { return }
         let main = "refs/heads/" + name
         guard let mainTip = await git.tip(main, in: project), let tip = await git.tip("HEAD", in: lane.worktree),
@@ -54,13 +69,20 @@ extension ProjectLandings {
         if base == mainTip { book.behind.remove(lane.branch); return }
         // Not under an agent that has one of these files open, also when a shell changed it.
         guard let paths = await git.changed(from: base, to: mainTip, in: project)?.sorted(),
-              let dirty = await service.checkout.dirty(paths, in: lane.worktree), dirty.isEmpty,
-              locks.holders(of: paths, lane: lane.branch, project: project)?.isEmpty == true,
-              service.isOn(project), run(for: record)?.holdsClaims != true else { return }
+              let dirty = await service.checkout.dirty(paths, in: lane.worktree),
+              let held = locks.holders(of: paths, lane: lane.branch, project: project) else { return }
+        // The agent that waits is told, and tries again at the next quiet moment: it has no turn of its own to find out.
+        guard dirty.isEmpty, held.isEmpty else {
+            tell(stopped, lane.branch, why: dirty.isEmpty ? .held(Set(held.map(\.resource)).sorted()) : .changedHere(dirty.sorted()))
+            return
+        }
+        guard service.isOn(project), run(for: record)?.holdsClaims != true else { return }
         switch await git.update(lane: lane.worktree, branch: lane.branch, main: name) {
         case .upToDate, .updated: book.behind.remove(lane.branch)
         // Its next landing meets the same conflict, and there the Integrator settles it.
-        case .conflicts: conflicted[lane.branch] = [tip, mainTip]
+        case .conflicts(let files):
+            conflicted[lane.branch] = [tip, mainTip]
+            tell(stopped, lane.branch, why: .conflicts(files))
         case .busy: break
         case .partly(let files):
             book.behind.remove(lane.branch)

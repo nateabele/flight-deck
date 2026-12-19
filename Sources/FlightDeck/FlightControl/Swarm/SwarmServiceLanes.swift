@@ -160,6 +160,24 @@ extension SwarmService {
         return await laneCode.absent(tasks, in: swarm)
     }
 
+    /// The stopped agents of the swarm that wait for code that main has and the swarm lacks, each with those tasks:
+    /// the closed `tasks` that its stop line names or that its own task depends on, as `BlockedAgentWaker` reads
+    /// them. A stop for a person alone names none.
+    func stoppedAgentsWaiting(for tasks: Set<String>, swarm: SwarmRecord) async -> [UUID: Set<String>] {
+        guard !tasks.isEmpty, keepsLane(project: swarm.project) else { return [:] }
+        let project = URL(fileURLWithPath: swarm.project, isDirectory: true)
+        var waiting: [UUID: Set<String>] = [:]
+        for agent in swarm.agents where agent.state == .working {
+            // Unreadable is not "nothing to wait for": the next pass asks again.
+            guard let task = agent.task, isStopped(agent.session), let said = signals[agent.session],
+                  let dependencies = await backend.dependencies(of: task, project: project) else { continue }
+            let wanted = WorkWait.tasks(in: said.blocked ?? "", known: tasks).union(dependencies).intersection(tasks).subtracting([task])
+            let missing = await codeNotThere(wanted, swarm: swarm)
+            if !missing.isEmpty { waiting[agent.session] = missing }
+        }
+        return waiting
+    }
+
     // MARK: Ending
 
     func isUnlanded(_ swarm: UUID) async -> Bool {
