@@ -195,6 +195,7 @@ final class LaneKeeper {
             switch await git.mainBranch(named: settings.main, in: record.project) {
             case .missing(let why): answer.yield(.failure(Failure(why: why)))
             case .unknown: answer.yield(.failure(Failure(why: "git could not say which branch is main")))
+            case .unapproved: answer.yield(.failure(Failure(why: "its settings wait for your approval")))
             case .branch(let main):
                 do {
                     try Task.checkCancellation()
@@ -263,10 +264,13 @@ final class LaneKeeper {
         return branches.tips[lane.branch] == nil
     }
 
-    /// The one answer to which branch is main in a project, for everybody who cuts, compares or lands.
+    /// The one answer to which branch is main in a project, for everybody who cuts, compares or lands. Only an
+    /// approved name counts: a `main` that a pull changed is `.unapproved` until the person approves it, because
+    /// merging it into a lane, or noting a lane as landed on it, could not be undone by restoring the old text.
     func mainBranch(of project: String) async -> LandingGit.Main {
         switch settings(project) {
-        case .ready(let settings), .needsApproval(let settings): await git.mainBranch(named: settings.main, in: project)
+        case .ready(let settings): await git.mainBranch(named: settings.main, in: project)
+        case .needsApproval: .unapproved
         case .notSetUp: await git.mainBranch(named: nil, in: project)
         // It may name another one than the usual.
         case .invalid: .unknown
@@ -276,7 +280,8 @@ final class LaneKeeper {
     /// The same from branches that were just read.
     func mainBranch(of project: String, among branches: LandingGit.Branches) -> LandingGit.Main {
         switch settings(project) {
-        case .ready(let settings), .needsApproval(let settings): LandingGit.mainBranch(named: settings.main, among: branches)
+        case .ready(let settings): LandingGit.mainBranch(named: settings.main, among: branches)
+        case .needsApproval: .unapproved
         case .notSetUp: LandingGit.mainBranch(named: nil, among: branches)
         case .invalid: .unknown
         }

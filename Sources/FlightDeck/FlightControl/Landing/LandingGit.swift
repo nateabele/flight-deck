@@ -85,6 +85,9 @@ struct LandingGit: Sendable {
         /// Why none is.
         case missing(String)
         case unknown
+        /// The project's settings name one, and they wait for the person's approval: nobody chose it yet, so
+        /// nothing is cut from it, merged from it, compared with it or noted as landed on it.
+        case unapproved
     }
 
     /// `name` is the project's own setting. A wrong one is an error, and no other branch takes its place: a

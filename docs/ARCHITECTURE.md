@@ -5083,6 +5083,11 @@ live intake pays nothing for this: no git call, no new file. Spec:
   tracks. The person sees and changes it in Settings → Flight Control → Routing, in the section "Parallel
   intakes in <project>" (`LaneSetupModel`, `LaneSettingsSection`). The review shows the exact commands, and
   what the person approves is what was on the screen: a file that changed meanwhile is shown again.
+- **Only an approved `main` is acted on.** While the settings wait for approval (`.needsApproval`), `mainBranch(of:)`
+  answers `.unapproved` for every caller: nothing is cut from the branch, merged from it into a lane, compared with it
+  or noted as landed on it, and no lane is retired because of it (`hasUnlandedWork` stays true). The landing of a lane
+  stops with the approval text (`until: .settings`) and goes on by itself once the settings are `.ready`, also when the
+  old text is restored. A project that is not set up still uses git's own default, as before.
 - `LaneKeeper.mainBranch(of:)` is the one answer to which branch is main. A `main` that does not exist is
   an error, and no other branch takes its place: a lane would land there. With none set it is the branch
   `origin/HEAD` names, then `main`, then `master`, then what the main checkout is on.

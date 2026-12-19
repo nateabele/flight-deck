@@ -479,6 +479,8 @@ extension ProjectLandings {
             if case .invalid(let why) = readiness(of: lane.branch) { return .noMain(LandingText.invalidSettings(why)) }
             return nil
         case .missing(let why): return .noMain(why)
+        // The card says that it waits for the person, not that git does not answer.
+        case .unapproved: return .noMain(LandingText.needsApproval)
         case .branch(let main):
             guard let mainTip = branches.tips[main] else { return nil }
             guard let tip = branches.tips[lane.branch] else { return .gone }
@@ -615,6 +617,7 @@ extension ProjectLandings {
         case .branch(let name): return name
         case .missing(let why): fail(run, why)
         case .unknown: waits(run, for: .retrying("git does not say which branch is main"))
+        case .unapproved: fail(run, LandingText.needsApproval, until: .settings)
         }
         return nil
     }
