@@ -214,15 +214,19 @@ final class PeerHelperLifetimeTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var program = folder.appendingPathComponent("flightdeck-peer").path
         if let old = ProcessInfo.processInfo.environment["PEER_OLD_HELPER"] { program = old } else {
-            try FileManager.default.copyItem(atPath: "/bin/bash", toPath: program)
-            // macOS kills a copy of one of its own programs until it is signed again.
-            let sign = Process()
-            sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-            sign.arguments = ["-s", "-", "-f", program]
-            sign.standardError = FileHandle.nullDevice
-            try sign.run()
-            sign.waitUntilExit()
-            try "trap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n".write(to: folder.appendingPathComponent("serve"), atomically: true, encoding: .utf8)
+            // Not a copy of a system program: those are arm64e, and macOS 15 kills a re-signed arm64e
+            // copy on launch (macOS 26 lets it run), so the orphan was dead before the sweep looked.
+            // A program built here is plain arm64 and signed by the linker, on either.
+            let source = folder.appendingPathComponent("stand-in.c")
+            try "#include <unistd.h>\nint main(void) { for (;;) sleep(1); }\n".write(to: source, atomically: true, encoding: .utf8)
+            let build = Process(), output = Pipe()
+            build.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+            build.arguments = ["-o", program, source.path]
+            build.standardError = output
+            try build.run()
+            let complaint = output.fileHandleForReading.readDataToEndOfFile()
+            build.waitUntilExit()
+            XCTAssertEqual(build.terminationStatus, 0, "building the stand-in: \(String(decoding: complaint, as: UTF8.self))")
         }
         let parent = Process()
         parent.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -234,7 +238,8 @@ final class PeerHelperLifetimeTests: XCTestCase {
         parent.waitUntilExit()
         let pid = try await pid(in: name + ".pid")
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertTrue(lives(pid), "precondition: an orphan lives")
+        let said = (try? String(contentsOf: folder.appendingPathComponent("out"), encoding: .utf8)) ?? "(no out file)"
+        XCTAssertTrue(lives(pid), "precondition: an orphan lives; its output: \(said)")
         return pid
     }
     func testTheSweepStopsThisAppsOrphanAndLeavesTheOthers() async throws {
