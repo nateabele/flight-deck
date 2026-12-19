@@ -113,6 +113,15 @@ extension IntakeService {
         }
     }
 
+    /// Every released intake of a project, archived or not. What its tasks did stays its own.
+    func releasedIntakes(inProject path: String) -> [ReleasedIntakeRef] {
+        let key = Self.projectKey(path)
+        return intakes.compactMap { i in
+            guard Self.projectKey(i.projectPath) == key, let release = i.release else { return nil }
+            return ReleasedIntakeRef(id: i.id, project: key, releasedAt: release.releasedAt, idMap: release.idMap)
+        }
+    }
+
     /// The tasks among `ids` with a `blocks` dependency (a plan edge, or one added in br after
     /// release; `BeadSnapshot.blockedBy`) that is not closed, and the titles of those dependencies
     /// that are outside `ids`. A dependency the read has no status for is not known to block.

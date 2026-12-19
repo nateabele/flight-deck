@@ -27,6 +27,13 @@ public struct WaveProgress: Equatable, Sendable {
                             current: current, displayIndex: current.map { $0 + 1 })
     }
 
+    /// The completed waves as a person counts them, from 1, each with its tasks' ids in the project.
+    public static func finished(_ set: TaskSet) -> [Int: Set<String>] {
+        let completed = of(set).completed
+        return Dictionary(grouping: set.swarmNodes(released: true).filter { completed.contains($0.wave) }) { $0.wave + 1 }
+            .mapValues { Set($0.compactMap(\.releasedID)) }
+    }
+
     /// Waves to fire now: completed − already, empty when unfinished == 0.
     public func newlyCompleted(since already: Set<Int>) -> Set<Int> {
         unfinished == 0 ? [] : completed.subtracting(already)

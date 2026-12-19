@@ -1449,10 +1449,19 @@ final class FleetService: ObservableObject {
             // A `Task`, because a refusal first asks git (off the main actor) whether the file was committed.
             let caller = lockCaller(client), locks = store.lockService
             Task { @MainActor in reply(.lock(cid: cid, await locks.handle(request, caller: caller))) }
-        case .landing:
+        case .landing(let request):
             // Local only, like `lock`: a phone reads a landing from its swarm.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
-            reply(.err(cid: cid, code: "not_implemented", message: "landing is not implemented in this Flight Deck yet"))
+            guard let graph = store.flightControlGraph else {
+                return reply(.err(cid: cid, code: "not_implemented", message: "Flight Control is not running in this Flight Deck"))
+            }
+            // No swarm ever ran here, so there is no branch, and a question must not build the swarm service.
+            guard let landings = graph.landings else {
+                return reply(.landing(cid: cid, WireLandingReply(status: "none", text: LandingText.noBranches)))
+            }
+            // As for a lock: never as another tab. A `Task`, because an answer can wait for git.
+            let caller = lockCaller(client)
+            Task { @MainActor in reply(.landing(cid: cid, await landings.service.handle(request, caller: caller))) }
         case .bugReportOpen(let report):
             // Local only: a phone has no tab, and the sheet this leads to is on the Mac.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }

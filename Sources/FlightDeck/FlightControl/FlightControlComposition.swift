@@ -88,6 +88,8 @@ final class FlightControlGraph {
     let usage: UsageService
     private(set) var host: StoreHandoffHost?
     private(set) var driver: HandoffDriver?
+    /// What brings the branches of lanes to main. Held here: the swarm points at it weakly.
+    private(set) var landings: LiveLandings?
     /// `CapacityPreferences.confirmSurfaceExists`, settable so a test can drive the driver's
     /// confirmation machinery, which production keeps off until something can answer it.
     var confirmSurfaceExists = CapacityPreferences.confirmSurfaceExists
@@ -171,6 +173,7 @@ final class FlightControlGraph {
         swarm.leaseHealth = { leases.health($0) }
         self.host = host
         self.driver = driver
+        landings = LiveLandings(store: store, swarm: swarm, routing: routing, preferences: preferences, now: now)
     }
 }
 

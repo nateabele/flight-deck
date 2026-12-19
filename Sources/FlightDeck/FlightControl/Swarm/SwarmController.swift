@@ -47,6 +47,8 @@ final class SwarmController {
         var isAtWork: (SwarmRecord) -> Bool = { _ in false }
         /// An agent of this swarm closed the task.
         var closed: (String, SwarmRecord) async -> Void = { _, _ in }
+        /// Before a lane claims anything, after one of its tasks closed: a landing that is due now holds it.
+        var beforeClaims: (UUID) async -> Void = { _ in }
         /// Makes the lane's worktree (`LaneKeeper.prepare`), and ends that when the swarm is stopped.
         var prepareLane: (SwarmRecord) async -> Result<Void, LaneKeeper.Failure> = { _ in .success(()) }
         var stopLane: (SwarmRecord) -> Void = { _ in }
@@ -103,6 +105,8 @@ final class SwarmController {
     private var unreturned: [String: String] = [:]
     /// The agent whose task br last gave no answer about.
     private var unanswered: UUID?
+    /// The last report whose ended tasks were looked for.
+    private var handledReport = 0
     /// Tasks going on hold, which we may still write to ourselves.
     private var goingOnHold: Set<String> = []
     /// Config → the tasks whose agents never took their prompts. Whether that was the config's fault or
@@ -184,7 +188,12 @@ final class SwarmController {
     /// The pass ends at the first read with no answer: br may hang, each read then takes a minute, and
     /// the tick waits for it. The next pass begins with the agent after that one, so that a task br can
     /// never read keeps no other agent.
-    private func freeEndedTasks() async -> Bool {
+    ///
+    /// `isAskingAll`: also about a task that the report still lists. The report can be older than a close that
+    /// another part of the app already recorded, and that is what lets the next wave through.
+    private func freeEndedTasks(isAskingAll: Bool = false) async -> Bool {
+        let handled = deps.inProgress.number
+        defer { handledReport = max(handledReport, handled) }
         var freed = false
         var agents = record.agents.filter { $0.state == .working }
         if let last = agents.firstIndex(where: { $0.session == unanswered }) {
@@ -192,7 +201,7 @@ final class SwarmController {
         }
         for agent in agents {
             // A task being reclaimed reads as open before its agent is retired.
-            guard let task = agent.task, deps.inProgress.lacks(task), !deps.inHandoff(task),
+            guard let task = agent.task, isAskingAll || deps.inProgress.lacks(task), !deps.inHandoff(task),
                   !reclaiming.contains(agent.session) else { continue }
             let report = deps.inProgress.number
             guard let reading = await deps.backend.status(task, project: project) else {
@@ -970,8 +979,18 @@ final class SwarmController {
     /// is woken and reset between the claim and the prompt.
     private func claimAndPrompt(_ task: ReadyTask, session: UUID, resetting: Bool = false) async {
         guard let agent = record.agent(session), agent.state != .done else { return }
+        // A wave can end while br lists the next one's tasks, or while the agent starts. Its landing is asked
+        // before any of those is claimed (`look`), so nothing may be waited for between this and the claim.
+        if record.laneRef != nil {
+            _ = await freeEndedTasks(isAskingAll: true)
+            guard isLive(session) else { return }
+        }
         // The swarm may have been paused, drained or stopped while the spawn or reset ran (R4).
         switch record.state {
+        case .running where record.hold == nil && record.laneRef != nil && looksFirst:
+            becomeIdle(session)
+            await tick()
+            return
         case .running where record.hold == nil: break
         case .running: becomeIdle(session); return
         case .stopped: retire(agent); return

@@ -29,6 +29,12 @@ final class LandingAgentTests: XCTestCase {
         var takesPrompts = true
         var main = LandingPrompt.Side(), branch = LandingPrompt.Side()
         var tasks: [TaskDetail] = []
+        var told: [(session: UUID, text: String)] = []
+        var hearsApp = true
+        /// Tabs in the landing folder that the agent did not open.
+        var others: [UUID] = []
+        var names: [UUID: String] = [:]
+        var active: [UUID: Date] = [:]
     }
 
     private var desk: Desk!
@@ -43,7 +49,7 @@ final class LandingAgentTests: XCTestCase {
 
     private func agent() -> LandingAgent {
         let desk = desk!
-        return LandingAgent(root: root, inputs: .init(
+        let agent = LandingAgent(root: root, inputs: .init(
             open: { project, launch, folder in
                 await Task.yield()
                 guard !desk.refusesToOpen else { return nil }
@@ -64,9 +70,17 @@ final class LandingAgentTests: XCTestCase {
                 return true
             },
             exists: { desk.tabs.contains($0) }, ended: { desk.ended.contains($0) }, status: { desk.status[$0] },
+            tell: { id, text in
+                guard desk.hearsApp else { return false }
+                desk.told.append((id, text))
+                return true
+            },
+            tabs: { _ in desk.others }, name: { desk.names[$0] }, lastActive: { desk.active[$0] },
             close: { desk.closed.append($0); desk.tabs.remove($0); desk.status[$0] = nil },
             route: { _ in desk.route }, codexHasFullAccess: { _ in desk.codexHasFullAccess }, readable: { _ in ["/state/gates"] }, run: { desk.runs[$0] },
             sides: { _, _ in (desk.main, desk.branch) }, tasks: { _ in desk.tasks }), now: { desk.now })
+        agent.load()
+        return agent
     }
 
     private func conflict(_ source: String = "5d41402abc4b2a76", in project: String = "/p/A") -> LandingRun {
@@ -591,6 +605,22 @@ final class LandingAgentTests: XCTestCase {
         XCTAssertEqual(agent.pass(), [], "reported once")
     }
 
+    /// An Integrator that says WAITING: is not at work, it is not given up at once, the limits of 15 and 30 minutes
+    /// count as for a silent one, and the card says what it waits for.
+    func testAnIntegratorThatWaitsIsNotAtWorkAndKeepsTheLimits() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        agent.heard([.waiting("fd-12 to land")], from: session)
+        XCTAssertNil(agent.atWork(project: project), "idle, and no message is on its way")
+        XCTAssertEqual(agent.pass(), [], "not at once")
+        wait(minutes: 15)
+        XCTAssertEqual(agent.pass(), [])
+        await settle()
+        XCTAssertEqual(desk.delivered.last?.text, LandingPrompt.nudge(run), "the nudge at 15 minutes")
+        wait(minutes: 15)
+        XCTAssertEqual(agent.pass(), [.init(run: run.id, reason: "the Integrator gave no answer for 30 minutes. It said that it waits: fd-12 to land")])
+    }
+
     func testABlockSurvivesARestart() async {
         let run = conflict(), first = agent()
         await askAboutAConflict(first, run)
@@ -687,5 +717,162 @@ final class LandingAgentTests: XCTestCase {
         XCTAssertEqual(agent.pass(), [])
         XCTAssertTrue(desk.closed.isEmpty)
         XCTAssertEqual(desk.opened.count, 1)
+    }
+
+    // MARK: After a question
+
+    /// The landing was stopped, halted or turned off while the agent worked on its answer.
+    func testAQuestionThatEndsWithNoAnswerIsToldOnce() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        desk.status[session] = SessionStatus(activity: .busy)
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.told.count, 0)
+        desk.hearsApp = true
+        // Also over a restart.
+        let next = self.agent()
+        for _ in 0..<3 { _ = next.pass(); await settle() }
+        XCTAssertEqual(desk.told.map(\.session), [session])
+        XCTAssertEqual(desk.told.first?.text, LandingPrompt.over(run))
+    }
+
+    func testOneThatGaveUpIsToldToo() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        desk.status[session] = SessionStatus(activity: .busy)
+        wait(minutes: 121)
+        XCTAssertEqual(agent.pass().count, 1)
+        await settle()
+        XCTAssertEqual(desk.told.count, 1)
+    }
+
+    func testOneThatAnsweredIsNotTold() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        agent.answered(project: project)
+        desk.runs[run.id]?.stage = .testing
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.told.count, 0)
+    }
+
+    func testTheNextQuestionSaysItInstead() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        _ = agent.pass(); await settle()
+        await askAboutAConflict(agent, conflict("b026324c6904b2a9"))
+        desk.hearsApp = true
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.told.count, 0)
+    }
+
+    func testWhoIsAtWorkInTheFolder() async {
+        let agent = agent()
+        XCTAssertNil(agent.atWork(project: project))
+        await askAboutAConflict(agent, conflict())
+        let tab = session
+        desk.names[tab] = "Integrator 2"
+        XCTAssertNil(agent.atWork(project: project), "idle")
+        for status in [SessionStatus(activity: .busy), SessionStatus(activity: .waiting, waitingFor: "permission")] {
+            desk.status[tab] = status
+            XCTAssertEqual(agent.atWork(project: project), .init(session: tab, name: "Integrator 2"))
+        }
+        desk.status[tab] = SessionStatus(activity: .waiting, waitingFor: "folder trust")
+        XCTAssertNil(agent.atWork(project: project), "it has not begun")
+        // Right after a start of the app nobody knows yet.
+        desk.status[tab] = nil
+        let next = self.agent()
+        XCTAssertNotNil(next.atWork(project: project))
+        wait(minutes: 3)
+        XCTAssertNil(next.atWork(project: project))
+        desk.ended = [tab]
+        desk.status[tab] = SessionStatus(activity: .busy)
+        XCTAssertNil(next.atWork(project: project))
+        // One that no file names any more.
+        let lost = UUID()
+        desk.others = [lost]; desk.tabs.insert(lost); desk.status[lost] = SessionStatus(activity: .busy)
+        XCTAssertEqual(next.atWork(project: project)?.session, lost)
+    }
+
+    /// Told in the middle of the next branch's tests, an idle tab would begin a turn under them. So the folder is
+    /// in use until it was told and had a minute to begin.
+    func testATabThatIsStillToBeToldUsesTheFolder() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        let tab = session
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab, "before the next pass has seen it")
+        _ = agent.pass()
+        await settle()
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab)
+        desk.hearsApp = true
+        _ = agent.pass()
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab, "on its way")
+        await settle()
+        XCTAssertEqual(desk.told.map(\.session), [tab])
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab, "it is about to begin")
+        wait(minutes: 1.1)
+        XCTAssertNil(agent.atWork(project: project))
+        // A turn that began and ended since.
+        let since = desk.now
+        XCTAssertNil(agent.wasAtWork(project: project, since: since))
+        wait(minutes: 1)
+        desk.active[tab] = desk.now
+        XCTAssertEqual(agent.wasAtWork(project: project, since: since)?.session, tab)
+        XCTAssertNil(agent.wasAtWork(project: project, since: desk.now + 1))
+    }
+
+    /// No landing of the project may wait for ever for a tab that takes no message.
+    func testAnIdleTabThatTakesNoMessageIsClosed() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        let tab = session
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        for _ in 0..<2 { _ = agent.pass(); await settle() }
+        XCTAssertEqual(desk.closed, [])
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.closed, [tab])
+        XCTAssertNil(agent.atWork(project: project))
+    }
+
+    /// The store stamps every restored tab when its first status arrives. That is no turn.
+    func testARestoredTabsFirstStatusIsNoTurn() {
+        let agent = agent(), tab = UUID()
+        desk.others = [tab]
+        let since = desk.now
+        wait(minutes: 5)
+        desk.tabs.insert(tab)
+        desk.status[tab] = SessionStatus(activity: .idle)
+        desk.active[tab] = desk.now
+        XCTAssertNil(agent.wasAtWork(project: project, since: since))
+        wait(minutes: 1)
+        desk.active[tab] = desk.now
+        XCTAssertEqual(agent.wasAtWork(project: project, since: since)?.session, tab)
+    }
+
+    /// For 120 s a tab with no status yet may work, and that must not be held against a run of tests.
+    func testNoStatusYetIsNoWorkForARun() {
+        let agent = agent(), tab = UUID()
+        desk.tabs.insert(tab)
+        desk.others = [tab]
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab)
+        XCTAssertNil(agent.atWorkForSure(project: project))
+    }
+
+    /// The app that this one takes over from can still ask, until it is gone.
+    func testTheFileIsReadOnlyOnceLoaded() async {
+        let old = agent()
+        let inputs = LandingAgent(root: root, inputs: .init(
+            open: { _, _, _ in nil }, deliver: { _, _ in false }, exists: { _ in true }, ended: { _ in false }, status: { _ in nil }, close: { _ in },
+            route: { _ in nil }, codexHasFullAccess: { _ in false }, readable: { _ in [] }, run: { _ in nil }, sides: { _, _ in (.init(), .init()) }, tasks: { _ in [] }))
+        await askAboutAConflict(old, conflict())
+        XCTAssertFalse(inputs.isIntegrator(session, project: project))
+        inputs.load()
+        XCTAssertTrue(inputs.isIntegrator(session, project: project), "opened after the new app began")
     }
 }

@@ -741,13 +741,13 @@ final class SessionStore: ObservableObject {
 
     /// The overrides worth keeping on a tab: nil for none at all.
     static func kept(_ overrides: LaunchOverrides?) -> LaunchOverrides? {
-        guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return nil }
+        guard let overrides, !overrides.isEmpty else { return nil }
         return overrides
     }
 
     func launchOptions(for agent: AgentID, project: String, overrides: LaunchOverrides?) -> Result<AgentOptions, AgentLaunchError> {
         let base = options(for: agent, project: project)
-        guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return .success(base) }
+        guard let overrides, !overrides.isEmpty else { return .success(base) }
         guard let capabilities = routingCapabilities.capabilities(for: agent) else {
             return .failure(.agentFailed(agent: agent.displayName, why: "it has no routing capabilities"))
         }
@@ -3456,7 +3456,9 @@ final class SessionStore: ObservableObject {
                         .map { $0.status == "closed" }
                 },
                 // The agent's row shows Contested.
-                denied: { [weak self] session, block in self?.swarmServiceIfBuilt?.recordSignals([.guardBlock(block)], session: session) }),
+                denied: { [weak self] session, block in self?.swarmServiceIfBuilt?.recordSignals([.guardBlock(block)], session: session) },
+                isLanding: { [weak self] in self?.flightControlGraph?.landings?.service.usesStack($0) ?? false },
+                halfLanding: { [weak self] in self?.flightControlGraph?.landings?.service.halfLanding($0) ?? [] }),
             store: LockStore(root: resolvedSwarmsRoot), git: CheckoutGit(), clock: clock,
             now: { [weak self] in self?.now() ?? Date() })
     }()
@@ -4148,7 +4150,10 @@ final class SessionStore: ObservableObject {
         // folder above it before the main checkout's. Only a store that is there: `br` makes a new one
         // in the main checkout by itself. Any other tab keeps what the user typed in the Shell pane.
         let taskStore = session.workingDirectory + "/.beads/beads.db"
-        if session.lane != nil, FileManager.default.fileExists(atPath: taskStore) { environment["BEADS_DB"] = taskStore }
+        // The same for the Integrator, whose folder has a copy of main's files.
+        if session.lane != nil || Self.isInLandingFolder(session), FileManager.default.fileExists(atPath: taskStore) {
+            environment["BEADS_DB"] = taskStore
+        }
         // Last, like the adapter's half and for the same reason: a variable typed into the Shell
         // pane must not repoint a tab at another app instance's socket or claim another tab.
         if let controlSocket, let controlSecret {
@@ -5236,7 +5241,10 @@ final class SessionStore: ObservableObject {
                 settings.flywheelEnabled = enabled ? true : nil
                 self.preferences?.setProjectSettings(project, settings)
             })
-        return await off.run(project: path)
+        let report = await off.run(project: path)
+        // Now, not at the next pass: a test goes on until somebody ends it, and its files stay held.
+        flightControlGraph?.landings?.service.turnedOff(path)
+        return report
     }
 
     var flightControlRemoval: FlightControlRepoRemoval {
@@ -9029,8 +9037,8 @@ final class SessionStore: ObservableObject {
         commitStatuses(statuses, backgroundWork: backgroundWorkSessions)
     }
 
-    func applyRegistryForTesting(_ next: [UUID: SessionStatus]) {
-        commitStatuses(next, backgroundWork: backgroundWorkSessions)
+    func applyRegistryForTesting(_ next: [UUID: SessionStatus], backgroundWork: Set<UUID>? = nil) {
+        commitStatuses(next, backgroundWork: backgroundWork ?? backgroundWorkSessions)
     }
 
     /// The hook watcher's dialog feed, without a hook log on disk.
@@ -13834,8 +13842,17 @@ final class SessionStore: ObservableObject {
             guard let raw = note.userInfo?["sessionID"] else { return }
             let id = (raw as? UUID) ?? (raw as? String).flatMap(UUID.init(uuidString:))
             guard let id else { return }
-            MainActor.assumeIsolated { self?.selectSession(id) }
+            MainActor.assumeIsolated { self?.openAlert(id) }
         }
+    }
+
+    /// What a click on a notification opens: its tab, or, for a landing, which has none, its intake.
+    func openAlert(_ id: UUID) {
+        if session(for: id) == nil, let landing = flightControlGraph?.landings?.service.intake(ofAlert: id),
+           let repo = indexOfRepo(for: URL(fileURLWithPath: landing.project, isDirectory: true)) {
+            return openIntake(landing.intake, inProject: repos[repo].id)
+        }
+        selectSession(id)
     }
 
     /// Returning to the app marks the tab you return *to* as read.
@@ -14366,6 +14383,8 @@ final class SessionStore: ObservableObject {
             guideGate?.turnAborted(tabID)
         case .loginRestored: resumeTabsStoppedOnLogin(after: tabID)
         case .outputSignals(let signals):
+            // First: it does nothing for any other tab, and the Integrator's need not be one that the rest is for.
+            flightControlGraph?.landings?.integrator.heard(signals, from: tabID)
             // Contested detection (L3-S §7). Only flywheel tabs count: building the service adds a
             // permanent WatchClock subscriber, which a stray `BLOCKED:` line in an ordinary tab
             // must never cause. A flywheel tab builds it, because the Observe enrichment reads
@@ -14501,7 +14520,7 @@ final class SessionStore: ObservableObject {
     /// `resolvingSymlinksInPath()` is a no-op for a path that does not exist on disk, so
     /// directories that are only ever named (tests, a project on an unmounted volume)
     /// still compare exactly as written.
-    private static func comparablePath(_ path: String) -> String {
+    static func comparablePath(_ path: String) -> String {
         URL(fileURLWithPath: path, isDirectory: true)
             .standardizedFileURL.resolvingSymlinksInPath().path
     }

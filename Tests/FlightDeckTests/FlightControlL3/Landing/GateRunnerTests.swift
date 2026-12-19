@@ -577,10 +577,12 @@ final class GateRunnerTests: XCTestCase {
         XCTAssertGreaterThan(tried, 0)
         XCTAssertTrue(isAlive(child))
         XCTAssertEqual(self.runner().state(id), .finished(5), "a new app does not start over")
-        let log = runner.tail(id, lines: 10)
+        // The shell of some Macs writes a line of its own about the child that was killed.
+        let all = runner.tail(id, lines: 10), ours = all.split(separator: "\n").filter { $0.contains("Flight Deck: ") }
+        XCTAssertEqual(ours.count, 1, "named once: \(all)")
+        let log = String(ours.first ?? "")
         XCTAssertTrue(log.hasPrefix("Flight Deck: this process of the tests is still running, because Flight Deck may not end it: "), log)
         XCTAssertTrue(log.hasSuffix("sh (pid \(child))."), log)
-        XCTAssertFalse(log.contains("\n"), "named once: \(log)")
         Darwin.kill(child, SIGKILL)
     }
 
@@ -800,5 +802,38 @@ final class GateRunnerTests: XCTestCase {
         let id = try runner.start("echo \"$PATH\"", in: temp.path, environment: env)
         _ = try await end(of: id, on: runner)
         XCTAssertTrue(runner.tail(id, lines: 1).hasPrefix("/shims:/user/first:"), runner.tail(id, lines: 1))
+    }
+
+    func testAnotherAppFindsWhatStillRunsInAFolder() async throws {
+        let runner = runner(killGrace: 1)
+        let ended = try start("true", on: runner), live = try start("sleep 30", on: runner)
+        _ = try await end(of: ended, on: runner)
+        let other = self.runner(killGrace: 1)
+        XCTAssertEqual(other.unfinished(in: temp.path), [live])
+        XCTAssertEqual(other.unfinished(in: temp.path + "/elsewhere"), [])
+        other.cancel(live)
+        _ = try await end(of: live, on: other)
+        XCTAssertEqual(other.unfinished(in: temp.path), [])
+    }
+
+    /// The runner's own file says whether the command began. Its code and its log say what they like.
+    func testWhetherTheCommandBeganIsKnown() async throws {
+        let runner = runner()
+        let ran = try start("echo 'Flight Deck: the tests did not run'; exit 125", on: runner)
+        _ = try await end(of: ran, on: runner)
+        XCTAssertNil(runner.whyNothingRan(ran))
+        for code in [0, 1, 3, 125] {
+            try Data("exit \(code)\n".utf8).write(to: temp.appendingPathComponent(".profile"))
+            let id = try start("true", on: runner)
+            _ = try await end(of: id, on: runner)
+            XCTAssertNotNil(runner.whyNothingRan(id), "\(code)")
+            if code != 125 { XCTAssertEqual(runner.whyNothingRan(id), "the login shell ended before it ran the tests") }
+        }
+        try Data("trap '' TERM\n".utf8).write(to: temp.appendingPathComponent(".profile"))
+        let ignored = try start("true", on: runner)
+        _ = try await end(of: ignored, on: runner)
+        XCTAssertEqual(runner.whyNothingRan(ignored)?.hasPrefix("because SIGTERM is ignored"), true, runner.tail(ignored, lines: 3))
+        XCTAssertEqual(runner.command(ran), "echo 'Flight Deck: the tests did not run'; exit 125")
+        XCTAssertNil(runner.command(UUID()))
     }
 }

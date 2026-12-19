@@ -273,6 +273,15 @@ final class LaneKeeper {
         }
     }
 
+    /// The same from branches that were just read.
+    func mainBranch(of project: String, among branches: LandingGit.Branches) -> LandingGit.Main {
+        switch settings(project) {
+        case .ready(let settings), .needsApproval(let settings): LandingGit.mainBranch(named: settings.main, among: branches)
+        case .notSetUp: LandingGit.mainBranch(named: nil, among: branches)
+        case .invalid: .unknown
+        }
+    }
+
     /// How the lane's worktree stands to its branch; nil when git cannot say.
     func place(_ record: SwarmRecord) async -> LandingGit.Place? {
         guard let lane = record.laneRef else { return nil }

@@ -70,7 +70,7 @@ extension SwarmController {
     }
 
     /// Stops new work over something about the lane that a person has to put right. Resume looks again.
-    private func pause(because banner: String) {
+    func pause(because banner: String) {
         guard record.state != .stopped else { return }
         log(.error, detail: banner)
         // One that drains has agents from before, and ends with them.
@@ -85,6 +85,8 @@ extension SwarmController {
 
     /// An agent of this swarm closed `task`. Returns before git has answered, as Observe's updates wait for it.
     func noteClose(_ task: String) async {
+        // Before too: nothing is claimed while this is recorded. And after, for a look that began meanwhile.
+        if record.laneRef != nil { looksFirst = true }
         await deps.closed(task, record)
         if record.laneRef != nil { looksFirst = true }
     }
@@ -95,6 +97,9 @@ extension SwarmController {
         startLaneTask { swarm in
             let asked = swarm.looksAsked
             let place = await swarm.deps.place(swarm.record)
+            // Now, not at the next pass: the next wave's tasks are ready already, and their agents would be
+            // what the landing of this wave waits for.
+            await swarm.deps.beforeClaims(swarm.record.id)
             swarm.laneTask = nil
             if swarm.looksAsked == asked { swarm.looksFirst = false }
             if case .elsewhere(let head)? = place, swarm.record.state == .running || swarm.record.state == .idle { swarm.isOff(head) }

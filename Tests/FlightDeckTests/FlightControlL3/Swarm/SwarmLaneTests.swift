@@ -764,6 +764,59 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.claimed, ["a1", "b1", "b1"])
     }
 
+    /// The first wave ends while a tick waits for `br ready`, whose answer has the next wave in it already. The
+    /// landing is asked before any of that is claimed. `isHandled`: whether the swarm got to Observe's report
+    /// by then, or only the report is there.
+    func testAWaveThatEndsWhileBrListsTheNextIsLookedAtBeforeAClaim() async throws {
+        for isHandled in [true, false] {
+            let (_, b) = try await r.two(["a1"], ["b1"])
+            let swarm = try r.swarm(b), controller = try XCTUnwrap(r.service.controller(id: swarm.id))
+            r.open("b2", after: ["b1"])
+            r.intakes[1].idMap["2"] = "b2"
+            await r.pass()
+            try await r.commit("b1", in: swarm.checkout)
+            var order: [String] = []
+            r.service.beforeClaims = { if $0 == swarm.id { order.append("look") } }
+            r.rig.backend.onClaim = { order.append("claim \($0)") }
+            r.close("b1")
+            r.brReady("b2")
+            r.rig.backend.duringReady = { [unowned self] in
+                r.rig.backend.duringReady = nil
+                await r.reconciler.pass()
+                if isHandled { await controller.taskSetChanged(inProgress: ["a1"]) } else { controller.deps.inProgress.take(["a1"]) }
+            }
+            await controller.tick()
+            await r.settle()
+            for _ in 0..<2 { await r.tick() }
+            XCTAssertEqual(order, ["look", "claim b2"], "isHandled: \(isHandled)")
+            await r.settle()
+            r.remove()
+            r = try LaneRig()
+            try await r.start()
+        }
+    }
+
+    /// Observe has not reported the close yet, so the swarm thinks that its agent still works on the task, while
+    /// the reconciler has recorded the close and br lists the next wave. Nothing of that wave is claimed before
+    /// the swarm has noted the close and looked at the branch.
+    func testAWaveThatBrClosedBeforeAnyReportIsLookedAtBeforeAClaim() async throws {
+        let (_, b) = try await r.two(["a1"], ["b1"])
+        let swarm = try r.swarm(b)
+        r.open("b2", after: ["b1"])
+        r.intakes[1].idMap["2"] = "b2"
+        await r.pass()
+        try await r.commit("b1", in: swarm.checkout)
+        var order: [String] = []
+        r.service.beforeClaims = { if $0 == swarm.id { order.append("look") } }
+        r.rig.backend.onClaim = { order.append("claim \($0)") }
+        r.close("b1")
+        r.brReady("b2")
+        // The reconciler sees the close in the graph and records it, and that lets the next wave through.
+        await r.pass()
+        for _ in 0..<2 { await r.tick() }
+        XCTAssertEqual(order, ["look", "claim b2"])
+    }
+
     func testALandingHoldsClaimsAndLetsThemGo() async throws {
         let (_, b) = try await r.two(["a1"], ["b1"])
         let id = try r.swarm(b).id
@@ -935,7 +988,7 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(try r.swarm(b).banner, "Its worktree is on side, not on \(branch)")
         await r.pass()
         XCTAssertFalse(r.claimed.contains("a2"))
-        XCTAssertEqual(r.why("a2"), "waiting: git could not say whether Task b1 has reached this branch")
+        XCTAssertEqual(r.why("a2"), "waiting for Task b1 to reach this branch")
         XCTAssertFalse(r.claimed.contains("b3"))
 
         r.service.resume(swarm: swarm.id)

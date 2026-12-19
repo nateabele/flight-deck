@@ -165,4 +165,55 @@ final class BrSwarmBackendTests: XCTestCase {
         let none = await BrSwarmBackend(runner: MultiRunner()).dirtyPaths(project: project)
         XCTAssertEqual(none, [], "git that fails lists nothing")
     }
+
+    /// The comment first, since the task may be claimed the moment it is open. `br reopen` keeps the assignee.
+    func testReopenCommentsThenOpensThenClearsTheAssignee() async {
+        let fake = MultiRunner()
+        for argv in ["br comments add", "br reopen fx-a", "br update fx-a"] { fake.responses[argv] = ("{}", 0) }
+        let ok = await BrSwarmBackend(runner: fake).reopen("fx-a", comment: "it fails", project: project)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(fake.argv, [["br", "comments", "add", "fx-a", "it fails", "--actor", "flight-deck"], ["br", "reopen", "fx-a", "--actor", "flight-deck"],
+                                   ["br", "update", "fx-a", "--status", "open", "--assignee", "", "--actor", "flight-deck"]])
+        fake.responses["br reopen fx-a"] = ("no", 1)
+        let failed = await BrSwarmBackend(runner: fake).reopen("fx-a", comment: "it fails", project: project)
+        XCTAssertFalse(failed)
+    }
+
+    func testACreatedTaskIsStampedAndAskedAgainIsTheSame() async throws {
+        let fake = MultiRunner(), intake = UUID(), block = SwarmFixtures.block()
+        fake.responses["br create --title"] = (#"{"id":"fx-n","title":"t"}"#, 0)
+        let id = await BrSwarmBackend(runner: fake).createTask(title: "t", description: "d", block: block, intake: intake, key: "landing-1", project: project)
+        XCTAssertEqual(id, "fx-n")
+        let stamp = "fd:\(intake.uuidString):landing-1"
+        XCTAssertEqual(fake.argv.last, ["br", "create", "--title", "t", "-t", "task", "-p", "1", "--description", "d", "--agent-context",
+                                        try ExecutionBlockCodec.encode(block, into: nil), "--external-ref", stamp, "--actor", "flight-deck", "--json"])
+        // As br 0.6.0 says it.
+        fake.responses["br create --title"] = (#"{"error":{"message":"Configuration error: External reference '\#(stamp)' already exists on issue fx-n"}}"#, 1)
+        let again = await BrSwarmBackend(runner: fake).createTask(title: "t", description: "d", block: block, intake: intake, key: "landing-1", project: project)
+        XCTAssertEqual(again, "fx-n")
+    }
+
+    func testTheBlockComesFromTheTasksOwnRecord() async throws {
+        let fake = MultiRunner(), block = SwarmFixtures.block()
+        let row = [["id": "fx-a", "agent_context": try ExecutionBlockCodec.encode(block, into: nil)]]
+        fake.responses["br show fx-a"] = (String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self), 0)
+        fake.responses["br show fx-b"] = (#"[{"id":"fx-b"}]"#, 0)
+        let known = await BrSwarmBackend(runner: fake).block(of: "fx-a", project: project), none = await BrSwarmBackend(runner: fake).block(of: "fx-b", project: project)
+        XCTAssertEqual(known, block)
+        XCTAssertNil(none)
+    }
+
+    /// The need of a red main is tried until br gives an id, and the answer to one that was made can be lost.
+    func testANeedWithAKeyIsMadeOnce() async {
+        let fake = MultiRunner(), need = Need(kind: .signoff, source: .inferred, evidence: "x")
+        fake.responses["br create --title"] = (#"{"id":"p-n1","title":"t"}"#, 0)
+        let id = await BrSwarmBackend(runner: fake).createNeed(title: "t", description: "", need: need, key: "landing-main-1", project: project)
+        XCTAssertEqual(id, "p-n1")
+        let at = fake.argv.last?.firstIndex(of: "--external-ref")
+        XCTAssertEqual(at.map { fake.argv.last![$0 + 1] }, "flightdeck:landing-main-1")
+        XCTAssertNil(IntakeStamp.parse("flightdeck:landing-main-1"), "no intake's task")
+        fake.responses["br create --title"] = (#"{"error":{"message":"Configuration error: External reference 'flightdeck:landing-main-1' already exists on issue p-n1"}}"#, 1)
+        let again = await BrSwarmBackend(runner: fake).createNeed(title: "t", description: "", need: need, key: "landing-main-1", project: project)
+        XCTAssertEqual(again, "p-n1")
+    }
 }

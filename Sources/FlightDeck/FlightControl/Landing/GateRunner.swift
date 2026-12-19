@@ -276,6 +276,19 @@ final class GateRunner {
         }
     }
 
+    /// Why the command of an ended run never began, or nil when it did. `start` leaves a file right before it
+    /// runs the command, and that alone decides: a project's own command may end with any code and say anything.
+    /// The words are the runner's own last line.
+    func whyNothingRan(_ id: UUID) -> String? {
+        guard !FileManager.default.fileExists(atPath: folder(id).appendingPathComponent("started").path) else { return nil }
+        let last = tail(id, lines: 1), start = last.range(of: "Flight Deck: ").map { String(last[$0.upperBound...]) } ?? ""
+        return start.replacingOccurrences(of: "the tests did not run, ", with: "").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+    }
+
+    /// The command of a run; nil when it is not known any more.
+    func command(_ id: UUID) -> String? { load(id)?.command }
+    func startedAt(_ id: UUID) -> Date? { load(id)?.at }
+
     func log(_ id: UUID) -> URL { folder(id).appendingPathComponent("log") }
 
     /// The last `lines` lines of the log, without the final line break.
@@ -300,6 +313,14 @@ final class GateRunner {
     func cancel(_ id: UUID) {
         guard let run = load(id), run.stop == nil, isLive(run), exitCode(id) == nil else { return }
         end(id, run, .cancelled)
+    }
+
+    /// The runs in `directory` that go on. An app that quit between the start of one and noting its id knows
+    /// nothing of it, and it would share the folder with the next one.
+    func unfinished(in directory: String) -> [UUID] {
+        let path = URL(fileURLWithPath: directory, isDirectory: true).path
+        return ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).compactMap(UUID.init(uuidString:))
+            .filter { id in load(id).map { URL(fileURLWithPath: $0.cwd, isDirectory: true).path == path } ?? false && state(id) == .running }
     }
 
     /// Deletes old runs, except `keeping`, the newest ten and any that still runs.

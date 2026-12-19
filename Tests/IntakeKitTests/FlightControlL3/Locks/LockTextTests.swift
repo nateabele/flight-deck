@@ -119,13 +119,20 @@ final class LockTextTests: XCTestCase {
         """)
     }
 
+    /// What git left of a landing is named, and no way around it.
+    func testACommitOfWhatALandingLeftIsRefusedInPlainWords() {
+        XCTAssertEqual(LockText.halfLanding(["a.txt"]), "Flight Deck refused this commit: a.txt comes from a landing that stopped halfway in the main checkout, and nobody has tested it there.\nTake it out of the index first: git restore --staged -- a.txt\nCommit only your own files: git add <your new files>, then git commit -m '…' -- <your files>")
+        let many = LockText.halfLanding((0..<12).map { "f\($0).txt" })
+        XCTAssertTrue(many.contains("come from a landing") && many.contains("+2 more"), many)
+    }
+
     func testRefusedCommitListsAtMostTenThenTheRest() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let lines = LockText.refusedCommit(held).components(separatedBy: "\n")
         XCTAssertEqual(lines.first, "Flight Deck refused this commit: f0.swift is being edited by CopperDuck (task t1).")
         XCTAssertEqual(lines.filter { $0.hasPrefix("f") || $0.contains("is being edited") }.count, 10)
         XCTAssertTrue(lines.contains("+2 more"))
-        XCTAssertTrue(lines.contains("Commit only your own files: git commit -m '…' -- <your files>"))
+        XCTAssertTrue(lines.contains("Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>"))
         XCTAssertEqual(Array(lines.suffix(2)), Array(LockText.denied(held[0]).components(separatedBy: "\n").suffix(2)))
     }
 
@@ -143,7 +150,7 @@ final class LockTextTests: XCTestCase {
         """)
         XCTAssertEqual(LockText.refusedCommit([closed], isOpen: isOpen), """
         Flight Deck refused this commit: b.swift is being edited by GreenElk (task t1).
-        Commit only your own files: git commit -m '…' -- <your files>
+        Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>
         - Wait for it: flightdeck lock wait ':/b.swift'
         """)
         XCTAssertEqual(LockText.refusedCommit([open], isOpen: isOpen), LockText.refusedCommit([open]))

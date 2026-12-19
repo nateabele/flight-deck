@@ -643,4 +643,27 @@ final class LockLaneTests: XCTestCase {
         XCTAssertEqual(branch.locks.map(\.agent), ["GreenElk"])
         XCTAssertTrue((main.text ?? "").contains("RedFox is waiting for a.swift, which you hold"), main.text ?? "")
     }
+
+    // MARK: What a landing asks
+
+    func testWhoHoldsFilesIsAskedByLane() async {
+        await rig.edit("a.swift", as: a)
+        await rig.edit(inLane, as: c)
+        XCTAssertEqual(rig.service.holders(of: ["a.swift", "b.swift"], lane: "main", project: rig.project)?.map(\.holder.agentName), ["CopperDuck"])
+        XCTAssertEqual(rig.service.holders(of: ["a.swift"], lane: lane.lane, project: rig.project)?.map(\.holder.agentName), ["RedFox"])
+        XCTAssertEqual(rig.service.holders(of: ["b.swift"], lane: "main", project: rig.project), [])
+    }
+
+    func testALandingTakesATokenAndKeepsItOnlyWhileItSaysSo() async {
+        let landing = UUID()
+        XCTAssertEqual(rig.service.take(token: "stack:web", forLanding: landing, project: rig.project), [])
+        XCTAssertEqual(rig.service.take(token: "stack:web", forLanding: landing, project: rig.project), [], "asked again")
+        XCTAssertEqual(rig.service.take(token: "stack:web", forLanding: UUID(), project: rig.project)?.map(\.holder.agentName), ["Flight Deck"])
+        rig.landings = [landing]
+        for _ in 0..<5 { rig.now += 3_601; await rig.service.sweep() }
+        XCTAssertEqual(rig.service.held(project: rig.project).count, 1, "a test may take hours")
+        rig.landings = []
+        for _ in 0..<5 { rig.now += 60; await rig.service.sweep() }
+        XCTAssertEqual(rig.service.held(project: rig.project).count, 0, "nobody else would give it back after a crash")
+    }
 }
