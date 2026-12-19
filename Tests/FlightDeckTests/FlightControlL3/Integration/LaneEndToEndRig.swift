@@ -498,6 +498,8 @@ final class LaneEndToEndRig {
         XCTAssertEqual(run.status, 0, "git \(arguments): \(run.stderr)", line: line)
         return run.stdout.trimmingCharacters(in: .newlines)
     }
+    /// Every `br` that anything here ran, by its arguments.
+    var brRuns: [[String]] { tasks.asked }
     func main() async throws -> String { try await git("rev-parse", "refs/heads/main") }
     /// The file as main has it; nil when it has none.
     func onMain(_ path: String) async throws -> String? {
@@ -523,6 +525,11 @@ private final class TaskServer: @unchecked Sendable {
     private let folder: URL
     private let table: TaskTable
     private let timer: DispatchSourceTimer
+    private let lock = NSLock()
+    private var runs: [[String]] = []
+
+    /// Every run of the `br` script so far, by its arguments.
+    var asked: [[String]] { lock.lock(); defer { lock.unlock() }; return runs }
 
     init(table: TaskTable, folder: URL) throws {
         self.table = table
@@ -558,6 +565,7 @@ private final class TaskServer: @unchecked Sendable {
             guard !FileManager.default.fileExists(atPath: status.path), let data = try? Data(contentsOf: asked.appendingPathComponent("args")) else { continue }
             // Each argument ends with a NUL, and may be empty.
             let args = data.split(separator: 0, omittingEmptySubsequences: false).dropLast().map { String(decoding: $0, as: UTF8.self) }
+            lock.lock(); runs.append(Array(args)); lock.unlock()
             let answer = table.answer("br", Array(args))
             try? Data(answer.stdout.utf8).write(to: asked.appendingPathComponent("out"))
             try? Data("\(answer.exitCode)\n".utf8).write(to: status, options: .atomic)

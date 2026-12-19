@@ -585,8 +585,13 @@ final class LaneEndToEndTests: XCTestCase {
         for task in ["a1", "h2", "e2", "i2"] { try await rig.agent(on: task) }
         XCTAssertEqual(rig.br.tasks.count, 50)
         XCTAssertEqual(rig.swarm.allRecords.filter(\.keepsLane).count, 3)
+        // One agent has stopped to wait for other work: a landing pass asks br about it, and the waker does too.
+        let waiter = try await rig.agent(on: "e2")
+        rig.app.swarm.recordSignals([.waiting("WAITING: for the code of a1")], session: waiter.id)
+        rig.app.show(waiter.id, .idle)
         await rig.beats(120)
         for title in branches { XCTAssertNil(try rig.stage(title), "precondition: nothing to land") }
+        XCTAssertTrue(rig.app.swarm.isStopped(waiter.id), "precondition: one agent has stopped")
 
         func cpu() -> Double {
             var time = timespec()
@@ -621,7 +626,7 @@ final class LaneEndToEndTests: XCTestCase {
         // Every git that anything here starts, by who asked for what.
         let log = rig.box.root.appendingPathComponent("gits")
         try rig.git.script(rig.box.root.appendingPathComponent("bin/git"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'\(log.path)'\nexec /usr/bin/git \"$@\"\n")
-        let minutes = 5
+        let minutes = 5, brBefore = rig.brRuns.count
         // As the app's clock beats with nobody looking at it.
         for _ in 0..<(minutes * 30) { await rig.beat(2) }
         let gits = rig.noted("gits"), kinds = Dictionary(grouping: gits) { $0.split(separator: " ").filter { $0.allSatisfy { $0.isLetter || $0 == "-" } }.prefix(3).joined(separator: " ") }
@@ -631,6 +636,9 @@ final class LaneEndToEndTests: XCTestCase {
         print("LANE COST landing pass, main thread: \(said(passes))")
         print("LANE COST reconciler pass, main thread: \(said(others))")
         print("LANE COST whole beat (reconciler, swarms, locks, landings), main thread: \(said(beats))")
+        let brs = Array(rig.brRuns.dropFirst(brBefore)), brKinds = Dictionary(grouping: brs) { $0.prefix(2).joined(separator: " ") }
+        print("LANE COST br processes a minute: \(Double(brs.count) / Double(minutes))")
+        for (kind, all) in brKinds.sorted(by: { $0.value.count > $1.value.count }) { print("LANE COST   \(Double(all.count) / Double(minutes)) a minute: br \(kind)") }
         print("LANE COST git processes a minute: \(Double(gits.count) / Double(minutes))")
         for (kind, all) in kinds.sorted(by: { $0.value.count > $1.value.count }) { print("LANE COST   \(Double(all.count) / Double(minutes)) a minute: git \(kind)") }
         XCTAssertLessThanOrEqual(passes.sorted()[Int(Double(passes.count) * 0.95)], 16)
