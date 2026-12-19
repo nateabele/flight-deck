@@ -152,6 +152,14 @@ extension SwarmService {
             : .waitingForCode(id: missing.prerequisite, title: title)
     }
 
+    /// Of the closed `tasks`, those that have not reached the swarm's checkout: closed on another branch, and
+    /// not merged here. A stopped agent is not woken for them (`BlockedAgentWaker`). Nothing, and no git call,
+    /// in a project with no lane.
+    func codeNotThere(_ tasks: Set<String>, swarm: SwarmRecord) async -> Set<String> {
+        guard !tasks.isEmpty, keepsLane(project: swarm.project), let laneCode else { return [] }
+        return await laneCode.absent(tasks, in: swarm)
+    }
+
     // MARK: Ending
 
     func isUnlanded(_ swarm: UUID) async -> Bool {

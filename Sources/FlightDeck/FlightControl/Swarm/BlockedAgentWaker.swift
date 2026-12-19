@@ -35,13 +35,17 @@ final class BlockedAgentWaker {
         var statuses: [String: [String: String]] = [:]
         for record in service.allRecords where record.state != .stopped {
             for agent in record.agents where agent.state == .working {
-                guard let task = agent.task, stopped(agent.session, on: task) != nil else { continue }
+                guard let task = agent.task, let said = stopped(agent.session, on: task) else { continue }
                 let project = URL(fileURLWithPath: record.project, isDirectory: true)
                 if statuses[record.project] == nil { statuses[record.project] = await service.backend.taskStatuses(project: project) ?? [:] }
                 // Unreadable is not "nothing to wait for": the next pass asks again.
                 guard let known = statuses[record.project], !known.isEmpty,
                       let dependencies = await service.backend.dependencies(of: task, project: project) else { continue }
-                look(at: agent.session, task: task, statuses: known, dependencies: Set(dependencies))
+                // Closed for br is not closed here: a task that an agent on another branch closed has not reached
+                // this checkout until that branch is merged, and the agent could not use its code before.
+                let wanted = WorkWait.tasks(in: said.blocked ?? "", known: Set(known.keys)).union(dependencies).subtracting([task])
+                let notThere = await service.codeNotThere(wanted.filter { known[$0] == "closed" }, swarm: record)
+                look(at: agent.session, task: task, statuses: known, dependencies: Set(dependencies), notThere: notThere)
             }
         }
     }
@@ -55,9 +59,11 @@ final class BlockedAgentWaker {
     }
 
     /// After br answered, so everything about the agent is read again.
-    private func look(at session: UUID, task: String, statuses: [String: String], dependencies: Set<String>) {
+    private func look(at session: UUID, task: String, statuses: [String: String], dependencies: Set<String>, notThere: Set<String>) {
         guard let said = stopped(session, on: task), let text = said.blocked,
               let (record, agent) = service.agentRecord(session), let controller = service.controller(id: record.id) else { return }
+        var statuses = statuses
+        for id in notThere { statuses[id] = "closed elsewhere" }
         let now = service.currentTime
         let stoppedAt = said.blockedAt ?? now
         var wait = agent.workWait.flatMap { $0.task == task ? $0 : nil } ?? WorkWait(task: task, since: stoppedAt)

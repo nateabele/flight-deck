@@ -173,7 +173,7 @@ final class SwarmService: ObservableObject {
     /// service built after the reconciler's first pass is never told of one.
     private let restored: Set<UUID>
     private var lastClockTick = Date.distantPast
-    private lazy var waker = BlockedAgentWaker(service: self)
+    lazy var waker = BlockedAgentWaker(service: self)
     /// Keyed so each task can drop itself when it finishes: one starts per throttled tick and per
     /// projection change, and a list only `settle()` pruned grew without bound in a long-running app.
     private var work: [UUID: Task<Void, Never>] = [:]

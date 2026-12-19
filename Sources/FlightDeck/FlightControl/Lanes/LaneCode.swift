@@ -108,6 +108,11 @@ final class LaneCode {
         Set(graph.beads.values.lazy.filter { $0.status == "closed" }.map(\.id))
     }
 
+    /// Of the closed `tasks`, those whose code is not in the swarm's checkout yet (`LaneVisibility.absent`).
+    func absent(_ tasks: Set<String>, in swarm: SwarmRecord) async -> Set<String> {
+        await visibility.absent(tasks, project: swarm.project, checkout: Self.checkout(of: swarm))
+    }
+
     /// An agent of `swarm` closed the task. Said again although it may be recorded: a reopening between two
     /// reads of the graph is not seen, and the code of the second close is what counts.
     func noteClose(_ task: String, by swarm: SwarmRecord) async {
