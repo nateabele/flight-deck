@@ -102,6 +102,21 @@ struct LaneSettingsSection: View {
 enum LaneSettingsText {
     static let place = "These settings are kept in .flightdeck/lanes.json in this project."
 
+    /// Top of the approval: the commands are the repository's text, and nothing here limits them.
+    static let runsAsYou = "This is exactly what will run on this Mac, with /bin/sh. It runs with your own rights, outside an agent's sandbox, "
+        + "and the tests start by themselves after each wave of an intake."
+
+    /// The two settings besides the commands that the approval covers, as they stand in the file: what decides
+    /// whether a failing branch lands, and which branch Landing updates.
+    static func approvedSettings(_ settings: LaneSettings) -> [(title: String, text: String)] {
+        var rows: [(title: String, text: String)] = []
+        if let pattern = settings.failurePattern {
+            rows.append(("Failure pattern, which tells a branch's failures from those that main has too", pattern))
+        }
+        if let main = settings.main { rows.append(("Branch that new branches start from and Landing updates", main)) }
+        return rows
+    }
+
     /// Beside Stop Using Branches.
     static let stopping = "New intakes share main again. Intakes that have a branch, or are getting one, go on until their work has landed."
 
@@ -313,14 +328,18 @@ private struct LaneCommandReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("This is exactly what will run on this Mac, with /bin/sh.")
+            Text(LaneSettingsText.runsAsYou)
             if let setup = settings.setup {
                 LaneExactCommand(title: "Setup, once in each new branch", command: setup)
             } else {
                 LaneCaption("No setup command")
             }
             LaneExactCommand(title: "Tests, before each landing", command: settings.gate)
-            if [settings.setup ?? "", settings.gate].contains(where: { VisibleCommand.pieces(of: $0).contains(where: \.isNamed) }) {
+            ForEach(LaneSettingsText.approvedSettings(settings), id: \.title) { row in
+                LaneExactCommand(title: row.title, command: row.text)
+            }
+            if ([settings.setup ?? "", settings.gate] + LaneSettingsText.approvedSettings(settings).map(\.text))
+                .contains(where: { VisibleCommand.pieces(of: $0).contains(where: \.isNamed) }) {
                 LaneCaption("What is orange names a character that does not show, or that can pass for another.")
             }
             // No line limit: each file that is copied is named.

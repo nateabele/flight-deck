@@ -125,13 +125,28 @@ final class LaneSettingsTests: XCTestCase {
         XCTAssertEqual(LaneReadiness.of(.loaded(edited), approved: approved), .needsApproval(edited))
     }
 
-    func testTheMainBranchIsSavedAndNeedsNoApproval() throws {
+    /// `main` decides where branches are cut from and land, and `failurePattern` decides whether a red branch is let
+    /// through, so a change of either has to be approved like a command.
+    func testTheMainBranchAndTheFailurePatternAreApproved() throws {
         var settings = sample()
         let digest = settings.commandDigest
         settings.main = "release/2.x"
         try store.save(settings, project: dir)
         XCTAssertEqual(store.load(project: dir), .loaded(settings))
-        XCTAssertEqual(settings.commandDigest, digest, "a branch runs nothing")
+        XCTAssertNotEqual(settings.commandDigest, digest)
+        XCTAssertEqual(LaneReadiness.of(.loaded(settings), approved: digest), .needsApproval(settings))
+        var pattern = sample(); pattern.failurePattern = "(FAIL).*"
+        XCTAssertEqual(LaneReadiness.of(.loaded(pattern), approved: digest), .needsApproval(pattern))
+        XCTAssertEqual(LaneReadiness.of(.loaded(pattern), approved: pattern.commandDigest), .ready(pattern))
+    }
+
+    /// Four parts, each with its length: no split between neighbours reads as another.
+    func testDigestSeparatesTheFourTexts() {
+        let a = LaneSettings(setup: "s", gate: "g", failurePattern: "ab", main: "c")
+        let b = LaneSettings(setup: "s", gate: "g", failurePattern: "a", main: "bc")
+        XCTAssertNotEqual(a.commandDigest, b.commandDigest)
+        XCTAssertEqual(LaneSettings(gate: "g", failurePattern: nil, main: nil).commandDigest,
+                       LaneSettings(gate: "g", failurePattern: "", main: "").commandDigest)
     }
 
     /// The name goes into git's arguments.

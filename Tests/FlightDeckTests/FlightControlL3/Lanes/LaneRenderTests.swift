@@ -276,9 +276,9 @@ final class LaneRenderTests: XCTestCase {
         gone.open()
         let rows: [(String, LaneSetupModel, CGFloat)] = [
             ("not set up", await model(.missing), 110), ("looking", looking, 150), ("proposal", proposal, 720), ("proposal, no test command", incomplete, 720),
-            ("needs approval", await model(.loaded(settings)), 110), ("needs approval, open", await model(.loaded(settings)) { $0.open() }, 380),
+            ("needs approval", await model(.loaded(settings)), 110), ("needs approval, open", await model(.loaded(settings)) { $0.open() }, 560),
             ("changed since approved", await model(.loaded(settings), approved: "old"), 110),
-            ("changed, open, with hidden characters", await model(.loaded(long), approved: "old") { $0.open() }, 540),
+            ("changed, open, with hidden characters", await model(.loaded(long), approved: "old") { $0.open() }, 700),
             ("approved", await model(.loaded(settings), approved: settings.commandDigest), 110),
             ("approved, open", await model(.loaded(settings), approved: settings.commandDigest) { $0.open() }, 720),
             ("one stack for each branch, a wrong pattern", perBranch, 720),

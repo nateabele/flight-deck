@@ -114,6 +114,17 @@ extension ProjectLandings {
         }
         // As it is now, and whole: a reason is cut to one line elsewhere.
         for i in book.runs.indices where book[notes: book.runs[i].id].goesOnWith == .halfway { book.runs[i].reason = why }
+        tellHalfwayWithoutARun(why)
+    }
+
+    /// No run carries it any more: its swarm was stopped while git wrote, and `follow` halted the run quietly. The
+    /// files in main's checkout are still not as main has them, and nothing else would say so.
+    private func tellHalfwayWithoutARun(_ why: String) {
+        guard let moving = book.moving, moving.isTold != true, !book.runs.contains(where: { $0.stage != .halted }),
+              let record = swarms?.records(forProject: project).last(where: { $0.laneRef?.branch == moving.branch }) else { return }
+        book.moving?.isTold = true
+        let title = record.intake.flatMap { swarms?.intakeTitle($0) } ?? moving.branch
+        inputs.alert(record.id, project, "A landing stopped", LandingText.plain(title) + ": " + LandingText.stands(stopped: why))
     }
 
     /// The log of an intake that has no branch any more is kept as long as a person may look for it.
@@ -262,7 +273,11 @@ extension ProjectLandings {
             if !files.isEmpty { book.uncommitted[branch] = files }
         case .ahead(let tip, let main)?:
             guard let found = await look(for: progress.open, of: intake, in: [tip, main]) else { return }
-            if isDue(tip, found.there) { _ = begin(record, found.there, after: halted) }
+            guard isDue(tip, found.there) else { return }
+            // Not while the one agent that is left waits for a task that this landing's hold would keep from being
+            // claimed: it would step back at its first pass, and begin again at the next.
+            if await standstill(record)?.waitsForItself == true { return }
+            _ = begin(record, found.there, after: halted)
         }
     }
 
@@ -359,15 +374,18 @@ extension ProjectLandings {
                 if case .changed(let now) = place { left = files.filter(now.contains) }
                 book.uncommitted[lane.branch] = left.isEmpty ? nil : left
             }
+            // A branch whose agents wait for each other has no landing (it stepped back, or does not begin): the card
+            // says who waits for what, and it rings after `long` like any wait that nothing else ends.
+            let stand = waves?.isEmpty == false && record.state != .stopped ? await standstill(record) : nil
             // It moved on while git was asked.
             guard run(for: record) == nil, let now = swarms?.record(id: record.id), now.keepsLane,
-                  let (line, needsYou, told) = rests(now, standing, work, hasWaves: waves?.isEmpty == false) else { continue }
+                  let (line, needsYou, told) = rests(now, standing, work, hasWaves: waves?.isEmpty == false, standstill: stand) else { continue }
             let since = resting[lane.branch].flatMap { $0.line == line ? $0.since : nil } ?? self.now
             let isLong = self.now.timeIntervalSince(since) >= LandingWait.long
             found[lane.branch] = WireLanding(stage: LandingStage.queued.rawValue, line: line, since: since, needsYou: needsYou || isLong)
             // Only for what nothing else tells the person, and once.
-            guard let told, book.restingTold[lane.branch] != told else { continue }
-            book.restingTold[lane.branch] = told
+            guard let notice = told ?? (stand != nil && isLong ? "standstill" : nil), book.restingTold[lane.branch] != notice else { continue }
+            book.restingTold[lane.branch] = notice
             let title = record.intake.flatMap { swarms?.intakeTitle($0) } ?? lane.branch
             inputs.alert(record.id, project, "A landing waits for you", LandingText.plain(title) + ": " + line)
         }
@@ -386,7 +404,8 @@ extension ProjectLandings {
 
     /// What the card of a lane with no landing says, if its work waits for one. `told`: names what the person
     /// must be told of besides.
-    private func rests(_ record: SwarmRecord, _ standing: Standing?, _ work: Found, hasWaves: Bool) -> (line: String, needsYou: Bool, told: String?)? {
+    private func rests(_ record: SwarmRecord, _ standing: Standing?, _ work: Found, hasWaves: Bool,
+                       standstill: Standstill?) -> (line: String, needsYou: Bool, told: String?)? {
         guard let branch = record.laneRef?.branch else { return nil }
         let open = openTasks(record), isDone = open?.isEmpty == true, isLanded = standing?.isLanded == true
         if record.state != .stopped {
@@ -398,6 +417,7 @@ extension ProjectLandings {
                 if !work.unread.isEmpty { return (LandingText.notKnownYet(work.unread), false, nil) }
             }
         }
+        if let standstill, record.state != .stopped { return (LandingText.standstill(standstill.parts), false, nil) }
         if standing == .gone { return nil }
         guard open != nil else {
             // The first read takes a moment after the app started.
@@ -498,6 +518,12 @@ extension ProjectLandings {
     private func drain(_ run: LandingRun) async {
         guard let swarms, !swarms.awaitingFirstPass, let record = swarms.record(id: run.swarm), let lane = record.laneRef else { return }
         guard isQuiet(record) else {
+            // Every agent left has stopped to wait: nothing works, so nothing here ends by itself.
+            if let stand = await standstill(record), current(run) != nil {
+                // The task it waits for is of this lane, and this landing's hold keeps it from being claimed.
+                if stand.waitsForItself { return stepBack(run, for: stand) }
+                return waits(run, for: .stopped(stand.parts))
+            }
             let names = record.agents.filter { $0.state == .working || $0.state == .starting }.map(\.agentName)
             return waits(run, for: names.isEmpty ? nil : .agents(names))
         }

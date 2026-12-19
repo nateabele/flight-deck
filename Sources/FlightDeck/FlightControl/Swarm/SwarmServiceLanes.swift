@@ -164,18 +164,76 @@ extension SwarmService {
     /// the closed `tasks` that its stop line names or that its own task depends on, as `BlockedAgentWaker` reads
     /// them. A stop for a person alone names none.
     func stoppedAgentsWaiting(for tasks: Set<String>, swarm: SwarmRecord) async -> [UUID: Set<String>] {
-        guard !tasks.isEmpty, keepsLane(project: swarm.project) else { return [:] }
-        let project = URL(fileURLWithPath: swarm.project, isDirectory: true)
+        guard !tasks.isEmpty else { return [:] }
         var waiting: [UUID: Set<String>] = [:]
-        for agent in swarm.agents where agent.state == .working {
+        for agent in await stoppedWants(in: swarm, among: tasks) {
             // Unreadable is not "nothing to wait for": the next pass asks again.
-            guard let task = agent.task, isStopped(agent.session), let said = signals[agent.session],
-                  let dependencies = await backend.dependencies(of: task, project: project) else { continue }
-            let wanted = WorkWait.tasks(in: said.blocked ?? "", known: tasks).union(dependencies).intersection(tasks).subtracting([task])
+            guard let wanted = agent.wanted else { continue }
             let missing = await codeNotThere(wanted, swarm: swarm)
             if !missing.isEmpty { waiting[agent.session] = missing }
         }
         return waiting
+    }
+
+    /// An agent that stopped with `WAITING:` or `BLOCKED:`, and what it waits for.
+    struct StoppedAgent: Equatable {
+        let session: UUID
+        let name: String
+        /// Of the tasks that were asked about, those its stop line names or its own task depends on, not its own.
+        /// Nil while br could not say.
+        let wanted: Set<String>?
+    }
+
+    /// What br said of one stopped agent's task, and the report it was read for.
+    struct DependencyRead {
+        var task: String
+        var report: String?
+        var reportedAt: Date?
+        var readAt: Date
+        var tasks: [String]
+    }
+
+    /// How long a stopped agent's dependencies are believed: the waker asks again once a minute too.
+    static let dependenciesKeptFor: TimeInterval = 60
+
+    /// What the task of a stopped agent depends on. Asked of br once a minute at most for each agent, and again as
+    /// soon as the agent reports anew: a landing pass asks about every stopped agent each 20 s, and a `br` that
+    /// hangs must not hold it up for each of them. Nil when br could not say, which is not cached.
+    private func dependencies(ofStopped session: UUID, task: String, project: URL) async -> [String]? {
+        let report = signals[session]
+        if let kept = dependencyReads[session], kept.task == task, kept.report == report?.blocked, kept.reportedAt == report?.blockedAt,
+           (0..<Self.dependenciesKeptFor).contains(currentTime.timeIntervalSince(kept.readAt)) { return kept.tasks }
+        guard let tasks = await backend.dependencies(of: task, project: project) else { return nil }
+        dependencyReads[session] = DependencyRead(task: task, report: report?.blocked, reportedAt: report?.blockedAt, readAt: currentTime, tasks: tasks)
+        return tasks
+    }
+
+    /// Each stopped agent of the swarm and what it waits for among `known`. Nothing in a project with no lane.
+    func stoppedWants(in swarm: SwarmRecord, among known: Set<String>) async -> [StoppedAgent] {
+        guard !known.isEmpty, keepsLane(project: swarm.project) else { return [] }
+        let project = URL(fileURLWithPath: swarm.project, isDirectory: true)
+        var stopped: [StoppedAgent] = []
+        for agent in swarm.agents where agent.state == .working {
+            guard let task = agent.task, isStopped(agent.session), let said = signals[agent.session] else { continue }
+            guard let dependencies = await dependencies(ofStopped: agent.session, task: task, project: project) else {
+                stopped.append(StoppedAgent(session: agent.session, name: agent.agentName, wanted: nil))
+                continue
+            }
+            let wanted = WorkWait.tasks(in: said.blocked ?? "", known: known).union(dependencies).intersection(known).subtracting([task])
+            stopped.append(StoppedAgent(session: agent.session, name: agent.agentName, wanted: wanted))
+        }
+        return stopped
+    }
+
+    /// The agents of the swarm, when every one that is left has stopped to wait and none is being started: nothing in
+    /// the lane works. Nil when one works, or when no agent is left, or when an agent is not read yet.
+    func stoppedAgents(of swarm: SwarmRecord, among known: Set<String>) async -> [StoppedAgent]? {
+        guard let controller = controller(id: swarm.id), !controller.isStarting else { return nil }
+        let active = swarm.agents.filter { $0.state == .starting || $0.state == .working }
+        guard !active.isEmpty, active.allSatisfy({ $0.state == .working && isStopped($0.session) }) else { return nil }
+        let stopped = await stoppedWants(in: swarm, among: known)
+        guard stopped.count == active.count, stopped.allSatisfy({ $0.wanted != nil }) else { return nil }
+        return stopped
     }
 
     // MARK: Ending

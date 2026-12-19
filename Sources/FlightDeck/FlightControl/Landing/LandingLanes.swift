@@ -8,13 +8,16 @@ extension ProjectLandings {
         for record in swarms.liveRecords(forProject: project) {
             guard let lane = record.laneRef, record.hasWorktree else { continue }
             let landed = updating.contains(lane.branch)
-            // While a landing holds it, its tip is taken. A merge of main on top would have to land as well.
-            if let run = run(for: record), run.holdsClaims { continue }
+            // Once its tip is taken for a landing, a merge of main on top would have to land as well. While the
+            // landing only drains the tip is not taken yet, and an agent that stopped for code that main has is
+            // what keeps the lane from being quiet: only that route is open then (`waitsForMain`).
+            let isDraining = run(for: record).map { $0.holdsClaims && !$0.holdsLaneTip } == true
+            if let run = run(for: record), run.holdsLaneTip { continue }
             // Quiet also after its own landing: while that waited for the person, the lane went on, and main would
             // change the code under its agents.
-            if book.behind.contains(lane.branch), isQuiet(record), !swarms.isAtWork(record) {
+            if !isDraining, book.behind.contains(lane.branch), isQuiet(record), !swarms.isAtWork(record) {
                 await bringMain(into: record, lane)
-            } else if let stopped = await waitsForMain(record) {
+            } else if let stopped = await waitsForMain(record, onlyForStopped: isDraining) {
                 await bringMain(into: record, lane, tell: stopped)
             }
             if landed {
@@ -32,8 +35,9 @@ extension ProjectLandings {
     /// Whether a task here waits for code that main has and this lane does not: nil when none does, else the stopped
     /// agents that wait for it. Code that is still on another lane is no reason: main would be merged in at each of
     /// its commits, for nothing.
-    private func waitsForMain(_ record: SwarmRecord) async -> [UUID]? {
-        var hidden = (swarms?.code[project]?.hidden[record.id] ?? [:]).values.filter { !$0.unsure }.map(\.prerequisite)
+    /// `onlyForStopped`: the lane's landing drains, so no new task is to start and only an agent that stopped counts.
+    private func waitsForMain(_ record: SwarmRecord, onlyForStopped: Bool) async -> [UUID]? {
+        var hidden: [String] = onlyForStopped ? [] : (swarms?.code[project]?.hidden[record.id] ?? [:]).values.filter { !$0.unsure }.map(\.prerequisite)
         // An agent that stopped for work that is not done holds its lane busy, so main would never come in by the
         // other way, and the waker wakes it only once the code is there. Only for the tasks that it names or depends
         // on, as the waker reads them (a stop for a person alone names none), and not under another agent that works:
@@ -52,9 +56,11 @@ extension ProjectLandings {
         return waiting.filter { !$0.value.isDisjoint(with: onMain) }.map(\.key)
     }
 
-    /// Typed once for each cause, and only when it went.
-    private func tell(_ stopped: [UUID], _ branch: String, why: LandingText.MainStays) {
+    /// Typed once for each cause, and only when it went. `why` is asked for each agent: a lock that the agent holds
+    /// itself is not "another agent".
+    private func tell(_ stopped: [UUID], _ branch: String, why: (UUID) -> LandingText.MainStays) {
         for session in stopped {
+            let why = why(session)
             let key = "\(session) \(why)"
             guard toldStopped[branch]?.contains(key) != true, swarms?.sendText(LandingText.mainDidNotCome(why), session) == nil else { continue }
             toldStopped[branch, default: []].insert(key)
@@ -73,16 +79,20 @@ extension ProjectLandings {
               let held = locks.holders(of: paths, lane: lane.branch, project: project) else { return }
         // The agent that waits is told, and tries again at the next quiet moment: it has no turn of its own to find out.
         guard dirty.isEmpty, held.isEmpty else {
-            tell(stopped, lane.branch, why: dirty.isEmpty ? .held(Set(held.map(\.resource)).sorted()) : .changedHere(dirty.sorted()))
+            tell(stopped, lane.branch) { session in
+                guard dirty.isEmpty else { return .changedHere(dirty.sorted()) }
+                let others = held.filter { $0.holder.session != session }
+                return others.isEmpty ? .heldByYou(Set(held.map(\.resource)).sorted()) : .held(Set(others.map(\.resource)).sorted())
+            }
             return
         }
-        guard service.isOn(project), run(for: record)?.holdsClaims != true else { return }
+        guard service.isOn(project), run(for: record)?.holdsLaneTip != true else { return }
         switch await git.update(lane: lane.worktree, branch: lane.branch, main: name) {
         case .upToDate, .updated: book.behind.remove(lane.branch)
         // Its next landing meets the same conflict, and there the Integrator settles it.
         case .conflicts(let files):
             conflicted[lane.branch] = [tip, mainTip]
-            tell(stopped, lane.branch, why: .conflicts(files))
+            tell(stopped, lane.branch) { _ in .conflicts(files) }
         case .busy: break
         case .partly(let files):
             book.behind.remove(lane.branch)
@@ -90,5 +100,64 @@ extension ProjectLandings {
             swarms?.controller(id: record.id)?.pause(because: why)
             inputs.alert(record.id, project, "A branch needs you", why)
         }
+    }
+
+    // MARK: Agents that wait for each other
+
+    /// A lane in which nothing works: every agent that is left has stopped (`WAITING:` or `BLOCKED:`).
+    struct Standstill: Equatable {
+        /// One sentence for each agent that waits, and for what (`LandingText.stoppedAgent`). It includes agents of
+        /// other branches that wait for a finished task of this one that is not on main.
+        var parts: [String]
+        /// One of them waits for an open task of this same lane. The landing's hold keeps that task from being
+        /// claimed, so neither ends: the landing steps back, and does not begin while this holds.
+        var waitsForItself: Bool
+    }
+
+    /// Nil while any agent works or is being started, or while br or the task graph cannot say.
+    func standstill(_ record: SwarmRecord) async -> Standstill? {
+        guard let swarms, let intake = record.intake, let graph = graph(),
+              let stopped = await swarms.stoppedAgents(of: record, among: Set(graph.beads.keys)) else { return nil }
+        let owners = owners, open = Set(openTasks(record) ?? [])
+        func title(_ task: String) -> String { graph.beads[task]?.title ?? task }
+        func intakeTitle(_ id: UUID?) -> String? { id.flatMap { swarms.intakeTitle($0) } }
+        func sortKey(_ id: UUID?) -> String { id == nil ? "" : "1" + (intakeTitle(id) ?? "") }
+        var parts: [String] = [], waitsForItself = false
+        for agent in stopped {
+            let wanted = agent.wanted ?? []
+            waitsForItself = waitsForItself || !wanted.isDisjoint(with: open)
+            guard !wanted.isEmpty else { parts.append(LandingText.stoppedAgent(agent.name, waitsFor: [])); continue }
+            // Said once for each intake whose tasks they are: the lane's own first.
+            let byOwner = Dictionary(grouping: wanted.sorted()) { owners[$0] == intake ? nil : owners[$0] }
+            for owner in byOwner.keys.sorted(by: { sortKey($0) < sortKey($1) }) {
+                parts.append(LandingText.stoppedAgent(agent.name, waitsFor: (byOwner[owner] ?? []).map(title),
+                                                      note: intakeTitle(owner).map { "of " + $0 }))
+            }
+        }
+        // The other side of a circle: an agent of another branch that waits for what this branch finished and main
+        // does not have yet. Only the landing of this branch can end that.
+        let mine = Set(graph.beads.values.filter { owners[$0.id] == intake && IntakeDisplayStatus.isClosed($0.status) }.map(\.id))
+        if !mine.isEmpty {
+            for other in swarms.liveRecords(forProject: project) where other.id != record.id {
+                for agent in await swarms.stoppedWants(in: other, among: mine) {
+                    guard let wanted = agent.wanted, !wanted.isEmpty else { continue }
+                    let notThere = await swarms.codeNotThere(wanted, swarm: other)
+                    guard !notThere.isEmpty else { continue }
+                    let name = intakeTitle(other.intake).map { "\(agent.name) of \($0)" } ?? agent.name
+                    parts.append(LandingText.stoppedAgent(name, waitsFor: notThere.sorted().map(title), note: "which this branch finished and has not landed"))
+                }
+            }
+        }
+        return Standstill(parts: parts, waitsForItself: waitsForItself)
+    }
+
+    /// The landing waits for an agent that waits for a task of this lane, which its own hold keeps from being claimed.
+    /// Taken back so that the lane claims again; it begins again once an agent works (`beginIfDue`).
+    func stepBack(_ run: LandingRun, for stand: Standstill) {
+        guard current(run) != nil else { return }
+        log(.lane, LandingText.tookBack(run, stand.parts), run)
+        drop(run)
+        outside()
+        commit()
     }
 }

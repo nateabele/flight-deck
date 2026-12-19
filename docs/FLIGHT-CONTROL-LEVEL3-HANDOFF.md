@@ -17,6 +17,9 @@ in the source on that date; claims that come only from docs say so.
    mode. Because of this ruling, showing *why a commit was blocked* and *which files are
    contested* is **required** UI, not polish. Design both modes to share the task, claim and
    tending surfaces and differ only in how work lands.
+
+   **Superseded 2026-12-15:** the branch mode is built, one branch for each intake and not for each agent
+   (ARCHITECTURE.md, "Lanes and landing"). Shared main stays the default for a project's first intake.
 3. **Most of the read side Level 3 needs is a stub.** `FlywheelReadCommands.reservations`,
    `.depEdges` and `.events` return `nil` without running a command
    (`Sources/FlightDeck/Flywheel/Observe/FlywheelReadCommands.swift:80-102`). So today:

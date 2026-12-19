@@ -551,6 +551,36 @@ final class LaneSettingsSectionTests: XCTestCase {
         XCTAssertEqual(model.state, .ready)
     }
 
+    /// A pull can change the pattern or the branch in the repository's file; both decide what reaches main.
+    func testAChangedPatternOrMainBranchWaitsForApproval() {
+        desk.file = .loaded(settings)
+        desk.approved = settings.commandDigest
+        let model = desk.model()
+        XCTAssertEqual(model.state, .ready)
+        var pattern = settings; pattern.failurePattern = "(failed): .+"
+        desk.file = .loaded(pattern)
+        model.refresh()
+        XCTAssertEqual(model.state, .needsApproval(isChanged: true), "the pattern")
+        var branch = settings; branch.main = "release"
+        desk.file = .loaded(branch)
+        model.refresh()
+        XCTAssertEqual(model.state, .needsApproval(isChanged: true), "the branch")
+    }
+
+    /// The approval shows both, as the file says them, and says what the commands run with.
+    func testTheApprovalShowsThePatternAndTheBranchExactly() {
+        var shown = settings
+        XCTAssertEqual(LaneSettingsText.approvedSettings(LaneSettings(gate: "g")).count, 0)
+        shown.failurePattern = " (failed): .+ "
+        shown.main = "release/2.x"
+        let rows = LaneSettingsText.approvedSettings(shown)
+        XCTAssertEqual(rows.map(\.text), [" (failed): .+ ", "release/2.x"], "as written, nothing derived")
+        XCTAssertEqual(rows.map(\.title), ["Failure pattern, which tells a branch's failures from those that main has too",
+                                           "Branch that new branches start from and Landing updates"])
+        XCTAssertEqual(LaneSettingsText.runsAsYou, "This is exactly what will run on this Mac, with /bin/sh. It runs with your own rights, "
+                       + "outside an agent's sandbox, and the tests start by themselves after each wave of an intake.")
+    }
+
     func testStoppingSaysWhoGoesOn() {
         XCTAssertEqual(LaneSettingsText.stopping,
                        "New intakes share main again. Intakes that have a branch, or are getting one, go on until their work has landed.")

@@ -1,6 +1,7 @@
 # Flight Control: parallel intakes, an integrator, a coordinator, and Flight Deck's own locks
 
-Status: approved 2026-12-06. §4 (locks) and one line of §6 amended 2026-12-07, with Phase 2.
+Status: approved 2026-12-06. §4 (locks) and one line of §6 amended 2026-12-07, with Phase 2. §2 and §3
+(lanes and landing) amended 2026-12-15, with Phase 3.
 
 ## Why
 
@@ -197,7 +198,7 @@ query, and it is what the audit's idempotent release keys on.
 blocker closed on another lane is not yet in this lane's checkout, so a lane task waiting on it would
 start without the code it waited for. A task is therefore *admitted as ready* only when each of its
 closed prerequisites is also *visible*: the commit that closed it is an ancestor of this lane's
-HEAD. The commit is the one the agent made before `br close`, recorded on the task at close.
+HEAD. The commit is the tip of the closer's branch when Flight Deck sees the close (§2, change 7).
 
 This applies in both directions:
 - A main-lane task ordered after a branch-lane task becomes ready when that branch's wave has
@@ -242,29 +243,91 @@ What it does:
 
 ### 2. Lanes: main for the first swarm, a branch for the newcomers
 
+#### Amended 2026-12-15 (Phase 3)
+
+These changes were approved with the Phase 3 plan
+(`docs/superpowers/plans/2026-12-15-fc-parallel-intakes-phase3.md`). Some were ruled on again during the
+build and are given here as ruled and built. They win over the rest of this document, and over the plan.
+
+1. **A project needs a one-time setup before its intakes get branches:** what to copy into a new worktree,
+   and the test command. Flight Deck proposes both and the maintainer approves them once. **Until then a
+   second intake shares main, as before,** and its card says so. Waiting for the setup could leave released
+   work idle overnight.
+2. **The setup and test commands run only after their exact text is approved on this Mac.** They are in
+   `.flightdeck/lanes.json` in the repository, so anyone who can commit could change them. A changed command
+   asks again. Landings wait until then. **The approval covers four texts,** each as the file has them:
+   `setup`, `gate`, `failurePattern` and `main`. The pattern decides whether a red branch is let through (a group
+   that is the same text for every failure turns a branch's failure into main's), and `main` where branches
+   are cut and land. The approval screen shows all four, and says that the commands run with the user's own
+   rights, outside an agent's sandbox, by themselves after each wave. The tests get no control socket.
+3. **Files are copied, never linked,** as clones that take no space until they change. git shows a link to an
+   ignored folder as untracked. `.beads` and `.git` are never copied. The proposal comes from what git ignores
+   and from the project's scripts, not from earlier build failures.
+4. **The folder has the intake's id too:** `<repo>.fc/<slug>-<id8>`. Two intakes can have one title.
+5. **The main branch is part of the settings,** and a lane is cut from its tip, never from whatever is
+   checked out: that may be unfinished work. A main branch that does not exist is an error.
+6. **A swarm that is started again keeps its lane.** A worktree that somebody deleted is made again from its
+   branch, which may have the only copy of the work. A stopped main swarm whose agents still have open tasks
+   in the main checkout stays there.
+7. **A task's closing commit is the branch's tip when Flight Deck sees the close,** kept in Flight Deck's own
+   file, because `br` has no place for it. It can only be later than the real commit. An amended or rebased
+   commit is followed. One that is on no branch any more holds nothing.
+8. **No hook changes, and no `FD_LANE`.** In a worktree `br` uses the main checkout's store by itself, and
+   landing always keeps main's `.beads`. Where the project ignores `.beads`, the worktree gets an empty one, or
+   `br` would take the first `.beads` in a folder above. `BEADS_DB` is still set.
+9. **A sandboxed Codex agent may write main's `.beads` from a lane, and none of the git folders.** So it asks
+   before each commit, as on main. Codex protects one of those folders on purpose.
+10. **A swarm in a lane does not finish with uncommitted files in its worktree, or with it on another branch.**
+    It pauses and names them.
+11. **A finished lane's folder goes to the Trash,** and only then is its branch deleted. No check sees every
+    kind of work. The disk space comes back when the Trash is emptied.
+12. **The *selected lanes* stack is left out.** Shared and one for each lane are built. The shared stack is
+    used in turns only if the settings give it a name.
+13. **A project whose agents use worktrees of their own gets no branches,** unless the person sets them up
+    anyway. Two worktrees used in the last 7 days, each naming a different task of the project, are the sign.
+    Flight Deck's own worktrees (`<repo>.fc/`, branches `fc/…`) never count. A branch of ours there would go
+    round the merge that the agents do themselves. The rule is a guess, and it errs to the safe side: a project
+    that is not recognised is offered branches, which a person must approve. The agents' prompt then says that
+    the locks cover the main checkout only.
+14. **The person can stop using branches** (Stop Using Branches). New intakes share main again. Intakes that have
+    a branch, or are getting one, keep an approval of their own, so that their work still lands. After a stop,
+    a changed command can be approved for those branches only, and never makes a new one.
+15. **Set Up Anyway and Withdraw Approval.** The first approves branches in a project that is held back by the
+    rule in 13. The second takes back an approval made before the agents had worktrees of their own, so that it
+    does not serve again the day they stop.
+16. **A stopped agent that waits is woken only when the code it waits for is in its own checkout** (`WAITING:` and
+    `BLOCKED:`). `br` calls a task closed the moment any agent closes it, on whatever branch, so in a lane that
+    is not enough: until the work has landed, or been merged into the lane, the agent keeps waiting. A project
+    with no lane asks git nothing. **A landing that drains does not wait for such an agent for ever.** Main comes
+    into the lane for it while the landing drains, by the same rule (only for a task that its line names or its task
+    depends on, and not while another agent of the lane works), and never once the lane's tip is taken. When
+    every agent that is left has stopped and one of them waits for an open task of this same lane, the landing is
+    taken back so that claims go on, and does not begin again while that holds. When every agent left has stopped,
+    the wait rings once after 30 minutes and says who waits for what, also across two branches.
+17. **A swarm that paused itself over its lane or its landing stays paused after a restart,** with its banner.
+    Only the pause that an older restart made turns back to running.
+
+#### The lanes
+
 - **Choosing a lane.** A swarm takes the main lane when no other swarm in the project is live
   (running, paused or idle). Otherwise it takes a branch lane. A lane never changes once chosen.
   When the main-lane swarm finishes, branch lanes stay where they are. The next new swarm takes main
   only if no other swarm is live at that moment.
 - **The branch.** It is `fc/<intake-slug>-<id8>`, made from main's tip when the swarm launches.
-- **The worktree.** It sits at `<repo-parent>/<repo-name>.fc/<intake-slug>`: next to the repo,
+- **The worktree.** It sits at `<repo-parent>/<repo-name>.fc/<intake-slug>-<id8>`: next to the repo,
   outside it, and never inside another session's worktree folder.
-- **The worktree recipe.** A per-project Flight Control setting lists the ignored paths to copy or
-  link into a new worktree, plus an optional setup command. Flight Deck pre-fills it from paths a
-  previous worktree build failed on, and from the repo's own notes. For this repository that is
+- **The worktree recipe.** A per-project Flight Control setting lists the ignored paths to copy
+  into a new worktree, plus an optional setup command (changes 1 to 3). For this repository that is
   `scripts/local.env`, `build/hostd-release` and `vendor/*-artifacts`.
 - **Agents.** They open in the worktree, filed under the project
   (`createSession(…, transcriptDirectory:)`). The task prompt names the lane: "You are working on
   branch fc/… in <path>. Commit there; never switch branches."
 - **One task store, in the main checkout.** Flight Control projects keep `.beads/issues.jsonl` in
   git, and `beads.db` is ignored. The beads-sync pre-commit hook (`FlywheelSetup.swift:125-146`)
-  stages `.beads` on every commit, and `br` finds its store from the working directory. A lane
-  worktree would otherwise get a second, stale store. Every lane commit would also carry an old
-  snapshot that conflicts on landing or rolls main's task state back. So:
-  - Lane tabs get `BEADS_DB` pointing at the main checkout's store. Every `br` call, the agents'
-    and Flight Deck's own, reads and writes the one store.
-  - The sync hook skips staging `.beads` when `FD_LANE` is set. Flight Deck sets it in lane tabs and
-    in the landing worktree.
+  stages `.beads` on every commit, and a lane's copy of it is old. Landing it would conflict, or roll
+  main's task state back. So:
+  - Every `br` call, the agents' and Flight Deck's own, reads and writes the main checkout's store
+    (change 8).
   - Landing always keeps main's `.beads` (§3 step 2). Any `.beads` change on a lane is dropped,
     never merged.
 - **Infrastructure stacks.** The per-project setting has the three options from the 2026-09-28
@@ -272,11 +335,66 @@ What it does:
   - *shared* (the default): one stack runs from the main checkout. Using it is a lock on a resource
     token, `stack:<name>` (§4), so two lanes never drive it at once.
   - *per worktree*: the recipe's setup command starts a stack with ports from a per-lane offset.
-  - *selected lanes*: per worktree for the lanes named, shared for the rest.
+  - *selected lanes*: per worktree for the lanes named, shared for the rest. Not built (change 12).
 
 ### 3. The integrator: landing each wave
 
-**When it exists.** Flight Deck spawns the integrator when a project's first branch lane opens, and
+#### Amended 2026-12-15 (Phase 3)
+
+As for §2. Where the plan and these differ, these are what was built.
+
+1. **When a wave closes, the lane finishes what is running, starts nothing new, then lands.** Tasks of the
+   next wave can be running already, and landing at once would put half of them on main. Waves that closed
+   meanwhile land together.
+2. **The last wave lands before the intake reads Completed.** A swarm used to stop when its last task closed,
+   so that wave would never have landed. A lane that was stopped by hand with every task closed lands when a
+   person presses Retry.
+3. **The Integrator tab opens when it is first needed:** a conflict, or a failed test run. Most landings need
+   no judgment. It is Claude unless a routing rule picks an agent that can do the work. agy and a Codex
+   without full access cannot, and are replaced by Claude.
+4. **A failed test run is repeated once, and only what fails twice counts.** Main is tested only after that,
+   not for each landing. A clean landing costs one run.
+5. **A branch passes by itself only on a run that exits with 0.** The plan let two red runs that share no
+   failure pass, which would pass every broken branch whose failure text varies. Now there is a third run,
+   and then the Integrator decides.
+6. **The Integrator may not pass tests that did not run.** If a full disk or a failed build stopped them
+   early, a person decides. Its answers name the question they are about, because a late one could let another
+   merge through.
+7. **The test command is always `/bin/sh` syntax.** A project shares it, and people have different shells. One
+   that uses `kill 0` must be the whole command. What a run leaves behind is ended. The limit is 3 hours of
+   time awake.
+8. **A landing never refuses an agent's commit.** As written, it would wait for an agent to commit a file
+   while its own lock refused that commit. It stops only *new* edits of its files, in the main checkout, for
+   at most 30 minutes. The one exception is not the landing's hold but its leftover: when git stops halfway
+   while it updates main's checkout (the app quits, git is killed), nothing lands in the project until each
+   file is as main has it, and a commit by an agent of a swarm that contains one of those files is refused. They are untested code. See 15.
+9. **Safer git options than a plain `--ff-only`,** which can overwrite an ignored file, leave conflict markers
+   in a file somebody is editing (with git's autostash on), or move the wrong branch.
+10. **If main moves during the tests, the merge is made again, and tested again only if main changed the
+    landing's files.** A merge that was let through because main itself was red is always tested again.
+11. **More limits than the three attempts,** so that no landing goes round for ever: 3 conflicts, 5 rounds of
+    fixes that still fail, 2 hours for an answer of the Integrator.
+12. **A halted landing does not hold the lane's claims, nor does one that waits for a person.** The lane works
+    on, and the next wave or a Retry starts the landing again. A stop overnight must not idle the intake. The
+    cost: the branch moves further from main before it lands.
+13. **A red main is reported by Flight Deck itself,** as a task in the intake that works on main, or as a need
+    if there is none. The landing does not wait for it.
+14. **`landing retry` obeys the setting "Agents in tabs may manage Flight Control".** The Integrator's answers
+    do not, but they count only from that project's Integrator tab, or from a person.
+15. **A landing that git stopped halfway in main's checkout waits for people, not for itself.** Before git begins,
+    the landing saves the files it will change. If it is cut short, each of them is compared with main until all
+    are as main has them, and Flight Deck changes none of them. It finds them with git's own status on a private
+    copy of the index, so the checkout's index is never written. The card says what to do for each kind of file,
+    and never to commit them. It goes on by itself afterwards.
+16. **A test run says something only about the files it ran on.** If tracked files changed meanwhile, or a tab was
+    at work in the landing folder, it is run again, once, and the second time the landing halts and says who was
+    there. A run that an app swap left unwatched is run again with no limit.
+17. **A landing that stops says why, and says what to do.** Four causes end by themselves (settings approved
+    again, swarm running again, branch back, files put right). The others wait for Retry.
+
+#### The landing
+
+**When it exists.** Flight Deck spawns the integrator when a landing first needs it (change 3), and
 retires it when the last branch lane has landed and finished. It is one agent tab per project,
 routed like a task with kind `integrate` (default Claude). In the UI it is called the **Integrator**,
 and only in execution surfaces. Code types use the `Landing` prefix (`LandingQueue`, `LandingRun`)
@@ -295,24 +413,25 @@ the right task.
    a detached HEAD), it makes merge commit M: main's tip merged with the lane's tip. `.beads/` is
    always taken from main (§2).
 3. **Conflicts.** If the merge conflicts, the integrator gets the conflict, both tasks' descriptions
-   and both intakes' plan sections. It resolves the conflict and commits M.
+   and both intakes' plan sections. It resolves the conflict, and Flight Deck commits M.
 4. **The gate.** Flight Deck runs the project's gate command in the integration worktree. The gate
    command is a per-project setting, pre-filled from the repo's test scripts.
-   - **Compare against main.** Main-lane commits are not gated, so main itself can be red. Each
-     landing therefore also has a baseline: the same gate on main's tip, cached per main commit. M
-     passes when it has no failure that the baseline lacks.
+   - **Compare against main.** Main-lane commits are not gated, so main itself can be red. A branch
+     that failed twice is therefore compared with a baseline: the same gate on main's tip, cached per
+     main commit. Changes 4 and 5 say what passes.
    - **Main red.** When the baseline is red, Flight Deck tells the main-lane intake ("main has
-     failed the gate since <commit>"). The integrator files the failure as a task in that intake. A
+     failed the gate since <commit>") with a task in that intake (change 13). A
      lane is never blamed for a failure main already had.
    - **No main-lane intake.** If main is red and no intake is on the main lane, the failure goes to
      the maintainer as a need.
 5. **A red gate.** The integrator reads the failure and assigns it. It reopens the responsible task,
    or files a new task in the lane's intake, with the failing output, and the lane resumes claiming.
-   Landing is retried at the next wave end, or as soon as that fix closes.
+   Landing is retried as soon as that fix closes.
 6. **A green gate, then landing in the main checkout:**
-   - Flight Deck takes a landing lock (§4) on every path M changes relative to main.
+   - Flight Deck takes a landing lock (§4) on every path M changes relative to main. It stops new
+     edits only (change 8).
    - It waits for any main-lane agent with uncommitted edits in those paths to commit.
-   - It runs `git merge --ff-only M` in the main checkout. Git refuses if a touched file is dirty,
+   - It runs `git merge --ff-only --no-autostash --no-overwrite-ignore M` in the main checkout. Git refuses if a touched file is dirty,
      which is the backstop.
    - If main moved meanwhile, steps 2 to 6 repeat. The gate reruns only if the new main commits
      touch a path in M's diff. The audit's per-unit retry budget applies: 3 attempts, then the
@@ -320,11 +439,11 @@ the right task.
 7. **Back-merge.** Flight Deck merges the new main back into the lane in its worktree. It is a fast
    forward to M when nothing has been committed on the lane since. The lane then resumes claiming.
 
-**The guard and landing.** The integrator never needs a bypass. The landing lock is its
-authorization, and the guard accepts a merge commit made under it. This replaces the 2026-12-05
+**The guard and landing.** The integrator never needs a bypass: the landing worktree is no lane, so
+the guard accepts every commit made there. This replaces the 2026-12-05
 hand-run bypass for Flight Control projects.
 
-**When the intake finishes,** its last wave lands, the lane's worktree is removed, and its branch is
+**When the intake finishes,** its last wave lands, the lane's worktree goes to the Trash, and its branch is
 deleted once `git merge-base --is-ancestor` confirms it is on main.
 
 ### 4. Locks: Flight Deck's lock table, with leases
@@ -457,7 +576,8 @@ Modes change by explicit upgrade or downgrade. A holder has one entry per resour
   at once.
 - **Two lanes may edit the same path,** because that is a merge risk, not an edit clash. The
   coordinator (§5) owns that risk.
-- **Landing locks and resource tokens are project-wide.**
+- **Resource tokens are project-wide.** A landing's lock covers the main checkout only, because every other
+  lane has its own copy of the files (§3, change 8).
 
 **Acquisition: Flight Deck takes locks for the agent.**
 - **At claim,** Flight Deck locks the task's footprint (§5). The agent is told what it holds, and is
@@ -500,7 +620,7 @@ Codex, by its thread), not by tmux.
 | A Flight Control agent, on a path another holder in its lane holds | Refuses, naming the holder and the peer route. It never mentions a bypass |
 | A Flight Control agent, on any other path | Allows it, held or not |
 | A tab Flight Control doesn't manage | Allows the commit, and logs it if another agent holds one of its files, per the 2026-12-01 ruling |
-| A merge made under a landing lock | Allows it (Phase 3) |
+| Anyone, in the landing worktree | Allows it |
 | A swarm agent other than Codex, while the app is unreachable | Refuses, with "Flight Deck is not answering", in a checkout last recorded as having a live swarm. Elsewhere allows it |
 | Anyone else, while the app is unreachable | Allows it |
 | Anyone whose sandbox blocks the socket | Allows it |
@@ -600,7 +720,7 @@ For a released intake with open tasks, the first match wins:
 | Waiting on you | A need, or a coordinator `ask`, is open | yes |
 | Stalled | A lease went stalled (§4) | yes |
 | Unstaffed | A ready, admitted task has no live agent and no stated reason (a hold, an overlap, a cap) for longer than 5 minutes | yes |
-| Landing | A wave is being integrated, or its gate is red and being fixed | no; red raises it |
+| Landing | A wave is being integrated, or its gate is red and being fixed | no, unless it stopped or waits for a person (Phase 3) |
 | Paused | The intake's swarm is paused by hand | no |
 | Waiting on gate | Nothing can start: every open task waits on a prerequisite or a gate, which is named | yes, after 24 h |
 | Executing | A live agent is busy on one of the intake's tasks | no |
@@ -620,9 +740,9 @@ Completed comes first, as today: "N closed with open items" and "N removed" when
 | Event | What happens |
 |---|---|
 | The first intake is released | Its swarm takes the main lane. No integrator, no coordinator: the same as today, plus leases and Flight Deck locks |
-| A second intake is released while one is live | The coordinator spawns and runs pre-flight. The new swarm takes a branch lane, and the integrator spawns |
-| A third intake is released | A branch lane. Both roles already exist |
-| A branch lane's wave closes | Landing (§3) |
+| A second intake is released while one is live | The coordinator spawns and runs pre-flight. The new swarm takes a branch lane, if the project is set up for it |
+| A third intake is released | A branch lane |
+| A branch lane's wave closes | Landing (§3). The integrator spawns the first time one needs it |
 | The main-lane intake finishes | Its swarm stops. Branch lanes continue. The coordinator stays while two or more intakes are live |
 | The last branch lane lands and finishes | The integrator retires |
 | Live intakes drop below two | The coordinator retires. Its open holds and orders stay, and remain visible and undoable |
@@ -634,7 +754,8 @@ Completed comes first, as today: "N closed with open items" and "N removed" when
 - `flightdeck lock add|release|list|why|check`
 - `flightdeck coord hold|order|message|ask|clear|log|undo` (the coordinator uses these; the
   maintainer can too)
-- `flightdeck landing status|retry <intake>`
+- `flightdeck landing status [project]`, `flightdeck landing log|retry <intake>`, and the integrator's answers
+  `flightdeck landing resolved|blame|file|not-ours`
 
 ## Supersedes
 
@@ -689,7 +810,7 @@ Completed comes first, as today: "N closed with open items" and "N removed" when
   minutes, and never Executing.
 - **Waiting for code to arrive.** A lane task ordered after a main-lane task is not claimed until
   that task's closing commit is in the lane's HEAD, and the card says why. A lane agent's `br close`
-  shows in the main checkout's store at once, and no lane commit contains `.beads`.
+  shows in the main checkout's store at once, and no landing changes main's `.beads`.
 - **Main already red.** With main's tip already failing one test, a lane landing that adds no new
   failure lands. The failure is filed in the main-lane intake, and no lane task is reopened for it.
 
@@ -714,12 +835,12 @@ Completed comes first, as today: "N closed with open items" and "N removed" when
 8. **A prerequisite two intakes share goes to the intake that released first.**
 9. **Hand-run tabs use the bypass and `flightdeck lock`.** There is no import of `am` reservations
    at cutover.
-10. **Lanes share the main checkout's task store,** and lane commits never carry `.beads`. The
+10. **Lanes share the main checkout's task store,** and no lane's `.beads` ever reaches main. The
     alternative, a store per worktree, splits task state and conflicts on every landing.
 11. **A prerequisite counts as met only when its code is in the waiting task's checkout.** A
     background back-merge keeps that wait short. The alternative, mid-wave back-merges into lanes
     with uncommitted work, risks clobbering that work.
-12. **The gate judges a landing against a baseline of main's own tip,** and reports a red main to the
+12. **The gate judges a landing that failed twice against a baseline of main's own tip,** and reports a red main to the
     main-lane intake. Main-lane commits stay ungated, as decision 3 requires.
 13. **Removing `am` is a one-time migration of every Flight Control project** at the first launch of
     the shipping build, not a per-project switch. It avoids maintaining both code paths.

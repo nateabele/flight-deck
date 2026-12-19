@@ -171,6 +171,9 @@ final class LandingPolicyTests: XCTestCase {
         XCTAssertEqual(r.stage, .fixing)
         XCTAssertEqual(r.fixes, ["A-1", "A-2"])
         XCTAssertEqual(LandingStage.allCases.filter { !run($0).holdsClaims }, [.fixing, .landed, .halted])
+        // Main may come into a lane for a stopped agent while the landing drains, and never once the tip is taken.
+        XCTAssertEqual(LandingStage.allCases.filter { run($0).holdsLaneTip },
+                       [.queued, .merging, .conflict, .testing, .retesting, .testingMain, .triage, .waitingForMain])
     }
 
     /// With no task to close, `fixing` would never end.

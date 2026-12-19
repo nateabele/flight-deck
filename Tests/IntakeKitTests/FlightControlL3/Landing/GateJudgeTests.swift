@@ -80,6 +80,21 @@ final class GateJudgeTests: XCTestCase {
         XCTAssertEqual(judge(red("b"), red("b"), main: red("a", cut: true)), .undecided, "main may fail b too")
     }
 
+    /// Why `failurePattern` is part of the approval: main is red for M, the branch for B, and a pattern whose group
+    /// is the same text for every failure turns B into M. The change must not run unapproved.
+    func testAConstantGroupLetsAFailureOfTheBranchPassAsMains() {
+        let mainLog = "failed: M", branchLog = "failed: B"
+        func verdict(_ pattern: String) -> GateVerdict {
+            let run = { GateResult.read(exitCode: 1, log: branchLog, pattern: pattern) }
+            return GateJudge.judge(runs: [run(), run()], main: GateResult.read(exitCode: 1, log: mainLog, pattern: pattern))
+        }
+        XCTAssertEqual(verdict("failed: (.+)"), .ours(["B"]), "B is a failure of its own")
+        XCTAssertEqual(verdict("(failed): .+"), .mainIsRed(["failed"]))
+        let approved = LaneSettings(gate: "make test", failurePattern: "failed: (.+)")
+        let changed = LaneSettings(gate: "make test", failurePattern: "(failed): .+")
+        XCTAssertEqual(LaneReadiness.of(.loaded(changed), approved: approved.commandDigest), .needsApproval(changed))
+    }
+
     // MARK: Reading a log
 
     func testGroupOneOfEachMatchingLineIsAFailure() {

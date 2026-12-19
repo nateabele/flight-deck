@@ -40,12 +40,13 @@ public struct LaneSettings: Codable, Equatable, Sendable {
         main = try c.decodeIfPresent(String.self, forKey: .main)
     }
 
-    /// SHA-256 of `setup` and `gate`: the two strings that run as shell commands. Length
-    /// prefixes keep ("ab", "c") apart from ("a", "bc"). `copy` is left out on purpose: it
-    /// runs nothing.
+    /// SHA-256 of `setup`, `gate`, `failurePattern` and `main`, each as written in the file. The first two run as
+    /// shell commands; the pattern decides whether a red branch is let through, and `main` where branches are cut
+    /// and land, so a pull or an agent's commit must not change them unasked. Length prefixes keep ("ab", "c")
+    /// apart from ("a", "bc"). `copy` is left out on purpose: it runs nothing.
     public var commandDigest: String {
         var bytes = Data()
-        for part in [setup ?? "", gate] {
+        for part in [setup ?? "", gate, failurePattern ?? "", main ?? ""] {
             let utf8 = Array(part.utf8)
             bytes.append(contentsOf: Array("\(utf8.count):".utf8))
             bytes.append(contentsOf: utf8)

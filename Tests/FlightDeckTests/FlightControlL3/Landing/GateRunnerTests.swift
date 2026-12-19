@@ -767,24 +767,23 @@ final class GateRunnerTests: XCTestCase {
                         "FLIGHT_DECK_EVENT_DIR": "/e", "FLIGHT_DECK_USAGE_DIR": "/u", "FLIGHTDECK_ROUTE_DEPTH": "1",
                         "FLIGHT_DECK_CONTROL_SOCKET": "/other.sock"]
         let base = identity.merging(["PATH": "/usr/bin:/bin", "HOME": temp.path, "LANG": "en_US.UTF-8"]) { $1 }
-        let env = GateRunner.environment(base: base, socket: "/s/control.sock", shims: "/s/shims", cli: nil, integration: nil)
-        XCTAssertEqual(env, ["PATH": "/s/shims:/usr/bin:/bin", "HOME": temp.path, "LANG": "en_US.UTF-8",
-                             "FLIGHT_DECK_CONTROL_SOCKET": "/s/control.sock", "FLIGHTDECK_SHIM_DIR": "/s/shims"])
+        let env = GateRunner.environment(base: base, shims: "/s/shims", cli: nil, integration: nil)
+        // No control socket: the tests are the repository's text and run outside any agent's sandbox.
+        XCTAssertEqual(env, ["PATH": "/s/shims:/usr/bin:/bin", "HOME": temp.path, "LANG": "en_US.UTF-8", "FLIGHTDECK_SHIM_DIR": "/s/shims"])
 
         let runner = runner()
         let id = try runner.start("env", in: temp.path, environment: env)
         _ = try await end(of: id, on: runner)
         let log = try String(contentsOf: runner.log(id), encoding: .utf8)
-        XCTAssertTrue(log.contains("FLIGHT_DECK_CONTROL_SOCKET=/s/control.sock\n"), log)
-        for key in identity.keys where key != "FLIGHT_DECK_CONTROL_SOCKET" { XCTAssertFalse(log.contains(key + "="), key) }
+        for key in identity.keys { XCTAssertFalse(log.contains(key + "="), key) }
     }
 
     func testFlightdeckIsFoundWithNoShims() {
         let cli = URL(fileURLWithPath: "/A.app/Contents/MacOS/flightdeck")
         let base = ["PATH": "/usr/bin", "FLIGHTDECK_SHIM_DIR": "/a/tabs/shims"]
-        let env = GateRunner.environment(base: base, socket: "/s", shims: nil, cli: cli, integration: nil)
-        XCTAssertEqual(env, ["PATH": "/A.app/Contents/MacOS:/usr/bin", "FLIGHTDECK_CLI": cli.path, "FLIGHT_DECK_CONTROL_SOCKET": "/s"])
-        let both = GateRunner.environment(base: base, socket: "/s", shims: "/shims", cli: cli, integration: nil)
+        let env = GateRunner.environment(base: base, shims: nil, cli: cli, integration: nil)
+        XCTAssertEqual(env, ["PATH": "/A.app/Contents/MacOS:/usr/bin", "FLIGHTDECK_CLI": cli.path])
+        let both = GateRunner.environment(base: base, shims: "/shims", cli: cli, integration: nil)
         XCTAssertEqual(both["PATH"], "/shims:/A.app/Contents/MacOS:/usr/bin")
     }
 
@@ -796,7 +795,7 @@ final class GateRunnerTests: XCTestCase {
             // nix-darwin's /etc/zshenv replaces `PATH` outright unless this is set, and no shim
             // directory survives that, in a tab either. This is about the files that add to it.
             base: ["PATH": "/usr/bin:/bin", "HOME": temp.path, "__NIX_DARWIN_SET_ENVIRONMENT_DONE": "1"],
-            socket: "/s", shims: "/shims", cli: nil,
+            shims: "/shims", cli: nil,
             integration: repo.appendingPathComponent("Resources/RouteShim", isDirectory: true))
         let runner = GateRunner(root: root, shell: "/bin/zsh")
         let id = try runner.start("echo \"$PATH\"", in: temp.path, environment: env)

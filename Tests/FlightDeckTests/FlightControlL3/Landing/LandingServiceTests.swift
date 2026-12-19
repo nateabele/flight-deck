@@ -786,6 +786,26 @@ final class LandingServiceTests: XCTestCase {
         XCTAssertEqual(sent, [LandingText.mainDidNotCome(.changedHere(["a1.swift"])), LandingText.mainDidNotCome(.conflicts(["a1.swift"]))])
     }
 
+    /// Its own lock on the file is not "another agent has it open": the sentence says so, or says you.
+    func testAStoppedAgentThatHoldsTheFileItselfIsNotToldThatAnotherAgentDoes() async throws {
+        var sent: [String] = []
+        r.lane.service.sendText = { text, _ in sent.append(text); return nil }
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.locks.prepare(project: r.project, root: swarm.checkout)
+        await r.locks.settle()
+        let reply = await r.locks.handle(WireLockRequest(op: WireLockRequest.Op.edit, paths: [swarm.checkout + "/a1.swift"]), caller: .session(agent.session))
+        XCTAssertEqual(reply.status, "ok", reply.text ?? "")
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: agent.session)
+        try await commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<5 { await r.pass() }
+        XCTAssertEqual(sent, [LandingText.mainDidNotCome(.heldByYou(["a1.swift"]))])
+        XCTAssertNil(r.read("a1.swift", in: swarm.checkout), "main is not in the lane")
+    }
+
     // MARK: Settings
 
     func testAChangedGateCommandIsNotRunUntilApproved() async throws {
