@@ -84,8 +84,7 @@ final class NeedsInspectorRenderTests: XCTestCase {
         try render("released", items: releasedItems(), probes: ["fd-3": failing])
     }
 
-    /// Final review F6: the swarm header chip with its clickable "needs waiting" segment, and the
-    /// project's Needs popover over two needs an `.allReady` swarm filed (one probed, one not).
+    /// Final review F6: the project's Needs popover over two needs an `.allReady` swarm filed (one probed, one not).
     func testRenderProjectNeeds() throws {
         let out = try outputDirectory()
         let items = [
@@ -97,16 +96,11 @@ final class NeedsInspectorRenderTests: XCTestCase {
                      need: Need(kind: .signoff, source: .blocked, evidence: "need signoff: legal on the export copy"),
                      isMet: false, closeReason: nil, blocks: ["fx-7"], unclaimedBlocked: 1),
         ]
-        let summary = SwarmHeaderSummary(text: "swarm 1/2 · 2 needs waiting · 1 contested", banner: nil, state: .running,
-                                         needsSegment: "2 needs waiting")
         for (appearance, tone) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             try PlanningRender.write(ProjectNeedsList(items: items, probes: ["fx-n1": failing], actions: .inert)
                                         .frame(height: 620, alignment: .top),
                                      size: NSSize(width: 380, height: 620),
                                      to: out.appendingPathComponent("needs-project-\(tone).png"), appearance: appearance)
-            try PlanningRender.write(SwarmHeaderChip(summary: summary, onNeeds: {}).padding(8),
-                                     size: NSSize(width: 300, height: 40),
-                                     to: out.appendingPathComponent("needs-chip-\(tone).png"), appearance: appearance)
             try PlanningRender.write(NoteSheet(kind: .met, title: "Legal signs off on the export copy", submit: { _ in }),
                                      size: NSSize(width: 320, height: 160),
                                      to: out.appendingPathComponent("needs-met-sheet-\(tone).png"), appearance: appearance)

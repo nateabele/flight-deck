@@ -605,6 +605,22 @@ final class LandingAgentTests: XCTestCase {
         XCTAssertEqual(agent.pass(), [], "reported once")
     }
 
+    /// An Integrator that says WAITING: is not at work, it is not given up at once, the limits of 15 and 30 minutes
+    /// count as for a silent one, and the card says what it waits for.
+    func testAnIntegratorThatWaitsIsNotAtWorkAndKeepsTheLimits() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        agent.heard([.waiting("fd-12 to land")], from: session)
+        XCTAssertNil(agent.atWork(project: project), "idle, and no message is on its way")
+        XCTAssertEqual(agent.pass(), [], "not at once")
+        wait(minutes: 15)
+        XCTAssertEqual(agent.pass(), [])
+        await settle()
+        XCTAssertEqual(desk.delivered.last?.text, LandingPrompt.nudge(run), "the nudge at 15 minutes")
+        wait(minutes: 15)
+        XCTAssertEqual(agent.pass(), [.init(run: run.id, reason: "the Integrator gave no answer for 30 minutes. It said that it waits: fd-12 to land")])
+    }
+
     func testABlockSurvivesARestart() async {
         let run = conflict(), first = agent()
         await askAboutAConflict(first, run)

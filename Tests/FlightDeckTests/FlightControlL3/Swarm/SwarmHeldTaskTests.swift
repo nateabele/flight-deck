@@ -188,7 +188,6 @@ final class SwarmHeldTaskTests: XCTestCase {
             XCTAssertEqual(rig.host.alerts.map(\.title), ["Task fx-1 is on hold"], way.name)
             rig.store.save([c.record])
             let again = rig.controller(try XCTUnwrap(rig.store.restore().first))
-            await again.resumeAfterRestart()
             await run(20, rig, again, way)
             XCTAssertEqual(rig.host.alerts.count, 1, "\(way.name): not again after a restart")
         }
@@ -298,7 +297,6 @@ final class SwarmHeldTaskTests: XCTestCase {
         rig.store.save([c.record])
         let again = rig.controller(try XCTUnwrap(rig.store.restore().first))
         XCTAssertEqual(again.record.held, ["fx-1"])
-        await again.resumeAfterRestart()
         await run(20, rig, again)
         XCTAssertEqual(claims(rig), 2)
         rig.backend.write("fx-1")
@@ -408,8 +406,7 @@ final class SwarmHeldTaskTests: XCTestCase {
         }
     }
 
-    /// The app resumes every swarm it was running, at every launch.
-    func testTheAppsOwnResumeDoesNot() async throws {
+    func testARelaunchDoesNot() async throws {
         let id = UUID()
         var saved = SwarmRecord(id: UUID(), project: SwarmFixtures.project, cap: 2, poolCaps: [:], filter: .intake(id: id, tasks: ["a1"]),
                                 state: .running, agents: [], createdAt: SwarmFixtures.at)
@@ -418,7 +415,6 @@ final class SwarmHeldTaskTests: XCTestCase {
         r.bead("a1"); r.ready(["a1"])
         let a = r.release(["n1": "a1"], id: id)
         await r.service.settle()
-        XCTAssertEqual(r.live(a)?.state, .paused, "precondition")
         await r.pass()
         await r.service.controller(id: saved.id)?.tick()
         await r.settle()

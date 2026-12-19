@@ -87,6 +87,22 @@ final class FleetModelVoiceSeamTests: XCTestCase {
         XCTAssertEqual(seen.first?.1, token)
     }
 
+    /// As `testPromptTypedReachesVoiceHookWithoutTimelineModel`: a prompt spoken from the lock
+    /// screen has no timeline model, and its expiry is exactly what voice has to announce.
+    func testPromptExpiredReachesVoiceHookWithoutTimelineModel() async throws {
+        let model = try await connectedModel()
+        var seen: [(UUID, UUID)] = []
+        model.onPromptExpired = { seen.append(($0, $1)) }
+        let token = UUID()
+
+        server.broadcast(.event(seq: 1, .promptExpired(id: sessionID, token: token)))
+        try await waitUntil { !seen.isEmpty }
+
+        XCTAssertEqual(seen.count, 1)
+        XCTAssertEqual(seen.first?.0, sessionID)
+        XCTAssertEqual(seen.first?.1, token)
+    }
+
     /// The first update after a (re)connect is a baseline, not a change: `previous` is nil, so
     /// the listener does not announce everything that moved while the phone was away.
     func testSessionsChangedGivesNilPreviousAfterReconnect() async throws {

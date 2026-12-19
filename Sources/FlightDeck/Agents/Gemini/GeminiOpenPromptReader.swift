@@ -30,6 +30,22 @@ struct GeminiOpenPromptReader: AgentOpenPromptReader {
         return .permission(callID: call.callID, tool: call.tool, summary: summary)
     }
 
+    /// From the stored arguments and never `open`'s summary, which prefers `toolSummary`: the model's
+    /// own description of the call, and the model is who the policy is judging.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
+        guard let conversation = GeminiPaths.conversation(ofTranscript: url),
+              let calls = GeminiStepStore.pendingCalls(in: conversation.paths.stepStore(conversation.id)),
+              calls.contains(where: { $0.callID == open.callID }),
+              // `ask_question`, `ask_permission`: something put to the person in agy's own words. No
+              // capture shows that dialog, and an allow would pick its first row.
+              !calls.contains(where: { $0.tool.hasPrefix("ask_") })
+        else { return [] }
+        let inputs = calls.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.argumentsJSON.utf8))) as? [String: Any] }
+        // One that is not an object was not read, and it may be the one on screen.
+        guard inputs.count == calls.count else { return [] }
+        return zip(calls, inputs).map { PendingToolCall(agent: .gemini, tool: $0.tool, input: $1) }
+    }
+
     /// No path, no store: nothing can be derived from lines alone (see the type's comment).
     func openPrompt(inTranscriptTail lines: [SourceLine], activity: SessionActivity?) -> OpenPrompt? { nil }
 

@@ -37,5 +37,9 @@ struct ClaudeDialogDriver: AgentDialogDriver {
     /// cannot authenticate, so the row fails closed on its login guard. Treat this claim as
     /// hand-checked at 2.1.241 and unverified since; the row is the mechanism, not yet the
     /// evidence. See docs/FOLLOWUPS.md.
-    func deny(_ injector: TextInjecting) { injector.sendEscape() }
+    @discardableResult
+    func deny(_ injector: TextInjecting) -> Bool {
+        injector.sendEscape()
+        return true
+    }
 }

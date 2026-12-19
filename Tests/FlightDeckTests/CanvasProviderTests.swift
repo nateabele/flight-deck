@@ -15,10 +15,10 @@ final class CanvasProviderTests: XCTestCase {
         let name = "CanvasProviderTests." + UUID().uuidString, defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         XCTAssertFalse(CanvasPreferences.isCompsProviderOn(defaults), "default off")
-        defaults.set(true, forKey: CanvasPreferences.enabledKey)
+        XCTAssertTrue(CanvasPreferences.isEnabled())
         XCTAssertFalse(CanvasPreferences.isCompsProviderOn(defaults), "Canvas on for agents does not switch comps on")
         let backend = Backend()
-        let provider = CanvasProvider(backend: backend, rolloutOn: { CanvasPreferences.isCompsProviderOn(defaults) }, canvasEnabled: { CanvasPreferences.isEnabled(defaults) })
+        let provider = CanvasProvider(backend: backend, rolloutOn: { CanvasPreferences.isCompsProviderOn(defaults) }, canvasEnabled: { CanvasPreferences.isEnabled() })
         let outcome = await provider.canvas(intake: intake, visual: "pairing")
         XCTAssertEqual(outcome, .legacy(reason: .rolloutOff)); XCTAssertEqual(backend.requests.count, 0, "legacy behavior: no canvas was created")
         defaults.set(true, forKey: CanvasPreferences.compsProviderKey)

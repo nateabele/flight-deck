@@ -7,8 +7,8 @@ struct IntakeRow: View {
     /// Mac clock − phone clock, the last one an intake screen learned (`FlightControlModel`).
     let offset: TimeInterval
     let frozenAt: Date?
-    /// Set while the intake's session group is closed: how many sessions it hides and the loudest
-    /// thing they are doing, drawn before the ask badge so a closed group never hides a session
+    /// Set while the intake's session group is closed: how many sessions it hides and how many
+    /// of them wait on you or work, drawn before the ask badge so a closed group never hides a session
     /// that needs you.
     var collapsed: Collapsed? = nil
     /// The intake's swarm, folded into this row (`IntakeSwarmLine`): its pause or resume control,
@@ -22,7 +22,7 @@ struct IntakeRow: View {
 
     struct Collapsed: Equatable {
         let count: Int
-        let status: IntakeGroupStatus?
+        let tally: ProjectTally
     }
 
     /// Only a row with a clock redraws on a timer, and on `ClockSchedule`'s: once a second while
@@ -79,22 +79,10 @@ struct IntakeRow: View {
             }
             Spacer(minLength: 0)
             if let collapsed {
-                HStack(spacing: 5) {
-                    Text("\(collapsed.count)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(collapsed.status == nil ? Color.secondary : Color.accentColor)
-                    switch collapsed.status {
-                    case .waiting:
-                        Image(systemName: "questionmark.circle.fill").font(.caption).foregroundStyle(.orange)
-                    case .busy:
-                        ProgressView().controlSize(.mini)
-                    case nil:
-                        EmptyView()
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Self.collapsedLabel(collapsed))
-                .accessibilityIdentifier("intake-group-collapsed")
+                ProjectTallyView(tally: collapsed.tally)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Self.collapsedLabel(collapsed))
+                    .accessibilityIdentifier("intake-group-collapsed")
             }
             // Ask threads waiting on the person: a count, so a closed project's header badge and
             // this row agree on why the intake is asking.
@@ -106,33 +94,15 @@ struct IntakeRow: View {
                     .accessibilityLabel(badge)
             }
             if let control = swarm?.control {
-                // Borderless, like the group chevron: it takes its own tap inside the link's row.
-                Button { onSwarmControl(control) } label: {
-                    Image(systemName: control == .pause ? "pause.fill" : "play.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(control == .pause ? Color.primary : Color.green)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(control == .pause ? Color.secondary.opacity(0.18) : Color.green.opacity(0.2)))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(swarmBusy)
-                .opacity(swarmBusy ? 0.35 : 1)
-                .accessibilityLabel(control == .pause ? "Pause swarm" : "Resume swarm")
-                .accessibilityIdentifier("intake-swarm-control")
+                SwarmControlButton(control: control, busy: swarmBusy) { onSwarmControl(control) }
+                    .accessibilityIdentifier("intake-swarm-control")
             }
         }
         .accessibilityElement(children: .contain)
     }
 
     static func collapsedLabel(_ c: Collapsed) -> String {
-        let sessions = "\(c.count) session\(c.count == 1 ? "" : "s") hidden"
-        switch c.status {
-        case .waiting: return sessions + ", one needs you"
-        case .busy: return sessions + ", working"
-        case nil: return sessions
-        }
+        (["\(c.count) session\(c.count == 1 ? "" : "s") hidden"] + c.tally.words).joined(separator: ", ")
     }
 
     static func color(_ tone: IntakeTone) -> Color {

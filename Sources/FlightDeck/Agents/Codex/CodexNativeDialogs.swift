@@ -38,6 +38,10 @@ final class CodexNativeDialogs {
         order.compactMap { pending[$0] }.first { root(of: $0.thread) == thread }?.open
     }
 
+    /// Whether `call` is codex's agent asking the person something. `map` draws its approvals and an
+    /// MCP server's sign-in as questions too, so the shape of the prompt does not say.
+    func isQuestion(_ call: String) -> Bool { pending[call]?.method == "item/tool/requestUserInput" }
+
     func receive(id: Any, method: String, params: [String: Any]) {
         guard let raw = params["threadId"] as? String, let thread = UUID(uuidString: raw),
               let data = try? JSONSerialization.data(withJSONObject: id, options: [.fragmentsAllowed, .sortedKeys])

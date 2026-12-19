@@ -42,6 +42,11 @@ public enum LaneNames {
 
     public static func landing(checkout: String) -> String { "\(root(checkout))/_landing" }
 
+    /// Whether Flight Deck made this worktree: a lane, or the landing one.
+    public static func isOwn(worktree: String, branch: String?) -> Bool {
+        branch?.hasPrefix("fc/") == true || (worktree as NSString).deletingLastPathComponent.hasSuffix(".fc")
+    }
+
     private static func root(_ checkout: String) -> String {
         var path = checkout
         while path.count > 1 && path.hasSuffix("/") { path.removeLast() }

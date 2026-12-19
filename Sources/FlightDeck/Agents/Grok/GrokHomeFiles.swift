@@ -1,4 +1,5 @@
 import Foundation
+import GuideKit
 import HostKit
 
 /// Flight Deck's two files in a grok home, for `/switch-account` and the pre-edit hook, beside the
@@ -21,15 +22,21 @@ import HostKit
 /// and a file we cannot read is left alone. `switch-account.md` is a generic name, so it is
 /// ours only while it carries `managedMarker`; a file without it is the user's own and is left
 /// alone. A link in either place is never written through.
+///
+/// A guided tab's start adds a third file, the guide's two gates (`installGuideHooks`).
 enum GrokHomeFiles {
     static let commandPath = "commands/switch-account.md"
     static let hooksPath = "hooks/flightdeck.json"
+    static let guideHooksPath = "hooks/flightdeck-guide.json"
+    static let guideSidecarPath = "hooks/.flightdeck-guide.managed"
     static let managedMarker = "<!-- flightdeck:managed -->"
 
     enum Outcome: Equatable {
         case installed, refreshed, current
         /// Not ours to replace: a `switch-account.md` with no marker, or a `flightdeck.json` we cannot read.
         case userOwned
+        /// A guide hooks file the user changed or deleted. Nothing was written.
+        case userEdited, userDeleted
         /// The path (or its folder) is a link or a file. Nothing was written.
         case unsafe
     }
@@ -135,6 +142,59 @@ enum GrokHomeFiles {
     private static func json(_ object: [String: Any]) throws -> Data {
         try JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8)
+    }
+
+    // MARK: The guide's hooks
+
+    /// The guide's question and end-of-turn gates, run by the guide pack's `fd-guide-hook`. Probed on
+    /// grok 1.0.30: grok obeys claude's answers for both.
+    ///
+    /// Every grok on the account loads this file. The script prints nothing without `FD_GUIDED=1`, and
+    /// the command checks that it exists, because one that moved with an app update would otherwise
+    /// show as a failed hook in a developer's tab.
+    static func guideHooksJSON(script: URL) throws -> Data {
+        let path = ShellQuote.quoted(script.path)
+        func handlers(_ hook: HookName) -> [[String: Any]] {
+            [["type": "command", "command": "if [ -x \(path) ]; then \(path) \(hook.rawValue) grok; fi", "timeout": 10]]
+        }
+        return try json(["hooks": [
+            "PreToolUse": [["matcher": HookCodecs.questionTools(for: .grok).sorted().joined(separator: "|"),
+                            "hooks": handlers(.askGate)]],
+            "Stop": [["hooks": handlers(.stopGate)]],
+        ]])
+    }
+
+    /// Brings `flightdeck-guide.json` up to date under `CodexBundledSkill`'s contract: a digest of
+    /// what was last written sits beside it, so a file the user changed or deleted stays that way.
+    /// grok loads only `hooks/*.json`, so it never reads the digest.
+    static func installGuideHooks(home: URL, script: URL) throws -> Outcome {
+        let file = home.appendingPathComponent(guideHooksPath), sidecar = home.appendingPathComponent(guideSidecarPath)
+        let ours = try guideHooksJSON(script: script), digest = Data((CodexBundledSkill.digest(ours) + "\n").utf8)
+        let recorded: Data?
+        switch CodexBundledSkill.kind(of: sidecar) {
+        case .link, .directory, .other: return .unsafe
+        case .missing: recorded = nil
+        case .file: recorded = try Data(contentsOf: sidecar)
+        }
+        let outcome: Outcome
+        switch CodexBundledSkill.kind(of: file) {
+        case .link, .directory, .other: return .unsafe
+        case .missing:
+            guard recorded == nil else { return .userDeleted }
+            outcome = try write(ours, to: file, outcome: .installed)
+        case .file:
+            let existing = try Data(contentsOf: file)
+            // Equal to ours is ours whatever the digest says: a crash between the two writes leaves
+            // the new file with the old digest, and it would read as the user's edit for good.
+            if existing != ours {
+                guard let recorded else { return .userOwned }
+                guard recorded == Data((CodexBundledSkill.digest(existing) + "\n").utf8) else { return .userEdited }
+            }
+            outcome = try write(ours, to: file, outcome: .refreshed)
+        }
+        guard outcome != .unsafe else { return outcome }
+        if recorded != digest { _ = try write(digest, to: sidecar, outcome: outcome) }
+        return outcome
     }
 
     /// Writes only when the bytes differ: grok reads its hooks live, and a rewrite of identical

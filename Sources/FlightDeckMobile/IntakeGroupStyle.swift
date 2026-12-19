@@ -1,10 +1,6 @@
 import FleetKit
 import Foundation
 
-/// The loudest thing a closed intake's sessions are doing, drawn on its row so a closed group
-/// never hides a session that needs you.
-enum IntakeGroupStatus: Equatable { case waiting, busy }
-
 /// The Sessions list's intake groups, as decisions (MOBILE-UI: a decision reachable without
 /// SwiftUI is one a test can run). Grouping itself is FleetKit's (`IntakeSessionGrouping`), the
 /// same rule the Mac's sidebar uses; open/closed is this phone's own, per intake, and never
@@ -35,11 +31,9 @@ enum IntakeGroupStyle {
         return layout
     }
 
-    /// Waiting beats busy; idle, unread and unstatused sessions say nothing.
-    static func status(_ sessions: [WireSession]) -> IntakeGroupStatus? {
-        if sessions.contains(where: { $0.activity == "waiting" }) { return .waiting }
-        if sessions.contains(where: { $0.activity == "busy" || $0.moving != nil }) { return .busy }
-        return nil
+    /// What a closed group says. Every member is a swarm's agent, so none counts as unread.
+    static func tally(_ sessions: [WireSession]) -> ProjectTally {
+        ProjectTally(tabs: sessions.map { .init($0, isAgent: true) })
     }
 
     // MARK: Open/closed, stored as the COLLAPSED ids (default open)

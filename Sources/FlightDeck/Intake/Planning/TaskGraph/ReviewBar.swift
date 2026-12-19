@@ -360,6 +360,9 @@ private struct ReleaseLaneLine: View {
         // It reads the project's settings file, so not in `body`: again when a swarm starts or ends, and when
         // the person comes back, perhaps from Settings.
         .task(id: Asked(live: swarm.liveRecords(forProject: project).map(\.id), isActive: window != .inactive)) {
+            await swarm.readOwnWorktrees(project: project, startingFor: intake)
+            // The next one answers, and it may not be known yet.
+            guard !Task.isCancelled else { return }
             line = LaneCard.start(swarm.laneChoice(project: project, intake: intake))
         }
     }

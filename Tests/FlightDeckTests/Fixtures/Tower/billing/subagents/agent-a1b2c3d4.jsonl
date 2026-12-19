@@ -1,0 +1,2 @@
+{"type":"user","isSidechain":true,"timestamp":"2026-12-18T10:03:00.000Z","message":{"role":"user","content":"Find why the websocket reconnect is flaky."}}
+{"type":"assistant","isSidechain":true,"timestamp":"2026-12-18T10:03:30.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The websocket reconnect uses a fixed backoff of 30ms, which loses the race."}]}}

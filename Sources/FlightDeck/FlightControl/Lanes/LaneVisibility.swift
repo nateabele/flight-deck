@@ -252,6 +252,28 @@ final class LaneVisibility {
         }
     }
 
+    /// Of the closed `tasks`, those whose code is not in `checkout` yet, and those git cannot say about: what a
+    /// wake must wait for. br calls a task closed the moment an agent closes it, on whichever branch that was.
+    /// A task with no recorded close holds nothing, as in `hidden`, which answers for the open tasks.
+    func absent(_ tasks: Set<String>, project: String, checkout: String) async -> Set<String> {
+        let end = ProcessInfo.processInfo.systemUptime + limit
+        let project = SwarmService.key(project), main = Self.real(project)
+        let here = FileManager.default.fileExists(atPath: checkout) ? Self.real(checkout) : main
+        guard let known = load(project) else { return [] }
+        func isFromHere(_ close: Close) -> Bool { close.lane == LockHolder.mainLane ? here == main : close.checkout == here }
+        let waiting = tasks.filter { id in known[id].map { !isFromHere($0) } ?? false }
+        guard !waiting.isEmpty else { return [] }
+        let unread = waiting.filter { known[$0]?.commit == nil }.compactMap { read(TaskKey(project: project, task: $0), again: true) }
+        for read in unread { _ = await answer(of: read, by: end) }
+        let asked = (closes[project] ?? [:]).filter { waiting.contains($0.key) }
+        let answers = await present(Set(asked.values.compactMap(\.source)), in: here, project: project, by: end)
+        return waiting.filter { id in
+            // Reopened while git was asked: it is open for br again, and the wake sees that itself.
+            guard let close = asked[id] else { return false }
+            return close.source.flatMap { answers[$0] } != true
+        }
+    }
+
     private func forget(_ spare: [String: Close], project: String) {
         // Not one that was closed again while git was asked.
         let old = spare.filter { closes[project]?[$0.key]?.at == $0.value.at }

@@ -111,7 +111,7 @@ enum ClaudeFlagParser {
             case .negatable(let off):
                 record(spec.canonical, .value(token == off ? "off" : "on"))
 
-            case .list:
+            case .list, .repeated:
                 var values = inlineValue.map { [$0] } ?? []
                 values.append(contentsOf: takeValues())
                 // Repetition accumulates rather than replacing, matching `claude`.

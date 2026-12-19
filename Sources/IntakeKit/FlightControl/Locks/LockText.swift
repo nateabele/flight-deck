@@ -16,7 +16,14 @@ public enum LockText {
         return String(out)
     }
 
-    /// The same for an agent's or a task's name, cut at 60 characters.
+    /// A folder that an agent is to work in. In quotes only when it has a space, or its end would look like a
+    /// word of the sentence and a shell would take it for two.
+    static func shownFolder(_ path: String) -> String {
+        let path = shown(path)
+        return path.contains(where: \.isWhitespace) ? doubleQuoted(path) : path
+    }
+
+    /// The same as `shown` for an agent's or a task's name, cut at 60 characters.
     public static func shownName(_ name: String) -> String {
         let name = shown(name)
         return name.count <= 60 ? name : name.prefix(59) + "…"

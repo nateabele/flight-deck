@@ -197,11 +197,33 @@ struct CodexAdapter: AgentAdapter {
     /// The account's `CODEX_HOME`, whose `config.toml` may choose a sandbox that Preferences leaves
     /// open. Set by `SessionStore`; nil in a bare adapter, which then knows of no such choice.
     var configDirectory: URL?
+    /// Set with `controlAccessSupported`, from the probed codex version. Until then, and on a codex
+    /// below `CodexVersionProbe.approvalsReviewerMinimumVersion`, the guided permission profile is
+    /// left off: without a reviewer its `on-request` would put every approval before a person.
+    var approvalsReviewerSupported = false
 
     /// Flight Deck's session-start orientation (`AgentOrientation`), given to every thread this
     /// adapter starts. Set by `SessionStore` with `historyMode`; `nil` (tests, a missing plugin)
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
     var orientation: String?
+
+    /// The guided orientation (`GuideLaunch.orientation`), sent after `orientation`. Nil unless
+    /// this copy of the adapter starts a thread for a guided project: the account's adapter is
+    /// shared by projects that are not, so `SessionStore.guiding` sets it on a copy per tab.
+    var guideOrientation: String?
+
+    /// The guided variables for this thread's commands: `GuideLaunch.environment` for a guided
+    /// project, `GuideLaunch.standDown` for any other on an account whose home holds the guide
+    /// skills, and empty otherwise. Set like `guideOrientation`, on a copy per tab. On the shared
+    /// daemon a command runs in the app-server's environment, which is whichever tab started it, so
+    /// a tab's own variables never reach its thread and another tab's may. Probed on codex-cli
+    /// 0.177.4: the table merges with the user's own `shell_environment_policy.set`, and wins over
+    /// the server's environment on `thread/start` and `thread/resume`.
+    var guideEnvironment: [String: String] = [:]
+
+    /// The guide's question and end-of-turn hooks for this thread, set with `guideOrientation` and nil
+    /// like it. See `CodexGuideHooks`.
+    var guideHooks: CodexGuideHooks?
 
     /// The `/switch-account` hook, given to every thread on the shared daemon, and the pre-edit hook
     /// with it, given to a Flight Control tab's; or nil for none (a Debug build, a bundle without the
@@ -209,17 +231,19 @@ struct CodexAdapter: AgentAdapter {
     /// `CodexSwitchAccountHook`.
     var switchAccountHook: CodexSwitchAccountHook?
 
-    /// Trusts both of `switchAccountHook`'s hooks on `threadID`, so codex runs them and the TUI that
-    /// attaches next does not ask the user to review them. Idempotent and quiet: hooks that are
+    /// Trusts the hooks of `switchAccountHook` and `guideHooks` on `threadID`, so codex runs them and the
+    /// TUI that attaches next does not ask the user to review them. Idempotent and quiet: hooks that are
     /// already trusted (every thread after the first) cost one `hooks/list` and no write. Best
     /// effort, like `orient`: a thread whose hooks could not be trusted still works.
-    /// `$switch-account` then reaches the model, whose skill runs the same CLI, and the commit
-    /// guard still checks the files.
-    private func trustSwitchAccountHook(_ threadID: String) async {
-        guard sharedSocketPath != nil, let hook = switchAccountHook else { return }
+    /// `$switch-account` then reaches the model, whose skill runs the same CLI, the commit guard
+    /// still checks the files, and `GuideGate` still answers a guided tab.
+    private func trustHooks(_ threadID: String) async {
+        // Joined, not replaced: the edit hook and the guide's question hook are on the same event.
+        let commands = (switchAccountHook?.commands ?? [:]).merging(guideHooks?.commands ?? [:], uniquingKeysWith: +)
+        guard sharedSocketPath != nil, !commands.isEmpty else { return }
         do {
             let listing = try await rpc.request("hooks/list", ["threadId": threadID], timeoutSeconds: readTimeout)
-            let edits = hook.trustEdits(fromHooksList: listing)
+            let edits = CodexSwitchAccountHook.trustEdits(fromHooksList: listing, commands: commands)
             guard !edits.isEmpty else { return }
             _ = try await rpc.request("config/batchWrite", CodexSwitchAccountHook.batchWriteParams(edits),
                                       timeoutSeconds: readTimeout)
@@ -241,8 +265,9 @@ struct CodexAdapter: AgentAdapter {
     /// the writer lock
     /// `thread/start` took out — see the comment at that call below for why it exists and
     /// must come after naming, not before.
-    /// Adds the orientation to a new thread as one developer message. A developer message is
-    /// additive: `developerInstructions` would REPLACE the user's own `developer_instructions`,
+    /// Adds the orientation to a new thread as one developer message, and in a guided project the
+    /// guided orientation as a second, in the same request so the two cannot arrive apart. A
+    /// developer message is additive: `developerInstructions` would REPLACE the user's own `developer_instructions`,
     /// and a SessionStart hook passed with `-c` is never trusted (codex 0.166 reads hook trust
     /// only from the stored config). Probed on codex-cli 0.166.0 in Flight Deck's own order:
     /// start, name, inject, archive, unarchive, then `thread/resume` from a second app-server;
@@ -251,12 +276,14 @@ struct CodexAdapter: AgentAdapter {
     /// so `rebind` sends nothing. Best effort: a tab without the orientation still works, so a
     /// failure is logged and never fails the launch.
     private func orient(_ threadID: String) async {
-        guard let orientation, !orientation.isEmpty else { return }
+        let texts = [orientation, guideOrientation].compactMap { $0 }.filter { !$0.isEmpty }
+        guard !texts.isEmpty else { return }
         do {
             _ = try await rpc.request("thread/inject_items", [
                 "threadId": threadID,
-                "items": [["type": "message", "role": "developer",
-                           "content": [["type": "input_text", "text": orientation]]]],
+                "items": texts.map { text -> [String: Any] in
+                    ["type": "message", "role": "developer", "content": [["type": "input_text", "text": text]]]
+                },
             ], timeoutSeconds: 10)
         } catch {
             NSLog("[CodexAdapter] could not give thread \(threadID) the session-start orientation: \(error)")
@@ -369,7 +396,7 @@ struct CodexAdapter: AgentAdapter {
         // caller that sees `prepare` fail here knows to retry or fall back, rather than
         // discovering the break only when the terminal reports it.
         await orient(raw)
-        await trustSwitchAccountHook(raw)
+        await trustHooks(raw)
 
         if sharedSocketPath == nil {
             _ = try await rpc.request("thread/archive", ["threadId": raw])
@@ -466,6 +493,23 @@ struct CodexAdapter: AgentAdapter {
         return CodexLaneAccess.folders(project: session.workingDirectory)
     }
 
+    /// The `hooks` table of a thread's `config`: `switchAccountHook`'s hooks, then `guideHooks`'.
+    ///
+    /// **The guide's question hook is always the second `PreToolUse` group,** behind an empty one when
+    /// the thread has no edit hook. Codex keeps trust in the user's config by event and position, for
+    /// every thread on the account. With both hooks at position 0, starting a guided thread made the
+    /// edit hook of a running Flight Control thread read `modified`, and codex runs only a trusted hook.
+    /// Probed on codex-cli 0.177.4, as is the empty group, which holds the position.
+    private func hooksTable(editHook: Bool) -> [String: Any] {
+        var table = switchAccountHook?.config(editHook: editHook) ?? [:]
+        for (event, groups) in guideHooks?.config ?? [:] {
+            var first = table[event] as? [[String: Any]] ?? []
+            if event == "PreToolUse", first.isEmpty { first = [["hooks": [[String: Any]]()]] }
+            table[event] = first + groups
+        }
+        return table
+    }
+
     /// `thread/start`/`thread/resume` params carrying this tab's settings, permissions
     /// included. On the shared daemon the control-access grant rides in `config` too, since
     /// the `--remote` TUI cannot take it as flags. `editHook` is for a Flight Control tab.
@@ -478,10 +522,16 @@ struct CodexAdapter: AgentAdapter {
                 params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(grant) { current, _ in current }
             }
         }
-        // Daemon only: the hook runs in the app-server, and a `codex resume` TUI with its own
-        // app-server would need it as a flag and a trust of its own.
-        if sharedSocketPath != nil, let switchAccountHook {
-            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": switchAccountHook.config(editHook: editHook)]) { current, _ in current }
+        // Daemon only: a TUI with its own app-server runs commands in the tab's own environment.
+        if sharedSocketPath != nil, !guideEnvironment.isEmpty {
+            params["config"] = (params["config"] as? [String: Any] ?? [:])
+                .merging(["shell_environment_policy": ["set": guideEnvironment]]) { current, _ in current }
+        }
+        // Daemon only: the hooks run in the app-server, and a `codex resume` TUI with its own
+        // app-server would need them as flags and a trust of its own.
+        let hooks = hooksTable(editHook: editHook)
+        if sharedSocketPath != nil, !hooks.isEmpty {
+            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": hooks]) { current, _ in current }
         }
         return params
     }
@@ -643,7 +693,7 @@ struct CodexAdapter: AgentAdapter {
             params["threadId"] = threadID
             params["excludeTurns"] = true
             _ = try? await rpc.request("thread/resume", params, timeoutSeconds: readTimeout)
-            await trustSwitchAccountHook(threadID)
+            await trustHooks(threadID)
         }
         return AgentBinding(
             conversationID: session.pinnedConversationID,
@@ -706,8 +756,8 @@ struct CodexAdapter: AgentAdapter {
     /// A claude payload here is a programming error, not a runtime condition: the store
     /// picks the adapter and the options together. Degrade to defaults rather than trap.
     private func threadOptions(_ options: AgentOptions) -> CodexThreadOptions {
-        if case .codex(let o) = options { return o }
-        return CodexThreadOptions()
+        guard case .codex(let o) = options else { return CodexThreadOptions() }
+        return approvalsReviewerSupported ? o : GuideLaunch.withoutCodexProfile(o)
     }
 
     private func threadOptions(_ options: AgentOptions, adding folders: [String]) -> CodexThreadOptions {

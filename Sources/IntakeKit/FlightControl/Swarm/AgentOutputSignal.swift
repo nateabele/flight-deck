@@ -47,6 +47,9 @@ public enum AgentOutputSignal: Equatable, Sendable {
     case guardBlock(GuardBlock)
     /// The text after `BLOCKED:` in a line the agent wrote (the task prompt asks for exactly that).
     case blocked(String)
+    /// The text after `WAITING:`: the agent stopped until other work lands, and needs no person. Never
+    /// beside a `.blocked` of the same message, which wins.
+    case waiting(String)
     /// The `fd-blocked` form in the same message as a `BLOCKED:` line; always right after its
     /// `.blocked`, which clears any earlier form.
     case blockerForm(BlockerForm)
@@ -62,7 +65,7 @@ public enum AgentOutputSignal: Equatable, Sendable {
 /// Scans one transcript/rollout record for what the agent says of itself. A cheap
 /// substring check on the raw line gates the parse, so ordinary records cost one `contains`.
 public enum AgentOutputScan {
-    private static let blockedMarker = "BLOCKED:"
+    private static let blockedMarker = "BLOCKED:", waitingMarker = "WAITING:"
 
     /// Whether an agent's `BLOCKED:` lines are found: its records have a form this knows.
     public static func reads(_ agent: AgentID) -> Bool {
@@ -75,7 +78,7 @@ public enum AgentOutputScan {
 
     public static func signals(line: String, record: [String: Any]) -> [AgentOutputSignal] {
         var out: [AgentOutputSignal] = []
-        if !line.contains(blockedMarker) {
+        if !line.contains(blockedMarker), !line.contains(waitingMarker) {
             // Gated on the role's spelling in the raw line, so a tool record costs one `contains`.
             if line.contains("assistant") || line.contains("agent_message"),
                assistantTexts(in: record).contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
@@ -87,6 +90,14 @@ public enum AgentOutputScan {
                 for blocked in lines where !out.contains(.blocked(blocked)) { out.append(.blocked(blocked)) }
                 if !lines.isEmpty, let form = BlockerForm.parse(in: text), !out.contains(.blockerForm(form)) { out.append(.blockerForm(form)) }
                 if let need = need(lines: lines, text: text), !out.contains(.need(need)) { out.append(.need(need)) }
+            }
+            if out.isEmpty {
+                let texts = assistantTexts(in: record)
+                if let waiting = texts.flatMap(waitingLines).last {
+                    out.append(.waiting(waiting))
+                } else if !line.contains(blockedMarker), texts.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    out.append(.spoke)
+                }
             }
         }
         return out
@@ -103,20 +114,23 @@ public enum AgentOutputScan {
         return lines.contains { NeedSignal.parse(blocked: $0) != nil } ? nil : json
     }
 
-    public static func blockedLines(in text: String) -> [String] {
+    public static func blockedLines(in text: String) -> [String] { lines(in: text, after: blockedMarker) }
+    public static func waitingLines(in text: String) -> [String] { lines(in: text, after: waitingMarker) }
+
+    private static func lines(in text: String, after marker: String) -> [String] {
         text.split(separator: "\n").compactMap { line in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix(blockedMarker) else { return nil }
-            let rest = trimmed.dropFirst(blockedMarker.count).trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix(marker) else { return nil }
+            let rest = trimmed.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
             return rest.isEmpty ? nil : rest
         }
     }
 
     /// The block the agent's LAST words declare, from a transcript's tail (oldest line first): the
     /// last assistant text decides, so a block the agent has since spoken past is not one. Nil
-    /// when that text has no `BLOCKED:` line. What a relaunch seeds from, since the watchers
+    /// when that text has no `BLOCKED:` or `WAITING:` line; `isForWork` says which it was. What a relaunch seeds from, since the watchers
     /// start at a transcript's end.
-    public static func lastBlock(inLines lines: [String]) -> (text: String, form: BlockerForm?)? {
+    public static func lastBlock(inLines lines: [String]) -> (text: String, form: BlockerForm?, isForWork: Bool)? {
         for line in lines.reversed() {
             guard let data = line.data(using: .utf8),
                   let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
@@ -124,8 +138,8 @@ public enum AgentOutputScan {
             if isHumanPrompt(record) { return nil }
             let texts = assistantTexts(in: record).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             guard let text = texts.last else { continue }
-            guard let blocked = blockedLines(in: text).last else { return nil }
-            return (blocked, BlockerForm.parse(in: text))
+            if let blocked = blockedLines(in: text).last { return (blocked, BlockerForm.parse(in: text), false) }
+            return waitingLines(in: text).last.map { ($0, nil, true) }
         }
         return nil
     }
@@ -155,7 +169,7 @@ public enum AgentOutputScan {
     /// Text the agent itself wrote: claude `assistant` records; codex assistant `message` items
     /// and `agent_message` events; an OpenCode mirror's assistant `message` (`parts` of type
     /// `text`); a grok tab's `agent_message_chunk`, which is a whole message. Never a user record — the
-    /// task prompt contains "BLOCKED:".
+    /// task prompt contains both words.
     static func assistantTexts(in record: [String: Any]) -> [String] {
         if record["type"] as? String == "message", record["role"] as? String == "assistant",
            let parts = record["parts"] as? [[String: Any]] {

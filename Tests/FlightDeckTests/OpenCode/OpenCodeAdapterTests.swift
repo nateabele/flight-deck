@@ -105,6 +105,67 @@ final class OpenCodeAdapterTests: XCTestCase {
         XCTAssertEqual(http.requests.first?.query["directory"], "/Users/dev/My Project")
     }
 
+    /// `noReply` is what keeps this from being a model turn, `synthetic` what keeps it from reading
+    /// as something the person said, and `agent` and `model` what keep the session as it was made:
+    /// probed on 1.18.34, without the first a `plan` session moved to `build`, and without the second
+    /// a session moved to the model the user's config pins for that agent.
+    func testAGuidedSessionGetsTheOrientationOnceAndStartsNoTurn() async throws {
+        let http = ScriptedOpenCodeHTTP()
+        http.on("POST", "/session", json: ["id": "ses_new", "title": "t"])
+        http.on("POST", "/session/ses_new/message", json: ["info": ["role": "user"]])
+        var adapter = adapter(http, server: FakeOpenCodeServer(databaseURL: URL(fileURLWithPath: "/tmp/x/opencode/opencode.db")))
+        adapter.guideOrientation = "guided"
+        let binding = try await adapter.prepare(for: session(), options: .opencode(OpenCodeOptions(model: "ollama/hf.co/org/m:7b", agent: "plan")))
+
+        XCTAssertEqual(http.requests.map(\.path), ["/session", "/session/ses_new/message"])
+        let request = try XCTUnwrap(http.requests.last)
+        XCTAssertEqual(request.query["directory"], "/Users/dev/My Project")
+        let body = try XCTUnwrap(http.body(of: request))
+        XCTAssertEqual(body["noReply"] as? Bool, true)
+        XCTAssertEqual(body["agent"] as? String, "plan")
+        // `modelID` here, where the body that creates the session says `id`.
+        XCTAssertEqual(body["model"] as? [String: String], ["providerID": "ollama", "modelID": "hf.co/org/m:7b"])
+        let parts = try XCTUnwrap(body["parts"] as? [[String: Any]])
+        XCTAssertEqual(parts.map { $0["text"] as? String }, ["guided"])
+        XCTAssertEqual(parts.first?["synthetic"] as? Bool, true)
+
+        // The session that has it is not told again when its tab comes back.
+        http.on("GET", "/session/ses_new", json: ["id": "ses_new", "title": "t"])
+        let restored = session(transcriptPath: binding.transcriptURL?.path, pinned: binding.conversationID)
+        _ = try await adapter.rebind(for: restored, options: .opencode(OpenCodeOptions()))
+        XCTAssertEqual(http.requests.filter { $0.method == "POST" }.count, 2)
+    }
+
+    func testADevelopersSessionIsSentNothing() async throws {
+        let http = ScriptedOpenCodeHTTP()
+        http.on("POST", "/session", json: ["id": "ses_new", "title": "t"])
+        let server = FakeOpenCodeServer(databaseURL: URL(fileURLWithPath: "/tmp/x/opencode/opencode.db"))
+        _ = try await adapter(http, server: server).prepare(for: session(), options: .opencode(OpenCodeOptions()))
+        XCTAssertEqual(http.requests.map(\.path), ["/session"])
+    }
+
+    /// With nothing chosen in Flight Deck the user's own config decides, a model pinned to an agent included.
+    func testAGuidedSessionWithNoOptionsNamesNoModelOrAgent() async throws {
+        let http = ScriptedOpenCodeHTTP()
+        http.on("POST", "/session", json: ["id": "ses_new", "title": "t"])
+        http.on("POST", "/session/ses_new/message", json: ["info": ["role": "user"]])
+        var adapter = adapter(http, server: FakeOpenCodeServer(databaseURL: URL(fileURLWithPath: "/tmp/x/opencode/opencode.db")))
+        adapter.guideOrientation = "guided"
+        _ = try await adapter.prepare(for: session(), options: .opencode(OpenCodeOptions()))
+        XCTAssertEqual(http.body(of: try XCTUnwrap(http.requests.last)).map { Set($0.keys) }, ["noReply", "parts"])
+    }
+
+    /// The unscripted message answers 404. The tab is worth more than its orientation.
+    func testAnOrientationThatCannotBeSentDoesNotCostTheTab() async throws {
+        let http = ScriptedOpenCodeHTTP()
+        http.on("POST", "/session", json: ["id": "ses_new", "title": "t"])
+        var adapter = adapter(http, server: FakeOpenCodeServer(databaseURL: URL(fileURLWithPath: "/tmp/x/opencode/opencode.db")))
+        adapter.guideOrientation = "guided"
+        let binding = try await adapter.prepare(for: session(), options: .opencode(OpenCodeOptions()))
+        XCTAssertEqual(OpenCodeIdentity.sessionID(fromTranscript: binding.transcriptURL), "ses_new")
+        XCTAssertEqual(http.requests.count, 2)
+    }
+
     func testTheLaunchAttachesToTheAccountsServerWithoutThePassword() {
         let server = FakeOpenCodeServer()
         let adapter = adapter(ScriptedOpenCodeHTTP(), server: server)

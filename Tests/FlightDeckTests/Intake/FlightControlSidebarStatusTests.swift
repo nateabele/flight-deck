@@ -97,6 +97,16 @@ final class FlightControlSidebarStatusTests: XCTestCase {
         XCTAssertEqual(FlightControlSidebarStatus.derive([code]).help, "P: waiting on Router for a day")
     }
 
+    /// The phone's badge counts an ask due; the sidebar has to agree.
+    func testAnAskDueNeedsYou() {
+        var plan = row("P", .released, execution: .executing)
+        plan.threadsNeedingYou = 1
+        let status = FlightControlSidebarStatus.derive([plan])
+        XCTAssertEqual(status.kind, .needsYou)
+        XCTAssertEqual(status.help, "P: answer its ask")
+        XCTAssertEqual(status.attention, [plan.id])
+    }
+
     func testSeveralPlansNeedingYouAreCountedAndTheirReasonsListedOnce() {
         let rows = [row("A", .needsAnswers, attention: true), row("B", .awaitingChoice, attention: true),
                     row("C", .needsAnswers, attention: true)]

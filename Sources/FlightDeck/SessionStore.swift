@@ -2,6 +2,7 @@
 import AppKit
 import Combine
 import FleetKit
+import GuideKit
 import IntakeKit
 import Foundation
 import OSLog
@@ -259,6 +260,7 @@ final class SessionStore: ObservableObject {
             // comment above), so a session reselected onto itself still clears a stray project
             // selection rather than leaving `RootView` showing both a project and a session.
             if selectedSessionID != nil { selectedProjectID = nil }
+            selectedBookmarkID = nil
             #if DEBUG
             Self.selectionDebugLogger.debug(
                 "selectedSessionID old=\(oldValue?.uuidString ?? "nil", privacy: .public) new=\(self.selectedSessionID?.uuidString ?? "nil", privacy: .public) reason=\(self.selectionChangeReason, privacy: .public) t=\(Date().timeIntervalSince1970, privacy: .public)"
@@ -300,8 +302,46 @@ final class SessionStore: ObservableObject {
     /// what every existing restore path expects.
     @Published private(set) var selectedProjectID: UUID?
 
+    /// The bookmarked document covering the detail column, or nil. It covers whatever was there,
+    /// session or project, and leaves it selected: closing the document goes back to it.
+    @Published private(set) var selectedBookmarkID: UUID?
+
+    func showBookmark(_ id: UUID?) {
+        selectedBookmarkID = id
+        // Back on screen, so seen: `deselectProject`'s rule.
+        if id == nil, selectedProjectID == nil, let session = selectedSessionID { setUnread(session, false) }
+    }
+
+    /// What the conversation is called: its open tab's title, else the name search knows it by.
+    func title(ofConversation id: String) -> String? {
+        if let uuid = UUID(uuidString: id),
+           let session = repos.lazy.flatMap(\.sessions).first(where: { $0.pinnedConversationID == uuid }) { return session.title }
+        return nil
+    }
+
+    /// What a bookmark added from tab `id` records as its source; nil for no tab, or one that has gone.
+    func bookmarkSource(tab id: UUID?) -> BookmarkSource? {
+        guard let id, let session = repos.lazy.flatMap(\.sessions).first(where: { $0.id == id }) else { return nil }
+        return BookmarkSource(conversationID: session.pinnedConversationID.uuidString, title: session.title)
+    }
+
+    /// The bookmarks list and what it reads. nil in a test or before launch finishes.
+    var bookmarks: BookmarkService?
+
+    /// The list last recorded on the fleet wire: `FleetProjection` reads this, the
+    /// `intakeSummaries` rule.
+    private(set) var bookmarkRows: [WireBookmark]?
+
+    func recordBookmarks(_ rows: [WireBookmark]) {
+        guard rows != bookmarkRows else { return }
+        bookmarkRows = rows
+        if let open = selectedBookmarkID, !rows.contains(where: { $0.id == open }) { showBookmark(nil) }
+        emit(.bookmarksChanged(rows))
+    }
+
     func selectProject(_ id: UUID) {
         let from = displayedTarget(session: selectedSessionID)
+        selectedBookmarkID = nil
         selectedProjectID = id
         noteSelectionChange(from: from, to: displayedTarget(session: selectedSessionID))
         // Project selection is not persisted, but the history is — and nothing else here
@@ -313,7 +353,7 @@ final class SessionStore: ObservableObject {
     /// terminal is what the detail column shows. Behind a project view it is still selected
     /// (it is what `deselectProject` falls back to) yet hidden, and renaming a row the user is
     /// not looking at — from a key pressed while looking at something else — is a surprise.
-    var renamableSessionID: UUID? { selectedProjectID == nil ? selectedSessionID : nil }
+    var renamableSessionID: UUID? { selectedProjectID == nil && selectedBookmarkID == nil ? selectedSessionID : nil }
 
     /// The project whose view fills the detail column, or nil when a terminal does. ⌘N and
     /// the New Session rows open their tab here: following the session hidden behind the view
@@ -426,6 +466,11 @@ final class SessionStore: ObservableObject {
     /// resolve `focusedObserveProjection()` against until the fleet reconnects anyway.
     @Published var observeDAGPresented = false
 
+    /// True when this launch found nothing to restore and was not a reset run: when the first-run
+    /// question is first asked (`FirstRun.shouldOffer`). An upgrading user has a `sessions.json`,
+    /// so it is false for them.
+    private(set) var launchedWithoutSessions = false
+
     /// The launch sheet `RootView` presents. Set from the project header's "Run Ready Tasks…"
     /// and a released intake's "Run Tasks…".
     @Published var swarmLaunchRequest: SwarmLaunchRequest?
@@ -439,10 +484,36 @@ final class SessionStore: ObservableObject {
     /// like `swarmLaunchRequest`: a picker left open across a relaunch has no tab to move.
     @Published var accountPickRequest: AccountPickRequest?
 
+    /// The bug reports agents drafted, and the sheet a person sends one from. A `let` beside the
+    /// requests above, not `@Published`: its own views observe it. Connected to a file and a
+    /// server by the app only (`FlightDeckApp.makeStore`).
+    let bugReports = BugReportDesk()
+
     /// The sheet that says an account's folder is signed in as someone else and offers the
     /// fixes (`AccountGuardRequest`). Set when a launch or a resume is refused for that reason,
     /// cleared by the sheet. Transient, like the two above.
     @Published var accountGuardRequest: AccountGuardRequest?
+
+    /// The direction briefs waiting for the person to confirm (`guide.confirmBrief`). `RootView`
+    /// presents them.
+    private(set) lazy var briefConfirms: BriefConfirmQueue = {
+        let queue = BriefConfirmQueue(
+            isIdle: { [weak self] in self?.status(for: $0)?.activity == .idle },
+            tell: { [weak self] in self?.tellBriefAnswer($0, to: $1) })
+        queue.isOnStage = { [weak self] in self?.isOnStage($0, askers: $1) ?? false }
+        queue.onChange = { [weak self] in
+            self?.noteBriefCards()
+            // A plan that is not whole is offered for approval because an agent asks.
+            self?.guideStages.refresh()
+        }
+        return queue
+    }()
+
+    /// The stages beside the terminals of guided tabs (`GuideStage`). Empty for a person who writes code.
+    let guideStages = GuideStages()
+
+    /// The tabs whose agent waits for a brief card, and the card. Written by `noteBriefCards` alone.
+    @Published var briefCards: [UUID: UUID] = [:]
 
     /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
     /// nil by default and set only by the app: a store built by a test never touches a real
@@ -604,6 +675,10 @@ final class SessionStore: ObservableObject {
     private func options(for agent: AgentID, project: String) -> AgentOptions {
         let options: AgentOptions
         options = preferences?.resolvedOptions(for: agent, project: project) ?? AgentOptions.empty(for: agent)
+        let guided = preferences?.isGuided(project: project) ?? false
+        // Here, so both of codex's routes carry it: `thread/start`/`thread/resume` params on the
+        // shared daemon, and the flags typed at a TUI that runs its own app-server.
+        if case .codex(let codex) = options { return .codex(GuideLaunch.codexOptions(codex, guided: guided)) }
         // The bundled plugin rides in as an ordinary `--plugin-dir` entry so it serialises,
         // quotes and round-trips exactly like a user's own. Done here rather than in
         // `ClaudeAdapter` so `launchCommand`/`resumeCommand` stay byte-identical
@@ -617,11 +692,17 @@ final class SessionStore: ObservableObject {
         // resolved against its own account in `launchEnvironment`.
         guard agent == .claude else { return options }
         let account = preferences?.account(for: .claude, project: project)
-        return ClaudePluginLocation.applying(
+        let applied = ClaudePluginLocation.applying(
             to: options, bundle: .main,
             userStatusLine: claudeUserStatusLine(project: project, account: account),
             theme: claudeTheme(project: project, account: account),
             projectDirectory: URL(fileURLWithPath: project, isDirectory: true))
+        // The guide pack and its permission profile are added here for the same reason as the
+        // bundled plugin above. The pack is materialized only for a guided project, so every
+        // other tab's status poll does no extra disk work; `applying` above already re-checks
+        // its own copy on each call, and `materialize` rewrites nothing that is unchanged.
+        return GuideLaunch.claudeOptions(applied, guided: guided,
+                                         guidePack: guided ? GuidePluginLocation.current(bundle: .main) : nil)
     }
 
     /// The theme a claude tab here runs under, so its colours follow the terminal's light/dark
@@ -901,11 +982,21 @@ final class SessionStore: ObservableObject {
         return stack
     }
 
-    func codexOpenPrompt(for tab: UUID) -> OpenPrompt? {
-        guard let session = session(for: tab), session.agent == .codex else { return nil }
+    private func codexDialogs(for session: Session) -> CodexNativeDialogs? {
         let identity = instance(for: session)
         let adapter = adapters[identity] as? CodexAdapter ?? codexStacks[identity.account]?.adapter
-        if let open = adapter?.nativeDialogs?.openPrompt(for: session.pinnedConversationID) {
+        return adapter?.nativeDialogs
+    }
+
+    /// See `CodexNativeDialogs.isQuestion`.
+    func codexAsksQuestion(_ call: String, in tab: UUID) -> Bool {
+        guard let session = session(for: tab), session.agent == .codex else { return false }
+        return codexDialogs(for: session)?.isQuestion(call) ?? false
+    }
+
+    func codexOpenPrompt(for tab: UUID) -> OpenPrompt? {
+        guard let session = session(for: tab), session.agent == .codex else { return nil }
+        if let open = codexDialogs(for: session)?.openPrompt(for: session.pinnedConversationID) {
             return open
         }
         guard moving[tab] == nil, let viewport = (injectorOverride ?? surfaces[tab])?.readViewport() else { return nil }
@@ -1062,7 +1153,8 @@ final class SessionStore: ObservableObject {
 
     /// `codexCreationsInFlight`'s twin: a creation between "asked for a server" and "tab
     /// inserted" must not have that server stopped under it by a concurrent close.
-    private var openCodeCreationsInFlight: [UUID?: Int] = [:]
+    /// The projects rather than a count, because the server's skills depend on whether one is guided.
+    private var openCodeCreationsInFlight: [UUID?: [String]] = [:]
 
     /// Test seam: what serves an account's home. The committed suite installs a fake, so no
     /// test ever spawns `opencode`.
@@ -1085,8 +1177,20 @@ final class SessionStore: ObservableObject {
                     .first { $0.pinnedConversationID == conversationID }?.transcriptDirectory
             }
         )
+        stack.server.guidePack = { [weak self] in
+            guard let self, self.hasGuidedOpenCodeTab(account: account) else { return nil }
+            return self.guidePack()
+        }
         openCodeStacks[account] = stack
         return stack
+    }
+
+    /// Whether a guided project has an OpenCode tab on this account, or is having one made.
+    private func hasGuidedOpenCodeTab(account: UUID?) -> Bool {
+        let live = AgentInstance(agent: .opencode, account: account)
+        let projects = repos.flatMap(\.sessions).filter { instance(for: $0) == live }.map(\.workingDirectory)
+            + openCodeCreationsInFlight[account, default: []]
+        return projects.contains { preferences?.isGuided(project: $0) ?? false }
     }
 
     private func startOpenCode(account: UUID?) async throws {
@@ -1104,7 +1208,7 @@ final class SessionStore: ObservableObject {
     /// come through here: see `OpenCodeServer` for why the server outlives the app.
     private func stopOpenCodeIfUnused(account: UUID?) {
         guard let stack = openCodeStacks[account] else { return }
-        guard openCodeCreationsInFlight[account, default: 0] == 0 else { return }
+        guard openCodeCreationsInFlight[account, default: []].isEmpty else { return }
         let live = AgentInstance(agent: .opencode, account: account)
         guard !repos.flatMap(\.sessions).contains(where: { instance(for: $0) == live }) else { return }
         stack.server.stop()
@@ -1732,7 +1836,8 @@ final class SessionStore: ObservableObject {
             // a tab whose daemon is not live — which a just-created one already is.
             let instance = instance(for: updated)
             let prepared = try? await preparedAdapter(for: instance)
-            let adapter = prepared ?? self.adapter(for: instance)
+            if let prepared { await settleGuideSkills(for: [updated], using: prepared) }
+            let adapter = guiding(prepared ?? self.adapter(for: instance), for: updated)
             var binding = adapter.binding(for: updated)
             if prepared != nil, let settled = try? await adapter.rebind(for: updated, options: options) {
                 binding = settled
@@ -1745,6 +1850,8 @@ final class SessionStore: ObservableObject {
                 command = adapter.resumeCommand(binding, current, options)
             }
         } else {
+            // The new account's home may never have held them.
+            await copyGuideSkills(for: updated)?.value
             let adapter = adapter(for: instance(for: updated))
             command = adapter.resumeCommand(adapter.binding(for: updated), updated, options)
         }
@@ -2386,7 +2493,15 @@ final class SessionStore: ObservableObject {
             adapter = GrokAdapter(home: { [weak self] in
                 self?.home(ofAccount: instance.account, agent: .grok) ?? AgentID.grok.builtInHome
             }, orientation: AgentOrientation.text(root: AgentOrientation.root()),
-               orientationFile: AgentOrientation.file(root: AgentOrientation.root()))
+               orientationFile: AgentOrientation.file(root: AgentOrientation.root()),
+               guideFile: { [weak self] session in
+                guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false else { return nil }
+                return GuideLaunch.orientationFile(guidePack: self.guidePack(), worker: session.isSwarmWorker)
+            }, guideNote: { [weak self] session in
+                guard let self, self.preferences?.isGuided(project: session.workingDirectory) ?? false,
+                      !session.isSwarmWorker else { return nil }
+                return self.guidePack().map(GuideLaunch.skillFolder)
+            })
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
         case .opencode:
@@ -2759,6 +2874,7 @@ final class SessionStore: ObservableObject {
     /// `objectWillChange` into this store's own, so a view that only observes `store` (e.g.
     /// `ProjectView`) still redraws when a project's `flywheelEnabled` flag flips.
     private var preferencesChangeForward: AnyCancellable?
+    private var guidedChangeForward: AnyCancellable?
 
     /// Resolves a project's account assignment and owns the pool leases new tabs take (unify
     /// brief R8). Planning runs use this same instance, so tabs and seats share one lease book.
@@ -2800,6 +2916,40 @@ final class SessionStore: ObservableObject {
     /// exactly as before. Read at launch time, so it must be set before `restore()` — the
     /// convenience initializer takes it for that reason.
     var delegationHooks: DelegationSessionHooks?
+    /// The person's home folder, which no product may live in directly (`guideFirstTab`). A seam, so a
+    /// test never makes a folder in the real one.
+    var homeFolder = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    /// Test seam: the `fd-guide` a guided tab is given. Under `xctest` the main bundle is not the
+    /// app. Asked at each launch, so a tab opened after an app update gets that build's own.
+    var guideBinary: () -> URL? = { GuideLaunch.bundledBinary() }
+    /// Test seam: the guide pack a guided tab's orientation and OpenCode's guide skills are read from.
+    /// The materialized copy, because an OpenCode server given its path outlives an app swap.
+    var guidePack: () -> URL? = { GuidePluginLocation.current(bundle: .main) }
+    /// Test seam: the guide hooks of a codex thread given those guided variables. A Debug build, which
+    /// is what the tests run in, has none.
+    var codexGuideHooks: ([String: String]) -> CodexGuideHooks? = { CodexGuideHooks.resolve(environment: $0) }
+    /// Where guided mode switched off is noted for the hooks of tabs already open. Nil in a store
+    /// with no state directory of its own, whose tabs stay as they were launched.
+    var guideOff: GuideOffMarker?
+    /// Test seam: copies the guide skills into a codex home. A test must never write to the real one.
+    var installCodexGuideSkills: (URL) async -> Void = {
+        await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.guideSet, codexHome: $0)
+    }
+    /// Test seam: whether a codex home holds a guide skill. A test must not depend on the real one.
+    var codexHomeHoldsGuideSkills: (URL) async -> Bool = {
+        await CodexBundledSkill.anyInstalledOffMainActor(CodexBundledSkill.guideSet, codexHome: $0)
+    }
+    /// The codex accounts known to hold the guide skills (`settleGuideSkills`). Remembered, so
+    /// `guiding` needs no disk: a restore calls it between reading a tab's pin and typing it.
+    private var codexAccountsHoldingGuideSkills: Set<AgentInstance> = []
+    /// Its twin for the agents whose skills are files in their home (`copyGuideSkills`). Answers
+    /// whether the copy worked.
+    var installHomeGuideSkills: @Sendable (AgentID, URL) async -> Bool = {
+        await AgentOrientation.installGuideSkills(agent: $0, home: $1)
+    }
+    /// The guide-skill copy under way or done for each grok or agy account this run. A failed one is
+    /// dropped, so the next guided tab tries again.
+    private var guideSkillCopies: [AgentInstance: Task<Void, Never>] = [:]
     /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
     var infraHooks: InfraSessionHooks?
 
@@ -2827,7 +2977,7 @@ final class SessionStore: ObservableObject {
     /// overrides `daemon` alone still gets a control that probes the same socket paths. A
     /// caller that passes its own `daemonControl` (every fake-daemon test) still gets exactly
     /// that instance.
-    private let daemonControl: DaemonControlling
+    let daemonControl: DaemonControlling
 
     /// Every agent name given out this run, and every one the last run saved: a name is never
     /// reused, even once its tab has closed. See `flywheelIdentity(forNewTabIn:)`.
@@ -2932,8 +3082,7 @@ final class SessionStore: ObservableObject {
 
     /// Where intakes live, as handed to `init` — nil for every store but the app's own.
     /// `FlightDeckApp.makeStore` is the one caller that names `<state dir>/intakes`; hundreds
-    /// of tests build a bare store, and `collapsedStatus` builds `intakeService` on first
-    /// read, whose launch recovery REWRITES any `.triaging`/`.releasing` intake it finds to
+    /// of tests build a bare store, and anything that reads `intakeService` builds it, whose launch recovery REWRITES any `.triaging`/`.releasing` intake it finds to
     /// `.interrupted`. Defaulting to the real directory let a unit test do that to the
     /// developer's live intakes.
     private let intakesRoot: URL?
@@ -3107,6 +3256,7 @@ final class SessionStore: ObservableObject {
             self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
         }
         if service.laneKeeper == nil { service.laneKeeper = laneKeeper }
+        if service.ownWorktrees == nil { service.ownWorktrees = ownWorktrees }
         if service.laneCode == nil {
             service.laneCode = LaneCode(visibility: laneVisibility, swarms: { [weak service] in service?.records(forProject: $0) ?? [] })
         }
@@ -3160,7 +3310,13 @@ final class SessionStore: ObservableObject {
                          GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: self?.controlSocket?.path ?? "", shims: nil)
                      }),
         laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) },
-        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true })
+        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true },
+        hasOwnWorktrees: { [weak self] in self?.ownWorktrees.holdsBack($0, self?.preferences?.projectSettings($0)) == true },
+        choseBranches: { [weak self] in self?.preferences?.projectSettings($0).lanesBesideWorktrees == true },
+        newSettings: { [weak self] in self?.laneReadiness($0, forNewBranch: true) ?? .notSetUp })
+
+    /// Which projects' agents use worktrees of their own: their new intakes share main.
+    private(set) lazy var ownWorktrees = OwnWorktreesWatch(now: { [weak self] in self?.now() ?? Date() })
 
     /// Why a project's parallel intakes cannot be set up.
     func laneSettingsRefusal(_ project: String) -> String? {
@@ -3177,13 +3333,15 @@ final class SessionStore: ObservableObject {
     /// Whether the project may have branch lanes, and with which settings. Read each time: `lanes.json` is in
     /// the repository, so a pull can change it.
     ///
-    /// After Stop Using Branches this stays ready while the project keeps a lane, whose landing runs the same
-    /// commands. `LaneKeeper.choose` gives no new lane then.
-    func laneReadiness(_ project: String) -> LaneReadiness {
+    /// While the project keeps a lane, whose landing runs the commands, an approval for the lanes that exist is
+    /// enough (`ProjectSettings.laneCommandsFinishing`). It is none `forNewBranch`.
+    func laneReadiness(_ project: String, forNewBranch: Bool = false) -> LaneReadiness {
         let settings = preferences?.projectSettings(project)
-        let finishing = swarmServiceStorage?.keepsLane(project: project) == true ? settings?.laneCommandsFinishing : nil
-        return LaneReadiness.of(LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true)),
-                                approved: settings?.laneCommandsApproved ?? finishing)
+        let file = LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true))
+        let readiness = LaneReadiness.of(file, approved: settings?.laneCommandsApproved)
+        guard !forNewBranch, case .needsApproval = readiness, let finishing = settings?.laneCommandsFinishing,
+              swarmServiceStorage?.keepsLane(project: project) == true else { return readiness }
+        return LaneReadiness.of(file, approved: finishing)
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.
@@ -3240,7 +3398,7 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// A swarm on disk shows its "paused after restart" banner at launch, so the service is built
+    /// A swarm on disk goes on at launch, so the service is built
     /// now when there is something to restore — and not otherwise, so a Mac that never ran a
     /// swarm never builds one.
     func restoreSwarmsIfPresent() {
@@ -3344,8 +3502,8 @@ final class SessionStore: ObservableObject {
     /// `session(project:agentName:)` lookup the flywheel notifier routes with, so "has a
     /// session" (delivery planning) and "inject into it" can never disagree about a holder.
     ///
-    /// The service's changes are forwarded as this store's: `ProjectHeaderRow` and
-    /// `collapsedStatus` read the service THROUGH the store and observe only the store, so
+    /// The service's changes are forwarded as this store's: `ProjectHeaderRow`
+    /// reads the service THROUGH the store and observes only the store, so
     /// without the forward an intake that stopped needing the human left its project's
     /// orange badge lit until something unrelated republished the store.
     ///
@@ -3559,6 +3717,11 @@ final class SessionStore: ObservableObject {
     /// into every `FleetProjection` call site, so the oracle snapshot and the event-fold
     /// mirror never disagree about a gate.
     var planGates: PlanGateService?
+
+    /// Guided mode's own gate, which needs no hook in the agent. Nil by default, like `planGates`,
+    /// and assigned once by `FleetService.init`: its seams need the two services that read a tab's
+    /// transcript.
+    var guideGate: GuideGate?
 
     /// What each session's gate looked like last time `pollPlanGates()` ran, so
     /// `deliverPlanGateNotifications` can tell a re-poll of the same gate from a closed one or
@@ -3916,6 +4079,7 @@ final class SessionStore: ObservableObject {
         config.environmentVariables = launchEnvironment(
             for: session, adapter: adapter, orphaned: orphaned
         )
+        if !live { copyGuideSkills(for: session) }
 
         // Queued whether or not the surface comes up: it only ever types into a live composer,
         // and otherwise expires unsent.
@@ -3972,6 +4136,12 @@ final class SessionStore: ObservableObject {
         if session.agent == .claude {
             environment[ClaudeStatusLine.userCommandVariable] = claudeUserStatusLine(
                 project: session.workingDirectory, account: orphaned ? nil : account(for: session))?.command
+            // Decided from the transcript at every launch rather than passed along by the move:
+            // claude never rewrites the owner, so a moved conversation meets the dialog again at
+            // each later resume — a relaunch, a wake, a reopened tab.
+            if !orphaned, claudeConversationWasMoved(session) {
+                environment[ClaudeSessionOwner.dialogSwitch] = "1"
+            }
         }
         // Set or removed, for the same reason: where it is set, a commit waits for Flight Deck.
         environment["FLIGHT_DECK_SWARM"] = session.swarmAgent ? "1" : nil
@@ -3990,6 +4160,15 @@ final class SessionStore: ObservableObject {
             for (key, value) in ControlEnvironment.variables(
                 for: session.id, socket: controlSocket, secret: controlSecret) { environment[key] = value }
         }
+        // After the Shell pane for the same reason: a role typed there must not switch off the
+        // gates of a guided tab. Adds nothing to a tab whose project is not guided.
+        let guided = preferences?.isGuided(project: session.workingDirectory) ?? false
+        for (key, value) in guideEnvironment(for: session) { environment[key] = value }
+        if session.agent == .claude {
+            let renderer = GuideLaunch.claudeRenderer(for: preferences?.guideMode ?? .developer)
+            for (key, value) in renderer { environment[key] = value }
+            if hasGuideStage(session) { for (key, value) in GuideLaunch.withoutSuggestions { environment[key] = value } }
+        }
         // After the Shell pane, so the shim directory goes in front of whatever `PATH` the
         // user configured there rather than being replaced by it. This also (re)builds the
         // tab's shim directory, the one side effect this function has: every surface a tab
@@ -3998,9 +4177,52 @@ final class SessionStore: ObservableObject {
         if let delegationHooks {
             environment = delegationHooks.launchEnvironment(
                 environment, session: session.id,
-                projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true))
+                projectRoot: URL(fileURLWithPath: session.workingDirectory, isDirectory: true),
+                extraTools: GuideLaunch.tools(guided: guided, guideBinary: guided ? guideBinary() : nil))
         }
         return environment
+    }
+
+    /// The guided variables for this tab, or none when its project is not guided.
+    private func guideEnvironment(for session: Session) -> [String: String] {
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false else { return [:] }
+        // A project guided again while it had no tab open is not seen by `noteGuidedChange`.
+        guideOff?.clear(for: session.workingDirectory)
+        return GuideLaunch.environment(
+            guided: true, explainMore: preferences?.explainsMore(project: session.workingDirectory) ?? false,
+            worker: session.isSwarmWorker, guideBinary: guideBinary(), root: session.workingDirectory,
+            offMarker: guideOff?.file(for: session.workingDirectory))
+    }
+
+    /// Tells the hooks of the tabs already open that their project is no longer guided, or is again.
+    /// They know only what they were launched with, so until this a person who switched guided mode
+    /// off had their agents refused questions until every tab was reopened.
+    ///
+    /// Only for a project whose answer changed, so a developer's preferences never touch the disk.
+    private func noteGuidedChange(to new: Preferences) {
+        guard let guideOff, let old = preferences?.preferences,
+              old.guide != new.guide || old.projectSettings != new.projectSettings else { return }
+        for project in repos.map(\.url.path) {
+            switch (PreferencesStore.isGuided(project: project, in: old), PreferencesStore.isGuided(project: project, in: new)) {
+            case (true, false):
+                do { try guideOff.write(for: project) } catch {
+                    NSLog("[SessionStore] could not note that \(project) is no longer guided: \(error)")
+                }
+            case (false, true): guideOff.clear(for: project)
+            default: break
+            }
+        }
+    }
+
+    /// Whether `session`'s conversation was started under another of the user's claude logins.
+    /// See `ClaudeSessionOwner`.
+    private func claudeConversationWasMoved(_ session: Session) -> Bool {
+        guard let preferences, let account = account(for: session),
+              let transcript = adapter(for: instance(for: session)).binding(for: session).transcriptURL
+        else { return false }
+        return ClaudeSessionOwner.isMoved(
+            ClaudeSessionOwner.ofTranscript(transcript), into: account.home,
+            among: preferences.preferences.accounts(for: .claude).map(\.home))
     }
 
     /// Replaces an inert terminal with a working one.
@@ -4394,7 +4616,14 @@ final class SessionStore: ObservableObject {
             // render, after the change has landed) recomputes.
             self?.accountMismatchCache = nil
             self?.objectWillChange.send()
+            // Guided mode may have been switched off under a brief that waits, on a card or on a stage. After
+            // the change has landed.
+            if self?.briefConfirms.waiting.isEmpty == false {
+                Task { @MainActor [weak self] in self?.withdrawOrphanedBriefs() }
+            }
         }
+        // `willSet` timing again: the value handed over is the new one, the store's still the old.
+        guidedChangeForward = preferences?.$preferences.sink { [weak self] in self?.noteGuidedChange(to: $0) }
         // Shell records land asynchronously, up to half a second after the tab they belong to
         // (see `SurfaceProcessRegistry`), so the `persist()` that `newSession`/`restore` already
         // ran is too early to contain them. Without this the snapshot names no shell for any
@@ -4490,6 +4719,7 @@ final class SessionStore: ObservableObject {
         display = DisplayState()
         if let file = persistence as? FileSessionPersistence {
             knownProjects = KnownProjects(directory: file.directory)
+            guideOff = GuideOffMarker(folder: file.directory.appendingPathComponent("guide-off", isDirectory: true))
         }
         // Before anything below can launch a tab, for the same reason as `display`: every
         // restored tab whose terminal is gone is relaunched inside this initializer, and a tab
@@ -4525,7 +4755,11 @@ final class SessionStore: ObservableObject {
         // the previous run's records with this one's. The sweep itself is async and may land
         // well after that write; it works from this snapshot, not from disk.
         let previousRun = persistence?.load()
-        if resetState || !restore() {
+        let restored = !resetState && restore()
+        // Only a true first launch asks "Do you write code?": nothing on disk to restore, and
+        // not a reset run (UITests), whose window a modal sheet would block.
+        launchedWithoutSessions = !resetState && !restored
+        if !restored {
             if let override = SessionStore.seedDirectoryOverride {
                 seedInitialSession(homeURL: override)
             } else {
@@ -4639,6 +4873,7 @@ final class SessionStore: ObservableObject {
         agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil,
         swarmAgent: Bool = false, lane: LaneRef? = nil
     ) -> Session {
+        let url = recordedProject(url)
         guard ensureTerminalCreatable(waking) else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: true))
             // A lease `createSession` took for this tab goes back: no tab will hold it.
@@ -4683,13 +4918,12 @@ final class SessionStore: ObservableObject {
         // caller that passed overrides directly.
         let options = (try? launchOptions(for: session.agent, project: url.path, overrides: overrides).get())
             ?? options(for: session.agent, project: url.path)
-        let filed = addSession(
-            session,
-            in: url,
-            initialInput: adapter.launchCommand(adapter.binding(for: session), session, options),
-            at: index,
-            selecting: selecting
-        )
+        let opens = opensNewProject(session)
+        if opens { nameOpening(&session) }
+        var command = adapter.launchCommand(adapter.binding(for: session), session, options)
+        if opens, agent == .claude { command = ClaudeSession.opening(command, with: GuideLaunch.openingCommand) }
+        let filed = addSession(session, in: url, initialInput: command, at: index, selecting: selecting)
+        if opens, agent != .claude { queueOpening(for: filed.id) }
         fileLease(resolution, for: filed)
         return filed
     }
@@ -4721,6 +4955,7 @@ final class SessionStore: ObservableObject {
         selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil,
         swarmAgent: Bool = false, lane: LaneRef? = nil
     ) async -> Result<UUID, AgentLaunchError> {
+        let directory = recordedProject(URL(fileURLWithPath: directory, isDirectory: true)).path
         // Before anything else, covering both branches below: the codex branch calls
         // `addSession` directly rather than routing through `newSession(in:)`, so it does not
         // get that guard for free, and a codex tab created with the display asleep would
@@ -4773,7 +5008,9 @@ final class SessionStore: ObservableObject {
             // are files in its home gets them here, before its tab launches. Bounded, never fails.
             await AgentOrientation.installForLaunch(
                 agent: agent, home: resolution.account?.home ?? agent.builtInHome)
-            // The install above is awaited, and the display can sleep while it runs. Woken
+            await copyGuideSkills(for: Session(
+                title: "", workingDirectory: directory, agent: agent, accountID: resolution.account?.id))?.value
+            // The installs above are awaited, and the display can sleep while they run. Woken
             // here, awaited, because `newSession` can only wake it by blocking this actor, and
             // a blocked actor does not see the wake (`DisplayWaker`). A wake that fails is
             // `newSession`'s to report.
@@ -4809,6 +5046,8 @@ final class SessionStore: ObservableObject {
             agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity(forNewTabIn: directory)
         )
         draft.lane = lane
+        // Before `prepare`, which tells a guided codex thread whether it is a worker.
+        draft.swarmAgent = swarmAgent
         let options = launchOptions
         // Resolved once, from the draft, and used for every registry the creation touches:
         // the adapter it prepares against, the app-server it holds open, and the teardown it
@@ -4827,13 +5066,15 @@ final class SessionStore: ObservableObject {
         // the account's last OpenCode tab mid-creation must not stop the server this session is
         // being created on.
         if agent == .opencode {
-            openCodeCreationsInFlight[instance.account, default: 0] += 1
+            openCodeCreationsInFlight[instance.account, default: []].append(directory)
         } else {
             codexCreationsInFlight[instance.account, default: 0] += 1
         }
         defer {
             if agent == .opencode {
-                openCodeCreationsInFlight[instance.account, default: 0] -= 1
+                if let ended = openCodeCreationsInFlight[instance.account]?.firstIndex(of: directory) {
+                    openCodeCreationsInFlight[instance.account]?.remove(at: ended)
+                }
                 stopOpenCodeIfUnused(account: instance.account)
             } else {
                 codexCreationsInFlight[instance.account, default: 0] -= 1
@@ -4850,7 +5091,9 @@ final class SessionStore: ObservableObject {
 
         let binding: AgentBinding
         do {
-            binding = try await preparedAdapter(for: instance).prepare(for: draft, options: options)
+            let prepared = try await preparedAdapter(for: instance)
+            await settleGuideSkills(for: [draft], using: prepared)
+            binding = try await guiding(prepared, for: draft).prepare(for: draft, options: options)
         } catch {
             let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
@@ -4876,6 +5119,7 @@ final class SessionStore: ObservableObject {
         session.launchOverrides = Self.kept(overrides)
         session.swarmAgent = swarmAgent
         session.lane = draft.lane
+        if opensNewProject(session) { nameOpening(&session) }
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
@@ -4891,6 +5135,7 @@ final class SessionStore: ObservableObject {
             at: index,
             selecting: selecting
         )
+        if opensNewProject(session) { queueOpening(for: session.id) }
         leaseHandedOff = true
         fileLease(resolution, for: session)
         return .success(session.id)
@@ -5303,7 +5548,7 @@ final class SessionStore: ObservableObject {
         _ session: Session, in url: URL, initialInput: String, at index: Int? = nil,
         selecting: Bool = true
     ) -> Session {
-        insertSession(session, in: url, initialInput: initialInput, at: index)
+        let session = insertSession(session, in: url, initialInput: initialInput, at: index)
         // A session landing in a collapsed project is otherwise invisible: `SidebarRow.rows`
         // renders only the header for a collapsed repo, so the new row exists in `repos` but
         // nothing in the sidebar shows it happened. Un-collapsing here — not in
@@ -5317,6 +5562,7 @@ final class SessionStore: ObservableObject {
         }
         select(session.id, selecting: selecting)
         persist()
+        syncGuideStages()
         return session
     }
 
@@ -5325,6 +5571,24 @@ final class SessionStore: ObservableObject {
     private func nextSessionTitle() -> String {
         sessionCounter += 1
         return "session \(sessionCounter)"
+    }
+
+    /// A tab that starts a project is called that, and not by a number, until its plan has a name.
+    private func nameOpening(_ session: inout Session) {
+        session.title = Self.newProjectTitle
+        session.ownTitle = Self.newProjectTitle
+    }
+
+    /// Folders Flight Deck made for a product since it was started (`guideFirstTab`).
+    var madeFolders: Set<String> = []
+
+    /// A title of Flight Deck's own, which is why the agent is not told.
+    func setOwnTitle(_ title: String, of id: UUID) {
+        guard let at = locate(id), repos[at.repo].sessions[at.session].title != title else { return }
+        repos[at.repo].sessions[at.session].title = title
+        repos[at.repo].sessions[at.session].ownTitle = title
+        emit(.renamed(id: id, title: title, origin: .agent))
+        persist()
     }
 
     /// The adapter to create a session with, with whatever has to be running behind it
@@ -5351,6 +5615,86 @@ final class SessionStore: ObservableObject {
         }
         try await startCodex(account: instance.account)
         return makeCodexStackIfNeeded(account: instance.account).adapter
+    }
+
+    /// `adapter` as this tab's conversation must be started or resumed with: a codex or OpenCode
+    /// adapter carrying what a guided project's tab is told, and unchanged otherwise. The exception is
+    /// a codex account that holds the guide skills, where a thread of any other project is told it is
+    /// not guided (`GuideLaunch.standDown`). OpenCode needs none of that: Flight Deck joins only a
+    /// server it started itself, and its guided commands carry their own variables.
+    /// A copy, because the account's own adapter also serves projects that are not guided.
+    private func guiding(_ adapter: any AgentAdapter, for session: Session) -> any AgentAdapter {
+        guard preferences?.isGuided(project: session.workingDirectory) ?? false else {
+            guard var codex = adapter as? CodexAdapter,
+                  codexAccountsHoldingGuideSkills.contains(instance(for: session)) else { return adapter }
+            codex.guideEnvironment = GuideLaunch.standDown
+            return codex
+        }
+        if var codex = adapter as? CodexAdapter {
+            codex.guideEnvironment = guideEnvironment(for: session)
+            codex.guideHooks = codexGuideHooks(codex.guideEnvironment)
+            codex.guideOrientation = GuideLaunch.orientation(guidePack: guidePack(), worker: session.isSwarmWorker)
+            return codex
+        }
+        if var openCode = adapter as? OpenCodeAdapter {
+            openCode.guideOrientation = GuideLaunch.openCodeOrientation(
+                guidePack: guidePack(), environment: guideEnvironment(for: session))
+            return openCode
+        }
+        return adapter
+    }
+
+    /// Puts the guide skills in a guided grok or agy tab's home; nil for every other tab. Once per
+    /// account each run, since the files change only with the app.
+    ///
+    /// A creation waits for it. A restored or reopened tab is launched synchronously and cannot, so
+    /// there the copy races the agent's own start: two small files against a shell and a CLI booting.
+    /// Detached rather than on this actor, which a restore holds until its last tab is launched.
+    @discardableResult
+    private func copyGuideSkills(for session: Session) -> Task<Void, Never>? {
+        guard session.agent == .grok || session.agent == .gemini,
+              preferences?.isGuided(project: session.workingDirectory) ?? false,
+              !accountIsMissing(for: session) else { return nil }
+        let instance = instance(for: session)
+        if let copy = guideSkillCopies[instance] { return copy }
+        // Brings the owned copy of the pack up to date first: agy's orientation names the skills in it.
+        _ = guidePack()
+        let install = installHomeGuideSkills, home = home(ofAccount: instance.account, agent: instance.agent)
+        let work = Task.detached { await install(instance.agent, home) }
+        // Starts only once this actor is free, so the entry it may clear is already there.
+        let copy = Task { [weak self] in
+            if await !work.value { self?.guideSkillCopies[instance] = nil }
+        }
+        guideSkillCopies[instance] = copy
+        return copy
+    }
+
+    /// Puts the guide skills in one account's codex home before its guided tabs start. When none of
+    /// `tabs` is guided it installs nothing, and only learns whether an earlier run did, for
+    /// `guiding`. `tabs` are all on one account. Not beside `launchSet` in `startCodex`: one account's
+    /// stack serves guided and other projects alike, and a home that never runs a guided tab must
+    /// not list them. Once installed they stay, in front of every project on the account, so each
+    /// skill's first step is `fd-guide brief status` and it stops unless that says guided.
+    ///
+    /// The daemon may have been up, with its skill list cached, long before this copy, so it is
+    /// told to read the folder again; otherwise the orientation would name a skill it cannot see.
+    private func settleGuideSkills(for tabs: [Session], using adapter: any AgentAdapter) async {
+        guard let instance = tabs.first.map({ self.instance(for: $0) }), let codex = adapter as? CodexAdapter else { return }
+        let home = home(ofAccount: instance.account, agent: .codex)
+        let guided = tabs.filter { preferences?.isGuided(project: $0.workingDirectory) ?? false }
+        guard !guided.isEmpty else {
+            // Only a yes is kept: another build, or a shared skills folder, can add them mid-run.
+            if codex.sharedSocketPath != nil, !codexAccountsHoldingGuideSkills.contains(instance),
+               await codexHomeHoldsGuideSkills(home) {
+                codexAccountsHoldingGuideSkills.insert(instance)
+            }
+            return
+        }
+        await installCodexGuideSkills(home)
+        // Without asking whether the copy landed: one that outlasts its deadline still lands later.
+        codexAccountsHoldingGuideSkills.insert(instance)
+        await CanvasSkillRefresh.codex(rpc: codex.rpc, shared: codex.sharedSocketPath != nil,
+                                       cwds: guided.map(\.transcriptDirectory))
     }
 
     /// Probes the installed `codex`, spawns its app-server and completes the handshake —
@@ -5385,6 +5729,7 @@ final class SessionStore: ObservableObject {
             // `controlSocket` reaches the adapter separately (its `didSet` and the stack
             // builder); the flags need both, and neither write depends on the other's order.
             stack.adapter.controlAccessSupported = CodexVersionProbe.supportsControlAccess(version)
+            stack.adapter.approvalsReviewerSupported = CodexVersionProbe.supportsApprovalsReviewer(version)
             stack.adapter.orientation = AgentOrientation.text(root: AgentOrientation.root())
             // Not from a Debug build: the trust it writes names this build's plugin copy and CLI in
             // the user's real codex config, and the release app's own trust for its hook would then
@@ -5706,9 +6051,13 @@ final class SessionStore: ObservableObject {
         _ session: Session, in url: URL, initialInput: String, at index: Int? = nil,
         deferSurface: Bool = false
     ) -> Session {
+        var session = session
         let repoIndex: Int
         if let existing = indexOfRepo(for: url) {
             repoIndex = existing
+            // See `recordedProject`. Where the agent runs is `transcriptDirectory`, which stays: claude
+            // finds a conversation by that exact path.
+            session.workingDirectory = repos[existing].url.path
         } else {
             repos.append(Repo(url: url))
             repoIndex = repos.count - 1
@@ -5804,6 +6153,7 @@ final class SessionStore: ObservableObject {
         config.environmentVariables = launchEnvironment(
             for: session, adapter: adapter(for: instance(for: session)), orphaned: orphaned
         )
+        if attachedToLiveDaemon[session.id] != true { copyGuideSkills(for: session) }
         // Wrapped so the registry can identify the shell libghostty forks for this surface;
         // libghostty exposes no pid of its own. The identification finishes asynchronously,
         // after `makeSurface` returns — see `SurfaceProcessRegistry`.
@@ -5986,6 +6336,7 @@ final class SessionStore: ObservableObject {
             session.swarmAgent = entry.swarmAgent ?? false
             session.lane = savedLane
             session.intake = entry.intake
+            session.ownTitle = entry.ownTitle
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -6316,6 +6667,15 @@ final class SessionStore: ObservableObject {
                 startWatching(tabID: tabID)
             }
         }
+        // Once per account, not per tab: every tab waits for this stage, guided or not. And here
+        // rather than beside `rebind`: stage 3 types the pin it has just read, so nothing slow may
+        // sit between the reconcile pass and that read.
+        for (instance, prepared) in preparedPerAccount {
+            guard let prepared else { continue }
+            await settleGuideSkills(
+                for: tabIDs.compactMap { self.session(for: $0) }.filter { self.instance(for: $0) == instance },
+                using: prepared)
+        }
 
         // **Stage 2 — one pass, BEFORE anything is typed, and only for pins that predate this
         // run.** `rebind` below asks only whether the *pinned* thread still exists, never
@@ -6417,7 +6777,9 @@ final class SessionStore: ObservableObject {
             // Benign, and the same answer either way: no `rebind`, no title read, the pin it
             // already had is typed — the degraded path's own contract.
             let prepared = preparedPerAccount[instance] ?? nil
-            let adapter = prepared ?? self.adapter(for: instance)
+            // Guided for `rebind`'s sake: it sends the tab's variables with `thread/resume`, and
+            // starts a fresh thread when the pinned one is gone.
+            let adapter = guiding(prepared ?? self.adapter(for: instance), for: session)
             // The tab's own agent: codex and OpenCode both restore through here (every agent
             // that negotiates identity does), and OpenCode's `rebind` creates a fresh session
             // with these options when the pinned one was deleted.
@@ -6742,7 +7104,8 @@ final class SessionStore: ObservableObject {
                     launchOverrides: $0.launchOverrides,
                     swarmAgent: $0.swarmAgent ? true : nil,
                     lane: $0.lane,
-                    intake: $0.intake
+                    intake: $0.intake,
+                    ownTitle: $0.ownTitle
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -7042,8 +7405,11 @@ final class SessionStore: ObservableObject {
         // ends each prompt with `promptExpired`. The tokens stay with the prompts they guard,
         // so a phone that resends one after the reopen gets `.duplicate` and not a second copy.
         // `flushPromptQueue()` prunes both once the tab is gone and its queue is empty.
+        // The guide's own follow-up is the exception: it answers a turn the reopened agent is not in.
+        guideGate?.tabClosed(id)
+        guideStages.close(id)
+        heldNotifications.remove(id)
         promptTypingLogged.removeValue(forKey: id)
-        voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
         answeredPromptTokens.removeValue(forKey: id)
         anchors.removeValue(forKey: id)
@@ -7440,6 +7806,11 @@ final class SessionStore: ObservableObject {
     /// and closing a terminal the user cannot see is exactly what ⌘W must not do.
     @discardableResult
     func closeSelectedSession() -> Bool {
+        // A document is up: ⌘W closes it, for the project view's reason.
+        if selectedBookmarkID != nil {
+            showBookmark(nil)
+            return true
+        }
         if selectedProjectID != nil {
             deselectProject()
             return true
@@ -7852,7 +8223,7 @@ final class SessionStore: ObservableObject {
     /// off. A worktree that has gone (its tab falls back to the project directory) never
     /// teleports again: that would run in the user's main checkout.
     private func teleportRelaunchCommand(for session: Session) -> String? {
-        guard session.transcriptDirectory != session.workingDirectory, !teleportTranscriptExists(session)
+        guard session.cloudSessionID != nil, !runsInItsProject(session), !teleportTranscriptExists(session)
         else { return nil }
         return teleportCommand(for: session)
     }
@@ -7863,7 +8234,13 @@ final class SessionStore: ObservableObject {
     /// `rebuildLostTeleportWorktree`.
     private func teleportWorktreeIsLost(_ session: Session, directoryExists: (String) -> Bool) -> Bool {
         session.cloudSessionID != nil
-            && (session.transcriptDirectory == session.workingDirectory || !directoryExists(session.transcriptDirectory))
+            && (runsInItsProject(session) || !directoryExists(session.transcriptDirectory))
+    }
+
+    /// Links resolved: a project opened through one is recorded by the link, and its agent reports the
+    /// folder. Read as two places, a teleport would run in the user's main checkout.
+    private func runsInItsProject(_ session: Session) -> Bool {
+        Self.comparablePath(session.transcriptDirectory) == Self.comparablePath(session.workingDirectory)
     }
 
     /// Test seam: whether a teleport tab's worktree is still on disk, for Restart Terminal,
@@ -8150,6 +8527,7 @@ final class SessionStore: ObservableObject {
             return live.id
         }
 
+        let project = recordedProject(url).path
         // Resolved before anything is filed, the same as `newSession`: nil would mean "the
         // built-in home" forever, which is correct only until this project's login is set or
         // changes — the silent wrong-login substitution `newSession`'s own comment refuses.
@@ -8161,7 +8539,7 @@ final class SessionStore: ObservableObject {
         var resumeNotice: ThawNotice?
         var adoptsOwnerLease = false
         let target = ownerAccount == nil ? resumeTarget(
-            agent: agent, conversationID: conversationID, projectPath: projectPath,
+            agent: agent, conversationID: conversationID, projectPath: project,
             transcriptPath: transcriptPath, workingDirectory: workingDirectory
         ) : nil
         Self.resumeLogger.notice("""
@@ -8176,7 +8554,7 @@ final class SessionStore: ObservableObject {
             switch target.resolution {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
-                reportLaunchFailure(error, project: projectPath)
+                reportLaunchFailure(error, project: project)
                 return nil
             }
             transcriptPath = target.transcriptPath
@@ -8196,10 +8574,10 @@ final class SessionStore: ObservableObject {
                 agent: agent, account: owner.flatMap { preferences?.account(id: $0) }, source: .assigned
             )
         } else {
-            switch launchAccount(for: agent, project: projectPath) {
+            switch launchAccount(for: agent, project: project) {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
-                reportLaunchFailure(error, project: projectPath)
+                reportLaunchFailure(error, project: project)
                 return nil
             }
         }
@@ -8212,7 +8590,7 @@ final class SessionStore: ObservableObject {
             // starts at end-of-file, so the transcript's own `custom-title` record already
             // written is never re-read.
             title: agent.sanitizedTitle(title) ?? agent.sanitizedTitle(conversationID) ?? "session",
-            workingDirectory: projectPath,
+            workingDirectory: project,
             // Empty means the corpus walk never recorded one — for a name match, which
             // carries no `TranscriptHit` at all, or an index built before that field
             // existed. Falling back to the project root mirrors `resumeExisting`'s own
@@ -8263,7 +8641,7 @@ final class SessionStore: ObservableObject {
         // Resumed on the owner's own login: lease THAT account, as a thaw does, whatever the
         // pool would pick for a new tab. The conversation lives in its home.
         if adoptsOwnerLease, resolution.lease == nil, let account {
-            accountResolver?.reacquire(agent: agent, project: projectPath, account: account, for: session.id)
+            accountResolver?.reacquire(agent: agent, project: project, account: account, for: session.id)
         }
         if let resumeNotice { notify(resumeNotice, session: session) }
         Self.resumeLogger.notice("""
@@ -8451,7 +8829,9 @@ final class SessionStore: ObservableObject {
             movedAt: now(), reason: reason
         ), files: files)
     }
-    func closeProject(_ id: Repo.ID) {
+    /// - Parameter recordingHistory: false for a project the person never used (`guideFirstTab`), which
+    ///   ⌘⇧T would otherwise bring back.
+    func closeProject(_ id: Repo.ID, recordingHistory: Bool = true) {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return }
         // One history entry for the whole project, and the children below are closed with
         // `recordingHistory: false` so they do not each push one as well. That is what makes
@@ -8461,16 +8841,18 @@ final class SessionStore: ObservableObject {
         // Recorded before the closes, from the live repo: `closeSession` rewrites `repos`,
         // and by the end of the loop there is nothing left here to read.
         let repo = repos[index]
-        closedSessions.record(.project(ClosedSessionHistory.ClosedProject(
-            path: repo.url.path,
-            isCollapsed: repo.isCollapsed,
-            indexInSidebar: index,
-            sessions: repo.sessions.enumerated().map { offset, session in
-                ClosedSessionHistory.ClosedSession(
-                    session: session, projectPath: repo.url.path, indexInProject: offset
-                )
-            }
-        )))
+        if recordingHistory {
+            closedSessions.record(.project(ClosedSessionHistory.ClosedProject(
+                path: repo.url.path,
+                isCollapsed: repo.isCollapsed,
+                indexInSidebar: index,
+                sessions: repo.sessions.enumerated().map { offset, session in
+                    ClosedSessionHistory.ClosedSession(
+                        session: session, projectPath: repo.url.path, indexInProject: offset
+                    )
+                }
+            )))
+        }
         // Same one-entry argument, for `selectionHistory` rather than `closedSessions`: if the
         // selected tab lives in this project, each child close below lets `selectionAfterClosing`
         // pick a sibling, and — unsuppressed — every one of those picks would push its own Back
@@ -8630,32 +9012,10 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// The one status a collapsed project header shows: the most demanding thing any child
-    /// is doing. Idle and unstatused children contribute nothing, so a quiet project shows
-    /// no glyph at all — the same "renders nothing" that an unstatused session row gets.
-    ///
-    /// Background work is deliberately NOT folded in here: it is a decoration on a
-    /// *session*, not a value `SessionActivity` can rank, and a project whose only active
-    /// tab is idle-with-background-work still has to surface that even though it loses this
-    /// filter. `ProjectHeaderRow` reads `projectHasBackgroundWork` alongside this, exactly as
-    /// a session row reads `backgroundWorkSessions` alongside `status(for:)`.
-    ///
-    /// The subagent count is deliberately dropped. `SessionStatusIcon` draws it beside the
-    /// spinner, and the collapsed header already carries a number (the session count); two
-    /// adjacent numerals read as two counts of the same thing.
-    ///
-    /// Plans are deliberately NOT folded in. They used to enter as a synthetic `.waiting`
-    /// session, which made a plan needing you read as a tab needing you; Flight Control has its
-    /// own indicator at the row's trailing edge (`FlightControlSidebarIndicator`).
-    func collapsedStatus(forProjectAt id: Repo.ID) -> SessionStatus? {
-        guard let repo = repos.first(where: { $0.id == id }) else { return nil }
-        return collapsedStatus(forSessions: repo.sessions.map(\.id))
-    }
-
     /// Whether any session in this project is running a background task — the collapsed
     /// header's counterpart to a session row's own `backgroundWorkSessions.contains(id)`.
-    /// Independent of `collapsedStatus`: a project whose only active tab is idle still
-    /// answers `true` here, which is exactly the case `collapsedStatus`'s idle filter drops.
+    /// Not part of `ProjectTally`: true for hours at a time and nothing to act on, so the closed
+    /// row says it only on hover and to VoiceOver.
     func projectHasBackgroundWork(forProjectAt id: Repo.ID) -> Bool {
         guard let repo = repos.first(where: { $0.id == id }) else { return false }
         return repo.sessions.contains { backgroundWorkSessions.contains($0.id) }
@@ -9159,7 +9519,8 @@ final class SessionStore: ObservableObject {
         let token: UUID
         /// When it stops being worth typing. See `phonePromptWindow`.
         let deadline: Date
-        /// Spoken on the phone. Typing it writes a voice-turn marker; see `VoiceTurnWriter`.
+        /// Spoken on the phone. Typing it to an idle agent writes a voice-turn marker; see
+        /// `VoiceTurnWriter`.
         let voice: Bool
         /// When `submitPrompt` accepted it. Kept by a restart requeue, which re-queues the same
         /// entry, so a retyped prompt does not earn a fresh freshness window.
@@ -9205,11 +9566,6 @@ final class SessionStore: ObservableObject {
     /// change of outcome are news. Pruned in `flushPromptQueue()` to the tabs that still have a
     /// queue, and dropped on close, so a retired entry cannot leak or suppress a later one.
     private var promptTypingLogged: [UUID: (token: UUID, started: Bool?)] = [:]
-
-    /// The spoken prompt each tab last logged as held for its agent to go idle, so a wait of
-    /// minutes writes one `voiceHeld` line rather than one per tick. Pruned with
-    /// `promptTypingLogged`.
-    private var voiceHoldLogged: [UUID: UUID] = [:]
 
     /// How long a phone-sent prompt stays worth typing.
     ///
@@ -9297,6 +9653,9 @@ final class SessionStore: ObservableObject {
         guard status(for: id)?.activity != nil, injector(for: id, reattaching: false) != nil
         else { return .notRunning }
 
+        // Before this one joins the queue: a guide follow-up still waiting ahead of it would be typed first.
+        guideGate?.promptAccepted(for: id)
+        guideStages.somethingWasSent(to: id)
         remember(token, for: id)
         // `text.value`, never `raw`: `PromptText` normalises before it measures, so the
         // stripped string is the one the length and control-character guarantees actually
@@ -9319,6 +9678,24 @@ final class SessionStore: ObservableObject {
         // substituted `injectionSettle`, one turn later in production — so by the time this
         // line runs the entry is either gone or genuinely waiting.
         return promptQueue[id]?.contains { $0.token == token } == true ? .queued : .sent
+    }
+
+    /// The first message of an agent that takes none on its command line. Not through `submitPrompt`, which
+    /// refuses a tab whose agent has not started, and not `pendingPrompts`, which a sign-in or trust screen
+    /// empties: this has to wait behind them.
+    private func queueOpening(for id: UUID) {
+        promptQueue[id, default: []].append(QueuedPrompt(
+            text: GuideLaunch.openingWords, token: UUID(), deadline: now().addingTimeInterval(Self.phonePromptWindow),
+            voice: false, enqueuedAt: now()))
+    }
+
+    /// What is typed in the tab's prompt: "" for an empty one, nil when no prompt can be read. Asked on
+    /// every beat, so it never goes through `injector(for:)`, which wakes a sleeping tab. A `fresh` read is
+    /// not the one the screen's cache has kept for up to half a second.
+    func composerDraft(of id: UUID, fresh: Bool = false) -> String? {
+        guard let channel = session(for: id)?.agent.textChannel, moving[id] == nil, let screen = injectorOverride ?? surfaces[id] else { return nil }
+        if fresh { surfaces[id]?.cachedVisibleContents.invalidate() }
+        return channel.draft(screen)
     }
 
     /// Whether a prompt accepted as `.queued` is still waiting to be typed. The swarm's first
@@ -9358,6 +9735,18 @@ final class SessionStore: ObservableObject {
         promptQueue[id]?.removeAll { $0.token == token }
         if promptQueue[id]?.isEmpty == true { promptQueue[id] = nil }
     }
+
+    /// `withdrawQueuedPrompt`, refusing one whose typing has begun: its turn may already be running
+    /// (codex's daemon reports `busy` before it answers the send), so it was sent and not taken back.
+    func withdrawUntypedPrompt(_ token: UUID, from id: UUID) -> Bool {
+        guard isPromptQueued(token, for: id),
+              !(injecting.contains(id) && promptQueue[id]?.first?.token == token) else { return false }
+        withdrawQueuedPrompt(token, from: id)
+        return true
+    }
+
+    /// Whether anything is waiting to be typed into this tab as a message.
+    func hasQueuedPrompt(for id: UUID) -> Bool { promptQueue[id] != nil || pendingPrompts[id] != nil }
 
     /// Classifies what the tab's live surface reads as, for the typing-path instrumentation.
     /// A pure read (no fleet-state mutation), same contract as `viewport(of:)`.
@@ -9402,7 +9791,6 @@ final class SessionStore: ObservableObject {
     /// often not a status change at all, so gating the retry on one would strand it.
     private func flushPromptQueue() {
         promptTypingLogged = promptTypingLogged.filter { promptQueue[$0.key] != nil }
-        voiceHoldLogged = voiceHoldLogged.filter { promptQueue[$0.key] != nil }
         if !typedPrompts.isEmpty {
             let currentTime = now()
             typedPrompts = typedPrompts
@@ -9508,32 +9896,19 @@ final class SessionStore: ObservableObject {
         // (`injecting`), so the two cannot interleave.
         guard pendingPrompts[id] == nil else { return }
         if pendingRenames[id] != nil, !promptGoesOffScreen(id) { return }
-        // **A spoken prompt waits for the turn to end; a typed one does not.** Typed mid-turn,
-        // claude holds the text in its own queue, and the RUNNING turn's `Stop` fires
-        // `voice-turn.sh`, which deletes the marker before the spoken prompt's turn starts (or
-        // claude folds it into the running turn, and no `UserPromptSubmit` ever matches it).
-        // Either way the reply is unconditioned, and the phone, whose voice turn starts on
-        // `promptTyped`, reads the previous turn's reply as the answer. Held until idle, the
-        // marker, the hook and the phone's tracker all line up on one turn. Not `.waiting`
-        // either: a dialog is still the old turn. The 60 s freshness rule in
-        // `VoiceTurnWriter` still runs at typing time, so a prompt that waited out a long
-        // turn is typed as an ordinary one. Entries behind a voice head wait with it: the
-        // queue is FIFO, and two messages typed in order arrive in order.
+        // Spoken prompts are typed mid-turn on purpose, as typed ones are. Holding them until
+        // idle lost them at `phonePromptWindow` behind a long turn. The cost: a mid-turn prompt
+        // gets no voice marker, so its reply goes unconditioned, and may be read at the wrong
+        // moment, until the voice control tower ships
+        // (docs/superpowers/specs/2026-12-16-voice-control-tower-design.md).
         //
-        // **The main agent's activity, not the tab's.** `activity` folds background subagents
-        // in (`SessionStatus.tree`), so a coordinator idle at its prompt reads busy for as
-        // long as its subagents run, and a spoken prompt would wait them out, lose its marker
-        // at 60 s and expire at 900. The agent is what takes the prompt as a new turn, so
-        // `agentActivity` is the one asked; it still reports `.waiting` for a dialog.
-        if head.voice, statuses[id]?.agentActivity != .idle {
-            // Once per prompt: the registry tick retries this at 2 Hz. Without a line, a
-            // prompt waiting here looks exactly like one that was never sent.
-            if voiceHoldLogged[id] != head.token {
-                voiceHoldLogged[id] = head.token
-                logPromptTyping("voiceHeld", for: id)
-            }
-            return
-        }
+        // No marker, because claude often attaches a mid-turn prompt to the running turn without
+        // firing `UserPromptSubmit`, and an interrupted turn usually fires no `Stop`. The marker
+        // would then wait for the next prompt typed at the desk and tell that one it is on a
+        // call. Read here and not in `onSent`, where the status may already be busy with the turn
+        // this prompt started. `agentActivity`, so subagents over an idle composer do not count
+        // (unless claude reports that state as waiting: FOLLOWUPS, "Voice fixes before the tower").
+        let startsATurn = statuses[id]?.agentActivity == .idle
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {
@@ -9570,7 +9945,7 @@ final class SessionStore: ObservableObject {
                 // At the moment of typing, not acceptance: a queued prompt must not leave a
                 // marker behind for whatever is typed at the desk before it flushes. A restart
                 // requeue lands here again with the same token, which overwrites the same file.
-                if head.voice {
+                if head.voice, startsATurn {
                     self.voiceTurns.promptTyped(tab: id, token: head.token, enqueuedAt: head.enqueuedAt)
                 }
                 self.emit([.promptTyped(id: id, token: head.token)])
@@ -9779,8 +10154,14 @@ final class SessionStore: ObservableObject {
             // Routing this through the interlock below for symmetry would be a regression, not
             // a tidy-up: it would make the refusal depend on a parse, so a screen that could
             // not be read would leave a person unable to say no from their phone.
+            //
+            // agy is the exception: its refusal is a row, so its driver reads the screen, and one that
+            // found no such row pressed nothing. That is a refusal to say so, not a denial.
+            guard driver.deny(injector) else {
+                recordEarlyAbort(.noFocusedRow, injector: injector)
+                return .unreadableScreen
+            }
             remember(answered: token, for: id)
-            driver.deny(injector)
             return .dispatched
 
         case .allow:
@@ -10286,7 +10667,6 @@ final class SessionStore: ObservableObject {
             recordEarlyAbort(.tabBusy, injector: injector)
             return .unreadableScreen
         }
-        remember(answered: token, for: id)
         // An agent that can refuse by request id does, rather than sending a blind key — it
         // rejects exactly what is pending, subagents' requests included.
         if let responder = repos[at.repo].sessions[at.session].agent.promptResponder,
@@ -10303,8 +10683,14 @@ final class SessionStore: ObservableObject {
             injecting.insert(id)
             performDismiss(nil, dismisser: dismisser, injector: injector, id: id, phase: .start, rereads: 0)
         } else {
-            driver.deny(injector)
+            // agy's, which presses nothing when it finds no refusal on screen. See `answerPrompt`.
+            guard driver.deny(injector) else {
+                recordEarlyAbort(.noFocusedRow, injector: injector)
+                return .unreadableScreen
+            }
         }
+        // Only now: a tap that pressed nothing has to work when it is sent again.
+        remember(answered: token, for: id)
         return .dispatched
     }
 
@@ -11362,10 +11748,13 @@ final class SessionStore: ObservableObject {
     /// appears without it). `adopted` defaults to what `restore` recorded; a tab closed since
     /// then is dropped. `stillStale` is the previous run's record and `save` keeps this run's,
     /// so a tab not activated before the app quits is still owed its reload next run.
-    func armPluginReload(pluginChanged: Bool, adopted: Set<UUID>? = nil,
+    func armPluginReload(pluginChanged: Bool, guidePackChanged: Bool = false, adopted: Set<UUID>? = nil,
                          stillStale: Set<UUID> = [], save: ((Set<UUID>) -> Void)? = nil) {
         let live = (adopted ?? adoptedClaudeTabs).filter { session(for: $0) != nil }
-        pluginReload = PluginReload(adopted: live, pluginChanged: pluginChanged, stillStale: stillStale)
+        // A tab that is not guided never loaded the pack, so only the guided ones are behind.
+        let behind = guidePackChanged
+            ? live.filter { session(for: $0).map { preferences?.isGuided(project: $0.workingDirectory) ?? false } ?? false } : []
+        pluginReload = PluginReload(adopted: live, pluginChanged: pluginChanged, stillStale: stillStale.union(behind))
         savePluginReloadStale = save
         save?(pluginReload.stale)
     }
@@ -11765,6 +12154,10 @@ final class SessionStore: ObservableObject {
               let name = repos[at.repo].sessions[at.session].agent.sanitizedTitle(title),
               repos[at.repo].sessions[at.session].title != name
         else { return }
+        // The agent does not know the plan's name (`planIsNamed`), and says the one it was started with again
+        // at every chance, with a word after it when another agent has the same.
+        let session = repos[at.repo].sessions[at.session]
+        if session.ownTitle == session.title, name == Self.newProjectTitle || name.hasPrefix(Self.newProjectTitle + "-") { return }
 
         repos[at.repo].sessions[at.session].title = name
         emit(.renamed(id: id, title: name, origin: .agent))
@@ -12237,6 +12630,7 @@ final class SessionStore: ObservableObject {
         // After every queue above, so a user's own text always reaches an idle composer
         // first; `inject` refuses a tab already mid-drive, and this retries next tick.
         flushPluginReloads()
+        refreshGuideStages()
         // Throttled inside: a tab's pool lease follows its agent process (see the method).
         reconcileTabLeasesIfDue()
         // A fleet with no claude tab has no registry beat, and `applyRegistry` is the only
@@ -12804,20 +13198,18 @@ final class SessionStore: ObservableObject {
 
             events.append(.planGateChanged(id: id, gate: gate))
 
-            guard let notifier else { continue }
+            guard notifier != nil else { continue }
             let old = SessionNotificationPolicy.Input(status: statuses[id], planGate: previous)
             let new = SessionNotificationPolicy.Input(status: statuses[id], planGate: gate)
             switch SessionNotificationPolicy.action(old: old, new: new, appActive: active) {
             case .none:
                 continue
             case .notify:
-                guard let named = titleAndProject(of: id) else { continue }
-                notifier.notify(
-                    sessionID: id, title: named.title, subtitle: named.project,
-                    body: "A plan is ready for your review."
-                )
+                // The person is told the tab wants them, which is all a held notice had to say.
+                heldNotifications.remove(id)
+                postPlanGate(id)
             case .withdraw:
-                notifier.withdraw(sessionID: id)
+                withdrawNotice(from: id)
             }
         }
         emit(events)
@@ -12987,8 +13379,18 @@ final class SessionStore: ObservableObject {
         emitActivity(transitions, backgroundWorkChanged: backgroundWorkChanged,
                      openPromptChanged: openPromptChanged)
         applyReadState(transitions, now: stamp)
+        // Taken before the window closes, for the gate below: the reload ends no turn, and the reply
+        // on screen was judged when its own turn ended.
+        let turns = guideGate == nil ? [] : transitions.filter {
+            !pluginReload.masks($0.id, from: $0.old?.activity, to: $0.new?.activity, now: stamp)
+        }
         // After `applyReadState`, which still needs the window this tick may close.
         pluginReload.settle(transitions, now: stamp)
+        // Ahead of the notifications, which wait for a dialog it takes in hand.
+        guideGate?.observe(turns)
+        // After the gate, which may take a dialog in hand. The beat alone would leave keys up for half a
+        // second into a turn.
+        guideStages.refresh()
         deliverNotifications(transitions)
         // A `/login` typed in a tab is caught within the turn it was typed in: the turn ending
         // is the earliest moment after it that anything is idle enough to look.
@@ -13016,7 +13418,7 @@ final class SessionStore: ObservableObject {
                 // session that will reappear when the project view closes, but that
                 // session's terminal is not on screen right now, so a completion under it
                 // must not be swallowed as "viewed".
-                isViewed: active && selectedProjectID == nil && selectedSessionID == transition.id
+                isViewed: active && selectedProjectID == nil && selectedBookmarkID == nil && selectedSessionID == transition.id
             ) {
             case .none:
                 continue
@@ -13031,9 +13433,10 @@ final class SessionStore: ObservableObject {
     /// One notification decision per session, over every edge this tick produced — so a
     /// session that vanished while waiting still gets its banner withdrawn.
     private func deliverNotifications(_ transitions: [StatusTransition]) {
-        guard let notifier else { return }
+        guard notifier != nil else { return }
         let active = appIsActive()
         for transition in transitions {
+            let wasHeld = transition.new?.activity != .waiting && heldNotifications.remove(transition.id) != nil
             // **The session's CURRENT gate on both sides, not `nil` on both sides.** This
             // pipeline only ever sees status edges — a gate opening moves neither `statuses`
             // nor `backgroundWorkSessions`, so it produces no `StatusTransition` at all, and
@@ -13048,6 +13451,13 @@ final class SessionStore: ObservableObject {
             // gates instead of wrong about them — same `wantsYou`, same `subject`, so a
             // status edge under a standing gate neither re-notifies nor withdraws.
             let gate = planGates?.gate(for: transition.id)
+            // A plan gate that opened during the hold, while the person was at the app, posted nothing,
+            // and below it makes both sides want them, which posts nothing either. The dialog is over and
+            // the plan is not. A gate not announced yet is `deliverPlanGateNotifications`' to post.
+            if wasHeld, !active, gate != nil, gate == previousPlanGates[transition.id] {
+                postPlanGate(transition.id)
+                continue
+            }
             switch SessionNotificationPolicy.action(
                 old: .init(status: transition.old, planGate: gate),
                 new: .init(status: transition.new, planGate: gate),
@@ -13056,16 +13466,38 @@ final class SessionStore: ObservableObject {
             case .none:
                 continue
             case .notify:
-                guard let status = transition.new, let named = titleAndProject(of: transition.id)
-                else { continue }
-                notifier.notify(
-                    sessionID: transition.id, title: named.title,
-                    subtitle: named.project, body: status.tooltip
-                )
+                // Guided tabs only: `GuideGate` usually answers this dialog itself, and a banner for one
+                // that is gone by the time it is read sends the person looking for nothing.
+                if guideGate?.isHandlingDialog(transition.id) == true {
+                    heldNotifications.insert(transition.id)
+                    continue
+                }
+                postWaiting(transition.id, transition.new)
             case .withdraw:
-                notifier.withdraw(sessionID: transition.id)
+                withdrawNotice(from: transition.id)
             }
         }
+    }
+
+    private func postPlanGate(_ id: UUID) {
+        guard let named = titleAndProject(of: id) else { return }
+        notifier?.notify(sessionID: id, title: named.title, subtitle: named.project, body: "A plan is ready for your review.")
+    }
+
+    private func postWaiting(_ id: UUID, _ status: SessionStatus?) {
+        guard let status, let named = titleAndProject(of: id) else { return }
+        notifier?.notify(sessionID: id, title: named.title, subtitle: named.project, body: status.tooltip)
+    }
+
+    /// Tabs whose notification waits for `GuideGate` to finish with their dialog. Emptied by its
+    /// release, or by the tab leaving `waiting`.
+    private var heldNotifications: Set<UUID> = []
+
+    /// The gate left the dialog to the person, or its answer did not take: they are told now, unless
+    /// they are back at the app, where a banner was never posted.
+    func deliverHeldNotification(for id: UUID) {
+        guard heldNotifications.remove(id) != nil, statuses[id]?.activity == .waiting, !appIsActive() else { return }
+        postWaiting(id, statuses[id])
     }
 
     /// Forgets the status of a tab whose agent a move just retired, and tells a paired phone.
@@ -13250,12 +13682,20 @@ final class SessionStore: ObservableObject {
     /// no screen to read, so it is no card, which is "Waiting for you" as before. The read is
     /// served from `TextInjecting.readViewport()`'s 500 ms cache, so a 2 Hz tick is at most one
     /// real read a tick, and only while a tab is blocked on something it cannot name.
-    private func screenPrompt(for id: UUID) -> OpenPrompt? {
+    func screenPrompt(for id: UUID) -> OpenPrompt? {
         guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude,
               moving[id] == nil,
               let viewport = (injectorOverride ?? surfaces[id])?.readViewport()
         else { return nil }
         return ScreenPromptReader.read(inViewport: viewport)
+    }
+
+    /// Whether a claude tab shows one of claude's own setup questions (`ScreenPromptReader.showsSetup`). For
+    /// a tab with no status yet. Same rules as `screenPrompt(for:)`.
+    func showsSetupScreen(for id: UUID) -> Bool {
+        guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude, moving[id] == nil,
+              let viewport = (injectorOverride ?? surfaces[id])?.readViewport() else { return false }
+        return ScreenPromptReader.showsSetup(inViewport: viewport)
     }
 
     /// A folder-trust screen, when that is what a tab is showing — read with its own agent's
@@ -13679,6 +14119,8 @@ final class SessionStore: ObservableObject {
         _ tabID: UUID, to conversationID: UUID, transcriptDirectory: String
     ) {
         guard let at = locate(tabID) else { return }
+        let left = repos[at.repo].sessions[at.session]
+        let leftTranscript = adapter(for: instance(for: left)).binding(for: left).transcriptURL
 
         // Refers to a prompt in a conversation this tab has left.
         notifier?.withdraw(sessionID: tabID)
@@ -13735,7 +14177,20 @@ final class SessionStore: ObservableObject {
             guard let self, self.pinnedConversationID(of: tabID) == conversationID else {
                 return
             }
-            if let title { self.applyExternalTitle(tabID, title) }
+            // "Copy to … and continue" in claude's account dialog (`ClaudeSessionOwner`) names the
+            // copy "<name> (Branch)". It is the same conversation moved, not a branch the user
+            // asked for, so the tab keeps its name — and claude is told it, because claude
+            // repeats its own name in the transcript and the watcher would take it up later. By
+            // the suffix, not "<name> (Branch)" whole: claude shortens a long name before it.
+            if updated.agent == .claude, let leftTranscript,
+               let from = ClaudeSessionOwner.ofTranscript(leftTranscript),
+               let to = ClaudeSessionOwner.ofTranscript(url), from != to,
+               let name = self.session(for: tabID)?.title,
+               title?.range(of: #" \(Branch( \d+)?\)$"#, options: .regularExpression) != nil {
+                self.injectPendingRename(tabID, name)
+            } else if let title {
+                self.applyExternalTitle(tabID, title)
+            }
             // Only when nothing has re-watched this tab in the meantime. `repin` cleared the
             // entry, so a watcher being present means a `retarget` landed during the read
             // and already pointed one at the tab's *newer* directory; `url` was built from
@@ -13923,7 +14378,9 @@ final class SessionStore: ObservableObject {
         case .subagentCount(let count): applySubagentCount(tabID, count)
         case .subagents(let tree): applySubagents(tabID, tree)
         case .turnEnded: applyTurnEnded(to: tabID)
-        case .turnAborted: applyTurnAborted(to: tabID)
+        case .turnAborted:
+            applyTurnAborted(to: tabID)
+            guideGate?.turnAborted(tabID)
         case .loginRestored: resumeTabsStoppedOnLogin(after: tabID)
         case .outputSignals(let signals):
             // First: it does nothing for any other tab, and the Integrator's need not be one that the rest is for.
@@ -14038,6 +14495,13 @@ final class SessionStore: ObservableObject {
     private func applyTurnEnded(to tabID: UUID) {
         applyActivity(.idle, to: tabID)
     }
+
+    /// The path a project's settings are kept under: the one it was opened by, when it is open.
+    ///
+    /// The search index, the agents and the CLI name a project by its resolved path. For a project
+    /// opened through a link that is another string, so a conversation resumed from ⌘K missed the
+    /// project's login, flags and guided setting, and ran on the global ones.
+    private func recordedProject(_ url: URL) -> URL { indexOfRepo(for: url).map { repos[$0].url } ?? url }
 
     private func indexOfRepo(for url: URL) -> Int? {
         let target = Self.comparablePath(url.path)
@@ -14297,4 +14761,31 @@ extension SessionStore: SessionCommandSink {}
 /// that refused does not return its reason.
 struct NewTabRefusal: Error {
     let error: AgentLaunchError?
+}
+
+/// What a bug report (`BugReportSnapshot`) can learn only from this file's private state. Reads,
+/// and builds nothing: no lazy service, no surface, no re-attach.
+extension SessionStore {
+    struct ReportFacts {
+        var hasSurface: Bool
+        /// The status registry of this tab's account is being read. Without it the tab shows no status.
+        var watchesStatus: Bool
+        var composer: ComposerReadiness
+        var anchor: ConversationPin.Anchor?
+        var renamePending: Bool
+        var retryAttempt: Int?
+    }
+
+    func reportFacts(_ session: Session) -> ReportFacts {
+        let account = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) ?? session.accountID
+        return ReportFacts(
+            hasSurface: surfaces[session.id] != nil, watchesStatus: statusWatchers[account] != nil || statusWatchers[session.accountID] != nil,
+            composer: composerReadinessByTab[session.id] ?? .unknown, anchor: anchors[session.id],
+            renamePending: pendingRenames[session.id] != nil, retryAttempt: retryEpisodes[session.id]?.attempt)
+    }
+
+    /// Every account's rows as last scanned, before they are merged by pid.
+    var reportRegistryRows: [(account: UUID?, row: ClaudeStatusFile.Entry)] {
+        registryRows.flatMap { account, rows in rows.values.sorted { $0.pid < $1.pid }.map { (account, $0) } }
+    }
 }

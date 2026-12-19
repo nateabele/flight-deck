@@ -10,5 +10,6 @@
   },
   "global-events.captured.jsonl": "GET /global/event during the same run, message.part.delta / server.heartbeat / plugin.added / sync / catalog.updated lines removed",
   "esc-abort-events.captured.jsonl": "GET /global/event from an earlier isolated server whose model was a real Ollama glm-4.7-flash; the session.status / session.error / session.idle lines of one session around Esc-Esc pressed in its attached TUI",
+  "provider-metadata-events.captured.jsonl": "GET /global/event from a later isolated 1.18.34 server (2026-12-15), the same fake model answering its tool call with extra_content.google.thought_signature, which @ai-sdk/openai-compatible passes on as provider metadata: one `ls` in `workdir` src, as first reported running, as asked about, and as reported again with its output",
   "opencode.captured.db": "the run's opencode.db, copied with sqlite3 .backup and VACUUMed out of WAL mode"
 }

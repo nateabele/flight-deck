@@ -392,4 +392,31 @@ final class FlywheelSpawnTests: XCTestCase {
 
         XCTAssertTrue(store.sessionExists(tab.id))
     }
+
+    // MARK: - The worker mark
+
+    /// The mark guided mode tells a worker by (`Session.isSwarmWorker`), through the real spawner
+    /// and both creation branches. Only the spawner's tabs get it: a person's tab in the same
+    /// Flight Control project has a name too, and must stay gated.
+    func testOnlyATabTheSwarmOpensIsMarkedAsAWorker() async throws {
+        let url = project()
+        let preferences = flightControlOn(url)
+        let store = makeStore(preferences)
+        store.overrideAdapter(
+            CodexAdapter(rpc: CodexRPC(transport: ThreadStartingTransport()), rolloutExists: { _ in true }),
+            for: .codex, account: preferences.account(for: .codex, project: url.path)?.id
+        )
+        let spawner = StoreSwarmSpawner.live(store: store)
+
+        for agent in [AgentID.claude, .codex] {
+            let block = ExecutionBlock(kind: "tests", agent: agent, model: "m", knobs: [:], pool: "p",
+                                       source: AssignmentSource(by: .rule, reason: "r", at: Date()))
+            let ref = try await spawner.createAgent(task: TaskRef(id: "fx-a", project: url), block: block, lease: nil).get()
+            XCTAssertEqual(store.session(for: ref.id)?.isSwarmWorker, true, "\(agent)")
+
+            let byHand = try await open(store, in: url, agent: agent)
+            XCTAssertNotNil(byHand.flywheelIdentity, "\(agent)")
+            XCTAssertFalse(byHand.isSwarmWorker, "\(agent)")
+        }
+    }
 }

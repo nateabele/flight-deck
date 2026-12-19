@@ -22,6 +22,18 @@ struct AgentProcessProbe {
     var inspector: ProcessInspecting = ProcessTree()
     var argv0: (pid_t) -> String? = ProcessArguments.argv0(of:)
 
+    /// True when the shell under `daemon` (a tab's fd-abduco, whose one child is that shell) is
+    /// running anything besides `agent`. What the agent itself started is the agent's.
+    func runsMore(than agent: AgentID, under daemon: pid_t) -> Bool {
+        inspector.children(of: daemon).contains { shell in
+            !runs(agent, shell) && inspector.children(of: shell).contains { !runs(agent, $0) }
+        }
+    }
+
+    private func runs(_ agent: AgentID, _ pid: pid_t) -> Bool {
+        argv0(pid).map { ($0 as NSString).lastPathComponent == AgentProfiles.profile(for: agent).binaryName } ?? false
+    }
+
     /// True when a process descended from any of `roots` (the tab's fd-abduco daemon, its
     /// surface's shell) was started as `agent`'s binary.
     ///
@@ -33,15 +45,11 @@ struct AgentProcessProbe {
     /// else fails the check and falls through to the walk, which stays the authority for
     /// every other agent and for a tab with no row.
     func isRunning(_ agent: AgentID, under roots: [pid_t], knownPID: pid_t? = nil) -> Bool {
-        let name = AgentProfiles.profile(for: agent).binaryName
-        func runsAgent(_ pid: pid_t) -> Bool {
-            argv0(pid).map { ($0 as NSString).lastPathComponent == name } ?? false
-        }
-        if let known = knownPID, known > 0, inspector.startTime(of: known) != nil, runsAgent(known) { return true }
+        if let known = knownPID, known > 0, inspector.startTime(of: known) != nil, runs(agent, known) { return true }
         var seen: Set<pid_t> = []
         for root in roots where root > 0 {
             for process in inspector.descendants(of: root) where seen.insert(process.pid).inserted {
-                if runsAgent(process.pid) { return true }
+                if runs(agent, process.pid) { return true }
             }
         }
         return false

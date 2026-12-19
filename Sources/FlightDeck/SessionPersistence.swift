@@ -81,6 +81,9 @@ struct SessionSnapshot: Codable, Equatable {
         /// Mirrors `Session.intake`. Absent for a tab no intake's swarm ran, and optional for the
         /// same reason as the fields above.
         var intake: UUID?
+        /// Mirrors `Session.ownTitle`. Absent for a tab that started no project, and optional for the same
+        /// reason as the fields above.
+        var ownTitle: String?
 
         init(
             id: UUID,
@@ -100,7 +103,8 @@ struct SessionSnapshot: Codable, Equatable {
             launchOverrides: LaunchOverrides? = nil,
             swarmAgent: Bool? = nil,
             lane: LaneRef? = nil,
-            intake: UUID? = nil
+            intake: UUID? = nil,
+            ownTitle: String? = nil
         ) {
             self.id = id
             self.title = title
@@ -120,6 +124,7 @@ struct SessionSnapshot: Codable, Equatable {
             self.swarmAgent = swarmAgent
             self.lane = lane
             self.intake = intake
+            self.ownTitle = ownTitle
         }
     }
 

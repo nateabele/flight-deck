@@ -367,8 +367,9 @@ final class LandingAgent: LandingIntegrator {
         guard let project = tabs.first(where: { $0.value.session == session })?.key, var question = tabs[project]?.question else { return }
         for signal in signals {
             switch signal {
-            // One line on the intake's card.
-            case .blocked(let why): question.blocked = LockText.shown(String(why.prefix(400)))
+            // One line on the intake's card. A WAITING: line too: the Integrator is not woken for other work
+            // (`BlockedAgentWaker` wakes swarm agents only), so a person has to look at it.
+            case .blocked(let why), .waiting(let why): question.blocked = LockText.shown(String(why.prefix(400)))
             // It went on past it.
             case .spoke: question.blocked = nil
             case .guardBlock, .blockerForm, .need: break

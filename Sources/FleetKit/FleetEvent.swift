@@ -95,6 +95,11 @@ public enum FleetEvent: Equatable, Sendable {
     /// `FleetCapability.hosts`, for `sessionCloudChanged`'s reason.
     case hostChanged(WireHost)
 
+    /// The bookmarks list changed. The whole list, for `projectSwarms`' reason: it is short, and
+    /// its order and expiry move together. Sent only to peers that advertise
+    /// `FleetCapability.bookmarks`, for `sessionCloudChanged`'s reason.
+    case bookmarksChanged([WireBookmark])
+
     /// A plan gate opened, changed subject, or closed on this session.
     ///
     /// Without this case, `planGate` was a field the projection oracle could see
@@ -140,7 +145,8 @@ extension FleetEvent {
              .sessionCloudChanged(let id, _), .sessionMovingChanged(let id, _):
             return id
         case .projectAdded, .projectRemoved, .projectCollapsed,
-             .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm, .projectSwarms, .hostChanged:
+             .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm, .projectSwarms, .hostChanged,
+             .bookmarksChanged:
             return nil
         }
     }
@@ -155,7 +161,7 @@ extension FleetEvent {
             return id
         case .sessionAdded, .sessionRemoved, .sessionMoved, .projectsReordered,
              .renamed, .activityChanged, .unreadChanged, .planGateChanged, .promptExpired,
-             .promptTyped, .apiErrorChanged, .sessionCloudChanged, .sessionMovingChanged, .hostChanged:
+             .promptTyped, .apiErrorChanged, .sessionCloudChanged, .sessionMovingChanged, .hostChanged, .bookmarksChanged:
             return nil
         }
     }

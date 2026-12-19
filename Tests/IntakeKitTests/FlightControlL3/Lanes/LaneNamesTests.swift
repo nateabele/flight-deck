@@ -31,5 +31,10 @@ final class LaneNamesTests: XCTestCase {
         XCTAssertEqual(LaneNames.worktree(checkout: "/w/projA", title: "Fix it", intake: id), "/w/projA.fc/fix-it-abcdef12")
         XCTAssertEqual(LaneNames.worktree(checkout: "/w/projA/", title: "Fix it", intake: id), "/w/projA.fc/fix-it-abcdef12")
         XCTAssertEqual(LaneNames.landing(checkout: "/w/projA"), "/w/projA.fc/_landing")
+        XCTAssertTrue(LaneNames.isOwn(worktree: "/w/projA.fc/fix-it-abcdef12", branch: "fc/fix-it-abcdef12"))
+        XCTAssertTrue(LaneNames.isOwn(worktree: "/w/projA.fc/_landing", branch: nil))
+        XCTAssertTrue(LaneNames.isOwn(worktree: "/moved/fix-it", branch: "fc/fix-it-abcdef12"), "a person moved it")
+        XCTAssertFalse(LaneNames.isOwn(worktree: "/w/projA/.worktrees/fd-1", branch: "task/fd-1"))
+        XCTAssertFalse(LaneNames.isOwn(worktree: "/w/fd-1", branch: nil))
     }
 }

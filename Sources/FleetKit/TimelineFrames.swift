@@ -292,6 +292,13 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// wrote the link meant by it. `maxPixel`: the file is an image, and one larger than this
     /// on its long side comes back re-encoded to fit (`WireFileChunk.downsampled`).
     case fileRead(session: UUID, path: String, offset: Int64, limit: Int, maxPixel: Int? = nil)
+    /// `fileRead` for a bookmark: `path` nil is the document itself, read from wherever it is now
+    /// (the original, the main checkout, or the copy the Mac kept); otherwise a file it links.
+    /// Its own request because a bookmark outlives its tab, and `fileRead` needs a live one.
+    case bookmarkRead(id: UUID, path: String?, offset: Int64, limit: Int, maxPixel: Int? = nil)
+    /// Puts a file on the bookmarks list (`flightdeck bookmark add`), answered `ServerFrame.bookmarked`.
+    /// Only the local CLI asks, and the Mac answers a phone `out_of_scope`.
+    case bookmarkAdd(WireBookmarkRequest)
     /// What the launch sheet offers for project `project` (`flightdeck swarm options`): the
     /// caps it opens with and their range, the agents, models and pools it offers, and the
     /// tasks it would show — an intake's when `intake` is set, every ready task otherwise.
@@ -310,6 +317,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// with `ServerFrame.landing`. Only the local CLI asks, and the Mac answers a phone
     /// `out_of_scope`; a Mac from before it answers `unsupported`.
     case landing(WireLandingRequest)
+    /// Opens a bug report's DRAFT in the app (`flightdeck bug-report open`), answered at once with
+    /// `ServerFrame.bugReport`. Nothing is sent: a person does that in the app's sheet. Only the
+    /// local CLI asks, and the Mac answers a phone `out_of_scope`.
+    case bugReportOpen(WireBugReportDraft)
+    /// Where the report `id` stands (`flightdeck bug-report status`). Reads only; local like the above.
+    case bugReportStatus(id: UUID)
     /// The slash commands tab `session`'s agent takes, for the phone composer's completion
     /// list: the agent's built-ins plus, for claude, the skills its transcript last listed.
     /// Answered with `ServerFrame.slashCommands`; reads only. A request rather than snapshot
@@ -323,6 +336,25 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// than `PromptImageLimits.maxBytes`. `format` is the extension the phone encoded as
     /// (`png`, `jpeg`), a hint only: the Mac names the file from the bytes it was sent.
     case imageUpload(session: UUID, data: Data, format: String)
+    /// Puts the direction brief of the guided project at `project`, an absolute path, in front of
+    /// the Mac's user to confirm (`flightdeck guide confirm-brief`). With `wait` it is answered
+    /// `briefWaiting` and then `briefConfirmed` once they have; without, `ack` at once. The card stays
+    /// up if the caller goes first, and asking again joins it. A request, not a `FleetCommand`, because the answer is what the caller came for and a
+    /// command's `ack` cannot carry it. Only the local CLI asks; a Mac from before it answers
+    /// `unsupported`.
+    case guideConfirmBrief(project: String, wait: Bool)
+    /// Changes the stage beside the calling tab's terminal (`fd-guide keys|show|building`). `change` is
+    /// GuideKit's `StageChange` as `StageRules.text` writes it, and is text here because this module is
+    /// compiled for the phone and GuideKit is not. It names no tab: the app takes the caller's own, so
+    /// no tab can put words on another's keys. Local only. Answered with `.ack`, or with
+    /// `stage_refused` and a sentence, or `no_stage`.
+    case guideStage(change: String)
+    /// One spoken (or typed) request to the control tower (`flightdeck tower`, and the phone's
+    /// voice bar to come), answered with `ServerFrame.towerReply`. A request, not a
+    /// `FleetCommand`, because the reply is what the caller came for: the line to speak, what
+    /// was done and what waits for a yes. It can act on any session, so a tab's agent reaches it
+    /// only at full scope (`ControlScope`). A Mac from before it answers `unsupported`.
+    case tower(TowerRequest)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
@@ -332,7 +364,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case threadID, since, fresh
         case visualID, revision, part
         case data, format
-        case task, lock, landing
+        case task, lock, landing, wait, change
+        case id, report
+        case bookmark, bookmarkRequest
+        case tower
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -362,12 +397,19 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case accountPick = "account.pick"
         case sessionMove = "session.move"
         case fileRead = "file.read"
+        case bookmarkRead = "bookmark.read"
+        case bookmarkAdd = "bookmark.add"
         case swarmOptions = "swarm.options"
         case swarmWhy = "swarm.why"
         case lock = "lock.request"
         case landing = "landing.request"
+        case bugReportOpen = "bugReport.open"
+        case bugReportStatus = "bugReport.status"
         case slashCommands = "session.commands"
         case imageUpload = "session.image"
+        case guideConfirmBrief = "guide.confirmBrief"
+        case guideStage = "guide.stage"
+        case tower = "tower.request"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -466,6 +508,16 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(offset, forKey: .offset)
             try c.encode(limit, forKey: .limit)
             try c.encodeIfPresent(maxPixel, forKey: .maxPixel)
+        case .bookmarkRead(let id, let path, let offset, let limit, let maxPixel):
+            try c.encode(Op.bookmarkRead, forKey: .op)
+            try c.encode(id, forKey: .bookmark)
+            try c.encodeIfPresent(path, forKey: .path)
+            try c.encode(offset, forKey: .offset)
+            try c.encode(limit, forKey: .limit)
+            try c.encodeIfPresent(maxPixel, forKey: .maxPixel)
+        case .bookmarkAdd(let request):
+            try c.encode(Op.bookmarkAdd, forKey: .op)
+            try c.encode(request, forKey: .bookmarkRequest)
         case .swarmOptions(let project, let intake):
             try c.encode(Op.swarmOptions, forKey: .op)
             try c.encode(project, forKey: .project)
@@ -480,6 +532,12 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .landing(let request):
             try c.encode(Op.landing, forKey: .op)
             try c.encode(request, forKey: .landing)
+        case .bugReportOpen(let report):
+            try c.encode(Op.bugReportOpen, forKey: .op)
+            try c.encode(report, forKey: .report)
+        case .bugReportStatus(let id):
+            try c.encode(Op.bugReportStatus, forKey: .op)
+            try c.encode(id, forKey: .id)
         case .slashCommands(let session):
             try c.encode(Op.slashCommands, forKey: .op)
             try c.encode(session, forKey: .session)
@@ -488,6 +546,16 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(session, forKey: .session)
             try c.encode(data, forKey: .data)
             try c.encode(format, forKey: .format)
+        case .guideConfirmBrief(let project, let wait):
+            try c.encode(Op.guideConfirmBrief, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encode(wait, forKey: .wait)
+        case .guideStage(let change):
+            try c.encode(Op.guideStage, forKey: .op)
+            try c.encode(change, forKey: .change)
+        case .tower(let request):
+            try c.encode(Op.tower, forKey: .op)
+            try c.encode(request, forKey: .tower)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -596,6 +664,14 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                              offset: try c.decodeIfPresent(Int64.self, forKey: .offset) ?? 0,
                              limit: try c.decode(Int.self, forKey: .limit),
                              maxPixel: try c.decodeIfPresent(Int.self, forKey: .maxPixel))
+        case .bookmarkRead:
+            self = .bookmarkRead(id: try c.decode(UUID.self, forKey: .bookmark),
+                                 path: try c.decodeIfPresent(String.self, forKey: .path),
+                                 offset: try c.decodeIfPresent(Int64.self, forKey: .offset) ?? 0,
+                                 limit: try c.decode(Int.self, forKey: .limit),
+                                 maxPixel: try c.decodeIfPresent(Int.self, forKey: .maxPixel))
+        case .bookmarkAdd:
+            self = .bookmarkAdd(try c.decode(WireBookmarkRequest.self, forKey: .bookmarkRequest))
         case .swarmOptions:
             self = .swarmOptions(project: try c.decode(UUID.self, forKey: .project),
                                  intake: try c.decodeIfPresent(UUID.self, forKey: .intake))
@@ -606,12 +682,23 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             self = .lock(try c.decode(WireLockRequest.self, forKey: .lock))
         case .landing:
             self = .landing(try c.decode(WireLandingRequest.self, forKey: .landing))
+        case .bugReportOpen:
+            self = .bugReportOpen(try c.decode(WireBugReportDraft.self, forKey: .report))
+        case .bugReportStatus:
+            self = .bugReportStatus(id: try c.decode(UUID.self, forKey: .id))
         case .slashCommands:
             self = .slashCommands(session: try c.decode(UUID.self, forKey: .session))
         case .imageUpload:
             self = .imageUpload(session: try c.decode(UUID.self, forKey: .session),
                                 data: try c.decode(Data.self, forKey: .data),
                                 format: try c.decodeIfPresent(String.self, forKey: .format) ?? "")
+        case .guideConfirmBrief:
+            self = .guideConfirmBrief(project: try c.decode(String.self, forKey: .project),
+                                      wait: try c.decodeIfPresent(Bool.self, forKey: .wait) ?? false)
+        case .guideStage:
+            self = .guideStage(change: try c.decode(String.self, forKey: .change))
+        case .tower:
+            self = .tower(try c.decode(TowerRequest.self, forKey: .tower))
         }
     }
 }

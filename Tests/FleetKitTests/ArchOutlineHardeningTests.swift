@@ -95,9 +95,11 @@ final class ArchOutlineHardeningTests: XCTestCase {
     func testALongArgumentListFoldsInLinearTime() throws {
         let args = (0..<200_000).map { "a\($0)" }.joined(separator: ", ")
         let body = "a.mts\n  * func f(\(args))\n    params:\n      + z: number"
-        let start = Date()
+        // This thread's CPU time: by the clock, a machine that is busy with other builds fails a fold that is
+        // linear, and that stops the whole unit gate.
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let o = parse(body)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+        XCTAssertLessThan(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9, 1.0)
         let sig = try XCTUnwrap(o.roots.first?.children.first?.signature)
         XCTAssertEqual(sig.segments.count, 3)
         XCTAssertEqual(sig.segments.last, .text(")"))

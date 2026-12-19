@@ -53,8 +53,8 @@ struct UsageEnvironment {
             pools: { [weak preferences] in preferences?.effectivePools ?? [] },
             usageDirectory: ClaudePluginLocation.usageDirectory,
             codexRead: { [weak store] account in try await store?.codexRateLimitsRead(account: account) },
-            // `intakeService` is lazy, but reading it here is safe: `collapsedStatus` already
-            // builds it unconditionally, so this adds no side effect that was not already there.
+            // `intakeService` is lazy, but reading it here is safe: the app has built it by
+            // launch, so this adds no side effect that was not already there.
             // The capability index's refresh runs are seats too: each is stamped with the account
             // the refresh leased, so its rate limits meter that account, not the built-in one.
             seatActivities: { [weak store] in

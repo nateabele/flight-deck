@@ -452,7 +452,7 @@ final class CodexAdapterTests: XCTestCase {
     /// live). `--model` and the other config keys are accepted.
     private let permissionOptions = CodexThreadOptions(
         model: "custom-model", sandbox: "workspace-write", approvalPolicy: "never",
-        addDirs: ["/extra"], reasoningEffort: "high", networkAccess: true
+        addDirs: ["/extra"], reasoningEffort: "high", networkAccess: true, approvalsReviewer: "user"
     )
 
     func testSharedDaemonLaunchLinesCarryNoPermissionOverrides() async throws {
@@ -494,6 +494,7 @@ final class CodexAdapterTests: XCTestCase {
         XCTAssertEqual(params["threadId"] as? String, t.threadID)
         XCTAssertEqual(params["sandbox"] as? String, "workspace-write")
         XCTAssertEqual(params["approvalPolicy"] as? String, "never")
+        XCTAssertEqual(params["approvalsReviewer"] as? String, "user")
         XCTAssertEqual(params["model"] as? String, "custom-model")
         let config = try XCTUnwrap(params["config"] as? [String: Any])
         XCTAssertEqual(config["model_reasoning_effort"] as? String, "high")

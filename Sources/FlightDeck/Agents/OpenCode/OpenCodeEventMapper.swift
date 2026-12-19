@@ -31,6 +31,9 @@ enum OpenCodeSignal: Equatable, Sendable {
     /// A permission or question request opened or closed. `line` is the mirror record that
     /// says so, already encoded; see `OpenCodeMirror` for why prompts are logged there.
     case prompt(session: String, line: String)
+    /// A tool began to run. `line` is the mirror record of what a permission request for it leaves out;
+    /// see `OpenCodeOpenPromptReader.pendingCalls`.
+    case toolStarted(session: String, call: String, line: String)
 }
 
 enum OpenCodeEventMapper {
@@ -109,6 +112,17 @@ enum OpenCodeEventMapper {
             }
             return []
 
+        case "message.part.updated":
+            guard let part = p["part"] as? [String: Any], let owner = part["sessionID"] as? String ?? session,
+                  part["type"] as? String == "tool", let tool = part["tool"] as? String, let call = part["callID"] as? String,
+                  // `pending` has no input yet.
+                  let state = part["state"] as? [String: Any], state["status"] as? String == "running",
+                  let input = state["input"] as? [String: Any]
+            else { return [] }
+            var record: [String: Any] = ["type": "prompt.call", "call": call, "tool": tool]
+            if let directory = input["workdir"] as? String, !directory.isEmpty { record["workdir"] = directory }
+            return [.toolStarted(session: owner, call: call, line: encode(record))]
+
         case "permission.asked":
             guard let session, let id = p["id"] as? String else { return [] }
             var record: [String: Any] = [
@@ -117,6 +131,7 @@ enum OpenCodeEventMapper {
                 "patterns": p["patterns"] as? [String] ?? [],
             ]
             if let metadata = p["metadata"] as? [String: Any] { record["metadata"] = metadata }
+            if let call = (p["tool"] as? [String: Any])?["callID"] as? String { record["call"] = call }
             return [
                 .activity(session: session, .waiting),
                 .prompt(session: session, line: encode(record)),

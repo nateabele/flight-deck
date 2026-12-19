@@ -18,9 +18,6 @@ enum SwarmStyle {
     static func canPause(_ swarm: WireSwarm) -> Bool { ["running", "draining", "idle"].contains(swarm.state) }
     /// Draining is the one state with both: stop the drain by resuming, or finish pausing now.
     static func canResume(_ swarm: WireSwarm) -> Bool { swarm.state == "paused" || swarm.state == "draining" }
-    static func meterText(_ meter: WireSwarmMeter) -> String {
-        "\(meter.pool) · \(meter.accountName) · " + (meter.utilization.map { "\(Int(($0 * 100).rounded()))%" } ?? "no reading")
-    }
 }
 
 /// What the phone says of a landing: the Mac's sentence, or its own when there is none to show.
@@ -60,8 +57,8 @@ enum LandingStyle {
     static func onTheMac(_ landing: LandingNote) -> String? { landing.needsYou ? "Handle this on your Mac for now." : nil }
 }
 
-/// What an intake's swarm adds to the intake's own row (the swarm card it replaces stays only for a
-/// swarm whose intake has no row). One status, no repeats: the row's pill is the intake's execution
+/// What an intake's swarm adds to the intake's own row (`SwarmCard` is only for a swarm whose
+/// intake has no row). One status, no repeats: the row's pill is the intake's execution
 /// word, which already reads PAUSED for a paused swarm; agents are the rows beneath it; pool meters
 /// are left out. Pure, so the copy is tested without a simulator screen.
 struct IntakeSwarmLine: Equatable {

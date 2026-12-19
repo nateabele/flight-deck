@@ -109,9 +109,10 @@ final class CanvasSkillLifecycleTests: XCTestCase {
         var enabled = true
         let control = CanvasControl(root: root.appendingPathComponent("history"), resources: root,
                                     enabled: { enabled }, ownerProject: { _ in nil })
-        control.setPreference = { enabled = $0 }
         control.onEnablementChanged = { lifecycle.setEnabled($0) }
-        control.setEnabled(false)
+        // No Settings toggle any more; `enabled` going false is how a reset run turns Canvas off.
+        enabled = false
+        control.refreshEnablement()
         XCTAssertFalse(control.isEnabled)
         XCTAssertTrue(lifecycle.status.contains("pending"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: skills.appendingPathComponent("flightdeck-canvas/SKILL.md").path),

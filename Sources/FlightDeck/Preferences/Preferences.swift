@@ -90,6 +90,41 @@ struct ClaudePreferences: Codable, Equatable {
     }
 }
 
+/// How much of the developer surface a tab keeps, answered by "Do you write code?".
+enum GuideMode: String, Codable, CaseIterable {
+    /// "Yes": no guide.
+    case developer
+    /// "No": the guide talks in plain language and gates questions and stops.
+    case guided
+    /// "A little": guided, and the guide explains more as it goes.
+    case guidedExplain
+}
+
+/// Guided mode's global answer. Every field is Optional for the reason `Preferences.confirmations`
+/// is: a blob written before this type has no `"guide"` key, and must go on decoding.
+struct GuidePreferences: Codable, Equatable {
+    var mode: GuideMode?
+    /// True once the first-run question is answered, false while it was asked and not answered, and
+    /// nil for a user it was never put to (`PreferencesStore.firstRunPending`).
+    var firstRunAnswered: Bool?
+
+    init(mode: GuideMode? = nil, firstRunAnswered: Bool? = nil) {
+        self.mode = mode
+        self.firstRunAnswered = firstRunAnswered
+    }
+
+    private enum CodingKeys: String, CodingKey { case mode, firstRunAnswered }
+
+    /// An unknown `mode` (a build that knows a newer one wrote it, then the user downgraded) reads
+    /// as nil, which is the developer default. Synthesized decoding would throw, and
+    /// `UserDefaultsPreferencesPersistence.load()` would then drop the whole blob and reset every flag.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try? c.decode(GuideMode.self, forKey: .mode)
+        firstRunAnswered = try c.decodeIfPresent(Bool.self, forKey: .firstRunAnswered)
+    }
+}
+
 /// Everything the Preferences window edits.
 struct Preferences: Codable, Equatable {
     var globalFlags: FlagSet
@@ -184,6 +219,22 @@ struct Preferences: Codable, Equatable {
     /// spec's default budget and each CLI's own default account.
     var cloud: CloudPreferences?
 
+    /// Guided mode (the global answer to "Do you write code?"). Optional for exactly the reason
+    /// `confirmations` is — see that property's comment. `nil` means "never answered": developer.
+    var guide: GuidePreferences?
+
+    /// Settings → Bookmarks. Optional for exactly the reason `confirmations` is. `nil` means
+    /// "never configured", so a better default pattern reaches everyone who never edited theirs.
+    var bookmarks: BookmarkPreferences?
+
+    /// Settings → Devices → Voice: the control tower's models. Optional for exactly the reason
+    /// `confirmations` is. `nil` means "never configured": `TowerSettings.standard`.
+    var tower: TowerSettings?
+
+    /// The margins a bookmarked Markdown document is read with. Optional for exactly the reason
+    /// `confirmations` is. Apart from `bookmarks`, so restoring the patterns leaves it alone.
+    var documentMargins: DocumentMargins?
+
     init(
         globalFlags: FlagSet = FlagSet(),
         projectFlags: [String: FlagSet] = [:],
@@ -202,7 +253,11 @@ struct Preferences: Codable, Equatable {
         flightControlRouting: RoutingPreferences? = nil,
         capacity: CapacityPreferences? = nil,
         cloud: CloudPreferences? = nil,
-        storedAgentAccountDefaults: AgentAccountDefaults? = nil
+        bookmarks: BookmarkPreferences? = nil,
+        documentMargins: DocumentMargins? = nil,
+        storedAgentAccountDefaults: AgentAccountDefaults? = nil,
+        guide: GuidePreferences? = nil,
+        tower: TowerSettings? = nil
     ) {
         self.globalFlags = globalFlags
         self.projectFlags = projectFlags
@@ -221,7 +276,11 @@ struct Preferences: Codable, Equatable {
         self.flightControlRouting = flightControlRouting
         self.capacity = capacity
         self.cloud = cloud
+        self.bookmarks = bookmarks
+        self.documentMargins = documentMargins
         self.storedAgentAccountDefaults = storedAgentAccountDefaults
+        self.guide = guide
+        self.tower = tower
     }
 
     /// Falls back to claude-then-codex so a `Preferences` that has never been migrated

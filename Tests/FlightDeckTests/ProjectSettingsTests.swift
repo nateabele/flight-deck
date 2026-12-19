@@ -56,4 +56,11 @@ final class ProjectSettingsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(stopped)).laneCommandsFinishing, "abc123")
         XCTAssertNil(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(ProjectSettings())).laneCommandsApproved)
     }
+
+    func testTheChoiceOfBranchesBesideWorktreesSurvivesARoundTrip() throws {
+        let settings = ProjectSettings(lanesBesideWorktrees: true)
+        XCTAssertFalse(settings.isEmpty, "a choice is kept")
+        XCTAssertEqual(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(settings)).lanesBesideWorktrees, true)
+        XCTAssertNil(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(ProjectSettings())).lanesBesideWorktrees)
+    }
 }

@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/fd-guide-hook\" orientation claude"}]}],
+    "PreToolUse": [
+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/fd-guide-hook\" ask-gate claude"}]},
+      {"matcher": "EnterPlanMode", "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/fd-guide-hook\" ask-gate claude"}]}
+    ],
+    "Stop": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/fd-guide-hook\" stop-gate claude"}]}]
+  }
+}

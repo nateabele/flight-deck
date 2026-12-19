@@ -30,6 +30,13 @@ extension SwarmService {
         }
     }
 
+    /// Before a swarm starts beside another one: whether the project's agents use worktrees of their own must be
+    /// known by then, as `LaneKeeper.choose` does not wait for git. Costs nothing where no other swarm is live.
+    func readOwnWorktrees(project: String, startingFor intake: UUID?) async {
+        guard let ownWorktrees, let intake, liveRecords(forProject: project).contains(where: { $0.intake != intake }) else { return }
+        await ownWorktrees.look(project)
+    }
+
     /// An older build keeps a swarm's `lane` and drops the rest. Such a lane gets the lowest free number, and
     /// one at work is made ready again: its folder is there before its copies and its setup are.
     static func numberLanes(_ records: inout [SwarmRecord]) {
@@ -143,6 +150,14 @@ extension SwarmService {
         let title = reading.graph.beads[missing.prerequisite]?.title ?? missing.prerequisite
         return missing.unsure ? .codeUnknown(id: missing.prerequisite, title: title)
             : .waitingForCode(id: missing.prerequisite, title: title)
+    }
+
+    /// Of the closed `tasks`, those that have not reached the swarm's checkout: closed on another branch, and
+    /// not merged here. A stopped agent is not woken for them (`BlockedAgentWaker`). Nothing, and no git call,
+    /// in a project with no lane.
+    func codeNotThere(_ tasks: Set<String>, swarm: SwarmRecord) async -> Set<String> {
+        guard !tasks.isEmpty, keepsLane(project: swarm.project), let laneCode else { return [] }
+        return await laneCode.absent(tasks, in: swarm)
     }
 
     // MARK: Ending

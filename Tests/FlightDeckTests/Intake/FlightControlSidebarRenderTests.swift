@@ -41,10 +41,12 @@ final class FlightControlSidebarRenderTests: XCTestCase {
                 Text(project.name).fontWeight(.semibold).foregroundStyle(project.selected ? .primary : .secondary)
                 Spacer(minLength: 4)
                 if project.collapsed {
-                    Text("\(project.sessions.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    SessionStatusIcon(status: project.sessions.compactMap(\.1).first { $0.activity != .idle })
+                    ProjectTallyView(tally: ProjectTally(
+                        tabs: project.sessions.map { .init(activity: $0.1?.activity.rawValue) },
+                        plans: project.status.attentionCount, workingPlans: project.status.workingCount))
+                } else {
+                    FlightControlSidebarIndicator(status: project.status).equatable()
                 }
-                FlightControlSidebarIndicator(status: project.status).equatable()
             }
             .padding(.horizontal, 16).padding(.vertical, 5)
             .background(project.selected ? RoundedRectangle(cornerRadius: 8, style: .continuous)
