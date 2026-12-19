@@ -104,6 +104,10 @@ final class TranscriptWatcher {
     }
 
     func start() {
+        // A file that is not there yet has no history to skip. Decided here and not at the first beat, up to
+        // three quarters of a second later: a claude that opens with a prompt has finished its first turn by
+        // then when it cannot sign in, and that error was skipped as old.
+        if !hasChosenStart, !FileManager.default.fileExists(atPath: url.path) { hasChosenStart = true }
         clock?.add(self) { [weak self] in self?.poll() }
     }
 

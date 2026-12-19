@@ -2,6 +2,10 @@ import CryptoKit
 import Foundation
 import os
 
+/// Which bundled plugin folder a skill ships in. The guide pack is apart from the Claude plugin so
+/// its skills never load into a claude tab that is not guided (`GuidePluginLocation`).
+enum PackRoot: Sendable, Equatable { case claudePlugin, guidePack }
+
 /// Delivers one of Flight Deck's bundled skills to codex through codex's own skill loader: a copy
 /// of the plugin's `skills/<name>/` FOLDER at `<CODEX_HOME>/skills/flightdeck-<name>/`.
 ///
@@ -42,6 +46,7 @@ struct CodexBundledSkill: Sendable, Equatable {
     static let orchestrate = CodexBundledSkill(name: "orchestrate")
     static let sessionHistory = CodexBundledSkill(name: "session-history")
     static let codeIndex = CodexBundledSkill(name: "code-index")
+    static let bugReport = CodexBundledSkill(name: "bug-report")
     /// In `agent-skills/`, not `skills/`: claude loads every skill in the plugin's `skills/`, and
     /// refuses to register a function-hook command whose name is one of the same plugin's skills.
     /// A `skills/switch-account` made claude throw out the whole `session.start` hook that
@@ -50,7 +55,15 @@ struct CodexBundledSkill: Sendable, Equatable {
 
     /// Every skill an agent tab gets at launch. `peer-messaging` is not here: it is installed
     /// per tab by `PeerMessagingService`, once the tab can actually be reached.
-    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .switchAccount]
+    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .bugReport, .switchAccount]
+
+    static let newProject = CodexBundledSkill(name: "new-project", root: .guidePack)
+    static let guideStart = CodexBundledSkill(name: "guide-start", root: .guidePack)
+    static let guideExplain = CodexBundledSkill(name: "guide-explain", root: .guidePack)
+    /// Installed only when a guided project's tab starts (`SessionStore.settleGuideSkills` for codex,
+    /// `copyGuideSkills` for grok and agy), never with `launchSet`: an agent's home is per account, so a
+    /// developer who does not use guided mode would otherwise see guide skills listed in every tab.
+    static let guideSet: [CodexBundledSkill] = [.newProject, .guideStart, .guideExplain]
 
     /// What one `install` did. Each case names a branch a test pins, because the wrong branch
     /// either clobbers a user's edit or resurrects a file they deleted.
@@ -66,9 +79,13 @@ struct CodexBundledSkill: Sendable, Equatable {
         let data: Data
         /// A symbolic link (or other non-regular node): `data` is its destination.
         var isLink = false
+        /// Set on a script the agent runs. Not read back from disk and not part of the digest.
+        var isExecutable = false
     }
 
     let name: String
+    /// The bundled folder `sourceFolder` is resolved in.
+    var root: PackRoot = .claudePlugin
     /// The folder of the agent's home the managed folder sits in: `skills` for a skill, or
     /// `plugins` for agy's orientation plugin (`AgyOrientationPlugin`).
     var container = "skills"
@@ -93,10 +110,14 @@ struct CodexBundledSkill: Sendable, Equatable {
         directory(codexHome: codexHome).appendingPathComponent(Self.sidecarName)
     }
 
-    /// The bundled skill folder, or nil when `bundle` does not carry the plugin (under
+    /// The bundled skill folder, or nil when `bundle` does not carry its pack (under
     /// `scripts/test-unit.sh`, `Bundle.main` is the xctest tool, which never does).
     func bundledSource(bundle: Bundle) -> URL? {
-        guard let folder = ClaudePluginLocation.directory(bundle: bundle)?
+        let pack = switch root {
+        case .claudePlugin: ClaudePluginLocation.directory(bundle: bundle)
+        case .guidePack: GuidePluginLocation.directory(bundle: bundle)
+        }
+        guard let folder = pack?
             .appendingPathComponent("\(sourceFolder)/\(name)", isDirectory: true),
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.skillFile).path)
         else { return nil }
@@ -276,6 +297,9 @@ struct CodexBundledSkill: Sendable, Equatable {
             let target = stage.appendingPathComponent(entry.path)
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try entry.data.write(to: target)
+            // Before the swap: an agent may start the moment the folder is in place, and a script it
+            // cannot run yet is one it skips without a word.
+            if entry.isExecutable { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path) }
             written += 1
             try stageFault?(written)
         }
@@ -323,6 +347,10 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// runs, and its sidecar would then read the release copy as the user's own edit, so the
     /// release app would never refresh it again. Logged once, so a developer testing a skill
     /// knows why it is missing.
+    ///
+    /// Returns whether every skill was dealt with in time and without an error. A Debug build's skip
+    /// counts as that, since trying again would skip again; a bundle with no skills to copy does not.
+    @discardableResult
     static func installOffMainActor(
         skills: [CodexBundledSkill],
         codexHome home: URL?,
@@ -332,32 +360,52 @@ struct CodexBundledSkill: Sendable, Equatable {
         perform: @escaping @Sendable (CodexBundledSkill, URL, URL) throws -> Outcome = { skill, source, home in
             try skill.install(from: source, codexHome: home)
         }
-    ) async {
+    ) async -> Bool {
         guard !debugBuild else {
             if !loggedDebugSkip.swap(true) {
                 logger.info("a Debug build does not install bundled skills into a codex home; use a Release build to test them")
             }
-            return
+            return true
         }
         let sources = skills.compactMap { skill in skill.bundledSource(bundle: bundle).map { (skill, $0) } }
-        guard !sources.isEmpty else { return }
+        guard !sources.isEmpty else { return false }
         let codexHome = CodexDelegateSkill.resolvedHome(home)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let once = ResumeOnce(continuation)
             Task.detached {
+                var worked = true
                 for (skill, source) in sources {
                     do {
                         let outcome = try perform(skill, source, codexHome)
                         logger.info("\(skill.name, privacy: .public) skill in \(codexHome.path, privacy: .public): \(String(describing: outcome), privacy: .public)")
                     } catch {
+                        worked = false
                         logger.error("could not install the \(skill.name, privacy: .public) skill into \(codexHome.path, privacy: .public): \(String(describing: error), privacy: .public)")
                     }
                 }
-                once.resume()
+                once.resume(worked)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds) {
-                once.resume()
+                once.resume(false)
             }
+        }
+    }
+
+    /// Whether `codexHome` holds any of `skills` for codex to load. Asks for the marker file, not the
+    /// sidecar: a copy the user edited is still a skill codex loads, and a sidecar alone is one they
+    /// deleted. Off the main actor and bounded for `installOffMainActor`'s reason; a home that does
+    /// not answer in time counts as holding none.
+    static func anyInstalledOffMainActor(
+        _ skills: [CodexBundledSkill], codexHome: URL, timeoutSeconds: Double = 2
+    ) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let once = ResumeOnce(continuation)
+            Task.detached {
+                once.resume(skills.contains {
+                    FileManager.default.fileExists(atPath: $0.directory(codexHome: codexHome).appendingPathComponent($0.marker).path)
+                })
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds) { once.resume(false) }
         }
     }
 
@@ -371,20 +419,20 @@ struct CodexBundledSkill: Sendable, Equatable {
         func swap(_ new: Bool) -> Bool { lock.withLock { defer { value = new }; return value } }
     }
 
-    /// Resumes its continuation exactly once, whichever of the copy or the deadline gets there
+    /// Resumes its continuation exactly once, whichever of the disk work or the deadline gets there
     /// first. Resuming a continuation twice is a crash.
     private final class ResumeOnce: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
+        private var continuation: CheckedContinuation<Bool, Never>?
 
-        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
 
-        func resume() {
+        func resume(_ answer: Bool) {
             lock.lock()
             let pending = continuation
             continuation = nil
             lock.unlock()
-            pending?.resume()
+            pending?.resume(returning: answer)
         }
     }
 }

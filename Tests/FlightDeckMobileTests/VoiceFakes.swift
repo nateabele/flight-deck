@@ -105,6 +105,7 @@ final class FakeFleetPort: VoiceFleetPort {
     var isConnected = true
     var onSessionsChanged: ((_ previous: [WireSession]?, _ next: [WireSession]) -> Void)?
     var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
+    var onPromptExpired: ((_ session: UUID, _ token: UUID) -> Void)?
     var items: [UUID: [TimelineItem]] = [:]
     var prompts: [UUID: OpenPrompt] = [:]
 
@@ -142,7 +143,22 @@ final class FakeFleetPort: VoiceFleetPort {
     }
 
     func latestItems(for session: UUID, then completion: @escaping (Result<[TimelineItem], FleetRequestError>) -> Void) {
-        completion(.success(items[session] ?? []))
+        let answer: Result<[TimelineItem], FleetRequestError> = itemsFailure.map { .failure($0) } ?? .success(items[session] ?? [])
+        guard holdsItemFetches else { return completion(answer) }
+        heldItemFetches.append { completion(answer) }
+    }
+
+    /// Set to make every `latestItems` fail, as a dropped link or an unreadable transcript does.
+    var itemsFailure: FleetRequestError?
+    /// True holds every `latestItems` answer until `releaseItemFetches`, as a page fetch over
+    /// the network would.
+    var holdsItemFetches = false
+    private var heldItemFetches: [() -> Void] = []
+
+    func releaseItemFetches() {
+        let waiting = heldItemFetches
+        heldItemFetches = []
+        waiting.forEach { $0() }
     }
 
     /// Dialogs of sessions with no live timeline model: only `fetchOpenPrompt` finds these.

@@ -8,7 +8,10 @@ protocol DelegationSessionHooks: AnyObject {
     /// `environment` as `session`'s shell should be launched with: route shims first on `PATH`
     /// (spec §8). Called for every surface a tab gets, a fresh launch or a reattach to a live
     /// daemon alike, so a tab adopted from the previous app run is watched again too.
-    func launchEnvironment(_ environment: [String: String], session: UUID, projectRoot: URL) -> [String: String]
+    /// `extraTools` are commands this tab gets on its `PATH` whatever its project routes.
+    func launchEnvironment(
+        _ environment: [String: String], session: UUID, projectRoot: URL, extraTools: [String: URL]
+    ) -> [String: String]
     /// The tab closed.
     func sessionClosed(_ session: UUID)
 }
@@ -32,6 +35,10 @@ final class DelegationBootstrap: DelegationSessionHooks {
     /// Live tabs by project, so one watcher rebuilds every tab of the project it fired for.
     private var sessions: [URL: Set<UUID>] = [:]
     private var watchers: [URL: RouteShimWatcher] = [:]
+    /// Each tab's extra commands as of its last launch. A rebuild removes every link it is not
+    /// told about, so without these the first `delegate.toml` edit took `fd-guide` off the `PATH`
+    /// of every running guided tab.
+    private var extraTools: [UUID: [String: URL]] = [:]
 
     init(shims: RouteShims?, cli: URL? = RouteShims.bundledCLI()) {
         self.shims = shims
@@ -64,14 +71,17 @@ final class DelegationBootstrap: DelegationSessionHooks {
 
     // MARK: DelegationSessionHooks
 
-    func launchEnvironment(_ environment: [String: String], session: UUID, projectRoot: URL) -> [String: String] {
+    func launchEnvironment(
+        _ environment: [String: String], session: UUID, projectRoot: URL, extraTools: [String: URL] = [:]
+    ) -> [String: String] {
         guard let shims else { return environment }
         let project = projectRoot.standardizedFileURL
         // Built before the shell starts, so a routed command typed the moment the prompt
         // appears is already intercepted. A config that does not parse leaves the directory
         // as it was (`rebuild`'s rule), and a `PATH` entry for a directory not made yet
         // finds nothing, so the tab runs everything locally until the file parses.
-        shims.rebuild(session: session, projectRoot: project)
+        shims.rebuild(session: session, projectRoot: project, extras: extraTools)
+        self.extraTools[session] = extraTools.isEmpty ? nil : extraTools
         sessions[project, default: []].insert(session)
         watch(project)
         var result = RouteShims.environment(environment, prepending: shims.directory(for: session), cli: cli)
@@ -89,6 +99,7 @@ final class DelegationBootstrap: DelegationSessionHooks {
     /// `service.down` twice.
     func sessionClosed(_ session: UUID) {
         shims?.remove(session: session)
+        extraTools[session] = nil
         for (project, members) in sessions where members.contains(session) {
             sessions[project]?.remove(session)
             if sessions[project]?.isEmpty == true {
@@ -106,7 +117,7 @@ final class DelegationBootstrap: DelegationSessionHooks {
         watchers[project] = RouteShimWatcher(projectRoot: project) { [weak self] in
             guard let self else { return }
             for session in self.sessions[project] ?? [] {
-                shims.rebuild(session: session, projectRoot: project)
+                shims.rebuild(session: session, projectRoot: project, extras: self.extraTools[session] ?? [:])
             }
         }
     }

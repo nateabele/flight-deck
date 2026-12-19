@@ -37,6 +37,8 @@ final class SpeechQueue {
         let earcon: Earcon?
         let opensFollowUp: Bool
         let record: Bool
+        /// Runs when the line starts playing; never for one cut or dropped while it waited.
+        var onStart: (() -> Void)? = nil
         /// Runs once when the line is over: spoken to the end, cut, or dropped unplayed.
         var onEnd: (() -> Void)? = nil
     }
@@ -70,12 +72,14 @@ final class SpeechQueue {
 
     /// `onEnd` runs once the line is over however it ends: spoken through, cut by a press, or
     /// dropped before it played. A readback starts its window there (see `VoiceCommander`).
+    /// `onStart` runs when it starts playing, so a caller can tell a line that was heard, if only
+    /// in part, from one that never was (see `VoiceSession.unheard`).
     func enqueue(
         _ line: String, tier: Int, earcon: Earcon?, opensFollowUp: Bool = false,
-        onEnd: (() -> Void)? = nil
+        onStart: (() -> Void)? = nil, onEnd: (() -> Void)? = nil
     ) {
         insert(Line(text: line, tier: tier, earcon: earcon, opensFollowUp: opensFollowUp, record: true,
-                    onEnd: onEnd))
+                    onStart: onStart, onEnd: onEnd))
     }
 
     /// A press or "stop": silence now, and nothing waiting survives it.
@@ -121,6 +125,7 @@ final class SpeechQueue {
             history.append(line.text)
             if history.count > Self.historyLimit { history.removeFirst(history.count - Self.historyLimit) }
         }
+        line.onStart?()
         if let earcon = line.earcon, settings.earcons { speaker.play(earcon) }
         onSpeakingChanged?(line.text)
         speaker.speak(line.text) { [weak self] in self?.finished(mine) }

@@ -162,7 +162,7 @@ struct FlagRow: View {
                 }
             }
 
-        case .list:
+        case .list, .repeated:
             TextField(listPlaceholder, text: $listDraft)
                 .frame(width: 320)
                 .accessibilityIdentifier(spec.label)

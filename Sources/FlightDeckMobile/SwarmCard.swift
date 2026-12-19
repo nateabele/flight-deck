@@ -1,8 +1,9 @@
 import FleetKit
 import SwiftUI
 
-/// A project's swarm on the phone: the summary (or banner), the pool meters, and Pause/Resume.
-/// Launch and rule editing stay on the Mac (spec §8).
+/// A swarm with no intake row to live on (Run Ready Tasks, an archived intake's): its name, what it
+/// is doing or why it stopped, and the intake row's own pause button. Account usage, launch and
+/// rule editing stay on the Mac (spec §8).
 struct SwarmCard: View {
     let swarm: WireSwarm
     let inFlight: Bool
@@ -13,34 +14,27 @@ struct SwarmCard: View {
     var title: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title {
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("swarm-card-name")
-            }
-            Text(SwarmStyle.cardTitle(swarm))
-                .font(.subheadline.weight(.semibold))
-                .accessibilityIdentifier("swarm-card-title")
-            ForEach(swarm.meters, id: \.self) { meter in
-                Text(SwarmStyle.meterText(meter))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(meter.state == "overSoft" || meter.state == "overHard" ? .orange : .secondary)
-                    .accessibilityIdentifier("swarm-card-meter")
-            }
-            if let message {
-                Text(message).font(.caption).foregroundStyle(.red)
-                    .accessibilityIdentifier("swarm-card-error")
-            }
-            HStack {
-                if SwarmStyle.canPause(swarm) {
-                    Button("Pause", action: onPause).accessibilityIdentifier("swarm-card-pause")
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let title {
+                    Text(title).font(.body).lineLimit(1)
+                        .accessibilityIdentifier("swarm-card-name")
                 }
-                if SwarmStyle.canResume(swarm) {
-                    Button("Resume", action: onResume).accessibilityIdentifier("swarm-card-resume")
-                }
+                Text(message ?? SwarmStyle.cardTitle(swarm))
+                    .font(.caption)
+                    .foregroundStyle(message != nil ? Color.red : swarm.banner != nil ? .orange : .secondary)
+                    .lineLimit(2)
+                    .accessibilityIdentifier(message == nil ? "swarm-card-title" : "swarm-card-error")
             }
-            .buttonStyle(.bordered)
-            .disabled(inFlight)
+            Spacer(minLength: 0)
+            // Draining can do both; play resumes it, and the project header's menu still offers Pause.
+            if SwarmStyle.canResume(swarm) {
+                SwarmControlButton(control: .resume, busy: inFlight, action: onResume)
+                    .accessibilityIdentifier("swarm-card-resume")
+            } else if SwarmStyle.canPause(swarm) {
+                SwarmControlButton(control: .pause, busy: inFlight, action: onPause)
+                    .accessibilityIdentifier("swarm-card-pause")
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("swarm-card")
@@ -73,5 +67,29 @@ struct LandingLine: View {
         Text(LandingStyle.text(landing, clock: clock))
             .font(.caption.monospacedDigit())
             .foregroundStyle(landing.needsYou ? Color.orange : Color.secondary)
+    }
+}
+
+/// Pause or resume one swarm: a 30pt circle with a 44pt target. Borderless, like the group chevron,
+/// so it takes its own tap inside a link's row.
+struct SwarmControlButton: View {
+    let control: IntakeSwarmLine.Control
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: control == .pause ? "pause.fill" : "play.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(control == .pause ? Color.primary : Color.green)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(control == .pause ? Color.secondary.opacity(0.18) : Color.green.opacity(0.2)))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(busy)
+        .opacity(busy ? 0.35 : 1)
+        .accessibilityLabel(control == .pause ? "Pause swarm" : "Resume swarm")
     }
 }

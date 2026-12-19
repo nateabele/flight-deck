@@ -74,16 +74,28 @@ struct CodexSwitchAccountHook: Equatable, Sendable {
     /// nothing to do, which is the common case after the first thread (the hash is stored in the
     /// user config and holds for every later one).
     func trustEdits(fromHooksList result: [String: Any]) -> [[String: Any]] {
-        var ours = ["userPromptSubmit": command]
-        ours["preToolUse"] = editCommand
+        Self.trustEdits(fromHooksList: result, commands: commands)
+    }
+
+    /// These hooks' commands by the event name `hooks/list` gives them. The edit command is here for
+    /// every thread; one that was started without it lists no such hook.
+    var commands: [String: [String]] {
+        var commands = ["userPromptSubmit": [command]]
+        commands["preToolUse"] = editCommand.map { [$0] }
+        return commands
+    }
+
+    /// The same for every hook in `commands` (event name to commands), so that a thread with the
+    /// guide's hooks too (`CodexGuideHooks`) is listed and written once.
+    static func trustEdits(fromHooksList result: [String: Any], commands: [String: [String]]) -> [[String: Any]] {
         var seen = Set<String>()
         var edits: [[String: Any]] = []
         for entry in result["data"] as? [[String: Any]] ?? [] {
             for hook in entry["hooks"] as? [[String: Any]] ?? [] {
                 guard hook["source"] as? String == "sessionFlags",
                       hook["handlerType"] as? String == "command",
-                      let event = hook["eventName"] as? String, let mine = ours[event],
-                      hook["command"] as? String == mine,
+                      let event = hook["eventName"] as? String, let command = hook["command"] as? String,
+                      commands[event]?.contains(command) == true,
                       let status = hook["trustStatus"] as? String, status == "untrusted" || status == "modified",
                       let key = hook["key"] as? String, let hash = hook["currentHash"] as? String,
                       // The key goes into a quoted TOML path segment.

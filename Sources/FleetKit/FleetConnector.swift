@@ -177,6 +177,9 @@ public final class FleetConnector: @unchecked Sendable {
     /// Images the composer is sending (`session.image`), answered with the path the Mac wrote.
     /// Same reasoning as the tables above.
     private var pendingImages: [Int: (Result<String, FleetRequestError>) -> Void] = [:]
+    /// Tower requests (`tower.request`), answered with the line to speak. Same reasoning as the
+    /// tables above.
+    private var pendingTower: [Int: (Result<TowerReply, FleetRequestError>) -> Void] = [:]
     /// Outstanding `infra.*` requests, by correlation id: the stream's progress sink and its
     /// terminal completion. Same exactly-once rule and shared `cid` space as the tables above;
     /// unlike them an entry survives its `infraProgress` frames and leaves at the terminal one.
@@ -404,6 +407,18 @@ public final class FleetConnector: @unchecked Sendable {
         pendingFile[cid] = completion
     }
 
+    /// `requestFile` for a bookmark (`bookmark.read`). Only for a Mac whose snapshot has bookmarks.
+    public func requestBookmark(
+        id: UUID, path: String?, offset: Int64, limit: Int, maxPixel: Int?,
+        then completion: @escaping (Result<WireFileChunk, FleetRequestError>) -> Void
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let winner else { return completion(.failure(.disconnected)) }
+        let cid = winner.send(FleetRequest.bookmarkRead(id: id, path: path, offset: offset, limit: limit, maxPixel: maxPixel))
+        guard cid != 0 else { return completion(.failure(.disconnected)) }
+        pendingFile[cid] = completion
+    }
+
     /// Ask for a byte range of one visual revision (`intake.visual.fetch`). The reply is a
     /// `WireFileChunk` on the same table `requestFile` uses, so the err routing and the
     /// disconnect drain are already right. Only for a Mac whose detail says `visuals == true`;
@@ -537,6 +552,19 @@ public final class FleetConnector: @unchecked Sendable {
         let cid = winner.send(FleetRequest.slashCommands(session: session))
         guard cid != 0 else { return completion(.failure(.disconnected)) }
         pendingCommands[cid] = completion
+    }
+
+    /// Ask the control tower to carry out `request`. Same contract as `request(_:then:)`. A Mac
+    /// built before the tower answers `unsupported`.
+    public func requestTower(
+        _ request: TowerRequest,
+        then completion: @escaping (Result<TowerReply, FleetRequestError>) -> Void
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let winner else { return completion(.failure(.disconnected)) }
+        let cid = winner.send(FleetRequest.tower(request))
+        guard cid != 0 else { return completion(.failure(.disconnected)) }
+        pendingTower[cid] = completion
     }
 
     /// Send an image for tab `session`, encoded by `PromptImages.encode`. Answers the absolute
@@ -700,6 +728,12 @@ public final class FleetConnector: @unchecked Sendable {
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let completion = pendingCommands.removeValue(forKey: cid) else { return }
+        completion(result)
+    }
+
+    private func resolveTower(_ cid: Int, with result: Result<TowerReply, FleetRequestError>) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let completion = pendingTower.removeValue(forKey: cid) else { return }
         completion(result)
     }
 
@@ -931,6 +965,10 @@ public final class FleetConnector: @unchecked Sendable {
             // Unsequenced, same reason as `newSessionOptions`.
             resolveImage(cid, with: .success(path))
             return
+        case .towerReply(let cid, let reply):
+            // Unsequenced, same reason as `newSessionOptions`: the tower's words are not fleet state.
+            resolveTower(cid, with: .success(reply))
+            return
         case .recentlyClosed(let cid, let closed):
             // Unsequenced, exactly like `page` and `newSessionOptions` and for the same
             // reason — a reopen list is not fleet state and must not move the resume point.
@@ -1025,6 +1063,10 @@ public final class FleetConnector: @unchecked Sendable {
                 resolveImage(cid, with: .failure(.server(code: code)))
                 return
             }
+            if pendingTower[cid] != nil {
+                resolveTower(cid, with: .failure(.server(code: code)))
+                return
+            }
             resolve(cid, with: .failure(.server(code: code)))
             return
         case .ack(let cid):
@@ -1068,12 +1110,14 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy, .lock, .landing:
+             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions, .swarmWhy, .lock, .landing, .bugReport, .bookmarked,
+             .briefConfirmed, .briefWaiting:
             // Delegated execution's, `account.switch`, worktree `session.new`, `intake.tasks`,
-            // `swarm.options`, `swarm.why`, `lock.request` and `landing.request` replies, which answer only requests the phone never
-            // sends (`delegate.*`, `recipe.*`, `account.switch`, `session.new` with a worktree,
-            // `swarm.options`, `swarm.why`, `lock.request`, `landing.request`, `intake.tasks`: the phone
-            // reads the same tasks through `intake.review`), and go only to the connection that asked. A
+            // `swarm.options`, `swarm.why`, `lock.request`, `landing.request`, `bugReport.*`, `bookmark.add` and `guide.confirmBrief` replies, which
+            // answer only requests the phone never sends (`delegate.*`, `recipe.*`, `account.switch`,
+            // `session.new` with a worktree, `swarm.options`, `swarm.why`, `lock.request`, `landing.request`, `bugReport.*`, `bookmark.add`,
+            // `guide.confirmBrief`, `intake.tasks`: the phone reads the same tasks through `intake.review`), and go only
+            // to the connection that asked. A
             // stray is dropped like the host replies above: never folded, never moving the
             // resume point. (An installed phone from before these tags cannot decode them at
             // all; it is safe because the Mac never sends it one, not because of this arm.)
@@ -1328,6 +1372,9 @@ public final class FleetConnector: @unchecked Sendable {
         let outstandingImages = pendingImages
         pendingImages.removeAll()
         for completion in outstandingImages.values { completion(.failure(.disconnected)) }
+        let outstandingTower = pendingTower
+        pendingTower.removeAll()
+        for completion in outstandingTower.values { completion(.failure(.disconnected)) }
         let outstandingInfra = pendingInfra
         pendingInfra.removeAll()
         for entry in outstandingInfra.values { entry.completion(.failure(.disconnected)) }

@@ -117,7 +117,7 @@ final class SwarmUnpromptedAgentTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: file).write(to: rig.store.fileURL)
         let c = rig.controller(try XCTUnwrap(rig.store.restore().first))
         await c.reconcileAfterRestart()
-        await c.resumeAfterRestart()
+        await c.tick()
         await c.settle()
         return c
     }

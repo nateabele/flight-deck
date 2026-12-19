@@ -139,7 +139,6 @@ final class SwarmClaimFailureTests: XCTestCase {
         _ = await run(70, rig, c) // at 0 and 60, so the next is at 180
         rig.store.save([c.record])
         let again = rig.controller(try XCTUnwrap(rig.store.restore().first))
-        await again.resumeAfterRestart()
         let tries = await run(120, rig, again)
         XCTAssertEqual(tries, [110])
     }

@@ -27,11 +27,15 @@ cat >"$WORK/config/opencode/opencode.json" <<EOF
       "npm": "@ai-sdk/openai-compatible",
       "name": "Fake",
       "options": { "baseURL": "http://127.0.0.1:$PORT/v1" },
-      "models": { "fake-model": { "name": "fake-model", "tool_call": true } }
+      "models": {
+        "fake-model": { "name": "fake-model", "tool_call": true },
+        "pinned-model": { "name": "pinned-model", "tool_call": true }
+      }
     }
   },
   "model": "fake/fake-model",
   "small_model": "fake/fake-model",
+  "agent": { "plan": { "model": "fake/pinned-model" } },
   "permission": { "bash": "ask", "edit": "ask" },
   "autoupdate": false
 }

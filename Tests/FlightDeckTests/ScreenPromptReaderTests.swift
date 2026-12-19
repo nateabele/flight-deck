@@ -508,6 +508,23 @@ final class ScreenPromptReaderTests: XCTestCase {
         XCTAssertFalse(ScreenPromptReader.isPanelHint("  enter to selection · esc"))
     }
 
+    // MARK: Claude's setup
+
+    /// Every screen a person can meet between opening their first tab and claude's first word.
+    func testClaudesSetupScreensAreSeen() throws {
+        for name in ["login-theme-picker.captured", "login-method.captured", "login-paste-code.captured", "workspace-trust-310.captured"] {
+            XCTAssertTrue(ScreenPromptReader.showsSetup(inViewport: try captured(name)), name)
+        }
+        // The last lines of 2.1.348's text style and security notes.
+        XCTAssertTrue(ScreenPromptReader.showsSetup(inViewport: " ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting"))
+        XCTAssertTrue(ScreenPromptReader.showsSetup(inViewport: " Security notes:\n\n Press Enter to continue…"))
+    }
+
+    func testAShellAndAConversationAreNoSetup() throws {
+        XCTAssertFalse(ScreenPromptReader.showsSetup(inViewport: try captured("idle-empty-box.captured")))
+        XCTAssertFalse(ScreenPromptReader.showsSetup(inViewport: "Last login: Tue Dec 15 19:54:50 on ttys001\n~/Products/First product ❯ claude --name 'session 2'"))
+    }
+
     /// The screens other readers own read nothing here, so none of their cards changes.
     func testOtherScreensAreNotPanels() throws {
         for name in ["login-method.captured", "login-theme-picker.captured", "login-paste-code.captured",

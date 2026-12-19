@@ -111,10 +111,12 @@ private final class LockedSwarms {
         await launch()
     }
 
-    /// Gives the swarms their controllers, as the app does once routing is known.
+    /// Gives the swarms their controllers, as the app does once routing is known, and lets them start
+    /// work, as the reconciler's first pass does.
     func start() async {
         swarm.dependencies = SwarmDependencies(makeRouter: { [router = fakes.router] in router }, kinds: fakes.kinds,
                                                allocator: fakes.allocator, capacity: fakes.capacity)
+        await swarm.releaseRestored()
         await swarm.settle()
     }
 

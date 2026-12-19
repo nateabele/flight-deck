@@ -82,6 +82,18 @@ enum GeminiStepStore {
         return rows?.first
     }
 
+    /// Every step waiting on the user, or nil when the store or any one of them cannot be read.
+    static func pendingCalls(in store: URL) -> [GeminiPendingCall]? {
+        let rows = GeminiSQLite.query(
+            store, "SELECT idx, step_payload FROM steps WHERE status = \(waitingStatus) ORDER BY idx"
+        ) { statement -> GeminiPendingCall?? in
+            let index = Int(sqlite3_column_int64(statement, 0))
+            return .some(GeminiSQLite.blob(statement, 1).flatMap { decodeCall($0, stepIndex: index) })
+        }
+        guard let rows, !rows.contains(where: { $0 == nil }) else { return nil }
+        return rows.compactMap { $0 }
+    }
+
     /// The tool call inside a step payload: top-level field 5, then its field 4, which carries
     /// `1: call id`, `2: tool name`, `3: arguments JSON` (decoded with `protoc --decode_raw`
     /// from agy 1.3.1 stores; no schema ships with agy). A payload that does not have that

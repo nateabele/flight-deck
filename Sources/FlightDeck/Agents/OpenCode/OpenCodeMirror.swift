@@ -40,6 +40,9 @@ import SQLite3
 /// (`OpenPrompt.find`), keyed by call id. Writing the request's own id as that call id is what
 /// lets the existing derivation, card, and answer token work unchanged.
 ///
+/// A `prompt.call` record goes beside a permission request, with what the request leaves out: which
+/// tool is asking, and the folder its command runs in. It has no `id`, because it is not a request.
+///
 /// Every writer takes an exclusive `flock` on the file, because there are two of them: the
 /// runtime (on events) and the search corpus (on backfill, off the main actor).
 enum OpenCodeMirror {

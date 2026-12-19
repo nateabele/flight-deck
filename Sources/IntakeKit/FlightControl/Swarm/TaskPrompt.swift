@@ -20,6 +20,18 @@ public enum TaskPrompt {
         field: use the need form below.
         """
 
+    /// How to stop for another agent's work, which is not a block: no person is asked, and Flight Deck
+    /// wakes the agent (`BlockedAgentWaker`). Part of the instructions, so it is never cut.
+    public static let waitRules = """
+        If another agent or task must finish something first, settle it with them yourself; no person is needed. \
+        `br show <task id>` names the assignee, which is also the name of their tab. \
+        A question: `flightdeck peer ask "<name>" "<question>"` waits for the answer, then carry on. \
+        Work that must land first: `flightdeck peer send "<name>" "<what you need, your task id, and that they tell you when it lands>"`, \
+        do what you can without it, then write one line WAITING: <full task id>: <what must land, and the command that shows it>, and stop. \
+        Flight Deck wakes you when that task closes, and asks you to look again now and then; their message wakes you too. \
+        When what another agent asked you about lands, tell them the same way.
+        """
+
     /// How to mark an outside input (`NeedSignal`): the controller files it as a need, gives the
     /// task back and frees the slot. A decision is not a need, so `approval` is not offered.
     /// Part of the instructions, so it is never cut.
@@ -33,6 +45,14 @@ public enum TaskPrompt {
         the line: {"need":{"kind":"infra","what":"Staging database","probe":{"command":"pg_isready","timeout_s":10}}} \
         (a probe may also be {"env":"NAME"}). Commit the work you have finished before you write a need.
         """
+
+    private static let opening = "Your task is "
+
+    /// Whether `prompt` is one this type wrote: Flight Control set the agent to work, not a
+    /// person. A transcript may hold it inside the wrapper claude puts around a paste.
+    public static func wrote(_ prompt: String) -> Bool {
+        prompt.range(of: #"^\s*(<pasted_content[^>]*>\s*)?"# + opening + #"\S+: "#, options: .regularExpression) != nil
+    }
 
     /// What an agent in a lane must know of its checkout. Also in a hand-off's prompt.
     static func rule(of lane: LaneRef) -> String {
@@ -49,7 +69,7 @@ public enum TaskPrompt {
     /// project's agents work in worktrees of their own (`OwnWorktrees`), where no file is locked and no landing
     /// merges for them. Says nothing about an agent in a lane.
     public static func text(for task: TaskDetail, lane: LaneRef? = nil, stack: String? = nil, ownWorktrees: Bool = false) -> String {
-        let head = "Your task is \(task.id): \(clean(task.title))."
+        let head = "\(opening)\(task.id): \(clean(task.title))."
         let mergesItself = ownWorktrees && lane == nil
         let locks = mergesItself
             ? "Flight Deck's file locks cover the main checkout only: there, a file is locked when you first edit it and freed when you commit it, "
@@ -60,7 +80,8 @@ public enum TaskPrompt {
         let tail = """
             \(locks) Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed\(mergesItself ? ", and merged if those instructions ask for that" : ""), run `br close \(task.id)`.
-            If you are blocked, say so in one line that starts with BLOCKED:, then stop.
+            \(waitRules)
+            If only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.
             \(blockerFormRules)
             \(needRules)
             """

@@ -16,13 +16,18 @@ import os
 enum LaunchEnvironment {
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "environment")
 
-    /// Variables only an agent's tool call, or a Flight Deck tab, would have set.
+    /// Variables only an agent's tool call, or a Flight Deck tab, would have set. `FD_GUIDED` is one
+    /// because a guided tab has no session id while the control socket is off; unscrubbed, it would
+    /// also reach the codex and OpenCode servers the app starts, which outlive the app.
     static let markers: Set<String> = [
-        "CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID", "FLIGHT_DECK_SESSION_ID", "AI_AGENT",
+        "CLAUDECODE", "CODEX_CI", "CODEX_THREAD_ID", "FLIGHT_DECK_SESSION_ID", "AI_AGENT", "FD_GUIDED",
     ]
 
     /// Dropped by prefix: session identity from claude, codex and Flight Deck's own tabs.
-    static let prefixes = ["CLAUDE_CODE_", "CODEX_", "FLIGHT_DECK_", "FLIGHTDECK_"]
+    /// `FD_GUIDE` is guided mode's own (`GuideLaunch`): inherited, `FD_GUIDED=1` would turn the
+    /// guide hooks on in every developer tab. Not all of `FD_`, which has overrides set on purpose
+    /// (`FD_AGENT_VM_HELPER`).
+    static let prefixes = ["CLAUDE_CODE_", "CODEX_", "FLIGHT_DECK_", "FLIGHTDECK_", "FD_GUIDE"]
 
     /// Dropped by name: the rest of what claude, codex and a Flight Deck tab inject.
     static let names: Set<String> = [

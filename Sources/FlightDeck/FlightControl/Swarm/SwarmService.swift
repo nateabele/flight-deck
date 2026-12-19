@@ -164,15 +164,16 @@ final class SwarmService: ObservableObject {
     /// Project key → the tasks its live released intakes own, as of the reconciler's last pass.
     private var intakeOwned: [String: Set<String>] = [:]
     private var needsReconcile: Set<UUID> = []
-    /// Restored swarms' restart reconciles still running, so `resumeRestored` resumes none early.
+    /// Restored swarms' restart reconciles still running: none starts work before its own is done.
     private var reconciling: [UUID: Task<Void, Never>] = [:]
-    /// True from init until `resumeRestored()` runs: restored swarms keep the restart banner until
-    /// the reconciler's first pass says what each intake owns.
+    /// True from init until `releaseRestored()` runs: restored swarms start no new work until the
+    /// reconciler's first pass says what each intake owns.
     private(set) var awaitingFirstPass = true
     /// The swarms on disk when this service was built, the only ones that first pass is about: a
     /// service built after the reconciler's first pass is never told of one.
     private let restored: Set<UUID>
     private var lastClockTick = Date.distantPast
+    private lazy var waker = BlockedAgentWaker(service: self)
     /// Keyed so each task can drop itself when it finishes: one starts per throttled tick and per
     /// projection change, and a list only `settle()` pruned grew without bound in a long-running app.
     private var work: [UUID: Task<Void, Never>] = [:]
@@ -390,8 +391,7 @@ final class SwarmService: ObservableObject {
         guard let c = controllers[swarm] else { return false }
         c.pause(); return true
     }
-    /// A person's Resume, which also has another try at the tasks on hold. The app's own after a launch
-    /// (`SwarmController.resumeAfterRestart`) does not.
+    /// A person's Resume, which also has another try at the tasks on hold.
     @discardableResult func resume(swarm: UUID) -> Bool {
         guard let c = controllers[swarm] else { return false }
         if c.record.state == .paused || c.record.state == .draining { c.liftHolds() }
@@ -541,8 +541,7 @@ final class SwarmService: ObservableObject {
     // MARK: Internals
 
     /// Paused swarms tick too: `tick()` fills no slots while paused, but its restored-claim retry
-    /// and closed-tab sweep must still run — and a restored swarm is always paused, so without
-    /// this its unreadable claims were never retried.
+    /// and closed-tab sweep must still run.
     private func clockTick() {
         guard now().timeIntervalSince(lastClockTick) >= Self.tickInterval else { return }
         lastClockTick = now()
@@ -550,6 +549,7 @@ final class SwarmService: ObservableObject {
             track { await controller.tick() }
         }
         retireFinishedLanes()
+        track { [weak self] in await self?.waker.passIfDue() }
         guard let onTick, !handoffPassRunning else { return }
         let agents = allAgentSnapshots()
         handoffPassRunning = true
@@ -559,21 +559,20 @@ final class SwarmService: ObservableObject {
         }
     }
 
-    /// Resumes every swarm the restart paused (restart banner). Called by the reconciler after its
-    /// first pass. A swarm paused by hand before the restart, or by its own failing launches,
-    /// carries no restart banner and stays paused. Each waits for its restart reconcile first.
-    func resumeRestored() async {
+    /// Lets the swarms restored at launch start new work. Called by the reconciler after its first
+    /// pass. Each waits for its restart reconcile first. A swarm saved paused stays paused.
+    func releaseRestored() async {
         awaitingFirstPass = false
         for task in Array(reconciling.values) { await task.value }
-        for record in allRecords where record.state == .paused && record.banner == SwarmStore.restartBanner {
-            await controllers[record.id]?.resumeAfterRestart()
+        for record in allRecords where record.state == .running && restored.contains(record.id) {
+            await controllers[record.id]?.tick()
         }
     }
 
     /// Controllers are rebuilt from the records whenever the dependencies change — the records,
-    /// not the controllers, are the source of truth. A restored swarm is reconciled once and stays
-    /// paused until the reconciler's first pass (`resumeRestored`); one rebuilt after that pass
-    /// resumes as soon as its reconcile is done.
+    /// not the controllers, are the source of truth. A restored swarm is reconciled once and starts
+    /// nothing until the reconciler's first pass (`releaseRestored`); one built after that pass
+    /// starts as soon as its reconcile is done.
     private func rebuildControllers() {
         controllers = [:]
         guard dependencies != nil else { return }
@@ -584,7 +583,7 @@ final class SwarmService: ObservableObject {
                 let reconcile = Task { [weak self] in
                     await controller.reconcileAfterRestart()
                     self?.reconciling[id] = nil
-                    if self?.awaitingFirstPass == false { await controller.resumeAfterRestart() }
+                    if self?.awaitingFirstPass == false { await controller.tick() }
                 }
                 reconciling[id] = reconcile
                 track { await reconcile.value }
@@ -607,10 +606,6 @@ final class SwarmService: ObservableObject {
                         inProgress: inProgressReport(key),
                         waitsOnPerson: { [weak self] in self?.waitsOnPerson($0) ?? false },
                         turnEvidence: { [weak self] in self?.turnEvidence($0, $1) ?? .unknown },
-                        mayRetry: { [weak self, id = record.id] in
-                            guard let self else { return false }
-                            return !(self.awaitingFirstPass && self.restored.contains(id))
-                        },
                         hidden: { [weak self, id = record.id] in self?.waitsForCode($0, swarm: id) },
                         hasUnlandedWork: { [weak self] in await self?.isUnlanded($0) ?? true },
                         place: { [weak self] in await self?.laneKeeper?.place($0) },
@@ -620,7 +615,12 @@ final class SwarmService: ObservableObject {
                         stopLane: { [weak self] in self?.laneKeeper?.stop($0) },
                         stack: { [weak self] in self?.sharedStack(project: key) },
                         usesOwnWorktrees: { [weak self] in await self?.ownWorktrees?.look(key) ?? false },
-                        publicPath: { [weak self] in self?.publicPath($0, project: key) ?? ($0 as NSString).lastPathComponent }),
+                        publicPath: { [weak self] in self?.publicPath($0, project: key) ?? ($0 as NSString).lastPathComponent },
+                        waitsOnWork: { [weak self] in self?.waitsOnWork($0) ?? false },
+                        mayStart: { [weak self, id = record.id] in
+                            guard let self, self.reconciling[id] == nil else { return false }
+                            return !(self.awaitingFirstPass && self.restored.contains(id))
+                        }),
             now: now)
         // A rebuild orphans the old controller, which may still have launches in flight; only
         // the controller the service currently owns may write the record.
@@ -731,12 +731,17 @@ extension SwarmService {
             case .guardBlock(let block): current.guardBlock = block; current.guardBlockAt = now()
             case .blocked(let text):
                 current.blocked = text; current.blockedAt = now(); current.blockerForm = nil; current.need = nil
+                current.isForWork = false
+                blockEpoch[session, default: 0] += 1
+            case .waiting(let text):
+                current.blocked = text; current.blockedAt = now(); current.blockerForm = nil; current.need = nil
+                current.isForWork = true
                 blockEpoch[session, default: 0] += 1
             case .blockerForm(let form): current.blockerForm = form
             case .need(let need): current.need = need
             case .spoke:
                 guard current.blocked != nil else { continue }
-                current.blocked = nil; current.blockedAt = nil; current.blockerForm = nil; current.need = nil
+                current.blocked = nil; current.blockedAt = nil; current.blockerForm = nil; current.need = nil; current.isForWork = false
                 blockEpoch[session, default: 0] += 1
             }
         }
@@ -765,6 +770,7 @@ extension SwarmService {
             blockEpoch[session, default: 0] += 1
             seeded.insert(session)
             if signals[session]?.blocked != nil { clearBlock(session) }
+            waker.turnStarted(session)
         } else if signals[session]?.blocked != nil {
             releaseForNeed(session)
             publish()
@@ -791,6 +797,7 @@ extension SwarmService {
         signals[session]?.blockedAt = nil
         signals[session]?.blockerForm = nil
         signals[session]?.need = nil
+        signals[session]?.isForWork = false
         blockEpoch[session, default: 0] += 1
         publish()
     }
@@ -804,7 +811,7 @@ extension SwarmService {
             guard let task = agent.task, host?.sessionExists(agent.session) == true else { continue }
             // A busy agent is working: the transcript's last block, if any, is behind it.
             if host?.isAgentIdle(agent.session) == true { seedBlock(agent.session) }
-            guard let signal = signals[agent.session], let summary = signal.blocked,
+            guard let signal = signals[agent.session], let summary = signal.blocked, !signal.isForWork,
                   host?.isAgentIdle(agent.session) == true else { continue }
             out[task] = TaskBlocker(task: task, session: agent.session, agentName: agent.agentName, summary: summary,
                                     form: signal.blockerForm, since: signal.blockedAt)
@@ -814,7 +821,11 @@ extension SwarmService {
 
     /// The agent said BLOCKED: and sits idle since, so it waits on a person. Starts the one-time
     /// transcript read (`seedBlock`) for an agent not read yet.
-    func waitsOnPerson(_ session: UUID) -> Bool {
+    func waitsOnPerson(_ session: UUID) -> Bool { isStopped(session) && signals[session]?.isForWork != true }
+    /// The agent said WAITING: and sits idle since, so it waits for other work and needs no person.
+    func waitsOnWork(_ session: UUID) -> Bool { isStopped(session) && signals[session]?.isForWork == true }
+    /// Either of the two.
+    func isStopped(_ session: UUID) -> Bool {
         guard host?.isAgentIdle(session) == true else { return false }
         seedBlock(session)
         return signals[session]?.blocked != nil
@@ -849,6 +860,7 @@ extension SwarmService {
                   self.signals[session]?.blocked == nil else { return }
             var current = self.signals[session] ?? SessionSignals()
             current.blocked = found.text; current.blockedAt = found.at; current.blockerForm = found.form
+            current.isForWork = found.isForWork
             self.signals[session] = current
             self.blockEpoch[session, default: 0] += 1
             self.publish()
@@ -858,7 +870,7 @@ extension SwarmService {
     /// How much of a transcript's end the seed reads: a blocked agent's last message is near it.
     nonisolated static let seedTailBytes = 512 * 1024
 
-    nonisolated static func lastBlock(in url: URL) -> (text: String, form: BlockerForm?, at: Date?)? {
+    nonisolated static func lastBlock(in url: URL) -> (text: String, form: BlockerForm?, isForWork: Bool, at: Date?)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
@@ -868,7 +880,7 @@ extension SwarmService {
         if start > 0, !lines.isEmpty { lines.removeFirst() }  // cut mid-line
         guard let found = AgentOutputScan.lastBlock(inLines: lines) else { return nil }
         let at = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-        return (found.text, found.form, at)
+        return (found.text, found.form, found.isForWork, at)
     }
 
     func contest(for session: UUID) -> Contest? {
@@ -894,7 +906,7 @@ extension SwarmService {
     /// Agents that said BLOCKED: and have not started working since: the notifier's block trigger.
     func declaredBlocked(project: String) -> Set<String> {
         Set((host?.flywheelAgents(inProject: Self.key(project)) ?? []).compactMap { session, name in
-            guard signals[session]?.blocked != nil, host?.isAgentIdle(session) == true else { return nil }
+            guard signals[session]?.blocked != nil, signals[session]?.isForWork != true, host?.isAgentIdle(session) == true else { return nil }
             return name
         })
     }

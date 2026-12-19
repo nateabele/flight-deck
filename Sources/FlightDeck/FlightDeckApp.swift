@@ -107,6 +107,28 @@ struct FlightDeckApp: App {
             fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
     }
 
+    /// `-FlightDeckOfferFirstRun YES`. Asks "Do you write code?" in a launch against a
+    /// `-FlightDeckStateDir` with no sessions in it, where the question is otherwise never asked
+    /// (`FirstRun.suppressed`), and asks it even when these preferences already hold an answer. For
+    /// seeing the first launch in an isolated build. Off by default, and for this launch only:
+    /// nothing is noted until the person answers.
+    ///
+    /// **The answer itself is saved.** `-FlightDeckStateDir` moves the sessions and not the
+    /// preferences, which every build on this Mac shares, so answering sets the real guided mode
+    /// unless `-FlightDeckPreferencesSuite` moves those too.
+    static func offersFirstRun(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: "FlightDeckOfferFirstRun")
+    }
+
+    /// `-FlightDeckPreferencesSuite <name>`. Keeps `preferences.v1` in a defaults domain of that name,
+    /// for a launch that has to answer the first-run question, or sign in to an account of its own,
+    /// on a Mac where the installed app has real preferences. Only `preferences.v1`: small window
+    /// settings stay in the shared domain.
+    static func preferencesDefaults(_ defaults: UserDefaults = .standard) -> UserDefaults {
+        guard let name = defaults.string(forKey: "FlightDeckPreferencesSuite"), !name.isEmpty else { return .standard }
+        return UserDefaults(suiteName: name) ?? .standard
+    }
+
     /// The session store for this launch, honouring `-FlightDeckStateDir`.
     ///
     /// `legacyDefaults: nil` under an override is load-bearing, not tidiness.
@@ -152,7 +174,7 @@ struct FlightDeckApp: App {
         // starts from `Preferences()` and never writes back, so the test neither reads nor
         // clobbers the real `preferences.v1`.
         let preferences = PreferencesStore(
-            persistence: Self.isResettingState ? nil : UserDefaultsPreferencesPersistence()
+            persistence: Self.isResettingState ? nil : UserDefaultsPreferencesPersistence(defaults: Self.preferencesDefaults())
         )
         // Point fixture sessions at the fixture's own executable instead of the login shell.
         //
@@ -352,9 +374,6 @@ struct FlightDeckApp: App {
             _ = service.appendThread(artifact.intakeID, [.pins(thread, visualID: artifact.visualID, revision: artifact.revision, pins: pins)])
         }
         if !isResettingState {
-            canvas.setPreference = { value in
-                UserDefaults.standard.set(value, forKey: CanvasPreferences.enabledKey)
-            }
             canvas.onEnablementChanged = { [weak store] in store?.canvasSkills?.setEnabled($0) }
             canvas.skillDeliveryStatus = { [weak store] in store?.canvasSkills?.status ?? "" }
             store.canvasSkills?.onStatus = { [weak service] _ in service?.objectWillChange.send() }
@@ -460,6 +479,8 @@ struct FlightDeckApp: App {
         if !resetState, let plugin = ClaudePluginLocation.directory(bundle: .main) {
             ClaudePluginLocation.refreshMaterialized(from: plugin)
         }
+        let guidePackChanged = !resetState && GuidePluginLocation.refreshAtStartup(
+            source: GuidePluginLocation.directory(bundle: .main), defaults: .standard)
         let store = SessionStore(
             ghostty: GhosttyApp.shared,
             resetState: resetState && fixture == nil,
@@ -507,6 +528,17 @@ struct FlightDeckApp: App {
             store.reconcileAccountIdentities()
         }
 
+        // Never under a reset, like the vault above: a UI test must not read the person's drafts
+        // or send a report.
+        if !resetState {
+            store.bugReports.connect(
+                ledger: BugReportLedger(url: (Self.stateDirectory() ?? FileSessionPersistence.defaultDirectory())
+                    .appendingPathComponent("bug-reports.json")),
+                collector: BugReportWiring.collector(for: store), sender: BugReportWiring.sender(),
+                names: .init(tab: { [weak store] in store?.title(of: $0) },
+                             intake: { [weak store] id in store?.intakeService.intakes.first { $0.id == id }.map { IntakeTitle(intake: $0).title } }))
+        }
+
         // After `restore()` (inside the initializer above), which is what records the claude
         // tabs adopted from the previous run. Not under a reset: the fingerprint record lives
         // in the real defaults domain, and a reset run has no adopted tabs anyway.
@@ -515,6 +547,7 @@ struct FlightDeckApp: App {
             store.armPluginReload(
                 pluginChanged: PluginReload.pluginChanged(
                     current: PluginReload.fingerprint(of: plugin), defaults: .standard),
+                guidePackChanged: guidePackChanged,
                 stillStale: PluginReload.staleTabs(in: .standard),
                 save: { PluginReload.recordStale($0, in: .standard) })
         }
@@ -583,7 +616,7 @@ struct FlightDeckApp: App {
         if let flightControlFixture { store.swarmDependencies = flightControlFixture.dependencies() }
         #endif
         // After the swarm's dependencies are in place: a pass may launch swarms, and the first one
-        // over every project's graph resumes the swarms a restart paused.
+        // over every project's graph lets the restored swarms start new work.
         store.startSwarmReconciler()
         startHookCutover(store: store, preferences: preferences, resetState: resetState)
 

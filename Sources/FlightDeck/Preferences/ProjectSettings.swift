@@ -47,6 +47,10 @@ struct ProjectSettings: Codable, Equatable {
     /// The person set up separate branches although the project's agents use worktrees of their own
     /// (`OwnWorktreesWatch`). Nil: they were never asked to choose.
     var lanesBesideWorktrees: Bool?
+    /// nil ⇒ follow the global guided mode; true/false force it on/off for this project.
+    /// Unlike the two flags above, `false` is a real override (a guided user opting one
+    /// project out), so it keeps the record alive. Optional so older records still decode.
+    var guided: Bool?
 
     init(
         defaultAgent: AgentID? = nil,
@@ -56,7 +60,8 @@ struct ProjectSettings: Codable, Equatable {
         drawerCollapsed: Bool? = nil,
         laneCommandsApproved: String? = nil,
         laneCommandsFinishing: String? = nil,
-        lanesBesideWorktrees: Bool? = nil
+        lanesBesideWorktrees: Bool? = nil,
+        guided: Bool? = nil
     ) {
         self.defaultAgent = defaultAgent
         self.accounts = accounts
@@ -66,11 +71,12 @@ struct ProjectSettings: Codable, Equatable {
         self.laneCommandsApproved = laneCommandsApproved
         self.laneCommandsFinishing = laneCommandsFinishing
         self.lanesBesideWorktrees = lanesBesideWorktrees
+        self.guided = guided
     }
 
     private enum CodingKeys: String, CodingKey {
         case defaultAgent, accounts, accountPools, options, flywheelEnabled, drawerCollapsed, laneCommandsApproved,
-             laneCommandsFinishing, lanesBesideWorktrees
+             laneCommandsFinishing, lanesBesideWorktrees, guided
     }
 
     /// Two keys for one map, on purpose. `accounts` keeps exactly its pre-pool shape —
@@ -93,6 +99,7 @@ struct ProjectSettings: Codable, Equatable {
         laneCommandsApproved = try c.decodeIfPresent(String.self, forKey: .laneCommandsApproved)
         laneCommandsFinishing = try c.decodeIfPresent(String.self, forKey: .laneCommandsFinishing)
         lanesBesideWorktrees = try c.decodeIfPresent(Bool.self, forKey: .lanesBesideWorktrees)
+        guided = try c.decodeIfPresent(Bool.self, forKey: .guided)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -107,6 +114,7 @@ struct ProjectSettings: Codable, Equatable {
         try c.encodeIfPresent(laneCommandsApproved, forKey: .laneCommandsApproved)
         try c.encodeIfPresent(laneCommandsFinishing, forKey: .laneCommandsFinishing)
         try c.encodeIfPresent(lanesBesideWorktrees, forKey: .lanesBesideWorktrees)
+        try c.encodeIfPresent(guided, forKey: .guided)
     }
 
     /// A record that says nothing is deleted rather than stored, matching how an emptied flag
@@ -115,7 +123,7 @@ struct ProjectSettings: Codable, Equatable {
     var isEmpty: Bool {
         defaultAgent == nil && accounts.isEmpty && options.values.allSatisfy(\.isEmpty)
             && flywheelEnabled != true && drawerCollapsed != true && laneCommandsApproved == nil && laneCommandsFinishing == nil
-            && lanesBesideWorktrees != true
+            && lanesBesideWorktrees != true && guided == nil
     }
 
     /// Stop Using Branches was pressed, and the commands were not approved again since.
@@ -130,7 +138,7 @@ extension AgentOptions {
         case .claude(let flags): return flags.isEmpty
         case .codex(let options):
             return options.model == nil && options.sandbox == nil
-                && options.approvalPolicy == nil && options.addDirs.isEmpty
+                && options.approvalPolicy == nil && options.approvalsReviewer == nil && options.addDirs.isEmpty
         // No fields yet, so nothing to override; `==` keeps this right once fields arrive.
         case .grok(let options): return options == GrokOptions()
         case .gemini(let options): return options == GeminiOptions()
