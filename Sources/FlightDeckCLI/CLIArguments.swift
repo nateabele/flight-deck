@@ -719,8 +719,8 @@ public enum CLIArguments {
         // Landing (LandingArguments).
         "--reason", "--title", "--body", "--about",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
-        // Bug reports (BugReportArguments); --kind, --intake and --session are above. --title is bookmark's too.
-        "--area", "--title", "--description-file",
+        // Bug reports (BugReportArguments); --kind, --intake and --session are above, --title is the landing's.
+        "--area", "--description-file",
     ]
     private static let valueFlags = Set(valueFlagList)
 
