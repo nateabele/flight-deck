@@ -291,7 +291,10 @@ final class LaneVisibility {
         }
         guard !open.isEmpty else { return answers }
         let (head, listing) = (tip(of: checkout), branches(of: project))
-        guard let tip = await answer(of: head, by: end), let branches = await answer(of: listing, by: end) else { return answers }
+        // Both are awaited before either is used: the listing starts beside the head, and one that was left under way
+        // when the head failed would end later, and be joined by the next look with the failure that it finished in.
+        let (headAnswer, listingAnswer) = (await answer(of: head, by: end), await answer(of: listing, by: end))
+        guard let tip = headAnswer, let branches = listingAnswer else { return answers }
         let place = Place(project: project, checkout: checkout, tip: tip, branches: branches)
         // In any order: a few that git can never answer for must not keep the others from their turn.
         open.shuffle()
