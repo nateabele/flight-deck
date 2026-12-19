@@ -29,13 +29,17 @@ enum PeerCLI {
 
     D is seconds or a duration: 90, 90s, 2m, 1h, 1m30s.
 
-    send delivers one message and returns at once. "sent" means the socket write
-    completed, not that the other model read it. A reply to a send wakes this tab
-    on its own: do not poll receive for it.
+    send delivers one message and returns. "sent" with "confirmed":true means that
+    the other tab's inbox has the whole message, not that the other model read it.
+    "confirmed":false means only that the message was written: a Claude tab's own
+    inbox does not say whether it took it. "answered" in place of "confirmed" means
+    that the message went to the other tab's waiting ask.
+    A reply to a send wakes this tab on its own: do not poll receive for it.
 
     Exit codes: 0 ok, 1 failed (an ask with no reply included), 2 usage error,
-    3 outcome unknown: Flight Deck did not answer in time for a send or ask, which
-    may still be delivered. Do not resend; check `flightdeck timeline TARGET`.
+    3 outcome unknown: nothing confirmed the send or ask in time, and it may still be
+    delivered. Look first with `flightdeck timeline TARGET`. Running the command
+    again can deliver it twice, except where the error text says that it does not.
 
     To answer a peer, send ONE message back to it. If it asked with ask, your
     send is returned to its waiting call.

@@ -5785,12 +5785,17 @@ A to E are the five projects that had Flight Control on. Left:
 - **For whoever pushes: the leak hook refuses this branch on a false positive.** It reads a social network's name
   in the name of the test in `HookShapeTests` about a hooks folder linked into the tree. The name is in history
   (from `ef31b4aa7`), so renaming the test is not enough: the pre-push scrub must rewrite it.
-- **A peer message can be lost while the sender is told "sent".** Not new, and not fixed. With two helpers, sending
-  two messages at once for 30 rounds, 60 were reported sent and 32 arrived; one at a time, 30 of 30 did. Suspect:
-  `PeerSocket.post` closes right after it writes, so a busy receiver cannot read the sender's pid and
-  `PeerSocket.accept` drops the message with no log line. A plain Unix socket does the same; the helper itself was
-  not traced. It affects every tab but Claude's own inbox. It matters more now, because a blocked agent is told to
-  ask the holder with `flightdeck peer send`. `PeerMessagingService.notify` avoids it by sending one at a time.
+- **A peer message could be lost while the sender was told "sent". Fixed on `fix/peer-send-loss`, not on master yet** (docs/PEER-MESSAGING.md,
+  "Delivery and permissions"). The sender closed as soon as it had written, and a receiver that was busy then could not
+  read the sender's pid (`LOCAL_PEERPID` fails with `ENOTCONN`), so it dropped the message. Now the receiver confirms.
+  Left:
+  - Claude's own inbox confirms nothing, so `sent` to a Claude tab still means only "written"; the answer says so with
+    `"confirmed":false`. When it drops a message it sends a `peer_message_status` receipt with status `dropped`, and
+    `PeerEndpoint.handle` ignores that status: it knows only held, denied, expired and delivered.
+  - The ids that make a repeated send safe are kept on disk (`sends.json`), so they hold over a restart. A send that
+    the app was cut off from has none, and a repeat of it can arrive twice: the CLI's text says so.
+  - A helper from before this change can outlive its app. The next start of the app stops those that are certainly
+    its own and logs the rest (`PeerOrphans`). Until then one can confirm a message that nobody hands on.
 - **An edit made by a shell command takes no lock** (`sed`, a generator). Only the guard sees it, at the commit.
 - **OpenCode has no edit hook, and the guard does not see its commits either.** The plan counted on the guard. But
   OpenCode runs commands in its account's `opencode serve`, which Flight Deck starts without a tab's variables

@@ -3,6 +3,7 @@ import Dispatch
 import Foundation
 
 signal(SIGPIPE, SIG_IGN)
+let parent = getppid()
 var arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.first == "serve" else {
     FileHandle.standardError.write(Data("flightdeck-peer is managed by Flight Deck; use flightdeck peer --help\n".utf8)); exit(2)
@@ -32,24 +33,40 @@ do {
     input.setEventHandler {
         var buffer = [UInt8](repeating: 0, count: 16384)
         let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
-        if count <= 0 { endpoint.stop(); exit(0) }
+        if count <= 0 { input.cancel(); endpoint.stop { exit(0) }; return }
         do {
             for request in try decoder.push(Data(buffer.prefix(count))) {
                 guard let id = request["id"], let method = request["method"] as? String else { continue }
-                do { output(["id": id, "result": try endpoint.request(method, request["params"] as? [String: Any] ?? [:])]) }
-                catch { output(["id": id, "error": String(describing: error)]) }
+                endpoint.request(method, request["params"] as? [String: Any] ?? [:]) { result in
+                    switch result {
+                    case .success(let value): output(["id": id, "result": value])
+                    case .failure(let error):
+                        var reply: [String: Any] = ["id": id, "error": String(describing: error)]
+                        if case PeerFailure.unknown(let why, let once) = error { reply["unknown"] = why; reply["once"] = once }
+                        if case PeerFailure.denied = error { reply["denied"] = true }
+                        output(reply)
+                    }
+                }
             }
-        } catch { endpoint.stop(); exit(1) }
+        } catch { input.cancel(); endpoint.stop { exit(1) } }
     }
     input.resume()
     var signals: [DispatchSourceSignal] = []
     for sig in [SIGTERM, SIGINT, SIGHUP] {
         signal(sig, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-        source.setEventHandler { endpoint.stop(); exit(0) }
+        source.setEventHandler { endpoint.stop { exit(0) } }
         source.resume(); signals.append(source)
     }
-    withExtendedLifetime((endpoint, input, signals)) { dispatchMain() }
+    // Not the pipe alone: whatever the app starts can inherit the pipe and keep it open long after
+    // the app. A helper without its app confirms messages that nobody hands on.
+    let app = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    app.setEventHandler { input.cancel(); endpoint.stop { exit(0) } }
+    app.resume()
+    if parent == 1 || getppid() != parent { input.cancel(); endpoint.stop { exit(0) } }
+    withExtendedLifetime((endpoint, input, signals, app)) { dispatchMain() }
 } catch {
+    // The app logs this: its own view of the exit is only a status.
+    output(["type": "failed", "message": "\(error)"])
     FileHandle.standardError.write(Data("flightdeck-peer: \(error)\n".utf8)); exit(1)
 }

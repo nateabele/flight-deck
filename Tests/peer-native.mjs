@@ -91,7 +91,8 @@ try {
   check(b.events.filter(e => e.type === 'message').length === 1, 'message deduplication');
   // A forged address cannot claim another live sender's PID.
   const forged = { ...frame, msg_id: crypto.randomUUID(), from: 'uds:' + c.ready.socket };
-  await a.call('post', { to: 'uds:' + b.ready.socket, frames: [forged] });
+  const refused = await a.call('post', { to: 'uds:' + b.ready.socket, frames: [forged] }).then(() => '', e => e.message);
+  check(refused.includes('does not come from the address it names'), 'a forged sender is refused, and told so');
   await new Promise(r => setTimeout(r, 100));
   check(b.events.filter(e => e.type === 'message').length === 1, 'verified sender PID');
   // Exercise authentication with a real Node-owned return socket, so a PID rejection

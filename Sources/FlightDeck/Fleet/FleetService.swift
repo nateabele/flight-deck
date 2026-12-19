@@ -1113,6 +1113,10 @@ final class FleetService: ObservableObject {
                 do {
                     let json = try await service.request(request, caller: caller)
                     reply(.peer(cid: cid, json: json))
+                } catch PeerFailure.unknown(let why, let once) {
+                    // The text says "outcome unknown" too: a CLI from before this code prints only that.
+                    reply(.err(cid: cid, code: once ? WirePeerRequest.unknownOutcomeOnce : WirePeerRequest.unknownOutcome,
+                               message: String(describing: PeerFailure.unknown(why))))
                 } catch { reply(.err(cid: cid, code: "peer_failed", message: String(describing: error))) }
             }
         case .timeline(let session, let anchor, let limit, let agent):

@@ -2,7 +2,19 @@ import Foundation
 
 enum PeerFailure: Error, CustomStringConvertible {
     case invalid(String)
-    var description: String { if case .invalid(let text) = self { return text }; return "peer failure" }
+    /// The message may have arrived, and may still arrive. Never report this as sent or as failed.
+    /// `takesIDsOnce` when the receiver is known to be a Flight Deck helper: the same message under the
+    /// same id then arrives once. Claude's inbox forgets an id within two minutes (2.1.348 dropped a
+    /// repeat after 4 s and took one after 114 s).
+    case unknown(String, takesIDsOnce: Bool = false)
+    /// The receiver has the message and a person turned it down: certain, and the end of that message.
+    case denied(String)
+    var description: String {
+        switch self {
+        case .invalid(let text), .denied(let text): return text
+        case .unknown(let why, _): return "outcome unknown: \(why)"
+        }
+    }
 }
 
 enum PeerJSON {
