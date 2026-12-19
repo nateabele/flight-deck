@@ -4884,8 +4884,9 @@ only writer and answers from memory. `LockStore` saves one JSON file per project
 It stops a new edit of one in the main checkout, and nothing else. An agent that has the file already goes on
 and commits it. The guard knows no holds, so a landing never refuses a commit: it waits for that very one. A
 `lock wait` for a landing that waits for the caller is refused, as any circle is. There is one other thing the
-guard refuses in main's checkout, and it is not a hold: a commit of the files that a landing left half written
-(`LandingBook.moving`, "Lanes and landing"), until they are as main has them.
+guard refuses in main's checkout, and it is not a hold: a commit by an agent of a swarm of the files that a landing
+left half written (`LandingBook.moving`, "Lanes and landing"), until they are as main has them. It is checked
+before the check for files that another agent holds.
 
 **The edit hook.** Before an edit, the agent's own hook runs `scripts/lock-edit.sh`, which runs
 `flightdeck lock edit-hook` (`LockHookEntry`, `EditHook`). Free: the lock is taken and the edit goes on.
@@ -5185,6 +5186,17 @@ says "waiting for <title> to reach this branch".
   never woken for code that it could not use. Its look-again schedule goes on meanwhile, and a project with no
   lane asks git nothing. This is also how main's agents wait for a lane: the close is theirs only once the
   wave has landed.
+- **Main comes into a lane for an agent that waits** (`LandingLanes.waitsForMain`) only for the closed tasks that the
+  agent's own line names or that its task depends on (`SwarmService.stoppedAgentsWaiting`, the reading the waker
+  uses), and only while no tab of the lane works. A `BLOCKED:` that waits for a person alone names none. The tasks
+  that are hidden for a task of the lane are as before. Main also comes in after the lane's own landing, when the
+  lane is quiet. It does not come in under uncommitted work of the lane in a file main changed, under a file that
+  another agent has open, or into a conflict. The stopped agent is then told once for each cause, in words such as
+  `main has the code you wait for, and it did not come into your branch: a.swift has changes in your branch's
+  folder that are not committed, and main changed it too. Commit them as soon as they are whole …`, `another agent
+  has a.swift open, and main changed it. Main comes in when that agent is done`, or `main and your branch changed
+  a.swift in different ways. The landing of your branch settles that, so go on with what you can do without it`.
+  The note is kept in memory, so a relaunch says it once more.
 
 **A landing** brings a lane's closed waves to main. `LandingPolicy` (pure) decides every step from what
 happened, and ignores a result that names another merge than the run's. `LandingService` (`@MainActor`) holds the
@@ -5257,7 +5269,8 @@ session, so it goes on while the app is replaced, and any later app reads its re
   nothing changed, it counts. Tests may rewrite tracked files, such as a lock file or a snapshot, but only when
   nobody else can have done it: a tab was seen at work in `_landing` meanwhile, or another commit was checked out
   there, and the run does not count and starts again. The second time the landing halts and says who was at work.
-  If the app did not watch the run from its start (it was swapped or quit meanwhile) and something changed, nobody
+  A tab that was restored with the app has no turn of its own in the run: its first status is no turn. If the app did
+  not watch the run from its start (it was swapped or quit meanwhile) and something changed, nobody
   can say who did it, so the run starts again, with no limit: an app that is swapped often must still be able to land.
 
 **Whose failure it is** (`GateJudge`, pure). One red run is repeated, because some tests fail only under
@@ -5282,7 +5295,9 @@ first needs judgment, so most landings open none, and closes when the last branc
 - It must not pass tests that did not run. If the machine stopped them early, a person decides.
 - It is Claude unless a routing rule for the kind `integrate` picks another agent that can do the work. agy
   cannot (its `BLOCKED:` is not read), nor can a Codex without full access (it cannot `git add`).
-- It is reminded after 15 quiet minutes. After 30, or 2 h in all, the landing halts.
+- It is reminded after 15 quiet minutes. After 30, or 2 h in all, the landing halts. An Integrator that says it
+  waits (`WAITING:`) is not counted as at work, is not stopped at once, and keeps the same limits: the nudge at 15
+  minutes, the stop at 30, and 2 hours at most. The reason then says `It said that it waits: …`.
 - Nothing lands while its agent works in `_landing`, and only the tab ends that. If it goes on 10 minutes after its
   question is over, the person is told once. Its tab can stop at Claude's trust question for the folder, and then
   the landing halts and says so.
@@ -5290,7 +5305,7 @@ first needs judgment, so most landings open none, and closes when the last branc
 **Into main's checkout.** People and agents work there, so the landing waits for them:
 - A `LandingHold` (see "Flight Control locks") stops *new* edits of its files for at most 30 minutes. An
   agent already in one finishes and commits: a hold never refuses a commit. Only the files of a landing that
-  stopped halfway are refused (below).
+  stopped halfway are refused, and only to agents of a swarm (below).
 - `git status` is read as well as the locks, because a shell edit takes no lock. An answer that is not known
   counts as not clean.
 - A lock on a clean file counts too: its agent is about to edit it, or said by hand that it is theirs.
@@ -5304,16 +5319,36 @@ first needs judgment, so most landings open none, and closes when the last branc
 - **Git can stop halfway** (the app quits, the Mac loses power, git is killed or takes over a minute) after it wrote
   some of the files. Before git begins, the landing saves the files it will change (`LandingBook.moving`). From then
   on nothing lands in the project until each of them is as main has it: a landing in the project stands, with the
-  reason, and the person hears of it once. Flight Deck never changes one of these files itself. The card names each
-  file by kind: a copy of what the branch has that main lacks (move it to the Trash), a file of main's that git removed or
-  changed (put it back as main has it, with a `git restore` command to copy), and one that is neither main's nor the
-  branch's, which can hold somebody's work (look at it first). It names `.git/index.lock` too when a dead git left
-  it: no git command works in the main checkout until it is removed, and Flight Deck does not remove it. Nobody is
-  told to commit these files, since that would put untested code on main. Once each is as main has it, the
-  landing goes on by itself.
-- **No agent may commit what a stopped landing left.** While files are in that state, a commit that contains any
-  of them is refused in the main checkout, with a message that tells the agent to commit its own files only
-  (`LockService`, `LockText.halfLanding`). It names no way around.
+  reason, and the person hears of it once. Flight Deck never changes one of these files itself.
+  - **How the files are found** (`LandingGit.left`): git's own `status` on a private copy of main's index, made with
+    `read-tree HEAD` in a temporary file, so that the checkout's own index is never written and nothing is refreshed
+    in it. The real index is read beside it, against HEAD, and a file with the skip-worktree flag (a sparse checkout)
+    is not "removed". Git runs with no hooks and no split index on those calls. At each look the list is only the files
+    that are still not right, so one that the person put back is not watched any more.
+  - **The card names each file by kind, with the command:** a copy of what the branch has that main lacks (move it
+    to the Trash); a new file that git staged (`git restore --staged -- <file>`); a file of main's that git removed or
+    changed (`git restore --source=HEAD --staged --worktree -- <files>`, to copy); and one that is neither main's nor
+    the branch's, which can hold somebody's work (look at it first). A file in an ignored folder is named only while
+    something is there. Nobody is told to commit these files, since that would put untested code on main.
+  - **A lock:** `.git/index.lock` is named while it is there and no git works in the checkout, and the card says that
+    Flight Deck does not remove it. With files beside it, at once; alone, once it is 30 seconds old (an agent's own
+    git holds it for a moment).
+  - **If git cannot say** which files it left, because a filter that must run fails or git answers with an error,
+    the landing stops, once, with git's own words (the answer to Retry says the same). If git does not answer in
+    time, the landing waits and looks again.
+  - **What no command can see:** a rename by case, or a link, that git left half done on a volume that ignores case.
+    git itself sees main's file there. A file inside an untracked nested repository is not named either; it cannot
+    get into main that way, because `land` then says it is in the way.
+  - Once each file is as main has it, the landing goes on by itself.
+- **No agent of a swarm may commit what a stopped landing left.** While files are in that state, a commit by an
+  agent of a swarm in main's checkout that contains any of them is refused before any other check, also when no
+  other agent holds the file (`LockService`, `LockText.halfLanding`). The text names no way around:
+  `Flight Deck refused this commit: <files> comes from a landing that stopped halfway in the main checkout, and
+  nobody has tested it there.`, then `Take it out of the index first: git restore --staged -- <files>`, then
+  `Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>`. More than 10 files
+  add `+N more`. A commit in an ordinary agent tab that is no part of a swarm, and a person's own commit in a
+  terminal, are not refused. The refusal ends with the list. An agent's own edit of a file that git never reached
+  can still be committed.
 
 **What halts a landing,** so that none goes round for ever: main changed its files 3 times, 3 conflicts, a
 branch still red after 5 rounds of fixes, commands that are not approved, or git stopping halfway in main's
@@ -5342,7 +5377,8 @@ the four that end by themselves (marked).
 | Landing waits for you, or stopped: the branch <branch> is gone (ends by itself once it is back) | Nothing of it lands until it is there again | Put the branch back |
 | Landing stopped: the setup and test commands changed and wait for your approval, or separate branches are no longer set up (ends by itself) | The settings are no longer approved as they are | Approve them in Settings. It goes on by itself |
 | Landing stopped: its agents were stopped (ends by itself, once the swarm runs again) | A person stopped the swarm | Start the swarm, or press Retry to land what it finished |
-| Landing stopped: git stopped halfway in the main checkout (ends by itself) | The files are not yet as main has them | Do what the card says for each file |
+| Landing stopped: git stopped halfway in the main checkout (ends by itself) | The files are not yet as main has them, or `.git/index.lock` is there | Do what the card says for each file. Remove the lock yourself when no git runs there |
+| Landing stopped: git stopped halfway, and it cannot say which files it left. Git says: … | A filter that must run failed, or git answered with an error | Fix what git says, then Retry |
 | Landing stopped: the branch still fails its tests after 5 fixes | Fixes did not turn the tests green | Look at the log (`flightdeck landing log`), fix by hand, Retry |
 | Landing stopped: main and the branch conflicted 3 times | Main keeps moving into the same files | Retry once main has settled |
 | Landing stopped: main changed the same files 3 times, or moved on 3 times after the tests | As above, for a main that never rests | Retry |

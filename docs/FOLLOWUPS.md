@@ -5968,6 +5968,23 @@ A second intake works on its own branch, and its waves land on main through the 
   - A rename that changes only letter case is not seen on this file system, and the old spelling comes back.
   - Where `.beads` is neither tracked nor ignored, the cleaning of `_landing` removes its empty `.beads`. A test command
     that runs `br` there can then use another store.
+  - **An ordinary agent tab is not refused** a commit of what a stopped landing left. The refusal covers the agents
+    of a swarm only, because only they carry a claim.
+  - **A very short first turn of a tab that is new to the app is missed:** the landing does not see that the tab was
+    at work.
+  - **A landing's file inside an untracked nested repository is not named** when git stops halfway. It cannot get
+    into main that way: `land` then says that the file is in the way.
+  - **A rename by case, or a link, that git left half done on a volume that ignores case** cannot be seen by any git
+    command: git itself finds main's file there. A rename with other text in it is named.
+  - **Not tested:** the longer time limit of the look at a halfway landing (a filter would have to run more than a
+    minute); the three guards of round 3 (a commit between two git calls, the "landed" check by main's name, the
+    start of the first look beside an answer of the Integrator), which are races between two awaits.
+  - **A claim in a lane costs one `br show` for each working agent.** A landing pass (every 20 s) also asks `br` for the
+    dependencies of each stopped agent while the project has closed tasks, where the waker asks once a minute. An
+    unreadable answer skips that agent until the next pass.
+  - **The stopped agent's note about main is kept in memory:** a relaunch of the app tells it once more.
+  - **A lock with no file beside it is called a dead git's after 30 seconds**, by the lock file's time against the
+    Mac's clock. That is a guess at "an agent's own git is done".
 - **Projects whose agents use their own worktrees:**
   - The rule is a guess from names and dates. A project that names its worktrees by the end of a task id only
     (`app-lt-3x9`) is not recognised, and is offered branches. One with two old leftovers used lately can be held back
@@ -5981,6 +5998,10 @@ A second intake works on its own branch, and its waves land on main through the 
   - **The two `IntakeThreadServiceTests` that see the thread runner started twice** fail the same way on master. The
     service starts it on its first tick, and the test's `pollTapes` starts it again. The app is not affected:
     `IntakeRunnerController.ensureRunning` returns at once for a runner that lives. Fix the tests to count runners.
+  - **Two tests failed once in a full run under load and passed alone:** `ThreadRunnerTests.testStopTurnEndsOnlyThatThreadsTurn
+    AndItIsNotRequeued` (a race between the end of a turn and the status write) and `IntakeSteerCommandServiceTests.
+    testCreateRefusesAnUnknownProjectAndOneWithFlightControlOff` (a 15-second timeout with the main actor starved).
+    Neither is touched by this branch.
 - **Status and screens:**
   - The phone and the command line say "Waiting on gate" when only code is missing. The Mac says what it waits for.
   - A swarm in a branch that paused itself alerts after 30 minutes, as every system pause does.

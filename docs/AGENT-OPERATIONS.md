@@ -602,9 +602,12 @@ Flight Deck makes and removes everything in `<repo>.fc/`, the folder beside the 
   Flight Control → Routing, "Set Up Anyway" overrides this.
 - **When a landing stopped halfway in the main checkout** (the card says so, and `flightdeck landing status`
   shows it), the files it wrote are untested code. Do not commit them and do not `git add -A`: Flight Deck refuses
-  a commit that contains them. Do what the card says for each file. It gives a `git restore --source=HEAD --staged
-  --worktree -- <files>` command for the ones that main has, and it names a `.git/index.lock` that a dead git left,
-  which only you remove, when no git runs there. Nothing lands in that project until they are as main has them.
+  a swarm agent's commit that contains them, with a message that says to commit your own files only. A tab that is
+  no part of a swarm is not refused, so take care there. Do what the card says for each file: move a copy of the
+  branch's file to the Trash, take a staged new file out of the index with `git restore --staged -- <file>`, put
+  back what main has with `git restore --source=HEAD --staged --worktree -- <files>`, and look first at a file that
+  is neither main's nor the branch's. It also names a `.git/index.lock` that a dead git left. Only you remove that,
+  when no git runs there. Nothing lands in that project until the files are as main has them.
 
 ## 7. Shared checkout
 

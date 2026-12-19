@@ -358,7 +358,7 @@ As for §2. Where the plan and these differ, these are what was built.
    while its own lock refused that commit. It stops only *new* edits of its files, in the main checkout, for
    at most 30 minutes. The one exception is not the landing's hold but its leftover: when git stops halfway
    while it updates main's checkout (the app quits, git is killed), nothing lands in the project until each
-   file is as main has it, and a commit that contains one of those files is refused. They are untested code. See 15.
+   file is as main has it, and a commit by an agent of a swarm that contains one of those files is refused. They are untested code. See 15.
 9. **Safer git options than a plain `--ff-only`,** which can overwrite an ignored file, leave conflict markers
    in a file somebody is editing (with git's autostash on), or move the wrong branch.
 10. **If main moves during the tests, the merge is made again, and tested again only if main changed the
@@ -374,7 +374,8 @@ As for §2. Where the plan and these differ, these are what was built.
     do not, but they count only from that project's Integrator tab, or from a person.
 15. **A landing that git stopped halfway in main's checkout waits for people, not for itself.** Before git begins,
     the landing saves the files it will change. If it is cut short, each of them is compared with main until all
-    are as main has them, and Flight Deck changes none of them. The card says what to do for each kind of file,
+    are as main has them, and Flight Deck changes none of them. It finds them with git's own status on a private
+    copy of the index, so the checkout's index is never written. The card says what to do for each kind of file,
     and never to commit them. It goes on by itself afterwards.
 16. **A test run says something only about the files it ran on.** If tracked files changed meanwhile, or a tab was
     at work in the landing folder, it is run again, once, and the second time the landing halts and says who was
