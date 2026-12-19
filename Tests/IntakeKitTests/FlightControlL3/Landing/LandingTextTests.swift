@@ -42,6 +42,27 @@ final class LandingTextTests: XCTestCase {
         XCTAssertEqual(LandingText.line(asks, waiting: .files([holder])), "Landing waits for you: README.md is in the way")
     }
 
+    /// Agents that stopped for each other: it says who waits for what, and rings after `long`, as nothing else ends it.
+    func testAStandstillSaysWhoWaitsForWhat() {
+        let parts = [LandingText.stoppedAgent("CopperDuck", waitsFor: ["Add the page"]),
+                     LandingText.stoppedAgent("BlueLake", waitsFor: ["Move the file", "Fix the build"], note: "of Search"),
+                     LandingText.stoppedAgent("GreenPond", waitsFor: [])]
+        XCTAssertEqual(parts, ["CopperDuck waits for “Add the page”", "BlueLake waits for “Move the file” and “Fix the build”, of Search",
+                               "GreenPond has stopped and waits for an answer"])
+        XCTAssertEqual(LandingText.line(run(.draining), waiting: .stopped(parts)),
+                       "Landing wave 2 · every agent left has stopped, and none can go on: " + parts.joined(separator: "; "))
+        XCTAssertEqual(LandingText.line(run(.draining), waiting: .stopped(parts + ["A waits for “x”", "B waits for “y”"])),
+                       "Landing wave 2 · every agent left has stopped, and none can go on: " + parts.joined(separator: "; ") + "; and 2 more",
+                       "three are named, then how many more")
+        XCTAssertEqual(LandingText.standstill(parts), "Landing · every agent left has stopped, and none can go on: " + parts.joined(separator: "; "))
+        XCTAssertTrue(LandingWait(.stopped(parts), since: at).hasAlarm)
+        XCTAssertFalse(LandingWait(.agents(["A"]), since: at).hasAlarm, "an agent with a task has its lease")
+        XCTAssertTrue(LandingWait(.stopped(["a"]), since: at).isSame(as: .stopped(["b"])))
+        XCTAssertFalse(LandingWait(.stopped(["a"]), since: at).isSame(as: .agents(["b"])))
+        let saved = try? JSONDecoder().decode(LandingWait.self, from: JSONEncoder().encode(LandingWait(.stopped(parts), since: at)))
+        XCTAssertEqual(saved?.what, .stopped(parts))
+    }
+
     func testAReasonHoldsNoAbsolutePathAndIsOneLine() {
         let places = ["/Users/x/p/A": "the main checkout", "/Users/x/p/A.fc/_landing": "the landing folder"]
         XCTAssertEqual(LandingText.plain("cannot open /Users/x/p/A/Sources/a.swift\n  in /Users/x/p/A.fc/_landing", places: places),
@@ -143,6 +164,9 @@ final class LandingTextTests: XCTestCase {
                        "Flight Deck: main has the code you wait for, and it did not come into your branch: a.swift has changes in your branch's folder that are not committed, and main changed it too. Commit them as soon as they are whole (git commit -m '…' -- <your files>), and main comes in at the next quiet moment.")
         XCTAssertEqual(LandingText.mainDidNotCome(.held(["a.swift", "b.swift"])),
                        "Flight Deck: main has the code you wait for, and it did not come into your branch: another agent has a.swift and b.swift open, and main changed them. Main comes in when that agent is done.")
+        // A lock of the agent's own is not "another agent".
+        XCTAssertEqual(LandingText.mainDidNotCome(.heldByYou(["a.swift"])),
+                       "Flight Deck: main has the code you wait for, and it did not come into your branch: you still hold the lock on a.swift, and main changed it. Main comes in when you no longer hold it.")
         XCTAssertEqual(LandingText.mainDidNotCome(.conflicts(["a.swift"])),
                        "Flight Deck: main has the code you wait for, and it did not come into your branch: main and your branch changed a.swift in different ways. The landing of your branch settles that, so go on with what you can do without it.")
     }

@@ -314,6 +314,26 @@ final class LandingHalfTests: XCTestCase {
         XCTAssertEqual(r.alerts.count, alerts + 1, "the person is told once")
     }
 
+    /// The swarm was stopped while git wrote: `follow` halted the run quietly, so no run is left to tell the person
+    /// that main's files are not as main has them. That is told once, by itself.
+    func testAHalfwayLandingThatNoRunCarriesAnyMoreIsToldOnce() async throws {
+        let (b, merge) = try await waiting()
+        r.lane.service.stop(swarm: try r.lane.swarm(b).id)
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertEqual(try r.stage(b), "halted", "quietly")
+        try r.write("the branch's", to: "a.txt")
+        try remove("b.txt")
+        try note(["a.txt", "b.txt", "b1.swift", "slow.txt"], merge, b)
+        let alerts = r.alerts.count
+        r.relaunch()
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertEqual(r.alerts.count, alerts + 1, "the person is told once: \(r.alerts.suffix(2))")
+        let told = try XCTUnwrap(r.alerts.last)
+        XCTAssertEqual(told.title, "A landing stopped")
+        XCTAssertTrue(told.body.hasPrefix("History: Landing stopped: git stopped halfway"), told.body)
+        XCTAssertTrue(told.body.contains("a.txt"), told.body)
+    }
+
     /// A git that died before it wrote a file leaves the lock and nothing else.
     func testALockAloneIsNamed() async throws {
         let (b, merge) = try await waiting()

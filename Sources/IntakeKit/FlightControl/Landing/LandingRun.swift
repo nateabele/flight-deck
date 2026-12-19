@@ -189,6 +189,11 @@ public struct LandingRun: Codable, Equatable, Sendable, Identifiable {
     /// be hours away. What the lane commits meanwhile belongs to a later landing: this one goes on
     /// from its `source`, not from the branch.
     public var holdsClaims: Bool { stage != .fixing && stage != .landed && !needsYou }
+
+    /// Whether the lane's tip is taken for this landing, so that nothing may change the lane's code. Not while it
+    /// drains: the tip is taken once the lane is quiet, and an agent that stopped for code that main has can only
+    /// become quiet when main comes in.
+    public var holdsLaneTip: Bool { holdsClaims && stage != .draining }
 }
 
 /// The saved runs of a project. Decoding skips a run it cannot read, and counts it: one bad run

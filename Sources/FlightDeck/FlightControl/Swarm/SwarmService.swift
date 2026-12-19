@@ -138,6 +138,9 @@ final class SwarmService: ObservableObject {
     var code: [String: LaneCode.Reading] = [:]
     /// Lanes that finished and are still to be removed.
     var retiring: Set<UUID> = []
+    /// Stopped agent → what br last said its task depends on, kept while its report is the same
+    /// (`SwarmService.dependencies(ofStopped:task:project:)`).
+    var dependencyReads: [UUID: DependencyRead] = [:]
 
     let store: SwarmStore
     let backend: SwarmBackend

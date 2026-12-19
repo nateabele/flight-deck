@@ -100,7 +100,9 @@ final class FakeSwarmBackend: SwarmBackend {
     /// Task → what it depends on; `dependencyFails` answers nil.
     var dependsOn: [String: [String]] = [:]
     var dependencyFails = false
-    func dependencies(of id: String, project: URL) async -> [String]? { dependencyFails ? nil : dependsOn[id] ?? [] }
+    /// How often br was asked.
+    private(set) var dependencyAsks = 0
+    func dependencies(of id: String, project: URL) async -> [String]? { dependencyAsks += 1; return dependencyFails ? nil : dependsOn[id] ?? [] }
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
         await during?("claim \(id)")
         claims.append(ClaimCall(task: id, actor: actor)); log.add("claim \(id) \(actor)")

@@ -145,6 +145,8 @@ final class SwarmController {
     var inFlightTasks: Set<String> { Set(launches.keys) }
     /// No agent is on a task and none is being started.
     var isQuiet: Bool { record.activeCount == 0 && launches.isEmpty && pendingSpawnCount == 0 }
+    /// An agent is being started: not every agent that is left is one that stopped.
+    var isStarting: Bool { !launches.isEmpty || pendingSpawnCount != 0 }
     /// Whether it may start work: a held swarm goes on with what it has, and takes nothing new.
     var mayClaim: Bool { record.state == .running && record.hold == nil }
     /// Tasks whose claim failed, or may have landed: br has not said yet.

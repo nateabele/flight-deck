@@ -7,6 +7,9 @@ public struct LandingWait: Codable, Equatable, Sendable {
         case agents([String])
         /// Tabs of the branch at work with no task. Nothing ends that but the tab.
         case tabs([String])
+        /// Every agent that is left has stopped to wait, and none can go on. One sentence for each, worded for a
+        /// person (`LandingText.stoppedAgent`).
+        case stopped([String])
         /// The landing that has the turn, by its title.
         case turn(String)
         /// The folder for merges and tests is being made.
@@ -39,17 +42,18 @@ public struct LandingWait: Codable, Equatable, Sendable {
     public static let long: TimeInterval = 30 * 60
 
     /// Whether the person should hear of it after `long`. Not for an agent with a task, whose lease has its
-    /// own alarm, nor for another landing. The Integrator's tab rings earlier, and also when nothing waits.
+    /// own alarm (it exempts a stopped agent, so `.stopped` rings), nor for another landing. The Integrator's tab
+    /// rings earlier, and also when nothing waits.
     public var hasAlarm: Bool {
         switch what {
         case .agents, .turn, .files, .integrator: false
-        case .tabs, .folder, .lastRun, .stack, .retrying: true
+        case .tabs, .stopped, .folder, .lastRun, .stack, .retrying: true
         }
     }
     /// Whether `other` is the same wait: who is waited for may change.
     public func isSame(as other: What) -> Bool {
         switch (what, other) {
-        case (.agents, .agents), (.tabs, .tabs), (.turn, .turn), (.folder, .folder), (.lastRun, .lastRun), (.integrator, .integrator), (.stack, .stack), (.files, .files): true
+        case (.agents, .agents), (.tabs, .tabs), (.stopped, .stopped), (.turn, .turn), (.folder, .folder), (.lastRun, .lastRun), (.integrator, .integrator), (.stack, .stack), (.files, .files): true
         case (.retrying(let a), .retrying(let b)): a == b
         default: false
         }
@@ -74,6 +78,7 @@ public enum LandingText {
         if run.stage == .waitingForMain, let reason = run.reason { return "Landing waits for you: " + reason }
         switch waiting {
         case .agents(let agents)?, .tabs(let agents)?: return "\(head) · waiting for \(list(agents)) to finish"
+        case .stopped(let parts)?: return "\(head) · " + stoppedSaid(parts)
         case .turn(let title)?: return "\(head) · after \(title)"
         case .folder?: return "\(head) · preparing a folder for its tests"
         case .lastRun?: return "\(head) · an earlier test run is ending"
@@ -99,6 +104,28 @@ public enum LandingText {
         case .landed: return run.wave.map { "Wave \($0) is on main" } ?? "On main"
         case .halted: return head   // above
         }
+    }
+
+    /// One agent of a standstill, and what it waits for (task titles): "CopperDuck waits for “Add the page”".
+    /// `note`: whose tasks they are, or where they stand, when that is not obvious.
+    public static func stoppedAgent(_ agent: String, waitsFor titles: [String], note: String? = nil) -> String {
+        guard !titles.isEmpty else { return "\(LockText.shownName(agent)) has stopped and waits for an answer" }
+        let tasks = titles.map { "“\(one($0, 60))”" }
+        let list = tasks.count < 2 ? tasks.joined() : tasks.dropLast().joined(separator: ", ") + " and " + tasks[tasks.count - 1]
+        return "\(LockText.shownName(agent)) waits for \(list)" + (note.map { ", " + one($0, 80) } ?? "")
+    }
+
+    /// The log line of a landing that stepped back for agents that wait for each other.
+    public static func tookBack(_ run: LandingRun, _ parts: [String]) -> String {
+        name(run) + " was taken back so that its branch can claim again: " + parts.joined(separator: "; ")
+    }
+
+    /// What the card of a branch with finished work and no landing says when its agents wait for each other.
+    public static func standstill(_ parts: [String]) -> String { "Landing · " + stoppedSaid(parts) }
+
+    private static func stoppedSaid(_ parts: [String]) -> String {
+        let more = parts.count > 3 ? ["and \(parts.count - 3) more"] : []
+        return "every agent left has stopped, and none can go on: " + (Array(parts.prefix(3)) + more).joined(separator: "; ")
     }
 
     /// "Landing wave 2".
@@ -339,6 +366,8 @@ public enum LandingText {
         case held([String])
         /// Main's changes and the branch's meet in these files.
         case conflicts([String])
+        /// The agent that waits holds a lock on files that main changed itself.
+        case heldByYou([String])
     }
 
     /// Typed at the stopped agent, once for each cause.
@@ -350,6 +379,8 @@ public enum LandingText {
                 + "Commit them as soon as they are whole (git commit -m '…' -- <your files>), and main comes in at the next quiet moment."
         case .held(let files):
             return start + "another agent has \(names(files)) open, and main changed \(files.count == 1 ? "it" : "them"). Main comes in when that agent is done."
+        case .heldByYou(let files):
+            return start + "you still hold the lock on \(names(files)), and main changed \(files.count == 1 ? "it" : "them"). Main comes in when you no longer hold \(files.count == 1 ? "it" : "them")."
         case .conflicts(let files):
             return start + "main and your branch changed \(names(files)) in different ways. The landing of your branch settles that, so go on with what you can do without it."
         }
