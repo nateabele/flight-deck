@@ -85,6 +85,8 @@ extension SwarmController {
 
     /// An agent of this swarm closed `task`. Returns before git has answered, as Observe's updates wait for it.
     func noteClose(_ task: String) async {
+        // Before too: nothing is claimed while this is recorded. And after, for a look that began meanwhile.
+        if record.laneRef != nil { looksFirst = true }
         await deps.closed(task, record)
         if record.laneRef != nil { looksFirst = true }
     }

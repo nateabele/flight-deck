@@ -21,8 +21,7 @@ final class TaskPromptTests: XCTestCase {
 
             Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
             When the acceptance criteria hold and your work is committed, run `br close fd-3x9`.
-            If you are blocked, say so in one line that starts with BLOCKED:, then stop.
-            """ + "\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules)
+            """ + "\n" + TaskPrompt.waitRules + "\nIf only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules)
     }
 
     func testPromptDescribesNeedForm() throws {
@@ -46,6 +45,16 @@ final class TaskPromptTests: XCTestCase {
         XCTAssertNotNil(need?.probe)
     }
 
+    func testAnAgentIsToldToSettleAWaitWithTheOtherAgent() throws {
+        let rules = TaskPrompt.waitRules
+        XCTAssertFalse(rules.contains("\n"), "one paragraph")
+        for part in ["no person is needed", "`br show <task id>`", "flightdeck peer ask", "flightdeck peer send", "WAITING: <full task id>:"] {
+            XCTAssertTrue(rules.contains(part), part)
+        }
+        XCTAssertTrue(TaskPrompt.text(for: TaskDetail(id: "a", title: "T", description: String(repeating: "word ", count: 4_000), acceptance: "",
+                                                      status: "open", assignee: nil)).contains(rules), "never cut")
+    }
+
     func testThePromptDoesNotNameAgentMail() {
         for body in ["", String(repeating: "word ", count: 4_000)] {
             let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: body, acceptance: body,
@@ -67,12 +76,51 @@ final class TaskPromptTests: XCTestCase {
             let text = TaskPrompt.text(for: task, lane: lane, stack: "dev-db")
             XCTAssertTrue(text.contains("\n" + branchRule + "\n"), text)
             XCTAssertTrue(text.contains("\n" + stackRule + "\n"), text)
+            XCTAssertTrue(text.contains(TaskPrompt.waitRules), "an agent in a lane stops for other work as any other does, and it is never cut")
             XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
             XCTAssertNil(PromptText.rejection(for: text))
             let main = TaskPrompt.text(for: task)
             XCTAssertFalse(main.contains("branch fc/"), "an agent in the main checkout has no branch of its own")
             XCTAssertFalse(main.contains("stack"), main)
         }
+    }
+
+    private static let everywhere = TaskPrompt.waitRules
+        + "\nIf only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules
+
+    private static let locked = """
+        Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
+        When the acceptance criteria hold and your work is committed, run `br close fd-1`.
+        """ + "\n" + everywhere
+
+    /// Each says what is true where the agent works. In a normal project and in a lane not one byte changes
+    /// because the agents of some projects have worktrees.
+    func testEachKindOfProjectGetsWhatIsTrueThere() {
+        let task = TaskDetail(id: "fd-1", title: "T", description: "", acceptance: "", status: "open", assignee: nil)
+        let lane = LaneRef(branch: "fc/a-1", worktree: "/w/app.fc/a-1", index: 1)
+        XCTAssertEqual(TaskPrompt.text(for: task), "Your task is fd-1: T.\n\n" + Self.locked)
+        let inLane = "Your task is fd-1: T.\n\nYou are working on the branch fc/a-1 in /w/app.fc/a-1. Commit there; never switch branches, "
+            + "and never edit files in another checkout of this project.\n\n" + Self.locked
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: lane), inLane)
+        let spaced = LaneRef(branch: "fc/a-1", worktree: "/w/my app.fc/a-1", index: 1)
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: spaced), inLane.replacingOccurrences(of: "/w/app.fc/a-1", with: "\"/w/my app.fc/a-1\""))
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: lane, ownWorktrees: true), inLane, "a lane's files are locked, and it lands by itself")
+        XCTAssertEqual(TaskPrompt.text(for: task, ownWorktrees: true), """
+            Your task is fd-1: T.
+
+            Flight Deck's file locks cover the main checkout only: there, a file is locked when you first edit it and freed when you commit it, and a refused edit says who is in that file and what to do. For work in a worktree of your own, and for how to merge it, follow this project's own instructions. Commit small and often, and name your files: git commit -m "…" -- <files>.
+            When the acceptance criteria hold and your work is committed, and merged if those instructions ask for that, run `br close fd-1`.
+            """ + "\n" + Self.everywhere)
+    }
+
+    func testThePromptBesideOwnWorktreesKeepsItsRulesInTheBudget() {
+        let long = String(repeating: "word ", count: 4_000)
+        let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: long, acceptance: long, status: "open", assignee: nil),
+                                   stack: "web", ownWorktrees: true)
+        XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
+        XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.contains("follow this project's own instructions"), "never cut")
+        XCTAssertTrue(text.hasSuffix(TaskPrompt.needRules))
     }
 
     func testAWorktreePathWithAControlCharacterPassesThePromptsGate() {
@@ -128,6 +176,6 @@ final class TaskPromptTests: XCTestCase {
         XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
         XCTAssertNil(PromptText.rejection(for: text))
         XCTAssertTrue(text.contains("run `br show fd-1` for the rest"))
-        XCTAssertTrue(text.hasSuffix("If you are blocked, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules))
+        XCTAssertTrue(text.hasSuffix("If only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules))
     }
 }

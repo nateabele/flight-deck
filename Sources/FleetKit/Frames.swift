@@ -190,6 +190,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// redundant command costs an early return and no event.
     case setProjectCollapsed(id: UUID, isCollapsed: Bool)
 
+    /// Act on bookmark `id`. Only for a Mac whose snapshot carries `bookmarks`: an older one
+    /// drops the socket on an op it does not know. A no-op on a bookmark that has gone, answered
+    /// `ack`, because the list the client already has says so.
+    case bookmark(id: UUID, action: BookmarkAction)
+
     /// Open a new session in project `id`, with that project's defaults.
     ///
     /// No agent, account or working directory on the wire. Everything a new tab needs is
@@ -499,6 +504,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case voice
         case intake, cap, poolCaps, swarm
         case enabled, stop
+        case bookmarkAction
     }
 
     /// Every `op` this type's frames carry, for `flightdeck raw --help`.
@@ -512,6 +518,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case closeSession = "session.close"
         case reopenClosed = "session.reopen"
         case setProjectCollapsed = "project.collapse"
+        case bookmark = "bookmark"
         case newSession = "session.new"
         case renameSession = "session.rename"
         case viewing = "session.viewing"
@@ -579,6 +586,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.renameSession, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(title, forKey: .title)
+        case .bookmark(let id, let action):
+            try c.encode(Op.bookmark, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(action, forKey: .bookmarkAction)
         case .setProjectCollapsed(let id, let isCollapsed):
             try c.encode(Op.setProjectCollapsed, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -842,6 +853,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 // over-long title must decode cleanly and be refused by the store.
                 title: try c.decode(String.self, forKey: .title)
             )
+        case .bookmark:
+            self = .bookmark(id: try c.decode(UUID.self, forKey: .id),
+                             action: try c.decode(BookmarkAction.self, forKey: .bookmarkAction))
         case .setProjectCollapsed:
             self = .setProjectCollapsed(
                 id: try c.decode(UUID.self, forKey: .id),
@@ -1385,12 +1399,29 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.landing`. Unsequenced, like `lock`, and sent only to the local
     /// caller that asked.
     case landing(cid: Int, WireLandingReply)
+    /// The reply to `FleetRequest.bugReportOpen` and `.bugReportStatus`. Unsequenced, like `lock`,
+    /// and sent only to the local caller that asked.
+    case bugReport(cid: Int, WireBugReport)
+    /// The reply to `FleetRequest.bookmarkAdd`. Unsequenced: the list itself changes by
+    /// `bookmarks.changed`. Sent only to the local caller that asked.
+    case bookmarked(cid: Int, WireBookmarked)
     /// The reply to `FleetRequest.slashCommands`: the commands tab's agent takes, for the
     /// phone composer's completion list. Unsequenced, like `page`.
     case slashCommands(cid: Int, [WireSlashCommand])
     /// The reply to `FleetRequest.imageUpload`: the absolute path on the Mac the image was
     /// written to. Unsequenced, like `page`: a file on disk is not fleet state.
     case imageSaved(cid: Int, path: String)
+    /// The reply to a waiting `FleetRequest.guideConfirmBrief`: the person confirmed the brief, or
+    /// chose to keep editing. Unsequenced, like `page`, and sent only to the local CLI that asked.
+    case briefConfirmed(cid: Int, confirmed: Bool)
+    /// A waiting `guideConfirmBrief` was taken and the person is being asked; `briefConfirmed` follows
+    /// on its `cid`. `tellsTab`: the Mac knows which tab asked, and gives it the answer if the caller
+    /// stops waiting.
+    case briefWaiting(cid: Int, tellsTab: Bool)
+    /// The reply to `FleetRequest.tower`: the line to speak, what was done and what waits for a
+    /// yes. Unsequenced, like `page`, and sent only to the connection that asked: the tower's
+    /// conversation is the asker's, not fleet state.
+    case towerReply(cid: Int, TowerReply)
 
     enum CodingKeys: String, CodingKey {
         case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
@@ -1398,7 +1429,8 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, tasks, moved, worktree, swarmOptions, archived, commands
-        case path, swarmWhy, lock, landing
+        case path, swarmWhy, lock, landing, report, confirmed, tellsTab, bookmarked
+        case tower
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1415,8 +1447,12 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case swarmWhy
         case lock
         case landing
+        case bugReport
+        case bookmarked
         case slashCommands
         case imageSaved
+        case briefConfirmed, briefWaiting
+        case towerReply
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1614,14 +1650,34 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.landing, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(reply, forKey: .landing)
+        case .bugReport(let cid, let report):
+            try c.encode(Tag.bugReport, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(report, forKey: .report)
+        case .bookmarked(let cid, let reply):
+            try c.encode(Tag.bookmarked, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(reply, forKey: .bookmarked)
         case .slashCommands(let cid, let commands):
             try c.encode(Tag.slashCommands, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(commands, forKey: .commands)
+        case .towerReply(let cid, let reply):
+            try c.encode(Tag.towerReply, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(reply, forKey: .tower)
         case .imageSaved(let cid, let path):
             try c.encode(Tag.imageSaved, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(path, forKey: .path)
+        case .briefConfirmed(let cid, let confirmed):
+            try c.encode(Tag.briefConfirmed, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(confirmed, forKey: .confirmed)
+        case .briefWaiting(let cid, let tellsTab):
+            try c.encode(Tag.briefWaiting, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(tellsTab, forKey: .tellsTab)
         case .accountChoices(let cid, let choices):
             try c.encode(Tag.accountChoices, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1801,12 +1857,27 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .landing:
                 self = .landing(cid: try c.decode(Int.self, forKey: .cid),
                                 try c.decode(WireLandingReply.self, forKey: .landing))
+            case .bugReport:
+                self = .bugReport(cid: try c.decode(Int.self, forKey: .cid),
+                                  try c.decode(WireBugReport.self, forKey: .report))
+            case .bookmarked:
+                self = .bookmarked(cid: try c.decode(Int.self, forKey: .cid),
+                                   try c.decode(WireBookmarked.self, forKey: .bookmarked))
             case .slashCommands:
                 self = .slashCommands(cid: try c.decode(Int.self, forKey: .cid),
                                       try c.decode([WireSlashCommand].self, forKey: .commands))
+            case .towerReply:
+                self = .towerReply(cid: try c.decode(Int.self, forKey: .cid),
+                                   try c.decode(TowerReply.self, forKey: .tower))
             case .imageSaved:
                 self = .imageSaved(cid: try c.decode(Int.self, forKey: .cid),
                                    path: try c.decode(String.self, forKey: .path))
+            case .briefConfirmed:
+                self = .briefConfirmed(cid: try c.decode(Int.self, forKey: .cid),
+                                       confirmed: try c.decode(Bool.self, forKey: .confirmed))
+            case .briefWaiting:
+                self = .briefWaiting(cid: try c.decode(Int.self, forKey: .cid),
+                                     tellsTab: try c.decode(Bool.self, forKey: .tellsTab))
             case .accountChoices:
                 self = .accountChoices(cid: try c.decode(Int.self, forKey: .cid),
                                        try c.decode(WireAccountChoices.self, forKey: .choices))
@@ -1843,7 +1914,8 @@ public extension ServerFrame {
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
-             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .landing(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _):
+             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .landing(let cid, _), .bugReport(let cid, _), .bookmarked(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
+             .briefConfirmed(let cid, _), .briefWaiting(let cid, _), .towerReply(let cid, _):
             return cid
         }
     }

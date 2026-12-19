@@ -90,6 +90,14 @@ final class HandoffDriverTests: XCTestCase {
         XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("flightdeck lock add stack:web") == true)
     }
 
+    func testTheNewAgentIsToldWhereTheOldOnesWorktreeIs() async {
+        host.activities[oldID] = .idle
+        host.worktrees = ["/w/app/.worktrees/fd-1"]
+        await driver().evaluate([agent])
+        XCTAssertEqual(spawner.calls.first?.firstPrompt, HandoffPrompt.render(request, ownWorktrees: ["/w/app/.worktrees/fd-1"]))
+        XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("/w/app/.worktrees/fd-1") == true)
+    }
+
     /// Spec §5 order, as ONE sequence: nothing touches the old agent before the new one exists.
     func testTheSuccessfulHandoffRunsInExactlySpecOrder() async {
         host.activities[oldID] = .idle

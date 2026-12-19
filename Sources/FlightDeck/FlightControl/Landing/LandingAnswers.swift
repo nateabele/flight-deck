@@ -121,7 +121,12 @@ extension ProjectLandings {
     /// Why no agent will ever take these fixes, or nil. An intake that is archived or in the Trash gets no agents
     /// for a task that is opened now, and the landing would wait for ever.
     private func nobodyFixes(_ tasks: [String], _ run: LandingRun) -> String? {
-        switch inputs.reach(run.intake) {
+        // Archiving changes nothing for a swarm that runs: it goes on with the tasks that it had, and takes one of
+        // them again when it is open.
+        let live = swarms?.liveRecords(forProject: project) ?? []
+        let tasks = tasks.filter { task in !live.contains { ($0.filter.intakeTasks ?? []).contains(task) || $0.agents.contains { $0.task == task } } }
+        guard !tasks.isEmpty else { return nil }
+        return switch inputs.reach(run.intake) {
         case .planned: nil
         case .archived: LandingText.archived(run.title, tasks)
         case .trashed: LandingText.inTrash(run.title, tasks)
@@ -160,7 +165,9 @@ extension ProjectLandings {
         guard service.isOn(project), let swarms else { return LandingText.off }
         ownersNow = nil
         defer { kick() }
-        if let why = partlyText { return LandingText.stands(stopped: why) + "." }
+        // No full stop: its end can be a command.
+        if let why = halfwayText { return LandingText.stands(stopped: why) }
+        if book.moving != nil { return LandingText.gitStillWrites.prefix(1).uppercased() + LandingText.gitStillWrites.dropFirst() + "." }
         if let run = run(for: record) {
             switch run.stage {
             case .fixing: apply(.retry(open: run.fixes), to: run.id)
@@ -188,16 +195,12 @@ extension ProjectLandings {
         guard let now = swarms.record(id: record.id), run(for: now) == nil else { return nil }
         switch standing {
         case nil: return LandingText.unread
-        case .landed?:
-            // The person's word that nothing is missing, where a closing commit is on no branch (`look`).
-            if let intake = now.intake, let open = unlanded(intake), !open.isEmpty {
-                book.landed[intake.uuidString, default: []].formUnion(open.keys)
-                commit()
-            }
+        case .landed(let main)?:
+            await accept(now, in: [main])
             return LandingText.allOnMain
         case .gone?: return LandingText.gone(now.laneRef?.branch ?? "") + "."
         case .noMain(let why)?: return LandingText.plain(why) + "."
-        case .ahead?: break
+        case .ahead(let tip, let main)?: await accept(now, in: [tip, main])
         }
         var live = now
         if now.state == .stopped {
@@ -206,6 +209,15 @@ extension ProjectLandings {
         }
         _ = begin(live, Set((live.intake.flatMap(unlanded) ?? [:]).keys), after: nil)
         return nil
+    }
+
+    /// The card says that the work of some closed tasks is not there, and the person says that nothing is missing.
+    private func accept(_ record: SwarmRecord, in tips: [String]) async {
+        guard let intake = record.intake, let found = await look(for: unlanded(intake) ?? [:], of: intake, in: tips) else { return }
+        let tasks = found.missing + found.unread
+        guard !tasks.isEmpty else { return }
+        book.accepted[intake.uuidString, default: []].formUnion(tasks)
+        commit()
     }
 
     /// Those of its intake that are still open. With them, starting the swarm again would do more than land.
@@ -291,6 +303,20 @@ extension ProjectLandings {
     /// The one way for any text into a task, which the project may publish: no place of this Mac, and no secret
     /// that a test printed. Secrets first as well: one with a "/" in it would otherwise lose only a part.
     private func forTask(_ text: String, places: [String]) -> String {
-        SecretRedaction.redact(LandingText.withoutPlaces(SecretRedaction.redact(text), places: places + places.compactMap(CheckoutPath.real)))
+        let places = places + places.compactMap(CheckoutPath.real)
+        func clean(_ text: String) -> String { SecretRedaction.redact(LandingText.withoutPlaces(SecretRedaction.redact(text), places: places)) }
+        // A color's code ends in a letter, which would stand right before a token or a path and hide its start. With
+        // a mark in its place first, and then without, since a code can also stand inside one.
+        let mark = "\u{E000}", short = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(Self.short).joined(separator: "\n")
+        return clean(clean(LandingText.withoutCodes(short, mark: mark)).replacingOccurrences(of: mark, with: ""))
+    }
+    /// Characters of a line that are read for a task, which shows far fewer. One line can be a megabyte.
+    private static let longestLine = 4_000
+
+    /// Cut between two words: half a token would look like none.
+    private static func short(_ line: Substring) -> String {
+        guard line.utf8.count > longestLine else { return String(line) }
+        let start = line.prefix(longestLine)
+        return (start.lastIndex(where: \.isWhitespace).map { String(start[..<$0]) } ?? "") + "…"
     }
 }

@@ -63,8 +63,9 @@ public enum LandingText {
 
     /// What every screen shows.
     /// `left`: files of the branch's folder that nobody committed, which stay there.
-    public static func line(_ run: LandingRun, waiting: LandingWait.What? = nil, left: [String] = []) -> String {
-        stands(run, waiting) + (left.isEmpty ? "" : ". Not in this landing: \(names(left)), uncommitted on the branch")
+    /// `again`: why the tests run once more.
+    public static func line(_ run: LandingRun, waiting: LandingWait.What? = nil, left: [String] = [], again: Disturbed? = nil) -> String {
+        stands(run, waiting) + (again.map { ". " + $0.again } ?? "") + (left.isEmpty ? "" : ". Not in this landing: \(names(left)), uncommitted on the branch")
     }
 
     private static func stands(_ run: LandingRun, _ waiting: LandingWait.What?) -> String {
@@ -130,11 +131,17 @@ public enum LandingText {
         return one(withoutPaths(text), 300)
     }
 
+    /// Without what a terminal reads as color, title or movement, each replaced by `mark`.
+    public static func withoutCodes(_ text: String, mark: String = "") -> String {
+        text.replacingOccurrences(of: "\u{1B}(?:\\[[0-?]*[ -/]*[@-~]|\\][^\u{07}\u{1B}\n]*(?:\u{07}|\u{1B}\\\\)?|[ -/]*[0-~])?|\u{9B}[0-?]*[ -/]*[@-~]|[\u{00}-\u{08}\u{0B}\u{0C}\u{0E}-\u{1A}\u{1C}-\u{1F}\u{7F}]",
+                                  with: mark, options: .regularExpression)
+    }
+
     /// Every absolute path by its last part alone. Not a web address, nor a path inside the project. A path can
     /// follow a colon, a "=" or a compiler's flag.
     static func withoutPaths(_ text: String) -> String {
         text.replacingOccurrences(of: "file://(?=/)", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "(?:(?<![\\p{L}\\p{N}_.~/-])|(?<=(?:^|\\s)-[A-Za-z]))/(?!/)(?:[^\\s/'\"`<>():,;]+/)+([^\\s/'\"`<>():,;]*)", with: "$1",
+            .replacingOccurrences(of: "(?:(?<![\\p{L}\\p{N}_.~/-])|(?<=(?:^|\\s)-(?:isystem|iquote|idirafter|[A-Za-z])))/(?!/)(?:[^\\s/'\"`<>():,;]+/)+([^\\s/'\"`<>():,;]*)", with: "$1",
                                   options: .regularExpression)
     }
 
@@ -149,22 +156,72 @@ public enum LandingText {
     public static let cutOff = "the tests were cut off twice"
     public static let timedOut = "the tests took longer than 3 hours"
     /// `why` is the runner's own: the login shell ended first, or the folder could not be opened.
+    /// The folder of a test run was removed while the tests ran, so git cannot say what they ran on.
+    public static let folderGone = "the landing folder was removed while the tests ran, so they say nothing about this branch. Retry makes it again"
     public static func nothingRan(_ why: String) -> String { "the tests did not run" + (why.isEmpty ? "" : ": " + plain(why)) }
-    /// Twice in a row. `files` is empty when only another commit was made there.
-    public static func changedUnderTest(_ files: [String]) -> String {
-        files.isEmpty ? "something was committed in the landing folder while the tests ran, twice, so they say nothing about this branch"
-            : "\(names(files)) changed in the landing folder while the tests ran, twice, so they say nothing about this branch. The tests must leave the project's own files as they are"
-    }
-    /// What git left in main's checkout is nobody's work: it is on the branch. So nobody is told to commit it,
-    /// which would put untested code on main. `edited`: those that somebody changed since, whose work that is.
-    public static func partly(_ files: [String], edited: [String] = [], branch: String) -> String {
-        if !edited.isEmpty {
-            return "git stopped halfway, and left files of the branch in the main checkout. Nothing lands until they are gone. \(names(edited)) \(edited.count == 1 ? "was" : "were") changed there since, so keep that work first"
+    /// Why a test run says nothing about the merge. `files`: what is not as it was when the run began.
+    public enum Disturbed: Codable, Equatable, Sendable {
+        case tab(String, files: [String]), appWasClosed(files: [String]), otherCommit
+
+        /// While the tests run again.
+        public var again: String {
+            switch self {
+            case .tab(let tab, _): "The tests run again: \(LockText.shownName(tab)) was at work in the landing folder meanwhile"
+            case .appWasClosed(let files): "The tests run again: Flight Deck was closed for a part of them, and " + (files.isEmpty ? "another commit was checked out there" : "\(names(files)) changed")
+            case .otherCommit: "The tests run again: another commit was checked out in the landing folder meanwhile"
+            }
         }
-        return files.count == 1
-            ? "git stopped halfway, and left a copy of the branch's \(names(files)) in the main checkout. Nothing lands until it is gone: move it to the Trash, or put it back as it is on main. The work is safe on \(LockText.shown(branch))"
-            : "git stopped halfway, and left copies of the branch's \(names(files)) in the main checkout. Nothing lands until they are gone: move them to the Trash, or put them back as they are on main. The work is safe on \(LockText.shown(branch))"
+        /// After the second time.
+        public var twice: String {
+            switch self {
+            case .tab(let tab, let files):
+                "\(LockText.shownName(tab)) was at work in the landing folder during both runs of the tests, and "
+                    + (files.isEmpty ? "another commit was checked out there" : "\(names(files)) changed there") + ". Nobody knows what they ran on"
+            case .appWasClosed, .otherCommit: "another commit was checked out in the landing folder during both runs of the tests, so they say nothing about this branch"
+            }
+        }
     }
+    /// How many files of each kind are named. The next look names the others.
+    private static let mostNamed = 10
+
+    /// What is not in main's checkout as main has it, after git or the app stopped in the middle of an update:
+    /// for each kind of file what to do, and the command last, so that it can be copied. Nobody is told to commit
+    /// any: that would put untested code on main. Not cut to one line's length, or a command would be wrong.
+    public static func halfway(_ left: LandingLeft, branch: String) -> String {
+        func some(_ files: [String]) -> (names: String, more: String) {
+            let shown = files.prefix(mostNamed).map(LockText.shown), more = files.count - shown.count
+            let names = shown.count < 2 ? shown.joined() : shown.dropLast().joined(separator: ", ") + " and " + shown[shown.count - 1]
+            return (names, more == 0 ? "" : ", then \(more) more")
+        }
+        var parts = ["git stopped halfway in the main checkout, and nothing lands until these files are there as main has them"]
+        // Before the command, which fails while it is there.
+        if let lock = left.lock {
+            let name = lock.hasSuffix("/.git/index.lock") ? ".git/index.lock" : LockText.shown((lock as NSString).lastPathComponent)
+            parts.append("git left \(name) behind, and no git command works in the main checkout until it is removed. Flight Deck does not remove it: when no git runs there, remove it yourself")
+        }
+        if !left.copies.isEmpty {
+            let (names, more) = some(left.copies)
+            parts.append("Move \(left.copies.count == 1 ? "this one" : "these") to the Trash, \(left.copies.count == 1 ? "a copy" : "copies") of what is on \(LockText.shown(branch)): \(names)\(more)")
+        }
+        if !left.staged.isEmpty {
+            let files = left.staged.prefix(mostNamed), more = left.staged.count - files.count
+            parts.append("Take \(left.staged.count == 1 ? "this one" : "these") out of the index, where git put \(left.staged.count == 1 ? "it" : "them")\(more == 0 ? "" : ", then \(more) more"): git restore --staged -- "
+                + files.map(LockText.argument).joined(separator: " "))
+        }
+        if !left.edited.isEmpty {
+            let (names, more) = some(left.edited)
+            parts.append("Look at \(names)\(more) first: \(left.edited.count == 1 ? "it is" : "they are") neither main's nor the branch's, so \(left.edited.count == 1 ? "it" : "they") can hold somebody's work")
+        }
+        if !left.mains.isEmpty {
+            let files = left.mains.prefix(mostNamed), more = left.mains.count - files.count
+            parts.append("Put \(left.mains.count == 1 ? "this one" : "these") back as main has \(left.mains.count == 1 ? "it" : "them")\(more == 0 ? "" : ", then \(more) more"): git restore --source=HEAD --staged --worktree -- "
+                + files.map(LockText.argument).joined(separator: " "))
+        }
+        return parts.joined(separator: ". ")
+    }
+    /// After an app swap, the git of the app before may still be at it.
+    public static let gitStillWrites = "git still writes the files of a landing in the main checkout"
+
     public static func archived(_ intake: String, _ tasks: [String]) -> String {
         "\(one(intake, 60)) is archived, so nobody can fix \(list(tasks)). Restore it, then retry"
     }
@@ -199,12 +256,18 @@ public enum LandingText {
     public static func waitsForYou(_ banner: String) -> String { "Landing waits for you: " + plain(banner) }
     public static let waitsForRetry = "Landing waits for you: its agents were stopped. Retry lands what they finished"
     public static let gitIsSilent = "Landing · git does not answer in the main checkout"
+    public static let gitIsSilentThere = "git does not answer in the main checkout"
     public static let tasksUnknown = "Landing · the tasks of this intake cannot be read"
     public static let notBegun = "Landing has not begun yet"
     public static func stands(stopped why: String) -> String { "Landing stopped: " + why }
     public static func gone(_ branch: String) -> String {
         "Landing waits for you: the branch \(LockText.shown(branch)) is gone, so nothing of it lands until it is there again"
     }
+    /// A wave is closed, and the branch has nothing new for it.
+    public static func uncommitted(_ files: [String]) -> String {
+        "Landing has nothing new from this branch, and nobody committed \(names(files)) in its folder"
+    }
+    public static func notKnownYet(_ tasks: [String]) -> String { "Landing · it is not known yet where the work of \(list(tasks)) is" }
     /// Closed tasks whose closing commit is neither on the branch nor on main.
     public static func notThere(_ tasks: [String], branch: String) -> String {
         "Landing waits for you: \(list(tasks)) \(tasks.count == 1 ? "was" : "were") closed with work that is not on \(LockText.shown(branch)). Bring it there, or press Retry if nothing is missing"
@@ -348,5 +411,34 @@ public enum LandingText {
     private static func one(_ text: String, _ most: Int) -> String {
         let line = LockText.shown(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " "))
         return line.count <= most ? line : line.prefix(most - 1) + "…"
+    }
+}
+
+/// The files of an update of main's checkout that are not there as main has them.
+public struct LandingLeft: Codable, Equatable, Sendable {
+    /// Main has no such file, and it is what the branch has.
+    public var copies: [String] = []
+    /// Main has it, and git removed or changed it.
+    public var mains: [String] = []
+    /// Neither main's nor the branch's.
+    public var edited: [String] = []
+    /// New files that git put in the index. A commit would take them, whatever is on disk.
+    public var staged: [String] = []
+    /// The file `index.lock` that a dead git left behind, while no git works there. Never removed by Flight Deck.
+    public var lock: String?
+    public init(copies: [String] = [], mains: [String] = [], edited: [String] = [], staged: [String] = [], lock: String? = nil) {
+        self.copies = copies; self.mains = mains; self.edited = edited; self.staged = staged; self.lock = lock
+    }
+    public var isEmpty: Bool { copies.isEmpty && mains.isEmpty && edited.isEmpty && staged.isEmpty }
+    /// Every file named, once.
+    public var files: [String] { Array(Set(copies + mains + edited + staged)).sorted() }
+
+    private enum CodingKeys: String, CodingKey { case copies, mains, edited, staged, lock }
+    // A list saved by a build from before `staged` has none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(copies: try c.decodeIfPresent([String].self, forKey: .copies) ?? [], mains: try c.decodeIfPresent([String].self, forKey: .mains) ?? [],
+                  edited: try c.decodeIfPresent([String].self, forKey: .edited) ?? [], staged: try c.decodeIfPresent([String].self, forKey: .staged) ?? [],
+                  lock: try c.decodeIfPresent(String.self, forKey: .lock))
     }
 }

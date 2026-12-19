@@ -33,7 +33,7 @@ impl Daemon {
     /// Run a hook with `input` on stdin and the given env.
     fn hook(&self, verb: &str, input: &str, env: &[(&str, &str)], flags: &[&str]) -> Output {
         let mut c = self.cmd(&[verb]);
-        c.args(flags).env_remove("QARTEZ_GUARD_DISABLE").env_remove("CLAUDE_PROJECT_DIR").envs(env.iter().copied());
+        c.args(flags).env_remove("QARTEZ_GUARD_DISABLE").env_remove("FLIGHTDECK_INDEX_GUARD_DISABLE").env_remove("CLAUDE_PROJECT_DIR").envs(env.iter().copied());
         let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
         child.wait_with_output().unwrap()
@@ -97,12 +97,17 @@ fn an_edit_of_a_load_bearing_file_is_denied_until_impact_acknowledges_it() {
     let why = reason(&denied);
     assert!(why.starts_with("STOP: `src/core.ts` is load-bearing (PageRank "), "{why}");
     assert!(why.contains("blast radius 12 >= 10"), "{why}");
-    assert!(why.contains("Call `qartez_impact` with file_path=\"src/core.ts\" FIRST"), "{why}");
+    // The denial names a command that works with no MCP server, whatever directory it is run in.
+    let abs = core.to_str().unwrap();
+    assert!(why.contains(&format!("Run `flightdeck index impact {abs}` in Bash (same as `fdindex impact {abs}`;")), "{why}");
+    assert!(why.contains(&format!("the index's impact tool with file_path=\"{abs}\", if you have it) FIRST")), "{why}");
+    assert!(why.contains("Opt out: `FLIGHTDECK_INDEX_GUARD_DISABLE=1`.") && !why.to_lowercase().contains("qartez"), "{why}");
     assert!(why.contains("Hot symbols in this file: core (pr="), "{why}");
     assert!(stdout(&denied).ends_with("}}\n"));
 
-    // `impact` writes the old guard's ack in the view's worktree: fnv1a64 name, "<secs>\n<rel>\n".
-    let o = d.run(&r.root, &["impact", "src/core.ts"]);
+    // That command, from a directory outside the project, writes the old guard's ack in the view's worktree: fnv1a64 name, "<secs>\n<rel>\n".
+    let elsewhere = tempfile::tempdir().unwrap();
+    let o = d.run(elsewhere.path(), &["impact", abs]);
     assert!(o.status.success(), "{}", stderr(&o));
     let ack = r.root.join(".qartez/acks").join(format!("{:016x}", flightindex::ack::fnv1a64("src/core.ts")));
     let body = std::fs::read_to_string(&ack).unwrap();
@@ -129,10 +134,11 @@ fn thresholds_unknown_files_disable_and_other_tools() {
     assert!(stdout(&d.hook("guard", &edit, &[], &["--pagerank-min", "0.99", "--blast-min", "12"])).contains("blast radius 12 >= 12"));
     // `--db` is accepted and ignored.
     assert!(!stdout(&d.hook("guard", &edit, &[], &["--db", "/nowhere/index.db"])).is_empty());
-    // Not guarded: a file the index does not know, a new file, QARTEZ_GUARD_DISABLE, other tools.
+    // Not guarded: a file the index does not know, a new file, the opt-out (new name or old), other tools.
     for (tool, file) in [("Edit", "README.md"), ("Write", "src/brand_new.ts")] {
         assert_eq!(stdout(&d.hook("guard", &call(tool, &r.root.join(file), &r.root), &[], &[])), "", "{file}");
     }
+    assert_eq!(stdout(&d.hook("guard", &edit, &[("FLIGHTDECK_INDEX_GUARD_DISABLE", "1")], &[])), "");
     assert_eq!(stdout(&d.hook("guard", &edit, &[("QARTEZ_GUARD_DISABLE", "1")], &[])), "");
     assert_eq!(stdout(&d.hook("guard", &call("Read", &core, &r.root), &[], &[])), "");
     assert_eq!(stdout(&d.hook("guard", "not json", &[], &[])), "");
@@ -150,10 +156,10 @@ fn glob_and_grep_are_routed_to_the_index_in_an_indexed_project_only() {
     let plain_dir = plain.path().canonicalize().unwrap();
     let d = Daemon::new();
     d.start_and_build(&r.root);
-    assert!(reason(&d.hook("guard", &call("Glob", &r.root, &r.root), &[], &[])).contains("Use `qartez_map` for project structure"));
-    assert!(reason(&d.hook("guard", &call("Grep", &r.root, &r.root), &[], &[])).contains("Use `qartez_grep` for symbol search"));
-    assert!(reason(&d.hook("guard", &call("glob", &r.root, &r.root.join("src")), &[], &[])).contains("qartez_map"));
-    assert!(reason(&d.hook("guard", &call("grep_search", &r.root, &r.root), &[], &[])).contains("qartez_map"));
+    assert!(reason(&d.hook("guard", &call("Glob", &r.root, &r.root), &[], &[])).contains("Run `flightdeck index map` in Bash for project structure"));
+    assert!(reason(&d.hook("guard", &call("Grep", &r.root, &r.root), &[], &[])).contains("Run `flightdeck index grep PREFIX` in Bash for symbol search"));
+    assert!(reason(&d.hook("guard", &call("glob", &r.root, &r.root.join("src")), &[], &[])).contains("flightdeck index map"));
+    assert!(reason(&d.hook("guard", &call("grep_search", &r.root, &r.root), &[], &[])).contains("flightdeck index map"));
     // A directory that is no project is nobody's index: nothing is said, and nothing is built.
     let o = d.hook("guard", &call("Glob", &plain_dir, &plain_dir), &[], &[]);
     assert_eq!((stdout(&o), stderr(&o)), (String::new(), String::new()));

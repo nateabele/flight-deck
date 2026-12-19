@@ -65,6 +65,25 @@ final class SQLiteSearchIndexTests: XCTestCase {
         XCTAssertEqual(hits.first?.projectPath, "/w/fd")
     }
 
+    /// Scoped in SQL, before LIMIT: a conversation with many more matches cannot push the
+    /// asked-for conversation's one hit out of the page.
+    func testAConversationScopedSearchIsFilteredBeforeTheLimit() throws {
+        try index.ingest(
+            (0..<30).map { message("rename rename \($0)", conversation: "busy", at: Double($0), offset: $0 * 10) },
+            for: ref(source("busy.jsonl"), projectPath: "/w/fd"), offset: 400)
+        try index.ingest(
+            [message("we spoke about the plan and then decided to rename the old module later on", conversation: "quiet", at: -100, offset: 7)],
+            for: ref(source("quiet.jsonl"), projectPath: "/w/fd"), offset: 50)
+
+        let global = try index.search(#""rename"*"#, projects: ["/w/fd"], limit: 5)
+        XCTAssertFalse(global.contains { $0.conversationID == "quiet" }, "the premise: unscoped, it is crowded out")
+
+        let scoped = try index.search(#""rename"*"#, conversations: ["quiet"], projects: ["/w/fd"], limit: 5)
+        XCTAssertEqual(scoped.map(\.conversationID), ["quiet"])
+        XCTAssertEqual(scoped.first?.offset, 7)
+        XCTAssertEqual(try index.search(#""rename"*"#, conversations: [], projects: ["/w/fd"], limit: 5), [])
+    }
+
     /// A running tab's watcher indexes messages before any pass has named the conversation.
     /// Its hits are named by the first thing the user asked, not by an id prefix.
     func testAnUnnamedConversationIsNamedByItsFirstUserMessage() throws {

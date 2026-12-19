@@ -42,9 +42,9 @@ final class LandingSafetyTests: XCTestCase {
             let view = try XCTUnwrap(try r.view(b), what, line: row)
             XCTAssertTrue(view.needsYou, what, line: row)
             XCTAssertTrue(view.line.contains("git stopped halfway") && view.line.contains("b1.swift"), "\(what): \(view.line)", line: row)
-            // A copy may go to the Trash. What somebody changed since may not.
+            // A copy may go to the Trash. What somebody wrote there since may not.
             XCTAssertEqual(view.line.contains("Trash"), !isEdited, "\(what): \(view.line)", line: row)
-            XCTAssertEqual(view.line.contains("b1.swift was changed there since, so keep that work first"), isEdited, "\(what): \(view.line)", line: row)
+            XCTAssertEqual(view.line.contains("Look at b1.swift first"), isEdited, "\(what): \(view.line)", line: row)
             XCTAssertNil(view.line.range(of: "commit", options: .caseInsensitive), "\(what): \(view.line)", line: row)
             XCTAssertEqual(r.messages.count, 0, what, line: row)
             let merges = try await r.merges()
@@ -87,14 +87,14 @@ final class LandingSafetyTests: XCTestCase {
         r.relaunch()
         for _ in 0..<2 { await r.pass() }
         XCTAssertTrue(said(b).contains("git stopped halfway") && said(b).contains("Trash"), said(b))
-        // With the file as the person had it, it is the person's.
+        // Neither main's nor the branch's: somebody's, and only they know whether to keep it.
         var theirs = saved
         theirs.moving = book.moving
         LandingStore(root: r.stateRoot).save(theirs, project: key)
         try r.write("mine", to: "b1.swift")
         r.relaunch()
         for _ in 0..<2 { await r.pass() }
-        XCTAssertTrue(said(b).contains("no agent holds"), said(b))
+        XCTAssertTrue(said(b).contains("Look at b1.swift first") && !said(b).contains("Trash"), said(b))
         try clear()
         try await r.landed(b, "b1.swift")
         XCTAssertNil(LandingStore(root: r.stateRoot).load().values.first?.moving)
@@ -133,28 +133,163 @@ final class LandingSafetyTests: XCTestCase {
         XCTAssertEqual(r.alerts.count, alerts + 1)
     }
 
-    /// A green test says something only about the files it ran on.
-    func testAGreenTestOfOtherFilesDoesNotCount() async throws {
+    private func editing(_ rest: String = "") throws { try r.gate("echo edited > first.swift\n" + rest) }
+    /// The n-th run waits for the file go<n>.
+    private var turn: String { "n=$(wc -l < '\(r.root)/ran' | tr -d ' '); while [ ! -e '\(r.root)/go'$n ]; do sleep 0.05; done\n" }
+    private func letGo(_ n: Int) throws { try r.write("", to: "go\(n)", in: r.root) }
+
+    /// A lock file or a snapshot that the tests write themselves says nothing against them.
+    func testASuiteThatRewritesATrackedFileLands() async throws {
         let (_, b) = try await r.two(b: ["b1"])
-        // Once an edit, and once a commit, as an agent in the folder could make them.
-        try r.gate("""
-            n=$(wc -l < '\(r.root)/ran' | tr -d ' ')
-            [ $n -ne 1 ] || echo edited > first.swift
-            """)
+        try editing()
         try await r.finish("b1", in: b)
         try await r.landed(b, "b1.swift")
-        XCTAssertEqual(r.ran.count, 2)
-        XCTAssertNotEqual(r.read("first.swift"), "edited\n")
+        XCTAssertEqual(r.ran.count, 1)
+        XCTAssertEqual(r.read("first.swift"), "first")
     }
 
-    func testTestsThatAlwaysChangeTheFilesStopTheLandingAndNameThem() async throws {
+    /// The same, but somebody else was there.
+    func testChangedFilesDoNotCountWhenTheIntegratorWasAtWork() async throws {
         let (_, b) = try await r.two(b: ["b1"])
-        try r.gate("git commit -q --allow-empty -m x; echo edited >> first.swift")
+        try editing(turn)
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the tests run") { r.ran.count == 1 }
+        r.integrator.working = "Integrator 2"
+        await r.pass()
+        r.integrator.working = nil
+        try letGo(1)
+        try await r.passes(until: "they run again") { r.ran.count == 2 }
+        XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Integrator 2 was at work in the landing folder meanwhile")
+        // A turn that began and ended between two passes.
+        r.integrator.turned = ("Integrator 2", Date())
+        try letGo(2)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        XCTAssertEqual(try r.line(b), "Landing stopped: Integrator 2 was at work in the landing folder during both runs of the tests, and first.swift changed there. Nobody knows what they ran on")
+        XCTAssertNil(r.read("b1.swift"))
+    }
+
+    /// An unchanged folder needs no question about tabs.
+    func testAGreenTestCountsWithTheIntegratorAtWorkWhenNothingChanged() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate(turn)
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the tests run") { r.ran.count == 1 }
+        r.integrator.working = "Integrator"
+        await r.pass()
+        try letGo(1)
+        try await r.passes(until: "it is over") { r.read("b1.swift") != nil }
+        XCTAssertEqual(r.ran.count, 1)
+    }
+
+    /// Nobody saw who was there while the app was closed. A person who swaps the app often must still get it landed.
+    func testASwapDuringTheRunTestsAgainAndNeverStopsIt() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try editing(turn)
+        try await r.finish("b1", in: b)
+        for n in 1...3 {
+            try await r.passes(until: "run \(n)") { r.ran.count == n }
+            r.relaunch()
+            await r.pass()
+            try letGo(n)
+        }
+        try await r.passes(until: "run 4") { r.ran.count == 4 }
+        XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Flight Deck was closed for a part of them, and first.swift changed")
+        try letGo(4)
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// An Integrator tab from an earlier conflict, as the real agent keeps it, in a tab that the app restored: idle,
+    /// and stamped with the time of the start, as the store stamps every first status.
+    /// The service holds its helper weakly.
+    private var agents: [LandingAgent] = []
+    private func restoredIntegrator(_ tab: UUID, stamp: @escaping () -> Date?) throws -> LandingAgent {
+        let folder = r.stateRoot.appendingPathComponent("landings")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{\"v\":1,\"projects\":{\"\(r.integrator.project)\":{\"session\":\"\(tab.uuidString)\"}}}".utf8).write(to: folder.appendingPathComponent("agents.json"))
+        let agent = LandingAgent(root: r.stateRoot, inputs: .init(
+            open: { _, _, _ in nil }, deliver: { _, _ in false }, exists: { _ in true }, ended: { _ in false },
+            status: { _ in SessionStatus(activity: .idle) }, lastActive: { _ in stamp() }, close: { _ in },
+            route: { _ in nil }, codexHasFullAccess: { _ in false }, readable: { _ in [] }, run: { _ in nil },
+            sides: { _, _ in (.init(), .init()) }, tasks: { _ in [] }))
+        agent.load()
+        agents.append(agent)
+        return agent
+    }
+
+    /// The store stamps every restored tab at the start. That is no turn, and two swaps must not stop the landing.
+    func testAnIdleIntegratorTabIsNoTurnAfterASwap() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try editing(turn)
+        try await r.finish("b1", in: b)
+        let tab = UUID()
+        for n in 1...3 {
+            try await r.passes(until: "run \(n)") { r.ran.count == n }
+            r.relaunch()
+            let startedAt = Date()
+            r.landing.helper = try restoredIntegrator(tab, stamp: { startedAt })
+            await r.pass()
+            try letGo(n)
+        }
+        try await r.passes(until: "run 4") { r.ran.count == 4 }
+        XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Flight Deck was closed for a part of them, and first.swift changed")
+        try letGo(4)
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// A real turn of that tab in a run that this app watched from its start still counts.
+    func testARealTurnInAWatchedRunStillCounts() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try editing(turn)
+        try await r.finish("b1", in: b)
+        let tab = UUID()
+        var stamp = Date(timeIntervalSince1970: 1)
+        try await r.passes(until: "run 1") { r.ran.count == 1 }
+        r.relaunch()
+        r.landing.helper = try restoredIntegrator(tab, stamp: { stamp })
+        await r.pass()
+        try letGo(1)
+        try await r.passes(until: "run 2") { r.ran.count == 2 }
+        stamp = Date()
+        try letGo(2)
+        try await r.passes(until: "run 3") { r.ran.count == 3 }
+        XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Integrator was at work in the landing folder meanwhile")
+    }
+
+    /// Git cannot read a folder that somebody removed during the tests. The wait ends with a reason, and Retry goes on.
+    func testALandingFolderRemovedDuringTheTestsEndsTheRunWithAReason() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate(turn)
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the tests run") { r.ran.count == 1 }
+        try FileManager.default.removeItem(atPath: r.folder)
+        try letGo(1)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        XCTAssertEqual(try r.line(b), "Landing stopped: the landing folder was removed while the tests ran, so they say nothing about this branch. Retry makes it again")
+        try r.gate("true")
+        let retry = await r.request(Op.retry, b)
+        XCTAssertEqual(retry.status, "ok", retry.text ?? "")
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// What ran is not the merge then, whoever made that commit.
+    func testAnotherCommitInTheFolderNeverCounts() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate("git commit -q --allow-empty -m x")
         try await r.finish("b1", in: b)
         try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
         XCTAssertEqual(r.ran.count, 2)
-        XCTAssertTrue(try XCTUnwrap(r.line(b)).contains("first.swift"), said(b))
+        XCTAssertTrue(said(b).contains("another commit was checked out in the landing folder"), said(b))
         XCTAssertNil(r.read("b1.swift"))
+    }
+
+    /// Red on the branch's files, in the run that should say what main does alone.
+    func testMainsRunIsLookedAtWhateverItsResult() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate("[ -e b1.swift ] || git checkout -q -f --detach $(head -1 '\(r.root)/ran')\necho 'failed: t'; exit 1")
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" || r.read("b1.swift") != nil }
+        XCTAssertNil(r.read("b1.swift"), "main is not red")
+        XCTAssertEqual(r.lane.rig.backend.createdTasks.count, 0)
     }
 
     // MARK: Waves (A3)
@@ -193,6 +328,139 @@ final class LandingSafetyTests: XCTestCase {
         try await r.lane.git("merge", "-q", "aside", in: checkout)
         try await r.finish("b3", in: b)
         try await r.passes(until: "it lands") { ["b1", "b2", "b3"].allSatisfy { r.read($0 + ".swift") != nil } }
+    }
+
+    /// Closed on another branch, and then only the folder came back.
+    func testAFolderThatComesBackWithoutTheWorkIsTold() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.lane.swarm(b)
+        try await r.lane.git("checkout", "-q", "-b", "aside", in: swarm.checkout)
+        try await r.finish("b1", in: b)
+        for _ in 0..<3 { await r.pass() }
+        try await r.lane.git("checkout", "-q", swarm.laneRef!.branch, in: swarm.checkout)
+        r.lane.service.resume(swarm: swarm.id)
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertTrue(said(b).contains("b1 was closed with work that is not on"), said(b))
+        XCTAssertEqual(try r.view(b)?.needsYou, true)
+        // The person says that nothing is missing.
+        let retry = await r.request(Op.retry, b)
+        XCTAssertEqual(retry.text, LandingText.allOnMain)
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertNil(try r.view(b))
+    }
+
+    /// On no branch, nobody can say yet where the work is.
+    func testACloseWithNoCommitYetIsNamedAndNotNoted() async throws {
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3"], waves: [1: ["b1", "b2"], 2: ["b3"]])
+        r.unread = ["b1"]
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.finish("b2", in: b)
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertEqual(r.ran, [])
+        XCTAssertTrue(said(b).contains("it is not known yet where the work of b1 is"), said(b))
+        r.unread = []
+        try await r.finish("b3", in: b)
+        try await r.landed(b, "b3.swift")
+    }
+
+    /// An agent may tidy its commit after it closed the task. The old one is on no branch any more.
+    func testAnAmendedCommitIsNothingToWaitFor() async throws {
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3"], waves: [1: ["b1", "b2"], 2: ["b3"]])
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.lane.git("commit", "-q", "--amend", "-m", "b1, better", in: try lane(b))
+        try await r.finish("b2", in: b)
+        try await r.landed(b, "b2.swift")
+        XCTAssertEqual(r.alerts.count, 0)
+    }
+
+    /// The work was closed on another branch and then cherry-picked, and that branch was kept.
+    func testTheSameChangesUnderAnotherIdAreThere() async throws {
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3"], waves: [1: ["b1", "b2"], 2: ["b3"]])
+        let checkout = try lane(b), branch = try XCTUnwrap(try r.lane.swarm(b).laneRef).branch
+        try await r.lane.git("checkout", "-q", "-b", "aside", in: checkout)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.lane.git("checkout", "-q", branch, in: checkout)
+        try await r.lane.git("commit", "-q", "--allow-empty", "-m", "before", in: checkout)
+        try await r.lane.git("cherry-pick", "aside", in: checkout)
+        r.lane.service.resume(swarm: try r.lane.swarm(b).id)
+        try await r.finish("b2", in: b)
+        try await r.landed(b, "b1.swift")
+        XCTAssertFalse(r.alerts.contains { $0.body.contains("b1 was closed") }, "\(r.alerts)")
+    }
+
+    /// Git does not say whether the changes are there. That is not "they are not".
+    func testNoAnswerAboutTheSameChangesIsNotSaidToBeMissing() async throws {
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3"], waves: [1: ["b1", "b2"], 2: ["b3"]])
+        let checkout = try lane(b), branch = try XCTUnwrap(try r.lane.swarm(b).laneRef).branch
+        try await r.lane.git("checkout", "-q", "-b", "aside", in: checkout)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.lane.git("checkout", "-q", branch, in: checkout)
+        try await r.lane.git("commit", "-q", "--allow-empty", "-m", "before", in: checkout)
+        try await r.lane.git("cherry-pick", "aside", in: checkout)
+        r.lane.service.resume(swarm: try r.lane.swarm(b).id)
+        r.lane.runner.fail { $0.first == "cherry" }
+        try await r.finish("b2", in: b)
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertFalse(said(b).contains("is not on"), said(b))
+        XCTAssertFalse(r.alerts.contains { $0.body.contains("b1 was closed") }, "\(r.alerts)")
+        XCTAssertNil(r.read("b1.swift"), "nothing landed on a guess")
+    }
+
+    /// One press says that nothing is missing, and lands the rest.
+    func testOneRetryLandsWhatIsThere() async throws {
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3", "b4"], waves: [1: ["b1", "b2"], 2: ["b3"], 3: ["b4"]])
+        let checkout = try lane(b), branch = try XCTUnwrap(try r.lane.swarm(b).laneRef).branch
+        try await r.lane.git("checkout", "-q", "-b", "aside", in: checkout)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.lane.git("checkout", "-q", branch, in: checkout)
+        r.lane.service.resume(swarm: try r.lane.swarm(b).id)
+        await r.pass()
+        try await r.finish("b2", in: b)
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertTrue(said(b).contains("b1 was closed"), said(b))
+        let retry = await r.request(Op.retry, b)
+        XCTAssertEqual(retry.status, "ok", retry.text ?? "")
+        // The next wave began while this one waited for the person.
+        try await r.finish("b3", in: b)
+        try await r.landed(b, "b2.swift")
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertEqual(try r.lane.swarm(b).state, .running, "precondition: b4 is open")
+        XCTAssertNil(try r.view(b), "one press was enough")
+        XCTAssertNil(r.read("b1.swift"))
+    }
+
+    /// The task is closed and the branch has nothing of it: its files lie in the folder.
+    func testUncommittedWorkOfAWaveWithNothingToLandIsTold() async throws {
+        let (_, b) = try await r.two()
+        try r.write("b1", to: "b1.swift", in: try lane(b))
+        await r.close("b1")
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertEqual(r.alerts.count, 1, "\(r.alerts)")
+        XCTAssertEqual(r.alerts.first?.body.contains("b1.swift"), true, "\(r.alerts)")
+    }
+
+    func testALandingGoesOnWhenItsBranchIsBack() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b), ref = "refs/heads/" + swarm.laneRef!.branch, agent = try XCTUnwrap(swarm.agents.first).session
+        r.lane.rig.host.busy = [agent]
+        try await r.finish("b1", in: b)
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertEqual(try r.stage(b), "draining", "precondition")
+        let tip = try await r.tip(ref)
+        try await r.lane.git("update-ref", "-d", ref, in: r.project)
+        r.lane.rig.host.busy = []
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).hasPrefix("Landing stopped: the branch") && said(b).hasSuffix("is gone"), said(b))
+        try await r.lane.git("update-ref", ref, tip, in: r.project)
+        try await r.passes(until: "it lands") { r.read("b1.swift") != nil }
+        // With no branch every file of the folder looked new, and the swarm paused itself over that.
+        r.lane.service.resume(swarm: swarm.id)
+        try await r.landed(b, "b1.swift")
     }
 
     func testABranchThatIsGoneLandsNothing() async throws {
@@ -300,6 +568,23 @@ final class LandingSafetyTests: XCTestCase {
         }
         XCTAssertTrue(task.description.contains("- X.swift:12"), task.description)
         XCTAssertTrue(task.description.contains("cache.db"), task.description)
+    }
+
+    /// A color's code ends in a letter, right before what must not get through, or stands in the middle of it.
+    func testColorsHideNeitherAPlaceNorASecret() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        let middle = token.index(token.startIndex, offsetBy: 9)
+        try r.gate("""
+            printf '\\033[32m\(token)\\033[0m in \\033[1;31m/private/var/folders/zz/cache.db\\033[0m\\n'
+            printf '\(token[..<middle])\\033[0m\(token[middle...])\\n'
+            echo 'failed: t'; exit 1
+            """)
+        try await r.finish("b1", in: b)
+        try await r.landed(b, "b1.swift")
+        await r.pass()
+        let text = try XCTUnwrap(r.lane.rig.backend.createdTasks.first).description
+        for hidden in [token, String(token.suffix(20)), "/private/", "\u{1B}", "[32m"] { XCTAssertFalse(text.contains(hidden), "\(hidden) in \(text)") }
+        XCTAssertTrue(text.contains("[redacted] in cache.db"), text)
     }
 
     func testABlamedTasksCommentHoldsNoneEither() async throws {
@@ -461,6 +746,58 @@ final class LandingSafetyTests: XCTestCase {
         XCTAssertNil(r.read("notes.txt"))
     }
 
+    // MARK: The first pass (G3)
+
+    /// The wave ends before the landings' first pass, which comes up to 20 s after the app started.
+    func testAWaveThatEndsBeforeTheFirstPassLandsBeforeTheNext() async throws {
+        let (_, b) = try await r.two()
+        r.relaunch()
+        await r.lane.pass(); await r.lane.tick()
+        try await r.finish("b1", in: b)
+        for _ in 0..<3 { await r.lane.tick() }
+        XCTAssertFalse(r.lane.claimed.contains("b2"), "\(r.lane.claimed)")
+        XCTAssertEqual(try r.view(b)?.stage == nil, false, "its landing began")
+        try await r.landed(b, "b1.swift")
+        try await r.passes(until: "the next wave begins") { r.lane.claimed.contains("b2") }
+    }
+
+    /// The same for the first branch of a project: no landing pass has seen it at all.
+    func testTheFirstWaveOfAFirstBranchLandsBeforeTheNext() async throws {
+        let first = r.lane.release(["a1"], title: "Search")
+        await r.lane.pass()
+        XCTAssertNotNil(try r.lane.swarm(first))
+        r.lane.open("b1"); r.lane.open("b2", after: ["b1"])
+        _ = r.lane.release([], title: "History")
+        r.lane.intakes[r.lane.intakes.count - 1].idMap = ["n1": "b1", "n2": "b2"]
+        let b = try XCTUnwrap(r.lane.intakes.last)
+        r.waves[b.id] = [1: ["b1"], 2: ["b2"]]
+        for _ in 0..<3 { await r.lane.pass() }
+        XCTAssertTrue(r.lane.claimed.contains("b1"), "precondition")
+        try await r.finish("b1", in: b)
+        for _ in 0..<3 { await r.lane.tick() }
+        XCTAssertFalse(r.lane.claimed.contains("b2"), "\(r.lane.claimed)")
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// What the first pass is for is still done first: a test that the app before left does not share the folder.
+    func testWhatWasLeftIsPutRightBeforeALandingBegins() async throws {
+        let (_, b) = try await r.two()
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the next wave begins") { r.lane.claimed.contains("b2") }
+        let left = try r.gates.start("while :; do sleep 0.05; done", in: r.folder, environment: ["PATH": "/usr/bin:/bin"])
+        r.relaunch()
+        XCTAssertEqual(r.gates.state(left), .running, "precondition")
+        // No pass of the landings yet: only the swarm, which asks whether one is due before it claims.
+        await r.lane.pass(); await r.lane.tick()
+        // Ended, which takes a moment.
+        let end = Date() + 20
+        while r.gates.state(left) == .running, Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertNotEqual(r.gates.state(left), .running)
+        try await r.finish("b2", in: b)
+        try await r.landed(b, "b2.swift")
+        XCTAssertEqual(r.ran.count, 2)
+    }
+
     // MARK: Time and waits (BM3, BM4, BM6, BM8)
 
     /// A night with the app closed is nobody's half an hour.
@@ -479,6 +816,21 @@ final class LandingSafetyTests: XCTestCase {
         XCTAssertEqual(r.alerts.count, 0)
         await r.pass(after: 301); await r.pass()
         XCTAssertEqual(r.messages.map(\.session), [agent])
+    }
+
+    /// The same for a Mac that slept with the app open.
+    func testANightOfSleepDoesNotCount() async throws {
+        r.landing.longestStep = 60
+        let (a, b) = try await r.two()
+        _ = try await r.edit("first.swift", by: a)
+        try await r.finish("b1", in: b, file: "first", text: "from the branch")
+        try await r.passes(until: "it waits for main") { try r.stage(b) == "waitingForMain" }
+        await r.pass(after: 8 * 3_600); await r.pass()
+        XCTAssertEqual(try r.view(b)?.needsYou, false, said(b))
+        XCTAssertEqual(r.messages.count, 0)
+        for _ in 0..<5 { await r.pass(after: 60) }
+        await r.pass()
+        XCTAssertEqual(r.messages.count, 1, "five minutes of use")
     }
 
     func testABusyGitDoesNotRingLater() async throws {
@@ -529,10 +881,12 @@ final class LandingSafetyTests: XCTestCase {
 
     // MARK: An intake that is put away (B1)
 
-    private func blame(_ intake: ReleasedIntakeRef, _ tasks: [String]) async throws -> WireLandingReply {
+    private func blame(_ intake: ReleasedIntakeRef, _ tasks: [String], before: () -> Void = {}) async throws -> WireLandingReply {
         try r.gate("[ ! -e b1.swift ] || { echo 'failed: t'; exit 1; }")
         try await r.finish("b1", in: intake)
         try await r.passes(until: "triage") { !r.integrator.asked.isEmpty }
+        for _ in 0..<2 { await r.pass() }
+        before()
         return await r.request(Op.blame, tasks: tasks, text: "x", about: r.integrator.asked[0].run.question, as: .session(r.integrator.tab))
     }
 
@@ -544,14 +898,17 @@ final class LandingSafetyTests: XCTestCase {
     }
 
     func testABlamedTaskOfAnArchivedIntakeStopsAndSaysSo() async throws {
-        for (reach, words) in [(LandingService.Reach.archived, "Landing stopped: History is archived, so nobody can fix b1. Restore it, then retry"),
-                               (.trashed, "Landing stopped: the intake History is in the Trash, so nobody can fix b1. Put it back, then retry")] {
+        for (reach, words) in [(LandingService.Reach.archived, "Landing stopped: History is archived, so nobody can fix b9. Restore it, then retry"),
+                               (.trashed, "Landing stopped: the intake History is in the Trash, so nobody can fix b9. Put it back, then retry")] {
             let (_, b) = try await r.two(b: ["b1"])
             r.lane.titles[b.id] = "History"
-            putAway(b, reach)
-            let reply = try await blame(b, ["b1"])
+            // A task that came after the intake was put away, so that its swarm's list does not have it.
+            let reply = try await blame(b, ["b9"]) {
+                self.putAway(b, reach)
+                self.r.lane.graph.beads["b9"] = BeadSnapshot(id: "b9", title: "b9", status: "closed", externalRef: IntakeStamp(intake: b.id, tempId: "n9").externalRef)
+            }
             XCTAssertEqual(reply.status, "ok", reply.text ?? "")
-            XCTAssertEqual(r.lane.rig.backend.reopened.map(\.id), ["b1"])
+            XCTAssertEqual(r.lane.rig.backend.reopened.map(\.id), ["b9"])
             XCTAssertEqual(said(b), words)
             XCTAssertEqual(r.alerts.map(\.title), ["A landing stopped"])
             let retry = await r.request(Op.retry, b)
@@ -563,13 +920,29 @@ final class LandingSafetyTests: XCTestCase {
             XCTAssertEqual(again.status, "ok", again.text ?? "")
             XCTAssertEqual(try r.stage(b), "fixing")
             // Put away while it waits.
-            r.reach[b.id] = reach
+            putAway(b, reach)
             await r.pass()
             XCTAssertEqual(said(b), words)
             await r.remove()
             r = try LandingServiceRig()
             try await r.start()
         }
+    }
+
+    /// The swarm goes on with the tasks that it had when its intake was archived, and takes one again.
+    func testAnArchivedIntakeWhoseSwarmHasTheTaskGoesOn() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        putAway(b, .archived)
+        XCTAssertEqual(try r.lane.swarm(b).filter.intakeTasks?.contains("b1"), true, "precondition")
+        let reply = try await blame(b, ["b1"])
+        XCTAssertEqual(reply.status, "ok", reply.text ?? "")
+        for _ in 0..<2 { await r.pass(); await r.lane.tick() }
+        XCTAssertEqual(try r.stage(b), "fixing", said(b))
+        XCTAssertEqual(r.lane.claimed.filter { $0 == "b1" }.count, 2, "an agent has it again")
+        XCTAssertEqual(r.alerts.count, 0)
+        try r.gate("exit 0")
+        try await r.finish("b1", in: b, file: "fix")
+        try await r.landed(b, "fix.swift")
     }
 
     func testTheBranchOfAnArchivedIntakeStillLands() async throws {

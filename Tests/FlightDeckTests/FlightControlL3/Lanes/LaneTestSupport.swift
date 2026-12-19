@@ -8,18 +8,22 @@ final class LaneGitRunner: CommandRunner, @unchecked Sendable {
     private let home: String
     private var asked: [[String]] = []
     private var held: @Sendable (String) -> Bool = { _ in false }
+    private var failing: @Sendable ([String]) -> Bool = { _ in false }
 
     init(home: String) { self.home = home }
 
     var calls: [[String]] { lock.withLock { asked } }
     func forget() { lock.withLock { asked = [] } }
     /// Git hangs in the folders that `which` names.
+    /// Git does not answer to the calls that `which` names.
+    func fail(_ which: @escaping @Sendable ([String]) -> Bool) { lock.withLock { failing = which } }
     func hold(_ which: @escaping @Sendable (String) -> Bool) { lock.withLock { held = which } }
 
     func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
              processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
         lock.withLock { asked.append(arguments) }
         while lock.withLock({ held(cwd.path) }) { try await Task.sleep(nanoseconds: 5_000_000) }
+        if lock.withLock({ failing(arguments) }) { throw CocoaError(.fileReadUnknown) }
         var environment = environment
         environment["HOME"] = home
         environment["XDG_CONFIG_HOME"] = nil
@@ -76,6 +80,8 @@ final class LaneRig {
     private(set) var reconciler: SwarmReconciler!
     var patience: Duration = .seconds(20)
     var limit: Duration = .seconds(600)
+    /// The person set up branches although the agents use worktrees of their own.
+    var usesBranchesAnyway = false
     /// Without lanes at all, as before them.
     var hasLanes = true
 
@@ -115,7 +121,13 @@ final class LaneRig {
             git: git,
             settings: { [unowned self] _ in settingsAsked += 1; return readiness },
             setup: setup.setup,
-            laneStarted: { [visibility = visibility!] in visibility.laneStarted(project: $0) }, limit: limit) }
+            laneStarted: { [visibility = visibility!] in visibility.laneStarted(project: $0) },
+            hasOwnWorktrees: { [unowned self] in service.ownWorktrees?.holdsBack($0, ProjectSettings(lanesBesideWorktrees: usesBranchesAnyway)) == true },
+            limit: limit) }
+        if hasLanes {
+            let look = OwnWorktreesLook(runner: runner, environment: { environment })
+            service.ownWorktrees = OwnWorktreesWatch(look: { await look.run($0) }, find: { await look.folders(of: $0, in: $1) }, now: { [rig] in rig.now })
+        }
         if hasLanes { service.laneCode = LaneCode(visibility: visibility, swarms: { [weak service = service!] in service?.records(forProject: $0) ?? [] },
                                     patience: patience) }
         service.isClosed = { [unowned self] task, _ in graph.beads[task]?.status == "closed" }
@@ -130,6 +142,7 @@ final class LaneRig {
                 service: { [unowned self] in service },
                 launch: { [unowned self] intake, members in
                     launches.append(intake.id)
+                    await service.readOwnWorktrees(project: intake.project, startingFor: intake.id)
                     return service.launch(project: intake.project, cap: 2, poolCaps: [:], filter: .intake(id: intake.id, tasks: members)) == nil
                         ? "launch_failed" : nil
                 },
@@ -240,6 +253,27 @@ final class LaneRig {
         let working = rig.backend.statuses.filter { $0.value.status == "in_progress" }.map(\.key)
         for record in service.allRecords { await service.controller(id: record.id)?.taskSetChanged(inProgress: Set(working)) }
         await settle()
+    }
+
+    /// The project's agents gave each of these tasks a worktree of its own, last used `days` ago.
+    func giveWorktrees(_ tasks: [String], days: Double = 0) async throws {
+        for task in tasks {
+            let folder = project + "/.worktrees/\(task)"
+            try await git("worktree", "add", "-q", folder, "-b", "task/\(task)", in: project)
+            let date = "\(Int(Date().timeIntervalSince1970 - days * 86_400)) +0000"
+            let out = try await SystemCommandRunner().run(
+                executable: "git", arguments: ["commit", "-q", "--allow-empty", "-m", task], cwd: URL(fileURLWithPath: folder),
+                environment: ["PATH": "/usr/bin:/bin", "HOME": root.path + "/home", "GIT_CONFIG_NOSYSTEM": "1", "GIT_COMMITTER_DATE": date],
+                processGroup: false, onSpawn: nil)
+            XCTAssertEqual(out.exitCode, 0, out.stderr)
+        }
+        try writeStore(tasks)
+    }
+
+    /// The file that br keeps beside its database.
+    func writeStore(_ tasks: [String]) throws {
+        try FileManager.default.createDirectory(atPath: project + "/.beads", withIntermediateDirectories: true)
+        try Data(tasks.map { "{\"id\":\"\($0)\",\"status\":\"open\"}\n" }.joined().utf8).write(to: URL(fileURLWithPath: project + "/.beads/issues.jsonl"))
     }
 
     func swarm(_ intake: ReleasedIntakeRef) throws -> SwarmRecord { try XCTUnwrap(service.record(project: project, intake: intake.id)) }

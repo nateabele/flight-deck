@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import IntakeKit
 import SwiftUI
 @testable import FlightDeck
@@ -30,6 +31,9 @@ enum Fixture {
         let prefs = PreferencesStore(persistence: nil)
         // No real accounts: the rows must not depend on this Mac's logins.
         prefs.preferences.accounts = []
+        // The harness is not an XCTest process and its null persistence reads as a first launch;
+        // an unanswered first-run sheet would sit over the window the gate drives.
+        prefs.firstRunAnswered = true
         return prefs
     }()
     static let store = SessionStore(provider: nil, persistence: NullPersistence(), preferences: prefs, intakesRoot: root)
@@ -98,6 +102,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
     lazy var inspector = InspectorMenuController()
     lazy var run = RunMenuController()
     lazy var newSession = NewSessionMenuController(store: Fixture.store, preferences: Fixture.prefs)
+    /// The tabs with a stage: none, as for a person who writes code, until the step that gives one.
+    let stageTabs = CurrentValueSubject<Set<UUID>, Never>([])
+    lazy var stage = StageMenuController(stages: Fixture.store.guideStages, tabs: stageTabs.eraseToAnyPublisher()) { Fixture.store.selectedSessionID }
     #endif
     var extra: NSWindow?
 
@@ -118,6 +125,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         inspector.install(in: main)
         run.install(in: main)
         newSession.install(in: main)
+        stage.install(in: main)
         #endif
     }
 
@@ -127,7 +135,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         return tools.menu.items
         #else
         func flatten(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + flatten($0.submenu?.items ?? []) } }
-        return flatten(tools.items + inspector.items + run.items + newSession.items)
+        return flatten(tools.items + inspector.items + run.items + newSession.items + stage.items)
         #endif
     }
 
@@ -139,6 +147,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let view = main.items.first { $0.submenu?.title == "View" }?.submenu
         let inspectorMenu = view?.items.first { $0.submenu?.title == InspectorMenuShell.title }?.submenu
         result.append(("View ▸ Inspector", inspectorMenu?.items.contains { $0.title == "Notes" } ?? false))
+        // In the menu while a tab has a stage, and at no other time.
+        let plans = view?.items.filter { ["Hide Plan", "Show Plan", "Use Plan with Keyboard"].contains($0.title) }.count ?? -1
+        result.append(("View ▸ Hide Plan", plans == (stageTabs.value.isEmpty ? 0 : 2)))
         result.append(("Run", main.items.first { $0.submenu?.title == RunMenuShell.title }?.submenu?.items.contains { $0.title == "Step" } ?? false))
         let file = main.items.first { $0.submenu?.title == "File" }?.submenu
         result.append(("File ▸ New Session", file?.items.contains { $0.title.hasPrefix("New ") && $0.title.hasSuffix(" Session") } ?? false))
@@ -190,6 +201,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
             }
             else { NSApp.windows.filter { $0.identifier?.rawValue.contains("Settings") == true || $0.title.contains("Settings") }.forEach { $0.close() } }
         }
+        #if !BEFORE
+        add("a guided tab's stage comes and goes", 6) { [weak self] i in
+            self?.stageTabs.value = i % 2 == 0 ? [Fixture.sessionA] : []
+            Fixture.store.guideStages.isShown.toggle()
+        }
+        #endif
         add("second window open/close", 6) { [weak self] i in
             if i % 2 == 0 {
                 let w = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 200, height: 100), styleMask: [.titled],

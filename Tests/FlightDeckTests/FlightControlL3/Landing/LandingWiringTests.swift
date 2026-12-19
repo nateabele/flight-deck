@@ -209,4 +209,19 @@ final class LandingWiringTests: XCTestCase {
         rig.store.openAlert(other.id)
         XCTAssertEqual(rig.store.selectedSessionID, other.id)
     }
+
+    /// The Integrator's tab, as the store knows it: idle itself, with a command of its own that goes on.
+    func testAnIntegratorWithABackgroundCommandIsAtWork() async throws {
+        let project = rig.projectURL.path, folder = LaneNames.landing(checkout: project)
+        for path in [folder, project + "/.beads"] { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(atPath: project + ".fc") }
+        let made = await rig.store.openIntegrator(project: project, .init(agent: .claude, overrides: LaunchOverrides(model: nil, knobs: [:])), folder: folder)
+        let tab = try XCTUnwrap(made), integrator = try XCTUnwrap(rig.store.flightControlGraph?.landings?.integrator)
+        rig.store.applyRegistryForTesting([tab: SessionStatus(activity: .idle)], backgroundWork: [])
+        XCTAssertNil(integrator.atWork(project: projectKey))
+        rig.store.applyRegistryForTesting([tab: SessionStatus(activity: .idle)], backgroundWork: [tab])
+        XCTAssertEqual(integrator.atWork(project: projectKey)?.session, tab)
+        rig.store.applyRegistryForTesting([tab: SessionStatus(activity: .idle, subagentCount: 1)], backgroundWork: [])
+        XCTAssertEqual(integrator.atWork(project: projectKey)?.session, tab)
+    }
 }

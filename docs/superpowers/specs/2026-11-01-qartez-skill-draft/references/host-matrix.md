@@ -6,7 +6,7 @@ Where the guard and the index tools run.
 |---|---|---|---|
 | Deny `Glob`/`Grep` in an indexed project | Yes | Yes (`glob`, `grep_search`) | n/a (no hook) |
 | Load-bearing edit acknowledgement | Yes (`Edit`, `Write`, `MultiEdit`) | Yes (`replace`, `write_file`) | n/a |
-| `QARTEZ_GUARD_DISABLE` and `QARTEZ_GUARD_*` | Yes | Yes | n/a |
+| `FLIGHTDECK_INDEX_GUARD_DISABLE` and `FLIGHTDECK_INDEX_GUARD_*` | Yes | Yes | n/a |
 | Allows the call when the index is unavailable | Yes, with a stderr note | Yes | n/a |
 | Index tools | MCP server `qartez` (`fdindex mcp`) | MCP | `qartez <tool>` / `fdindex <tool>` |
 

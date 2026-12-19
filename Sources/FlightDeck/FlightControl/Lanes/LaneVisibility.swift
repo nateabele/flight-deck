@@ -29,11 +29,11 @@ final class LaneVisibility {
         var at: Date
         /// Where it was closed.
         var checkout: String?
-        /// The branch that the main checkout was on, which need not be the one it is on now.
+        /// The branch that the checkout was on, which need not be the one it is on now, nor the lane's.
         var branch: String?
 
         var source: Source? {
-            commit.map { Source(commit: $0, branch: (lane == LockHolder.mainLane ? branch : lane).map { "refs/heads/" + $0 }) }
+            commit.map { Source(commit: $0, branch: (branch ?? (lane == LockHolder.mainLane ? nil : lane)).map { "refs/heads/" + $0 }) }
         }
     }
     private struct File: Codable { var v: Int; var closes: [String: Close] }
@@ -132,6 +132,14 @@ final class LaneVisibility {
         }.sorted { ($0.at, $0.task) < ($1.at, $1.task) }
     }
 
+    /// Those of `tasks` that are closed at a commit which could not be read, after another try.
+    func unread(_ tasks: Set<String>, project: String) async -> Set<String> {
+        let project = SwarmService.key(project)
+        func open() -> Set<String> { tasks.filter { load(project)?[$0].map { $0.commit == nil } ?? false } }
+        for task in open() { _ = await read(TaskKey(project: project, task: task), again: true)?.value }
+        return open()
+    }
+
     /// Waits until git has answered for every close noted so far.
     func settle() async {
         while let running = reading.values.first { _ = await running.read.value }
@@ -151,7 +159,7 @@ final class LaneVisibility {
         reads += 1
         let number = reads
         let read = Task { () -> Bool? in
-            let branch = close.lane == LockHolder.mainLane ? await git.branch(of: checkout) : nil
+            let branch = FileManager.default.fileExists(atPath: checkout) ? await git.branch(of: checkout) : nil
             let tip = await closingTip(of: close.lane, checkout: checkout, project: key.project)
             // Reopened, or closed again, in the meantime.
             guard reading[key]?.number == number else { return nil }
@@ -171,9 +179,9 @@ final class LaneVisibility {
     /// and it is removed only once main has everything.
     private func closingTip(of lane: String, checkout: String, project: String) async -> String? {
         if FileManager.default.fileExists(atPath: checkout) {
-            // An agent that went to another branch closed the task there. The lane's branch does not have that
-            // code, and its tip would say that it does. Read again once the worktree is back.
-            if lane != LockHolder.mainLane, await git.branch(of: checkout) != lane { return nil }
+            // An agent that went to another branch closed the task there, and that branch's tip has the code. On no
+            // branch nobody can say what becomes of it: read again once the worktree is on one.
+            if lane != LockHolder.mainLane, await git.branch(of: checkout) == nil { return nil }
             return await git.tip("HEAD", in: checkout)
         }
         guard let branches = await branchGit.tips(in: project) else { return nil }
@@ -244,6 +252,28 @@ final class LaneVisibility {
         }
     }
 
+    /// Of the closed `tasks`, those whose code is not in `checkout` yet, and those git cannot say about: what a
+    /// wake must wait for. br calls a task closed the moment an agent closes it, on whichever branch that was.
+    /// A task with no recorded close holds nothing, as in `hidden`, which answers for the open tasks.
+    func absent(_ tasks: Set<String>, project: String, checkout: String) async -> Set<String> {
+        let end = ProcessInfo.processInfo.systemUptime + limit
+        let project = SwarmService.key(project), main = Self.real(project)
+        let here = FileManager.default.fileExists(atPath: checkout) ? Self.real(checkout) : main
+        guard let known = load(project) else { return [] }
+        func isFromHere(_ close: Close) -> Bool { close.lane == LockHolder.mainLane ? here == main : close.checkout == here }
+        let waiting = tasks.filter { id in known[id].map { !isFromHere($0) } ?? false }
+        guard !waiting.isEmpty else { return [] }
+        let unread = waiting.filter { known[$0]?.commit == nil }.compactMap { read(TaskKey(project: project, task: $0), again: true) }
+        for read in unread { _ = await answer(of: read, by: end) }
+        let asked = (closes[project] ?? [:]).filter { waiting.contains($0.key) }
+        let answers = await present(Set(asked.values.compactMap(\.source)), in: here, project: project, by: end)
+        return waiting.filter { id in
+            // Reopened while git was asked: it is open for br again, and the wake sees that itself.
+            guard let close = asked[id] else { return false }
+            return close.source.flatMap { answers[$0] } != true
+        }
+    }
+
     private func forget(_ spare: [String: Close], project: String) {
         // Not one that was closed again while git was asked.
         let old = spare.filter { closes[project]?[$0.key]?.at == $0.value.at }
@@ -311,7 +341,7 @@ final class LaneVisibility {
         guard let branch = source.branch, let tip = place.branches[branch] else {
             guard let others = await branchGit.tips(in: place.project, containing: source.commit) else { return nil }
             guard let home = others.min(by: { $0.key < $1.key }) else { return arrive(source.commit, place) }
-            return miss(source, Home(branch: home.key, tip: home.value), place)
+            return await compare(source, Home(branch: home.key, tip: home.value), place)
         }
         if tip != source.commit {
             guard let isThere = await git.contains(source.commit, in: tip, checkout: place.project) else { return nil }
@@ -320,9 +350,20 @@ final class LaneVisibility {
                 guard let there = await git.contains(tip, in: place.tip, checkout: place.checkout) else { return nil }
                 if there { return arrive(tip, place) }
             }
-            return miss(isThere ? source : Source(commit: tip, branch: branch), Home(branch: branch, tip: tip), place)
+            return await compare(isThere ? source : Source(commit: tip, branch: branch), Home(branch: branch, tip: tip), place)
         }
-        return miss(source, Home(branch: branch, tip: tip), place)
+        return await compare(source, Home(branch: branch, tip: tip), place)
+    }
+
+    /// The commit is on a branch and not in the checkout. Its changes can be there under another id, when somebody
+    /// rebased or cherry-picked the branch by hand and kept it.
+    private func compare(_ source: Source, _ home: Home, _ place: Place) async -> Bool {
+        switch await git.hasSameChanges(as: source.commit, in: place.tip, checkout: place.checkout) {
+        case true?: return arrive(source.commit, place)
+        case false?: return miss(source, home, place)
+        // Not kept, so that the next pass asks again.
+        case nil: return false
+        }
     }
 
     private func arrive(_ commit: String, _ place: Place) -> Bool {

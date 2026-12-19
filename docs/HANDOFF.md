@@ -1,5 +1,17 @@
 # Flight Deck — Session Handoff
 
+> **Guided mode foundation (Plan 1 of 6, 2026-12-15) — built on `feat/guided-final`, not merged.**
+> A project can be put in guided mode (first-run "Do you write code?", Settings → Agents, per-project
+> override). Its tabs then get the guide pack, the guided environment and `fd-guide`, whatever agent
+> they run; each agent runs without permission dialogs where it can; and once the direction brief is
+> confirmed, `GuideGate` and native hooks (claude, codex, grok) stop a turn from ending on a question,
+> an offer or a handed-back step. Not yet driven against a live agent's dialog. Spec:
+> [guided-builders-design](superpowers/specs/2026-12-14-guided-builders-design.md); plan:
+> [guided-mode-foundation](superpowers/plans/2026-12-14-guided-mode-foundation.md); as built:
+> [ARCHITECTURE.md](ARCHITECTURE.md), "Guided mode"; open items: [FOLLOWUPS.md](FOLLOWUPS.md),
+> "Guided mode foundation". **Next: Plans 2–6** — the vault and `flightdeck need`; the web-app stack
+> end to end; accounts and `/chrome`; the other four stacks; the rails sweep.
+
 > **Canvas M1 foundation (2026-10-27, `feat/canvas-ts-engine`).** Default-off app-owned
 > WebKit canvas, native lease/replay lifecycle, local-control CLI, durable read/export,
 > and persistent declarative DOM. See [CANVAS.md](CANVAS.md). Task8 managed opt-in
@@ -34,7 +46,7 @@ Start here if you're picking up Flight Deck fresh. This is the map; the linked d
 > run on this work yet. Details: [ARCHITECTURE.md](ARCHITECTURE.md), "Agents".
 
 > **▶ Flight Control on the phone (2026-09-29) — Phase 1 (watch, read-only) built on branch `fc-mobile-watch`; Phase 2 (steer) on `fc-mobile-steer`.**
-> The phone lists a project's intakes at the top of its section (with a "N need you" badge and an
+> The phone lists a project's intakes at the top of its section (with an orange needs-you badge and an
 > in-app banner on a live transition to needing you), and opens an intake to its board strip,
 > agents, rounds, round detail, clarifications, plan outline and plan reader (changes and notes
 > shown, not editable). What crosses the wire: a sequenced `project.intakes` event of

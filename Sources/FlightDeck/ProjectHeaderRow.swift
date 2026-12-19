@@ -1,9 +1,10 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import SwiftUI
 
-/// A project's row in the sidebar: disclosure chevron, name, and — when collapsed — how
-/// many sessions it holds and the most demanding thing any of them is doing.
+/// A project's row in the sidebar: disclosure chevron, name, and — when collapsed — what the
+/// rows it hides would have said (`ProjectTally`): unread, working, needs you.
 ///
 /// The chevron sits on the leading edge, as it does in the Finder and Xcode navigators,
 /// rather than using the hover-revealed trailing "Show"/"Hide" that a system `Section`
@@ -25,7 +26,7 @@ struct ProjectHeaderRow: View {
     // Read off the main actor while Flight Control is off — see `probeFlywheelStatus`.
     @State private var probedFlywheelStatus: FlywheelStatus?
     @State private var showingSwarmPopover = false
-    /// The project's Needs popover, from the swarm chip's "N needs waiting" or the menu.
+    /// The project's Needs popover, from the menu's "Needs Waiting…".
     @State private var showingNeedsPopover = false
     @State private var showingTurnOff = false
     @State private var showingRemoval = false
@@ -50,7 +51,7 @@ struct ProjectHeaderRow: View {
     /// Not when the project's view has an intake selected that has its own row: that row draws
     /// the selection instead (`SessionStore.selectedIntakeRow(in:)`).
     private var isSelected: Bool {
-        Self.isSelected(repoID: repo.id, selectedProjectID: store.selectedProjectID)
+        Self.isSelected(repoID: repo.id, selectedProjectID: store.selectedBookmarkID == nil ? store.selectedProjectID : nil)
             && store.selectedIntakeRow(in: repo) == nil
     }
 
@@ -76,6 +77,8 @@ struct ProjectHeaderRow: View {
 
     var body: some View {
         let _ = RenderProbe.hit("projectHeader")
+        // Once per pass: it walks the project's tabs, and an open row draws none of it.
+        let tally = repo.isCollapsed ? store.tally(for: repo, plans: flightControl.status) : ProjectTally()
         HStack(spacing: 4) {
             // Nothing in this row toggles anything, and that is load-bearing: a `Button` — or
             // a tap gesture, or an `NSViewRepresentable`, or a recognizer on the table —
@@ -155,7 +158,7 @@ struct ProjectHeaderRow: View {
             // rescales the inherited font.
             Text(repo.displayName)
                 .fontWeight(.semibold)
-                .foregroundStyle(isSelected ? .primary : .secondary)
+                .foregroundStyle(isSelected || tally.needsYou > 0 ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
@@ -170,39 +173,20 @@ struct ProjectHeaderRow: View {
                     .help(hookWarning)
             }
 
-            if let summary = swarmSummary {
-                SwarmHeaderChip(summary: summary, onNeeds: { showingNeedsPopover = true })
-                    .popover(isPresented: $showingNeedsPopover, arrowEdge: .trailing) {
-                        if let service = store.swarmServiceIfBuilt {
-                            ProjectNeedsPopover(swarm: service, service: store.intakeService,
-                                                project: repo.url.standardizedFileURL.path)
-                        }
-                    }
-            }
-
             if repo.isCollapsed {
-                Text("\(repo.sessions.count)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                // Sessions only: Flight Control's own state is the indicator at the row's
-                // trailing edge, drawn collapsed and expanded alike.
-                SessionStatusIcon(status: store.collapsedStatus(forProjectAt: repo.id))
-                // Independent of the icon above: `collapsedStatus` filters out idle children,
-                // so a project whose only active tab is idle-with-background-work would
-                // otherwise go completely silent when collapsed — the same badge a session
-                // row draws beside its own (visible) idle dot.
-                if store.projectHasBackgroundWork(forProjectAt: repo.id) {
-                    BackgroundWorkBadge()
+                ProjectTallyView(tally: tally, help: tallyHelp(tally)) {
+                    if !store.openWaitingSession(in: repo) { flightControl.open(in: store, repoID: repo.id) }
                 }
+            } else {
+                // Open, the rows below say the rest. Only a swarm that stopped on something you must
+                // clear is worth a line here; its progress is in "Swarm Details…".
+                if let banner = swarmSummary?.banner { SwarmHeaderChip(banner: banner) }
+                // Flight Control, at the far end from where a session's status sits. Before the
+                // hover-only close button, as the sub-agent count is, so it rests flush right.
+                FlightControlSidebarIndicator(status: flightControl.status)
+                    .equatable()
+                    .onTapGesture { flightControl.open(in: store, repoID: repo.id) }
             }
-
-            // Flight Control, at the far end from where a session's status sits. Before the
-            // hover-only close button, as the sub-agent count is, so it rests flush right.
-            FlightControlSidebarIndicator(status: flightControl.status)
-                .equatable()
-                .onTapGesture { flightControl.open(in: store, repoID: repo.id) }
 
             if isHovered {
                 Button(action: onClose) {
@@ -237,7 +221,8 @@ struct ProjectHeaderRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: repo.isCollapsed)
+        // The chevron turns with the rows it discloses, not ahead of them.
+        .animation(SessionSidebar.disclosure, value: repo.isCollapsed)
         // `.contextMenu`'s content closure is NOT menu-open-only — measured (a build counter
         // inside the closure incremented on every `@Published` re-render, 11 builds for 1
         // mount + 10 state changes with the menu never opened) — so `flywheelStatus`'s on-demand
@@ -324,7 +309,7 @@ struct ProjectHeaderRow: View {
             .accessibilityIdentifier("project-configure")
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(accessibilityLabel(tally))
         .accessibilityIdentifier("project-header")
         // The two confirmation dialogs themselves live in `FlywheelEnableDialogs`, shared
         // with `ProjectView`'s empty state so the header menu and that button's "Enable
@@ -352,6 +337,12 @@ struct ProjectHeaderRow: View {
                         }
                     }
                 }
+            }
+        }
+        .popover(isPresented: $showingNeedsPopover, arrowEdge: .trailing) {
+            if let service = store.swarmServiceIfBuilt {
+                ProjectNeedsPopover(swarm: service, service: store.intakeService,
+                                    project: repo.url.standardizedFileURL.path)
             }
         }
         .confirmationDialog("Turn off Flight Control for \(repo.displayName)?", isPresented: $showingTurnOff) {
@@ -400,7 +391,7 @@ struct ProjectHeaderRow: View {
     }
 
     private func toggle() {
-        store.setCollapsed(!repo.isCollapsed, forProjectAt: repo.id)
+        SessionSidebar.toggleProject(repo.id, in: store)
     }
 
     private var projectSwarmHeader: ProjectSwarmHeader? {
@@ -409,6 +400,17 @@ struct ProjectHeaderRow: View {
     }
 
     private var swarmSummary: SwarmHeaderSummary? { projectSwarmHeader?.summary }
+
+    /// Everything the closed row left out, on hover: the counts in words, which plans, the swarm's
+    /// progress, and the tab count and background commands that used to sit on the row.
+    private func tallyHelp(_ tally: ProjectTally) -> String {
+        var lines = tally.words
+        if flightControl.status.kind != .idle { lines.append(flightControl.status.help) }
+        lines.append(contentsOf: Self.swarmAccessibilityParts(swarmSummary))
+        lines.append(repo.sessions.count == 1 ? "1 session" : "\(repo.sessions.count) sessions")
+        if store.projectHasBackgroundWork(forProjectAt: repo.id) { lines.append("Background command running") }
+        return lines.joined(separator: "\n")
+    }
 
     /// The popover's heading for a swarm: its intake's title, or "Ready tasks" for the project's own.
     private func swarmTitle(_ record: SwarmRecord) -> String {
@@ -465,18 +467,14 @@ struct ProjectHeaderRow: View {
         flightControl.attach(service: isFlywheelEnabled ? store.intakeService : nil, path: path)
     }
 
-    /// The count and the status glyph reach VoiceOver as words here; on screen they are a
-    /// bare numeral and an unnamed symbol.
-    private var accessibilityLabel: String {
+    /// The tally reaches VoiceOver as words here; on screen it is numerals and unnamed symbols.
+    private func accessibilityLabel(_ tally: ProjectTally) -> String {
         var parts = [repo.displayName]
         parts.append(repo.sessions.count == 1 ? "1 session" : "\(repo.sessions.count) sessions")
         parts.append(repo.isCollapsed ? "collapsed" : "expanded")
         if repo.isCollapsed {
-            if let status = store.collapsedStatus(forProjectAt: repo.id) {
-                parts.append(status.tooltip)
-            }
-            // Independent of `collapsedStatus`, and appended regardless of whether it found
-            // anything — this is the one fact that survives every tab going idle.
+            parts.append(contentsOf: tally.words)
+            // Not in the tally, which is only what may need you: said here and on hover.
             if store.projectHasBackgroundWork(forProjectAt: repo.id) {
                 parts.append("background command running")
             }

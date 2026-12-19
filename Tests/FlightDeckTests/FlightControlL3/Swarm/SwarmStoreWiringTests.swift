@@ -22,14 +22,14 @@ final class SwarmStoreWiringTests: XCTestCase {
     func testTheStoreRestoresSwarmsFromItsRoot() {
         saveASwarm()
         let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
-        XCTAssertEqual(store.swarmService.newestRecord(project: "/tmp/p")?.state, .paused)
+        XCTAssertEqual(store.swarmService.newestRecord(project: "/tmp/p")?.state, .running)
     }
 
     func testASwarmOnDiskBuildsAndRestoresTheServiceAtLaunch() {
         saveASwarm()
         let store = SessionStore(provider: nil, persistence: nil, swarmsRoot: root)
         store.restoreSwarmsIfPresent()
-        XCTAssertEqual(store.swarmServiceIfBuilt?.newestRecord(project: "/tmp/p")?.state, .paused)
+        XCTAssertEqual(store.swarmServiceIfBuilt?.newestRecord(project: "/tmp/p")?.state, .running)
     }
 
     func testAStoreWithNoSwarmsDoesNotBuildTheServiceAtLaunch() {
@@ -162,6 +162,42 @@ final class SwarmStoreWiringTests: XCTestCase {
         landed.state = .stopped; landed.stopCause = .finished; landed.laneMade = false
         try LaneSettingsStore().save(settings, project: project)
         XCTAssertEqual(store([landed]).laneReadiness(project.path), .needsApproval(settings), "the last one has landed")
+    }
+
+    /// Changed commands that the person approved in a project whose agents have worktrees: the branch that exists
+    /// lands with them, and no new one is made, also once the agents no longer use worktrees.
+    func testAnApprovalForTheBranchesThatExistMakesNoNewOne() throws {
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let settings = LaneSettings(gate: "make test")
+        try LaneSettingsStore().save(settings, project: project)
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(project.path, ProjectSettings(laneCommandsApproved: "old", laneCommandsFinishing: settings.commandDigest))
+        func store(_ records: [SwarmRecord]) -> SessionStore {
+            let store = SessionStore(provider: nil, persistence: nil, preferences: preferences, swarmsRoot: root.appendingPathComponent(UUID().uuidString))
+            let rig = SwarmRig()
+            rig.store.save(records)
+            store.useSwarmService(SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil, host: store,
+                                               registry: store.routingCapabilities, clock: nil))
+            return store
+        }
+        var lane = SwarmRecord(id: UUID(), project: SwarmService.key(project.path), cap: 1, poolCaps: [:], filter: .intake(id: UUID(), tasks: []), state: .running,
+                               agents: [], createdAt: Date())
+        lane.lane = .branch(name: "fc/x", worktree: project.path + ".fc/x")
+        lane.laneIndex = 1
+        lane.laneMade = true
+        let withLane = store([lane])
+        XCTAssertEqual(withLane.laneReadiness(project.path), .ready(settings))
+        let keeper = try XCTUnwrap(withLane.swarmService.laneKeeper)
+        XCTAssertEqual(keeper.choose(project: project.path, intake: UUID(), title: "t", others: [lane], previous: nil),
+                       .main(note: "the commands for separate branches wait for your approval"))
+        XCTAssertEqual(store([]).laneReadiness(project.path), .needsApproval(settings))
+
+        // The card's reason, right after a start.
+        preferences.setProjectSettings(project.path, ProjectSettings(laneCommandsApproved: settings.commandDigest))
+        XCTAssertFalse(keeper.isSetUp(project.path, since: LaneKeeper.ownWorktrees))
+        preferences.setProjectSettings(project.path, ProjectSettings(laneCommandsApproved: settings.commandDigest, lanesBesideWorktrees: true))
+        XCTAssertTrue(keeper.isSetUp(project.path, since: LaneKeeper.ownWorktrees))
     }
 
     func testSetUpIsRefusedForAProjectThatIsNotThere() throws {

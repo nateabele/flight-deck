@@ -332,6 +332,97 @@ final class GrokHomeFilesTests: XCTestCase {
         XCTAssertEqual(GrokHomeFiles.install(home: other, script: script).command, .unsafe, "a linked commands folder is the user's")
     }
 
+    // MARK: The guide's hooks file
+
+    private let guideScript = URL(fileURLWithPath: "/Users/me/Library/Application Support/Flight Deck/guide-plugin-release/bin/fd-guide-hook")
+    private func installGuide(_ script: URL? = nil) throws -> GrokHomeFiles.Outcome {
+        try GrokHomeFiles.installGuideHooks(home: home, script: script ?? guideScript)
+    }
+
+    /// The file loads in every grok on the account. The script is silent outside a guided tab, and a
+    /// script that has gone (an older build's copy) must not turn into an error in a developer's tab.
+    func testTheGuideHooksFileGatesTheQuestionToolAndTheEndOfATurn() throws {
+        XCTAssertEqual(try installGuide(), .installed)
+        let object = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(read("hooks/flightdeck-guide.json")).utf8))
+        let hooks = try XCTUnwrap((object as? [String: Any])?["hooks"] as? [String: [[String: Any]]])
+        XCTAssertEqual(Set(hooks.keys), ["PreToolUse", "Stop"])
+        XCTAssertEqual(hooks["PreToolUse"]?.first?["matcher"] as? String, "ask_user_question")
+        for (event, run) in [("PreToolUse", "ask-gate"), ("Stop", "stop-gate")] {
+            let handlers = try XCTUnwrap(hooks[event]?.first?["hooks"] as? [[String: Any]])
+            let script = "'\(guideScript.path)'"
+            XCTAssertEqual(handlers.map { $0["command"] as? String }, ["if [ -x \(script) ]; then \(script) \(run) grok; fi"])
+        }
+        XCTAssertEqual(try installGuide(), .current)
+    }
+
+    func testAMovedGuidePackRefreshesTheGuideHooksFile() throws {
+        XCTAssertEqual(try installGuide(), .installed)
+        XCTAssertEqual(try installGuide(URL(fileURLWithPath: "/elsewhere/fd-guide-hook")), .refreshed)
+        XCTAssertEqual(read("hooks/flightdeck-guide.json")?.contains("/elsewhere/"), true)
+        XCTAssertEqual(try installGuide(), .refreshed, "still ours after a refresh")
+    }
+
+    func testAGuideHooksFileTheUserTouchedIsLeftAlone() throws {
+        let file = home.appendingPathComponent("hooks/flightdeck-guide.json")
+        XCTAssertEqual(try installGuide(), .installed)
+        try Data("{}".utf8).write(to: file)
+        XCTAssertEqual(try installGuide(), .userEdited)
+        XCTAssertEqual(read("hooks/flightdeck-guide.json"), "{}")
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try installGuide(), .userDeleted)
+        XCTAssertNil(read("hooks/flightdeck-guide.json"))
+    }
+
+    func testAGuideHooksFileThatIsNotOursIsLeftAlone() throws {
+        let folder = home.appendingPathComponent("hooks"), file = folder.appendingPathComponent("flightdeck-guide.json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: file)
+        XCTAssertEqual(try installGuide(), .userOwned)
+        XCTAssertEqual(read("hooks/flightdeck-guide.json"), "mine")
+        try FileManager.default.removeItem(at: file)
+        let elsewhere = home.appendingPathComponent("elsewhere")
+        try Data("keep".utf8).write(to: elsewhere)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: elsewhere)
+        XCTAssertEqual(try installGuide(), .unsafe)
+        XCTAssertEqual(read("elsewhere"), "keep")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(GrokHomeFiles.guideSidecarPath), withDestinationURL: elsewhere)
+        XCTAssertEqual(try installGuide(), .unsafe)
+        XCTAssertEqual(read("elsewhere"), "keep")
+    }
+
+    /// A crash between the two writes leaves the new file with the old digest, or with none. Read as
+    /// the user's edit, the file would never be refreshed again.
+    func testAFileThatAlreadyMatchesIsOursWhateverTheSidecarSays() throws {
+        XCTAssertEqual(try installGuide(), .installed)
+        let sidecar = home.appendingPathComponent(GrokHomeFiles.guideSidecarPath)
+        try Data("stale\n".utf8).write(to: sidecar)
+        XCTAssertEqual(try installGuide(), .current)
+        try FileManager.default.removeItem(at: sidecar)
+        XCTAssertEqual(try installGuide(), .current)
+        XCTAssertEqual(try installGuide(URL(fileURLWithPath: "/elsewhere/fd-guide-hook")), .refreshed)
+    }
+
+    /// The home is the account's: only a guided tab's start may put the hooks there. agy gets none,
+    /// because its hooks could not be probed.
+    func testOnlyAGuidedStartInstallsTheGuideHooksAndOnlyForGrok() async throws {
+        let bundle = Bundle(for: Self.self)
+        await AgentOrientation.installForLaunch(agent: .grok, home: home, bundle: bundle, debugBuild: false)
+        XCTAssertNil(read("hooks/flightdeck-guide.json"))
+        await AgentOrientation.installGuideSkills(agent: .grok, home: home, bundle: bundle, debugBuild: true)
+        XCTAssertNil(read("hooks/flightdeck-guide.json"), "a Debug build never edits a real grok config")
+        await AgentOrientation.installGuideSkills(agent: .grok, home: home, bundle: bundle, debugBuild: false)
+        XCTAssertEqual(read("hooks/flightdeck-guide.json")?.contains("bin/fd-guide-hook"), true)
+        let agy = home.appendingPathComponent("agy", isDirectory: true)
+        await AgentOrientation.installGuideSkills(agent: .gemini, home: agy, bundle: bundle, debugBuild: false)
+        let file = try XCTUnwrap(read("agy/config/plugins/flightdeck-orientation/hooks.json"))
+        let hooks = try JSONSerialization.jsonObject(with: Data(file.utf8)) as? [String: [String: [[String: Any]]]]
+        let events = try XCTUnwrap(hooks?["flightdeck"])
+        XCTAssertEqual(Set(events.keys), ["SessionStart", "PreToolUse"])
+        XCTAssertEqual(events["PreToolUse"]?.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.map { $0["command"] as? String },
+                       ["/bin/bash -p ./lock-edit.sh gemini"], "Flight Control's edit hook, and no gate of the guide's")
+    }
+
     func testInstallForLaunchPutsBothFilesInAGrokHomeAndNotInAGeminiOne() async throws {
         let bundle = Bundle(for: Self.self)
         let grok = home.appendingPathComponent("grok", isDirectory: true)

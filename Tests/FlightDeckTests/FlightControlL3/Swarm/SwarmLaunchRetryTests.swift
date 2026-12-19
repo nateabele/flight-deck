@@ -154,7 +154,7 @@ final class SwarmLaunchRetryTests: XCTestCase {
         let rig = SwarmRig()
         var record = rig.record(cap: 1, state: .paused)
         record.banner = "Paused: 3 launches in a row failed for k — no login"
-        rig.mayRetry = false
+        rig.mayStart = false
         let c = rig.controller(record)
         await rig.run(c)
         XCTAssertEqual(c.record.state, .paused)

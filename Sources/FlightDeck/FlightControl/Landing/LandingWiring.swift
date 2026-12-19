@@ -39,6 +39,7 @@ struct LiveLandings {
                     return intakes.isArchived(id) ? .archived : .planned
                 },
                 closed: { visibility.closed(project: $0) },
+                unread: { await visibility.unread($1, project: $0) },
                 message: { [weak swarm] in await swarm?.host?.tellAgent($0, $1) ?? false },
                 alert: { [weak store] id, project, title, body in
                     store?.notifier?.notify(sessionID: id, title: title, subtitle: URL(fileURLWithPath: project).lastPathComponent, body: body)
@@ -74,6 +75,8 @@ struct LiveLandings {
                 }.map(\.id)
             },
             name: { [weak store] in store?.session(for: $0)?.title },
+            isAtWork: { [weak store] in store?.isAgentWorking($0) ?? false },
+            lastActive: { [weak store] in store?.lastActiveAt(for: $0) },
             close: { [weak store] in store?.closeSession($0) },
             route: { [weak routing] project in routing.flatMap { Self.route($0, project: project) } },
             codexHasFullAccess: { [weak preferences] project in

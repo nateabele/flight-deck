@@ -146,13 +146,15 @@ struct GeminiDialogDriver: AgentDialogDriver {
     ///
     /// When the screen cannot be read, or its last row does not read as a refusal, this presses
     /// nothing. Pressing Escape instead would cancel the user's whole turn on a guess.
-    func deny(_ injector: TextInjecting) {
+    @discardableResult
+    func deny(_ injector: TextInjecting) -> Bool {
         guard let viewport = injector.readViewport(),
               let plan = Self.denyKeys(inViewport: viewport)
-        else { return }
+        else { return false }
         for _ in 0..<plan.down { injector.sendArrowDown() }
         for _ in 0..<plan.up { injector.sendArrowUp() }
         injector.sendReturn()
+        return true
     }
 
     /// How far to move from the focused row to the last row, or nil when that row is not a

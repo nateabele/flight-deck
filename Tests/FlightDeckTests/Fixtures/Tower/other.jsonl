@@ -1,0 +1,2 @@
+{"type":"user","isSidechain":false,"timestamp":"2026-12-18T09:00:00.000Z","message":{"role":"user","content":"Finish the parser rewrite."}}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-12-18T09:30:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The parser rewrite is finished and merged."}]}}

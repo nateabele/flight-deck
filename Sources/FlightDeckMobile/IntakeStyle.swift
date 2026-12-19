@@ -6,7 +6,7 @@ import Foundation
 enum IntakeRowStyle {
     static func ordered(_ intakes: [WireIntakeSummary]) -> [WireIntakeSummary] {
         func rank(_ s: WireIntakeSummary) -> Int {
-            if s.needsAttention || threadsNeedingYou(s) > 0 { return 0 }
+            if s.needsYou { return 0 }
             if s.runStatus == "running" || s.runStatus == "paused" || s.state == "triaging" { return 1 }
             return 2
         }
@@ -24,9 +24,9 @@ enum IntakeRowStyle {
         return n == 0 ? nil : "\(n) \(n == 1 ? "ask needs" : "asks need") you"
     }
 
-    static func badge(_ intakes: [WireIntakeSummary]?) -> String? {
-        let n = intakes?.filter { $0.needsAttention || threadsNeedingYou($0) > 0 }.count ?? 0
-        return n == 0 ? nil : "\(n) \(n == 1 ? "needs" : "need") you"
+    /// An open project's header badge: its plans that need you. A closed one draws its whole tally.
+    static func plansNeedingYou(_ intakes: [WireIntakeSummary]?) -> Int {
+        intakes?.filter(\.needsYou).count ?? 0
     }
 
     static func presetName(_ raw: String?) -> String? {

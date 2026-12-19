@@ -96,7 +96,7 @@ final class LaneCode {
         }
     }
 
-    private static func wait(for task: Task<Void, Never>, until deadline: ContinuousClock.Instant) async {
+    static func wait(for task: Task<Void, Never>, until deadline: ContinuousClock.Instant) async {
         let (ends, end) = AsyncStream.makeStream(of: Void.self)
         let waiter = Task { await task.value; end.yield() }
         let timer = Task { try? await Task.sleep(until: deadline, clock: .continuous); end.yield() }
@@ -106,6 +106,11 @@ final class LaneCode {
 
     private static func closed(in graph: GraphSnapshot) -> Set<String> {
         Set(graph.beads.values.lazy.filter { $0.status == "closed" }.map(\.id))
+    }
+
+    /// Of the closed `tasks`, those whose code is not in the swarm's checkout yet (`LaneVisibility.absent`).
+    func absent(_ tasks: Set<String>, in swarm: SwarmRecord) async -> Set<String> {
+        await visibility.absent(tasks, project: swarm.project, checkout: Self.checkout(of: swarm))
     }
 
     /// An agent of `swarm` closed the task. Said again although it may be recorded: a reopening between two

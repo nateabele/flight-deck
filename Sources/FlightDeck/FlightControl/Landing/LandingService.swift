@@ -25,6 +25,8 @@ final class LandingService: LandingSurface {
         var reach: (_ intake: UUID) -> Reach
         /// Which commit closed which task, oldest first.
         var closed: (_ project: String) -> [LaneVisibility.Closed]
+        /// Those of these tasks that were closed at a commit which nobody could read yet. Asks for it again first.
+        var unread: (_ project: String, _ tasks: Set<String>) async -> Set<String>
         /// Tells a tab's agent something. Whether it has it.
         var message: (_ session: UUID, _ text: String) async -> Bool
         /// Tells the person. A later one with the same id takes its place.
@@ -83,7 +85,10 @@ final class LandingService: LandingSurface {
     private func beginIfDue(_ swarm: UUID) async {
         guard let record = swarms?.record(id: swarm), record.keepsLane, load() else { return }
         let landings = project(SwarmService.key(record.project))
-        guard isOn(record.project), !landings.isFirst else { return }
+        guard isOn(record.project) else { return }
+        // Its `conclude` takes the merge, which an answer of the Integrator may take as well.
+        await landings.alone { await landings.launched() }
+        guard isOn(record.project), let record = swarms?.record(id: swarm) else { return }
         await landings.beginIfDue(record)
         if landings.run(for: record) != nil { landings.kick() }
     }
@@ -201,6 +206,15 @@ final class LandingService: LandingSurface {
 
     /// The run of the Integrator's question, as `LandingAgent` asks for it.
     func run(_ id: UUID) -> LandingRun? { projects.values.lazy.compactMap { $0.run(id) }.first }
+
+    /// The files that a landing left half written in the project's main checkout, until they are as main has them
+    /// (`LockService.Inputs.halfLanding`).
+    func halfLanding(_ project: String) -> [String] {
+        // Before the first pass has read the saved list, and while git has not been looked at: all of the update's files.
+        _ = load()
+        guard let moving = projects[SwarmService.key(project)]?.book.moving else { return [] }
+        return moving.left?.files ?? moving.files
+    }
 
     /// Whether `holder` is a landing that still uses the stack it locked (`LockService.Inputs.isLanding`).
     func usesStack(_ holder: UUID) -> Bool { projects.values.contains { $0.book.holder == holder && $0.needsStack } }

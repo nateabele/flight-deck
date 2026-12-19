@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookmarks · desktop and phone</title>
+<style>
+:root {
+  --page:#141416; --pink:rgba(255,255,255,.88); --pink2:rgba(255,255,255,.58); --prule:rgba(255,255,255,.1);
+  --win:#323233; --side:#2a2c2d; --bar:#3a3a3c; --term:#1e1f22; --pop:#2f2f31; --ink:rgba(255,255,255,.88); --ink2:rgba(255,255,255,.56); --ink3:rgba(255,255,255,.34);
+  --rule:rgba(255,255,255,.1); --fill:rgba(255,255,255,.09); --sel:rgba(255,255,255,.13); --accent:#3b82f6; --field:#1f1f21; --edge:rgba(255,255,255,.2);
+  --ibg:#000; --cell:#1c1c1e; --iink:#fff; --iink2:rgba(235,235,245,.62); --isep:rgba(84,84,88,.65); --iacc:#0a84ff; --ibar:rgba(22,22,24,.9); --ifill:rgba(118,118,128,.28);
+  --orange:#ff9f0a; --red:#ff453a; --green:#30d158;
+}
+body.light {
+  --page:#e9e9ee; --pink:rgba(0,0,0,.86); --pink2:rgba(0,0,0,.56); --prule:rgba(0,0,0,.1);
+  --win:#f6f6f7; --side:#e8e9ec; --bar:#f0f0f2; --term:#fff; --pop:#f7f7f8; --ink:rgba(0,0,0,.86); --ink2:rgba(0,0,0,.56); --ink3:rgba(0,0,0,.36);
+  --rule:rgba(0,0,0,.1); --fill:rgba(0,0,0,.06); --sel:rgba(0,0,0,.09); --accent:#0a66e0; --field:#fff; --edge:rgba(0,0,0,.2);
+  --ibg:#f2f2f7; --cell:#fff; --iink:#000; --iink2:rgba(60,60,67,.66); --isep:rgba(60,60,67,.29); --iacc:#007aff; --ibar:rgba(249,249,249,.92); --ifill:rgba(118,118,128,.14);
+  --orange:#c96a00; --red:#ff3b30; --green:#28a745;
+}
+*{box-sizing:border-box} html,body{margin:0}
+body{background:var(--page);color:var(--pink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+svg{display:block;flex:none}
+header.page{display:flex;align-items:center;gap:14px;padding:16px 36px;border-bottom:1px solid var(--prule);position:sticky;top:0;z-index:50;background:var(--page)}
+header.page h1{font-size:17px;margin:0;font-weight:600}
+header.page nav{display:flex;gap:16px;margin-left:12px} header.page nav a{color:var(--pink2);text-decoration:none}
+.toggle{margin-left:auto;border:1px solid var(--prule);border-radius:7px;padding:5px 12px}
+main{padding:8px 36px 90px;max-width:1360px}
+section{padding-top:34px} section>h2{font-size:16px;margin:0 0 4px;font-weight:600}
+section>p{margin:0 0 18px;color:var(--pink2);max-width:74ch;font-size:14px}
+.mono{font-family:"SF Mono",ui-monospace,Menlo,monospace}
+
+/* desktop */
+.win{width:1180px;height:720px;border-radius:12px;overflow:hidden;background:var(--win);color:var(--ink);display:flex;position:relative;box-shadow:0 0 0 1px var(--edge),0 26px 60px rgba(0,0,0,.35)}
+.side{width:248px;background:var(--side);border-right:1px solid var(--rule);display:flex;flex-direction:column;flex:none}
+.lights{height:44px;display:flex;gap:8px;align-items:center;padding:0 16px;flex:none} .lights i{width:12px;height:12px;border-radius:50%}
+.slist{flex:1;padding:4px 8px;overflow:hidden}
+.ph,.sr{display:flex;align-items:center;gap:7px;height:27px;padding:0 8px;border-radius:6px}
+.ph{font-weight:600;color:var(--ink2)} .sr{padding-left:22px} .sr i{width:9px;height:9px;border-radius:50%;background:var(--fill);flex:none}
+.sr.on{background:var(--sel)} .sr i.run{background:var(--green)}
+.foot{border-top:1px solid var(--rule);padding:6px 8px 8px}
+.bkrow{display:flex;width:100%;align-items:center;gap:7px;height:29px;padding:0 8px;border-radius:6px;margin-bottom:6px}
+.bkrow:hover,.bkrow.on{background:var(--sel)} .bkrow .n{margin-left:auto;color:var(--ink2)}
+.new{color:var(--accent);font-weight:600}
+.newbtn{display:flex;align-items:center;gap:7px;height:25px;background:var(--fill);border-radius:6px;padding:0 9px} .newbtn span{margin-left:auto;color:var(--ink2)}
+.detail{flex:1;display:flex;flex-direction:column;min-width:0}
+.tbar{height:44px;flex:none;background:var(--bar);border-bottom:1px solid var(--rule);display:flex;align-items:center;gap:10px;padding:0 16px;font-weight:600}
+.term{flex:1;background:var(--term);padding:20px 24px;font:12.5px/1.65 "SF Mono",ui-monospace,Menlo,monospace;overflow:hidden}
+.term .dim{color:var(--ink2)} .term u{text-decoration-color:var(--ink3);text-underline-offset:3px}
+.pop{position:absolute;left:12px;bottom:82px;width:470px;max-height:600px;background:var(--pop);border-radius:11px;box-shadow:0 0 0 1px var(--edge),0 18px 50px rgba(0,0,0,.45);z-index:5;display:flex;flex-direction:column;overflow:hidden}
+.pop .find{display:flex;gap:8px;align-items:center;margin:10px 10px 4px;background:var(--field);border-radius:7px;padding:0 9px;height:30px;box-shadow:inset 0 0 0 1px var(--rule)}
+.find input{all:unset;flex:1;font-size:13px} .find input::placeholder{color:var(--ink2)}
+.rows{overflow:auto;padding:0 6px 6px}
+.gh{font-size:11px;font-weight:600;color:var(--ink2);padding:10px 8px 4px}
+.row{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;border-radius:7px;position:relative;min-height:44px;cursor:pointer}
+.row:hover,.row.hover{background:var(--sel)}
+.row .tx{flex:1;min-width:0} .row .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .row.unread .t{font-weight:600}
+.row .m{display:block;font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .when{font-size:11.5px;color:var(--ink2);white-space:nowrap}
+.row .acts{display:none;gap:2px} .row:hover .acts,.row.hover .acts,.row:focus-within .acts{display:flex} .row:hover .when,.row.hover .when,.row:focus-within .when{display:none}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--ink2)} .ib:hover{background:var(--fill);color:var(--ink)} .ib.on{color:var(--accent)}
+.warn{color:var(--orange)}
+.pfoot{border-top:1px solid var(--rule);display:flex;justify-content:space-between;padding:8px 14px;font-size:11.5px;color:var(--ink2)}
+.rhead{flex:none;display:flex;align-items:center;gap:12px;padding:10px 18px;border-bottom:1px solid var(--rule)}
+.rhead .tt{flex:1;min-width:0} .rhead b{display:block;font-size:14px} .rhead small{color:var(--ink2);font-size:11.5px}
+.btn{height:25px;border-radius:6px;background:var(--fill);padding:0 10px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.segc{display:inline-flex;background:var(--fill);border-radius:6px;padding:2px} .segc button{padding:2px 9px;border-radius:5px;font-size:12px} .segc .on{background:var(--win);box-shadow:0 0 0 .5px var(--edge)}
+.doc{flex:1;overflow:auto;padding:30px 0}
+.paper{max-width:660px;margin:0 auto;padding:0 24px;font:16px/1.6 "New York",ui-serif,Georgia,serif} .paper h3{font-size:25px;line-height:1.25;margin:0 0 14px} .paper h4{font-size:18px;margin:24px 0 6px} .paper p{margin:0 0 12px}
+.paper table{border-collapse:collapse;width:100%;font:13px/1.45 -apple-system,sans-serif;margin:12px 0} .paper td,.paper th{border-bottom:1px solid var(--rule);padding:8px 10px 8px 0;text-align:left;vertical-align:top}
+.saved{display:flex;gap:8px;align-items:center;padding:8px 18px;background:var(--fill);font-size:12px}
+.toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--win);border-radius:8px;padding:8px 14px;display:flex;gap:14px;z-index:20;white-space:nowrap} .toast button{font-weight:600;text-decoration:underline}
+
+/* settings */
+.set{width:760px;border-radius:12px;background:var(--win);color:var(--ink);box-shadow:0 0 0 1px var(--edge),0 26px 60px rgba(0,0,0,.35);overflow:hidden}
+.set .sb{height:44px;display:flex;align-items:center;gap:8px;padding:0 16px;font-weight:600;background:var(--bar);border-bottom:1px solid var(--rule)} .set .sb i{width:12px;height:12px;border-radius:50%} .set .sb span{flex:1;text-align:center;margin-right:52px}
+.form{padding:22px 26px} .fr{display:grid;grid-template-columns:150px 1fr;gap:16px;margin-bottom:20px} .fr>label{text-align:right;padding-top:4px}
+.help{color:var(--ink2);font-size:11.5px;margin:6px 0 0}
+.pats{background:var(--field);border-radius:7px;box-shadow:inset 0 0 0 1px var(--rule);overflow:hidden;font-size:12px} .pats div{padding:5px 10px;display:flex} .pats div span{margin-left:auto;color:var(--ink2);font-family:-apple-system,sans-serif} .pats div+div{border-top:1px solid var(--rule)}
+.sel{display:inline-flex;align-items:center;gap:8px;background:var(--fill);border-radius:6px;height:24px;padding:0 9px}
+.ck{display:flex;gap:8px;align-items:flex-start;margin-top:4px} .ck i{width:15px;height:15px;border-radius:4px;background:var(--accent);color:#fff;display:grid;place-items:center;flex:none;margin-top:1px}
+.result{border-top:1px solid var(--rule);padding:14px 26px;display:flex;gap:10px;align-items:center}
+
+/* phone */
+.phones{display:flex;gap:40px;flex-wrap:wrap} figure{margin:0} figcaption{margin-top:14px;color:var(--pink2);max-width:375px}
+.phone{width:375px;height:780px;border-radius:54px;background:#0c0c0e;padding:10px;box-shadow:0 0 0 1.5px #3a3a3e,0 26px 60px rgba(0,0,0,.35)}
+.scr{height:100%;border-radius:45px;overflow:hidden;position:relative;background:var(--ibg);color:var(--iink);display:flex;flex-direction:column;font-size:16px}
+.isl{position:absolute;top:10px;left:50%;transform:translateX(-50%);width:112px;height:32px;background:#000;border-radius:20px;z-index:4}
+.st{height:50px;flex:none;padding:15px 30px 0;font-weight:600;font-size:15px;display:flex;justify-content:space-between;background:var(--ibar)}
+.nav{height:46px;flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 6px;background:var(--ibar);border-bottom:.5px solid var(--isep)} .nav .c{text-align:center;line-height:1.15;font-weight:600;max-width:190px} .nav .c small{display:block;font-weight:400;font-size:12px;color:var(--iink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .nav .r{display:flex;justify-content:flex-end}
+.tap{min-width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--iacc);position:relative;gap:2px}
+.bdg{position:absolute;top:6px;right:5px;background:var(--iacc);color:#fff;font-size:10px;font-weight:700;border-radius:9px;min-width:16px;height:16px;display:grid;place-items:center;padding:0 4px}
+.il{flex:1;overflow:auto;padding-bottom:30px}
+.srch{margin:10px 16px 2px;height:36px;border-radius:10px;background:var(--ifill);display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--iink2)}
+.ig{font-size:13px;color:var(--iink2);padding:16px 32px 6px;display:flex;justify-content:space-between}
+.card{margin:0 16px;background:var(--cell);border-radius:11px;overflow:hidden}
+.sw{position:relative;overflow:hidden} .sw+.sw{border-top:.5px solid var(--isep)}
+.sw:not(.open) .under{display:none!important} .sw .under{position:absolute;inset:0;display:flex;justify-content:flex-end} .sw .under button{width:78px;color:#fff;display:flex;flex-direction:column;gap:3px;align-items:center;justify-content:center;font-size:12px}
+.ir{display:flex;width:100%;gap:12px;align-items:center;padding:9px 14px;min-height:60px;background:var(--cell);position:relative} .sw.open .ir{transform:translateX(-156px)}
+.ir .tx{flex:1;min-width:0} .ir .t{display:block;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden} .ir.unread .t{font-weight:600} .ir .m{display:block;font-size:13px;color:var(--iink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.ir .when{font-size:13px;color:var(--iink2)}
+.scr .paper{padding:20px;font-size:17px} .scr .paper h3{font-size:24px} .scr .paper td,.scr .paper th{border-color:var(--isep)}
+.ibar{flex:none;border-top:.5px solid var(--isep);background:var(--ibar);display:flex;justify-content:space-around;padding:4px 8px 24px} .ibar button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--iacc);min-width:70px;min-height:44px;justify-content:center}
+.scr .toast{bottom:30px;background:var(--cell);color:var(--iink);box-shadow:0 4px 24px rgba(0,0,0,.4);font-size:14px;border-radius:14px;padding:12px 16px}
+.fi{display:grid;place-items:center;width:26px;height:32px;position:relative;color:var(--ink2);flex:none} .ir .fi{color:var(--iink2)}
+.fi b{position:absolute;bottom:6px;font:700 7px/1 -apple-system,sans-serif;letter-spacing:.02em}
+</style>
+</head>
+<body>
+<header class="page"><h1>Bookmarks</h1><nav><a href="#desk">Desktop</a><a href="#read">Reader</a><a href="#phone">Phone</a><a href="#settings">Settings</a></nav><button class="toggle" id="mode">Light</button></header>
+<main>
+<section id="desk"><h2>Desktop: one click from any session</h2>
+<p>Bookmarks sits above New Session and opens with ⇧⌘B. Hover a row to keep or remove it. Click a row to read it. This window is live.</p><div id="d1"></div></section>
+<section id="read"><h2>Desktop: reading a document</h2>
+<p>The document takes the terminal’s place and the session keeps running. Esc goes back. If the original file is gone, you read the saved copy and the header says so.</p><div id="d2"></div></section>
+<section id="phone"><h2>Phone</h2>
+<p>Every screen is live: tap a row to read it, or use the buttons. Swipe is shown open on the second phone.</p>
+<div class="phones"><figure><div id="p0"></div><figcaption>The Sessions screen gains one button, with a count of documents you have not opened.</figcaption></figure>
+<figure><div id="p1"></div><figcaption>The list. Swipe left to keep or remove.</figcaption></figure>
+<figure><div id="p2"></div><figcaption>The reader is the phone’s existing file viewer, with a bar for the four things you do next.</figcaption></figure></div></section>
+<section id="settings"><h2>Settings</h2>
+<p>The last line tests the patterns against your recent sessions as you edit them. Its numbers come from your last 14 days.</p><div id="s1"></div></section>
+</main>
+<script>
+const I=(d,s=16,f)=>`<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="${f?'currentColor':'none'}" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const P={bm:'M4 2.2h8v11.6L8 10.8l-4 3z',pin:'M5.5 2h5l-.7 4.2 2.2 2.6H4l2.2-2.6zM8 8.8V14',x:'M4 4l8 8M12 4l-8 8',find:'M7 11.5a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.4 10.4L14 14',back:'M10 3L5 8l5 5',chev:'M4 6l4 4 4-4',plus:'M8 3v10M3 8h10',go:'M2.5 3h11v10h-11zM5 6.5L7 8 5 9.5M8.5 10H11',share:'M8 10V2M5 4.6L8 2l3 2.6M4 7.5H3V14h10V7.5h-1',trash:'M3 4.5h10M6.5 4V2.5h3V4M4.5 4.5l.6 9h5.8l.6-9',more:'M3.5 8h.01M8 8h.01M12.5 8h.01',mic:'M8 2a2 2 0 012 2v4a2 2 0 01-4 0V4a2 2 0 012-2zM4 8a4 4 0 008 0M8 12v2',ok:'M3.5 8.3l3 3 6-6.6',file:'M3 1.5h6.5L13 5v9.5H3z'};
+const DOCS=[
+ {id:1,t:'Query composition options',p:'larkspur',s:'Query engine audit',f:['HTML','MD'],g:'Today',w:'2h',u:1},
+ {id:2,t:'Compressed buffer spike',p:'larkspur',s:'Query engine audit',f:['MD'],g:'Today',w:'3h',u:1},
+ {id:3,t:'Support assistant mockup',p:'harbor',s:'Support design',f:['HTML'],g:'Today',w:'5h',u:1},
+ {id:4,t:'Read-path audit',p:'larkspur',s:'Query engine audit',f:['MD'],g:'This week',w:'Mon',k:1},
+ {id:5,t:'Evergreen CLIs report',p:'flight-deck',s:'CLI updates',f:['MD'],g:'This week',w:'Sun',c:1},
+ {id:6,t:'Phone status line mockup',p:'flight-deck',s:'Phone rows',f:['HTML'],g:'This week',w:'Thu'},
+ {id:7,t:'Dependency advisories',p:'beacon',s:'Security review',f:['MD'],g:'Earlier',w:'Dec 4',e:'Falls off in 2 days'}];
+const fi=d=>`<span class="fi" title="${d.f.join(' and ')}">${I(P.file+(d.f[0]==='HTML'?'M6.7 8L5.2 9.6l1.5 1.6M9.3 8l1.5 1.6-1.5 1.6':'M5.5 8h5M5.5 10.2h5M5.5 12.3h3'),27)}</span>`;
+const meta=d=>`${d.c?'Saved copy · ':''}${d.p} · ${d.s}${d.e&&!d.k?` · <span class="warn">${d.e}</span>`:''}`;
+const keepI=d=>d.k?`<span style="color:var(--accent)" title="Kept">${I(P.pin,13,1)}</span>`:'';
+const body=d=>d.id===1?`<h3>Query composition options</h3><p>There are three ways to combine filters from separate callers. Option B is the recommendation: it changes the fewest call sites and keeps each query readable on its own.</p><table><tr><th>Option</th><th>What changes</th><th>Main cost</th></tr><tr><td>A. Nested queries</td><td>The query builder only</td><td>Harder to read plans</td></tr><tr><td>B. Shared fragments</td><td>Builder and four callers</td><td>One new type to learn</td></tr><tr><td>C. Stored views</td><td>Schema and deploy steps</td><td>A migration for each change</td></tr></table><h4>Why not stored views</h4><p>They move a decision that callers make today into the schema, so a small change to one screen would need a migration.</p><h4>What to check first</h4><p>Run the slowest report through option B before moving the other callers.</p>`
+ :`<h3>${d.t}</h3><p>Sample text. The real document would appear here: Markdown in the plan reader’s style, HTML pages as they were built, and PDFs page by page.</p><h4>Summary</h4><p>The agent’s findings start here, with tables, images and links working as they do in the original file.</p>`;
+const groups=(ds,row,h)=>['Today','This week','Earlier'].map(g=>{const r=ds.filter(d=>d.g===g);return r.length?h(g,r.map(row).join('')):''}).join('');
+function mount(id,st,view){const el=document.getElementById(id);st.docs=DOCS.map(d=>({...d}));st.q='';const cur=st.docs.find(d=>d.id===st.doc);if(cur)cur.u=0;
+ const draw=()=>{const a=document.activeElement,typing=a&&a.matches&&a.matches('input')&&el.contains(a);el.innerHTML=view(st);if(typing){const i=el.querySelector('input');if(i){i.focus();i.setSelectionRange(99,99)}}};
+ el.addEventListener('input',e=>{st.q=e.target.value;draw()});
+ el.addEventListener('keydown',e=>{if(e.key==='Escape'){if(st.doc)st.doc=null;else st.pop=false;draw()}else if((e.key==='Enter')&&e.target.matches('.row')){e.target.click()}});
+ el.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,d=st.docs.find(x=>x.id==b.dataset.i);
+  if(a==='open'){st.doc=d.id;d.u=0;d.e=null;st.pop=false;st.home=false;st.swipe=0}
+  if(a==='keep'){d.k=!d.k;st.swipe=0}
+  if(a==='rm'){st.gone=[d,st.docs.indexOf(d)];st.docs=st.docs.filter(x=>x!==d);st.swipe=0;if(st.doc===d.id){st.doc=null;if(id[0]==='d')st.pop=true}}
+  if(a==='undo'){st.docs.splice(st.gone[1],0,st.gone[0]);st.gone=null}
+  if(a==='pop')st.pop=!st.pop; if(a==='back')st.doc=null; if(a==='session'){st.doc=null;st.pop=false;st.home=id[0]==='p'} if(a==='home')st.home=true; if(a==='list')st.home=false;
+  if(a==='fmt')st.fmt=b.dataset.f; if(a!=='rm'&&a!=='undo')st.gone=null; draw()});
+ draw()}
+const toast=st=>st.gone?`<div class="toast" role="status">Removed. The file is untouched.<button data-a="undo">Undo</button></div>`:'';
+function desk(st){const n=st.docs.filter(d=>d.u).length,d=st.docs.find(x=>x.id===st.doc),q=st.q.toLowerCase(),list=st.docs.filter(x=>(x.t+x.p+x.s).toLowerCase().includes(q));
+ const row=x=>`<div class="row ${x.u?'unread':''} ${x.id===st.hover?'hover':''}" tabindex="0" data-a="open" data-i="${x.id}">${fi(x)}<span class="tx"><span class="t">${x.t}</span><span class="m">${meta(x)}</span></span>${keepI(x)}<span class="when">${x.w}</span><span class="acts"><button class="ib ${x.k?'on':''}" data-a="keep" data-i="${x.id}" title="${x.k?'Stop keeping':'Keep'}" aria-label="${x.k?'Stop keeping':'Keep'}">${I(P.pin,14,x.k)}</button><button class="ib" data-a="rm" data-i="${x.id}" title="Remove bookmark" aria-label="Remove bookmark">${I(P.x,14)}</button></span></div>`;
+ const fmt=st.fmt||'HTML';
+ return `<div class="win"><div class="side"><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+ <div class="slist"><div class="ph">${I(P.chev,11)}larkspur</div><div class="sr ${d?'':'on'}"><i class="run"></i>Query engine audit</div><div class="sr"><i></i>Fix login</div><div class="ph">${I(P.chev,11)}harbor</div><div class="sr"><i></i>Support design</div><div class="ph">${I(P.chev,11)}flight-deck</div><div class="sr"><i></i>Phone rows</div><div class="sr"><i></i>CLI updates</div></div>
+ <div class="foot"><button class="bkrow ${st.pop||d?'on':''}" data-a="pop">${I(P.bm,15)}Bookmarks<span class="n">${n?`<span class="new">${n} new</span>`:'⇧⌘B'}</span></button><div class="newbtn">${I(P.plus,13)}New Claude Session<span>⌘N</span></div></div></div>
+ <div class="detail"><div class="tbar">Flight Deck - larkspur</div>${d?`
+ <div class="rhead"><button class="ib" data-a="back" aria-label="Back to session" title="Back to session (Esc)">${I(P.back)}</button><div class="tt"><b>${d.t}</b><small>${d.p} · ${d.w==='2h'?'2 hours ago':d.w} · from ${d.s}</small></div>${d.f.length>1?`<span class="segc">${d.f.map(f=>`<button data-a="fmt" data-f="${f}" class="${f===fmt?'on':''}">${f}</button>`).join('')}</span>`:''}<button class="btn" data-a="session">${I(P.go,14)}Go to session</button><span class="btn">Open in browser</span><button class="ib ${d.k?'on':''}" data-a="keep" data-i="${d.id}" title="Keep" aria-label="Keep">${I(P.pin,15,d.k)}</button><button class="ib" data-a="rm" data-i="${d.id}" title="Remove bookmark" aria-label="Remove bookmark">${I(P.x,15)}</button></div>${d.c?`<div class="saved">${I(P.file,14)}The original was deleted with its folder. This is the copy saved on Sunday.</div>`:''}<div class="doc"><div class="paper">${body(d)}</div></div>`
+ :`<div class="term"><div>&gt; Render the options as a page. Make it look nice.</div><br><div><span class="dim">●</span> Wrote audits/query-composition-options.html</div><br><div>The page is ready. Option B is the recommendation: it changes the<br>fewest call sites.</div><br><div><u>audits/query-composition-options.html</u></div><br><div class="dim">────────────────────────────────────────────────────────</div><div>&gt; <span style="background:var(--ink2)">&nbsp;</span></div></div>`}</div>
+ ${st.pop?`<div class="pop"><label class="find">${I(P.find,14)}<input placeholder="Find a bookmark" aria-label="Find a bookmark" value="${st.q.replace(/"/g,'&quot;')}"></label><div class="rows">${groups(list,row,(g,r)=>`<div class="gh">${g}</div>${r}`)||`<div class="gh">No bookmarks match.</div>`}</div><div class="pfoot"><span>Unopened for 14 days falls off</span><span>Bookmark settings…</span></div></div>`:''}${toast(st)}</div>`}
+function phone(st){const d=st.docs.find(x=>x.id===st.doc),n=st.docs.filter(x=>x.u).length;
+ const top=`<div class="isl"></div><div class="st"><span>9:41</span><span>100%</span></div>`;let h;
+ const row=x=>`<div class="sw ${st.swipe===x.id?'open':''}"><div class="under"><button style="background:var(--iacc)" data-a="keep" data-i="${x.id}">${I(P.pin,20)}${x.k?'Unkeep':'Keep'}</button><button style="background:var(--red)" data-a="rm" data-i="${x.id}">${I(P.trash,20)}Remove</button></div><button class="ir ${x.u?'unread':''}" data-a="open" data-i="${x.id}">${fi(x)}<span class="tx"><span class="t">${x.t}</span><span class="m">${x.e?`<span class="warn">${x.e}</span> · ${x.p}`:meta(x)}</span></span>${keepI(x)}<span class="when">${x.w}</span></button></div>`;
+ const ses=(t,m,run)=>`<div class="sw"><div class="ir"><i style="width:10px;height:10px;border-radius:50%;background:${run?'var(--green)':'var(--ifill)'}"></i><span class="tx"><span class="t">${t}</span><span class="m">${m}</span></span></div></div>`;
+ if(st.home)h=`<div class="nav"><span><button class="tap" data-a="list" aria-label="Bookmarks, ${n} new">${I(P.bm,21)}${n?`<span class="bdg">${n}</span>`:''}</button></span><span class="c">Sessions<small>Studio Mac</small></span><span class="r"><span class="tap">${I(P.mic,20)}</span><span class="tap">${I(P.more,20)}</span></span></div><div class="il"><div class="srch">${I(P.find,15)}Search sessions and history</div><div class="ig">larkspur</div><div class="card">${ses('Query engine audit','Working',1)}${ses('Fix login','Idle')}</div><div class="ig">harbor</div><div class="card">${ses('Support design','Idle')}</div><div class="ig">flight-deck</div><div class="card">${ses('Phone rows','Idle')}${ses('CLI updates','Idle')}</div></div>`;
+ else if(d)h=`<div class="nav"><span><button class="tap" data-a="back" aria-label="Back to Bookmarks">${I(P.back,22)}</button></span><span class="c">${d.t.length>21?d.t.slice(0,20)+'…':d.t}<small>${d.p} · ${d.f[0]}</small></span><span></span></div><div class="il"><div class="paper">${d.c?'<p style="font:14px/1.4 -apple-system;color:var(--iink2)">The original was deleted. This is the saved copy.</p>':''}${body(d)}</div></div><div class="ibar"><button data-a="session">${I(P.go,21)}Session</button><button>${I(P.share,21)}Share</button><button data-a="keep" data-i="${d.id}">${I(P.pin,21,d.k)}${d.k?'Kept':'Keep'}</button><button data-a="rm" data-i="${d.id}">${I(P.trash,21)}Remove</button></div>`;
+ else h=`<div class="nav"><span><button class="tap" data-a="home" aria-label="Back to Sessions">${I(P.back,22)}</button></span><span class="c">Bookmarks</span><span></span></div><div class="il"><div class="srch">${I(P.find,15)}Find a bookmark</div>${groups(st.docs,row,(g,r)=>`<div class="ig">${g}</div><div class="card">${r}</div>`)}</div>`;
+ return `<div class="phone"><div class="scr">${top}${h}${toast(st)}</div></div>`}
+mount('d1',{pop:true,hover:3},desk);mount('d2',{doc:1},desk);
+mount('p0',{home:true},phone);mount('p1',{swipe:2},phone);mount('p2',{doc:1},phone);
+document.getElementById('s1').innerHTML=`<div class="set"><div class="sb"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span>Bookmarks</span></div><div class="form">
+<div class="fr"><label>Bookmark files like</label><div><div class="pats mono"><div>*.html, *.pdf, *.docx, *.pptx</div><div>**/{reports,research,specs,plans,audits,mockups,decisions}/**/*.md</div><div>*{report,audit,review,analysis,findings,options,spike}*.md</div></div><p class="help">One pattern per line. Plans written in plan mode are never bookmarked.</p></div></div>
+<div class="fr"><label>Never bookmark</label><div><div class="pats mono"><div>README.md, AGENTS.md, CLAUDE.md, CHANGELOG.md</div><div>**/memory/**, **/.superpowers/**, **/.claude*/**</div><div>*brief*.md, *-task.md, *-reply*.md</div></div></div></div>
+<div class="fr"><label>Only when</label><div><div class="ck"><i>${I(P.ok,11)}</i><span>The agent names the file in its reply to me</span></div><p class="help">Skips working files and notes that agents pass to each other.</p></div></div>
+<div class="fr" style="margin-bottom:4px"><label>Fall off after</label><div><span class="sel">14 days unopened ${I(P.chev,11)}</span><p class="help">Opening a document on either device starts the count again. Kept bookmarks never fall off.</p></div></div></div>
+<div class="result">${I(P.bm,15)}<span><b>48 documents</b> from the last 14 days match.</span></div></div>`;
+const mode=l=>{document.body.classList.toggle('light',l);document.getElementById('mode').textContent=l?'Dark':'Light'};
+mode(location.hash==='#light');document.getElementById('mode').onclick=()=>mode(!document.body.classList.contains('light'));
+document.addEventListener('keydown',e=>{if(e.shiftKey&&e.metaKey&&e.key.toLowerCase()==='b'){e.preventDefault();document.querySelector('#d1 .bkrow').click()}});
+</script>
+</body>
+</html>

@@ -216,6 +216,21 @@ final class ProjectMoveTests: XCTestCase {
         XCTAssertEqual(project(of: rig), elsewhere.path)
     }
 
+    /// How `guide-start` takes a conversation out of the home folder. With the variables it was launched
+    /// with, the agent would still look for its brief there.
+    func testAGuidedConversationMovedToANewFolderIsGuidedByThatFolder() async throws {
+        let rig = try rig(), product = dir("Products/Card shop")
+        rig.store.preferences?.guideMode = .guided
+        rig.store.guidePack = { nil }
+
+        XCTAssertTrue(rig.store.requestProjectMove(rig.tab.id, toProjectAt: product.path).ok)
+        await settle(rig)
+
+        let environment = rig.provider.configs.last?.environmentVariables
+        XCTAssertEqual(environment?["FD_GUIDED"], "1")
+        XCTAssertEqual(environment?["FD_GUIDE_ROOT"], product.path)
+    }
+
     /// Seen live on 2026-11-07: a move made while the display slept retired the agent and built
     /// an inert terminal, leaving the tab with no claude at all. Nothing may be stopped until a
     /// terminal can be built.

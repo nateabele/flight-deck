@@ -209,10 +209,10 @@ final class IntakeStyleTests: XCTestCase {
     }
 
     func testTheBadgeCountsNeedsYouAndIsAbsentAtZero() {
-        XCTAssertEqual(IntakeRowStyle.badge([s("review", attention: true), s("needsAnswers", attention: true), s("shaping")]), "2 need you")
-        XCTAssertEqual(IntakeRowStyle.badge([s("review", attention: true)]), "1 needs you")
-        XCTAssertNil(IntakeRowStyle.badge([s("shaping")]))
-        XCTAssertNil(IntakeRowStyle.badge(nil))
+        XCTAssertEqual(IntakeRowStyle.plansNeedingYou([s("review", attention: true), s("needsAnswers", attention: true), s("shaping")]), 2)
+        XCTAssertEqual(IntakeRowStyle.plansNeedingYou([s("review", attention: true)]), 1)
+        XCTAssertEqual(IntakeRowStyle.plansNeedingYou([s("shaping")]), 0)
+        XCTAssertEqual(IntakeRowStyle.plansNeedingYou(nil), 0)
     }
 
     func testFactsSayWhatTheRowIsWaitingOn() {

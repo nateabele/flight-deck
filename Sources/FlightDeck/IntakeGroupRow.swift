@@ -12,8 +12,8 @@ import SwiftUI
 /// inside) it toggles the group, anywhere else it opens the intake in its project's view.
 ///
 /// Open, the row is the chevron, the intake's glyph tile (the phone's, `WireIntakeSummary.glyph`)
-/// and its title. Closed, it also carries what its sessions would have said: how many, and the most
-/// demanding status among them, as a closed project header does. The needs-you clipboard shows in
+/// and its title. Closed, it also carries what its sessions would have said: how many work and
+/// how many wait on you, as a closed project header does. The needs-you clipboard shows in
 /// both states, so a closed group never hides that it waits on you.
 struct IntakeGroupRow: View {
     @ObservedObject var store: SessionStore
@@ -63,14 +63,9 @@ struct IntakeGroupRow: View {
                 .truncationMode(.tail)
             Spacer(minLength: 4)
             if isCollapsed {
-                Text("\(sessions.count)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                SessionStatusIcon(status: store.collapsedStatus(forSessions: sessions))
+                ProjectTallyView(tally: store.tally(forSessions: sessions))
             }
-            if let summary, Self.needsYou(summary) {
+            if let summary, summary.needsYou {
                 Image(systemName: "list.bullet.clipboard.fill")
                     .imageScale(.small)
                     .foregroundStyle(.orange)
@@ -84,13 +79,13 @@ struct IntakeGroupRow: View {
         .environment(\.backgroundProminence, isSelected && isSidebarFocused && controlActiveState == .key ? .increased : .standard)
         .listRowBackground(selectionHighlight)
         .contentShape(Rectangle())
-        .animation(.easeInOut(duration: 0.22), value: isCollapsed)
+        .animation(SessionSidebar.disclosure, value: isCollapsed)
         .onAppear { model.attach(service: store.intakeService, intake: intake) }
         .onChange(of: intake) { model.attach(service: store.intakeService, intake: intake) }
         .contextMenu {
             Button("Open Intake") { store.openIntake(intake, inProject: repo.id) }
             Button(isCollapsed ? "Expand" : "Collapse") {
-                withAnimation(SessionSidebar.intakeDisclosure) { store.toggleIntakeCollapsed(intake) }
+                SessionSidebar.toggleIntake(intake, project: repo.id, in: store)
             }
         }
         .accessibilityElement(children: .combine)
@@ -98,15 +93,12 @@ struct IntakeGroupRow: View {
         .accessibilityIdentifier("intake-group-row")
     }
 
-    static func needsYou(_ summary: WireIntakeSummary) -> Bool {
-        summary.needsAttention || (summary.threadsNeedingYou ?? 0) > 0
-    }
-
     private func accessibilityLabel(_ summary: WireIntakeSummary?) -> String {
         var parts = ["Intake \(summary?.title ?? "")",
                      "\(sessions.count) session\(sessions.count == 1 ? "" : "s")",
                      isCollapsed ? "collapsed" : "expanded"]
-        if let summary, Self.needsYou(summary) { parts.append("needs you") }
+        if isCollapsed { parts.append(contentsOf: store.tally(forSessions: sessions).words) }
+        if let summary, summary.needsYou { parts.append("needs you") }
         return parts.joined(separator: ", ")
     }
 

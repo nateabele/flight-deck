@@ -23,6 +23,9 @@ struct FlagSpec: Equatable {
         case path
         /// Repeatable or variadic: `--add-dir a b`.
         case list
+        /// Repeatable, one value each time: `--plugin-dir a --plugin-dir b`. claude takes a second
+        /// value after one flag as the opening prompt.
+        case repeated
     }
 
     enum Section: String, CaseIterable {
@@ -135,10 +138,10 @@ enum ClaudeFlagCatalog {
         .init("--strict-mcp-config", kind: .toggle,
               section: .mcpPlugins, label: "Strict MCP config",
               help: "Use only servers from MCP config, ignoring all other MCP configuration."),
-        .init("--plugin-dir", kind: .list,
+        .init("--plugin-dir", kind: .repeated,
               section: .mcpPlugins, label: "Plugin directories",
               help: "Load plugins from directories or .zip files, for this session only."),
-        .init("--plugin-url", kind: .list,
+        .init("--plugin-url", kind: .repeated,
               section: .mcpPlugins, label: "Plugin URLs",
               help: "Fetch plugin .zip files from URLs, for this session only."),
         .init("--settings", kind: .string,

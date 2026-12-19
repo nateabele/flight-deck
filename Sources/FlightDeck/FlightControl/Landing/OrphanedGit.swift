@@ -4,11 +4,12 @@ import Foundation
 /// A git of an app that quit can go on: its commit waits for a hook of the project, and the hook writes into the
 /// folder that the next app is about to use.
 enum OrphanedGit {
-    /// Whether a git with no parent any more works in `folder` or below it.
+    /// Whether a git works in `folder` or below it that no agent or person started: one with no parent any more,
+    /// or one of this app's own that it stopped waiting for.
     static func isIn(_ folder: String) -> Bool {
         guard let folder = CheckoutPath.real(folder) else { return false }
         let all = ProcessTree().snapshot()
-        return all.children(of: 1).contains { pid in
+        return all.children(of: 1).union(all.children(of: getpid())).contains { pid in
             guard all.comm(of: pid) == "git", let at = workingDirectory(of: pid) else { return false }
             return at == folder || at.hasPrefix(folder + "/")
         }

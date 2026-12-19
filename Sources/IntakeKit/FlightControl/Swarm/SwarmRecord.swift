@@ -2,9 +2,8 @@ import Foundation
 
 /// One swarm's lifecycle. `paused`, `idle` and `draining` all stop new claims; `draining`
 /// additionally becomes `stopped` when the last working agent goes idle. `idle` is a swarm that
-/// has nothing to claim for now and holds its identity until work arrives. A swarm saved as
-/// `running` comes back `paused` after a relaunch (`SwarmStore.restore`) until its restart
-/// reconcile has handed back the claims the restart cut off; `SwarmService` then resumes it.
+/// has nothing to claim for now and holds its identity until work arrives.
+/// A relaunch changes none of these (`SwarmStore.restore`).
 public enum SwarmState: String, Codable, Sendable, Equatable { case running, paused, draining, idle, stopped }
 
 /// Why a swarm stopped: the user stopped it, its work ran out, or Turn Off ended it.
@@ -222,9 +221,15 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// The conversations it has had in a branch lane, so that one opened again later goes back there. Nil
     /// for an agent of the main checkout.
     public var conversations: [UUID]? = nil
+    /// The agent said WAITING: and waits for other work. Like `waitsOnPerson`, it fills no slot.
+    public var waitsOnWork: Bool? = nil
+    /// What it waits to see finished, since it last stopped (`BlockedAgentWaker`).
+    public var workWait: WorkWait? = nil
 
+    /// It stopped, for a person or for other work.
+    public var isStopped: Bool { waitsOnPerson == true || waitsOnWork == true }
     /// A blocked agent may wait for days; the swarm goes on without its slot meanwhile.
-    public var fillsSlot: Bool { state == .starting || (state == .working && waitsOnPerson != true) }
+    public var fillsSlot: Bool { state == .starting || (state == .working && !isStopped) }
 
     public init(session: UUID, agentName: String, block: ExecutionBlock, lease: AccountLease?,
                 task: String?, state: SwarmAgentState, stateSince: Date) {
@@ -430,11 +435,13 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
 
     /// Agents on a task that wait on a person.
     public var blockedCount: Int { agents.filter { $0.state == .working && $0.waitsOnPerson == true }.count }
+    /// Agents on a task that wait for other work.
+    public var waitingOnWorkCount: Int { agents.filter { $0.state == .working && $0.waitsOnWork == true }.count }
 
     /// Slots in use: the free-slot count is `cap` minus this. At most `cap` blocked agents go
     /// uncounted, so one cause that blocks every agent (an expired login) does not open a tab for
     /// each ready task.
-    public var slotsUsed: Int { activeCount - min(blockedCount, cap) }
+    public var slotsUsed: Int { activeCount - min(blockedCount + waitingOnWorkCount, cap) }
 
     public func load(of pool: PoolID) -> Int { agents.filter { $0.fillsSlot && $0.block.block.pool == pool }.count }
 
@@ -461,6 +468,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case reclaim
         /// The swarm's branch and worktree: made, kept or removed.
         case lane
+        /// An agent that had stopped was told that what it waits for landed, or to look again.
+        case wakeAgent
     }
     public var at: Date
     public var kind: Kind

@@ -104,6 +104,7 @@ final class LaneRenderTests: XCTestCase {
             Scene(name: "main to itself"),
             Scene(name: "shares main", change: { $0.laneNote = "separate branches are not set up" }),
             Scene(name: "shares main, its agents are there", change: { $0.laneNote = LaneKeeper.tasksInMain }),
+            Scene(name: "shares main, its agents have their own worktrees", change: { $0.laneNote = LaneKeeper.ownWorktrees }),
             Scene(name: "making its branch", change: { Self.onBranch(&$0); $0.laneMade = false; $0.hold = .preparing; $0.agents = [] },
                   statuses: ["open", "open", "open"], view: IntakeSwarmView(runnable: true)),
             Scene(name: "making it failed", change: {
@@ -258,6 +259,18 @@ final class LaneRenderTests: XCTestCase {
         desks.last?.keepsBranch = true
         finishingOpen.open()
         while usedAgain.isChecking || finishingOpen.isChecking { await Task.yield() }
+        func held(_ file: LaneSettingsLoad, approved: String? = nil, keepsBranch: Bool = false) async -> LaneSetupModel {
+            let model = await model(file, approved: approved)
+            desks.last?.hasOwnWorktrees = true
+            desks.last?.keepsBranch = keepsBranch
+            model.refresh()
+            return model
+        }
+        let heldOpen = await held(.loaded(settings), approved: settings.commandDigest)
+        heldOpen.open()
+        let heldProposal = await held(.missing)
+        heldProposal.open()
+        while heldOpen.isChecking || heldProposal.isScanning || heldProposal.isChecking { await Task.yield() }
         let gone = await model(.missing)
         desks.last?.hasFolder = false
         gone.open()
@@ -274,6 +287,10 @@ final class LaneRenderTests: XCTestCase {
             ("a copy that is not found", await model(.loaded(missing), approved: missing.commandDigest) { $0.open() }, 760),
             ("not used any more", stopped, 130), ("used again", usedAgain, 400),
             ("stopped, and the commands changed", finishing, 130), ("stopped, and the commands changed, open", finishingOpen, 400),
+            ("the agents have their own worktrees", await held(.missing), 110), ("their own worktrees, and an older approval", await held(.loaded(settings), approved: settings.commandDigest), 180),
+            ("set up anyway, open", heldOpen, 400),
+            ("set up anyway, a proposal", heldProposal, 720),
+            ("own worktrees, a branch is left, the commands changed", await held(.loaded(settings), approved: "old", keepsBranch: true), 130),
             ("folder gone", gone, 130),
             ("invalid file", await model(.invalid("stackName must be 1 to 32 of a-z, 0-9 and -")), 110),
         ]
@@ -312,7 +329,7 @@ final class LaneRenderTests: XCTestCase {
         try store.save(intake)
         let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
-        func swarm(_ readiness: LaneReadiness, others: Bool) -> SwarmService {
+        func swarm(_ readiness: LaneReadiness, others: Bool, ownWorktrees: Bool = false) -> SwarmService {
             let rig = SwarmRig()
             rigs.append(rig)
             if others {
@@ -324,7 +341,7 @@ final class LaneRenderTests: XCTestCase {
             swarm.laneKeeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in readiness },
                                           setup: .init(start: { _, _ in UUID() }, state: { _ in .running }, cancel: { _ in },
                                                        log: { _ in URL(fileURLWithPath: "/log") }),
-                                          laneStarted: { _ in })
+                                          laneStarted: { _ in }, hasOwnWorktrees: { _ in ownWorktrees })
             return swarm
         }
         let review = ReleaseReview(intake: intake, drift: [:], summary: "", canRelease: true)
@@ -333,7 +350,8 @@ final class LaneRenderTests: XCTestCase {
             for (width, size) in [(CGFloat(1_000), "wide"), (620, "narrow")] {
                 var rows: [(String, NSBitmapImageRep)] = []
                 for (name, swarm) in [("no swarm service", nil), ("no other intake", swarm(ready, others: false)), ("its own branch", swarm(ready, others: true)),
-                                      ("shares main", swarm(.notSetUp, others: true))] as [(String, SwarmService?)] {
+                                      ("shares main", swarm(.notSetUp, others: true)),
+                                      ("shares main, own worktrees", swarm(ready, others: true, ownWorktrees: true))] as [(String, SwarmService?)] {
                     rows.append((name, try await draw(ReviewBar(service: service, intake: intake, review: review, onDiscard: {}, swarm: swarm)
                         .frame(maxHeight: .infinity, alignment: .bottom), size: NSSize(width: width, height: 100), appearance: appearance)))
                 }

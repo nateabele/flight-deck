@@ -73,38 +73,23 @@ final class SwarmControllerRestartTests: XCTestCase {
         XCTAssertTrue(rig.backend.returned.isEmpty)
     }
 
-    func testARestoredSwarmClaimsNothingUntilResumed() async throws {
+    func testARestoredSwarmIsRunningAndClaimsNothingUntilItMayStart() async throws {
         let rig = SwarmRig()
         rig.leases("codex-subs", 1)
         rig.store.save([rig.record(cap: 1, state: .running)])
         let restored = try XCTUnwrap(rig.store.restore().first)
-        XCTAssertEqual(restored.banner, SwarmStore.restartBanner)
+        XCTAssertEqual(restored.state, .running)
+        XCTAssertNil(restored.banner)
         rig.backend.ready = [SwarmFixtures.task("fx-1", SwarmFixtures.block())]
+        rig.mayStart = false
         let c = rig.controller(restored)
         await rig.run(c)
         XCTAssertTrue(rig.backend.claims.isEmpty)
-        await c.resume(); await c.settle()
+        XCTAssertEqual(c.record.state, .running)
+        rig.mayStart = true
+        await rig.run(c)
         XCTAssertEqual(rig.backend.claims.map(\.task), ["fx-1"])
-    }
-
-    /// Only the restart's own pause is lifted: a swarm paused by hand, or by its failing launches,
-    /// before the restart stays paused.
-    func testResumeAfterRestartLiftsOnlyTheRestartsPause() async {
-        let rig = SwarmRig()
-        var restarted = rig.record(state: .paused); restarted.banner = SwarmStore.restartBanner
-        let c = rig.controller(restarted)
-        await c.resumeAfterRestart()
-        XCTAssertNotEqual(c.record.state, .paused, "resumed (and, with nothing ready, it then stops itself)")
-        XCTAssertNil(c.record.banner)
-
-        let byHand = rig.controller(rig.record(state: .paused))
-        await byHand.resumeAfterRestart()
-        XCTAssertEqual(byHand.record.state, .paused)
-
-        var failing = rig.record(state: .paused); failing.banner = "Paused: 3 launches in a row failed for k — no login"
-        let selfPaused = rig.controller(failing)
-        await selfPaused.resumeAfterRestart()
-        XCTAssertEqual(selfPaused.record.state, .paused)
+        XCTAssertFalse(rig.store.log(swarm: c.record.id).contains { $0.kind == .resume || $0.kind == .pause })
     }
 
     func testAnUnreadableRestoredClaimIsRetriedOnTheNextTickEvenWhilePaused() async {

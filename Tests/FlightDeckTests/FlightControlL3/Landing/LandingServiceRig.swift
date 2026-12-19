@@ -17,6 +17,11 @@ final class FakeIntegrator: LandingIntegrator {
     var waiting: [UUID] = []
     /// The name of its tab while its agent works there, with a question open or not.
     var working: String?
+    /// The tab that had a turn there since a time, between two passes.
+    var turned: (name: String, at: Date)?
+    func wasAtWork(project: String, since: Date) -> LandingAgent.Worker? {
+        atWork(project: project) ?? turned.flatMap { $0.at >= since ? .init(session: tab, name: $0.name) : nil }
+    }
     /// Integrators of other projects.
     var others: [UUID: String] = [:]
     /// While set, a question stays on its way.
@@ -68,9 +73,13 @@ final class LandingServiceRig {
     var gateLimit: TimeInterval = 10_800
     var reach: [UUID: LandingService.Reach] = [:]
     var hasNoGraph = false
+    /// Closed tasks whose closing commit nobody could read yet.
+    var unread: Set<String> = []
     private(set) var ownersAsked = 0
     /// As if a git of the app before still worked in the landing folder.
     var isInUse = false
+    /// Looks at the gits that really run, in place of `isInUse`.
+    var usesRealProcesses = false
     var stateRoot: URL { lane.rig.store.root }
 
     init() throws { lane = try LaneRig() }
@@ -113,7 +122,8 @@ final class LandingServiceRig {
             tab: { [weak service] id in service?.agentRecord(id).map { ($1.agentName, $0.project) } },
             working: { _ in true }, isEnabled: { [unowned self] _ in isOn },
             lanes: { [weak service] in service?.lanes(project: $0) ?? [] }, taskClosed: { _, _ in false }, denied: { _, _ in },
-            isLanding: { [unowned self] in landing?.usesStack($0) ?? false }),
+            isLanding: { [unowned self] in landing?.usesStack($0) ?? false },
+            halfLanding: { [unowned self] in landing?.halfLanding($0) ?? [] }),
             store: LockStore(root: rig.store.root), git: checkout, clock: nil, now: { rig.now })
         gates = GateRunner(root: rig.store.root.appendingPathComponent("gates"), shell: "/bin/sh", limit: gateLimit, killGrace: 1)
         let base = ["PATH": environment["PATH"] ?? "/usr/bin:/bin", "HOME": root + "/home", "GIT_CONFIG_NOSYSTEM": "1"]
@@ -130,19 +140,25 @@ final class LandingServiceRig {
                     return SwarmMembership.everyOwner(lane.intakes, graph: lane.graph)
                 },
                 reach: { [unowned self] in reach[$0] ?? .planned },
-                closed: { [unowned self] in lane.visibility.closed(project: $0) },
+                closed: { [unowned self] in lane.visibility.closed(project: $0).filter { !self.unread.contains($0.task) } },
+                unread: { [unowned self] in await lane.visibility.unread($1, project: $0).union($1.intersection(unread)) },
                 message: { [unowned self] in messages.append(($0, $1)); return takesMessages },
                 alert: { [unowned self] id, _, title, body in alerts.append((id, title, body)) },
                 environment: { base },
                 mayManage: { [unowned self] _, _ in mayManage }, path: { _ in nil }, home: { [unowned self] _ in project },
-                lastBlock: { [unowned self] _ in lastBlock }, isInUse: { [unowned self] _ in isInUse }),
+                lastBlock: { [unowned self] _ in lastBlock }, isInUse: { [unowned self] in usesRealProcesses ? OrphanedGit.isIn($0) : isInUse }),
             git: LandingGit(runner: runner, environment: { environment }), gates: gates, locks: locks, checkout: checkout,
             worktrees: LaneWorktree(runner: runner, loginPath: { nil }), store: LandingStore(root: rig.store.root), clock: nil, now: { rig.now })
         landing.longestStep = .infinity
         landing.helper = integrator
     }
 
+    /// A pass that a swarm asked for at the last moment goes on after the test, and still asks its rig, which
+    /// the inputs above have unowned.
+    private static var removed: [LandingServiceRig] = []
+
     func remove() async {
+        Self.removed.append(self)
         await settle()
         for id in gates.unfinished(in: folder) { gates.cancel(id) }
         landing = nil; locks = nil

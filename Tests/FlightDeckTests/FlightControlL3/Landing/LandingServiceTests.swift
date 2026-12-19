@@ -153,7 +153,7 @@ final class LandingServiceTests: XCTestCase {
         try await r.finish("b1", in: b)
         try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
         let line = try XCTUnwrap(try r.line(b))
-        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway, and left "), line)
+        XCTAssertTrue(line.hasPrefix("Landing stopped: git stopped halfway in the main checkout, "), line)
         XCTAssertTrue(line.contains("b1.swift"), line)
         XCTAssertEqual(r.alerts.count, 1)
         XCTAssertEqual(r.messages.count, 0, "no agent is asked to commit it")
@@ -623,11 +623,15 @@ final class LandingServiceTests: XCTestCase {
         await r.lane.visibility.noteClose("a2", project: r.project, lane: "main", checkout: r.project)
         await r.lane.visibility.settle()
         let run = try XCTUnwrap(savedRuns().first)
+        // Closes of weeks ago, which git must not be asked about one by one.
+        let old = (0..<40).map { LaneVisibility.Closed(task: "old\($0)", commit: String(format: "%040d", $0), lane: "main", at: .distantPast) }
         let sides = LandingSides(git: LandingGit(runner: r.lane.runner, environment: { ProcessInfo.processInfo.environment }),
-                                 closed: r.lane.visibility.closed(project: r.project), backend: r.lane.rig.backend)
+                                 closed: old + r.lane.visibility.closed(project: r.project), backend: r.lane.rig.backend)
+        r.lane.runner.forget()
         let found = await sides.sides(of: run, files: ["first.swift"], plan: { $0 == a.id ? "docs/plans/search/plan.md" : nil },
                                       owners: ["a1": a.id, "b1": b.id])
         XCTAssertEqual(found.main.tasks.map(\.id), ["a1"])
+        XCTAssertLessThan(r.lane.runner.calls.filter { $0.contains("rev-list") }.count, 10)
         XCTAssertEqual(found.main.plan, "docs/plans/search/plan.md")
         XCTAssertEqual(found.branch.tasks.map(\.id), ["b1"])
         let brought = await sides.tasks(of: run)
@@ -701,6 +705,30 @@ final class LandingServiceTests: XCTestCase {
         for _ in 0..<4 { await r.pass() }
         XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1")
         XCTAssertTrue(r.lane.claimed.contains("b9"), r.lane.why("b9"))
+    }
+
+    /// An agent that stopped to wait for the code of a task that main has holds its lane busy, so main goes in
+    /// by the landing's own step, and the waker then wakes it (real git, both parts).
+    func testAnAgentWaitingForCodeThatMainHasIsWokenOnceMainIsInItsLane() async throws {
+        var sent: [String] = []
+        r.lane.service.sendText = { text, _ in sent.append(text); return nil }
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: agent.session)
+        // It is seen to wait while a1 is open.
+        await r.lane.service.waker.pass()
+        XCTAssertEqual(sent, [])
+        try await commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<4 {
+            await r.pass()
+            await r.lane.service.waker.pass()
+            await r.settle()
+        }
+        XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1", "main is in the lane")
+        XCTAssertEqual(sent, [WorkWait.text(.landed(["a1"]), task: "b1", isForWork: false)])
     }
 
     // MARK: Settings

@@ -9,62 +9,66 @@ final class ProjectCollapseTests: XCTestCase {
         return (SessionStore(provider: nil, persistence: persistence), persistence)
     }
 
-    func testSummaryRankOrdersWaitingAboveBusyAboveIdle() {
-        XCTAssertGreaterThan(SessionActivity.waiting.summaryRank, SessionActivity.busy.summaryRank)
-        XCTAssertGreaterThan(SessionActivity.busy.summaryRank, SessionActivity.idle.summaryRank)
-    }
-
-    func testCollapsedStatusPicksTheHighestPriorityChild() {
+    func testTheTallyCountsTabsByWhatTheyAreDoing() {
         let (store, _) = makeStore()
-        let a = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let b = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let project = store.repos[0].id
-        store.applyRegistryForTesting([a.id: .init(activity: .busy), b.id: .init(activity: .waiting)])
-
-        XCTAssertEqual(store.collapsedStatus(forProjectAt: project)?.activity, .waiting)
-    }
-
-    func testCollapsedStatusIgnoresIdleAndUnstatusedChildren() {
-        let (store, _) = makeStore()
-        let a = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let project = store.repos[0].id
-        store.applyRegistryForTesting([a.id: .init(activity: .idle)])
-
-        XCTAssertNil(store.collapsedStatus(forProjectAt: project))
-    }
-
-    func testCollapsedStatusIsNilForAProjectWithNoSessions() {
-        let (store, _) = makeStore()
-        let session = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let project = store.repos[0].id
-        store.closeSession(session.id)
-
-        XCTAssertNil(store.collapsedStatus(forProjectAt: project))
-    }
-
-    /// Pins the tie-break spelled out in `collapsedStatus`'s doc comment rather than leaving it
-    /// incidental: `max(by:)` returns the FIRST maximal element on a tie, so when two children
-    /// are equally `.waiting`, the one that comes first in `repo.sessions` wins.
-    func testCollapsedStatusTieBreaksTowardTheFirstEquallyRankedChild() {
-        let (store, _) = makeStore()
-        let a = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let b = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let project = store.repos[0].id
+        let url = URL(fileURLWithPath: "/w/a", isDirectory: true)
+        let ids = (0..<4).map { _ in store.newSession(in: url).id }
         store.applyRegistryForTesting([
-            a.id: .init(activity: .waiting, waitingFor: "permission prompt"),
-            b.id: .init(activity: .waiting, waitingFor: "input needed"),
+            ids[0]: .init(activity: .busy, subagentCount: 4), ids[1]: .init(activity: .waiting),
+            ids[2]: .init(activity: .idle),
         ])
 
-        XCTAssertEqual(store.collapsedStatus(forProjectAt: project)?.waitingFor, "permission prompt")
+        let tally = store.tally(for: store.repos[0])
+        XCTAssertEqual(tally.waitingTabs, 1)
+        XCTAssertEqual(tally.working, 1, "a tab counts once, whatever its subagents")
+        XCTAssertEqual(tally.unread, 0)
     }
 
-    /// The regression this branch's decomposition of `.shell` introduced: before it, a tab
-    /// reporting `shell` had `activity == .shell`, survived `collapsedStatus`'s filter, and
-    /// drew a badge on the collapsed header. Now that tab is `.idle` and is filtered OUT by
-    /// `collapsedStatus`, so a collapsed project whose only active tab is idle-with-
-    /// background-work must not go silent — `projectHasBackgroundWork` has to carry the fact
-    /// `collapsedStatus` alone can no longer show.
+    func testAnIdleOrEmptyProjectSaysNothing() {
+        let (store, _) = makeStore()
+        let session = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
+        store.applyRegistryForTesting([session.id: .init(activity: .idle)])
+        XCTAssertTrue(store.tally(for: store.repos[0]).isEmpty)
+        store.closeSession(session.id)
+        XCTAssertTrue(store.tally(for: store.repos[0]).isEmpty)
+    }
+
+    func testUnreadTabsCountExceptASwarmsAgents() {
+        let persistence = SessionPersistenceTests.FakePersistence()
+        let store = SessionStore(provider: nil, persistence: persistence)
+        let url = URL(fileURLWithPath: "/w/a", isDirectory: true)
+        let mine = store.newSession(in: url).id, agent = store.newSession(in: url).id
+        store.newSession(in: url)
+        store.applyRegistryForTesting([mine: .init(activity: .idle), agent: .init(activity: .idle)])
+        store.markUnread(mine)
+        store.markUnread(agent)
+        XCTAssertEqual(store.tally(for: store.repos[0]).unread, 2)
+
+        store.setSessionIntakes([agent: UUID()])
+        XCTAssertEqual(store.tally(for: store.repos[0]).unread, 1, "an agent's work is read through its intake")
+    }
+
+    func testOpeningTheNeedsYouBadgeShowsTheTabThatWaits() {
+        let (store, _) = makeStore()
+        let url = URL(fileURLWithPath: "/w/a", isDirectory: true)
+        store.newSession(in: url)
+        let waiting = store.newSession(in: url).id
+        store.newSession(in: url)
+        let project = store.repos[0].id
+        store.setCollapsed(true, forProjectAt: project)
+        XCTAssertFalse(store.openWaitingSession(in: store.repos[0]), "no tab waits: the badge is a plan's")
+        XCTAssertTrue(store.repos[0].isCollapsed)
+
+        store.applyRegistryForTesting([waiting: .init(activity: .waiting)])
+        store.selectProject(project)
+        XCTAssertTrue(store.openWaitingSession(in: store.repos[0]))
+        XCTAssertEqual(store.selectedSessionID, waiting)
+        XCTAssertNil(store.selectedProjectID)
+        XCTAssertFalse(store.repos[0].isCollapsed)
+    }
+
+    /// A background command is not in the tally, but hover and VoiceOver still say it, so the flag
+    /// must survive every tab going idle.
     func testCollapsedProjectWithOnlyIdleBackgroundWorkStillSurfacesTheFlag() {
         let persistence = SessionPersistenceTests.FakePersistence()
         let id = UUID()
@@ -81,9 +85,7 @@ final class ProjectCollapseTests: XCTestCase {
         XCTAssertTrue(store.restore(directoryExists: { _ in true }))
         let project = store.repos[0].id
 
-        // The old signal is gone — this is the part that regressed.
-        XCTAssertNil(store.collapsedStatus(forProjectAt: project))
-        // The new one has to stand in for it.
+        XCTAssertTrue(store.tally(for: store.repos[0]).isEmpty)
         XCTAssertTrue(store.projectHasBackgroundWork(forProjectAt: project))
     }
 
@@ -94,17 +96,6 @@ final class ProjectCollapseTests: XCTestCase {
         store.applyRegistryForTesting([a.id: .init(activity: .busy)])
 
         XCTAssertFalse(store.projectHasBackgroundWork(forProjectAt: project))
-    }
-
-    func testCollapsedStatusDropsTheSubagentCount() {
-        let (store, _) = makeStore()
-        let a = store.newSession(in: URL(fileURLWithPath: "/w/a", isDirectory: true))
-        let project = store.repos[0].id
-        store.applyRegistryForTesting([a.id: .init(activity: .busy, subagentCount: 4)])
-
-        // The collapsed header already carries one number — the session count. A second
-        // number beside it reads as a second count of the same thing.
-        XCTAssertEqual(store.collapsedStatus(forProjectAt: project)?.subagentCount, 0)
     }
 
     func testSetCollapsedTogglesAndPersists() {

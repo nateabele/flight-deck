@@ -16,10 +16,26 @@ public enum LockText {
         return String(out)
     }
 
-    /// The same for an agent's or a task's name, cut at 60 characters.
+    /// A folder that an agent is to work in. In quotes only when it has a space, or its end would look like a
+    /// word of the sentence and a shell would take it for two.
+    static func shownFolder(_ path: String) -> String {
+        let path = shown(path)
+        return path.contains(where: \.isWhitespace) ? doubleQuoted(path) : path
+    }
+
+    /// The same as `shown` for an agent's or a task's name, cut at 60 characters.
     public static func shownName(_ name: String) -> String {
         let name = shown(name)
         return name.count <= 60 ? name : name.prefix(59) + "…"
+    }
+
+    /// A file for a command that a person copies: bare where a shell reads it as it is.
+    static func argument(_ path: String) -> String {
+        let path = shown(path)
+        // Git reads these as a pattern, which could name a file with somebody's work in it too.
+        if path.hasPrefix(":") || path.contains(where: { "*?[\\".contains($0) }) { return quoted(":(literal)" + path) }
+        let isPlain = path.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || "_./+@%-".unicodeScalars.contains($0)) }
+        return isPlain ? path : quoted(path)
     }
 
     /// One literal argument in a POSIX shell.
@@ -73,10 +89,22 @@ public enum LockText {
         return (isOpen(session) ? [ask] : []) + (canWait ? ["- Wait for it: flightdeck lock wait \(quoted(file))"] : [])
     }
 
+    /// A commit of files that a landing which stopped halfway left in the main checkout. No way around is named:
+    /// the files are put right by the person, and then the refusal ends. The agent takes them out of the index,
+    /// where `git add -A` put them, and commits its own files by path.
+    public static func halfLanding(_ files: [String]) -> String {
+        let shownFiles = files.prefix(10)
+        var lines = ["Flight Deck refused this commit: \(shownFiles.map(shown).joined(separator: ", ")) \(files.count == 1 ? "comes" : "come") from a landing that stopped halfway in the main checkout, and nobody has tested \(files.count == 1 ? "it" : "them") there."]
+        if files.count > 10 { lines.append("+\(files.count - 10) more") }
+        lines.append("Take \(files.count == 1 ? "it" : "them") out of the index first: git restore --staged -- " + shownFiles.map(argument).joined(separator: " "))
+        lines.append("Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>")
+        return lines.joined(separator: "\n")
+    }
+
     public static func refusedCommit(_ held: [LockEntry], top: String? = nil, canWait: Bool = true, isOpen: (UUID) -> Bool = { _ in true }) -> String {
         var lines = held.prefix(10).map { "Flight Deck refused this commit: \(editing($0))." }
         if held.count > 10 { lines.append("+\(held.count - 10) more") }
-        lines.append("Commit only your own files: git commit -m '…' -- <your files>")
+        lines.append("Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>")
         if let first = held.first { lines += commands(first, top, canWait, isOpen) }
         return lines.joined(separator: "\n")
     }

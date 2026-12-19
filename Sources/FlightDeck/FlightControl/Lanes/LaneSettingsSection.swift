@@ -10,9 +10,11 @@ struct LaneSettingsSection: View {
     @StateObject private var model: LaneSetupModel
     @Environment(\.controlActiveState) private var window
 
-    init(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL? = { nil }, keepsBranch: @escaping () -> Bool = { false }) {
+    init(project: String, preferences: PreferencesStore, lastLog: @escaping () -> URL? = { nil }, keepsBranch: @escaping () -> Bool = { false },
+         ownWorktrees: OwnWorktreesWatch? = nil) {
         self.init(project: project, preferences: preferences,
-                  model: LaneSetupModel(.live(project: project, preferences: preferences, lastLog: lastLog, keepsBranch: keepsBranch)))
+                  model: LaneSetupModel(.live(project: project, preferences: preferences, lastLog: lastLog, keepsBranch: keepsBranch,
+                                              ownWorktrees: ownWorktrees)))
     }
 
     /// `model`: one that a render has brought to the state it draws.
@@ -26,7 +28,7 @@ struct LaneSettingsSection: View {
         Section("Parallel intakes in \(URL(fileURLWithPath: project).lastPathComponent)") {
             header
             switch model.step {
-            case .closed: EmptyView()
+            case .closed: if model.hasOlderApproval { withdraw }
             case .looking: looking
             case .editing: LaneSettingsFields(model: model)
             case .reviewing(let settings): LaneCommandReview(model: model, settings: settings)
@@ -36,6 +38,7 @@ struct LaneSettingsSection: View {
         .onChange(of: preferences.laneSettingsProject) { openIfAsked() }
         // The file is in the repository: a pull may have changed it while the window was behind another.
         .onChange(of: window) { model.refresh() }
+        .task(id: window) { await model.look() }
     }
 
     private func openIfAsked() {
@@ -67,6 +70,16 @@ struct LaneSettingsSection: View {
         }
     }
 
+    private var withdraw: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            LaneCaption(LaneSettingsText.withdrawing)
+            Spacer(minLength: 0)
+            Button("Withdraw Approval") { model.withdraw() }
+                .fixedSize()
+                .accessibilityIdentifier("lanes-withdraw")
+        }
+    }
+
     private func press() {
         if model.step != .closed { model.close(); return }
         if case .invalid = model.state {
@@ -92,6 +105,9 @@ enum LaneSettingsText {
     /// Beside Stop Using Branches.
     static let stopping = "New intakes share main again. Intakes that have a branch, or are getting one, go on until their work has landed."
 
+    /// Beside Withdraw Approval.
+    static let withdrawing = "You approved the commands before. Without that approval, new intakes go on sharing main when the agents no longer use worktrees."
+
     struct Header: Equatable {
         var title: String
         var detail: String
@@ -112,6 +128,9 @@ enum LaneSettingsText {
         } else if state == .stopped {
             header.title = "Use branches again"
             header.detail = "Once you approve the commands, a second intake works on its own branch again."
+        } else if state == .ownWorktrees {
+            header.title = "Set up anyway"
+            header.detail = "Once you approve the commands, a second intake works on its own branch."
         }
         return header
     }
@@ -131,6 +150,8 @@ enum LaneSettingsText {
         case .finishingNeedsApproval:
             Header(title: "Changed since you approved it", detail: "Intakes that have a branch wait until you approve the commands. New intakes still share main.",
                    needsYou: true, button: "Review…")
+        case .ownWorktrees:
+            Header(title: "Not used", detail: "This project's agents already use their own worktrees, so new intakes share main.", button: "Set Up Anyway…")
         case .invalid(let why):
             Header(title: "The settings file cannot be used", detail: "\(why). Flight Deck does not write over it: correct it, or delete it and set up again.",
                    needsYou: true, button: "Show File")

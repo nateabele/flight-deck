@@ -76,6 +76,23 @@ final class OpenCodeRuntimeTests: XCTestCase {
         XCTAssertEqual(reported, [[.blocked("tests need a database")]])
     }
 
+    /// A request and the start of the tool it is for arrive in either order, and the mirror needs both.
+    func testTheCallAPermissionIsForIsWrittenBesideIt() throws {
+        func ask(_ id: String, _ call: String) -> OpenCodeSignal {
+            .prompt(session: "ses_root", line: #"{"call":"\#(call)","id":"\#(id)","kind":"permission","permission":"bash","type":"prompt.asked"}"#)
+        }
+        func start(_ call: String, session: String = "ses_root") -> OpenCodeSignal {
+            .toolStarted(session: session, call: call, line: #"{"call":"\#(call)","tool":"bash","type":"prompt.call"}"#)
+        }
+        func calls() throws -> [String] {
+            try String(contentsOf: mirror, encoding: .utf8).split(separator: "\n").filter { $0.contains("prompt.call") }.map(String.init)
+        }
+        send(start("a"), start("a"), ask("per_1", "a"), ask("per_2", "b"), start("b"), start("b"), start("never-asked"))
+        XCTAssertEqual(try calls().map { $0.contains(#""a""#) ? "a" : "b" }, ["a", "b"])
+        send(.turnEnded(session: "ses_root"), ask("per_3", "a"))
+        XCTAssertEqual(try calls().count, 2, "a finished turn's calls are forgotten")
+    }
+
     func testAStrangersSignalsAreIgnored() {
         send(.activity(session: "ses_other", .busy), .title(session: "ses_other", "x"))
         XCTAssertEqual(events, [])
