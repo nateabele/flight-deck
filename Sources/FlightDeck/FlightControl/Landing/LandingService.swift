@@ -86,7 +86,8 @@ final class LandingService: LandingSurface {
         guard let record = swarms?.record(id: swarm), record.keepsLane, load() else { return }
         let landings = project(SwarmService.key(record.project))
         guard isOn(record.project) else { return }
-        await landings.launched()
+        // Its `conclude` takes the merge, which an answer of the Integrator may take as well.
+        await landings.alone { await landings.launched() }
         guard isOn(record.project), let record = swarms?.record(id: swarm) else { return }
         await landings.beginIfDue(record)
         if landings.run(for: record) != nil { landings.kick() }

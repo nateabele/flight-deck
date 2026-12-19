@@ -65,6 +65,12 @@ extension ProjectLandings {
             // It says something only about the files it ran on, red or green: a red main lets a red branch land.
             if !isMain || mainTest(main, for: run)?.isChecked != true {
                 guard let strayed = await git.strayed(from: isMain ? main : merge, in: landing) else {
+                    // Somebody removed it: git will never say, and nothing else ends the wait.
+                    if !FileManager.default.fileExists(atPath: landing + "/.git") {
+                        forget(test, of: run)
+                        fail(run, LandingText.folderGone)
+                        return false
+                    }
                     waits(run, for: .retrying("git does not answer in the landing folder"))
                     return false
                 }

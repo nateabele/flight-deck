@@ -156,6 +156,8 @@ public enum LandingText {
     public static let cutOff = "the tests were cut off twice"
     public static let timedOut = "the tests took longer than 3 hours"
     /// `why` is the runner's own: the login shell ended first, or the folder could not be opened.
+    /// The folder of a test run was removed while the tests ran, so git cannot say what they ran on.
+    public static let folderGone = "the landing folder was removed while the tests ran, so they say nothing about this branch. Retry makes it again"
     public static func nothingRan(_ why: String) -> String { "the tests did not run" + (why.isEmpty ? "" : ": " + plain(why)) }
     /// Why a test run says nothing about the merge. `files`: what is not as it was when the run began.
     public enum Disturbed: Codable, Equatable, Sendable {

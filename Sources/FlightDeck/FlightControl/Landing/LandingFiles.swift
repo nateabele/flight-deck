@@ -70,11 +70,13 @@ extension ProjectLandings {
         let answer = await git.land(merge, branch: main, checkout: project)
         switch answer {
         // Git can have stopped anywhere, or still be at it. Its files say which (`isUpdateSettled`).
-        case .partly, .failed:
+        // `.mainMoved` too: it is also the answer to a merge that failed, after it wrote a part.
+        case .partly, .failed, .mainMoved:
             guard await isUpdateSettled() else { return false }
-            if await git.isIn(merge, "HEAD", in: project) == true { landed(run, merge); return true }
+            // By main's own name: the checkout may have changed to another branch in that moment.
+            if await git.isIn(merge, "refs/heads/" + main, in: project) == true { landed(run, merge); return true }
         // It refused before it wrote anything.
-        case .landed, .mainMoved, .busy, .inTheWay, .wrongBranch: book.moving = nil
+        case .landed, .busy, .inTheWay, .wrongBranch: book.moving = nil
         }
         switch answer {
         case .landed:

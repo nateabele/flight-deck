@@ -8,18 +8,22 @@ final class LaneGitRunner: CommandRunner, @unchecked Sendable {
     private let home: String
     private var asked: [[String]] = []
     private var held: @Sendable (String) -> Bool = { _ in false }
+    private var failing: @Sendable ([String]) -> Bool = { _ in false }
 
     init(home: String) { self.home = home }
 
     var calls: [[String]] { lock.withLock { asked } }
     func forget() { lock.withLock { asked = [] } }
     /// Git hangs in the folders that `which` names.
+    /// Git does not answer to the calls that `which` names.
+    func fail(_ which: @escaping @Sendable ([String]) -> Bool) { lock.withLock { failing = which } }
     func hold(_ which: @escaping @Sendable (String) -> Bool) { lock.withLock { held = which } }
 
     func run(executable: String, arguments: [String], cwd: URL, environment: [String: String],
              processGroup: Bool, onSpawn: (@Sendable (Int32) -> Void)?) async throws -> CommandResult {
         lock.withLock { asked.append(arguments) }
         while lock.withLock({ held(cwd.path) }) { try await Task.sleep(nanoseconds: 5_000_000) }
+        if lock.withLock({ failing(arguments) }) { throw CocoaError(.fileReadUnknown) }
         var environment = environment
         environment["HOME"] = home
         environment["XDG_CONFIG_HOME"] = nil

@@ -255,6 +255,22 @@ final class LandingSafetyTests: XCTestCase {
         XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Integrator was at work in the landing folder meanwhile")
     }
 
+    /// Git cannot read a folder that somebody removed during the tests. The wait ends with a reason, and Retry goes on.
+    func testALandingFolderRemovedDuringTheTestsEndsTheRunWithAReason() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try r.gate(turn)
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the tests run") { r.ran.count == 1 }
+        try FileManager.default.removeItem(atPath: r.folder)
+        try letGo(1)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        XCTAssertEqual(try r.line(b), "Landing stopped: the landing folder was removed while the tests ran, so they say nothing about this branch. Retry makes it again")
+        try r.gate("true")
+        let retry = await r.request(Op.retry, b)
+        XCTAssertEqual(retry.status, "ok", retry.text ?? "")
+        try await r.landed(b, "b1.swift")
+    }
+
     /// What ran is not the merge then, whoever made that commit.
     func testAnotherCommitInTheFolderNeverCounts() async throws {
         let (_, b) = try await r.two(b: ["b1"])
@@ -373,6 +389,25 @@ final class LandingSafetyTests: XCTestCase {
         try await r.finish("b2", in: b)
         try await r.landed(b, "b1.swift")
         XCTAssertFalse(r.alerts.contains { $0.body.contains("b1 was closed") }, "\(r.alerts)")
+    }
+
+    /// Git does not say whether the changes are there. That is not "they are not".
+    func testNoAnswerAboutTheSameChangesIsNotSaidToBeMissing() async throws {
+        let (_, b) = try await r.two(b: ["b1", "b2", "b3"], waves: [1: ["b1", "b2"], 2: ["b3"]])
+        let checkout = try lane(b), branch = try XCTUnwrap(try r.lane.swarm(b).laneRef).branch
+        try await r.lane.git("checkout", "-q", "-b", "aside", in: checkout)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.lane.git("checkout", "-q", branch, in: checkout)
+        try await r.lane.git("commit", "-q", "--allow-empty", "-m", "before", in: checkout)
+        try await r.lane.git("cherry-pick", "aside", in: checkout)
+        r.lane.service.resume(swarm: try r.lane.swarm(b).id)
+        r.lane.runner.fail { $0.first == "cherry" }
+        try await r.finish("b2", in: b)
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertFalse(said(b).contains("is not on"), said(b))
+        XCTAssertFalse(r.alerts.contains { $0.body.contains("b1 was closed") }, "\(r.alerts)")
+        XCTAssertNil(r.read("b1.swift"), "nothing landed on a guess")
     }
 
     /// One press says that nothing is missing, and lands the rest.

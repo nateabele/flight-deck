@@ -293,7 +293,11 @@ extension ProjectLandings {
                 guard let isSomewhere = await git.isOnABranch(commit, in: project) else { return nil }
                 guard isSomewhere else { continue }
                 // Rebased or cherry-picked by hand, with its branch kept.
-                for tip in tips where !isThere { isThere = await hasSameChanges(commit, tip) }
+                for tip in tips where !isThere {
+                    // No answer is not "no": the card would say that work is missing.
+                    guard let same = await hasSameChanges(commit, tip) else { return nil }
+                    isThere = same
+                }
                 if !isThere { found.there.remove(wave); found.missing.append(task) }
             }
         }
@@ -301,11 +305,11 @@ extension ProjectLandings {
         return found
     }
 
-    /// False also when git could not say, and then it is asked again.
-    private func hasSameChanges(_ commit: String, _ tip: String) async -> Bool {
+    /// Nil when git could not say, and then it is asked again.
+    private func hasSameChanges(_ commit: String, _ tip: String) async -> Bool? {
         let pair = "same " + commit + " " + tip
         if let known = contained[pair] { return known }
-        guard let has = await git.hasSameChanges(as: commit, in: tip, checkout: project) else { return false }
+        guard let has = await git.hasSameChanges(as: commit, in: tip, checkout: project) else { return nil }
         contained[pair] = has
         return has
     }

@@ -976,7 +976,6 @@ final class SwarmController {
         // A wave can end while br lists the next one's tasks, or while the agent starts. Its landing is asked
         // before any of those is claimed (`look`), so nothing may be waited for between this and the claim.
         if record.laneRef != nil {
-            while handledReport != deps.inProgress.number { _ = await freeEndedTasks() }
             _ = await freeEndedTasks(isAskingAll: true)
             guard isLive(session) else { return }
         }
