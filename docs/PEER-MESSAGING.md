@@ -53,33 +53,56 @@ CLI without reloading MCP configuration.
 ## Delivery and permissions
 
 `sent` with `"confirmed":true` means that the receiving helper has the whole message in its
-journal, not that a model read the message, completed a task, or started a turn. The receiver says so on the
-connection the message came on (`peer_taken`), and the sender keeps that connection open
-until then. Three things can happen instead:
+journal, not that a model read the message, completed a task, or started a turn. The receiver
+says so on the connection the message came on (`peer_taken`), and the sender keeps that
+connection open until then. Other things can happen:
 
-- **The receiver refuses it** (`peer_refused`: 32 connections open, a wrong token, a message
-  for another session, a journal it cannot write). The send fails with the reason, exit 1.
+- **The receiver refuses it** (`peer_refused`): 32 connections are open, 100 messages already wait
+  for approval, a person denied this message, the journal cannot be written. The send fails with
+  the reason, exit 1. Only a short code goes over the socket, and the sender says it in its own
+  words (`PeerRefusal`): any program of this user can listen at an address, and its text would
+  reach an agent as Flight Deck's. A refused message is not remembered and can be sent again,
+  except one that a person denied.
 - **Nothing confirms it** within 6 s, or the receiver closes without a word. The send ends as
-  "outcome unknown", exit 3. The connection stays open for another 30 s, so a receiver that
-  was only late still gets the message.
-- **Claude's own inbox** confirms nothing: it reads the message and closes the same way whether
-  it took the message or dropped it (observed with Claude Code 2.1.348). So a send to it ends
-  when the message is written, and the answer says `"confirmed":false` with a note. The helper tells the two apart by the
-  process that listens, and never writes a confirmation to a program that is not a helper.
+  "outcome unknown", exit 3. The message can still arrive: the connection stays open for another
+  30 s, and a receiver that had accepted it reads it whenever it wakes, also after that.
+- **Claude's own inbox** confirms nothing: it reads the message and closes the same way whether it
+  took the message or dropped it (observed with Claude Code 2.1.348). So a send to it ends when the
+  message is written, and the answer says `"confirmed":false` with a note. The helper tells the two
+  apart by the process that listens, and never writes to a program that is not a helper.
+- **The message answers a waiting `ask`.** It goes to that call and through no inbox, so the answer
+  has `"answered"` and no `"confirmed"`.
+
+### Sending the same message again
 
 An identical send within 2 minutes of one that was `sent` is not delivered again and comes back
-with `"duplicate":true`. After "outcome unknown" it is sent again under the same message id, and
-the receiver takes an id once, so the message arrives once whether or not the first did.
-`ask` has no such guard.
+with `"duplicate":true`. After "outcome unknown" it goes out again under the same message id, and
+it stays unknown until one is confirmed or 2 minutes pass: a repeat that fails says nothing about
+the first.
+
+That makes a repeat safe in one case, and the error text says so only then: a `send` to a helper,
+with the app running all the time. The app makes the id and forgets it when it ends; a command
+cannot know that it repeats an earlier one. A helper takes an id once, and its journal remembers it.
+Claude's inbox does not: 2.1.348 dropped a repeat after 4 s and took one after 114 s. `ask` has no
+such guard. In every other case look at the target's timeline first.
+
+### A helper and its app
+
+A helper ends when its app ends, by a quit, a crash or an install. It watches the app's process,
+the app stops it on a quit, and no tab inherits its pipes. One helper at a time has a tab's journal
+(`lock` beside it).
+
+In builds before 2026-12-16 the tabs inherited the pipes, so a helper could live on for as long as a
+tab did, confirm messages that nobody handed on, and write the journal that a new helper used. At
+its start the app stops such a helper when it is certainly its own (`PeerOrphans`): this user's, its
+parent gone, its tab in this app's state folder and its socket in this app's socket folder. It
+leaves every other one alone and logs why.
 
 A helper from before 2026-12-15 confirms nothing, so a send to one arrives but ends as "outcome
 unknown". One that sends still closes at once; if the receiver is too late to identify it, the
-message is lost. An install does not leave one behind: a helper is a child of the app and not of
-the tab, it ends when the app does, and the swap script also kills it before it starts the new
-app, which then starts new helpers for the tabs that are still open. The two can meet only if two
-copies of the app from different builds run at the same time. A `flightdeck` command that was
-already running in a tab keeps its old code, but it talks only to the app's control socket. Every connection that is dropped gives one line in the app's log (category `peer`) with
-the reason, never with what was in it.
+message is lost. Claude's `SendMessage` keeps its connection open until the receiver closes
+(observed for a receipt), but gives up after some seconds. Every connection that is dropped gives
+one line in the app's log (category `peer`) with the reason, never with what was in it.
 
 Inbox events have durable cursors. Native
 held/denied/expired/released receipts and idle subscriptions retain their meanings.

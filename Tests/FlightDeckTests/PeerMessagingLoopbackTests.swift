@@ -36,6 +36,7 @@ final class PeerMessagingLoopbackTests: XCTestCase {
     private var spy: SpyInjector!
     private var first: Session!, second: Session!
     private var helperURL: URL?
+    private var quitting: NotificationCenter!
 
     override func setUp() async throws { try await start() }
 
@@ -66,7 +67,7 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path))
         helperURL = helper
         peers = PeerMessagingService(store: store, preferences: harness.preferences, executable: helper,
-            stateDirectory: root.appendingPathComponent("peers"))
+            stateDirectory: root.appendingPathComponent("peers"), quitting: { quitting = NotificationCenter(); return quitting }())
         harness.service.peerMessaging = peers
         _ = try await peers.request(.init(operation: "receive"), caller: .session(first.id))
         _ = try await peers.request(.init(operation: "receive"), caller: .session(second.id))
@@ -77,8 +78,8 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         peers = nil; harness = nil; store = nil
         try? FileManager.default.removeItem(at: root)
     }
-    private func waitFor(_ predicate: @escaping () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(5)
+    private func waitFor(seconds: TimeInterval = 5, _ predicate: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
         while !predicate(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(predicate(), "peer delivery never reached its observable endpoint")
     }
@@ -193,6 +194,16 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         try await waitFor { !FileManager.default.fileExists(atPath: socket) }
         XCTAssertNil(peers.endpointAddress(for: second.id))
     }
+    func testHelpersStopWhenTheAppQuits() async throws {
+        let pids = try [first, second].map { tab in
+            let path = try PeerJSON.path(try XCTUnwrap(peers.endpointAddress(for: tab!.id))) as NSString
+            return try XCTUnwrap(Int32((path.lastPathComponent as NSString).deletingPathExtension))
+        }
+        quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+        try await waitFor { pids.allSatisfy { kill($0, 0) != 0 } }
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertNil(peers.endpointAddress(for: first.id), "a helper that the quit stopped is not started again")
+    }
     func testUnexpectedHelperExitIsSupervisedEvenWhenTabStaysIdle() async throws {
         let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
         let pid = try XCTUnwrap(Int32(((try PeerJSON.path(address) as NSString).lastPathComponent as NSString).deletingPathExtension))
@@ -266,7 +277,69 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         }
         client.connect(toLocal: path.path, lastSeq: 0)
         await fulfillment(of: [replied], timeout: 60)
-        XCTAssertEqual(code, WirePeerRequest.unknownOutcome)
+        XCTAssertEqual(code, WirePeerRequest.unknownOutcomeOnce, "the receiver is a helper")
+    }
+
+    /// The answer to a waiting `ask` goes to that call and not through an inbox.
+    func testASendThatAnswersAnAskSaysSo() async throws {
+        let asker = store.newSession(in: root, agent: .grok), other = store.newSession(in: root, agent: .grok)
+        async let asked = peers.request(.init(operation: "ask", target: other.id.uuidString, message: "which?", timeout: 60), caller: .session(asker.id))
+        let deadline = Date().addingTimeInterval(30)
+        var inbox = ""
+        while !inbox.contains("which?"), Date() < deadline {
+            inbox = try await peers.request(.init(operation: "receive"), caller: .session(other.id))
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let sent = try await peers.request(.init(operation: "send", target: asker.id.uuidString, message: "this one"), caller: .session(other.id))
+        let reply = try await asked
+        XCTAssertTrue(reply.contains("this one"), reply)
+        XCTAssertTrue(sent.contains("\"answered\""), sent)
+        XCTAssertFalse(sent.contains("confirmed"), sent)
+    }
+
+    // MARK: - The command itself
+
+    /// `flightdeck peer` from this build, against this test's own control socket.
+    private func command(_ arguments: [String], socket: URL) throws -> (Process, () -> String) {
+        let process = Process(), errors = Pipe()
+        process.executableURL = try XCTUnwrap(helperURL).deletingLastPathComponent().appendingPathComponent("flightdeck")
+        process.arguments = ["peer"] + arguments
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": root.path,
+            "DYLD_FRAMEWORK_PATH": try XCTUnwrap(process.executableURL).deletingLastPathComponent().path, ControlEnvironment.socketVariable: socket.path,
+            "FLIGHT_DECK_STATE_DIR": root.path, ControlEnvironment.sessionVariable: first.id.uuidString,
+            ControlEnvironment.callerVariable: ControlEnvironment.token(for: first.id, secret: harness.service.controlSecret)]
+        process.standardOutput = errors; process.standardError = errors
+        try process.run()
+        return (process, { String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) })
+    }
+    func testTheCommandExitsThreeWhenTheOutcomeIsUnknown() async throws {
+        let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
+        let pid = try XCTUnwrap(Int32(((try PeerJSON.path(address) as NSString).lastPathComponent as NSString).deletingPathExtension))
+        let socket = root.appendingPathComponent("control.sock")
+        try await harness.service.startLocal(at: socket)
+        kill(pid, SIGSTOP)
+        defer { kill(pid, SIGCONT) }
+        let (waiting, output) = try command(["send", address, "hello"], socket: socket)
+        try await waitFor(seconds: 60) { !waiting.isRunning }
+        XCTAssertEqual(waiting.terminationStatus, 3)
+        let said = output()
+        XCTAssertTrue(said.contains("outcome unknown") && said.contains("does not deliver it twice, unless Flight Deck restarts"), said)
+    }
+    func testTheCommandExitsThreeWhenFlightDeckGoesAway() async throws {
+        let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
+        let pid = try XCTUnwrap(Int32(((try PeerJSON.path(address) as NSString).lastPathComponent as NSString).deletingPathExtension))
+        let socket = root.appendingPathComponent("control.sock")
+        try await harness.service.startLocal(at: socket)
+        kill(pid, SIGSTOP)
+        defer { kill(pid, SIGCONT) }
+        let (waiting, output) = try command(["send", address, "hello"], socket: socket)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertTrue(waiting.isRunning, "precondition: the request is under way")
+        harness.service.stop()
+        try await waitFor(seconds: 60) { !waiting.isRunning }
+        XCTAssertEqual(waiting.terminationStatus, 3)
+        let said = output()
+        XCTAssertTrue(said.contains("outcome unknown") && said.contains("can deliver it twice"), said)
     }
 
     // MARK: - App notices to a Claude tab

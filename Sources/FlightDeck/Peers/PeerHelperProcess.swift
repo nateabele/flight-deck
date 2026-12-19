@@ -28,6 +28,11 @@ final class PeerHelperProcess {
     init(executable: URL, arguments: [String], directory: String) {
         process.executableURL = executable; process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: directory)
+        // Everything the app starts inherits what is not close-on-exec, and tabs outlive the app: a
+        // tab that holds an end of these pipes keeps the helper alive too.
+        for end in [input, output].flatMap({ [$0.fileHandleForReading, $0.fileHandleForWriting] }) {
+            _ = fcntl(end.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        }
         process.standardInput = input; process.standardOutput = output
         // A helper never prints payloads or tokens on stderr. Use the app's inherited log
         // rather than another undrained pipe that could deadlock on a diagnostic burst.
@@ -76,7 +81,7 @@ final class PeerHelperProcess {
             address = "uds:" + path
             readyContinuation?.resume(); readyContinuation = nil
         } else if let id = object["id"] as? Int, let call = pending.removeValue(forKey: id) {
-            if let why = object["unknown"] as? String { call.continuation.resume(throwing: PeerFailure.unknown(why)) }
+            if let why = object["unknown"] as? String { call.continuation.resume(throwing: PeerFailure.unknown(why, takesIDsOnce: object["once"] as? Bool ?? false)) }
             else if let error = object["error"] as? String { call.continuation.resume(throwing: PeerFailure.invalid(error)) }
             else { call.continuation.resume(returning: object["result"] ?? [:]) }
         } else { onEvent?(object) }

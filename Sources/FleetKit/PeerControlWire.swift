@@ -5,6 +5,8 @@ import Foundation
 public struct WirePeerRequest: Codable, Equatable, Sendable {
     /// The error code of a send or ask that may have arrived: neither sent nor failed.
     public static let unknownOutcome = "peer_unknown"
+    /// The same, when the same send again within two minutes cannot deliver it twice.
+    public static let unknownOutcomeOnce = "peer_unknown_once"
     public var operation: String
     public var target: String?
     public var message: String?

@@ -37,21 +37,29 @@ final class PeerSendConfirmationTests: XCTestCase {
         sockets = []; helpers = []
         try? FileManager.default.removeItem(at: root)
     }
-    private func helper(_ name: String) async throws -> Helper {
+    /// With `fileLimit`, no file the helper writes can pass that many blocks of 512 bytes: a full disk.
+    private func helper(_ name: String, mode: String = "prompting", fileLimit: Int? = nil) async throws -> Helper {
         let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let process = PeerHelperProcess(executable: checkout.appendingPathComponent("DerivedData/Build/Products/Debug/flightdeck-peer"),
-            arguments: ["serve", "--session", UUID().uuidString, "--name", name, "--agent", "codex", "--mode", "prompting",
-                        "--state-dir", root.appendingPathComponent(name).path, "--config", root.appendingPathComponent("config").path,
-                        "--socket-dir", root.appendingPathComponent("s").path], directory: root.path)
+        var program = checkout.appendingPathComponent("DerivedData/Build/Products/Debug/flightdeck-peer")
+        var arguments = ["serve", "--session", UUID().uuidString, "--name", name, "--agent", "codex", "--mode", mode,
+                         "--state-dir", root.appendingPathComponent(name).path, "--config", root.appendingPathComponent("config").path,
+                         "--socket-dir", root.appendingPathComponent("s").path]
+        if let fileLimit {
+            arguments = ["-c", "trap '' XFSZ; ulimit -f \(fileLimit); exec \"$0\" \"$@\"", program.path] + arguments
+            program = URL(fileURLWithPath: "/bin/sh")
+        }
+        let process = PeerHelperProcess(executable: program, arguments: arguments, directory: root.path)
         let helper = Helper(process)
         try await process.start()
         helpers.append(helper)
         return helper
     }
     /// The message id of a confirmed send, or the error's text.
-    private func send(_ text: String, from: Helper, to: Helper) async -> Result<String, PeerFailure> {
+    private func send(_ text: String, id: String? = nil, from: Helper, to: Helper) async -> Result<String, PeerFailure> {
         do {
-            let result = try await from.process.call("send", ["to": to.address, "message": text]) as? [String: Any]
+            var params: [String: Any] = ["to": to.address, "message": text]
+            params["msg_id"] = id
+            let result = try await from.process.call("send", params) as? [String: Any]
             return .success(result?["msg_id"] as? String ?? "")
         } catch { return .failure(.invalid(String(describing: error))) }
     }
@@ -144,6 +152,90 @@ final class PeerSendConfirmationTests: XCTestCase {
         XCTAssertEqual(PeerMessagingService.body(of: (frame?["message"] as? [String: Any])?["content"] as? String ?? ""), text)
     }
 
+    // MARK: - A message that is not handed on is refused
+
+    private func assertRefused(_ result: Result<String, PeerFailure>, _ part: String, line: UInt = #line) {
+        guard case .failure(let error) = result else { return XCTFail("confirmed, and nobody gets it", line: line) }
+        XCTAssertTrue(error.description.contains("not delivered") && error.description.contains(part), error.description, line: line)
+    }
+    private func held(by helper: Helper) async throws -> [String] {
+        (try await helper.process.call("pending") as? [String: Any])?["held"] as? [String] ?? []
+    }
+
+    /// 100 messages wait for a person. The next one is turned away, and can be sent again later.
+    func testAMessageThatFindsTheApprovalQueueFullIsRefused() async throws {
+        let a = try await helper("a"), b = try await helper("b", mode: "bypass")
+        for index in 0..<100 { _ = try await send("wait \(index)", from: a, to: b).get() }
+        let waiting = try await held(by: b)
+        XCTAssertEqual(waiting.count, 100, "precondition")
+        let id = UUID().uuidString.lowercased()
+        assertRefused(await send("one too many", id: id, from: a, to: b), "approval")
+        _ = try await b.process.call("approve", ["message_id": waiting[0], "accept": false])
+        let again = await send("one too many", id: id, from: a, to: b)
+        XCTAssertEqual(try? again.get(), id)
+        let now = try await held(by: b)
+        XCTAssertTrue(now.contains(id), "it was remembered as taken although it was turned away")
+    }
+    func testAMessageThatAPersonDeniedIsNotConfirmedWhenItIsSentAgain() async throws {
+        let a = try await helper("a"), b = try await helper("b", mode: "bypass")
+        let id = try await send("please", from: a, to: b).get()
+        _ = try await b.process.call("approve", ["message_id": id, "accept": false])
+        assertRefused(await send("please", id: id, from: a, to: b), "denied")
+        let now = try await held(by: b)
+        XCTAssertEqual(now, [], "a person is not asked twice about one message")
+    }
+    /// A write that fails half way leaves nothing behind, so the next message is whole.
+    func testAMessageThatDoesNotFitOnTheDiskIsRefusedAndTheNextIsTaken() async throws {
+        let a = try await helper("a"), b = try await helper("b", fileLimit: 16)
+        let first = try await send("small", from: a, to: b).get()
+        assertRefused(await send(String(repeating: "x", count: 20_000), from: a, to: b), "journal")
+        let second = try await send("small again", from: a, to: b).get()
+        try await assertArrivedOnce([first, second], at: [b])
+        let journal = try String(contentsOf: root.appendingPathComponent("b/events.jsonl"), encoding: .utf8)
+        for line in journal.split(separator: "\n") { XCTAssertNotNil(PeerJSON.object(Data(line.utf8)), "a torn record: \(line.prefix(60))") }
+    }
+
+    /// An endpoint in this process, whose journal can be made to fail.
+    private func endpoint() throws -> (PeerEndpoint, () -> [[String: Any]]) {
+        final class Box { var events: [[String: Any]] = [] }
+        let endpoint = try PeerEndpoint(sessionID: UUID().uuidString, name: "here", agent: "codex", mode: "prompting",
+            configs: [root.appendingPathComponent("config").path], socketDirectory: root.appendingPathComponent("s").path,
+            stateDirectory: root.appendingPathComponent("here").path)
+        let box = Box()
+        endpoint.emit = { box.events.append($0) }
+        addTeardownBlock { @MainActor in endpoint.stop {} }
+        return (endpoint, { box.events })
+    }
+    /// The record is written, so a restarted helper would hand it on. This one does too.
+    func testAMessageIsHandedOnWhenOnlyTheFlushFails() async throws {
+        let (here, events) = try endpoint()
+        here.flush = { _ in throw PeerFailure.invalid("no flush") }
+        let a = try await helper("a")
+        _ = try await a.process.call("send", ["to": here.address, "message": "hello"])
+        try await waitFor("it is in the journal and nobody saw it") { events().contains { $0["type"] as? String == "message" } }
+        XCTAssertTrue(events().contains { ($0["message"] as? String)?.contains("no flush") == true }, "and the failure is logged")
+    }
+    func testAnApprovedMessageThatCannotBeWrittenStaysHeld() async throws {
+        let (here, events) = try endpoint()
+        let a = try await helper("a", mode: "bypass")
+        _ = try await a.process.call("send", ["to": here.address, "message": "hello"])
+        func held() -> [[String: Any]] { events().filter { $0["type"] as? String == "held" } }
+        try await waitFor("it is held") { held().count == 1 }
+        let id = try XCTUnwrap(held()[0]["message_id"] as? String)
+        func approve() -> Result<Any, Error> {
+            var result: Result<Any, Error> = .failure(PeerFailure.invalid("no answer"))
+            here.request("approve", ["message_id": id, "accept": true]) { result = $0 }
+            return result
+        }
+        let write = here.append
+        here.append = { _, _ in throw PeerFailure.invalid("disk full") }
+        XCTAssertThrowsError(try approve().get(), "it was approved and lost")
+        XCTAssertEqual(held().count, 2, "the app must ask again")
+        here.append = write
+        XCTAssertNoThrow(try approve().get())
+        XCTAssertTrue(events().contains { $0["type"] as? String == "message" })
+    }
+
     // MARK: - A receiver that is late, gone or full
 
     func testAReceiverThatIsBusyForASecondStillGetsTheMessage() async throws {
@@ -175,6 +267,28 @@ final class PeerSendConfirmationTests: XCTestCase {
         kill(b.pid, SIGKILL)
         guard case .failure(let error) = await sending else { return XCTFail("nobody read it, and the sender was told \"sent\"") }
         XCTAssertTrue(error.description.contains("outcome unknown"), error.description)
+    }
+
+    /// The first copy may still arrive after a second try failed, so what is known of it is kept.
+    func testAReceiptForTheFirstCopyIsFoundAfterASecondTryFailed() async throws {
+        let a = try await helper("a"), b = try await helper("b", mode: "bypass")
+        kill(b.pid, SIGSTOP)
+        let id = UUID().uuidString.lowercased()
+        guard case .failure = await send("hello", id: id, from: a, to: b) else { return XCTFail("precondition: unknown") }
+        let path = try PeerJSON.path(b.address)
+        while true {  // until b's queue of connections is full
+            let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+            guard try PeerSocket.withAddress(path, { Darwin.connect(fd, $0, $1) }) == 0 else { close(fd); break }
+            sockets.append(fd)
+        }
+        guard case .failure(let error) = await send("hello", id: id, from: a, to: b) else { return XCTFail("precondition: refused") }
+        XCTAssertTrue(error.description.contains("connect failed"), error.description)
+        for fd in sockets { close(fd) }
+        sockets = []
+        kill(b.pid, SIGCONT)
+        try await waitFor("the first copy was held, and its receipt was ignored") {
+            a.events.contains { $0["type"] as? String == "receipt" && (($0["frame"] as? [String: Any])?["orig_msg_id"] as? String) == id }
+        }
     }
 
     private func connect(to helper: Helper) async throws -> Int32 {

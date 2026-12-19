@@ -5381,11 +5381,12 @@ A to E are the five projects that had Flight Control on. Left:
   read the sender's pid (`LOCAL_PEERPID` fails with `ENOTCONN`), so it dropped the message. Now the receiver confirms.
   Left:
   - Claude's own inbox confirms nothing, so `sent` to a Claude tab still means only "written"; the answer says so with
-    `"confirmed":false`. When it drops a message
-    it sends a `peer_message_status` receipt with status `dropped`, and `PeerEndpoint.handle` ignores that status: it
-    knows only held, denied, expired and delivered. Reporting it would close the last gap.
-  - A helper from before the fix can still lose what it sends. It ends with the app that started it, so this takes two
-    copies of the app from different builds, running at once.
+    `"confirmed":false`. When it drops a message it sends a `peer_message_status` receipt with status `dropped`, and
+    `PeerEndpoint.handle` ignores that status: it knows only held, denied, expired and delivered.
+  - The ids that make a repeated send safe are in the app's memory, so a restart of the app forgets them. Kept on disk
+    they would hold over a restart, and the text could promise more.
+  - A helper of a build before 2026-12-16 can outlive its app. The next start of the app stops those that are certainly
+    its own and logs the rest (`PeerOrphans`). Until then one can confirm a message that nobody hands on.
 - **An edit made by a shell command takes no lock** (`sed`, a generator). Only the guard sees it, at the commit.
 - **OpenCode has no edit hook, and the guard does not see its commits either.** The plan counted on the guard. But
   OpenCode runs commands in its account's `opencode serve`, which Flight Deck starts without a tab's variables

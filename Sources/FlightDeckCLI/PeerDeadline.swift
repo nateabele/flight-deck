@@ -25,22 +25,30 @@ enum PeerDeadline {
         guard ["send", "ask"].contains(request.operation) else {
             return ("peer \(request.operation) timed out after \(waited) s", 1)
         }
-        return (unknownOutcome(for: request, said: "outcome unknown: Flight Deck did not answer within \(waited) s"), unknownOutcomeExit)
+        return (unknownOutcome(for: request, said: "outcome unknown: Flight Deck did not answer within \(waited) s", once: false), unknownOutcomeExit)
+    }
+
+    /// The error text and exit code when Flight Deck went away after it had the request.
+    static func connectionLost(for request: WirePeerRequest) -> (message: String, exitCode: Int32) {
+        (unknownOutcome(for: request, said: "outcome unknown: Flight Deck closed the connection", once: false), unknownOutcomeExit)
     }
 
     /// The error text and exit code for an error the app answered with.
     static func refusal(code: String, message: String?, for request: WirePeerRequest) -> (message: String, exitCode: Int32) {
-        guard code == WirePeerRequest.unknownOutcome else { return (message ?? code, 1) }
-        return (unknownOutcome(for: request, said: message ?? "outcome unknown"), unknownOutcomeExit)
+        guard [WirePeerRequest.unknownOutcome, WirePeerRequest.unknownOutcomeOnce].contains(code) else { return (message ?? code, 1) }
+        return (unknownOutcome(for: request, said: message ?? "outcome unknown", once: code == WirePeerRequest.unknownOutcomeOnce),
+                unknownOutcomeExit)
     }
 
-    /// What the caller can do about it. The app sends an identical `send` again under the same id
-    /// (`PeerSendDeduper`), and the receiver takes an id once. An `ask` has no such guard.
-    private static func unknownOutcome(for request: WirePeerRequest, said: String) -> String {
-        let check = "Check with: flightdeck timeline \(request.target ?? "TARGET")"
-        return request.operation == "ask"
-            ? "peer ask \(said). The question may still arrive, so asking again can ask it twice. \(check)"
-            : "peer send \(said). The message may still arrive. \(check). "
-                + "To send it again, use exactly the same command within 2 minutes: the message then arrives only once."
+    /// Only the app can say that a repeat is safe: it sends the same message again under the same id
+    /// (`PeerSendDeduper`), it knows whether the receiver takes an id once, and it forgets the id when
+    /// it ends. A command cannot know that it repeats an earlier one, so it cannot make the id itself.
+    /// An `ask` has no such guard.
+    private static func unknownOutcome(for request: WirePeerRequest, said: String, once: Bool) -> String {
+        let repeated = once && request.operation == "send"
+            ? "The same command again within 2 minutes does not deliver it twice, unless Flight Deck restarts in between."
+            : "Running the command again can deliver it twice."
+        return "peer \(request.operation) \(said). The message may have arrived, or may still arrive. "
+            + "Look first with: flightdeck timeline \(request.target ?? "TARGET"). \(repeated)"
     }
 }

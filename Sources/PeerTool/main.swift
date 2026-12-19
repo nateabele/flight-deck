@@ -3,6 +3,7 @@ import Dispatch
 import Foundation
 
 signal(SIGPIPE, SIG_IGN)
+let parent = getppid()
 var arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.first == "serve" else {
     FileHandle.standardError.write(Data("flightdeck-peer is managed by Flight Deck; use flightdeck peer --help\n".utf8)); exit(2)
@@ -41,7 +42,7 @@ do {
                     case .success(let value): output(["id": id, "result": value])
                     case .failure(let error):
                         var reply: [String: Any] = ["id": id, "error": String(describing: error)]
-                        if case PeerFailure.unknown(let why) = error { reply["unknown"] = why }
+                        if case PeerFailure.unknown(let why, let once) = error { reply["unknown"] = why; reply["once"] = once }
                         output(reply)
                     }
                 }
@@ -56,7 +57,13 @@ do {
         source.setEventHandler { endpoint.stop { exit(0) } }
         source.resume(); signals.append(source)
     }
-    withExtendedLifetime((endpoint, input, signals)) { dispatchMain() }
+    // Not the pipe alone: whatever the app starts can inherit the pipe and keep it open long after
+    // the app. A helper without its app confirms messages that nobody hands on.
+    let app = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    app.setEventHandler { input.cancel(); endpoint.stop { exit(0) } }
+    app.resume()
+    if parent == 1 || getppid() != parent { input.cancel(); endpoint.stop { exit(0) } }
+    withExtendedLifetime((endpoint, input, signals, app)) { dispatchMain() }
 } catch {
     FileHandle.standardError.write(Data("flightdeck-peer: \(error)\n".utf8)); exit(1)
 }

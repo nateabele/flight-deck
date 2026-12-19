@@ -15,9 +15,8 @@ final class PeerDeadlineTests: XCTestCase {
     func testSendTimeoutSaysOutcomeUnknownAndExitsThree() {
         let outcome = PeerDeadline.timeoutOutcome(for: WirePeerRequest(operation: "send", target: "The Plan", message: "m"))
         XCTAssertEqual(outcome.exitCode, 3)
-        XCTAssertEqual(outcome.message, "peer send outcome unknown: Flight Deck did not answer within 45 s. The message may still arrive. "
-            + "Check with: flightdeck timeline The Plan. To send it again, use exactly the same command within 2 minutes: "
-            + "the message then arrives only once.")
+        XCTAssertEqual(outcome.message, "peer send outcome unknown: Flight Deck did not answer within 45 s. The message may have arrived, "
+            + "or may still arrive. Look first with: flightdeck timeline The Plan. Running the command again can deliver it twice.")
         XCTAssertFalse(outcome.message.contains("timed out"))
     }
 
@@ -25,17 +24,31 @@ final class PeerDeadlineTests: XCTestCase {
         let outcome = PeerDeadline.timeoutOutcome(for: WirePeerRequest(operation: "ask", target: "t", message: "q", timeout: 60))
         XCTAssertEqual(outcome.exitCode, 3)
         XCTAssertTrue(outcome.message.hasPrefix("peer ask outcome unknown: Flight Deck did not answer within 105 s"))
-        XCTAssertTrue(outcome.message.hasSuffix("flightdeck timeline t"))
-        XCTAssertTrue(outcome.message.contains("asking again can ask it twice"), "nothing suppresses a second ask")
+        XCTAssertTrue(outcome.message.contains("flightdeck timeline t. Running the command again can deliver it twice."))
     }
 
-    /// The app says "unknown" itself when the other tab's inbox confirmed nothing in time.
-    func testTheAppsUnknownOutcomeExitsThreeAndItsRefusalExitsOne() {
-        let request = WirePeerRequest(operation: "send", target: "The Plan", message: "m")
-        let unknown = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "outcome unknown: no confirmation", for: request)
-        XCTAssertEqual(unknown.exitCode, 3)
-        XCTAssertTrue(unknown.message.hasPrefix("peer send outcome unknown: no confirmation. The message may still arrive."))
-        let failed = PeerDeadline.refusal(code: "peer_failed", message: "not delivered: no room", for: request)
+    /// A repeat is safe only for a send to a helper, and only while the app that knows its id runs.
+    /// Every other text says that it can arrive twice.
+    func testTheTextPromisesOneArrivalOnlyWhereTheAppSaysSo() {
+        let send = WirePeerRequest(operation: "send", target: "The Plan", message: "m")
+        let ask = WirePeerRequest(operation: "ask", target: "The Plan", message: "m", timeout: 60)
+        let safe = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcomeOnce, message: "outcome unknown: x", for: send)
+        XCTAssertEqual(safe.exitCode, 3)
+        XCTAssertTrue(safe.message.hasPrefix("peer send outcome unknown: x."), safe.message)
+        XCTAssertTrue(safe.message.contains("does not deliver it twice, unless Flight Deck restarts"), safe.message)
+        for outcome in [PeerDeadline.connectionLost(for: send), PeerDeadline.timeoutOutcome(for: send),
+                        PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "outcome unknown: x", for: send),
+                        PeerDeadline.refusal(code: WirePeerRequest.unknownOutcomeOnce, message: "outcome unknown: x", for: ask)] {
+            XCTAssertEqual(outcome.exitCode, 3)
+            XCTAssertTrue(outcome.message.contains("flightdeck timeline The Plan"), outcome.message)
+            XCTAssertTrue(outcome.message.contains("can deliver it twice"), outcome.message)
+            XCTAssertFalse(outcome.message.contains("2 minutes"), outcome.message)
+        }
+        XCTAssertTrue(PeerCLI.help.contains("\"answered\""), "a send that answers an ask has no \"confirmed\"")
+        XCTAssertFalse(PeerCLI.help.contains("arrives once"))
+    }
+    func testARefusalExitsOneWithItsReason() {
+        let failed = PeerDeadline.refusal(code: "peer_failed", message: "not delivered: no room", for: WirePeerRequest(operation: "send", target: "t", message: "m"))
         XCTAssertEqual(failed.exitCode, 1)
         XCTAssertEqual(failed.message, "not delivered: no room")
     }

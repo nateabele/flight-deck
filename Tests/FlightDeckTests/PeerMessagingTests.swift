@@ -263,6 +263,36 @@ final class PeerSendDeduperTests: XCTestCase {
         XCTAssertEqual(fourth["duplicate"] as? Bool, true, "now it has arrived")
         XCTAssertEqual(deliveries, 1)
     }
+    /// The first copy may still arrive, so a second try that fails does not settle it.
+    func testARefusedResendStaysUnknownUntilOneIsConfirmed() async throws {
+        let deduper = makeDeduper()
+        var used: [PeerSendDeduper.IDs] = []
+        let failures: [PeerFailure] = [.unknown("no answer", takesIDsOnce: true), .invalid("connection refused"), .invalid("no room")]
+        for failure in failures {
+            do {
+                _ = try await deduper.send(key) { used.append($0); throw failure }
+                XCTFail("nothing was confirmed")
+            } catch PeerFailure.unknown(let why, let once) {
+                XCTAssertTrue(once, "the first send reached a helper")
+                if case .invalid(let reason) = failure { XCTAssertTrue(why.contains(reason), why) }
+            } catch { XCTFail("certain, and the first copy may still arrive: \(error)") }
+            clock += 30
+        }
+        let sent = try fields(try await deduper.send(key) { used.append($0); return try await self.deliver() })
+        XCTAssertNil(sent["duplicate"])
+        XCTAssertEqual(Set(used.map(\.message)).count, 1, "another id arrives as another message")
+        let after = try fields(try await deduper.send(key) { _ in try await self.deliver() })
+        XCTAssertEqual(after["duplicate"] as? Bool, true)
+    }
+    func testAnUnknownSendIsForgottenWhenTheWindowEnds() async throws {
+        let deduper = makeDeduper()
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try? await deduper.send(key) { used.append($0); throw PeerFailure.unknown("no answer") }
+        clock += PeerSendDeduper.window + 1
+        do { _ = try await deduper.send(key) { used.append($0); throw PeerFailure.invalid("no room") }; XCTFail("refused") }
+        catch PeerFailure.invalid {}
+        XCTAssertNotEqual(used.first, used.last)
+    }
     func testRepeatAfterARefusalIsANewMessage() async throws {
         let deduper = makeDeduper()
         var used: [PeerSendDeduper.IDs] = []

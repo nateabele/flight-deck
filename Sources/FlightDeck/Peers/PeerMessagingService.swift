@@ -37,6 +37,11 @@ final class PeerMessagingService {
     private var labels: [UUID: String] = [:]
     private var subscription: AnyCancellable?
     private var activationSubscriptions: [AnyCancellable] = []
+    private var quitSubscription: AnyCancellable?
+    private var closed = false
+    /// Done once, before the first helper starts: a helper left behind by an older build writes the
+    /// same journal as the new one, and takes no lock on it.
+    private let swept: Task<Void, Never>
     private var pendingDelivery: [UUID: [String: [String: Any]]] = [:]
     /// Message ids a codex inbox is delivering right now, so a flush on the next tick does not
     /// inject the same message twice while the first request is in flight.
@@ -63,8 +68,18 @@ final class PeerMessagingService {
         let path = directory.appendingPathComponent("flightdeck-peer")
         return FileManager.default.isExecutableFile(atPath: path.path) ? path : nil
     }
-    init(store: SessionStore, preferences: PreferencesStore, executable: URL, stateDirectory: URL) {
+    init(store: SessionStore, preferences: PreferencesStore, executable: URL, stateDirectory: URL,
+         quitting: NotificationCenter = .default) {
         self.store = store; self.preferences = preferences; self.executable = executable; self.stateDirectory = stateDirectory
+        swept = Task.detached {
+            await PeerOrphans.sweep(stateDirectory: stateDirectory, socketDirectory: Self.socketDirectory) {
+                Self.logger.notice("\($0, privacy: .public)")
+            }
+        }
+        // Tabs live on when the app quits, and their helpers must not.
+        quitSubscription = quitting.publisher(for: NSApplication.willTerminateNotification).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
         // $statuses publishes in willSet; defer until the authoritative map and tab list have
         // committed. No timer, `flightdeck ls` subprocess, or fleet scan per helper.
         subscription = store.$statuses.sink { [weak self] _ in
@@ -76,12 +91,15 @@ final class PeerMessagingService {
             })
         }
     }
+    /// Debug can exercise the feature, but not in the folder where the release app's tabs are found.
+    private nonisolated static let socketDirectory = SessionDaemon.isDebugBuild ? "/tmp/fd-peer-debug-\(getuid())" : PeerOrphans.defaultSocketDirectory
     private var tabs: [Session] { store?.repos.flatMap(\.sessions) ?? [] }
     /// Read-only diagnostics also let a loopback test address an unadvertised Claude relay
     /// without publishing synthetic Claude runtimes into the user's account registry.
     func endpointAddress(for tab: UUID) -> String? { helpers[tab]?.address }
     func stop() {
-        subscription = nil
+        closed = true
+        subscription = nil; quitSubscription = nil
         activationSubscriptions.removeAll()
         for task in starts.values { task.cancel() }
         starts.removeAll()
@@ -95,6 +113,7 @@ final class PeerMessagingService {
     }
 
     func synchronize() {
+        guard !closed else { return }
         let live = Set(tabs.map(\.id))
         managedRelays.formIntersection(live)
         approvals.removeAll { !live.contains($0.0) }
@@ -167,7 +186,8 @@ final class PeerMessagingService {
         if let task = starts[tab.id] { return try await task.value }
         let configs = configDirectories()
         let task = Task { @MainActor [weak self] () throws -> PeerHelperProcess in
-            guard let self else { throw PeerFailure.invalid("peer service closed") }
+            await self?.swept.value
+            guard let self, !self.closed else { throw PeerFailure.invalid("peer service closed") }
             var args = ["serve", "--session", tab.id.uuidString, "--name", tab.title,
                 "--agent", tab.agent.rawValue, "--mode", self.permissionClass(tab),
                 "--state-dir", self.stateDirectory.appendingPathComponent(tab.id.uuidString.lowercased()).path,
@@ -180,7 +200,7 @@ final class PeerMessagingService {
                 args = ["serve", "--session", tab.id.uuidString, "--name", tab.title,
                     "--agent", tab.agent.rawValue, "--mode", self.permissionClass(tab),
                     "--state-dir", self.stateDirectory.appendingPathComponent(tab.id.uuidString.lowercased()).path,
-                    "--config", root, "--socket-dir", "/tmp/fd-peer-debug-\(getuid())"]
+                    "--config", root, "--socket-dir", Self.socketDirectory]
             }
             let helper = PeerHelperProcess(executable: self.executable, arguments: args, directory: tab.transcriptDirectory)
             helper.onEvent = { [weak self] event in self?.event(event, tab: tab.id) }

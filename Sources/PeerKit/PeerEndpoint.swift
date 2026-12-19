@@ -15,12 +15,18 @@ final class PeerEndpoint {
     private var sequence = 0
     private var events: [[String: Any]] = []
     private var seen = Set<String>()
+    /// Messages that a person denied. They are never asked about again.
+    private var denied = Set<String>()
+    private var lock: Int32 = -1
     private var held: [String: [String: Any]] = [:]
     private var pendingHost: [String: [String: Any]] = [:]
     private var subscribers: [String: [String: Any]] = [:]
     private var outgoing: [String: String] = [:]
     private var subscriptions: [String: String] = [:]
     private var journal: FileHandle?
+    /// Test seams: a disk that refuses a write, or only the flush after it.
+    var append: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    var flush: (FileHandle) throws -> Void = { try $0.synchronize() }
     private var stopped = false
     private let outbox: PeerOutbox
     var address: String { "uds:" + socket.path }
@@ -35,6 +41,7 @@ final class PeerEndpoint {
         outbox = PeerOutbox(configs: configs)
         fingerprint = try PeerRegistry.processStart(getpid())
         try PeerRegistry.privateDirectory(stateDirectory)
+        lock = try Self.lockJournal(in: stateDirectory)
         socket = try PeerSocket(path: socketDirectory + "/\(getpid()).sock")
         socket.token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let path = stateDirectory + "/events.jsonl"
@@ -49,7 +56,12 @@ final class PeerEndpoint {
                     pendingHost[id] = nil
                 }
                 if let frame = event["frame"] as? [String: Any], let id = frame["msg_id"] as? String {
-                    if ["message", "held", "denied", "expired"].contains(event["type"] as? String ?? "") { seen.insert(id) }
+                    switch event["type"] as? String {
+                    case "message", "held": seen.insert(id)
+                    case "denied": seen.remove(id); denied.insert(id)
+                    case "expired": seen.remove(id)
+                    default: break
+                    }
                     if event["type"] as? String == "held" { held[id] = frame }
                     else if ["message", "denied", "expired"].contains(event["type"] as? String ?? "") { held[id] = nil }
                     if event["type"] as? String == "message" { pendingHost[id] = event }
@@ -61,12 +73,24 @@ final class PeerEndpoint {
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]) }
         guard chmod(path, 0o600) == 0 else { throw PeerFailure.invalid("cannot protect peer journal") }
         journal = try FileHandle(forWritingTo: URL(fileURLWithPath: path)); try journal?.seekToEnd()
-        socket.onFrame = { [weak self] frame, _ in self.map { $0.handle(frame) } ?? "the receiver is closing" }
+        socket.onFrame = { [weak self] frame, _ in self.map { $0.handle(frame) } ?? .closing }
         socket.onDrop = { [weak self] line in self?.emit(["type": "error", "message": line]) }
         try publish()
         // Held messages expire on a one-shot deadline, not a status-polling timer. On restart
         // a fresh five-minute window is conservative; approval never becomes implicit.
         for id in held.keys { scheduleHeldExpiry(id) }
+    }
+    /// One helper for each journal. The one before it may still be ending, just after the app was
+    /// started again, so this waits a little. The lock goes when the process does.
+    private static func lockJournal(in directory: String) throws -> Int32 {
+        let fd = open(directory + "/lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw PeerFailure.invalid("cannot open the journal's lock: \(String(cString: strerror(errno)))") }
+        for _ in 0..<100 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            usleep(50_000)
+        }
+        close(fd)
+        throw PeerFailure.invalid("another helper already serves this tab")
     }
     func record() -> [String: Any] {
         ["pid": getpid(), "sessionId": sessionID, "name": name, "nameSource": "user", "nameSince": startedAt,
@@ -96,10 +120,21 @@ final class PeerEndpoint {
     /// Nil when the journal could not be written: then nobody has seen the event.
     @discardableResult
     private func log(_ type: String, _ fields: [String: Any]) -> [String: Any]? {
+        let event = fields.merging(["type": type, "seq": sequence + 1, "at": PeerJSON.milliseconds]) { _, new in new }
+        if let journal {
+            do {
+                let line = try PeerJSON.line(event), end = try journal.offset()
+                do { try append(journal, line) }
+                catch {
+                    // Half a record would spoil the next one.
+                    try? journal.truncate(atOffset: end)
+                    throw error
+                }
+            } catch { emit(["type": "error", "message": "peer journal write failed: \(error)"]); return nil }
+            // The record is written, and a helper that starts later reads it. So it counts.
+            do { try flush(journal) } catch { emit(["type": "error", "message": "peer journal flush failed: \(error)"]) }
+        }
         sequence += 1
-        let event = fields.merging(["type": type, "seq": sequence, "at": PeerJSON.milliseconds]) { _, new in new }
-        do { try journal?.write(contentsOf: PeerJSON.line(event)); try journal?.synchronize() }
-        catch { emit(["type": "error", "message": "peer journal write failed: \(error)"]); return nil }
         let visible = redacted(event)
         events.append(visible)
         // The private disk journal is authoritative. A long-lived helper must not retain an
@@ -132,26 +167,27 @@ final class PeerEndpoint {
         return true
     }
     /// Takes a frame, or returns why it cannot: the sender is told, so nothing is dropped in silence.
-    private func handle(_ frame: [String: Any]) -> String? {
+    private func handle(_ frame: [String: Any]) -> PeerRefusal? {
         guard frame["msgV"] as? Int == 1, let id = frame["msg_id"] as? String,
-              let from = frame["from"] as? String, from != address else { return "the message is malformed" }
-        if let target = frame["session_id"] as? String, target.lowercased() != sessionID {
-            return "the message is for another session than this one"
-        }
+              let from = frame["from"] as? String, from != address else { return .malformed }
+        if let target = frame["session_id"] as? String, target.lowercased() != sessionID { return .session }
         if frame["type"] as? String == "user" {
             // It is here already: a sender that did not hear so sent it again.
             if seen.contains(id) { return nil }
+            if denied.contains(id) { return .denied }
             guard let content = (frame["message"] as? [String: Any])?["content"] as? String,
                   !content.isEmpty, let attributes = PeerJSON.attributes(content), attributes["from"] == from else {
-                return "the message is malformed"
+                return .malformed
             }
-            let unwritten = "the receiver could not write the message to its journal"
             if permits(attributes["from-mode"]) {
-                guard deliver(frame) else { return unwritten }
+                guard deliver(frame) else { return .journal }
             } else if held.count >= 100 {
-                log("denied", ["frame": frame]); receipt(frame, "denied")
+                // No record of type "denied": a restarted helper would take the id for one that a
+                // person denied. The receipt is for Claude, which reads no answer on the connection.
+                log("turned_away", ["message_id": id, "from": from]); receipt(frame, "denied")
+                return .approvals
             } else {
-                guard log("held", ["frame": frame]) != nil else { return unwritten }
+                guard log("held", ["frame": frame]) != nil else { return .journal }
                 held[id] = frame; receipt(frame, "held")
                 scheduleHeldExpiry(id)
             }
@@ -191,6 +227,7 @@ final class PeerEndpoint {
     private func scheduleHeldExpiry(_ id: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
             guard let self, let frame = self.held.removeValue(forKey: id) else { return }
+            self.seen.remove(id)
             self.log("expired", ["frame": frame]); self.receipt(frame, "expired")
         }
     }
@@ -213,6 +250,8 @@ final class PeerEndpoint {
     /// `msg_id` and `subscription_id` come from a caller that may send the same thing again: the
     /// receiver takes an id once.
     private func send(_ params: [String: Any], completion: @escaping (Result<Any, Error>) -> Void) throws {
+        // Not the ids of an earlier try: its message can still arrive.
+        var new: [String] = []
         guard let to = params["to"] as? String, to != address else { throw PeerFailure.invalid("provide another peer address") }
         let text = params["message"] as? String ?? ""
         guard !text.isEmpty || params["notify_when_idle"] as? Bool == true else { throw PeerFailure.invalid("provide a message or idle subscription") }
@@ -222,7 +261,8 @@ final class PeerEndpoint {
             var frame: [String: Any] = ["msgV": 1, "msg_id": id, "type": "user", "from": address, "priority": "next",
                 "message": ["role": "user", "content": PeerJSON.envelope(from: address, name: name, mode: mode, text: text)]]
             if let target = params["session_id"] { frame["session_id"] = target }
-            outgoing[id] = to; result["msg_id"] = id; frames.append(frame)
+            if outgoing.updateValue(to, forKey: id) == nil { new.append(id) }
+            result["msg_id"] = id; frames.append(frame)
             DispatchQueue.main.asyncAfter(deadline: .now() + 12 * 60 * 60) { [weak self] in self?.outgoing[id] = nil }
         }
         if params["notify_when_idle"] as? Bool == true {
@@ -230,7 +270,8 @@ final class PeerEndpoint {
             if let target = params["session_id"] { frame["session_id"] = target }
             if let id = params["subscription_id"] as? String { frame["msg_id"] = id }
             let id = frame["msg_id"] as! String
-            subscriptions[id] = to; result["subscription_id"] = id; frames.append(frame)
+            if subscriptions.updateValue(to, forKey: id) == nil { new.append(id) }
+            result["subscription_id"] = id; frames.append(frame)
             DispatchQueue.main.asyncAfter(deadline: .now() + 12 * 60 * 60) { [weak self] in self?.subscriptions[id] = nil }
         }
         outbox.post(to: to, frames: frames) { [weak self] outcome in
@@ -241,11 +282,7 @@ final class PeerEndpoint {
                 completion(.success(result))
             case .failure(let error):
                 // After "unknown" it can still arrive, and its receipts must still find it.
-                if case .invalid = error {
-                    for frame in frames {
-                        if let id = frame["msg_id"] as? String { self?.outgoing[id] = nil; self?.subscriptions[id] = nil }
-                    }
-                }
+                if case .invalid = error { for id in new { self?.outgoing[id] = nil; self?.subscriptions[id] = nil } }
                 completion(.failure(error))
             }
         }
@@ -280,11 +317,19 @@ final class PeerEndpoint {
             }
             try publish(); return record()
         case "approve":
-            guard let id = params["message_id"] as? String, let frame = held.removeValue(forKey: id) else {
+            guard let id = params["message_id"] as? String, let frame = held[id] else {
                 throw PeerFailure.invalid("held message no longer exists")
             }
-            if params["accept"] as? Bool == true { deliver(frame, released: true) }
-            else { log("denied", ["frame": frame]); receipt(frame, "denied") }
+            if params["accept"] as? Bool == true {
+                guard deliver(frame, released: true) else {
+                    emit(["type": "held", "message_id": id])  // so that the app asks again
+                    throw PeerFailure.invalid("the approved message could not be written to the journal; it is still held")
+                }
+            } else {
+                seen.remove(id); denied.insert(id)
+                log("denied", ["frame": frame]); receipt(frame, "denied")
+            }
+            held[id] = nil
             return ["held": held.count]
         case "held-body":
             guard let id = params["message_id"] as? String, let frame = held[id] else { throw PeerFailure.invalid("unknown held message") }
@@ -305,6 +350,10 @@ final class PeerEndpoint {
             unlink(PeerRegistry.keyPath(config: config, pid: getpid(), socket: socket.path))
         }
         socket.stop()
-        outbox.drain(within: 2) { [self] in try? journal?.close(); then() }
+        outbox.drain(within: 2) { [self] in
+            try? journal?.close(); journal = nil
+            close(lock)
+            then()
+        }
     }
 }

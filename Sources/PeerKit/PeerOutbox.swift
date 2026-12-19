@@ -19,8 +19,11 @@ final class PeerOutbox {
     /// Less than the app waits for its helper (`PeerHelperProcess.callLimit`), so that the app
     /// hears what happened and does not have to guess.
     static let limit: TimeInterval = 6
-    /// How long a message whose sender was told "unknown" can still be taken.
+    /// How long the connection stays open for a receiver that did not answer in time. Not how long the
+    /// message can still arrive: a receiver that accepted it reads it whenever it wakes.
     static let afterlife: TimeInterval = 30
+    /// An answer is one short line; a receiver that sends more is not a helper, whatever its name.
+    static let answerLimit = 16 * 1024
 
     private final class Delivery {
         let address: String, frames: [[String: Any]], completion: (Result<Bool, PeerFailure>) -> Void
@@ -28,9 +31,18 @@ final class PeerOutbox {
         var bytes = Data(), written = 0
         var confirms = false, told = false
         var reading: DispatchSourceRead?, writing: DispatchSourceWrite?, timer: DispatchWorkItem?
-        var answer = PeerFrameDecoder()
+        var answer = PeerFrameDecoder(), answered = 0
+        /// Leaves once for each source that has finished. The descriptor must not be closed before
+        /// that: its number can be in use again at once.
+        let sources = DispatchGroup()
         init(_ address: String, _ frames: [[String: Any]], _ completion: @escaping (Result<Bool, PeerFailure>) -> Void) {
             self.address = address; self.frames = frames; self.completion = completion
+        }
+        func watch(_ source: DispatchSourceProtocol, _ handler: @escaping () -> Void) {
+            sources.enter()
+            source.setEventHandler(handler: handler)
+            source.setCancelHandler { [sources] in sources.leave() }
+            source.resume()
         }
         func tell(_ result: Result<Bool, PeerFailure>) {
             guard !told else { return }
@@ -71,9 +83,8 @@ final class PeerOutbox {
             if delivery.confirms {
                 // From the start: a receiver that is full refuses before it has read anything.
                 let source = DispatchSource.makeReadSource(fileDescriptor: delivery.fd, queue: .main)
-                source.setEventHandler { [weak self] in self?.readAnswer(delivery) }
                 delivery.reading = source
-                source.resume()
+                delivery.watch(source) { [weak self] in self?.readAnswer(delivery) }
             }
             write(delivery)
         } catch { end(delivery, .failure(error as? PeerFailure ?? .invalid(String(describing: error)))) }
@@ -106,9 +117,8 @@ final class PeerOutbox {
             if errno == EAGAIN {
                 guard delivery.writing == nil else { return }
                 let source = DispatchSource.makeWriteSource(fileDescriptor: delivery.fd, queue: .main)
-                source.setEventHandler { [weak self] in self?.write(delivery) }
                 delivery.writing = source
-                source.resume()
+                delivery.watch(source) { [weak self] in self?.write(delivery) }
                 return
             }
             // The receiver is gone. If it gave a reason, that is still there to read.
@@ -127,6 +137,7 @@ final class PeerOutbox {
             let count = Darwin.read(delivery.fd, &bytes, bytes.count)
             if count < 0, errno == EINTR { continue }
             if count < 0, errno == EAGAIN, !gone { return }
+            delivery.answered += max(0, count)
             for frame in (try? delivery.answer.push(Data(bytes.prefix(max(0, count))), eof: count <= 0)) ?? [] {
                 switch frame["type"] as? String {
                 case PeerSocket.taken:
@@ -134,11 +145,13 @@ final class PeerOutbox {
                     let all = delivery.frames.allSatisfy { ($0["msg_id"] as? String).map(ids.contains) ?? false }
                     return end(delivery, all ? .success(true) : .failure(.invalid("not delivered: the receiver could not use the message")))
                 case PeerSocket.refused:
-                    return end(delivery, .failure(.invalid("not delivered: \(frame["reason"] as? String ?? "the receiver refused it")")))
+                    let refusal = (frame["code"] as? String).flatMap(PeerRefusal.init(rawValue:))
+                    return end(delivery, .failure(.invalid("not delivered: \(refusal?.sentence ?? "the receiver refused it")")))
                 default: break
                 }
             }
-            if count <= 0 { return end(delivery, .failure(.unknown("the receiver closed without confirming the message"))) }
+            if delivery.answered > Self.answerLimit { return end(delivery, .failure(.unknown("the receiver's answer is too long", takesIDsOnce: true))) }
+            if count <= 0 { return end(delivery, .failure(.unknown("the receiver closed without confirming the message", takesIDsOnce: true))) }
         }
     }
     private func timeUp(_ delivery: Delivery) {
@@ -146,7 +159,7 @@ final class PeerOutbox {
             return end(delivery, .failure(.invalid(delivery.fd < 0 ? "not sent: the receiver is busy with earlier messages"
                                                                   : "peer write failed or timed out")))
         }
-        delivery.tell(.failure(.unknown("the receiver did not confirm the message within \(Int(limit)) s")))
+        delivery.tell(.failure(.unknown("the receiver did not confirm the message within \(Int(limit)) s", takesIDsOnce: true)))
         // The socket stays open, so a receiver that was only late still gets it.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.afterlife) { [weak self] in
             self?.end(delivery, .failure(.unknown("")))
@@ -155,17 +168,11 @@ final class PeerOutbox {
     }
     private func end(_ delivery: Delivery, _ result: Result<Bool, PeerFailure>) {
         delivery.timer?.cancel(); delivery.timer = nil
-        // A source must be gone before its descriptor is: the number can be in use again at once.
         let fd = delivery.fd
         delivery.fd = -1
-        let sources: [DispatchSourceProtocol] = [delivery.reading, delivery.writing].compactMap { $0 }
-        delivery.reading = nil; delivery.writing = nil
-        if sources.isEmpty { if fd >= 0 { close(fd) } }
-        else {
-            let group = DispatchGroup()
-            for source in sources { group.enter(); source.setCancelHandler { group.leave() }; source.cancel() }
-            group.notify(queue: .main) { close(fd) }
-        }
+        delivery.reading?.cancel(); delivery.reading = nil
+        delivery.writing?.cancel(); delivery.writing = nil
+        if fd >= 0 { delivery.sources.notify(queue: .main) { close(fd) } }
         delivery.tell(result)
         next(after: delivery)
     }

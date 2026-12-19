@@ -9,8 +9,10 @@ import Foundation
 /// first one is not delivered again: while the first is in flight the repeat waits for it, and
 /// after it succeeded the repeat gets its result back. A first send that failed leaves nothing
 /// behind, so a retry after a failure is delivered normally. A first send whose outcome is unknown
-/// is sent again under the same ids: the receiver takes an id once, so the message arrives once
-/// whether or not the first did, and the repeat is never called a duplicate of one that was lost.
+/// is sent again under the same ids: a helper takes an id once, so the message arrives once whether
+/// or not the first did, and the repeat is never called a duplicate of one that was lost.
+/// It stays unknown until one is confirmed or the window ends: a repeat that fails says nothing
+/// about the first. The ids live in this process only, so a restart of the app forgets them.
 /// The delivery runs in its own task, so a caller that disconnects mid-send does not cancel it.
 @MainActor
 final class PeerSendDeduper {
@@ -21,7 +23,7 @@ final class PeerSendDeduper {
     struct IDs: Equatable {
         let message = UUID().uuidString.lowercased(), subscription = UUID().uuidString.lowercased()
     }
-    private enum Outcome { case sent(Any), unknown }
+    private enum Outcome { case sent(Any), unknown(takesIDsOnce: Bool) }
     private struct Entry {
         let id: UUID, ids: IDs
         let started: Date
@@ -41,7 +43,7 @@ final class PeerSendDeduper {
 
     func send(_ key: Key, deliver: @escaping (IDs) async throws -> Any) async throws -> Any {
         prune()
-        var ids = IDs()
+        var ids = IDs(), unsettled: Bool?
         if let entry = entries[key] {
             switch entry.ended?.outcome {
             case .sent(let result):
@@ -49,18 +51,22 @@ final class PeerSendDeduper {
             case nil:
                 let result = try await entry.task.value
                 return Self.duplicate(result, secondsAgo: now().timeIntervalSince(entry.started))
-            case .unknown: ids = entry.ids
+            case .unknown(let once): ids = entry.ids; unsettled = once
             }
         }
         let id = UUID()
-        let task = Task { @MainActor [weak self, ids] () throws -> Any in
+        let task = Task { @MainActor [weak self, ids, unsettled] () throws -> Any in
             do {
                 let result = try await deliver(ids)
                 self?.finish(key, id, .sent(result))
                 return result
             } catch {
-                if case PeerFailure.unknown = error { self?.finish(key, id, .unknown) } else { self?.finish(key, id, nil) }
-                throw error
+                if case PeerFailure.unknown(_, let once) = error {
+                    self?.finish(key, id, .unknown(takesIDsOnce: once)); throw error
+                }
+                guard let unsettled else { self?.finish(key, id, nil); throw error }
+                self?.finish(key, id, .unknown(takesIDsOnce: unsettled))
+                throw PeerFailure.unknown("an earlier copy may still arrive; this time: \(error)", takesIDsOnce: unsettled)
             }
         }
         entries[key] = Entry(id: id, ids: ids, started: now(), task: task)

@@ -32,14 +32,14 @@ enum PeerCLI {
     send delivers one message and returns. "sent" with "confirmed":true means that
     the other tab's inbox has the whole message, not that the other model read it.
     "confirmed":false means only that the message was written: a Claude tab's own
-    inbox does not say whether it took it.
+    inbox does not say whether it took it. "answered" in place of "confirmed" means
+    that the message went to the other tab's waiting ask.
     A reply to a send wakes this tab on its own: do not poll receive for it.
 
     Exit codes: 0 ok, 1 failed (an ask with no reply included), 2 usage error,
     3 outcome unknown: nothing confirmed the send or ask in time, and it may still be
-    delivered. Check `flightdeck timeline TARGET`. To repeat a send, use exactly the
-    same command within 2 minutes: the message then arrives once. An ask has no such
-    guard.
+    delivered. Look first with `flightdeck timeline TARGET`. Running the command
+    again can deliver it twice, except where the error text says that it does not.
 
     To answer a peer, send ONE message back to it. If it asked with ask, your
     send is returned to its waiting call.
