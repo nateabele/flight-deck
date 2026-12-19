@@ -71,6 +71,12 @@ What the script guarantees, and why each guarantee exists:
 
 Log: `~/Library/Logs/flight-deck-swap.log`. Rollback is printed at the end of every run.
 
+**Before a rollback to a build that has no branches for intakes, land or stop every intake that has a branch.**
+The older build still reads `swarms.json`, `locks/` and the landings, so no commit is lost and each branch stays.
+But it knows no branch: it has no lane when it opens an agent, so it works that intake's open tasks in the main
+checkout, without the code the branch holds, and nothing lands the branch. Let each landing end, or stop the
+intake and keep its branch for the build that has them. A rollback while no project has a branch is safe.
+
 **Before a Release build, rebuild the Linux hostd for BOTH architectures.** Run
 `./scripts/build-hostd-linux.sh` with no arguments first. It writes
 `build/hostd-release/installer.xcconfig`, which the Release config includes so the app embeds the

@@ -255,7 +255,11 @@ build and are given here as ruled and built. They win over the rest of this docu
    work idle overnight.
 2. **The setup and test commands run only after their exact text is approved on this Mac.** They are in
    `.flightdeck/lanes.json` in the repository, so anyone who can commit could change them. A changed command
-   asks again. Landings wait until then.
+   asks again. Landings wait until then. **The approval covers four texts,** each as the file has them:
+   `setup`, `gate`, `failurePattern` and `main`. The pattern decides whether a red branch is let through (a group
+   that is the same text for every failure turns a branch's failure into main's), and `main` where branches
+   are cut and land. The approval screen shows all four, and says that the commands run with the user's own
+   rights, outside an agent's sandbox, by themselves after each wave. The tests get no control socket.
 3. **Files are copied, never linked,** as clones that take no space until they change. git shows a link to an
    ignored folder as untracked. `.beads` and `.git` are never copied. The proposal comes from what git ignores
    and from the project's scripts, not from earlier build failures.
@@ -294,7 +298,12 @@ build and are given here as ruled and built. They win over the rest of this docu
 16. **A stopped agent that waits is woken only when the code it waits for is in its own checkout** (`WAITING:` and
     `BLOCKED:`). `br` calls a task closed the moment any agent closes it, on whatever branch, so in a lane that
     is not enough: until the work has landed, or been merged into the lane, the agent keeps waiting. A project
-    with no lane asks git nothing.
+    with no lane asks git nothing. **A landing that drains does not wait for such an agent for ever.** Main comes
+    into the lane for it while the landing drains, by the same rule (only for a task that its line names or its task
+    depends on, and not while another agent of the lane works), and never once the lane's tip is taken. When
+    every agent that is left has stopped and one of them waits for an open task of this same lane, the landing is
+    taken back so that claims go on, and does not begin again while that holds. When every agent left has stopped,
+    the wait rings once after 30 minutes and says who waits for what, also across two branches.
 17. **A swarm that paused itself over its lane or its landing stays paused after a restart,** with its banner.
     Only the pause that an older restart made turns back to running.
 
