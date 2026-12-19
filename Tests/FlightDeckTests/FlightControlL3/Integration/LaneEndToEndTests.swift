@@ -111,7 +111,12 @@ final class LaneEndToEndTests: XCTestCase {
         }
 
         // Done: nothing is left to look after, and nobody was bothered.
-        try await rig.until("the end of History") { try rig.card("History").word == "Completed" && !FileManager.default.fileExists(atPath: lane.worktree) }
+        // The folder goes first, and the branch a moment after it.
+        try await rig.until("the end of History") {
+            let isOver = try rig.card("History").word == "Completed" && !FileManager.default.fileExists(atPath: lane.worktree)
+            guard isOver else { return false }
+            return try await rig.git("branch", "--format=%(refname:short)") == "main"
+        }
         let branches = try await rig.git("branch", "--format=%(refname:short)")
         XCTAssertEqual(branches, "main")
         XCTAssertEqual(try rig.card("History").lines, [])
@@ -367,9 +372,9 @@ final class LaneEndToEndTests: XCTestCase {
             try rig.stage("History") == .halted
         }
         await rig.beats(120)
-        XCTAssertEqual(try rig.card("History").lines.first, "Landing stopped: the setup and test commands changed and wait for your approval")
+        XCTAssertEqual(try rig.card("History").lines.first, "Landing stopped: the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval")
         XCTAssertTrue(try rig.card("History").needsYou)
-        XCTAssertEqual(rig.notifier.notes.map(\.title), ["A landing stopped"])
+        XCTAssertEqual(rig.notifier.notes.map(\.title), ["A landing stopped"], "\(rig.notifier.notes.map(\.body))")
         XCTAssertEqual(rig.noted("ran-other"), [], "what nobody approved has not run")
         let during = try await rig.main(), file = try await rig.onMain("b1.txt")
         XCTAssertEqual(during, start)
