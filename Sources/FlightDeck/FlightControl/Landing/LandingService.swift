@@ -59,7 +59,7 @@ final class LandingService: LandingSurface {
     weak var helper: (any LandingIntegrator)?
 
     /// Empty until this instance may write (`isReady`).
-    private var projects: [String: ProjectLandings] = [:]
+    private(set) var projects: [String: ProjectLandings] = [:]
     private var isLoaded = false
     private var lastPass: Date?
     let startedAt: Date

@@ -208,6 +208,156 @@ final class LandingStandstillTests: XCTestCase {
         XCTAssertTrue(body.contains("\(waitingC.agentName)") && body.contains("waits for “Task b1”"), body)
     }
 
+    // MARK: Round 2
+
+    /// A finished task of the same branch is in its checkout: the sentence must not say that the agent waits for it.
+    private func sentence(_ stop: AgentOutputSignal) async throws -> String {
+        let (b, _) = try await lane()
+        let waiting = try agent("b3", in: b)
+        r.lane.rig.backend.dependsOn["b3"] = ["b1"]
+        r.lane.service.recordSignals([stop], session: waiting.session)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        let card = try XCTUnwrap(try r.line(b))
+        let start = "Landing wave 1 · every agent left has stopped, and none can go on: \(waiting.agentName) "
+        XCTAssertTrue(card.hasPrefix(start), card)
+        return String(card.dropFirst(start.count))
+    }
+
+    func testABlockedAgentIsNotSaidToWaitForAFinishedTaskOfItsBranch() async throws {
+        let said = try await sentence(.blocked("which colour do you want?"))
+        XCTAssertEqual(said, "has stopped and waits for an answer")
+    }
+
+    func testAnAgentThatWaitsIsNotSaidToWaitForAFinishedTaskOfItsBranchEither() async throws {
+        let said = try await sentence(.waiting("needs what a1 builds"))
+        XCTAssertEqual(said, "waits for “Task a1”, of Search", "a1 is open on main; b1 is closed and in the checkout")
+    }
+
+    /// No answer from br is kept for the minute too, as "not known": not asked for every call of every pass.
+    func testNoAnswerFromBrIsKeptForAMinuteAsUnknown() async throws {
+        let (b, _) = try await lane()
+        let waiting = try agent("b3", in: b)
+        r.lane.rig.backend.dependencyFails = true
+        r.lane.service.recordSignals([.waiting("needs what a1 builds")], session: waiting.session)
+        try await r.finish("b1", in: b)
+        for _ in 0..<2 { await r.pass(after: 21) }
+        XCTAssertLessThanOrEqual(r.lane.rig.backend.dependencyAsks, 1, "asked once, and the answer 'none' is kept")
+        XCTAssertEqual(try r.stage(b), "draining")
+        XCTAssertTrue(try XCTUnwrap(try r.line(b)).hasSuffix("to finish"), "unknown is not a standstill, and not 'no dependencies'")
+        await r.pass(after: 61)
+        XCTAssertEqual(r.lane.rig.backend.dependencyAsks, 2, "asked again after the minute")
+    }
+
+    /// A step back must not make the rounds of fixes start again, or a branch that stays red and steps back once
+    /// after each fix never reaches the limit.
+    func testAStepBackKeepsTheRoundsOfFixes() async throws {
+        let (b, _) = try await lane(open: ["b3", "b4"])
+        try await r.finish("b1", in: b)
+        await r.pass()
+        let project = try XCTUnwrap(r.landing.projects.values.first)
+        XCTAssertEqual(project.book.runs.count, 1)
+        project.book.runs[0].fixRounds = 4
+        r.lane.service.recordSignals([.waiting("b4 must come first")], session: try agent("b3", in: b).session)
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertEqual(try takenBack(b), 1)
+        XCTAssertEqual(try begun(b), 2)
+        XCTAssertEqual(project.book.runs.first?.fixRounds, 4, "the landing that began again has them")
+    }
+
+    /// The second time every agent left waits for each other, on a branch with no landing, the person hears again.
+    func testASecondStandstillOnABranchWithNoLandingRingsAgain() async throws {
+        let (b, _) = try await lane(open: ["b3", "b4"])
+        try await r.finish("b1", in: b)
+        await r.pass()
+        let waiting = try agent("b3", in: b)
+        r.lane.rig.backend.ready.removeAll { $0.id == "b4" }
+        for round in 1...2 {
+            r.lane.service.recordSignals([.waiting("b4 must come first")], session: waiting.session)
+            for _ in 0..<2 { await r.pass() }
+            XCTAssertNil(try r.lane.swarm(b).hold, "stepped back: \(round)")
+            await r.pass(after: LandingWait.long + 60)
+            await r.pass()
+            XCTAssertEqual(r.alerts.count, round, "the person is told once for each standstill (\(round)): \(r.alerts)")
+            // It ends: the agent goes on, and a landing begins again, held up by that agent.
+            r.lane.service.recordSignals([.spoke], session: waiting.session)
+            for _ in 0..<3 { await r.pass() }
+            XCTAssertEqual(try r.stage(b), "draining", "round \(round)")
+        }
+    }
+
+    /// While the landing drains, main and the branch meet in a file: the agent is told another sentence, because the
+    /// landing waits for it, and the alarm names the conflict.
+    func testAConflictWhileDrainingIsToldToTheAgentAndNamedInTheAlert() async throws {
+        var sent: [String] = []
+        r.lane.service.sendText = { text, _ in sent.append(text); return nil }
+        let (b, checkout) = try await lane()
+        let waiting = try agent("b3", in: b)
+        r.lane.rig.backend.dependsOn["b3"] = ["a1"]
+        r.lane.service.recordSignals([.waiting("needs what a1 builds")], session: waiting.session)
+        try r.write("mine", to: "a1.swift", in: checkout)
+        try await r.lane.git("add", "a1.swift", in: checkout)
+        try await r.lane.git("commit", "-q", "-m", "mine", in: checkout)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.commitOnMain("a1.swift", "theirs")
+        await r.close("a1")
+        for _ in 0..<5 { await r.pass() }
+        XCTAssertEqual(sent, [LandingText.mainDidNotCome(.conflictsHoldingLanding(["a1.swift"]))])
+        XCTAssertNotEqual(sent.first, LandingText.mainDidNotCome(.conflicts(["a1.swift"])), "it does not say that the landing settles it")
+        await r.pass(after: LandingWait.long)
+        let alert = try XCTUnwrap(r.alerts.first)
+        XCTAssertTrue(alert.body.contains("main and the branch changed a1.swift in different ways"), alert.body)
+    }
+
+    /// The person answers the stopped agent while Flight Deck reads git: main does not come in under its build.
+    func testMainDoesNotComeInUnderAnAgentThatWentToWorkWhileGitWasAsked() async throws {
+        let (b, checkout) = try await lane()
+        let waiting = try agent("b3", in: b)
+        r.lane.rig.backend.dependsOn["b3"] = ["a1"]
+        r.lane.service.recordSignals([.waiting("needs what a1 builds")], session: waiting.session)
+        try await r.finish("b1", in: b)
+        await r.pass()
+        try await r.commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        r.lane.runner.pause { $0.first == "diff-tree" }
+        let pass = Task { await r.pass() }
+        while !r.lane.runner.calls.contains(where: { $0.first == "diff-tree" }) { try await Task.sleep(nanoseconds: 5_000_000) }
+        r.lane.rig.host.busy = [waiting.session]
+        r.lane.runner.pause { _ in false }
+        await pass.value
+        XCTAssertNil(r.read("a1.swift", in: checkout), "its tab works: main waits for the next quiet moment")
+        r.lane.rig.host.busy = []
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertEqual(r.read("a1.swift", in: checkout), "a1")
+    }
+
+    /// A launch is under way for the task that the step back freed, and every other agent left is stopped on a task
+    /// of the same lane: no landing begins, or it would hold the swarm and stop that launch.
+    func testNoLandingBeginsWhileTheLaunchItSteppedBackForIsUnderWay() async throws {
+        let (b, _) = try await lane(open: ["b3", "b4"])
+        try await r.finish("b1", in: b)
+        await r.pass()
+        XCTAssertEqual(try begun(b), 1)
+        r.lane.service.recordSignals([.waiting("b4 must come first")], session: try agent("b3", in: b).session)
+        // The reset of the idle agent that takes b4 does not end until it is let go.
+        var release: CheckedContinuation<Void, Never>?
+        r.lane.rig.launcher.duringReset = { await withCheckedContinuation { release = $0 } }
+        await r.landing.pass()
+        for _ in 0..<40 where release == nil { await Task.yield(); try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertNotNil(release, "the launch of b4 is under way")
+        XCTAssertEqual(try takenBack(b), 1)
+        for _ in 0..<3 {
+            r.lane.rig.now += 21
+            await r.landing.pass()
+            XCTAssertEqual(try begun(b), 1, "no landing begins under it")
+            XCTAssertNil(try r.lane.swarm(b).hold)
+        }
+        release?.resume()
+        await r.pass()
+        XCTAssertTrue(r.lane.claimed.contains("b4"))
+    }
+
     // MARK: What br is asked
 
     /// A stopped agent's dependencies are read once a minute, and again when its report changes.

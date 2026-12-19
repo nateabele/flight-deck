@@ -115,6 +115,9 @@ public enum LandingText {
         return "\(LockText.shownName(agent)) waits for \(list)" + (note.map { ", " + one($0, 80) } ?? "")
     }
 
+    /// What a standstill says of the files where main and the branch meet.
+    public static func conflictPart(_ files: [String]) -> String { "main and the branch changed \(names(files)) in different ways" }
+
     /// The log line of a landing that stepped back for agents that wait for each other.
     public static func tookBack(_ run: LandingRun, _ parts: [String]) -> String {
         name(run) + " was taken back so that its branch can claim again: " + parts.joined(separator: "; ")
@@ -173,7 +176,7 @@ public enum LandingText {
     }
 
     public static let notSetUp = "separate branches are no longer set up for this project"
-    public static let needsApproval = "the setup and test commands changed and wait for your approval"
+    public static let needsApproval = "the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval"
     public static func invalidSettings(_ why: String) -> String { "the settings for separate branches cannot be used: " + plain(why) }
     public static let stopped = "its agents were stopped"
     public static func elsewhere(_ head: String?, branch: String) -> String {
@@ -368,6 +371,8 @@ public enum LandingText {
         case conflicts([String])
         /// The agent that waits holds a lock on files that main changed itself.
         case heldByYou([String])
+        /// As `conflicts`, while the landing drains: it waits for this agent, so it cannot settle the files.
+        case conflictsHoldingLanding([String])
     }
 
     /// Typed at the stopped agent, once for each cause.
@@ -381,6 +386,8 @@ public enum LandingText {
             return start + "another agent has \(names(files)) open, and main changed \(files.count == 1 ? "it" : "them"). Main comes in when that agent is done."
         case .heldByYou(let files):
             return start + "you still hold the lock on \(names(files)), and main changed \(files.count == 1 ? "it" : "them"). Main comes in when you no longer hold \(files.count == 1 ? "it" : "them")."
+        case .conflictsHoldingLanding(let files):
+            return start + "main and your branch changed \(names(files)) in different ways, and the landing of your branch waits for you to end your work. Merge main into your branch yourself, settle those files, commit, and go on."
         case .conflicts(let files):
             return start + "main and your branch changed \(names(files)) in different ways. The landing of your branch settles that, so go on with what you can do without it."
         }

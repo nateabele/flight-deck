@@ -190,7 +190,8 @@ extension SwarmService {
         var report: String?
         var reportedAt: Date?
         var readAt: Date
-        var tasks: [String]
+        /// Nil: br did not answer, which is kept as "not known" and never as "no dependencies".
+        var tasks: [String]?
     }
 
     /// How long a stopped agent's dependencies are believed: the waker asks again once a minute too.
@@ -198,12 +199,13 @@ extension SwarmService {
 
     /// What the task of a stopped agent depends on. Asked of br once a minute at most for each agent, and again as
     /// soon as the agent reports anew: a landing pass asks about every stopped agent each 20 s, and a `br` that
-    /// hangs must not hold it up for each of them. Nil when br could not say, which is not cached.
+    /// hangs must not hold it up for each of them. Nil when br could not say, and that is kept for the minute as well:
+    /// asked again at each call, a `br` that hangs would hold the pass up for its whole time limit each time.
     private func dependencies(ofStopped session: UUID, task: String, project: URL) async -> [String]? {
         let report = signals[session]
         if let kept = dependencyReads[session], kept.task == task, kept.report == report?.blocked, kept.reportedAt == report?.blockedAt,
            (0..<Self.dependenciesKeptFor).contains(currentTime.timeIntervalSince(kept.readAt)) { return kept.tasks }
-        guard let tasks = await backend.dependencies(of: task, project: project) else { return nil }
+        let tasks = await backend.dependencies(of: task, project: project)
         dependencyReads[session] = DependencyRead(task: task, report: report?.blocked, reportedAt: report?.blockedAt, readAt: currentTime, tasks: tasks)
         return tasks
     }
@@ -227,9 +229,11 @@ extension SwarmService {
 
     /// The agents of the swarm, when every one that is left has stopped to wait and none is being started: nothing in
     /// the lane works. Nil when one works, or when no agent is left, or when an agent is not read yet.
-    func stoppedAgents(of swarm: SwarmRecord, among known: Set<String>) async -> [StoppedAgent]? {
-        guard let controller = controller(id: swarm.id), !controller.isStarting else { return nil }
-        let active = swarm.agents.filter { $0.state == .starting || $0.state == .working }
+    /// `ignoringStarts`: an agent that is being started does not count, so the others are what is asked about: a
+    /// landing must not begin under the launch that its own step back freed.
+    func stoppedAgents(of swarm: SwarmRecord, among known: Set<String>, ignoringStarts: Bool = false) async -> [StoppedAgent]? {
+        guard let controller = controller(id: swarm.id), ignoringStarts || !controller.isStarting else { return nil }
+        let active = swarm.agents.filter { ignoringStarts ? $0.state == .working : $0.state == .starting || $0.state == .working }
         guard !active.isEmpty, active.allSatisfy({ $0.state == .working && isStopped($0.session) }) else { return nil }
         let stopped = await stoppedWants(in: swarm, among: known)
         guard stopped.count == active.count, stopped.allSatisfy({ $0.wanted != nil }) else { return nil }

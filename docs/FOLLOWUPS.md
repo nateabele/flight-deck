@@ -5894,6 +5894,14 @@ A second intake works on its own branch, and its waves land on main through the 
 - **Not tried with a real agent or in a real project, and no landing has run against the real `br`.** Every git
   test uses real git in a temporary repository. The first real run should look at these: which wave counts as closed, whether the test
   command finds its tools, what the Integrator is told, and the Trash (no test calls the real `trashItem`).
+- **The tests can still reach the control socket.** `GateRunner.environment` leaves `FLIGHT_DECK_CONTROL_SOCKET` out,
+  but `flightdeck` is on `PATH` and, with no variable, finds the default state folder's `control.sock`
+  (`Sources/FlightDeckTool/main.swift`); a caller with no token counts as a person. To close it: no `flightdeck` on the
+  tests' `PATH`, or a caller kind for the tests that the socket refuses. Until then the approval screen is the control.
+- **`stack` and `stackName` are outside the approval.** A change needs no approval and is not on the review screen. With
+  `perLane` the tests no longer wait for the shared stack, so a pull that flips it changes what runs at the same time.
+- **If every slot is held by a stopped agent, the task they wait for gets no slot,** step back or not (the lane's cap is
+  full of waiting agents). The alarm of a landing, or the card of a branch with no landing, is the only way out.
 - **Owed on the UI-test Mac, which was offline again:** the full app suite and the UI suite on the merged branch.
   `SwarmUITests` passed there after its repairs (above), but master has moved since, and its new Tower, Guide, Bug
   Report and Stage classes were not run with this branch, since they open windows. The landing service's classes

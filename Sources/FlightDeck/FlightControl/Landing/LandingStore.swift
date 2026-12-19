@@ -132,6 +132,8 @@ struct LandingBook: Codable, Equatable {
     var folder: Folder?
     /// The branches that main must be brought into when they are quiet.
     var behind: Set<String> = []
+    /// Branch → the rounds of fixes of a landing that stepped back, for the one that begins again.
+    var steppedBack: [String: Int] = [:]
     /// Who holds the shared stack while tests run.
     var holder = UUID()
 
@@ -162,7 +164,7 @@ extension LandingBook {
                   mainTests: get(.mainTests, [MainTest].self) ?? [], redMain: get(.redMain, RedMain.self), moving: get(.moving, Moving.self),
                   accepted: get(.accepted, [String: Set<String>].self) ?? [:], uncommitted: get(.uncommitted, [String: [String]].self) ?? [:],
                   restingTold: get(.restingTold, [String: String].self) ?? [:], folder: get(.folder, Folder.self),
-                  behind: get(.behind, Set<String>.self) ?? [], holder: get(.holder, UUID.self) ?? UUID())
+                  behind: get(.behind, Set<String>.self) ?? [], steppedBack: get(.steppedBack, [String: Int].self) ?? [:], holder: get(.holder, UUID.self) ?? UUID())
     }
 }
 

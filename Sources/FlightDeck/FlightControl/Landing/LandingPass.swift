@@ -139,6 +139,9 @@ extension ProjectLandings {
         }
         let branches = Set((swarms?.liveRecords(forProject: project) ?? []).compactMap { $0.laneRef?.branch })
         book.restingTold = book.restingTold.filter { branches.contains($0.key) }
+        book.steppedBack = book.steppedBack.filter { branches.contains($0.key) }
+        // A standstill is over once a landing is there again: the next one is told as well.
+        for run in book.runs where book.restingTold[run.branch] == "standstill" { book.restingTold[run.branch] = nil }
         book.uncommitted = book.uncommitted.filter { branches.contains($0.key) }
         book.accepted = book.accepted.filter { kept.contains($0.key) }
     }
@@ -275,8 +278,9 @@ extension ProjectLandings {
             guard let found = await look(for: progress.open, of: intake, in: [tip, main]) else { return }
             guard isDue(tip, found.there) else { return }
             // Not while the one agent that is left waits for a task that this landing's hold would keep from being
-            // claimed: it would step back at its first pass, and begin again at the next.
-            if await standstill(record)?.waitsForItself == true { return }
+            // claimed: it would step back at its first pass, and begin again at the next. Also while the agent that
+            // takes that task is being started: the hold would stop that launch, and the step back would follow.
+            if await standstill(record, ignoringStarts: true)?.waitsForItself == true { return }
             _ = begin(record, found.there, after: halted)
         }
     }
@@ -377,6 +381,8 @@ extension ProjectLandings {
             // A branch whose agents wait for each other has no landing (it stepped back, or does not begin): the card
             // says who waits for what, and it rings after `long` like any wait that nothing else ends.
             let stand = waves?.isEmpty == false && record.state != .stopped ? await standstill(record) : nil
+            // Over: the next one rings again.
+            if stand == nil, book.restingTold[lane.branch] == "standstill" { book.restingTold[lane.branch] = nil }
             // It moved on while git was asked.
             guard run(for: record) == nil, let now = swarms?.record(id: record.id), now.keepsLane,
                   let (line, needsYou, told) = rests(now, standing, work, hasWaves: waves?.isEmpty == false, standstill: stand) else { continue }
@@ -479,6 +485,8 @@ extension ProjectLandings {
             if case .invalid(let why) = readiness(of: lane.branch) { return .noMain(LandingText.invalidSettings(why)) }
             return nil
         case .missing(let why): return .noMain(why)
+        // The card says that it waits for the person, not that git does not answer.
+        case .unapproved: return .noMain(LandingText.needsApproval)
         case .branch(let main):
             guard let mainTip = branches.tips[main] else { return nil }
             guard let tip = branches.tips[lane.branch] else { return .gone }
@@ -502,7 +510,8 @@ extension ProjectLandings {
         var run = LandingRun(project: project, intake: intake, swarm: record.id, title: title, branch: lane.branch, worktree: lane.worktree,
                              waves: waves, since: now, startedAt: now)
         // A branch that never gets green would otherwise go round for ever, with a new landing each time.
-        run.fixRounds = halted?.fixRounds ?? 0
+        run.fixRounds = halted?.fixRounds ?? book.steppedBack[lane.branch] ?? 0
+        book.steppedBack[lane.branch] = nil
         book.runs.append(run)
         log(.lane, LandingText.hold(run).prefix(1).uppercased() + LandingText.hold(run).dropFirst(), run)
         outside()
@@ -615,6 +624,7 @@ extension ProjectLandings {
         case .branch(let name): return name
         case .missing(let why): fail(run, why)
         case .unknown: waits(run, for: .retrying("git does not say which branch is main"))
+        case .unapproved: fail(run, LandingText.needsApproval, until: .settings)
         }
         return nil
     }

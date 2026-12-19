@@ -16,6 +16,7 @@ final class LaneSettingsSectionTests: XCTestCase {
         var scan = LaneScan(ignored: [.init(path: "node_modules", bytes: 900_000_000), .init(path: ".env", bytes: 1_200), .init(path: "vendor/lib", bytes: 48_000_000)],
                             proposal: LaneSettings(copy: [".env", "vendor/lib"], gate: "scripts/test.sh", main: "main"))
         var branches: Set<String>? = ["main"]
+        var defaultMain: String? = "main"
         var finishing: String?
         var keepsBranch = false
         var hasFolder = true
@@ -31,7 +32,8 @@ final class LaneSettingsSectionTests: XCTestCase {
                 if let why = self.refuses { throw Refused(errorDescription: why) }
                 self.saves.append($0); self.file = .loaded($0)
             }, approved: { self.approved }, approve: { self.approved = $0; self.finishing = nil; self.hasOwnWorktrees = false },
-               scan: { self.scans += 1; self.asked.append($0); return self.scan }, branches: { self.branches }, lastLog: { self.log },
+               scan: { self.scans += 1; self.asked.append($0); return self.scan }, branches: { self.branches },
+               defaultMain: { self.defaultMain }, lastLog: { self.log },
                finishing: { self.finishing }, approveFinishing: { self.finishing = $0 }, keepsBranch: { self.keepsBranch },
                stop: {
                 if case .ready = LaneReadiness.of(self.file, approved: self.approved) { self.finishing = nil }
@@ -570,7 +572,11 @@ final class LaneSettingsSectionTests: XCTestCase {
     /// The approval shows both, as the file says them, and says what the commands run with.
     func testTheApprovalShowsThePatternAndTheBranchExactly() {
         var shown = settings
-        XCTAssertEqual(LaneSettingsText.approvedSettings(LaneSettings(gate: "g")).count, 0)
+        // With no branch named, it says which one Landing updates now: git's own default can change without a question.
+        let unnamed = LaneSettingsText.approvedSettings(LaneSettings(gate: "g"), defaultMain: "trunk")
+        XCTAssertEqual(unnamed.map(\.text), ["trunk"])
+        XCTAssertEqual(unnamed.map(\.title), ["No branch is named: Landing updates the branch that git calls main, which is now"])
+        XCTAssertEqual(LaneSettingsText.approvedSettings(LaneSettings(gate: "g"), defaultMain: nil).map(\.text), ["the branch that git names"])
         shown.failurePattern = " (failed): .+ "
         shown.main = "release/2.x"
         let rows = LaneSettingsText.approvedSettings(shown)
@@ -579,6 +585,18 @@ final class LaneSettingsSectionTests: XCTestCase {
                                            "Branch that new branches start from and Landing updates"])
         XCTAssertEqual(LaneSettingsText.runsAsYou, "This is exactly what will run on this Mac, with /bin/sh. It runs with your own rights, "
                        + "outside an agent's sandbox, and the tests start by themselves after each wave of an intake.")
+    }
+
+    /// The model reads which branch git calls main when it opens the review, for a file that names none.
+    func testTheReviewKnowsWhichBranchLandingUpdatesWhenTheFileNamesNone() async {
+        var unnamed = settings
+        unnamed.main = nil
+        desk.file = .loaded(unnamed)
+        desk.defaultMain = "trunk"
+        let model = desk.model()
+        model.open()
+        await settle(model)
+        XCTAssertEqual(model.defaultMain, "trunk")
     }
 
     func testStoppingSaysWhoGoesOn() {
