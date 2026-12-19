@@ -295,6 +295,59 @@ final class LandingHalfTests: XCTestCase {
         XCTAssertEqual(refused.status, "held")
     }
 
+    /// A filter that cannot run makes git's own look fail. The card has git's words, and the landing does not wait for ever.
+    func testAGitThatCannotLookIsToldInItsOwnWords() async throws {
+        try await r.lane.git("config", "filter.slow.clean", "cat", in: r.project)
+        try await r.lane.git("config", "filter.slow.smudge", "cat", in: r.project)
+        try await r.commitOnMain(".gitattributes", "slow.txt filter=slow\n")
+        let (b, merge) = try await waiting()
+        try remove("b1.swift")
+        try await r.lane.git("config", "filter.slow.clean", "/nonexistent/program", in: r.project)
+        try await r.lane.git("config", "filter.slow.required", "true", in: r.project)
+        try note(["a.txt", "b.txt", "b1.swift", "slow.txt"], merge, b)
+        let alerts = r.alerts.count
+        r.relaunch()
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git stopped halfway") && said(b).contains("filter"), said(b))
+        XCTAssertFalse(said(b).contains("does not answer"), said(b))
+        XCTAssertEqual(try r.view(b)?.needsYou, true)
+        XCTAssertEqual(r.alerts.count, alerts + 1, "the person is told once")
+    }
+
+    /// A git that died before it wrote a file leaves the lock and nothing else.
+    func testALockAloneIsNamed() async throws {
+        let (b, merge) = try await waiting()
+        try remove("b1.swift")
+        try note(["a.txt", "b.txt", "b1.swift"], merge, b)
+        let lock = r.project + "/.git/index.lock"
+        try r.write("", to: ".git/index.lock")
+        try FileManager.default.setAttributes([.modificationDate: Date() - 600], ofItemAtPath: lock)
+        r.relaunch()
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git left .git/index.lock behind"), said(b))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lock), "never removed by Flight Deck")
+        try FileManager.default.removeItem(atPath: lock)
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// A file that the person put back is off the list for good: an agent's later edit of it is its own.
+    func testAFileThatWasPutBackIsNotWatchedOn() async throws {
+        let (b, merge) = try await waiting()
+        try remove("b1.swift", "b.txt")
+        try r.write("the branch's", to: "a.txt")
+        try note(["a.txt", "b.txt", "b1.swift"], merge, b)
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt b.txt"), said(b))
+        try await r.lane.git("restore", "--source=HEAD", "--staged", "--worktree", "--", "a.txt", in: r.project)
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).hasSuffix("git restore --source=HEAD --staged --worktree -- b.txt"), said(b))
+        try r.write("the agent's own", to: "a.txt")
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertFalse(said(b).contains("a.txt"), said(b))
+        XCTAssertEqual(r.landing.halfLanding(r.project), ["b.txt"])
+    }
+
     /// In an app swap that git goes on, and may simply finish.
     func testAGitThatStillWritesIsWaitedForAndItsLandingNoted() async throws {
         let (b, git) = try await blockedUpdate()

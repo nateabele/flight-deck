@@ -85,9 +85,8 @@ struct LandingBook: Codable, Equatable {
         var left: LandingLeft?
         /// The person heard of it.
         var isTold: Bool?
-        /// `files` is what the first look with no git at work found. An agent's own edit of a file that git never
-        /// reached is not the landing's, and is not looked at again.
-        var isFixed: Bool?
+        /// Why git could not say which files were left, in its own words.
+        var unread: String?
     }
     /// Main fails its own tests, and who was told.
     struct RedMain: Codable, Equatable {
