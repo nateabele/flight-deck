@@ -37,9 +37,10 @@ enum SecretRedaction {
         (try! NSRegularExpression(pattern: "[0-9A-Fa-f]{64,}"), "[redacted]"),
         (try! NSRegularExpression(pattern: "(hooks\\.slack\\.com/services/)[A-Za-z0-9/]+"), "$1[redacted]"),
         // Up to its end, or for 100 lines: a test can print the first line of a key and nothing more of it.
-        (try! NSRegularExpression(pattern: "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+\\n){0,100}+(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?+"), "[redacted]"),
-        // And from its start, where that was cut off.
-        (try! NSRegularExpression(pattern: "(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/=]{20,}+\\s++)+-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----"), "[redacted]"),
+        (try! NSRegularExpression(pattern: "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+\\n){0,100}+(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)?+"), "[redacted]"),
+        // And from its start, where that was cut off. Not from each line of base64: that would read to the end of the
+        // run from every one of them.
+        (try! NSRegularExpression(pattern: "(?<![A-Za-z0-9+/=])(?<![A-Za-z0-9+/=]{20}\\s)(?:[A-Za-z0-9+/=]{20,}+\\s++)+-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"), "[redacted]"),
         // `https://user:password@host`
         (try! NSRegularExpression(pattern: "(://[^\\s:/@]*+:)[^\\s/@]++(?=@)"), "$1[redacted]"),
         (try! NSRegularExpression(pattern: "(?=eyJ)" + edge + "eyJ[A-Za-z0-9_-]{20,}+\\.[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]+"), "[redacted]"),
