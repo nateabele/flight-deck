@@ -194,6 +194,11 @@ public enum LandingText {
             return (names, more == 0 ? "" : ", then \(more) more")
         }
         var parts = ["git stopped halfway in the main checkout, and nothing lands until these files are there as main has them"]
+        // Before the command, which fails while it is there.
+        if let lock = left.lock {
+            let name = lock.hasSuffix("/.git/index.lock") ? ".git/index.lock" : LockText.shown((lock as NSString).lastPathComponent)
+            parts.append("git left \(name) behind, and no git command works in the main checkout until it is removed. Flight Deck does not remove it: when no git runs there, remove it yourself")
+        }
         if !left.copies.isEmpty {
             let (names, more) = some(left.copies)
             parts.append("Move \(left.copies.count == 1 ? "this one" : "these") to the Trash, \(left.copies.count == 1 ? "a copy" : "copies") of what is on \(LockText.shown(branch)): \(names)\(more)")
@@ -412,6 +417,10 @@ public struct LandingLeft: Codable, Equatable, Sendable {
     public var mains: [String] = []
     /// Neither main's nor the branch's.
     public var edited: [String] = []
-    public init(copies: [String] = [], mains: [String] = [], edited: [String] = []) { self.copies = copies; self.mains = mains; self.edited = edited }
+    /// The file `index.lock` that a dead git left behind, while no git works there. Never removed by Flight Deck.
+    public var lock: String?
+    public init(copies: [String] = [], mains: [String] = [], edited: [String] = [], lock: String? = nil) {
+        self.copies = copies; self.mains = mains; self.edited = edited; self.lock = lock
+    }
     public var isEmpty: Bool { copies.isEmpty && mains.isEmpty && edited.isEmpty }
 }

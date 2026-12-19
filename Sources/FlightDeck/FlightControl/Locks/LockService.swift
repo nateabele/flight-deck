@@ -73,6 +73,9 @@ final class LockService {
         /// Whether this holder is no tab but a landing that still uses what it took. Its lock is then kept,
         /// and ends like that of a closed tab once this says no, also after a crash of the app.
         var isLanding: (UUID) -> Bool = { _ in false }
+        /// Project → the files of a landing that stopped halfway in its main checkout, until they are as main has
+        /// them. Asked on each commit, so it must answer from memory.
+        var halfLanding: (String) -> [String] = { _ in [] }
     }
 
     private enum Status { static let ok = "ok", held = "held", deadlock = "deadlock", unmanaged = "unmanaged" }
@@ -215,6 +218,16 @@ final class LockService {
             let project = me.scope.project
             guard let lane = me.scope.lane(at: request.checkout) else { return Self.ok }
             let files = staged(request.paths, in: project, lane)
+            // What git left of a landing is untested code, and `git add -A` would take it for the agent's own.
+            if lane.name == LockHolder.mainLane {
+                let half = inputs.halfLanding(project), isCaseless = lane.checkout.ignoresCase
+                let named = Set(isCaseless ? half.map { $0.lowercased() } : half)
+                let taken = files.resources.filter { named.contains(isCaseless ? $0.lowercased() : $0) }
+                if !taken.isEmpty {
+                    log("refused \(LockText.shownName(me.holder.agentName)) a commit of \(taken.joined(separator: ", ")), left by a landing that stopped halfway")
+                    return WireLockReply(status: Status.held, text: LockText.halfLanding(taken))
+                }
+            }
             let blockers = blocking([files], by: me.holder, in: project)
             if blockers.isEmpty {
                 // A refused commit held a file by mistake (`git add -A`) unless an edit of it was refused too.

@@ -207,6 +207,12 @@ final class LandingService: LandingSurface {
     /// The run of the Integrator's question, as `LandingAgent` asks for it.
     func run(_ id: UUID) -> LandingRun? { projects.values.lazy.compactMap { $0.run(id) }.first }
 
+    /// The files that a landing left half written in the project's main checkout, until they are as main has them
+    /// (`LockService.Inputs.halfLanding`).
+    func halfLanding(_ project: String) -> [String] {
+        projects[SwarmService.key(project)]?.book.moving?.left.map { $0.copies + $0.mains + $0.edited } ?? []
+    }
+
     /// Whether `holder` is a landing that still uses the stack it locked (`LockService.Inputs.isLanding`).
     func usesStack(_ holder: UUID) -> Bool { projects.values.contains { $0.book.holder == holder && $0.needsStack } }
 

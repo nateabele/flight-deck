@@ -591,6 +591,12 @@ struct LandingGit: Sendable {
         return await isMidMerge(top) ? .inTheWay(Self.words(out)) : .failed(Self.words(out))
     }
 
+    /// The `index.lock` of the checkout, if it is there. Nil when it is not, or when git could not say.
+    func indexLock(in checkout: String) async -> String? {
+        guard let path = await place("index.lock", in: checkout)?.path, FileManager.default.fileExists(atPath: path) else { return nil }
+        return path
+    }
+
     /// Which of `files` are not in `checkout` as its commit has them, after an update to `merge` stopped halfway.
     /// Asked of each file itself: `status` says nothing of one that is ignored. Nil when git could not say.
     func left(_ files: [String], of merge: String, in checkout: String) async -> LandingLeft? {

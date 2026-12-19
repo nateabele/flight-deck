@@ -122,7 +122,8 @@ final class LandingServiceRig {
             tab: { [weak service] id in service?.agentRecord(id).map { ($1.agentName, $0.project) } },
             working: { _ in true }, isEnabled: { [unowned self] _ in isOn },
             lanes: { [weak service] in service?.lanes(project: $0) ?? [] }, taskClosed: { _, _ in false }, denied: { _, _ in },
-            isLanding: { [unowned self] in landing?.usesStack($0) ?? false }),
+            isLanding: { [unowned self] in landing?.usesStack($0) ?? false },
+            halfLanding: { [unowned self] in landing?.halfLanding($0) ?? [] }),
             store: LockStore(root: rig.store.root), git: checkout, clock: nil, now: { rig.now })
         gates = GateRunner(root: rig.store.root.appendingPathComponent("gates"), shell: "/bin/sh", limit: gateLimit, killGrace: 1)
         let base = ["PATH": environment["PATH"] ?? "/usr/bin:/bin", "HOME": root + "/home", "GIT_CONFIG_NOSYSTEM": "1"]

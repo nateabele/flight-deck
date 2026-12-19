@@ -74,6 +74,8 @@ extension ProjectLandings {
             guard let left = await git.left(moving.files, of: moving.merge, in: project) else { return wait(LandingText.gitIsSilentThere) }
             if !left.isEmpty {
                 moving.left = left
+                // No git works there (`isInUse`), so a lock is a dead git's.
+                moving.left?.lock = await git.indexLock(in: project)
                 book.moving = moving
                 stopHalfway()
                 return false

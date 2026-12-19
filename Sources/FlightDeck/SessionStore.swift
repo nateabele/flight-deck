@@ -3299,7 +3299,8 @@ final class SessionStore: ObservableObject {
                 },
                 // The agent's row shows Contested.
                 denied: { [weak self] session, block in self?.swarmServiceIfBuilt?.recordSignals([.guardBlock(block)], session: session) },
-                isLanding: { [weak self] in self?.flightControlGraph?.landings?.service.usesStack($0) ?? false }),
+                isLanding: { [weak self] in self?.flightControlGraph?.landings?.service.usesStack($0) ?? false },
+                halfLanding: { [weak self] in self?.flightControlGraph?.landings?.service.halfLanding($0) ?? [] }),
             store: LockStore(root: resolvedSwarmsRoot), git: CheckoutGit(), clock: clock,
             now: { [weak self] in self?.now() ?? Date() })
     }()

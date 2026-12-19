@@ -148,6 +148,59 @@ final class LandingHalfTests: XCTestCase {
         XCTAssertEqual(merges, 1)
     }
 
+    /// A git that died holding `index.lock` makes the command of the card fail. The card says so, and Flight Deck
+    /// never removes the file.
+    func testALockLeftByAKilledGitIsNamed() async throws {
+        let (b, git) = try await blockedUpdate()
+        let end = Date() + 10
+        kill(git.processIdentifier, SIGKILL)
+        git.waitUntilExit()
+        try remove("../block")
+        while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        let lock = r.project + "/.git/index.lock"
+        try r.write("", to: ".git/index.lock")
+        r.relaunch()
+        for _ in 0..<3 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git left .git/index.lock behind"), said(b))
+        XCTAssertFalse(said(b).contains(r.root), said(b))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lock), "never removed by Flight Deck")
+        try FileManager.default.removeItem(atPath: lock)
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertFalse(said(b).contains("index.lock"), said(b))
+    }
+
+    /// An agent of main that runs `git add -A` would commit what git left of the branch, which no test has seen.
+    func testAnAgentMayNotCommitWhatALandingLeft() async throws {
+        let (b, git) = try await blockedUpdate()
+        kill(git.processIdentifier, SIGKILL)
+        git.waitUntilExit()
+        try remove("../block")
+        let end = Date() + 10
+        while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        try? FileManager.default.removeItem(atPath: r.project + "/.git/index.lock")
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git stopped halfway"), said(b))
+        let agent = try XCTUnwrap(r.lane.service.allRecords.first { $0.laneRef == nil }?.agents.first { $0.task != nil }).session
+        r.locks.prepare(project: r.project)
+        await r.locks.settle()
+        func check(_ paths: [String], as caller: ControlCaller) async -> WireLockReply {
+            await r.locks.handle(WireLockRequest(op: WireLockRequest.Op.check, paths: paths, checkout: r.project), caller: caller)
+        }
+        let refused = await check(["a.txt", "mine.txt"], as: .session(agent))
+        XCTAssertEqual(refused.status, "held")
+        XCTAssertEqual(refused.text, "Flight Deck refused this commit: a.txt comes from a landing that stopped halfway in the main checkout, and nobody has tested it there.\nCommit only your own files: git commit -m '…' -- <your files>")
+        let own = await check(["mine.txt"], as: .session(agent))
+        XCTAssertEqual(own.status, "ok", "other commits are not affected")
+        let person = await check(["a.txt"], as: .human)
+        XCTAssertEqual(person.status, "ok", "a person's own commit is as it was")
+        try remove("b1.swift")
+        try await r.lane.git("restore", "--source=HEAD", "--staged", "--worktree", "--", "a.txt", "b.txt", "slow.txt", in: r.project)
+        for _ in 0..<2 { await r.pass() }
+        let after = await check(["a.txt"], as: .session(agent))
+        XCTAssertEqual(after.status, "ok", "the refusal ends with the list")
+    }
+
     /// In an app swap that git goes on, and may simply finish.
     func testAGitThatStillWritesIsWaitedForAndItsLandingNoted() async throws {
         let (b, git) = try await blockedUpdate()
