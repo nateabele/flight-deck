@@ -824,6 +824,30 @@ final class LandingAgentTests: XCTestCase {
         XCTAssertNil(agent.atWork(project: project))
     }
 
+    /// The store stamps every restored tab when its first status arrives. That is no turn.
+    func testARestoredTabsFirstStatusIsNoTurn() {
+        let agent = agent(), tab = UUID()
+        desk.others = [tab]
+        let since = desk.now
+        wait(minutes: 5)
+        desk.tabs.insert(tab)
+        desk.status[tab] = SessionStatus(activity: .idle)
+        desk.active[tab] = desk.now
+        XCTAssertNil(agent.wasAtWork(project: project, since: since))
+        wait(minutes: 1)
+        desk.active[tab] = desk.now
+        XCTAssertEqual(agent.wasAtWork(project: project, since: since)?.session, tab)
+    }
+
+    /// For 120 s a tab with no status yet may work, and that must not be held against a run of tests.
+    func testNoStatusYetIsNoWorkForARun() {
+        let agent = agent(), tab = UUID()
+        desk.tabs.insert(tab)
+        desk.others = [tab]
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab)
+        XCTAssertNil(agent.atWorkForSure(project: project))
+    }
+
     /// The app that this one takes over from can still ask, until it is gone.
     func testTheFileIsReadOnlyOnceLoaded() async {
         let old = agent()

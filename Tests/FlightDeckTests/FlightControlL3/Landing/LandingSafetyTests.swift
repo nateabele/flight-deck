@@ -198,6 +198,63 @@ final class LandingSafetyTests: XCTestCase {
         try await r.landed(b, "b1.swift")
     }
 
+    /// An Integrator tab from an earlier conflict, as the real agent keeps it, in a tab that the app restored: idle,
+    /// and stamped with the time of the start, as the store stamps every first status.
+    /// The service holds its helper weakly.
+    private var agents: [LandingAgent] = []
+    private func restoredIntegrator(_ tab: UUID, stamp: @escaping () -> Date?) throws -> LandingAgent {
+        let folder = r.stateRoot.appendingPathComponent("landings")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{\"v\":1,\"projects\":{\"\(r.integrator.project)\":{\"session\":\"\(tab.uuidString)\"}}}".utf8).write(to: folder.appendingPathComponent("agents.json"))
+        let agent = LandingAgent(root: r.stateRoot, inputs: .init(
+            open: { _, _, _ in nil }, deliver: { _, _ in false }, exists: { _ in true }, ended: { _ in false },
+            status: { _ in SessionStatus(activity: .idle) }, lastActive: { _ in stamp() }, close: { _ in },
+            route: { _ in nil }, codexHasFullAccess: { _ in false }, readable: { _ in [] }, run: { _ in nil },
+            sides: { _, _ in (.init(), .init()) }, tasks: { _ in [] }))
+        agent.load()
+        agents.append(agent)
+        return agent
+    }
+
+    /// The store stamps every restored tab at the start. That is no turn, and two swaps must not stop the landing.
+    func testAnIdleIntegratorTabIsNoTurnAfterASwap() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try editing(turn)
+        try await r.finish("b1", in: b)
+        let tab = UUID()
+        for n in 1...3 {
+            try await r.passes(until: "run \(n)") { r.ran.count == n }
+            r.relaunch()
+            let startedAt = Date()
+            r.landing.helper = try restoredIntegrator(tab, stamp: { startedAt })
+            await r.pass()
+            try letGo(n)
+        }
+        try await r.passes(until: "run 4") { r.ran.count == 4 }
+        XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Flight Deck was closed for a part of them, and first.swift changed")
+        try letGo(4)
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// A real turn of that tab in a run that this app watched from its start still counts.
+    func testARealTurnInAWatchedRunStillCounts() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        try editing(turn)
+        try await r.finish("b1", in: b)
+        let tab = UUID()
+        var stamp = Date(timeIntervalSince1970: 1)
+        try await r.passes(until: "run 1") { r.ran.count == 1 }
+        r.relaunch()
+        r.landing.helper = try restoredIntegrator(tab, stamp: { stamp })
+        await r.pass()
+        try letGo(1)
+        try await r.passes(until: "run 2") { r.ran.count == 2 }
+        stamp = Date()
+        try letGo(2)
+        try await r.passes(until: "run 3") { r.ran.count == 3 }
+        XCTAssertEqual(try r.line(b), "Landing wave 1 · running tests. The tests run again: Integrator was at work in the landing folder meanwhile")
+    }
+
     /// What ran is not the merge then, whoever made that commit.
     func testAnotherCommitInTheFolderNeverCounts() async throws {
         let (_, b) = try await r.two(b: ["b1"])

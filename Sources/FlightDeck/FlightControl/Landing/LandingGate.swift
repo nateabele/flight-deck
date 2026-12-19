@@ -81,10 +81,11 @@ extension ProjectLandings {
     private func disturbed(_ test: UUID, _ strayed: LandingGit.Strayed) -> LandingText.Disturbed? {
         guard !strayed.isNothing else { return nil }
         let files = strayed.isElsewhere ? [] : strayed.files
+        // An app that was not there saw nobody. Asked first: a tab that was restored is stamped at the start, and
+        // that is no turn.
+        if !watched.contains(test) { return .appWasClosed(files: files) }
         let helper = service.helper, since = gates.startedAt(test) ?? .distantPast
         if let tab = users[test] ?? helper?.wasAtWork(project: project, since: since)?.name { return .tab(tab, files: files) }
-        // An app that was not there saw nobody.
-        if !watched.contains(test) { return .appWasClosed(files: files) }
         return strayed.isElsewhere ? .otherCommit : nil
     }
 

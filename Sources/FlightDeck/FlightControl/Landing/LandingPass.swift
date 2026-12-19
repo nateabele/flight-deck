@@ -671,7 +671,7 @@ extension ProjectLandings {
 
     /// Who is at work in the landing folder while a test runs there. `test` asks for it at the end.
     private func noteUsers() {
-        guard let test = book.runs.lazy.compactMap(awaited).first, let worker = service.helper?.atWork(project: project), gates.state(test) == .running else { return }
+        guard let test = book.runs.lazy.compactMap(awaited).first, let worker = service.helper?.atWorkForSure(project: project), gates.state(test) == .running else { return }
         users[test] = worker.name
     }
 

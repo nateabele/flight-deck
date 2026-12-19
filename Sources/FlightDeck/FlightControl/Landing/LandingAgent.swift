@@ -22,6 +22,12 @@ protocol LandingIntegrator: LandingHelper {
     func atWork(project: String) -> LandingAgent.Worker?
     /// The same, or one that had a turn since then.
     func wasAtWork(project: String, since: Date) -> LandingAgent.Worker?
+    /// `atWork`, without the guess that a tab with no status yet may work: a run is not blamed on that.
+    func atWorkForSure(project: String) -> LandingAgent.Worker?
+}
+
+extension LandingIntegrator {
+    func atWorkForSure(project: String) -> LandingAgent.Worker? { atWork(project: project) }
 }
 
 /// The Integrator: one agent tab per project, opened in the project's landing worktree when a landing
@@ -176,7 +182,12 @@ final class LandingAgent: LandingIntegrator {
         save()
     }
 
-    func atWork(project: String) -> Worker? {
+    func atWork(project: String) -> Worker? { atWork(project: project, isSure: false) }
+
+    func atWorkForSure(project: String) -> Worker? { atWork(project: project, isSure: true) }
+
+    private func atWork(project: String, isSure: Bool) -> Worker? {
+        for session in ([tabs[project]?.session].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))) { noteFirstStatus(session) }
         let known = tabs[project]?.session
         // One that is getting a message is about to work, and so is one that still has to get it: told in the
         // middle of the next landing's tests, it would begin a turn under them.
@@ -184,14 +195,26 @@ final class LandingAgent: LandingIntegrator {
         if let known, let tab = tabs[project], isUsable(known), reminding.contains(project) || isOwedWord(tab) || toldAt[project].map({ now().timeIntervalSince($0) < Self.wakesWithin }) == true {
             return Worker(session: known, name: name(known))
         }
-        return ([known].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))).first(where: isWorking)
+        return ([known].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))).first(where: { isWorking($0, isSure: isSure) })
             .map { Worker(session: $0, name: name($0)) }
     }
 
     func wasAtWork(project: String, since: Date) -> Worker? {
         if let worker = atWork(project: project) { return worker }
-        return ([tabs[project]?.session].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))).first { (inputs.lastActive($0) ?? .distantPast) >= since }
-            .map { Worker(session: $0, name: name($0)) }
+        return ([tabs[project]?.session].compactMap { $0 } + inputs.tabs(LaneNames.landing(checkout: project))).first { session in
+            noteFirstStatus(session)
+            // After the stamp that its first status got: a restored tab is stamped at the start, and that is no turn.
+            guard let first = firstStamp[session], let stamp = inputs.lastActive(session) else { return false }
+            return stamp >= since && stamp > first
+        }.map { Worker(session: $0, name: name($0)) }
+    }
+
+    /// Tab → the stamp that it had when its first status was seen.
+    private var firstStamp: [UUID: Date] = [:]
+
+    private func noteFirstStatus(_ session: UUID) {
+        guard firstStamp[session] == nil, inputs.status(session) != nil else { return }
+        firstStamp[session] = inputs.lastActive(session) ?? .distantPast
     }
 
     /// Whether it still has to hear that its question is over.
@@ -202,14 +225,14 @@ final class LandingAgent: LandingIntegrator {
     /// How long after the app started a tab that has said nothing yet may still turn out to work.
     private static let knownAfter: TimeInterval = 120
 
-    private func isWorking(_ session: UUID) -> Bool {
+    private func isWorking(_ session: UUID, isSure: Bool = false) -> Bool {
         guard isUsable(session) else { return false }
         if inputs.isAtWork(session) { return true }
         switch inputs.status(session)?.activity {
         case .busy: return true
         // It goes on once somebody answers its dialog. At the trust screen it has not begun.
         case .waiting: return !asksForTrust(session)
-        case nil: return now().timeIntervalSince(startedAt) < Self.knownAfter
+        case nil: return !isSure && now().timeIntervalSince(startedAt) < Self.knownAfter
         default: return false
         }
     }
