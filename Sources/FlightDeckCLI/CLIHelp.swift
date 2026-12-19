@@ -154,11 +154,14 @@ public enum CLIHelp {
                     wakes this tab by itself. TARGET is the tab's title, so no list is needed
                     first. TEXT may be - (read stdin) or replaced by --file PATH for long or
                     quote-heavy messages. list (or ls) shows the reachable tabs; receive reads this tab's relay inbox;
-                    mcp serves the verbs over MCP. A send acknowledges the socket write, not
-                    that the model read it. Inside a tab the sender is authenticated
-                    automatically. Exit 0 ok, 1 failed, 2 usage, 3 outcome unknown: Flight Deck
-                    did not answer a send or ask in time and may still deliver it; do not
-                    resend, check flightdeck timeline TARGET.
+                    mcp serves the verbs over MCP. A send says "confirmed":true when the other
+                    tab's inbox has the whole message, "confirmed":false when it was only written
+                    (a Claude tab's inbox does not say), never that the model read it. Inside a
+                    tab the sender is authenticated automatically. Exit 0 ok, 1 failed, 2 usage,
+                    3 outcome unknown: nothing confirmed the send or ask in time, and it may
+                    still be delivered. Look first with flightdeck timeline TARGET; running the
+                    command again can deliver it twice, except where the error text says that
+                    it does not.
                     """,
                     arguments: [("TARGET", "the tab's exact title, its id, a native conversation id, or a uds: address"),
                                 ("TEXT", "the message; quote it, or - for stdin")],
