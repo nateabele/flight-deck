@@ -182,7 +182,10 @@ final class SwarmController {
     /// The pass ends at the first read with no answer: br may hang, each read then takes a minute, and
     /// the tick waits for it. The next pass begins with the agent after that one, so that a task br can
     /// never read keeps no other agent.
-    private func freeEndedTasks() async -> Bool {
+    ///
+    /// `isAskingAll`: also about a task that the report still lists. The report can be older than a close that
+    /// another part of the app already recorded, and that is what lets the next wave through.
+    private func freeEndedTasks(isAskingAll: Bool = false) async -> Bool {
         let handled = deps.inProgress.number
         defer { handledReport = max(handledReport, handled) }
         var freed = false
@@ -192,7 +195,7 @@ final class SwarmController {
         }
         for agent in agents {
             // A task being reclaimed reads as open before its agent is retired.
-            guard let task = agent.task, deps.inProgress.lacks(task), !deps.inHandoff(task),
+            guard let task = agent.task, isAskingAll || deps.inProgress.lacks(task), !deps.inHandoff(task),
                   !reclaiming.contains(agent.session) else { continue }
             let report = deps.inProgress.number
             guard let reading = await deps.backend.status(task, project: project) else {
@@ -974,6 +977,7 @@ final class SwarmController {
         // before any of those is claimed (`look`), so nothing may be waited for between this and the claim.
         if record.laneRef != nil {
             while handledReport != deps.inProgress.number { _ = await freeEndedTasks() }
+            _ = await freeEndedTasks(isAskingAll: true)
             guard isLive(session) else { return }
         }
         // The swarm may have been paused, drained or stopped while the spawn or reset ran (R4).

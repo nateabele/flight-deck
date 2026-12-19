@@ -772,6 +772,27 @@ final class SwarmLaneTests: XCTestCase {
         }
     }
 
+    /// Observe has not reported the close yet, so the swarm thinks that its agent still works on the task, while
+    /// the reconciler has recorded the close and br lists the next wave. Nothing of that wave is claimed before
+    /// the swarm has noted the close and looked at the branch.
+    func testAWaveThatBrClosedBeforeAnyReportIsLookedAtBeforeAClaim() async throws {
+        let (_, b) = try await r.two(["a1"], ["b1"])
+        let swarm = try r.swarm(b)
+        r.open("b2", after: ["b1"])
+        r.intakes[1].idMap["2"] = "b2"
+        await r.pass()
+        try await r.commit("b1", in: swarm.checkout)
+        var order: [String] = []
+        r.service.beforeClaims = { if $0 == swarm.id { order.append("look") } }
+        r.rig.backend.onClaim = { order.append("claim \($0)") }
+        r.close("b1")
+        r.brReady("b2")
+        // The reconciler sees the close in the graph and records it, and that lets the next wave through.
+        await r.pass()
+        for _ in 0..<2 { await r.tick() }
+        XCTAssertEqual(order, ["look", "claim b2"])
+    }
+
     func testALandingHoldsClaimsAndLetsThemGo() async throws {
         let (_, b) = try await r.two(["a1"], ["b1"])
         let id = try r.swarm(b).id
