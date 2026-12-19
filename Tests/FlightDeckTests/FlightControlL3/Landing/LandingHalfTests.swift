@@ -58,18 +58,18 @@ final class LandingHalfTests: XCTestCase {
         let line = said(b)
         XCTAssertTrue(line.contains("Move these to the Trash") && line.contains("link and new.txt"), line)
         XCTAssertTrue(line.contains("Look at b1.swift first"), line)
-        XCTAssertTrue(line.hasSuffix("git restore -- a.txt b.txt"), line)
+        XCTAssertTrue(line.hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt b.txt"), line)
         XCTAssertFalse(line.contains("slow.txt"), "git had not come to it: \(line)")
         XCTAssertNil(line.range(of: "commit", options: .caseInsensitive), line)
         XCTAssertEqual(try r.view(b)?.needsYou, true)
         let retry = await r.request(Op.retry, b)
         XCTAssertEqual(retry.status, "refused")
-        XCTAssertTrue(retry.text?.hasSuffix("git restore -- a.txt b.txt") == true, "a command can be copied: \(retry.text ?? "")")
+        XCTAssertTrue(retry.text?.hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt b.txt") == true, "a command can be copied: \(retry.text ?? "")")
 
         // The wrong one of the two. It is no edit, and there is still a way out.
         try remove("a.txt", "b1.swift", "link", "new.txt")
         for _ in 0..<2 { await r.pass() }
-        XCTAssertTrue(said(b).hasSuffix("git restore -- a.txt b.txt") && !said(b).contains("first"), said(b))
+        XCTAssertTrue(said(b).hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt b.txt") && !said(b).contains("first"), said(b))
         try await r.lane.git("restore", "--", "a.txt", "b.txt", in: r.project)
         try await r.landed(b, "new.txt")
         XCTAssertEqual(r.read("a.txt"), "the branch's")
@@ -139,7 +139,7 @@ final class LandingHalfTests: XCTestCase {
         r.relaunch()
         for _ in 0..<2 { await r.pass() }
         XCTAssertFalse(said(b).contains("no agent holds"), said(b))
-        XCTAssertTrue(said(b).hasSuffix("git restore -- a.txt b.txt slow.txt"), said(b))
+        XCTAssertTrue(said(b).hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt b.txt slow.txt"), said(b))
         XCTAssertTrue(said(b).contains("to the Trash") && said(b).contains("b1.swift"), said(b))
         try remove("b1.swift")
         try await r.lane.git("restore", "--", "a.txt", "b.txt", "slow.txt", in: r.project)

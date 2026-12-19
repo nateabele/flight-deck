@@ -1425,4 +1425,79 @@ final class LandingGitTests: XCTestCase {
         let unknown = await git.left(all, of: "nothing", in: main)
         XCTAssertNil(unknown)
     }
+
+    /// An untouched main is as main has it, whatever the branch did to the names.
+    func testAnUntouchedMainHasNothingLeftUnderOtherNames() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        let main = r.main.path
+        try r.write("main\n", to: "Foo.swift")
+        try r.write("main\n", to: "x/a")
+        try r.write("main\n", to: "y")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        // A folder becomes a file, a file becomes a folder, and a name changes only in its case.
+        try r.git("rm", "-q", "-r", "x", in: r.lane)
+        try r.write("file\n", to: "x", in: r.lane)
+        try r.git("rm", "-q", "y", in: r.lane)
+        try r.write("b\n", to: "y/b", in: r.lane)
+        try r.git("mv", "Foo.swift", "foo.tmp", in: r.lane)
+        try r.git("mv", "foo.tmp", "foo.swift", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        let all = ["Foo.swift", "foo.swift", "x", "x/a", "y", "y/b"]
+        let left = await git.left(all, of: commit, in: main)
+        XCTAssertEqual(left, LandingLeft(), "nothing was written")
+    }
+
+    /// Git wrote the branch's file where main had a folder: that file is a copy, and main's file below is gone.
+    func testAFolderThatBecameAFileIsToldApart() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.write("main\n", to: "x/a")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        try r.git("rm", "-q", "-r", "x", in: r.lane)
+        try r.write("file\n", to: "x", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        try FileManager.default.removeItem(atPath: r.main.path + "/x")
+        try r.write("file\n", to: "x")
+        let left = await git.left(["x", "x/a"], of: commit, in: r.main.path)
+        XCTAssertEqual(left, LandingLeft(copies: ["x"], mains: ["x/a"]))
+    }
+
+    /// A file that is staged with the branch's content while the folder has main's is not as main has it.
+    func testAHalfStagedFileIsNamed() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.write("main\n", to: "f.txt")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        try r.write("lane\n", to: "f.txt", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        try r.write("lane\n", to: "f.txt")
+        try r.git("add", "f.txt", in: r.main)
+        try r.write("main\n", to: "f.txt")
+        let left = await git.left(["f.txt"], of: commit, in: r.main.path)
+        XCTAssertEqual(left, LandingLeft(mains: ["f.txt"]))
+    }
+
+    /// A file that a sparse checkout leaves out is not removed.
+    func testAFileOfASparseCheckoutIsNotRemoved() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.write("main\n", to: "f.txt")
+        try r.write("main\n", to: "g.txt")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        try r.write("lane\n", to: "f.txt", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        try r.git("update-index", "--skip-worktree", "f.txt", in: r.main)
+        try r.delete("f.txt")
+        let left = await git.left(["f.txt", "g.txt"], of: commit, in: r.main.path)
+        XCTAssertEqual(left, LandingLeft())
+    }
 }

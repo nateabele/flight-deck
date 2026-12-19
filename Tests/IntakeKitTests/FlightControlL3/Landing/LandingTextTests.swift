@@ -102,10 +102,10 @@ final class LandingTextTests: XCTestCase {
         XCTAssertEqual(LandingText.halfway(.init(copies: ["b1.swift"]), branch: "fc/x"), head + "Move this one to the Trash, a copy of what is on fc/x: b1.swift")
         let all = LandingText.halfway(.init(copies: ["a", "b"], mains: ["c", "d e"], edited: ["f", "g"]), branch: "fc/x")
         XCTAssertEqual(all, head + "Move these to the Trash, copies of what is on fc/x: a and b. Look at f and g first: they are neither main's nor the branch's, so they can hold somebody's work. "
-            + "Put these back as main has them: git restore -- c 'd e'")
+            + "Put these back as main has them: git restore --source=HEAD --staged --worktree -- c 'd e'")
         XCTAssertNil(all.range(of: "commit", options: .caseInsensitive))
         let many = LandingText.halfway(.init(mains: (1...12).map { "f\($0)" }), branch: "fc/x")
-        XCTAssertTrue(many.hasSuffix("Put these back as main has them, then 2 more: git restore -- f1 f2 f3 f4 f5 f6 f7 f8 f9 f10"), many)
+        XCTAssertTrue(many.hasSuffix("Put these back as main has them, then 2 more: git restore --source=HEAD --staged --worktree -- f1 f2 f3 f4 f5 f6 f7 f8 f9 f10"), many)
     }
 
     /// The command brings back the named file and no other, whatever its name is.

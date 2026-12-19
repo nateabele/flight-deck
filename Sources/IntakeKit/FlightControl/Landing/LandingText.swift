@@ -202,7 +202,7 @@ public enum LandingText {
         }
         if !left.mains.isEmpty {
             let files = left.mains.prefix(mostNamed), more = left.mains.count - files.count
-            parts.append("Put \(left.mains.count == 1 ? "this one" : "these") back as main has \(left.mains.count == 1 ? "it" : "them")\(more == 0 ? "" : ", then \(more) more"): git restore -- "
+            parts.append("Put \(left.mains.count == 1 ? "this one" : "these") back as main has \(left.mains.count == 1 ? "it" : "them")\(more == 0 ? "" : ", then \(more) more"): git restore --source=HEAD --staged --worktree -- "
                 + files.map(LockText.argument).joined(separator: " "))
         }
         return parts.joined(separator: ". ")

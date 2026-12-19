@@ -597,7 +597,9 @@ struct LandingGit: Sendable {
         guard let mains = await entries(files, of: "HEAD", in: checkout), let branches = await entries(files, of: merge, in: checkout),
               let modes = await git(["config", "--type=bool", "core.fileMode"], in: checkout), modes.exitCode <= 1 else { return nil }
         let readsModes = Self.line(modes) != "false"
-        let regular = files.filter { Self.kind(checkout + "/" + $0) == S_IFREG }
+        guard let staged = await indexEntries(files, in: checkout) else { return nil }
+        let kinds = Dictionary(files.map { ($0, Self.exactKind(checkout + "/" + $0)) }) { first, _ in first }
+        let regular = files.filter { kinds[$0] == S_IFREG }
         var ids: [String: Set<String>] = [:]
         // Either id will do: some files differ from their commit after git's filters, and some before them.
         for filtered in [true, false] {
@@ -607,7 +609,7 @@ struct LandingGit: Sendable {
         }
         func isAs(_ entry: Entry?, _ file: String, withMode: Bool) async -> Bool? {
             guard let entry else { return false }
-            switch Self.kind(checkout + "/" + file) {
+            switch kinds[file] ?? nil {
             case S_IFREG:
                 guard entry.mode.hasPrefix("100"), ids[file]?.contains(entry.id) == true else { return false }
                 return !withMode || !readsModes || FileManager.default.isExecutableFile(atPath: checkout + "/" + file) == (entry.mode == "100755")
@@ -620,7 +622,10 @@ struct LandingGit: Sendable {
         }
         var left = LandingLeft()
         for file in files {
-            let main = mains[file], branch = branches[file], kind = Self.kind(checkout + "/" + file)
+            let main = mains[file], branch = branches[file], kind = kinds[file] ?? nil, index = staged[file]
+            // What the index has is part of it: `git restore` goes by the index, and a file that is staged with
+            // another content is not main's although the folder has main's.
+            let isIndexMains = index?.entry == main
             if main?.mode == Change.submodule || (main == nil && branch?.mode == Change.submodule) {
                 // A folder of its own, which only git can compare. Git makes an empty one for a new submodule.
                 guard let out = await git(["--literal-pathspecs", "status", "--porcelain", "--ignore-submodules=none", "--", file], in: checkout), out.exitCode == 0 else { return nil }
@@ -628,14 +633,22 @@ struct LandingGit: Sendable {
                 continue
             }
             guard let kind else {
-                // Gone. Nobody's edit, and nothing to keep.
-                if main != nil { left.mains.append(file) }
+                // Gone. Nobody's edit, and nothing to keep. A sparse checkout leaves a file out, and is no removal.
+                if main != nil, !(index?.isSkipped == true && isIndexMains) { left.mains.append(file) }
                 continue
             }
             guard let isMains = await isAs(main, file, withMode: true), let isMainsText = await isAs(main, file, withMode: false),
                   let isBranchs = await isAs(branch, file, withMode: false) else { return nil }
-            if isMains { continue }
+            if isMains {
+                if !isIndexMains { left.mains.append(file) }
+                continue
+            }
             if kind == S_IFDIR {
+                // Main's folder, where main has no file of that name: its own files below are on the list by themselves.
+                if main == nil {
+                    guard let below = await git(["--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", file + "/"], in: checkout), below.exitCode == 0 else { return nil }
+                    if !Self.records(below).isEmpty { continue }
+                }
                 // The branch has a folder where main has a file. What is in it is on the list by itself.
                 if main != nil { left.mains.append(file) } else if branch != nil { left.edited.append(file) }
             } else if isBranchs || isMainsText {
@@ -647,7 +660,29 @@ struct LandingGit: Sendable {
         return left
     }
 
-    private struct Entry { var mode: String; var id: String }
+    private struct Entry: Equatable { var mode: String; var id: String }
+
+    /// What the index has at these paths, and whether a sparse checkout leaves the file out.
+    private func indexEntries(_ files: [String], in checkout: String) async -> [String: (entry: Entry, isSkipped: Bool)]? {
+        var entries: [String: (entry: Entry, isSkipped: Bool)] = [:]
+        for some in Self.batches(files) {
+            guard let out = await git(["--literal-pathspecs", "ls-files", "--stage", "-t", "-z", "--"] + some, in: checkout), out.exitCode == 0 else { return nil }
+            for record in Self.records(out) {
+                guard let tab = record.firstIndex(of: "\t") else { continue }
+                let fields = record[..<tab].split(separator: " ")
+                if fields.count == 4 { entries[String(record[record.index(after: tab)...])] = (Entry(mode: String(fields[1]), id: String(fields[2])), fields[0] == "S") }
+            }
+        }
+        return entries
+    }
+
+    /// The type of what is at `path`, nil also where the volume ignores case and what is there has another name.
+    private static func exactKind(_ path: String) -> mode_t? {
+        guard let found = kind(path) else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path) else { return found }
+        return names.contains(url.lastPathComponent) ? found : nil
+    }
 
     /// What a commit has at these paths.
     private func entries(_ files: [String], of commit: String, in checkout: String) async -> [String: Entry]? {
