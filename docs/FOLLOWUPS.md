@@ -6124,3 +6124,9 @@ A second intake works on its own branch, and its waves land on main through the 
   `ThreadRunnerTests.testRunnerSurvivesAppAndResumesCursor` failed once and passed on a rerun. The two
   `IntakeThreadServiceTests` recorded above still fail on master.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
+
+## Two IntakeThreadServiceTests fail on master (2026-12-19)
+
+- `testInReviewAFailedJobWithRunsLeftStartsTheThreadRunner` and `testInReviewASuggestedJobStartsTheThreadRunner` fail on
+  master 42fc397b9 itself, on both Macs: at line 628 the session id appears twice where the test expects it once. The
+  cause is unknown; no branch of Flight Control parallel intakes touched them.
