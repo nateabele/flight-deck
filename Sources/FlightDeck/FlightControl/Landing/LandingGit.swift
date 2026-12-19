@@ -597,15 +597,15 @@ struct LandingGit: Sendable {
         return path
     }
 
-    /// Which of `files` are not in `checkout` as its commit has them, after an update to `merge` stopped halfway.
-    /// Asked of each file itself: `status` says nothing of one that is ignored. Nil when git could not say.
+    /// Which of `files` are not in `checkout` as its commit has them, after an update to `merge` stopped halfway,
+    /// sorted into what to do with each. Git says which are not (`halfState`); only those are compared with the
+    /// branch's text, so that case, links in a path, modes and filters are git's to decide. Nil when git could not say.
     func left(_ files: [String], of merge: String, in checkout: String) async -> LandingLeft? {
         guard let mains = await entries(files, of: "HEAD", in: checkout), let branches = await entries(files, of: merge, in: checkout),
-              let modes = await git(["config", "--type=bool", "core.fileMode"], in: checkout), modes.exitCode <= 1 else { return nil }
-        let readsModes = Self.line(modes) != "false"
-        guard let staged = await indexEntries(files, in: checkout) else { return nil }
-        let kinds = Dictionary(files.map { ($0, Self.exactKind(checkout + "/" + $0)) }) { first, _ in first }
-        let regular = files.filter { kinds[$0] == S_IFREG }
+              let state = await halfState(files, in: checkout) else { return nil }
+        // What is there now, for the paths that git named.
+        let present = files.filter { file in state.changed[file].map { $0 != "D" } ?? state.isOther(file) }
+        let regular = present.filter { Self.kind(checkout + "/" + $0) == S_IFREG }
         var ids: [String: Set<String>] = [:]
         // Either id will do: some files differ from their commit after git's filters, and some before them.
         for filtered in [true, false] {
@@ -613,12 +613,11 @@ struct LandingGit: Sendable {
                 for (file, id) in zip(some, await contentIDs(some, filtered: filtered, in: checkout)) { if let id { ids[file, default: []].insert(id) } }
             }
         }
-        func isAs(_ entry: Entry?, _ file: String, withMode: Bool) async -> Bool? {
+        func isAs(_ entry: Entry?, _ file: String) async -> Bool? {
             guard let entry else { return false }
-            switch kinds[file] ?? nil {
+            switch Self.kind(checkout + "/" + file) {
             case S_IFREG:
-                guard entry.mode.hasPrefix("100"), ids[file]?.contains(entry.id) == true else { return false }
-                return !withMode || !readsModes || FileManager.default.isExecutableFile(atPath: checkout + "/" + file) == (entry.mode == "100755")
+                return entry.mode.hasPrefix("100") && ids[file]?.contains(entry.id) == true
             case S_IFLNK:
                 guard entry.mode == Change.link else { return false }
                 guard let blob = await git(["cat-file", "blob", entry.id], in: checkout), blob.exitCode == 0 else { return nil }
@@ -628,67 +627,81 @@ struct LandingGit: Sendable {
         }
         var left = LandingLeft()
         for file in files {
-            let main = mains[file], branch = branches[file], kind = kinds[file] ?? nil, index = staged[file]
-            // What the index has is part of it: `git restore` goes by the index, and a file that is staged with
-            // another content is not main's although the folder has main's.
-            let isIndexMains = index?.entry == main
+            let main = mains[file], branch = branches[file]
             if main?.mode == Change.submodule || (main == nil && branch?.mode == Change.submodule) {
                 // A folder of its own, which only git can compare. Git makes an empty one for a new submodule.
                 guard let out = await git(["--literal-pathspecs", "status", "--porcelain", "--ignore-submodules=none", "--", file], in: checkout), out.exitCode == 0 else { return nil }
                 if !Self.line(out).isEmpty { left.edited.append(file) }
                 continue
             }
-            guard let kind else {
-                // Gone. Nobody's edit, and nothing to keep. A sparse checkout leaves a file out, and is no removal.
-                if main != nil, !(index?.isSkipped == true && isIndexMains) { left.mains.append(file) }
-                continue
-            }
-            guard let isMains = await isAs(main, file, withMode: true), let isMainsText = await isAs(main, file, withMode: false),
-                  let isBranchs = await isAs(branch, file, withMode: false) else { return nil }
-            if isMains {
-                if !isIndexMains { left.mains.append(file) }
-                continue
-            }
-            if kind == S_IFDIR {
-                // Main's folder, where main has no file of that name: its own files below are on the list by themselves.
-                if main == nil {
-                    guard let below = await git(["--literal-pathspecs", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", file + "/"], in: checkout), below.exitCode == 0 else { return nil }
-                    if !Self.records(below).isEmpty { continue }
+            var isEdit = false
+            if let change = state.changed[file] {
+                // Gone, or not as main has it. A sparse checkout leaves a file out, and that is no removal.
+                if change == "D" {
+                    if !state.skipped.contains(file) { left.mains.append(file) }
+                } else {
+                    guard let isMains = await isAs(main, file), let isBranchs = await isAs(branch, file) else { return nil }
+                    if isMains || isBranchs { left.mains.append(file) } else { left.edited.append(file); isEdit = true }
                 }
-                // The branch has a folder where main has a file. What is in it is on the list by itself.
-                if main != nil { left.mains.append(file) } else if branch != nil { left.edited.append(file) }
-            } else if isBranchs || isMainsText {
-                if main == nil { left.copies.append(file) } else { left.mains.append(file) }
-            } else {
-                left.edited.append(file)
+            } else if state.isOther(file) {
+                // Main has no such path, though git may have written one there.
+                guard let isBranchs = await isAs(branch, file) else { return nil }
+                if isBranchs { left.copies.append(file) } else { left.edited.append(file); isEdit = true }
+            }
+            // The index, which a commit goes by, whatever is on disk.
+            if state.staged[file] != nil {
+                if main == nil { left.staged.append(file) } else if !isEdit, !left.mains.contains(file) { left.mains.append(file) }
             }
         }
         return left
     }
 
-    private struct Entry: Equatable { var mode: String; var id: String }
+    /// What git says of these paths in `checkout`, against its commit.
+    private struct HalfState {
+        /// In the commit, and not as it has them on disk: "M", "T" or "D". Judged against an index of its own.
+        var changed: [String: Character] = [:]
+        /// On disk, and not in the commit, ignored files too.
+        var others: Set<String> = []
+        /// A folder that is all ignored is named with its slash.
+        var ignoredFolders: [String] = []
+        /// In the checkout's own index, and not as the commit has them: "A", "M", "T" or "D".
+        var staged: [String: Character] = [:]
+        /// Left out by a sparse checkout.
+        var skipped: Set<String> = []
+        func isOther(_ file: String) -> Bool { others.contains(file) || ignoredFolders.contains { file.hasPrefix($0) } }
+    }
 
-    /// What the index has at these paths, and whether a sparse checkout leaves the file out.
-    private func indexEntries(_ files: [String], in checkout: String) async -> [String: (entry: Entry, isSkipped: Bool)]? {
-        var entries: [String: (entry: Entry, isSkipped: Bool)] = [:]
+    /// Git's own answers, none of which writes the checkout's index or takes a lock of it: the disk against an index
+    /// that is made from the commit in a temporary place (`status`, which then sees case, links in a path, modes and
+    /// filters as git does, and ignored files with `--ignored`), and the checkout's index against the commit.
+    private func halfState(_ files: [String], in checkout: String) async -> HalfState? {
+        let aside = FileManager.default.temporaryDirectory.appendingPathComponent("landing-\(UUID().uuidString)")
+        guard (try? FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: aside) }
+        let index = aside.appendingPathComponent("index").path
+        guard let read = await git(["read-tree", "HEAD"], in: checkout, index: index), read.exitCode == 0 else { return nil }
+        var state = HalfState()
         for some in Self.batches(files) {
-            guard let out = await git(["--literal-pathspecs", "ls-files", "--stage", "-t", "-z", "--"] + some, in: checkout), out.exitCode == 0 else { return nil }
-            for record in Self.records(out) {
-                guard let tab = record.firstIndex(of: "\t") else { continue }
-                let fields = record[..<tab].split(separator: " ")
-                if fields.count == 4 { entries[String(record[record.index(after: tab)...])] = (Entry(mode: String(fields[1]), id: String(fields[2])), fields[0] == "S") }
+            guard let status = await git(["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--"] + some,
+                                         in: checkout, index: index), status.exitCode == 0 else { return nil }
+            for record in Self.records(status) where record.count > 3 {
+                let kind = record.prefix(2), path = String(record.dropFirst(3))
+                if kind == "??" || kind == "!!" {
+                    if path.hasSuffix("/") { state.ignoredFolders.append(path) } else { state.others.insert(path) }
+                } else if let change = record.dropFirst().first {
+                    state.changed[path] = change
+                }
             }
+            guard let staged = await git(["--literal-pathspecs", "diff-index", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--"] + some, in: checkout),
+                  staged.exitCode == 0 else { return nil }
+            for change in Self.changes(staged) { state.staged[change.path] = change.status.first }
+            guard let flags = await git(["--literal-pathspecs", "ls-files", "-t", "-z", "--"] + some, in: checkout), flags.exitCode == 0 else { return nil }
+            for record in Self.records(flags) where record.hasPrefix("S ") { state.skipped.insert(String(record.dropFirst(2))) }
         }
-        return entries
+        return state
     }
 
-    /// The type of what is at `path`, nil also where the volume ignores case and what is there has another name.
-    private static func exactKind(_ path: String) -> mode_t? {
-        guard let found = kind(path) else { return nil }
-        let url = URL(fileURLWithPath: path)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path) else { return found }
-        return names.contains(url.lastPathComponent) ? found : nil
-    }
+    private struct Entry: Equatable { var mode: String; var id: String }
 
     /// What a commit has at these paths.
     private func entries(_ files: [String], of commit: String, in checkout: String) async -> [String: Entry]? {

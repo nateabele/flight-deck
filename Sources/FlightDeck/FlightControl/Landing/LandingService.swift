@@ -210,7 +210,10 @@ final class LandingService: LandingSurface {
     /// The files that a landing left half written in the project's main checkout, until they are as main has them
     /// (`LockService.Inputs.halfLanding`).
     func halfLanding(_ project: String) -> [String] {
-        projects[SwarmService.key(project)]?.book.moving?.left.map { $0.copies + $0.mains + $0.edited } ?? []
+        // Before the first pass has read the saved list, and while git has not been looked at: all of the update's files.
+        _ = load()
+        guard let moving = projects[SwarmService.key(project)]?.book.moving else { return [] }
+        return moving.left?.files ?? moving.files
     }
 
     /// Whether `holder` is a landing that still uses the stack it locked (`LockService.Inputs.isLanding`).

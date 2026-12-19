@@ -1500,4 +1500,131 @@ final class LandingGitTests: XCTestCase {
         let left = await git.left(["f.txt", "g.txt"], of: commit, in: r.main.path)
         XCTAssertEqual(left, LandingLeft())
     }
+
+    // MARK: Every kind of change, on real git
+
+    /// One change of the branch. `before`: what main has (a path with `->` is a link). `change`: what the branch does.
+    /// `half`: what an update that stopped halfway leaves, and `left`: what that must be named.
+    private struct HalfRow {
+        var name: String
+        var before: [String: String] = [:]
+        var change: (LandingRig) throws -> Void
+        var files: [String]
+        var half: (LandingRig) throws -> Void = { _ in }
+        var left = LandingLeft()
+        var needsCase = false
+        var setUp: (LandingRig) throws -> Void = { _ in }
+    }
+
+    private static func put(_ r: LandingRig, _ text: String, _ path: String, in dir: URL? = nil) throws {
+        let url = (dir ?? r.main).appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: url)
+        if text.hasPrefix("->") {
+            try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: String(text.dropFirst(2)))
+        } else {
+            try Data(text.utf8).write(to: url)
+        }
+    }
+
+    private static let halfRows: [HalfRow] = [
+        HalfRow(name: "edit", before: ["e.txt": "main\n"], change: { try put($0, "lane\n", "e.txt", in: $0.lane) }, files: ["e.txt"],
+                half: { try put($0, "lane\n", "e.txt") }, left: LandingLeft(mains: ["e.txt"])),
+        HalfRow(name: "edit in a subfolder", before: ["s/t/u.txt": "main\n"], change: { try put($0, "lane\n", "s/t/u.txt", in: $0.lane) }, files: ["s/t/u.txt"],
+                half: { try put($0, "lane\n", "s/t/u.txt") }, left: LandingLeft(mains: ["s/t/u.txt"])),
+        HalfRow(name: "new file", change: { try put($0, "new\n", "n.txt", in: $0.lane) }, files: ["n.txt"],
+                half: { try put($0, "new\n", "n.txt") }, left: LandingLeft(copies: ["n.txt"])),
+        HalfRow(name: "new file, staged", change: { try put($0, "new\n", "n.txt", in: $0.lane) }, files: ["n.txt"],
+                half: { try put($0, "new\n", "n.txt"); try $0.git("add", "n.txt") }, left: LandingLeft(copies: ["n.txt"], staged: ["n.txt"])),
+        HalfRow(name: "new file, staged and gone", change: { try put($0, "new\n", "n.txt", in: $0.lane) }, files: ["n.txt"],
+                half: { try put($0, "new\n", "n.txt"); try $0.git("add", "n.txt"); try $0.delete("n.txt") }, left: LandingLeft(staged: ["n.txt"])),
+        HalfRow(name: "removal", before: ["r.txt": "main\n"], change: { try $0.delete("r.txt", in: $0.lane) }, files: ["r.txt"],
+                half: { try $0.delete("r.txt") }, left: LandingLeft(mains: ["r.txt"])),
+        HalfRow(name: "mode", before: ["m.sh": "echo\n"],
+                change: { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: $0.lane.path + "/m.sh") }, files: ["m.sh"],
+                half: { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: $0.main.path + "/m.sh") }, left: LandingLeft(mains: ["m.sh"])),
+        HalfRow(name: "link to file", before: ["l": "->t.txt", "t.txt": "t\n"], change: { try put($0, "file\n", "l", in: $0.lane) }, files: ["l"],
+                half: { try put($0, "file\n", "l") }, left: LandingLeft(mains: ["l"])),
+        HalfRow(name: "file to link", before: ["f": "file\n"], change: { try put($0, "->t.txt", "f", in: $0.lane) }, files: ["f"],
+                half: { try put($0, "->t.txt", "f") }, left: LandingLeft(mains: ["f"])),
+        HalfRow(name: "file to folder", before: ["y": "file\n"], change: { try $0.delete("y", in: $0.lane); try put($0, "b\n", "y/b", in: $0.lane) }, files: ["y", "y/b"],
+                half: { try $0.delete("y"); try put($0, "b\n", "y/b") }, left: LandingLeft(copies: ["y/b"], mains: ["y"])),
+        HalfRow(name: "folder to file", before: ["z/a": "main\n"], change: { try $0.delete("z", in: $0.lane); try put($0, "file\n", "z", in: $0.lane) }, files: ["z", "z/a"],
+                half: { try $0.delete("z"); try put($0, "file\n", "z") }, left: LandingLeft(copies: ["z"], mains: ["z/a"])),
+        HalfRow(name: "link to folder", before: ["d/a": "main\n", "k": "->d"], change: { try $0.delete("k", in: $0.lane); try put($0, "b\n", "k/a", in: $0.lane) }, files: ["k", "k/a"],
+                half: { try $0.delete("k"); try put($0, "b\n", "k/a") }, left: LandingLeft(copies: ["k/a"], mains: ["k"])),
+        HalfRow(name: "folder to link", before: ["d/a": "main\n", "k/a": "main\n"], change: { try $0.delete("k", in: $0.lane); try put($0, "->d", "k", in: $0.lane) }, files: ["k", "k/a"],
+                half: { try $0.delete("k"); try put($0, "->d", "k") }, left: LandingLeft(copies: ["k"], mains: ["k/a"])),
+        HalfRow(name: "file renamed by case", before: ["Fc.swift": "main\n"],
+                change: { try $0.git("mv", "Fc.swift", "tmp.swift", in: $0.lane); try $0.git("mv", "tmp.swift", "fc.swift", in: $0.lane) }, files: ["Fc.swift", "fc.swift"],
+                needsCase: true),
+        HalfRow(name: "folder renamed by case", before: ["Fd/a": "main\n"],
+                change: { try $0.git("mv", "Fd", "tmp", in: $0.lane); try $0.git("mv", "tmp", "fd", in: $0.lane) }, files: ["Fd/a", "fd/a"],
+                needsCase: true),
+        HalfRow(name: "ignored file", change: { try put($0, "new\n", "i.log", in: $0.lane); try $0.git("add", "-f", "i.log", in: $0.lane) }, files: ["i.log"],
+                half: { try put($0, "new\n", "i.log") }, left: LandingLeft(copies: ["i.log"])),
+        HalfRow(name: "spaces and other letters", before: ["a b/ünï cödé.txt": "main\n"], change: { try put($0, "lane\n", "a b/ünï cödé.txt", in: $0.lane); try put($0, "new\n", "sp ace ñ.txt", in: $0.lane) },
+                files: ["a b/ünï cödé.txt", "sp ace ñ.txt"], half: { try put($0, "lane\n", "a b/ünï cödé.txt"); try put($0, "new\n", "sp ace ñ.txt") },
+                left: LandingLeft(copies: ["sp ace ñ.txt"], mains: ["a b/ünï cödé.txt"])),
+        HalfRow(name: "a file with a clean and smudge filter", before: [".gitattributes": "*.flt filter=up\n", "f.flt": "hello\n"],
+                change: { try put($0, "world\n", "f.flt", in: $0.lane) }, files: ["f.flt"], half: { try put($0, "world\n", "f.flt") }, left: LandingLeft(mains: ["f.flt"]),
+                setUp: { try $0.git("config", "filter.up.clean", "tr a-z A-Z"); try $0.git("config", "filter.up.smudge", "cat") }),
+    ]
+
+    /// For each change: an untouched main has nothing left (a), what git can leave is named (b), and what the card
+    /// says puts main back, with all its own files, so that the landing then succeeds (c).
+    func testEveryKindOfChangeIsToldAndPutRight() async throws {
+        for row in Self.halfRows {
+            let r = try LandingRig()
+            defer { try? FileManager.default.removeItem(at: r.root) }
+            if row.needsCase, !CheckoutPath.ignoresCase(r.main.path) { continue }
+            let git = LandingGit(environment: { [environment = r.environment] in environment })
+            try row.setUp(r)
+            for (path, text) in row.before { try Self.put(r, text, path) }
+            if !row.before.isEmpty { try r.commit("before", in: r.main) }
+            try r.git("merge", "-q", "main", in: r.lane)
+            try row.change(r)
+            let commit = try r.commit("lane", in: r.lane)
+            let main = r.main.path
+
+            let untouched = await git.left(row.files, of: commit, in: main)
+            XCTAssertEqual(untouched, LandingLeft(), "\(row.name): an untouched main")
+            try row.half(r)
+            let half = await git.left(row.files, of: commit, in: main)
+            XCTAssertEqual(half, row.left, "\(row.name): what git left")
+
+            // What the card says, in its order.
+            for file in row.left.copies { try? r.delete(file) }
+            for file in row.left.staged { try r.git("restore", "--staged", "--", file) }
+            for file in row.left.mains { try r.git("restore", "--source=HEAD", "--staged", "--worktree", "--", file) }
+            let after = await git.left(row.files, of: commit, in: main)
+            XCTAssertEqual(after, LandingLeft(), "\(row.name): after the card")
+            let dirty = try r.git("status", "--porcelain", "--untracked-files=all")
+            XCTAssertEqual(dirty, "", "\(row.name): main's own files are all as they were")
+            let landed = await git.land(commit, branch: "main", checkout: main)
+            XCTAssertEqual(landed, .landed, "\(row.name): the landing then succeeds")
+        }
+    }
+
+    /// 1,000 of the files in a folder of 2,000, as a look at the files costs it (one pass in 20 s while a landing stands).
+    func testALookAtAThousandFilesInABigFolderIsQuick() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        for n in 0..<2_000 { try r.write("main \(n)\n", to: "big/f\(n).txt") }
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        for n in 0..<1_000 { try r.write("lane \(n)\n", to: "big/f\(n).txt", in: r.lane) }
+        let commit = try r.commit("lane", in: r.lane)
+        let files = (0..<1_000).map { "big/f\($0).txt" }
+        var times: [Double] = []
+        for _ in 0..<3 {
+            let start = ProcessInfo.processInfo.systemUptime
+            let left = await git.left(files, of: commit, in: r.main.path)
+            times.append(ProcessInfo.processInfo.systemUptime - start)
+            XCTAssertEqual(left, LandingLeft())
+        }
+        print("LEFT 1000 of 2000 files, seconds: \(times.map { String(format: "%.2f", $0) })")
+        XCTAssertLessThan(times.min() ?? 99, 5)
+    }
 }

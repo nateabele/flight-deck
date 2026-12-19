@@ -222,7 +222,7 @@ final class LockService {
             if lane.name == LockHolder.mainLane {
                 let half = inputs.halfLanding(project), isCaseless = lane.checkout.ignoresCase
                 let named = Set(isCaseless ? half.map { $0.lowercased() } : half)
-                let taken = files.resources.filter { named.contains(isCaseless ? $0.lowercased() : $0) }
+                let taken = request.paths.filter { named.contains(isCaseless ? $0.lowercased() : $0) }
                 if !taken.isEmpty {
                     log("refused \(LockText.shownName(me.holder.agentName)) a commit of \(taken.joined(separator: ", ")), left by a landing that stopped halfway")
                     return WireLockReply(status: Status.held, text: LockText.halfLanding(taken))

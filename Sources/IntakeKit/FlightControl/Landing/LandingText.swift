@@ -203,6 +203,11 @@ public enum LandingText {
             let (names, more) = some(left.copies)
             parts.append("Move \(left.copies.count == 1 ? "this one" : "these") to the Trash, \(left.copies.count == 1 ? "a copy" : "copies") of what is on \(LockText.shown(branch)): \(names)\(more)")
         }
+        if !left.staged.isEmpty {
+            let files = left.staged.prefix(mostNamed), more = left.staged.count - files.count
+            parts.append("Take \(left.staged.count == 1 ? "this one" : "these") out of the index, where git put \(left.staged.count == 1 ? "it" : "them")\(more == 0 ? "" : ", then \(more) more"): git restore --staged -- "
+                + files.map(LockText.argument).joined(separator: " "))
+        }
         if !left.edited.isEmpty {
             let (names, more) = some(left.edited)
             parts.append("Look at \(names)\(more) first: \(left.edited.count == 1 ? "it is" : "they are") neither main's nor the branch's, so \(left.edited.count == 1 ? "it" : "they") can hold somebody's work")
@@ -417,10 +422,23 @@ public struct LandingLeft: Codable, Equatable, Sendable {
     public var mains: [String] = []
     /// Neither main's nor the branch's.
     public var edited: [String] = []
+    /// New files that git put in the index. A commit would take them, whatever is on disk.
+    public var staged: [String] = []
     /// The file `index.lock` that a dead git left behind, while no git works there. Never removed by Flight Deck.
     public var lock: String?
-    public init(copies: [String] = [], mains: [String] = [], edited: [String] = [], lock: String? = nil) {
-        self.copies = copies; self.mains = mains; self.edited = edited; self.lock = lock
+    public init(copies: [String] = [], mains: [String] = [], edited: [String] = [], staged: [String] = [], lock: String? = nil) {
+        self.copies = copies; self.mains = mains; self.edited = edited; self.staged = staged; self.lock = lock
     }
-    public var isEmpty: Bool { copies.isEmpty && mains.isEmpty && edited.isEmpty }
+    public var isEmpty: Bool { copies.isEmpty && mains.isEmpty && edited.isEmpty && staged.isEmpty }
+    /// Every file named, once.
+    public var files: [String] { Array(Set(copies + mains + edited + staged)).sorted() }
+
+    private enum CodingKeys: String, CodingKey { case copies, mains, edited, staged, lock }
+    // A list saved by a build from before `staged` has none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(copies: try c.decodeIfPresent([String].self, forKey: .copies) ?? [], mains: try c.decodeIfPresent([String].self, forKey: .mains) ?? [],
+                  edited: try c.decodeIfPresent([String].self, forKey: .edited) ?? [], staged: try c.decodeIfPresent([String].self, forKey: .staged) ?? [],
+                  lock: try c.decodeIfPresent(String.self, forKey: .lock))
+    }
 }

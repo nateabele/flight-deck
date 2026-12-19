@@ -99,7 +99,7 @@ final class LandingHalfTests: XCTestCase {
     // MARK: A git that really stops
 
     /// main's checkout is updated by a real git whose filter blocks at slow.txt.
-    private func blockedUpdate() async throws -> (intake: ReleasedIntakeRef, git: Process) {
+    private func blockedUpdate(also extra: [String] = [], _ adds: (String) async throws -> Void = { _ in }) async throws -> (intake: ReleasedIntakeRef, git: Process) {
         let script = r.root + "/slow.sh"
         try Data("""
             case "$PWD" in */repo)
@@ -110,9 +110,9 @@ final class LandingHalfTests: XCTestCase {
         try await r.lane.git("config", "filter.slow.smudge", "sh '\(script)'", in: r.project)
         try await r.lane.git("config", "filter.slow.clean", "cat", in: r.project)
         try await r.commitOnMain(".gitattributes", "slow.txt filter=slow\n")
-        let (b, merge) = try await waiting()
+        let (b, merge) = try await waiting(adds)
         try remove("b1.swift")
-        try note(["a.txt", "b.txt", "b1.swift", "slow.txt"], merge, b)
+        try note(["a.txt", "b.txt", "b1.swift", "slow.txt"] + extra, merge, b)
         try r.write("", to: "block", in: r.root)
         let git = Process()
         git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -189,7 +189,7 @@ final class LandingHalfTests: XCTestCase {
         }
         let refused = await check(["a.txt", "mine.txt"], as: .session(agent))
         XCTAssertEqual(refused.status, "held")
-        XCTAssertEqual(refused.text, "Flight Deck refused this commit: a.txt comes from a landing that stopped halfway in the main checkout, and nobody has tested it there.\nCommit only your own files: git commit -m '…' -- <your files>")
+        XCTAssertEqual(refused.text, "Flight Deck refused this commit: a.txt comes from a landing that stopped halfway in the main checkout, and nobody has tested it there.\nTake it out of the index first: git restore --staged -- a.txt\nCommit only your own files: git add <your new files>, then git commit -m '…' -- <your files>")
         let own = await check(["mine.txt"], as: .session(agent))
         XCTAssertEqual(own.status, "ok", "other commits are not affected")
         let person = await check(["a.txt"], as: .human)
@@ -199,6 +199,100 @@ final class LandingHalfTests: XCTestCase {
         for _ in 0..<2 { await r.pass() }
         let after = await check(["a.txt"], as: .session(agent))
         XCTAssertEqual(after.status, "ok", "the refusal ends with the list")
+    }
+
+    private func killTheUpdate(_ git: Process) async throws {
+        kill(git.processIdentifier, SIGKILL)
+        git.waitUntilExit()
+        try remove("../block")
+        let end = Date() + 10
+        while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
+        try? FileManager.default.removeItem(atPath: r.project + "/.git/index.lock")
+    }
+
+    private func check(_ paths: [String], as caller: ControlCaller) async -> WireLockReply {
+        await r.locks.handle(WireLockRequest(op: WireLockRequest.Op.check, paths: paths, checkout: r.project), caller: caller)
+    }
+
+    private func mainAgent() throws -> UUID {
+        try XCTUnwrap(r.lane.service.allRecords.first { $0.laneRef == nil }?.agents.first { $0.task != nil }).session
+    }
+
+    /// The whole sequence: the agent stages everything, the person does what the card says, and the agent's own commit
+    /// has no file of the branch.
+    func testAFileOfTheBranchThatWasStagedIsTakenOutOfTheIndexBeforeAnAgentCommits() async throws {
+        let (b, git) = try await blockedUpdate()
+        try await killTheUpdate(git)
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        r.locks.prepare(project: r.project)
+        await r.locks.settle()
+        let agent = try mainAgent()
+        // 1. `git add -A`, and the commit is refused.
+        try await r.lane.git("add", "-A", in: r.project)
+        let first = await check(["b1.swift", "a.txt"], as: .session(agent))
+        XCTAssertEqual(first.status, "held")
+        XCTAssertTrue(first.text?.contains("git restore --staged -- b1.swift a.txt") == true, first.text ?? "")
+        // 2. The person moves the copy to the Trash and puts the others back.
+        try remove("b1.swift")
+        try await r.lane.git("restore", "--source=HEAD", "--staged", "--worktree", "--", "a.txt", "b.txt", "slow.txt", in: r.project)
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git restore --staged -- b1.swift"), said(b))
+        let second = await check(["b1.swift"], as: .session(agent))
+        XCTAssertEqual(second.status, "held", "the file is staged, though it is not on disk")
+        // 3. Out of the index, and the agent commits its own file.
+        try await r.lane.git("restore", "--staged", "--", "b1.swift", in: r.project)
+        for _ in 0..<2 { await r.pass() }
+        try r.write("mine", to: "mine.txt")
+        try await r.lane.git("add", "mine.txt", in: r.project)
+        try await r.lane.git("commit", "-q", "-m", "agent", in: r.project)
+        let files = try await r.lane.git("show", "--name-only", "--format=", "HEAD", in: r.project)
+        XCTAssertEqual(files, "mine.txt")
+        try await r.landed(b, "b1.swift")
+    }
+
+    /// What an agent edits that git never reached is the agent's: it is not on the list, and it can be committed.
+    func testAnAgentsOwnEditOfAFileThatGitNeverReachedCanBeCommitted() async throws {
+        // After slow.txt, where git stopped.
+        try await r.commitOnMain("zlast.txt", "main's")
+        let (b, git) = try await blockedUpdate(also: ["zlast.txt"]) { checkout in try self.r.write("the branch's", to: "zlast.txt", in: checkout) }
+        try await killTheUpdate(git)
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertTrue(said(b).contains("git stopped halfway"), said(b))
+        r.locks.prepare(project: r.project)
+        await r.locks.settle()
+        let agent = try mainAgent()
+        try r.write("the agent's own", to: "zlast.txt")
+        for _ in 0..<2 { await r.pass() }
+        XCTAssertFalse(said(b).contains("zlast.txt"), said(b))
+        let own = await check(["zlast.txt"], as: .session(agent))
+        XCTAssertEqual(own.status, "ok")
+        try await r.lane.git("add", "zlast.txt", in: r.project)
+        try await r.lane.git("commit", "-q", "-m", "agent", in: r.project)
+        let files = try await r.lane.git("show", "--name-only", "--format=", "HEAD", in: r.project)
+        XCTAssertEqual(files, "zlast.txt")
+    }
+
+    /// Until the first look has read what git left, the refusal goes by all the files of the update.
+    func testBeforeTheFirstLookTheWholeUpdateIsOnTheList() async throws {
+        let (_, git) = try await blockedUpdate()
+        try await killTheUpdate(git)
+        r.relaunch()
+        XCTAssertEqual(r.landing.halfLanding(r.project).sorted(), ["a.txt", "b.txt", "b1.swift", "slow.txt"])
+    }
+
+    /// A file that no lock covers (a lock file of the project) is compared too.
+    func testAFileWithoutALockIsRefusedToo() async throws {
+        let (_, git) = try await blockedUpdate(also: ["Package.resolved"]) { checkout in try self.r.write("the branch's", to: "Package.resolved", in: checkout) }
+        try r.write("the branch's", to: "Package.resolved")
+        try await killTheUpdate(git)
+        r.relaunch()
+        for _ in 0..<2 { await r.pass() }
+        r.locks.prepare(project: r.project)
+        await r.locks.settle()
+        let refused = await check(["Package.resolved"], as: .session(try mainAgent()))
+        XCTAssertEqual(refused.status, "held")
     }
 
     /// In an app swap that git goes on, and may simply finish.

@@ -90,18 +90,21 @@ public enum LockText {
     }
 
     /// A commit of files that a landing which stopped halfway left in the main checkout. No way around is named:
-    /// the files are put right by the person, and then the refusal ends.
+    /// the files are put right by the person, and then the refusal ends. The agent takes them out of the index,
+    /// where `git add -A` put them, and commits its own files by path.
     public static func halfLanding(_ files: [String]) -> String {
-        var lines = ["Flight Deck refused this commit: \(files.prefix(10).map(shown).joined(separator: ", ")) \(files.count == 1 ? "comes" : "come") from a landing that stopped halfway in the main checkout, and nobody has tested \(files.count == 1 ? "it" : "them") there."]
+        let shownFiles = files.prefix(10)
+        var lines = ["Flight Deck refused this commit: \(shownFiles.map(shown).joined(separator: ", ")) \(files.count == 1 ? "comes" : "come") from a landing that stopped halfway in the main checkout, and nobody has tested \(files.count == 1 ? "it" : "them") there."]
         if files.count > 10 { lines.append("+\(files.count - 10) more") }
-        lines.append("Commit only your own files: git commit -m '…' -- <your files>")
+        lines.append("Take \(files.count == 1 ? "it" : "them") out of the index first: git restore --staged -- " + shownFiles.map(argument).joined(separator: " "))
+        lines.append("Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>")
         return lines.joined(separator: "\n")
     }
 
     public static func refusedCommit(_ held: [LockEntry], top: String? = nil, canWait: Bool = true, isOpen: (UUID) -> Bool = { _ in true }) -> String {
         var lines = held.prefix(10).map { "Flight Deck refused this commit: \(editing($0))." }
         if held.count > 10 { lines.append("+\(held.count - 10) more") }
-        lines.append("Commit only your own files: git commit -m '…' -- <your files>")
+        lines.append("Commit only your own files: git add <your new files>, then git commit -m '…' -- <your files>")
         if let first = held.first { lines += commands(first, top, canWait, isOpen) }
         return lines.joined(separator: "\n")
     }
