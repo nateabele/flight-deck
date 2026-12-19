@@ -933,7 +933,7 @@ final class LandingServiceTests: XCTestCase {
         r.lane.readiness = .notSetUp
         _ = await r.request(Op.retry, b)
         for _ in 0..<2 { await r.pass() }
-        try assertWaits(b, "Landing stopped: the project's settings for separate branches are gone, or have no test command: restore .flightdeck/lanes.json, or set the project up again in Settings")
+        try assertWaits(b, "Landing stopped: the project's settings for separate branches are gone, or have no test command: restore the settings file in the project's .flightdeck folder, or set the project up again in Settings")
 
         var settings = r.settings
         settings.main = "trunk"
