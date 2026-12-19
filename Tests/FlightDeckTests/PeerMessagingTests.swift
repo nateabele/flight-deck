@@ -377,6 +377,63 @@ final class PeerSendDeduperTests: XCTestCase {
         do { _ = try await restarted.send(key) { _ in throw PeerFailure.invalid("no room") }; XCTFail("unknown") }
         catch PeerFailure.unknown(_, let once) { XCTAssertFalse(once) }
     }
+    // MARK: - a journal that is locked by another process never holds the app
+    /// Another process has `sends.lock` and does not let go for `seconds`, as a stopped one would.
+    private func holdLock(in directory: URL, for seconds: TimeInterval) throws {
+        let fd = open(directory.appendingPathComponent("sends.lock").path, O_RDWR | O_CREAT, 0o600)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        XCTAssertEqual(flock(fd, LOCK_EX), 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { flock(fd, LOCK_UN); close(fd) }
+    }
+    private func seconds(_ body: () async throws -> Void) async rethrows -> TimeInterval {
+        let began = Date()
+        try await body()
+        return Date().timeIntervalSince(began)
+    }
+    func testALockedJournalDoesNotHoldTheAppAtLaunch() async throws {
+        let directory = try folder()
+        try holdLock(in: directory, for: 3)
+        var lines: [String] = []
+        var deduper: PeerSendDeduper?
+        let took = await seconds { deduper = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory), log: { lines.append($0) }) }
+        XCTAssertLessThan(took, 0.5, "the main actor waited for another process")
+        XCTAssertNotNil(deduper)
+        XCTAssertEqual(lines.count, 1, "one line says that the journal is not used: \(lines)")
+    }
+    func testASendWhileTheJournalIsLockedSaysItCanArriveTwiceAndTheJournalComesBack() async throws {
+        let directory = try folder()
+        let other = PeerSendDeduper.Key(source: key.source, target: "tab-c", message: "other", notifyWhenIdle: false)
+        let third = PeerSendDeduper.Key(source: key.source, target: "tab-d", message: "third", notifyWhenIdle: false)
+        let (written, _) = await unknownThenRestart(directory, key: other)
+        try holdLock(in: directory, for: 1)
+        var lines: [String] = []
+        let deduper = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory), log: { lines.append($0) })
+        let took = await seconds {
+            do { _ = try await deduper.send(key) { _ in throw PeerFailure.unknown("no answer", takesIDsOnce: true) }; XCTFail("unknown") }
+            catch PeerFailure.unknown(_, let once) { XCTAssertFalse(once, "the ids could not be kept") } catch { XCTFail("\(error)") }
+        }
+        XCTAssertLessThan(took, 0.5, "the send waited for another process")
+        XCTAssertEqual(lines.count, 1, "\(lines)")
+        try await Task.sleep(for: .seconds(1.3))
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try await deduper.send(other) { used.append($0); return try await self.deliver() }
+        XCTAssertEqual(used, [written], "the record that was there before comes back when the lock is free")
+        _ = try? await deduper.send(third) { used.append($0); throw PeerFailure.unknown("no answer", takesIDsOnce: true) }
+        let later = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        _ = try await later.send(third) { used.append($0); return try await self.deliver() }
+        XCTAssertEqual(used.dropFirst().first, used.last, "it is written again, without a restart of the app")
+    }
+    /// The first copy arrived, and a person turned it down: that is the answer, not "unknown".
+    func testARepeatThatAPersonDeniedIsDeniedAndForgotten() async throws {
+        let deduper = makeDeduper()
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try? await deduper.send(key) { used.append($0); throw PeerFailure.unknown("no answer", takesIDsOnce: true) }
+        do { _ = try await deduper.send(key) { used.append($0); throw PeerFailure.denied("not delivered: a person denied this message") }
+            XCTFail("denied") }
+        catch PeerFailure.denied {} catch { XCTFail("certain, and not unknown: \(error)") }
+        _ = try await deduper.send(key) { used.append($0); return try await self.deliver() }
+        XCTAssertNotEqual(used[0], used[2], "a person denied it: the next one is a new message")
+    }
     func testRepeatAfterTheWindowIsDelivered() async throws {
         let deduper = makeDeduper()
         _ = try await deduper.send(key) { _ in try await self.deliver() }

@@ -43,19 +43,40 @@ final class PeerSendDeduper {
 
     private let now: () -> Date
     private let journal: PeerSendJournal?
+    private let log: (String) -> Void
     private var entries: [Key: Entry] = [:]
     /// Unknown sends of an app that ended, until the same send comes again. Also what is on disk.
-    private var restored: [String: PeerSendJournal.Record]
-    private var onDisk: Set<String>
+    private var restored: [String: PeerSendJournal.Record] = [:]
+    private var onDisk: Set<String> = []
+    /// False while the journal could not be read, which is tried again at the next send.
+    private var loaded = true
+    /// One line each time the journal goes from usable to not.
+    private var unusable = false
 
-    init(now: @escaping () -> Date = Date.init, journal: PeerSendJournal? = nil) {
-        self.now = now; self.journal = journal
-        restored = journal?.load(since: now().addingTimeInterval(-Self.window)) ?? [:]
-        onDisk = Set(restored.keys)
+    init(now: @escaping () -> Date = Date.init, journal: PeerSendJournal? = nil, log: @escaping (String) -> Void = { _ in }) {
+        self.now = now; self.journal = journal; self.log = log
+        loadJournal()
+    }
+
+    private func loadJournal() {
+        guard let journal else { return }
+        guard let records = journal.load(since: now().addingTimeInterval(-Self.window)) else { loaded = false; usable(false); return }
+        loaded = true; usable(true)
+        // What this process has handled since is newer than what was on disk.
+        restored.merge(records) { mine, _ in mine }
+        onDisk.formUnion(records.keys)
+    }
+    private func usable(_ yes: Bool) {
+        if !yes, !unusable {
+            log("peer send journal not used: another process holds its lock, or it cannot be written. "
+                + "A send of unknown outcome that is repeated can be delivered twice.")
+        }
+        unusable = !yes
     }
 
     func send(_ key: Key, deliver: @escaping (IDs) async throws -> Any) async throws -> Any {
         prune()
+        if !loaded { loadJournal() }
         var ids = IDs(), unsettled: Bool?
         if let entry = entries[key] {
             switch entry.ended?.outcome {
@@ -77,6 +98,8 @@ final class PeerSendDeduper {
                 self?.finish(key, id, .sent(result), ids)
                 return result
             } catch {
+                // The first copy arrived and a person turned it down: that settles it.
+                if case PeerFailure.denied = error { self?.finish(key, id, nil, ids); throw error }
                 if case PeerFailure.unknown(let why, let once) = error {
                     throw PeerFailure.unknown(why, takesIDsOnce: self?.finish(key, id, .unknown(takesIDsOnce: once), ids) ?? once)
                 }
@@ -101,9 +124,10 @@ final class PeerSendDeduper {
             if case .unknown(let once) = outcome {
                 let kept = journal.update(digest, to: .init(key: digest, message: ids.message, subscription: ids.subscription,
                                                             at: now(), once: once), since: now().addingTimeInterval(-Self.window))
+                usable(kept)
                 if kept { onDisk.insert(digest) } else { outcome = .unknown(takesIDsOnce: false) }
             } else if onDisk.remove(digest) != nil {
-                _ = journal.update(digest, to: nil, since: now().addingTimeInterval(-Self.window))
+                usable(journal.update(digest, to: nil, since: now().addingTimeInterval(-Self.window)))
             }
         }
         if let outcome { entries[key]?.ended = (now(), outcome) } else { entries[key] = nil }

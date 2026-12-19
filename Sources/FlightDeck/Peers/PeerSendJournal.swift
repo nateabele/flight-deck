@@ -19,9 +19,9 @@ struct PeerSendJournal {
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Records no older than `cutoff`, by digest.
-    func load(since cutoff: Date) -> [String: Record] {
-        guard let lock = locked() else { return [:] }
+    /// Records no older than `cutoff`, by digest; nil when another process holds the lock.
+    func load(since cutoff: Date) -> [String: Record]? {
+        guard let lock = locked() else { return nil }
         defer { close(lock) }
         return Dictionary(read().filter { $0.at > cutoff }.map { ($0.key, $0) }) { $1 }
     }
@@ -49,12 +49,18 @@ struct PeerSendJournal {
         return (try? Data(contentsOf: file)).flatMap { try? decoder.decode([Record].self, from: $0) } ?? []
     }
 
-    /// The descriptor of the lock, held until it is closed; nil when there is no folder to keep it in.
+    /// The descriptor of the lock, held until it is closed. Nil when there is no folder to keep it in,
+    /// or when another process holds the lock for the whole of a few short tries (about 20 ms): this
+    /// runs on the main actor, and a process that is stopped never lets go.
     private func locked() -> Int32? {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("sends.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
-        guard flock(fd, LOCK_EX) == 0 else { close(fd); return nil }
-        return fd
+        for attempt in 0..<5 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            if attempt < 4 { usleep(5_000) }
+        }
+        close(fd)
+        return nil
     }
 }
